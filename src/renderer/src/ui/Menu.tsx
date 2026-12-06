@@ -23,6 +23,7 @@ interface PortalMenuProps {
   align?: 'left' | 'right'
   placement?: 'bottom' | 'right-start'
   widthClass?: string
+  dialogLabel?: string
   onClose: () => void
   children: React.ReactNode
 }
@@ -70,6 +71,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   align = 'left',
   placement = 'bottom',
   widthClass = 'w-56',
+  dialogLabel,
   onClose,
   children
 }) => {
@@ -93,6 +95,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   useEffect(() => {
     if (!open) return
     openPortalMenuCount++
+    const previousFocus = document.activeElement as HTMLElement | null
+    const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
+      'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), [tabindex="0"]'
+    ) ?? [])].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
+    const frame = dialogLabel ? requestAnimationFrame(() => (focusable()[0] ?? menuRef.current)?.focus()) : 0
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
       if (anchorEl?.contains(e.target as Node)) return
@@ -106,6 +113,16 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         e.stopImmediatePropagation()
         onCloseRef.current()
         anchorEl?.focus({ preventScroll: true })
+        return
+      }
+      if (dialogLabel && e.key === 'Tab') {
+        const items = focusable()
+        const index = items.indexOf(document.activeElement as HTMLElement)
+        if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
+          e.preventDefault()
+          const target = (e.shiftKey ? items.at(-1) : items[0]) ?? menuRef.current
+          target?.focus()
+        }
         return
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -138,13 +155,20 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     window.addEventListener('scroll', onAncestorScroll, true)
     window.addEventListener('resize', onResize)
     return () => {
+      if (dialogLabel) {
+        cancelAnimationFrame(frame)
+        const restore = anchorEl ?? previousFocus
+        if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
+          restore.focus({ preventScroll: true })
+        }
+      }
       openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
       window.removeEventListener('mousedown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', onAncestorScroll, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [open, anchorEl])
+  }, [open, anchorEl, dialogLabel])
 
   const { present } = usePresence(open, 145)
 
@@ -157,7 +181,9 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     <MenuCtx.Provider value={{ close: onClose }}>
       <div
         ref={menuRef}
-        role="menu"
+        role={dialogLabel ? 'dialog' : 'menu'}
+        aria-label={dialogLabel}
+        tabIndex={dialogLabel ? -1 : undefined}
         inert={closing}
         aria-hidden={closing || undefined}
         style={{
@@ -166,7 +192,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-body text-primary ${
+        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-[length:var(--mv-ui-font)] text-primary ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
@@ -207,7 +233,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         close()
         onSelect()
       }}
-      className={`w-full h-[30px] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
+      className={`w-full h-[var(--mv-row-h)] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
         danger
           ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft'
           : checked
@@ -236,3 +262,7 @@ export const MenuSection: React.FC<{ title: string }> = ({ title }) => (
     {title}
   </div>
 )
+
+export function Popover({ label, ...props }: Omit<PortalMenuProps, 'dialogLabel'> & { label: string }) {
+  return <PortalMenu {...props} dialogLabel={label} />
+}

@@ -4,6 +4,10 @@ import './index.css'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ConfirmProvider, ToastProvider } from './ui'
 
+import { bindAppearancePreferences } from './utils/prefs'
+
+bindAppearancePreferences()
+
 const routeHash = window.location.hash
 const isWidgetMode = routeHash === '#widget'
 const isAlertMode = routeHash === '#alert'

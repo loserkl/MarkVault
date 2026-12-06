@@ -1,0 +1,114 @@
+import { useCallback, useSyncExternalStore } from 'react'
+
+export const ACCENTS = ['indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
+export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
+export const DOC_WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
+export const LIST_MODES = ['card', 'compact', 'title'] as const
+export const INSPECTOR_TABS = ['outline', 'links', 'info', 'ai'] as const
+
+const choices = <T extends string>(values: readonly T[], fallback: T) =>
+  (raw: string | null): T => values.find((value) => value === raw) ?? fallback
+const number = (min: number, max: number, fallback: number) => (raw: string | null) => {
+  const value = raw ? Number(raw) : NaN
+  return Number.isFinite(value) && value >= min && value <= max ? value : fallback
+}
+const enabled = (raw: string | null) => raw === '1'
+const defaultOn = (raw: string | null) => raw !== '0'
+const text = (raw: string | null) => raw ?? ''
+const strings = (raw: string | null): string[] => {
+  try {
+    const values: unknown = JSON.parse(raw ?? '[]')
+    return Array.isArray(values) ? values.filter((value): value is string => typeof value === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const readers = {
+  accent: choices(ACCENTS, 'indigo'),
+  density: choices(DENSITIES, 'standard'),
+  docWidth: choices(DOC_WIDTHS, 'standard'),
+  lineHeight: choices(['1.6', '1.75', '1.9'] as const, '1.75'),
+  paraSpacing: choices(['compact', 'standard', 'loose'] as const, 'standard'),
+  nickname: text,
+  mainView: choices(['editor', 'home'] as const, 'editor'),
+  startupView: choices(['editor', 'home'] as const, 'editor'),
+  listMode: choices(LIST_MODES, 'card'),
+  inspectorWidth: number(220, 420, 260),
+  inspectorTab: choices(INSPECTOR_TABS, 'outline'),
+  showInspector: enabled,
+  recentNotes: strings,
+  recentCommands: strings,
+  recentSlash: strings,
+  tabOrder: strings,
+  pinnedTabs: strings,
+  railLabels: enabled,
+  fontSize: number(13, 20, 15),
+  fontStyle: choices(['sans', 'serif', 'mono'] as const, 'sans'),
+  formatBar: defaultOn,
+  defaultView: choices(['edit', 'split', 'preview'] as const, 'edit'),
+  newNoteLocation: choices(['current', 'root'] as const, 'current'),
+  spellcheck: enabled,
+  tabIndent: choices(['2', '4'] as const, '2'),
+  autoPair: defaultOn,
+  pasteTypography: enabled,
+  typewriterMode: enabled,
+  paragraphFocus: enabled
+}
+
+type PrefKey = keyof typeof readers | `goal:${string}`
+type PrefValue<K extends PrefKey> = K extends keyof typeof readers ? ReturnType<(typeof readers)[K]> : number
+const cache = new Map<PrefKey, { raw: string | null; value: unknown }>()
+const listeners = new Map<PrefKey, Set<() => void>>()
+const goalReader = number(1, Number.MAX_SAFE_INTEGER, 0)
+
+export function getPref<K extends PrefKey>(key: K): PrefValue<K> {
+  const raw = localStorage.getItem(`mv:${key}`) ??
+    (key === 'showInspector' ? localStorage.getItem('mv:showOutline') : null)
+  const cached = cache.get(key)
+  if (cached?.raw === raw) return cached.value as PrefValue<K>
+  const value = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : goalReader)(raw)
+  cache.set(key, { raw, value })
+  return value as PrefValue<K>
+}
+
+export function setPref<K extends PrefKey>(key: K, value: PrefValue<K>): void {
+  const raw = Array.isArray(value) ? JSON.stringify(value) : typeof value === 'boolean' ? String(Number(value)) : String(value)
+  if (localStorage.getItem(`mv:${key}`) === raw) return
+  localStorage.setItem(`mv:${key}`, raw)
+  listeners.get(key)?.forEach((listener) => listener())
+}
+
+export function usePref<K extends PrefKey>(key: K) {
+  const subscribe = useCallback((listener: () => void) => {
+    const subscribers = listeners.get(key) ?? new Set()
+    listeners.set(key, subscribers)
+    subscribers.add(listener)
+    return () => {
+      subscribers.delete(listener)
+      if (!subscribers.size) listeners.delete(key)
+    }
+  }, [key])
+  const value = useSyncExternalStore(subscribe, () => getPref(key))
+  const update = useCallback((next: PrefValue<K> | ((previous: PrefValue<K>) => PrefValue<K>)) => {
+    setPref(key, typeof next === 'function' ? next(getPref(key)) : next)
+  }, [key])
+  return [value, update] as const
+}
+
+export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash', id: string, limit: number) {
+  setPref(key, [id, ...getPref(key).filter((entry) => entry !== id)].slice(0, limit))
+}
+
+export function bindAppearancePreferences() {
+  const root = document.documentElement
+  for (const key of ['accent', 'density', 'docWidth', 'lineHeight', 'paraSpacing', 'railLabels'] as const) {
+    const sync = () => {
+      root.dataset[key] = String(getPref(key))
+    }
+    sync()
+    const subscribers = listeners.get(key) ?? new Set()
+    listeners.set(key, subscribers)
+    subscribers.add(sync)
+  }
+}

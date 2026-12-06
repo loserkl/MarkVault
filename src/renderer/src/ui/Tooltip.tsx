@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { formatShortcut } from './Kbd'
+import { Kbd } from './Kbd'
 
 interface TooltipProps {
   label: string
@@ -14,7 +14,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
   label,
   shortcut,
   side = 'bottom',
-  delayMs = 420,
+  delayMs = 400,
   children
 }) => {
   const [coords, setCoords] = useState<{ x: number; y: number; actualSide: 'top' | 'bottom' | 'right' } | null>(
@@ -51,7 +51,16 @@ export const Tooltip: React.FC<TooltipProps> = ({
     }, delayMs)
   }
 
+  const childProps = children.props as React.HTMLAttributes<HTMLElement>
   const child = React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
+    onFocus: (e: React.FocusEvent<HTMLElement>) => {
+      if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget)
+      childProps.onFocus?.(e)
+    },
+    onBlur: (e: React.FocusEvent<HTMLElement>) => {
+      clear()
+      childProps.onBlur?.(e)
+    },
     onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
       show(e.currentTarget)
       const orig = (children.props as Record<string, unknown>).onMouseEnter as
@@ -87,13 +96,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
               top: `${coords.y}px`,
               transform: coords.actualSide === 'right' ? 'translateY(-50%)' : coords.actualSide === 'bottom' ? 'translateX(-50%)' : 'translate(-50%, -100%)'
             }}
-            className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-lg bg-hud text-hud-text text-caption font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
+            className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-md bg-hud text-hud-text text-[12px] font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
           >
             <span>{label}</span>
             {shortcut && (
-              <span className="px-1 py-0.5 rounded bg-white/10 dark:bg-white/12 text-[10px] opacity-85 font-mono leading-none">
-                {formatShortcut(shortcut)}
-              </span>
+              <Kbd keys={shortcut} />
             )}
           </div>,
           document.body

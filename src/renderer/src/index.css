@@ -215,7 +215,7 @@
 /* ==================== Editorial Markdown Preview ==================== */
 .markdown-preview {
   user-select: text;
-  line-height: 1.75;
+  line-height: var(--mv-doc-line-height);
   font-size: var(--mv-font-size, 15px);
   color: var(--mv-text-primary);
   letter-spacing: 0.004em;
@@ -649,7 +649,7 @@
 /* ==================== Live Preview (WYSIWYG CodeMirror 6) ==================== */
 .cm-live-preview .cm-scroller {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  line-height: 1.75;
+  line-height: var(--mv-doc-line-height);
 }
 
 .editor-font-serif .cm-live-preview .cm-scroller {
@@ -1136,7 +1136,7 @@
 
 .mv-rich-prosemirror {
   font-size: var(--mv-font-size, 15px);
-  line-height: 1.75;
+  line-height: var(--mv-doc-line-height);
   color: var(--mv-text-primary);
   min-height: 360px;
   word-break: break-word;
@@ -1670,3 +1670,5 @@
   border-radius: 4px;
   animation: mv-heading-arrive 820ms ease-out;
 }
+
+:is(.mv-rich-prosemirror, .markdown-preview) > p { margin-block: 0 var(--mv-doc-para-gap); }

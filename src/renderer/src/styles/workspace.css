@@ -362,14 +362,14 @@
 }
 
 .mv-note-card {
-  padding: 8px 12px;
+  padding: var(--mv-card-py) 12px;
   border-radius: 10px;
   margin-bottom: 2px;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
 .mv-note-card-title {
-  font-size: 13px;
+  font-size: var(--mv-ui-font);
   line-height: 18px;
   font-weight: 600;
 }

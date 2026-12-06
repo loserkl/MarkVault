@@ -11,6 +11,7 @@ interface SegmentedControlProps<T extends string> {
   options: Array<SegmentedOption<T>>
   onChange: (value: T) => void
   className?: string
+  size?: 'sm' | 'md'
   fullWidth?: boolean
 }
 
@@ -20,6 +21,7 @@ export function SegmentedControl<T extends string>({
   options,
   onChange,
   className = '',
+  size = 'md',
   fullWidth = false
 }: SegmentedControlProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -34,7 +36,12 @@ export function SegmentedControl<T extends string>({
       setThumb(null)
       return
     }
-    setThumb({ left: el.offsetLeft, width: el.offsetWidth })
+    const measure = () => setThumb({ left: el.offsetLeft, width: el.offsetWidth })
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    if (containerRef.current) observer.observe(containerRef.current)
+    return () => observer.disconnect()
   }, [activeIdx, options.length, fullWidth])
 
   return (
@@ -42,7 +49,15 @@ export function SegmentedControl<T extends string>({
       ref={containerRef}
       role="tablist"
       aria-label={label}
-      className={`mv-control-track relative inline-flex items-center p-[3px] rounded-[9px] ${
+      onKeyDown={(event) => {
+        const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+        if (!step) return
+        event.preventDefault()
+        const index = (activeIdx + step + options.length) % options.length
+        onChange(options[index].value)
+        itemRefs.current[index]?.focus()
+      }}
+      className={`mv-control-track relative inline-flex items-center p-0.5 rounded-lg ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -53,7 +68,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`
           }}
-          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-[7px]"
+          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[7px]"
         />
       )}
       {options.map((opt, idx) => {
@@ -67,8 +82,9 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="tab"
             aria-selected={active}
+            tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-[1] px-2.5 h-[24px] rounded-[7px] text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
+            className={`mv-keyboard-focus relative z-[1] px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-[6px] text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active
