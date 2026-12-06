@@ -1,0 +1,395 @@
+import { useEffect, useRef, useState } from 'react'
+import { EditorState } from '@codemirror/state'
+import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { search, searchKeymap } from '@codemirror/search'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { GFM } from '@lezer/markdown'
+import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
+import { tags as lezerTags } from '@lezer/highlight'
+import type { Note } from '@shared/types'
+import type { SlashCommandItem } from './slashCommands'
+
+export interface SlashMenuState {
+  from: number
+  query: string
+  x: number
+  y: number
+  activeIdx: number
+}
+
+export interface SelectionBubbleState {
+  x: number
+  y: number
+}
+
+const tokenHighlightStyle = HighlightStyle.define([
+  { tag: lezerTags.heading, color: 'var(--mv-cm-heading)', fontWeight: '700' },
+  { tag: lezerTags.strong, color: 'var(--mv-cm-heading)', fontWeight: '700' },
+  { tag: lezerTags.emphasis, color: 'var(--mv-cm-emphasis)', fontStyle: 'italic' },
+  { tag: lezerTags.strikethrough, textDecoration: 'line-through', color: 'var(--mv-cm-muted)' },
+  { tag: lezerTags.link, color: 'var(--mv-fill-accent)' },
+  { tag: lezerTags.url, color: 'var(--mv-fill-accent)' },
+  { tag: lezerTags.monospace, color: 'var(--mv-cm-code)', backgroundColor: 'var(--mv-cm-code-bg)' },
+  { tag: lezerTags.quote, color: 'var(--mv-text-secondary)', fontStyle: 'italic' },
+  { tag: lezerTags.processingInstruction, color: 'var(--mv-cm-punct)' },
+  { tag: lezerTags.meta, color: 'var(--mv-cm-punct)' }
+])
+
+const tokenEditorTheme = EditorView.theme({
+  '&': { color: 'var(--mv-cm-text)' },
+  '.cm-cursor': { borderLeftColor: 'var(--mv-fill-accent)', borderLeftWidth: '2px' },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': {
+    backgroundColor: 'var(--mv-cm-selection)'
+  }
+})
+
+export function wrapSelection(
+  view: EditorView,
+  before: string,
+  after = '',
+  placeholderText = ''
+): boolean {
+  const { from, to } = view.state.selection.main
+  const selected = view.state.sliceDoc(from, to) || placeholderText
+  const insert = `${before}${selected}${after}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + before.length,
+      head: from + before.length + selected.length
+    }
+  })
+  view.focus()
+  return true
+}
+
+function readFileAsBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const str = String(reader.result || '')
+      const comma = str.indexOf(',')
+      resolve(comma >= 0 ? str.slice(comma + 1) : str)
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(file)
+  })
+}
+
+export function useCodeMirror(params: {
+  note: Note | null
+  enabled: boolean
+  isDark: boolean
+  containerRef: React.RefObject<HTMLDivElement | null>
+  previewRef: React.RefObject<HTMLDivElement | null>
+  slashCommands: SlashCommandItem[]
+  onChangeContent: (content: string) => void
+  onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}) {
+  const { note, enabled, isDark, containerRef, previewRef, slashCommands, onChangeContent, onToast } =
+    params
+
+  const viewRef = useRef<EditorView | null>(null)
+  const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
+  const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null)
+
+  const slashMenuRef = useRef(slashMenu)
+  slashMenuRef.current = slashMenu
+  const onChangeRef = useRef(onChangeContent)
+  onChangeRef.current = onChangeContent
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+  const slashCmdsRef = useRef(slashCommands)
+  slashCmdsRef.current = slashCommands
+
+  const syncPreviewToEditorScroll = (view: EditorView) => {
+    const previewEl = previewRef.current
+    if (!previewEl) return
+    const scroller = view.scrollDOM
+    const maxEditorScroll = scroller.scrollHeight - scroller.clientHeight
+    if (maxEditorScroll <= 0) return
+
+    if (scroller.scrollTop >= maxEditorScroll - 16) {
+      previewEl.scrollTop = previewEl.scrollHeight - previewEl.clientHeight
+      return
+    }
+
+    const topBlock = view.lineBlockAtHeight(scroller.scrollTop)
+    const topLine = view.state.doc.lineAt(topBlock.from).number - 1
+    const nodes = Array.from(previewEl.querySelectorAll<HTMLElement>('[data-source-line]'))
+    if (nodes.length === 0) {
+      const ratio = scroller.scrollTop / maxEditorScroll
+      previewEl.scrollTop = ratio * (previewEl.scrollHeight - previewEl.clientHeight)
+      return
+    }
+
+    let prevNode: HTMLElement | null = null
+    let prevLine = 0
+    let nextNode: HTMLElement | null = null
+    let nextLine = 0
+
+    for (const el of nodes) {
+      const l = parseInt(el.getAttribute('data-source-line') || '0', 10)
+      if (l <= topLine) {
+        prevNode = el
+        prevLine = l
+      } else {
+        nextNode = el
+        nextLine = l
+        break
+      }
+    }
+
+    if (prevNode && nextNode && nextLine > prevLine) {
+      const fraction = (topLine - prevLine) / (nextLine - prevLine)
+      const targetTop =
+        prevNode.offsetTop + fraction * (nextNode.offsetTop - prevNode.offsetTop) - 24
+      previewEl.scrollTop = Math.max(0, targetTop)
+    } else if (prevNode) {
+      previewEl.scrollTop = Math.max(0, prevNode.offsetTop - 24)
+    } else {
+      previewEl.scrollTop = 0
+    }
+  }
+
+  const handleInsertImageFiles = async (files: File[]) => {
+    const view = viewRef.current
+    if (!view) return
+    const imageFiles = files.filter((f) => f.type.startsWith('image/'))
+    if (imageFiles.length === 0) return
+
+    const inserts: string[] = []
+    for (const file of imageFiles) {
+      try {
+        const b64 = await readFileAsBase64(file)
+        const name = file.name || `paste-${Date.now()}.png`
+        const att = await window.api.saveAttachmentBuffer(b64, name, file.type)
+        inserts.push(`![${name}](${att.relPath})`)
+      } catch (err) {
+        onToastRef.current(
+          `保存图片失败：${err instanceof Error ? err.message : String(err)}`,
+          'error'
+        )
+      }
+    }
+
+    if (inserts.length > 0) {
+      const { from, to } = view.state.selection.main
+      const text = inserts.join('\n')
+      view.dispatch({
+        changes: { from, to, insert: text },
+        selection: { anchor: from + text.length }
+      })
+      onToastRef.current(`已插入 ${inserts.length} 张图片`, 'success')
+    }
+  }
+
+  useEffect(() => {
+    if (!note || !enabled || !containerRef.current) {
+      if (viewRef.current) {
+        viewRef.current.destroy()
+        viewRef.current = null
+      }
+      setSlashMenu(null)
+      setSelectionBubble(null)
+      return
+    }
+
+    const markdownShortcuts = keymap.of([
+      { key: 'Mod-b', run: (v) => wrapSelection(v, '**', '**', '加粗文本') },
+      { key: 'Mod-i', run: (v) => wrapSelection(v, '*', '*', '斜体文本') },
+      { key: 'Mod-e', run: (v) => wrapSelection(v, '`', '`', 'code') },
+      { key: 'Mod-Shift-h', run: (v) => wrapSelection(v, '==', '==', '高亮内容') },
+      { key: 'Mod-Shift-x', run: (v) => wrapSelection(v, '~~', '~~', '删除线') },
+      {
+        key: 'Mod-l',
+        run: (v) => {
+          const line = v.state.doc.lineAt(v.state.selection.main.from)
+          v.dispatch({ changes: { from: line.from, to: line.from, insert: '- [ ] ' } })
+          return true
+        }
+      }
+    ])
+
+    const state = EditorState.create({
+      doc: note.contentMd,
+      extensions: [
+        history(),
+        drawSelection(),
+        search({ top: true }),
+        EditorView.lineWrapping,
+        markdownShortcuts,
+        keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
+        markdown({ base: markdownLanguage, extensions: [GFM] }),
+        cmPlaceholder('开始书写，输入 / 插入内容'),
+        tokenEditorTheme,
+        syntaxHighlighting(tokenHighlightStyle),
+        EditorView.editable.of(!note.isDeleted),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            onChangeRef.current(update.state.doc.toString())
+          }
+
+          if (update.docChanged || update.selectionSet) {
+            const sel = update.state.selection.main
+
+            if (!sel.empty && !note.isDeleted) {
+              setSlashMenu(null)
+              const startCoords = update.view.coordsAtPos(sel.from)
+              const endCoords = update.view.coordsAtPos(sel.to)
+              if (startCoords && endCoords) {
+                const centerX = (startCoords.left + endCoords.right) / 2
+                const clampedX = Math.max(150, Math.min(window.innerWidth - 150, centerX))
+                const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
+                setSelectionBubble({ x: clampedX, y: topY })
+              }
+              return
+            } else {
+              setSelectionBubble(null)
+            }
+
+            const line = update.state.doc.lineAt(sel.head)
+            const beforeCursor = line.text.slice(0, sel.head - line.from)
+            const match = /(?:^|\s)(\/[^\s/]{0,20})$/.exec(beforeCursor)
+            if (match && !note.isDeleted) {
+              const slashStr = match[1]
+              const slashStart = sel.head - slashStr.length
+              const coords = update.view.coordsAtPos(sel.head)
+              if (coords) {
+                const clampedX = Math.min(coords.left, window.innerWidth - 280)
+                const clampedY =
+                  coords.bottom + 280 > window.innerHeight ? coords.top - 270 : coords.bottom + 6
+                setSlashMenu((prev) => ({
+                  from: slashStart,
+                  query: slashStr.slice(1),
+                  x: Math.max(12, clampedX),
+                  y: Math.max(56, clampedY),
+                  activeIdx: prev && prev.from === slashStart ? prev.activeIdx : 0
+                }))
+              }
+            } else {
+              setSlashMenu(null)
+            }
+          }
+        }),
+        EditorView.domEventHandlers({
+          keydown: (event, view) => {
+            const menu = slashMenuRef.current
+            if (!menu) return false
+            const q = menu.query.trim().toLowerCase()
+            const list = q
+              ? slashCmdsRef.current.filter(
+                  (c) =>
+                    c.label.toLowerCase().includes(q) ||
+                    c.keywords.toLowerCase().includes(q) ||
+                    c.desc.toLowerCase().includes(q)
+                )
+              : slashCmdsRef.current
+            if (list.length === 0) {
+              if (event.key === 'Escape') setSlashMenu(null)
+              return false
+            }
+            if (event.key === 'ArrowDown') {
+              event.preventDefault()
+              setSlashMenu((prev) =>
+                prev ? { ...prev, activeIdx: (prev.activeIdx + 1) % list.length } : null
+              )
+              return true
+            }
+            if (event.key === 'ArrowUp') {
+              event.preventDefault()
+              setSlashMenu((prev) =>
+                prev
+                  ? { ...prev, activeIdx: (prev.activeIdx - 1 + list.length) % list.length }
+                  : null
+              )
+              return true
+            }
+            if (event.key === 'Enter' || event.key === 'Tab') {
+              event.preventDefault()
+              const chosen = list[Math.min(menu.activeIdx, list.length - 1)]
+              if (chosen) {
+                chosen.action(view, menu.from, view.state.selection.main.head)
+                setSlashMenu(null)
+              }
+              return true
+            }
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              setSlashMenu(null)
+              return true
+            }
+            return false
+          },
+          paste: (event) => {
+            const items = event.clipboardData?.items
+            if (!items) return false
+            const imgFiles: File[] = []
+            for (const item of Array.from(items)) {
+              if (item.kind === 'file' && item.type.startsWith('image/')) {
+                const file = item.getAsFile()
+                if (file) imgFiles.push(file)
+              }
+            }
+            if (imgFiles.length > 0) {
+              event.preventDefault()
+              void handleInsertImageFiles(imgFiles)
+              return true
+            }
+            return false
+          },
+          drop: (event) => {
+            const files = Array.from(event.dataTransfer?.files || [])
+            const imgFiles = files.filter((f) => f.type.startsWith('image/'))
+            if (imgFiles.length > 0) {
+              event.preventDefault()
+              event.stopPropagation()
+              void handleInsertImageFiles(imgFiles)
+              return true
+            }
+            return false
+          }
+        })
+      ]
+    })
+
+    const view = new EditorView({ state, parent: containerRef.current })
+    viewRef.current = view
+
+    const onScroll = () => {
+      setSelectionBubble(null)
+      syncPreviewToEditorScroll(view)
+    }
+    view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
+
+    return () => {
+      view.scrollDOM.removeEventListener('scroll', onScroll)
+      view.destroy()
+      viewRef.current = null
+    }
+  }, [note?.id, note?.isDeleted, enabled, isDark])
+
+  // Sync external updates (e.g. remote sync reload) while preserving approximate line position
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || !note) return
+    const currentDoc = view.state.doc.toString()
+    if (currentDoc !== note.contentMd) {
+      const oldLineNum = view.state.doc.lineAt(view.state.selection.main.head).number
+      view.dispatch({
+        changes: { from: 0, to: currentDoc.length, insert: note.contentMd }
+      })
+      const targetLine = view.state.doc.line(Math.min(oldLineNum, view.state.doc.lines))
+      view.dispatch({ selection: { anchor: targetLine.from } })
+    }
+  }, [note?.contentMd])
+
+  return {
+    viewRef,
+    selectionBubble,
+    setSelectionBubble,
+    slashMenu,
+    setSlashMenu
+  }
+}

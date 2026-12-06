@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Search, FileText, X } from 'lucide-react'
 import type { SearchResult } from '@shared/types'
 import { formatRelativeTime } from '../utils/format'
+import { EmptyState, IconButton } from '../ui'
 
 interface QuickSearchModalProps {
   open: boolean
@@ -23,7 +25,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       setQuery('')
       setResults([])
       setActiveIndex(0)
-      return
     }
   }, [open])
 
@@ -57,6 +58,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
+      e.preventDefault()
       onClose()
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
@@ -70,65 +72,74 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     }
   }
 
-  return (
+  return createPortal(
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="全库搜索"
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-slate-950/45 backdrop-blur-[3px] flex items-start justify-center pt-[12vh] px-4"
+      className="fixed inset-0 z-[75] bg-overlay backdrop-blur-sm flex items-start justify-center pt-24 px-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
+        className="w-full max-w-xl bg-elevated rounded-xl shadow-modal border border-separator-strong overflow-hidden mv-animate-in"
       >
-        <div className="flex items-center gap-3 px-4 py-3 border-b border-slate-100 dark:border-slate-800">
-          <Search className="w-4 h-4 text-blue-500 shrink-0" />
+        <div className="h-12 flex items-center gap-3 px-4 border-b border-separator">
+          <Search className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
           <input
             autoFocus
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="全文检索笔记标题、正文、标签 (SQLite FTS5)..."
-            className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none select-text"
+            placeholder="搜索笔记标题、正文或标签…"
+            className="flex-1 bg-transparent text-callout text-primary placeholder:text-tertiary focus:outline-none select-text"
           />
-          <button
-            onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <IconButton label="关闭" shortcut="Esc" onClick={onClose}>
+            <X className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
         </div>
 
-        <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800/70">
+        <div className="max-h-96 overflow-y-auto divide-y divide-separator">
           {!query.trim() ? (
-            <div className="p-8 text-center text-xs text-slate-400">
-              输入关键词进行中英文全文毫秒级检索 · 使用 ↑↓ 选择，回车跳转
-            </div>
+            <EmptyState
+              compact
+              icon={<Search className="w-7 h-7" strokeWidth={1.5} />}
+              title="搜索全部笔记"
+              description="使用 ↑↓ 选择，回车跳转"
+            />
           ) : results.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-400">未找到匹配的笔记</div>
+            <EmptyState
+              compact
+              icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
+              title="未找到匹配的笔记"
+              description="换个关键词试试"
+            />
           ) : (
             results.map((item, idx) => (
               <button
                 key={item.note.id}
+                type="button"
                 onClick={() => {
                   onSelectNote(item.note.id)
                   onClose()
                 }}
                 onMouseEnter={() => setActiveIndex(idx)}
                 className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors ${
-                  idx === activeIndex ? 'bg-blue-50 dark:bg-blue-950/50' : ''
+                  idx === activeIndex ? 'bg-selected' : 'hover:bg-subtle'
                 }`}
               >
-                <FileText className="w-4 h-4 text-blue-500 mt-0.5 shrink-0" />
+                <FileText className="w-4 h-4 text-secondary mt-0.5 shrink-0" strokeWidth={1.75} />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                    <span className="text-callout font-medium text-primary truncate">
                       {item.note.title}
                     </span>
-                    <span className="text-[11px] text-slate-400 shrink-0">
+                    <span className="text-caption text-secondary shrink-0 tabular-nums">
                       {formatRelativeTime(item.note.updatedAt)}
                     </span>
                   </div>
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                  <p className="mt-1 text-footnote text-secondary line-clamp-2">
                     {item.snippet || item.note.summary}
                   </p>
                 </div>
@@ -137,6 +148,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   )
 }

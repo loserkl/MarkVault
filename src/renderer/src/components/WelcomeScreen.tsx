@@ -4,12 +4,12 @@ import {
   GitBranch,
   CheckCircle2,
   AlertCircle,
-  Loader2,
   Clock,
   ArrowRight,
   HardDrive
 } from 'lucide-react'
 import type { GitAuthType } from '@shared/types'
+import { Button, Select, TextField } from '../ui'
 
 interface WelcomeScreenProps {
   recentVaults: string[]
@@ -34,7 +34,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const [feedback, setFeedback] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const handleOpenOrCreateLocal = async () => {
-    const picked = await window.api.pickFolder('选择或新建本地笔记仓库文件夹')
+    const picked = await window.api.pickFolder('选择或新建本地仓库文件夹')
     if (!picked) return
     try {
       const res = await window.api.openVault(picked)
@@ -49,12 +49,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       const res = await window.api.openVault(vaultPath)
       onVaultOpened(res.vaultPath)
     } catch (err) {
-      setFeedback({ ok: false, msg: `打开失败: ${err instanceof Error ? err.message : String(err)}` })
+      setFeedback({
+        ok: false,
+        msg: `打开失败：${err instanceof Error ? err.message : String(err)}`
+      })
     }
   }
 
   const handlePickCloneTarget = async () => {
-    const picked = await window.api.pickFolder('选择一个空文件夹用于存放拉取的笔记仓库')
+    const picked = await window.api.pickFolder('选择一个空文件夹存放恢复的仓库')
     if (picked) setTargetDir(picked)
   }
 
@@ -82,7 +85,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   const handleClone = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!remoteUrl.trim() || !targetDir.trim()) {
-      setFeedback({ ok: false, msg: '请填写 Git 仓库地址并选择本地空文件夹' })
+      setFeedback({ ok: false, msg: '请填写仓库地址并选择本地空文件夹' })
       return
     }
     setCloning(true)
@@ -105,105 +108,109 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-[#f5f5f7] dark:bg-[#161618]">
-      {/* Draggable Titlebar */}
-      <div className={`h-[52px] shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-20' : 'pl-4'} pr-4`}>
-        <span className="text-[12px] font-medium text-[#86868b]">MarkVault · 本地优先 Markdown 笔记</span>
+    <div className="h-full w-full flex flex-col bg-sidebar">
+      <div
+        className={`h-[52px] shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-20' : 'pl-4'} pr-4`}
+      >
+        <span className="text-footnote font-medium text-secondary">MarkVault</span>
       </div>
 
       <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
         <div className="w-full max-w-2xl">
           <div className="text-center mb-8">
-            <div className="inline-flex flex-col items-center justify-start w-16 h-16 rounded-[18px] bg-white dark:bg-[#2c2c2e] shadow-[0_10px_28px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.5)] mb-4 overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12]">
-              <div className="w-full h-4 bg-gradient-to-b from-[#0A84FF] to-[#0066D6]" />
+            <div className="inline-flex flex-col items-center justify-start w-16 h-16 rounded-xl bg-elevated shadow-popover mb-4 overflow-hidden border border-separator-strong">
+              <div className="w-full h-4 bg-accent" />
               <div className="flex-1 flex items-center justify-center">
-                <span className="text-[24px] font-extrabold tracking-tight text-[#1d1d1f] dark:text-white leading-none">
-                  M
-                </span>
+                <span className="text-title text-primary leading-none">M</span>
               </div>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f] dark:text-white">
-              欢迎使用 MarkVault
-            </h1>
-            <p className="mt-2 text-[13.5px] text-[#6e6e73] dark:text-[#98989d]">
-              极致轻量 · 本地 SQLite 随 Git 定时同步 · 跨 macOS & Windows 无痛换机
+            <h1 className="text-title text-primary">欢迎使用 MarkVault</h1>
+            <p className="mt-2 text-body text-secondary">
+              本地优先的 Markdown 笔记，可通过 Git 在多台电脑间同步
             </p>
           </div>
 
           {feedback && (
             <div
-              className={`mb-5 px-4 py-3 rounded-xl text-sm flex items-start gap-2.5 border ${
+              className={`mb-5 px-4 py-3 rounded-lg text-footnote flex items-start gap-2 border ${
                 feedback.ok
-                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+                  ? 'bg-success-soft border-separator text-primary'
+                  : 'bg-danger-soft border-separator text-danger'
               }`}
             >
               {feedback.ok ? (
-                <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+                <CheckCircle2 className="w-4 h-4 text-success mt-0.5 shrink-0" strokeWidth={1.75} />
               ) : (
-                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+                <AlertCircle className="w-4 h-4 text-danger mt-0.5 shrink-0" strokeWidth={1.75} />
               )}
               <span className="break-all select-text">{feedback.msg}</span>
             </div>
           )}
 
           {mode === 'choice' ? (
-            <div className="space-y-5">
+            <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <button
-                  onClick={handleOpenOrCreateLocal}
-                  className="group text-left p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-blue-500 dark:hover:border-blue-500 hover:shadow-md transition-all"
+                  type="button"
+                  onClick={() => void handleOpenOrCreateLocal()}
+                  className="group text-left p-5 rounded-xl bg-elevated border border-separator-strong hover:border-accent transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                    <FolderOpen className="w-5 h-5" />
+                  <div className="w-10 h-10 rounded-lg bg-accent-soft text-accent flex items-center justify-center mb-3">
+                    <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
-                  <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center justify-between">
-                    <span>创建 / 打开本地仓库</span>
-                    <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all" />
+                  <div className="text-callout font-semibold text-primary flex items-center justify-between">
+                    <span>创建或打开本地仓库</span>
+                    <ArrowRight
+                      className="w-4 h-4 text-tertiary group-hover:text-accent transition-colors"
+                      strokeWidth={1.75}
+                    />
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    选择一个本地文件夹自动初始化 SQLite 数据库（data/notes.sqlite）与附件目录，随时可在设置中绑定 Gitee / GitHub。
+                  <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
+                    选择一个本地文件夹保存笔记与图片，之后可在设置中绑定远程仓库。
                   </p>
                 </button>
 
                 <button
+                  type="button"
                   onClick={() => {
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-emerald-500 dark:hover:border-emerald-500 hover:shadow-md transition-all"
+                  className="group text-left p-5 rounded-xl bg-elevated border border-separator-strong hover:border-accent transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-3 group-hover:scale-105 transition-transform">
-                    <GitBranch className="w-5 h-5" />
+                  <div className="w-10 h-10 rounded-lg bg-success-soft text-success flex items-center justify-center mb-3">
+                    <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
-                  <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center justify-between">
-                    <span>从 Git 仓库恢复（换电脑）</span>
-                    <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-500 group-hover:translate-x-0.5 transition-all" />
+                  <div className="text-callout font-semibold text-primary flex items-center justify-between">
+                    <span>从 Git 仓库恢复</span>
+                    <ArrowRight
+                      className="w-4 h-4 text-tertiary group-hover:text-accent transition-colors"
+                      strokeWidth={1.75}
+                    />
                   </div>
-                  <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    填入你的 Gitee / GitHub 笔记仓库与令牌，自动克隆 SQLite 数据库与所有图片到本地并秒级重建中文全文检索。
+                  <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
+                    从已有的 Gitee 或 GitHub 仓库拉取全部笔记与图片到这台电脑。
                   </p>
                 </button>
               </div>
 
               {recentVaults.length > 0 && (
-                <div className="p-4 rounded-2xl bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800">
-                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-2.5">
-                    <Clock className="w-3.5 h-3.5" />
-                    最近打开的仓库
+                <div className="p-4 rounded-xl bg-elevated border border-separator">
+                  <div className="text-caption font-medium text-secondary flex items-center gap-1.5 mb-2">
+                    <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    <span>最近打开的仓库</span>
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="space-y-1">
                     {recentVaults.map((vp) => (
                       <button
                         key={vp}
-                        onClick={() => handleOpenRecent(vp)}
-                        className="w-full text-left px-3 py-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
+                        type="button"
+                        onClick={() => void handleOpenRecent(vp)}
+                        className="w-full h-8 text-left px-2 rounded-md hover:bg-subtle flex items-center gap-2 transition-colors"
                       >
-                        <HardDrive className="w-4 h-4 text-slate-400 shrink-0" />
-                        <span className="text-sm text-slate-700 dark:text-slate-200 truncate flex-1">
-                          {vp}
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                        <HardDrive className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
+                        <span className="text-body text-primary truncate flex-1">{vp}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
                       </button>
                     ))}
                   </div>
@@ -213,139 +220,107 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           ) : (
             <form
               onSubmit={handleClone}
-              className="p-6 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm space-y-4"
+              className="p-6 rounded-xl bg-elevated border border-separator-strong space-y-4"
             >
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-                <div className="font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                  <GitBranch className="w-4 h-4 text-emerald-500" />
-                  从远程 Git 仓库恢复笔记
+              <div className="flex items-center justify-between border-b border-separator pb-3">
+                <div className="text-headline text-primary flex items-center gap-2">
+                  <GitBranch className="w-4 h-4 text-secondary" strokeWidth={1.75} />
+                  <span>从远程 Git 仓库恢复</span>
                 </div>
-                <button
-                  type="button"
+                <Button
+                  variant="plain"
+                  size="sm"
                   onClick={() => {
                     setMode('choice')
                     setFeedback(null)
                   }}
-                  className="text-xs text-slate-500 hover:text-slate-700 dark:hover:text-slate-200"
                 >
                   返回
-                </button>
+                </Button>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-2">
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    Git 仓库地址 (Gitee / GitHub / GitLab)
-                  </label>
-                  <input
-                    type="text"
+                  <TextField
+                    label="远程仓库地址"
                     value={remoteUrl}
                     onChange={(e) => setRemoteUrl(e.target.value)}
                     placeholder="https://gitee.com/yourname/my-notes.git"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
                   />
                 </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    分支名称
-                  </label>
-                  <input
-                    type="text"
-                    value={branch}
-                    onChange={(e) => setBranch(e.target.value)}
-                    placeholder="main / master"
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
-                  />
-                </div>
+                <TextField
+                  label="分支"
+                  value={branch}
+                  onChange={(e) => setBranch(e.target.value)}
+                  placeholder="main"
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                    认证方式
-                  </label>
-                  <select
-                    value={authType}
-                    onChange={(e) => setAuthType(e.target.value as GitAuthType)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  >
-                    <option value="https_token">HTTPS + 私人令牌 (推荐)</option>
-                    <option value="ssh">本机 SSH Key</option>
-                    <option value="none">无认证 (公开/本地仓库)</option>
-                  </select>
-                </div>
+                <Select
+                  label="认证方式"
+                  value={authType}
+                  onChange={(e) => setAuthType(e.target.value as GitAuthType)}
+                >
+                  <option value="https_token">HTTPS 私人令牌</option>
+                  <option value="ssh">本机 SSH Key</option>
+                  <option value="none">无认证</option>
+                </Select>
 
                 {authType === 'https_token' && (
                   <>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        用户名 (Gitee 必填)
-                      </label>
-                      <input
-                        type="text"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder="Gitee/GitHub 用户名"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                        私人令牌 (PAT)
-                      </label>
-                      <input
-                        type="password"
-                        value={token}
-                        onChange={(e) => setToken(e.target.value)}
-                        placeholder="将加密存入系统钥匙串"
-                        className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
-                      />
-                    </div>
+                    <TextField
+                      label="用户名"
+                      value={username}
+                      onChange={(e) => setUsername(e.target.value)}
+                      placeholder="Gitee / GitHub 用户名"
+                    />
+                    <TextField
+                      label="私人令牌"
+                      type="password"
+                      value={token}
+                      onChange={(e) => setToken(e.target.value)}
+                      placeholder="保存在系统钥匙串"
+                    />
                   </>
                 )}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
-                  本地存放文件夹（请选空目录）
+              <div className="space-y-1">
+                <label className="block text-footnote font-medium text-secondary">
+                  本地存放文件夹（空目录）
                 </label>
                 <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={targetDir}
-                    onChange={(e) => setTargetDir(e.target.value)}
-                    placeholder="点击右侧选择本地目标文件夹..."
-                    className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 focus:outline-none focus:ring-2 focus:ring-blue-500 select-text"
-                  />
-                  <button
-                    type="button"
-                    onClick={handlePickCloneTarget}
-                    className="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  >
-                    选择目录
-                  </button>
+                  <div className="flex-1">
+                    <TextField
+                      value={targetDir}
+                      onChange={(e) => setTargetDir(e.target.value)}
+                      placeholder="选择目标文件夹…"
+                    />
+                  </div>
+                  <Button variant="secondary" onClick={() => void handlePickCloneTarget()}>
+                    选择文件夹
+                  </Button>
                 </div>
               </div>
 
               <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={handleTestConnection}
-                  disabled={testing || !remoteUrl.trim()}
-                  className="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50 flex items-center gap-1.5"
+                <Button
+                  variant="secondary"
+                  loading={testing}
+                  disabled={!remoteUrl.trim()}
+                  onClick={() => void handleTestConnection()}
                 >
-                  {testing && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                   测试连接
-                </button>
-
-                <button
+                </Button>
+                <Button
                   type="submit"
-                  disabled={cloning || !remoteUrl.trim() || !targetDir.trim()}
-                  className="px-5 py-2 text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 flex items-center gap-1.5 shadow-sm"
+                  variant="primary"
+                  loading={cloning}
+                  disabled={!remoteUrl.trim() || !targetDir.trim()}
                 >
-                  {cloning && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {cloning ? '正在拉取并恢复...' : '拉取并恢复全部笔记'}
-                </button>
+                  {cloning ? '正在恢复…' : '拉取并恢复'}
+                </Button>
               </div>
             </form>
           )}

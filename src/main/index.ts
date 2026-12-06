@@ -221,7 +221,7 @@ function buildAppMenu(): void {
               { role: 'about' as const, label: '关于 MarkVault' },
               { type: 'separator' as const },
               {
-                label: '偏好设置...',
+                label: '偏好设置…',
                 accelerator: 'CmdOrCtrl+,',
                 click: () => sendToRenderer('menu:action', 'open-settings')
               },
@@ -244,34 +244,46 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu:action', 'new-note')
         },
         {
-          label: '快速搜索',
+          label: '从模板新建…',
+          click: () => sendToRenderer('menu:action', 'new-from-template')
+        },
+        {
+          label: '全库搜索',
           accelerator: 'CmdOrCtrl+K',
           click: () => sendToRenderer('menu:action', 'quick-search')
         },
         { type: 'separator' },
         {
-          label: '导入 Word (.docx / .doc)...',
-          click: () => sendToRenderer('menu:action', 'import-word')
+          label: '导入文件…',
+          click: () => sendToRenderer('menu:action', 'import-any')
         },
         {
-          label: '导入 Markdown 文件...',
-          click: () => sendToRenderer('menu:action', 'import-md-files')
-        },
-        {
-          label: '导入 Markdown 文件夹...',
+          label: '导入 Markdown 文件夹…',
           click: () => sendToRenderer('menu:action', 'import-md-folder')
         },
         { type: 'separator' },
         {
-          label: '立即同步到 Git',
-          accelerator: 'CmdOrCtrl+Shift+S',
-          click: () => sendToRenderer('menu:action', 'sync-now')
+          label: '导出',
+          submenu: [
+            {
+              label: '导出 Markdown (.md)…',
+              click: () => sendToRenderer('menu:action', 'export-md')
+            },
+            {
+              label: '导出 Word (.docx)…',
+              click: () => sendToRenderer('menu:action', 'export-docx')
+            },
+            {
+              label: '导出 PDF (.pdf)…',
+              click: () => sendToRenderer('menu:action', 'export-pdf')
+            }
+          ]
         },
         ...(!isMac
           ? [
               { type: 'separator' as const },
               {
-                label: '设置',
+                label: '设置…',
                 accelerator: 'CmdOrCtrl+,',
                 click: () => sendToRenderer('menu:action', 'open-settings')
               },
@@ -293,16 +305,61 @@ function buildAppMenu(): void {
       ]
     },
     {
-      label: '视图',
+      label: '显示',
       submenu: [
-        { role: 'reload', label: '刷新' },
-        { role: 'toggleDevTools', label: '开发者工具' },
+        {
+          label: '写作视图',
+          accelerator: 'CmdOrCtrl+1',
+          click: () => sendToRenderer('menu:action', 'view-edit')
+        },
+        {
+          label: '双栏视图',
+          accelerator: 'CmdOrCtrl+2',
+          click: () => sendToRenderer('menu:action', 'view-split')
+        },
+        {
+          label: '阅读视图',
+          accelerator: 'CmdOrCtrl+3',
+          click: () => sendToRenderer('menu:action', 'view-preview')
+        },
         { type: 'separator' },
-        { role: 'resetZoom', label: '重置缩放' },
+        {
+          label: '专注模式',
+          accelerator: 'CmdOrCtrl+\\',
+          click: () => sendToRenderer('menu:action', 'toggle-zen')
+        },
+        {
+          label: '切换浅色 / 深色外观',
+          click: () => sendToRenderer('menu:action', 'toggle-theme')
+        },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: '全屏' }
+        { role: 'togglefullscreen', label: '进入全屏幕' },
+        { type: 'separator' },
+        { role: 'reload', label: '重新加载' },
+        { role: 'toggleDevTools', label: '开发者工具' }
+      ]
+    },
+    {
+      label: '同步',
+      submenu: [
+        {
+          label: '立即同步',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => sendToRenderer('menu:action', 'sync-now')
+        },
+        {
+          label: '暂停 / 恢复同步',
+          click: () => sendToRenderer('menu:action', 'toggle-sync-pause')
+        },
+        { type: 'separator' },
+        {
+          label: '查看同步日志…',
+          click: () => sendToRenderer('menu:action', 'open-sync-logs')
+        }
       ]
     },
     {
@@ -310,6 +367,20 @@ function buildAppMenu(): void {
       submenu: [
         { role: 'minimize', label: '最小化' },
         { role: 'close', label: '关闭窗口' }
+      ]
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '快捷键说明',
+          accelerator: 'CmdOrCtrl+/',
+          click: () => sendToRenderer('menu:action', 'open-shortcuts')
+        },
+        {
+          label: '使用指南',
+          click: () => sendToRenderer('menu:action', 'open-help')
+        }
       ]
     }
   ]
@@ -327,7 +398,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     title: 'MarkVault',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',

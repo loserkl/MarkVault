@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react'
+import React, { useRef, useState } from 'react'
 import {
   SquarePen,
   Pin,
@@ -17,7 +17,18 @@ import {
   FileText
 } from 'lucide-react'
 import type { Folder, NoteSummary } from '@shared/types'
+import type { NoteSortBy } from '../hooks/useVault'
 import { formatRelativeTime } from '../utils/format'
+import {
+  Button,
+  EmptyState,
+  IconButton,
+  Kbd,
+  MenuItem,
+  MenuSection,
+  MenuSeparator,
+  PortalMenu
+} from '../ui'
 
 interface NoteListProps {
   width: number
@@ -29,12 +40,13 @@ interface NoteListProps {
   selectedNoteId: string | null
   isTrashView: boolean
   filterText: string
-  sortBy: 'updated_at' | 'created_at' | 'title'
+  sortBy: NoteSortBy
   onExpandSidebar: () => void
   onOpenGlobalSearch: () => void
   onFilterTextChange: (val: string) => void
-  onSortByChange: (val: 'updated_at' | 'created_at' | 'title') => void
+  onSortByChange: (val: NoteSortBy) => void
   onSelectNote: (id: string) => void
+  onFocusEditor: () => void
   onCreateNote: () => void
   onOpenTemplates: () => void
   onImportAny: () => void
@@ -43,9 +55,15 @@ interface NoteListProps {
   onToggleFavorite: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
   onMoveNoteToFolder: (noteId: string, folderId: string | null) => void
-  onDeleteNote: (id: string) => void
+  onDeleteNote: (note: NoteSummary) => void
   onRestoreNote: (id: string) => void
   onEmptyTrash: () => void
+}
+
+const SORT_LABELS: Record<NoteSortBy, string> = {
+  updated_at: '按修改时间',
+  created_at: '按创建时间',
+  title: '按标题排序'
 }
 
 export const NoteList: React.FC<NoteListProps> = ({
@@ -64,6 +82,7 @@ export const NoteList: React.FC<NoteListProps> = ({
   onFilterTextChange,
   onSortByChange,
   onSelectNote,
+  onFocusEditor,
   onCreateNote,
   onOpenTemplates,
   onImportAny,
@@ -80,218 +99,144 @@ export const NoteList: React.FC<NoteListProps> = ({
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
   const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
 
-  useEffect(() => {
-    const closeAll = () => {
-      setComposeMenuOpen(false)
-      setSortMenuOpen(false)
-      setCtxMenu(null)
-    }
-    window.addEventListener('click', closeAll)
-    return () => window.removeEventListener('click', closeAll)
-  }, [])
+  const composeBtnRef = useRef<HTMLButtonElement | null>(null)
+  const sortBtnRef = useRef<HTMLButtonElement | null>(null)
 
-  const sortLabels: Record<'updated_at' | 'created_at' | 'title', string> = {
-    updated_at: '按修改时间',
-    created_at: '按创建时间',
-    title: '按标题排序'
+  const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (notes.length === 0) return
+    const idx = notes.findIndex((n) => n.id === selectedNoteId)
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault()
+      const next = notes[Math.min(notes.length - 1, idx + 1)]
+      if (next) onSelectNote(next.id)
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault()
+      const prev = notes[Math.max(0, idx - 1)]
+      if (prev) onSelectNote(prev.id)
+    } else if (e.key === 'Enter' && selectedNoteId) {
+      e.preventDefault()
+      onFocusEditor()
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNoteId && !isTrashView) {
+      const curr = notes[idx]
+      if (curr) {
+        e.preventDefault()
+        onDeleteNote(curr)
+      }
+    }
   }
 
   return (
     <section
       style={{ width: `${width}px` }}
-      className="shrink-0 h-full flex flex-col bg-[#fafafa] dark:bg-[#161618] border-r border-black/[0.08] dark:border-white/[0.08] relative"
+      className="shrink-0 h-full flex flex-col bg-list border-r border-separator relative"
     >
-      {/* Unified 52px Apple Column Header */}
+      {/* 52px Unified Apple Column Header */}
       <div
-        className={`relative z-30 h-[52px] shrink-0 titlebar-drag flex items-center justify-between gap-2 border-b border-black/[0.06] dark:border-white/[0.06] ${
-          sidebarCollapsed && isMac ? 'pl-[80px] pr-3' : 'px-3.5'
+        className={`h-[52px] shrink-0 titlebar-drag flex items-center justify-between gap-2 border-b border-separator ${
+          sidebarCollapsed && isMac ? 'pl-20 pr-3' : 'px-3'
         }`}
       >
-        <div className="flex items-center gap-1.5 min-w-0 titlebar-no-drag">
+        <div className="flex items-center gap-2 min-w-0 titlebar-no-drag">
           {sidebarCollapsed && (
-            <button
-              title="展开侧边栏"
-              onClick={onExpandSidebar}
-              className="p-1.5 -ml-1 rounded-lg text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.06] dark:hover:bg-white/[0.08]"
-            >
-              <PanelLeft className="w-4 h-4" />
-            </button>
+            <IconButton label="展开侧边栏" onClick={onExpandSidebar}>
+              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
           )}
-          <h2 className="text-[14.5px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white truncate">
-            {title}
-          </h2>
-          <span className="text-[12px] text-[#86868b] tabular-nums">{notes.length}</span>
+          <h2 className="text-headline text-primary truncate">{title}</h2>
+          <span className="text-footnote text-secondary tabular-nums">{notes.length}</span>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0 titlebar-no-drag">
+        <div className="flex items-center gap-0.5 shrink-0 titlebar-no-drag">
           {isTrashView ? (
             notes.length > 0 && (
-              <button
-                onClick={onEmptyTrash}
-                className="text-[12px] px-2.5 py-1 rounded-lg text-[#FF3B30] hover:bg-[#FF3B30]/10 font-medium transition-colors"
-              >
-                清倒废纸篓
-              </button>
+              <Button variant="plain" size="sm" className="text-danger" onClick={onEmptyTrash}>
+                清空废纸篓
+              </Button>
             )
           ) : (
             <>
-              <button
-                onClick={onCreateNote}
-                title="新建笔记 (Cmd/Ctrl + N)"
-                className="p-1.5 rounded-lg text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
+              <IconButton label="新建笔记" shortcut="Mod+N" onClick={onCreateNote}>
+                <SquarePen className="w-4 h-4" strokeWidth={1.75} />
+              </IconButton>
+              <IconButton
+                ref={composeBtnRef}
+                label="从模板新建或导入文件"
+                active={composeMenuOpen}
+                onClick={() => setComposeMenuOpen((v) => !v)}
               >
-                <SquarePen className="w-[16px] h-[16px]" />
-              </button>
-
-              <div className="relative">
-                <button
-                  title="从模板新建或导入外部文档"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setComposeMenuOpen((v) => !v)
-                    setSortMenuOpen(false)
-                  }}
-                  className="p-1 rounded-lg text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
-                >
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-                {composeMenuOpen && (
-                  <div
-                    onClick={(e) => e.stopPropagation()}
-                    className="absolute right-0 top-full mt-1.5 w-56 rounded-xl bg-white dark:bg-[#2c2c2e] shadow-[0_12px_32px_rgba(0,0,0,0.16)] dark:shadow-[0_14px_36px_rgba(0,0,0,0.6)] ring-1 ring-black/[0.08] dark:ring-white/[0.12] p-1 z-50 text-[12.5px]"
-                  >
-                    <button
-                      onClick={() => {
-                        setComposeMenuOpen(false)
-                        onCreateNote()
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2 transition-colors"
-                    >
-                      <SquarePen className="w-3.5 h-3.5" />
-                      <span>新建空白笔记</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setComposeMenuOpen(false)
-                        onOpenTemplates()
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2 transition-colors"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>从模板新建...</span>
-                    </button>
-                    <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
-                    <button
-                      onClick={() => {
-                        setComposeMenuOpen(false)
-                        onImportAny()
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2 transition-colors"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>导入文档 (Word/Excel/PDF...)</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setComposeMenuOpen(false)
-                        onImportFolder()
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2 transition-colors"
-                    >
-                      <FolderInput className="w-3.5 h-3.5" />
-                      <span>导入 Markdown 文件夹...</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+                <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
+              </IconButton>
             </>
           )}
         </div>
       </div>
 
-      {/* Apple-Style Compact Search + Sort Row */}
-      <div className="relative z-20 px-3 py-2 flex items-center gap-1.5 border-b border-black/[0.05] dark:border-white/[0.06]">
+      {/* Search + Sort Bar */}
+      <div className="px-3 py-2 flex items-center gap-2 border-b border-separator">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-[#86868b] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search
+            className="w-3.5 h-3.5 text-secondary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            strokeWidth={1.75}
+          />
           <input
             type="text"
             value={filterText}
             onChange={(e) => onFilterTextChange(e.target.value)}
             placeholder="搜索"
-            className="w-full pl-8 pr-11 py-[5px] text-[12.5px] rounded-[8px] bg-black/[0.05] dark:bg-white/[0.07] text-[#1d1d1f] dark:text-white placeholder:text-[#86868b] focus:bg-white dark:focus:bg-[#2c2c2e] focus:ring-2 focus:ring-[#007AFF]/40 focus:outline-none transition-all select-text"
+            className="w-full h-7 pl-8 pr-11 text-footnote rounded-md bg-subtle text-primary placeholder:text-tertiary focus:bg-window focus:ring-2 focus:ring-accent/30 focus:outline-none transition-colors select-text"
           />
           <button
             type="button"
+            aria-label="打开全库搜索"
             onClick={onOpenGlobalSearch}
-            title="打开全库极速检索 (Cmd/Ctrl + K)"
-            className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[10px] px-1.5 py-0.5 rounded bg-black/[0.06] dark:bg-white/[0.1] text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white font-mono"
+            className="absolute right-1.5 top-1/2 -translate-y-1/2"
           >
-            {isMac ? '⌘K' : '^K'}
+            <Kbd keys="Mod+K" isMac={isMac} />
           </button>
         </div>
 
-        <div className="relative">
-          <button
-            title={`排序：${sortLabels[sortBy]}`}
-            onClick={(e) => {
-              e.stopPropagation()
-              setSortMenuOpen((v) => !v)
-              setComposeMenuOpen(false)
-            }}
-            className="p-1.5 rounded-[8px] text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.08] transition-colors"
-          >
-            <ArrowUpDown className="w-3.5 h-3.5" />
-          </button>
-          {sortMenuOpen && (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="absolute right-0 top-full mt-1 w-32 rounded-xl bg-white dark:bg-[#2c2c2e] shadow-[0_12px_32px_rgba(0,0,0,0.16)] ring-1 ring-black/[0.08] dark:ring-white/[0.12] p-1 z-50 text-[12px]"
-            >
-              {(['updated_at', 'created_at', 'title'] as const).map((key) => (
-                <button
-                  key={key}
-                  onClick={() => {
-                    onSortByChange(key)
-                    setSortMenuOpen(false)
-                  }}
-                  className={`w-full px-2.5 py-1.5 rounded-lg text-left transition-colors ${
-                    sortBy === key
-                      ? 'bg-[#007AFF] text-white font-medium'
-                      : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
-                  }`}
-                >
-                  {sortLabels[key]}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+        <IconButton
+          ref={sortBtnRef}
+          label={`排序：${SORT_LABELS[sortBy]}`}
+          active={sortMenuOpen}
+          onClick={() => setSortMenuOpen((v) => !v)}
+        >
+          <ArrowUpDown className="w-4 h-4" strokeWidth={1.75} />
+        </IconButton>
       </div>
 
-      {/* Note List — Calm Apple Notes Typography & Clean Cards */}
-      <div className="flex-1 overflow-y-auto px-2.5 py-2 space-y-1">
+      {/* Scrollable Note List with Keyboard Navigation */}
+      <div
+        tabIndex={0}
+        onKeyDown={handleListKeyDown}
+        className="flex-1 overflow-y-auto px-2 py-2 space-y-1 focus:outline-none"
+      >
         {notes.length === 0 ? (
-          <div className="h-full flex flex-col items-center justify-center p-6 text-center text-[#86868b]">
-            <FileText className="w-8 h-8 mb-2.5 opacity-30" />
-            <p className="text-[13px]">{isTrashView ? '废纸篓是空的' : '暂无笔记'}</p>
-            {!isTrashView && (
-              <div className="mt-3 flex items-center gap-2">
-                <button
-                  onClick={onCreateNote}
-                  className="text-[12px] font-medium text-[#007AFF] hover:underline"
-                >
-                  新建笔记
-                </button>
-                <span className="opacity-30">·</span>
-                <button
-                  onClick={onOpenTemplates}
-                  className="text-[12px] font-medium text-[#007AFF] hover:underline"
-                >
-                  从模板创建
-                </button>
-              </div>
-            )}
-          </div>
+          <EmptyState
+            compact
+            icon={<FileText className="w-8 h-8" strokeWidth={1.5} />}
+            title={
+              filterText.trim()
+                ? '没有匹配的笔记'
+                : isTrashView
+                  ? '废纸篓为空'
+                  : '暂无笔记'
+            }
+            description={filterText.trim() ? '换个关键词试试' : undefined}
+            actions={
+              !isTrashView && !filterText.trim() ? (
+                <>
+                  <Button variant="primary" size="sm" onClick={onCreateNote}>
+                    新建笔记
+                  </Button>
+                  <Button variant="secondary" size="sm" onClick={onOpenTemplates}>
+                    从模板新建
+                  </Button>
+                </>
+              ) : undefined
+            }
+          />
         ) : (
           notes.map((note) => {
             const isSelected = note.id === selectedNoteId
@@ -304,66 +249,51 @@ export const NoteList: React.FC<NoteListProps> = ({
                   e.dataTransfer.effectAllowed = 'move'
                 }}
                 onClick={() => onSelectNote(note.id)}
+                onDoubleClick={() => onFocusEditor()}
                 onContextMenu={(e) => {
                   e.preventDefault()
-                  const x = Math.min(e.clientX, window.innerWidth - 200)
-                  const y = Math.min(e.clientY, window.innerHeight - 260)
-                  setCtxMenu({ note, x, y })
+                  setCtxMenu({ note, x: e.clientX, y: e.clientY })
                 }}
-                className={`group relative px-3.5 py-2.5 rounded-[10px] cursor-pointer transition-colors ${
-                  isSelected
-                    ? 'bg-[#007AFF]/[0.12] dark:bg-[#0A84FF]/[0.24]'
-                    : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
+                className={`min-h-[64px] px-3 py-2.5 rounded-md cursor-pointer transition-colors select-none ${
+                  isSelected ? 'bg-selected' : 'hover:bg-subtle'
                 }`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">
                   {note.isPinned && (
-                    <Pin className="w-3 h-3 text-[#007AFF] dark:text-[#0A84FF] shrink-0 fill-current" />
+                    <Pin
+                      className="w-3.5 h-3.5 text-accent shrink-0 fill-current"
+                      strokeWidth={1.75}
+                    />
                   )}
                   {note.isConflictCopy && (
-                    <AlertTriangle className="w-3.5 h-3.5 text-[#FF9F0A] shrink-0" />
+                    <AlertTriangle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
                   )}
-                  <h3
-                    className={`text-[13.5px] font-semibold truncate flex-1 ${
-                      isSelected
-                        ? 'text-[#004085] dark:text-white'
-                        : 'text-[#1d1d1f] dark:text-[#f5f5f7]'
-                    }`}
-                  >
+                  <h3 className="text-callout font-semibold text-primary truncate flex-1">
                     {note.title || '无标题笔记'}
                   </h3>
                   {note.isFavorite && (
-                    <Star className="w-3 h-3 text-[#FF9F0A] fill-[#FF9F0A] shrink-0" />
+                    <Star
+                      className="w-3.5 h-3.5 text-warning fill-current shrink-0"
+                      strokeWidth={1.75}
+                    />
                   )}
                 </div>
 
-                <div className="mt-1 flex items-baseline gap-2 text-[12px]">
-                  <span
-                    className={`shrink-0 tabular-nums text-[11.5px] ${
-                      isSelected ? 'text-[#0066cc]/80 dark:text-white/75' : 'text-[#86868b]'
-                    }`}
-                  >
+                <div className="mt-1 flex items-baseline gap-2 text-footnote">
+                  <span className="shrink-0 tabular-nums text-caption text-secondary">
                     {formatRelativeTime(note.updatedAt)}
                   </span>
-                  <span
-                    className={`truncate ${
-                      isSelected ? 'text-[#1d1d1f]/70 dark:text-white/65' : 'text-[#86868b]'
-                    }`}
-                  >
+                  <span className="truncate text-secondary">
                     {note.summary || '没有其他文本'}
                   </span>
                 </div>
 
                 {note.tags.length > 0 && (
-                  <div className="mt-1.5 flex items-center gap-1.5 overflow-hidden">
+                  <div className="mt-1.5 flex items-center gap-1 overflow-hidden">
                     {note.tags.slice(0, 3).map((t) => (
                       <span
                         key={t.id}
-                        className={`text-[10.5px] px-1.5 py-[1px] rounded-md truncate max-w-[80px] ${
-                          isSelected
-                            ? 'bg-[#007AFF]/15 text-[#0055b3] dark:bg-white/15 dark:text-white/90'
-                            : 'bg-black/[0.05] dark:bg-white/[0.08] text-[#6e6e73] dark:text-[#aeaeb2]'
-                        }`}
+                        className="text-caption px-1.5 py-0.5 rounded-sm truncate max-w-[80px] bg-subtle text-secondary"
                       >
                         #{t.name}
                       </span>
@@ -376,104 +306,114 @@ export const NoteList: React.FC<NoteListProps> = ({
         )}
       </div>
 
-      {/* macOS-Style Right-Click Context Menu */}
-      {ctxMenu && (
-        <div
-          onClick={(e) => e.stopPropagation()}
-          style={{ left: `${ctxMenu.x}px`, top: `${ctxMenu.y}px` }}
-          className="fixed z-[65] w-48 rounded-xl bg-white/95 dark:bg-[#2c2c2e]/95 backdrop-blur-xl shadow-[0_14px_38px_rgba(0,0,0,0.2)] ring-1 ring-black/[0.1] dark:ring-white/[0.14] p-1 text-[12.5px] text-[#1d1d1f] dark:text-[#f5f5f7]"
-        >
-          {isTrashView ? (
-            <button
-              onClick={() => {
-                onRestoreNote(ctxMenu.note.id)
-                setCtxMenu(null)
-              }}
-              className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>放回原处</span>
-            </button>
+      {/* Portal: Compose / Template / Import Menu */}
+      <PortalMenu
+        open={composeMenuOpen}
+        anchorEl={composeBtnRef.current}
+        align="right"
+        widthClass="w-56"
+        onClose={() => setComposeMenuOpen(false)}
+      >
+        <MenuItem
+          icon={<SquarePen className="w-4 h-4" strokeWidth={1.75} />}
+          label="新建空白笔记"
+          shortcut="Mod+N"
+          onSelect={onCreateNote}
+        />
+        <MenuItem
+          icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
+          label="从模板新建…"
+          onSelect={onOpenTemplates}
+        />
+        <MenuSeparator />
+        <MenuItem
+          icon={<Upload className="w-4 h-4" strokeWidth={1.75} />}
+          label="导入文件…"
+          onSelect={onImportAny}
+        />
+        <MenuItem
+          icon={<FolderInput className="w-4 h-4" strokeWidth={1.75} />}
+          label="导入 Markdown 文件夹…"
+          onSelect={onImportFolder}
+        />
+      </PortalMenu>
+
+      {/* Portal: Sort Menu */}
+      <PortalMenu
+        open={sortMenuOpen}
+        anchorEl={sortBtnRef.current}
+        align="right"
+        widthClass="w-36"
+        onClose={() => setSortMenuOpen(false)}
+      >
+        {(['updated_at', 'created_at', 'title'] as const).map((key) => (
+          <MenuItem
+            key={key}
+            label={SORT_LABELS[key]}
+            checked={sortBy === key}
+            onSelect={() => onSortByChange(key)}
+          />
+        ))}
+      </PortalMenu>
+
+      {/* Portal: Right-Click Context Menu */}
+      <PortalMenu
+        open={Boolean(ctxMenu)}
+        point={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : null}
+        widthClass="w-48"
+        onClose={() => setCtxMenu(null)}
+      >
+        {ctxMenu &&
+          (isTrashView ? (
+            <MenuItem
+              icon={<RotateCcw className="w-4 h-4" strokeWidth={1.75} />}
+              label="放回原处"
+              onSelect={() => onRestoreNote(ctxMenu.note.id)}
+            />
           ) : (
             <>
-              <button
-                onClick={() => {
-                  onTogglePin(ctxMenu.note)
-                  setCtxMenu(null)
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2"
-              >
-                <Pin className="w-3.5 h-3.5" />
-                <span>{ctxMenu.note.isPinned ? '取消置顶' : '置顶笔记'}</span>
-              </button>
-              <button
-                onClick={() => {
-                  onToggleFavorite(ctxMenu.note)
-                  setCtxMenu(null)
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2"
-              >
-                <Star className="w-3.5 h-3.5" />
-                <span>{ctxMenu.note.isFavorite ? '取消收藏' : '加入收藏夹'}</span>
-              </button>
-              <button
-                onClick={() => {
-                  onDuplicateNote(ctxMenu.note.id)
-                  setCtxMenu(null)
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left hover:bg-[#007AFF] hover:text-white flex items-center gap-2"
-              >
-                <Copy className="w-3.5 h-3.5" />
-                <span>创建副本</span>
-              </button>
-
+              <MenuItem
+                icon={<Pin className="w-4 h-4" strokeWidth={1.75} />}
+                label={ctxMenu.note.isPinned ? '取消置顶' : '置顶笔记'}
+                onSelect={() => onTogglePin(ctxMenu.note)}
+              />
+              <MenuItem
+                icon={<Star className="w-4 h-4" strokeWidth={1.75} />}
+                label={ctxMenu.note.isFavorite ? '取消收藏' : '加入收藏夹'}
+                onSelect={() => onToggleFavorite(ctxMenu.note)}
+              />
+              <MenuItem
+                icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
+                label="创建副本"
+                onSelect={() => onDuplicateNote(ctxMenu.note.id)}
+              />
               {folders.length > 0 && (
                 <>
-                  <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
-                  <div className="px-2.5 py-1 text-[10.5px] font-medium text-[#86868b]">
-                    移动到文件夹
-                  </div>
-                  <div className="max-h-28 overflow-y-auto">
-                    <button
-                      onClick={() => {
-                        onMoveNoteToFolder(ctxMenu.note.id, null)
-                        setCtxMenu(null)
-                      }}
-                      className="w-full px-2.5 py-1 rounded-lg text-left hover:bg-[#007AFF] hover:text-white truncate text-[12px]"
-                    >
-                      根目录
-                    </button>
-                    {folders.map((f) => (
-                      <button
-                        key={f.id}
-                        onClick={() => {
-                          onMoveNoteToFolder(ctxMenu.note.id, f.id)
-                          setCtxMenu(null)
-                        }}
-                        className="w-full px-2.5 py-1 rounded-lg text-left hover:bg-[#007AFF] hover:text-white truncate text-[12px]"
-                      >
-                        {f.name}
-                      </button>
-                    ))}
-                  </div>
+                  <MenuSeparator />
+                  <MenuSection title="移动到文件夹" />
+                  <MenuItem
+                    label="根目录"
+                    onSelect={() => onMoveNoteToFolder(ctxMenu.note.id, null)}
+                  />
+                  {folders.map((f) => (
+                    <MenuItem
+                      key={f.id}
+                      label={f.name}
+                      onSelect={() => onMoveNoteToFolder(ctxMenu.note.id, f.id)}
+                    />
+                  ))}
                 </>
               )}
-
-              <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
-              <button
-                onClick={() => {
-                  onDeleteNote(ctxMenu.note.id)
-                  setCtxMenu(null)
-                }}
-                className="w-full px-2.5 py-1.5 rounded-lg text-left text-[#FF3B30] hover:bg-[#FF3B30] hover:text-white flex items-center gap-2"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>移到废纸篓</span>
-              </button>
+              <MenuSeparator />
+              <MenuItem
+                icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}
+                label="移到废纸篓"
+                danger
+                onSelect={() => onDeleteNote(ctxMenu.note)}
+              />
             </>
-          )}
-        </div>
-      )}
+          ))}
+      </PortalMenu>
     </section>
   )
 }
