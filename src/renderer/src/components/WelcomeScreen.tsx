@@ -108,7 +108,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-sidebar mv-ambient-hero">
+    <div className="h-full w-full flex flex-col bg-shell mv-ambient-hero">
       <div
         className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[78px]' : 'pl-4'} pr-4`}
       >
@@ -118,13 +118,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
         <div className="w-full max-w-2xl mv-view-enter">
           <div className="text-center mb-9">
-            <div className="relative inline-flex flex-col items-center justify-start w-16 h-16 rounded-2xl bg-elevated shadow-popover ring-1 ring-black/[0.04] dark:ring-white/[0.08] mb-4 overflow-hidden border border-separator-strong mv-sheen">
-              <div className="w-full h-4 bg-accent mv-btn-primary" />
-              <div className="flex-1 flex items-center justify-center">
-                <span className="text-title text-primary leading-none tracking-tight">M</span>
-              </div>
+            <div aria-hidden="true" className="mv-brand-mark inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4">
+              <span className="text-doc-title leading-none tracking-tight">M</span>
             </div>
-            <h1 className="text-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
+            <h1 className="text-doc-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
             <p className="mt-2 text-body text-secondary">
               本地优先的 Markdown 笔记，可通过 Git 在多台电脑间同步
             </p>

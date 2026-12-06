@@ -181,8 +181,8 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       <div
         ref={previewRef}
         onClick={onClick}
-        className={`mv-preview-scroll relative h-full min-w-0 overflow-y-auto mv-thin-scroll px-8 pt-5 pb-44 ${
-          isSplit ? 'flex-1 basis-1/2 bg-list/45 dark:bg-sidebar/30' : 'flex-1 bg-window'
+        className={`mv-preview-scroll mv-document-content relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-44 ${
+          isSplit ? 'mv-split-preview flex-1 basis-1/2' : 'flex-1 bg-window'
         }`}
       >
         {!effectiveMd.trim() ? (
@@ -207,7 +207,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         ) : (
           <article
             key={note.id}
-            className="markdown-preview max-w-[760px] mx-auto mv-note-enter"
+            className={`markdown-preview mv-note-enter ${isSplit ? '' : 'mv-document-column'}`}
             dangerouslySetInnerHTML={{ __html: previewResult.html }}
           />
         )}

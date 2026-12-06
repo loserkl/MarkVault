@@ -2120,7 +2120,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           {/* Centered Apple Reading/Writing Canvas */}
           <div
             ref={canvasRef}
-            className={`max-w-[760px] w-full mx-auto px-8 pt-5 mv-note-enter ${
+            className={`mv-document-column mv-document-content mv-note-enter ${
               typewriterMode ? 'pb-[48vh]' : 'pb-44'
             }`}
           >

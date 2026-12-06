@@ -84,7 +84,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     }
 
     return (
-      <footer className="relative h-8 shrink-0 px-4 border-t border-separator/45 bg-transparent flex items-center justify-between text-caption text-tertiary select-none">
+      <footer className="mv-editor-footer relative h-9 shrink-0 px-4 flex items-center justify-between text-caption text-secondary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
         <div ref={popRef} className="relative flex items-center gap-2">
           <button

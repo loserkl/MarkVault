@@ -64,9 +64,9 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     const newNoteShortcut = formatShortcut('Mod+N', isMac)
 
     return (
-      <div className="h-[34px] shrink-0 px-3 bg-transparent border-b border-separator/50 flex items-center gap-1.5 select-none overflow-hidden mv-slide-down">
+      <div className="mv-tabs h-[37px] shrink-0 px-3 flex items-center gap-2 select-none overflow-hidden mv-slide-down">
         {/* Clean Borderless Back / Forward Navigation */}
-        <div className="flex items-center gap-0.5 pr-1.5 border-r border-separator/60 shrink-0">
+        <div className="flex items-center gap-0.5 pr-1.5 border-r border-separator shrink-0">
           <button
             type="button"
             disabled={!canGoBack}
@@ -93,7 +93,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         <div
           role="tablist"
           aria-label="已打开的笔记标签"
-          className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto mv-thin-scroll"
+          className="mv-tab-strip mv-thin-scroll min-w-0 flex items-end gap-1 overflow-x-auto"
         >
           {tabs.map((t, idx) => {
             const active = t.id === activeNoteId
@@ -121,11 +121,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   }
                 }}
                 title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
-                className={`mv-tab-in group relative h-6 pl-2 pr-1.5 rounded-[7px] flex items-center gap-1.5 max-w-[180px] shrink-0 cursor-pointer transition-all duration-150 ${
-                  active
-                    ? 'bg-subtle text-primary font-medium ring-1 ring-separator/80'
-                    : 'text-secondary hover:bg-subtle/70 hover:text-primary'
-                }`}
+                className="mv-note-tab mv-tab-in group relative h-[31px] pl-2.5 pr-2 flex items-center gap-1.5 max-w-[188px] shrink-0 cursor-pointer transition-colors duration-150"
               >
                 <FileText
                   className={`w-3 h-3 shrink-0 transition-colors ${
@@ -133,7 +129,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   }`}
                   strokeWidth={1.8}
                 />
-                <span className="text-caption truncate">{t.title || '无标题笔记'}</span>
+                <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>
                 <button
                   type="button"
                   aria-label={`关闭标签 ${t.title}`}
@@ -152,19 +148,19 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
               </div>
             )
           })}
-
-          {onCreateNote && (
-            <button
-              type="button"
-              onClick={onCreateNote}
-              title={`新建笔记 (${newNoteShortcut})`}
-              aria-label="新建笔记"
-              className="w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary shrink-0 transition-colors active:scale-90"
-            >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-            </button>
-          )}
         </div>
+
+        {onCreateNote && (
+          <button
+            type="button"
+            onClick={() => onCreateNote()}
+            title={`新建笔记 (${newNoteShortcut})`}
+            aria-label="新建笔记"
+            className="mv-keyboard-focus w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary shrink-0 transition-colors active:scale-90"
+          >
+            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+          </button>
+        )}
 
         {/* Tab Right-Click Context Menu */}
         <PortalMenu

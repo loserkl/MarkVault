@@ -130,15 +130,15 @@ export const Sheet: React.FC<SheetProps> = ({
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${widthClass} ${heightClass} bg-elevated rounded-2xl shadow-modal border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] flex flex-col overflow-hidden ${
+        className={`mv-dialog-surface w-full ${widthClass} ${heightClass} flex flex-col overflow-hidden ${
           closing ? 'mv-sheet-out' : 'mv-sheet-in'
         }`}
       >
         {!hideHeader && (
           <div
-            className={`${
+            className={`mv-dialog-heading ${
               subtitle ? 'min-h-[58px] py-2.5' : 'h-[52px]'
-            } shrink-0 px-5 border-b border-separator bg-list/40 flex items-center justify-between gap-3`}
+            } shrink-0 px-5 border-b border-separator flex items-center justify-between gap-3`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {icon && (
@@ -167,7 +167,7 @@ export const Sheet: React.FC<SheetProps> = ({
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
 
         {footer && (
-          <div className="shrink-0 px-5 py-3 border-t border-separator bg-sidebar/55 flex items-center justify-end gap-2">
+          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex items-center justify-end gap-2">
             {footer}
           </div>
         )}

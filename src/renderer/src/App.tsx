@@ -1496,7 +1496,7 @@ export default function App() {
         if (dragDepthRef.current === 0) setGlobalDragOver(false)
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
-      className="h-full w-full flex bg-shell relative overflow-hidden"
+      className="mv-workspace h-full w-full flex relative overflow-hidden"
     >
       <div
         data-dragging={draggingSidebar}

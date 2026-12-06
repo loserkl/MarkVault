@@ -6,7 +6,7 @@ import {
   X,
   AlertTriangle,
   RotateCcw,
-  FileText,
+  NotebookPen,
   PanelLeft,
   GitCompare,
   Sparkles
@@ -611,8 +611,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
 
   const islandShellClass = sidebarCollapsed
-    ? 'flex-1 min-w-0 h-full bg-window relative overflow-hidden'
-    : 'flex-1 min-w-0 h-[calc(100%-16px)] my-2 mr-2 ml-0.5 rounded-[14px] border border-separator/85 mv-workspace-island relative overflow-hidden'
+    ? 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
+    : 'mv-document flex-1 min-w-0 h-[calc(100%-16px)] my-2 mr-2 ml-0.5 rounded-2xl border border-separator mv-workspace-island relative overflow-hidden'
 
   if (!note) {
     return (
@@ -645,57 +645,19 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               </div>
             )}
           </div>
-          {/* Luxury Minimalist Matte Card Centerpiece (Vercel / Linear / Editorial Craft) */}
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
-            <div className="flex flex-col items-center space-y-6 mv-sheet-in">
-              {/* Tilted Matte Floating Card Emblem */}
-              <div className="relative">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-8 rounded-full bg-accent/10 blur-3xl opacity-60"
-                />
-                <div className="relative w-44 h-28 rounded-2xl bg-elevated border border-separator-strong/90 shadow-modal mv-sheen p-4 flex flex-col justify-between -rotate-1 hover:rotate-0 transition-transform duration-300">
-                  <div className="flex items-start justify-between">
-                    <div className="w-8 h-5 rounded-md bg-subtle border border-separator-strong/60 flex items-center justify-center">
-                      <FileText className="w-3 h-3 text-secondary" strokeWidth={1.8} />
-                    </div>
-                    <div className="flex flex-col gap-0.5 pt-0.5 opacity-45">
-                      <span className="w-1 h-1 rounded-full bg-primary" />
-                      <span className="w-1 h-1 rounded-full bg-primary" />
-                      <span className="w-1 h-1 rounded-full bg-primary" />
-                    </div>
-                  </div>
-                  <div className="flex items-end justify-between">
-                    <div className="space-y-1.5 w-16">
-                      <div className="h-1.5 rounded-full bg-subtle-hover w-12" />
-                      <div className="h-1.5 rounded-full bg-subtle w-16" />
-                    </div>
-                    <span className="font-serif italic text-callout font-semibold tracking-tight text-primary/90">
-                      Vault
-                    </span>
-                  </div>
-                </div>
+            <div className="flex flex-col items-center gap-5 mv-sheet-in">
+              <div className="mv-brand-mark w-14 h-14 rounded-2xl flex items-center justify-center" aria-hidden="true">
+                <NotebookPen className="w-7 h-7" strokeWidth={1.5} />
               </div>
-
-              {/* Editorial Title + Hairline Tag */}
               <div className="text-center space-y-2">
-                <div className="flex items-center justify-center gap-2">
-                  <span className="text-title font-bold tracking-tight text-primary">
-                    MARKVAULT{' '}
-                    <span className="font-serif italic font-semibold tracking-normal">Notes</span>
-                  </span>
-                  <span className="px-1.5 py-0.5 rounded-sm border border-separator-strong text-caption text-tertiary">
-                    本地优先
-                  </span>
-                </div>
-                <p className="text-footnote text-tertiary">
-                  选择一篇笔记继续写作，或直接拖入 Markdown / Word / PDF 文件
+                <h1 className="text-doc-title tracking-tight text-primary">选择一篇笔记</h1>
+                <p className="text-body text-secondary">
+                  从侧栏打开，或拖入 Markdown、Word、PDF 文件。
                 </p>
               </div>
-
-              {/* Restrained Monochrome Actions */}
-              <div className="flex items-center gap-2.5 pt-1">
-                <Button variant="primary" size="md" onClick={onCreateNote}>
+              <div className="flex flex-wrap justify-center items-center gap-2.5 pt-1">
+                <Button variant="primary" size="md" onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
                 <Button variant="secondary" size="md" onClick={onOpenTemplates}>
@@ -994,17 +956,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             </div>
           )}
 
-          {/* Clean Borderless Editorial Title & Pill Metadata Strip */}
           <div className="shrink-0">
-            <div
-              className={
-                viewMode === 'split'
-                  ? 'px-8 pt-6 pb-2.5'
-                  : 'max-w-[760px] w-full mx-auto px-8 pt-7 pb-2.5'
-              }
-            >
+            <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
               <input
                 type="text"
+                aria-label="笔记标题"
                 disabled={note.isDeleted}
                 value={note.title}
                 onChange={(e) => onChangeTitle(e.target.value)}
@@ -1017,10 +973,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   }
                 }}
                 placeholder="无标题笔记"
-                className="w-full text-[28px] font-bold leading-[1.24] tracking-[-0.028em] bg-transparent text-primary placeholder:text-tertiary/65 focus:outline-none select-text"
+                className="mv-document-title w-full bg-transparent placeholder:text-tertiary focus:outline-none select-text"
               />
 
-              <div className="mt-2.5 flex items-center flex-wrap gap-1.5 text-caption text-secondary">
+              <div className="mv-document-meta mt-3 flex items-center flex-wrap gap-x-2 gap-y-1.5 text-caption text-secondary">
                 <DropdownSelect
                   ariaLabel="选择所属文件夹"
                   disabled={note.isDeleted}
@@ -1032,11 +988,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   size="xs"
                   variant="ghost"
                   menuWidthClass="w-60"
-                  className="-ml-1.5 rounded-full bg-subtle/60 hover:bg-subtle px-2"
+                  className="mv-document-folder rounded-md px-2"
                   onChange={(val) => onChangeFolder(val || null)}
                 />
 
-                <span className="px-2 py-0.5 rounded-full bg-subtle/50 text-tertiary tabular-nums">
+                <span className="px-1 text-tertiary tabular-nums">
                   {formatRelativeTime(note.updatedAt)}编辑
                 </span>
 

@@ -938,19 +938,22 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   }
 
   return (
-    <NodeViewWrapper
-      as="span"
-      contentEditable={false}
-      onClick={() => {
-        if (hasActiveDomTextSelection()) return
-        if (editor.isEditable) {
-          setDraft(latex)
-          setEditing(true)
-        }
-      }}
-      className="inline-block px-1 rounded-sm hover:bg-subtle cursor-pointer align-baseline"
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <NodeViewWrapper as="span" contentEditable={false} className="inline-block align-baseline">
+      {editor.isEditable ? (
+        <button
+          type="button"
+          aria-label={latex ? `编辑行内公式：${latex}` : '编辑行内公式'}
+          onClick={() => {
+            setDraft(latex)
+            setEditing(true)
+          }}
+          className="mv-keyboard-focus rounded-sm px-1 select-none hover:bg-subtle"
+          dangerouslySetInnerHTML={{ __html: html }}
+        />
+      ) : (
+        <span className="px-1" dangerouslySetInnerHTML={{ __html: html }} />
+      )}
+    </NodeViewWrapper>
   )
 }
 

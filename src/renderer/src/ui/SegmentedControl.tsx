@@ -6,6 +6,7 @@ export interface SegmentedOption<T extends string> {
 }
 
 interface SegmentedControlProps<T extends string> {
+  label?: string
   value: T
   options: Array<SegmentedOption<T>>
   onChange: (value: T) => void
@@ -14,6 +15,7 @@ interface SegmentedControlProps<T extends string> {
 }
 
 export function SegmentedControl<T extends string>({
+  label,
   value,
   options,
   onChange,
@@ -39,7 +41,8 @@ export function SegmentedControl<T extends string>({
     <div
       ref={containerRef}
       role="tablist"
-      className={`relative inline-flex items-center p-[3px] rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06] ${
+      aria-label={label}
+      className={`mv-control-track relative inline-flex items-center p-[3px] rounded-[9px] ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -50,7 +53,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`
           }}
-          className="mv-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-[7px] bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
+          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-[7px]"
         />
       )}
       {options.map((opt, idx) => {
@@ -65,7 +68,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-[1] px-2.5 h-[22px] rounded-[7px] text-caption transition-colors duration-150 select-none active:scale-[0.97] ${
+            className={`mv-keyboard-focus relative z-[1] px-2.5 h-[24px] rounded-[7px] text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active

@@ -1,28 +1,28 @@
 :root {
-  /* Semantic Surfaces (Light — 2026 Spatial Mist Shell + Elevated Pure Paper Island) */
-  --mv-bg-shell: #f1f3f7;
-  --mv-bg-window: #ffffff;
-  --mv-bg-sidebar: #f1f3f7;
-  --mv-bg-list: #f7f8fb;
-  --mv-bg-elevated: #ffffff;
-  --mv-bg-popover: rgba(255, 255, 255, 0.94);
+  color-scheme: light;
+  /* Workspace surfaces */
+  --mv-bg-shell: #eeece6;
+  --mv-bg-window: #fdfcf9;
+  --mv-bg-sidebar: #f2efe8;
+  --mv-bg-list: #f7f5f0;
+  --mv-bg-elevated: #fffefa;
+  --mv-bg-chrome: #f6f4ee;
+  --mv-bg-popover: rgba(255, 254, 250, 0.97);
   --mv-bg-subtle: rgba(15, 23, 42, 0.042);
   --mv-bg-subtle-hover: rgba(15, 23, 42, 0.072);
-  --mv-bg-selected: rgba(37, 99, 235, 0.085);
-  --mv-bg-active-nav: #18181b;
-  --mv-bg-overlay: rgba(15, 23, 42, 0.38);
-  --mv-bg-hud: rgba(20, 22, 28, 0.94);
+  --mv-bg-selected: rgba(68, 71, 154, 0.10);
+  --mv-bg-active-nav: #403f83;
+  --mv-bg-overlay: rgba(27, 26, 46, 0.42);
+  --mv-bg-hud: rgba(35, 36, 52, 0.97);
   --mv-text-hud: #fafafa;
 
-  /* High-Contrast Monochrome Primary Actions */
-  --mv-btn-ink: #18181b;
-  --mv-btn-ink-hover: #27272a;
+  --mv-btn-ink: #3f3d83;
+  --mv-btn-ink-hover: #303068;
   --mv-text-on-ink: #ffffff;
 
-  /* Single Unified Brand Accent (Refined Cobalt Blue) & Semantic Status */
-  --mv-fill-accent: #2563eb;
-  --mv-fill-accent-hover: #1d4ed8;
-  --mv-fill-accent-soft: rgba(37, 99, 235, 0.09);
+  --mv-fill-accent: #474493;
+  --mv-fill-accent-hover: #353276;
+  --mv-fill-accent-soft: rgba(71, 68, 147, 0.095);
   --mv-fill-important: #6d5bd0;
   --mv-fill-important-soft: rgba(109, 91, 208, 0.09);
   --mv-fill-danger: #dc2626;
@@ -34,14 +34,14 @@
   --mv-fill-success-soft: rgba(22, 163, 74, 0.095);
 
   /* Semantic Typography */
-  --mv-text-primary: #14161a;
-  --mv-text-secondary: #5a6070;
-  --mv-text-tertiary: #8d95a5;
+  --mv-text-primary: #24252d;
+  --mv-text-secondary: #545565;
+  --mv-text-tertiary: #696b7b;
   --mv-text-on-accent: #ffffff;
 
   /* Hairline Separators, Sheen & Spatial Elevation */
-  --mv-separator: rgba(15, 23, 42, 0.072);
-  --mv-separator-strong: rgba(15, 23, 42, 0.13);
+  --mv-separator: rgba(54, 50, 68, 0.11);
+  --mv-separator-strong: rgba(54, 50, 68, 0.19);
   --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.92);
   --mv-shadow-island: 0 1px 2px rgba(15, 23, 42, 0.045), 0 10px 28px -12px rgba(15, 23, 42, 0.09);
   --mv-shadow-floating-bar: 0 4px 18px -4px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.05);
@@ -50,7 +50,7 @@
   --mv-shadow-btn-primary: 0 1px 2px rgba(15, 23, 42, 0.18), 0 4px 10px -3px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --mv-shadow-popover: 0 16px 40px -8px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.06), 0 0 0 1px rgba(15, 23, 42, 0.05);
   --mv-shadow-modal: 0 32px 84px -16px rgba(15, 23, 42, 0.24), 0 10px 28px -8px rgba(15, 23, 42, 0.1);
-  --mv-ambient-hero: radial-gradient(52% 44% at 50% 42%, rgba(37, 99, 235, 0.04) 0%, rgba(109, 91, 208, 0.025) 48%, transparent 100%);
+  --mv-ambient-hero: radial-gradient(70% 64% at 50% 38%, rgba(86, 79, 160, 0.085), transparent 75%);
 
   /* Corner Radii (2026 Modern macOS / Linear soft architectural geometry) */
   --mv-radius-sm: 5px;
@@ -72,14 +72,14 @@
   --mv-cm-muted: #8b8e98;
   --mv-cm-code: #a62d5a;
   --mv-cm-code-bg: rgba(15, 23, 42, 0.045);
-  --mv-cm-selection: rgba(37, 99, 235, 0.17);
-  --mv-cm-active-line: rgba(37, 99, 235, 0.032);
+  --mv-cm-selection: rgba(71, 68, 147, 0.20);
+  --mv-cm-active-line: rgba(71, 68, 147, 0.05);
   --mv-cm-punct: #9ea2ae;
 
-  --mv-code-card-bg: #f8f9fc;
-  --mv-code-card-header-bg: #f1f3f8;
-  --mv-code-card-gutter-bg: #f4f6fa;
-  --mv-code-card-gutter-text: #9aa2b2;
+  --mv-code-card-bg: #f8f7f4;
+  --mv-code-card-header-bg: #efedea;
+  --mv-code-card-gutter-bg: #f3f1ed;
+  --mv-code-card-gutter-text: #66697c;
   --mv-code-card-border: rgba(15, 23, 42, 0.082);
   --mv-code-card-text: #1c1f26;
   --mv-code-card-shadow: 0 1px 3px rgba(15, 23, 42, 0.035), inset 0 1px 0 rgba(255, 255, 255, 0.9);
@@ -100,30 +100,30 @@
 }
 
 .dark {
-  /* Soft Slate Graphite Dark Mode (Breathable Multi-Layer Spatial Depth — Zero Pitch-Black Void) */
-  --mv-bg-shell: #171b22;
-  --mv-bg-window: #232833;
-  --mv-bg-sidebar: #171b22;
-  --mv-bg-list: #1e232d;
-  --mv-bg-elevated: #2c3342;
-  --mv-bg-popover: rgba(42, 49, 64, 0.94);
+  color-scheme: dark;
+  --mv-bg-shell: #161820;
+  --mv-bg-window: #20222a;
+  --mv-bg-sidebar: #191b24;
+  --mv-bg-list: #22252f;
+  --mv-bg-elevated: #2a2d3a;
+  --mv-bg-chrome: #252832;
+  --mv-bg-popover: rgba(42, 45, 58, 0.97);
   --mv-bg-subtle: rgba(255, 255, 255, 0.068);
   --mv-bg-subtle-hover: rgba(255, 255, 255, 0.115);
-  --mv-bg-selected: rgba(96, 165, 250, 0.18);
-  --mv-bg-active-nav: #3b82f6;
+  --mv-bg-selected: rgba(179, 181, 254, 0.16);
+  --mv-bg-active-nav: #b3b5fe;
   --mv-bg-overlay: rgba(12, 16, 24, 0.56);
   --mv-bg-hud: rgba(50, 58, 74, 0.96);
   --mv-text-hud: #f1f5f9;
 
-  /* Refined Luminous Cobalt Primary Actions on Slate Dark */
-  --mv-btn-ink: #3b82f6;
-  --mv-btn-ink-hover: #5294ff;
-  --mv-text-on-ink: #ffffff;
+  --mv-btn-ink: #b3b5fe;
+  --mv-btn-ink-hover: #cbccff;
+  --mv-text-on-ink: #1e1e43;
 
   /* Luminous Brand Accent & Balanced Semantic Status */
-  --mv-fill-accent: #60a5fa;
-  --mv-fill-accent-hover: #7cb6ff;
-  --mv-fill-accent-soft: rgba(96, 165, 250, 0.16);
+  --mv-fill-accent: #b3b5fe;
+  --mv-fill-accent-hover: #cbccff;
+  --mv-fill-accent-soft: rgba(179, 181, 254, 0.14);
   --mv-fill-important: #a78bfa;
   --mv-fill-important-soft: rgba(167, 139, 250, 0.16);
   --mv-fill-danger: #f87171;
@@ -137,8 +137,8 @@
   /* Crisp, Gentle, Eye-Friendly Typography */
   --mv-text-primary: #eaf0f8;
   --mv-text-secondary: #aeb8c9;
-  --mv-text-tertiary: #838fa3;
-  --mv-text-on-accent: #ffffff;
+  --mv-text-tertiary: #a2a9bc;
+  --mv-text-on-accent: #1e1e43;
 
   /* Clear Hairline Separators, Soft Sheen & Spatial Elevation */
   --mv-separator: rgba(226, 232, 240, 0.095);
@@ -151,7 +151,7 @@
   --mv-shadow-btn-primary: 0 1px 3px rgba(10, 14, 22, 0.35), 0 4px 12px -3px rgba(59, 130, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   --mv-shadow-popover: 0 18px 44px -8px rgba(10, 14, 22, 0.56), 0 0 0 1px rgba(226, 232, 240, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --mv-shadow-modal: 0 32px 80px -14px rgba(10, 14, 22, 0.64), 0 0 0 1px rgba(226, 232, 240, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-  --mv-ambient-hero: radial-gradient(56% 46% at 50% 42%, rgba(96, 165, 250, 0.09) 0%, rgba(167, 139, 250, 0.045) 48%, transparent 100%);
+  --mv-ambient-hero: radial-gradient(70% 64% at 50% 38%, rgba(179, 181, 254, 0.12), transparent 75%);
 
   --mv-cm-text: #e6ecf5;
   --mv-cm-heading: #f5f8fd;
@@ -159,7 +159,7 @@
   --mv-cm-muted: #8490a5;
   --mv-cm-code: #f48fb1;
   --mv-cm-code-bg: rgba(148, 163, 184, 0.15);
-  --mv-cm-selection: rgba(96, 165, 250, 0.32);
+  --mv-cm-selection: rgba(179, 181, 254, 0.28);
   --mv-cm-active-line: rgba(148, 163, 184, 0.08);
   --mv-cm-punct: #768399;
 

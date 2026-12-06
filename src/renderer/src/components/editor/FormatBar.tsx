@@ -56,7 +56,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
     onMouseDown={(e) => e.preventDefault()}
     className="shrink-0 px-4 pt-2.5 pb-1 flex justify-center select-none"
   >
-    <div className="inline-flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] mv-floating-dock border border-separator/80 ring-1 ring-black/[0.03] dark:ring-white/[0.06] max-w-full overflow-x-auto mv-thin-scroll">
+    <div className="mv-format-bar inline-flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] mv-floating-dock border border-separator/80 ring-1 ring-black/[0.03] dark:ring-white/[0.06] max-w-full overflow-x-auto mv-thin-scroll">
       <IconButton label="撤销" shortcut="Mod+Z" onClick={onUndo}>
         <Undo2 className="w-3.5 h-3.5" strokeWidth={1.85} />
       </IconButton>

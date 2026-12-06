@@ -159,9 +159,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
   return (
     <header
-      className={`${
-        sidebarCollapsed ? 'h-12' : 'h-10'
-      } shrink-0 titlebar-drag border-b border-separator/55 flex items-center justify-between gap-2 bg-window/85 backdrop-blur-md overflow-hidden ${
+      className={`mv-toolbar h-12 shrink-0 titlebar-drag gap-2 overflow-hidden ${
         sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
       }`}
     >
@@ -190,12 +188,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <IconButton
               label={showFormatBar ? '收起格式栏' : '展开格式栏'}
               active={showFormatBar}
+              className="mv-format-toggle"
               onClick={onToggleFormatBar}
             >
               <span className="text-[12.5px] font-semibold tracking-tight">Aa</span>
             </IconButton>
 
-            <div className="w-px h-3.5 bg-separator/75 mx-1 shrink-0" />
+            <div className="w-px h-3.5 bg-separator mx-1 shrink-0" />
 
             <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
               <FileCode className="w-4 h-4" strokeWidth={1.75} />
@@ -221,12 +220,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         )}
       </div>
 
-      {/* Right: Segmented Mode + AI Pill + Favorite + Share + More */}
-      <div
-        onMouseDown={(e) => e.preventDefault()}
-        className="flex items-center gap-1.5 shrink-0 titlebar-no-drag"
-      >
+      <div onMouseDown={(e) => e.preventDefault()} className="titlebar-no-drag">
         <SegmentedControl<EditorViewMode>
+          label="编辑视图"
           value={viewMode}
           onChange={onViewModeChange}
           options={[
@@ -235,7 +231,12 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             { value: 'preview', label: '阅读' }
           ]}
         />
+      </div>
 
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        className="mv-toolbar-actions flex items-center gap-1.5 titlebar-no-drag"
+      >
         <div className="flex items-center gap-0.5 pl-0.5">
           {onToggleAiPanel && (
             <button

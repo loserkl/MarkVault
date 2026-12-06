@@ -468,6 +468,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         <div
           key={note.id}
           data-note-id={note.id}
+          data-selected={isSelected}
           draggable={!isTrashView}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-markvault-note', note.id)
@@ -479,11 +480,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className={`mv-tree-item group relative h-[34px] px-2.5 rounded-[9px] flex items-center gap-2 cursor-pointer transition-all duration-150 active:scale-[0.99] select-none ${
-            isSelected
-              ? 'bg-window dark:bg-elevated text-primary font-medium shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
-              : 'text-primary/85 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-primary'
-          }`}
+          className="mv-tree-item mv-sidebar-note group relative h-8 px-2.5 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-150 select-none"
         >
           {note.isPinned ? (
             <Pin
@@ -501,7 +498,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             />
           )}
 
-          <span className="text-footnote truncate flex-1">{note.title || '无标题笔记'}</span>
+          <span className={`text-footnote truncate flex-1 ${isSelected ? 'font-semibold' : ''}`}>
+            {note.title || '无标题笔记'}
+          </span>
 
           {note.isFavorite && (
             <Star
@@ -648,7 +647,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
                 <div className="mv-accordion" data-open={isExp}>
                   <div className="mv-accordion-inner">
-                    <div className="ml-3.5 pl-2.5 border-l border-separator/55 space-y-0.5 py-0.5">
+                    <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
                       {creatingParentId === folder.id && (
                         <div className="flex items-center gap-1 py-0.5">
                           <input
@@ -715,7 +714,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     return (
       <aside
         style={{ width: `${width}px` }}
-        className="shrink-0 h-full flex flex-col bg-shell select-none"
+        className="shrink-0 h-full flex flex-col select-none"
       >
         {/* Zone 1: Integrated 48px Spatial macOS Titlebar (Vault Switcher + Compose + More + Collapse) */}
         <div
@@ -729,7 +728,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             onClick={() => setVaultMenuOpen((v) => !v)}
             className="titlebar-no-drag min-w-0 h-7 px-2 -ml-1 rounded-[8px] flex items-center gap-1.5 text-footnote font-semibold text-primary hover:bg-black/[0.045] dark:hover:bg-white/[0.06] transition-colors active:scale-[0.98]"
           >
-            <span className="w-4 h-4 rounded-[5px] bg-accent/15 text-accent text-[10px] font-bold flex items-center justify-center shrink-0 uppercase">
+            <span className="mv-vault-mark w-[19px] h-[19px] text-[10px] font-bold flex items-center justify-center shrink-0 uppercase">
               {(vaultName || 'M').slice(0, 1)}
             </span>
             <span className="truncate">{vaultName}</span>
@@ -742,7 +741,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           </button>
 
           <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton label="新建笔记" shortcut="Mod+N" onClick={() => onCreateNote()}>
+            <IconButton label="新建笔记" shortcut="Mod+N" className="mv-sidebar-create" onClick={() => onCreateNote()}>
               <SquarePen className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
             <IconButton
@@ -760,15 +759,16 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         </div>
 
         {/* Zone 2: Modern Airy Control Stack (Elevated Search Capsule + Bento Quick Pills + Borderless Pill Tabs) */}
-        <div className="px-3 pb-2.5 space-y-2.5 shrink-0">
+        <div className="mv-sidebar-controls space-y-2.5 shrink-0">
           <div className="flex items-center gap-1">
-            <div className="relative flex-1 min-w-0">
+            <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-[10px]">
               <Search
                 className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                 strokeWidth={1.75}
               />
               <input
                 type="text"
+                aria-label="搜索笔记"
                 value={filterText}
                 onChange={(e) => onFilterTextChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -788,7 +788,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   }
                 }}
                 placeholder="搜索笔记…"
-                className="w-full h-8 pl-8 pr-9 text-footnote rounded-[10px] bg-window/85 dark:bg-elevated/75 border border-separator/75 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-primary placeholder:text-tertiary hover:bg-window dark:hover:bg-elevated focus:bg-window dark:focus:bg-elevated focus:border-accent/55 focus:ring-2 focus:ring-accent/18 focus:outline-none transition-all select-text"
+                className="w-full h-8 pl-8 pr-9 text-footnote bg-transparent text-primary placeholder:text-tertiary select-text"
               />
               {filterText ? (
                 <button
@@ -832,13 +832,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
           {/* Soft Bento Quick Workspace Pills (no harsh horizontal borders) */}
           {(onOpenDailyNote || onOpenDailyHub || onOpenInsights) && (
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="mv-sidebar-shortcuts grid grid-cols-3 gap-0.5">
               {onOpenDailyNote && (
                 <button
                   type="button"
                   title={`打开今日日记 (${formatShortcut('Mod+Shift+D', isMac)})`}
                   onClick={onOpenDailyNote}
-                  className="group h-[30px] px-2 rounded-[9px] bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border border-separator/55 shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-all duration-150 active:scale-[0.97]"
+                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1.5 text-caption font-medium transition-colors"
                 >
                   <CalendarDays
                     className="w-3.5 h-3.5 text-accent/80 group-hover:text-accent shrink-0 transition-colors"
@@ -859,11 +859,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                         : `日程与提醒 (${formatShortcut('Mod+Shift+T', isMac)})`
                   }
                   onClick={onOpenDailyHub}
-                  className={`group h-[30px] px-2 rounded-[9px] border shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1 text-caption font-medium transition-all duration-150 active:scale-[0.97] ${
-                    dueReminderCount > 0
-                      ? 'bg-danger-soft/75 border-danger/20 text-danger hover:bg-danger-soft'
-                      : 'bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border-separator/55 text-secondary hover:text-primary'
-                  }`}
+                  data-due={dueReminderCount > 0}
+                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1 text-caption font-medium transition-colors"
                 >
                   <Bell
                     className={`w-3.5 h-3.5 shrink-0 transition-colors ${
@@ -897,7 +894,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   type="button"
                   title="知识库看板与任务汇总"
                   onClick={onOpenInsights}
-                  className="group h-[30px] px-2 rounded-[9px] bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border border-separator/55 shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-all duration-150 active:scale-[0.97]"
+                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1.5 text-caption font-medium transition-colors"
                 >
                   <Activity
                     className="w-3.5 h-3.5 text-success/80 group-hover:text-success shrink-0 transition-colors"
@@ -910,14 +907,14 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           )}
 
           {/* Borderless Soft-Track 4-Tab GPU Sliding Switcher: 目录 · 全部 · 收藏 · 废纸篓 */}
-          <div className="relative grid grid-cols-4 p-[3px] rounded-[10px] bg-black/[0.045] dark:bg-white/[0.055]">
+          <div className="mv-control-track relative grid grid-cols-4 p-[3px] rounded-[10px]">
             <span
               aria-hidden="true"
               style={{
                 width: 'calc((100% - 6px) / 4)',
                 transform: `translateX(${Math.max(0, tabIdx) * 100}%)`
               }}
-              className={`mv-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[7px] bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08] ${
+              className={`mv-seg-thumb mv-control-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[7px] ${
                 tabIdx >= 0 ? 'opacity-100' : 'opacity-0'
               }`}
             />
@@ -1063,7 +1060,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
               <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
                 {/* Quiet Directory Tree Action Strip (only when folders exist) */}
                 {folders.length > 0 && (
-                  <div className="flex items-center justify-between px-2 pb-1 text-caption text-tertiary">
+                  <div className="mv-sidebar-section flex items-center justify-between px-2 pt-1 pb-1 text-caption">
                     <span className="font-medium">
                       文件夹 · {folders.length}
                     </span>
@@ -1148,11 +1145,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   }}
                   onDrop={(e) => void handleFolderDrop(e, null)}
                   className={`rounded-lg transition-colors ${
-                    rootFolders.length > 0 ? 'mt-2.5 pt-2 border-t border-separator/70' : ''
+                    rootFolders.length > 0 ? 'mt-2.5 pt-2 border-t border-separator' : ''
                   } ${dragOverRoot ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
                 >
                   {rootFolders.length > 0 && (
-                    <div className="group flex items-center justify-between px-2 pb-1 text-caption text-tertiary">
+                    <div className="mv-sidebar-section group flex items-center justify-between px-2 pb-1 text-caption">
                       <span className="font-medium">
                         根目录{rootNotes.length > 0 ? ` · ${rootNotes.length}` : ''}
                       </span>
@@ -1240,6 +1237,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   <div key={note.id} className="mv-note-item">
                     <div
                       data-note-id={note.id}
+                      data-selected={isSelected}
                       draggable={!isTrashView}
                       onDragStart={(e) => {
                         e.dataTransfer.setData('application/x-markvault-note', note.id)
@@ -1251,11 +1249,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                         e.preventDefault()
                         setCtxMenu({ note, x: e.clientX, y: e.clientY })
                       }}
-                      className={`relative px-3 py-2.5 rounded-[10px] cursor-pointer transition-all duration-150 active:scale-[0.99] select-none ${
-                        isSelected
-                          ? 'bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
-                          : 'hover:bg-black/[0.038] dark:hover:bg-white/[0.045]'
-                      }`}
+                      className="mv-sidebar-note relative px-3 py-2.5 rounded-[10px] cursor-pointer transition-colors duration-150 select-none"
                     >
                       <div className="flex items-center gap-1.5 min-w-0">
                         {note.isPinned && (
@@ -1321,7 +1315,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         </div>
 
         {/* Zone 4: Quiet Borderless Spatial Footer Dock */}
-        <div className="h-10 px-2.5 pb-1 bg-transparent flex items-center gap-0.5 shrink-0">
+        <div className="mv-sidebar-footer h-11 px-2.5 bg-transparent flex items-center gap-0.5 shrink-0">
           <SyncStatusPill
             status={syncStatus}
             onSyncNow={onSyncNow}

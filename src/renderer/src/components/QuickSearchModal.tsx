@@ -269,11 +269,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         ref={panelRef}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className={`w-full max-w-xl bg-elevated rounded-2xl shadow-modal border border-separator-strong overflow-hidden ${
+        className={`mv-dialog-surface w-full max-w-xl max-h-[calc(88vh-16px)] flex flex-col overflow-hidden ${
           closing ? 'mv-sheet-out' : 'mv-sheet-in'
         }`}
       >
-        <div className="h-[52px] flex items-center gap-3 px-4 border-b border-separator">
+        <div className="mv-palette-field h-[44px] shrink-0 flex items-center gap-2.5">
           {commandOnly ? (
             <Command className="w-4 h-4 text-accent shrink-0" strokeWidth={2} />
           ) : (
@@ -282,13 +282,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <input
             ref={inputRef}
             type="text"
+            aria-label="检索笔记或命令"
             value={query}
             onChange={(e) => {
               setQuery(e.target.value)
               setActiveIndex(0)
             }}
-            placeholder="搜索笔记、标签或输入命令（支持多词空格搜索，「>」仅看命令）…"
-            className="flex-1 bg-transparent text-callout text-primary placeholder:text-tertiary focus:outline-none select-text"
+            placeholder="搜索笔记、标签或命令…"
+            className="flex-1 min-w-0 bg-transparent text-callout text-primary placeholder:text-tertiary focus:outline-none select-text"
           />
           {query && (
             <button
@@ -309,7 +310,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           </IconButton>
         </div>
 
-        <div ref={listRef} className="mv-thin-scroll max-h-[420px] overflow-y-auto p-1.5 space-y-0.5">
+        <div ref={listRef} className="mv-thin-scroll min-h-0 max-h-[420px] overflow-y-auto px-3 pb-3 pt-1 space-y-0.5">
           {searchFailed && (
             <div className="px-3 py-2 text-footnote text-danger" role="status">
               笔记搜索失败。{' '}
@@ -357,11 +358,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     <button
                       type="button"
                       data-row-idx={idx}
+                      data-active={active}
                       onClick={() => executeRow(row)}
                       onMouseEnter={() => setActiveIndex(idx)}
-                      className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-3 transition-colors ${
-                        active ? 'bg-selected' : 'hover:bg-subtle'
-                      }`}
+                      className="mv-palette-row w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors hover:bg-subtle"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
@@ -409,11 +409,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     <button
                       type="button"
                       data-row-idx={idx}
+                      data-active={active}
                       onClick={() => executeRow(row)}
                       onMouseEnter={() => setActiveIndex(idx)}
-                      className={`w-full text-left px-3 py-2 rounded-xl flex items-center justify-between gap-3 transition-colors ${
-                        active ? 'bg-selected' : 'hover:bg-subtle'
-                      }`}
+                      className="mv-palette-row w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors hover:bg-subtle"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <FileText
@@ -438,11 +437,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     key={row.key}
                     type="button"
                     data-row-idx={idx}
+                    data-active={active}
                     onClick={() => executeRow(row)}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors mt-1 border-t border-separator/60 ${
-                      active ? 'bg-selected' : 'hover:bg-subtle'
-                    }`}
+                    className="mv-palette-row w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between gap-3 transition-colors mt-1 border-t border-separator hover:bg-subtle"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -469,11 +467,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                   <button
                     type="button"
                     data-row-idx={idx}
+                    data-active={active}
                     onClick={() => executeRow(row)}
                     onMouseEnter={() => setActiveIndex(idx)}
-                    className={`relative w-full text-left px-3 py-2.5 rounded-xl flex items-start gap-3 transition-colors ${
-                      active ? 'bg-selected' : 'hover:bg-subtle'
-                    }`}
+                    className="mv-palette-row relative w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors hover:bg-subtle"
                   >
                     <FileText
                       className={`w-4 h-4 mt-0.5 shrink-0 transition-colors ${
@@ -519,7 +516,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           )}
         </div>
 
-        <div className="h-9 px-4 border-t border-separator bg-sidebar/50 flex items-center justify-between text-caption text-tertiary">
+        <div className="mv-dialog-footer h-9 shrink-0 px-4 border-t border-separator flex items-center justify-between text-caption text-secondary">
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center gap-1">
               <kbd className="px-1.5 py-0.5 rounded-sm bg-elevated border border-separator font-sans">
