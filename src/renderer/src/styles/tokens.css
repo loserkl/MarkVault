@@ -4,6 +4,9 @@
   --mv-rail-item-size: 40px;
   --mv-rail-indicator: var(--mv-fill-accent);
   --mv-rail-active-bg: var(--mv-fill-accent-soft);
+  --mv-brand-bg: linear-gradient(155deg, #615eaa, #393776 72%);
+  --mv-brand-text: #fff;
+  --mv-brand-shadow: inset 0 1px 0 #ffffff40, 0 2px 4px #19153526;
   --mv-list-width-default: 300px;
   --mv-doc-max-width: 720px;
   --mv-format-bar-radius: 12px;

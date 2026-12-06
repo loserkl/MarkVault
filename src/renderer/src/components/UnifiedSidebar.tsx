@@ -6,6 +6,7 @@ import { NoteListPanel } from './NoteListPanel'
 
 export interface UnifiedSidebarProps {
   width: number
+  narrowWidth: number
   visible: boolean
   dragging?: boolean
   onToggleList: () => void
@@ -73,7 +74,7 @@ export interface UnifiedSidebarProps {
 
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
-    width, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus,
+    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus,
     onSelectNav, onRenameTag, onDeleteTag, onSwitchVault, onOpenVaultInOs, onSyncNow,
     onResumeSync, onOpenSyncLogs, onOpenHelp, dueReminderCount, pendingReminderCount,
     onOpenDailyNote, onOpenDailyHub, onOpenInsights, onOpenTasks, pinnedPlugins,
@@ -99,11 +100,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
         inert={!visible}
         data-visible={visible}
         data-dragging={Boolean(dragging)}
-        style={{ '--mv-list-width': `${width}px` } as React.CSSProperties}
+        style={{ '--mv-list-width': `${width}px`, '--mv-list-narrow-width': `${narrowWidth}px` } as React.CSSProperties}
       >
         <NoteListPanel {...listProps} width={width} visible={visible} isMac={isMac} stats={stats} selection={selection} tags={tags}
-          onSelectNav={onSelectNav} onOpenTemplates={onOpenTemplates} onImportAny={onImportAny}
-          onImportFolder={onImportFolder} onImportZipFolder={onImportZipFolder} />
+          onSelectNav={onSelectNav} onOpenTemplates={onOpenTemplates} />
       </div>
       {visible && <div className={`pane-resizer mv-list-resizer ${dragging ? 'dragging' : ''}`} onMouseDown={onResizeStart} />}
     </>

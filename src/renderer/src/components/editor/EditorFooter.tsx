@@ -193,7 +193,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         </div>
 
         {/* Right: Active Writing Aids + Quick Reminder + Focus Mode + Save Status */}
-        <div className="flex items-center gap-1.5">
+        <div className="mv-editor-footer-actions flex items-center gap-1.5">
           {typewriterMode && onToggleTypewriter && (
             <button
               type="button"
@@ -202,7 +202,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.85} />
-              <span className="hidden md:inline">打字机</span>
+              <span className="mv-footer-action-label hidden md:inline">打字机</span>
             </button>
           )}
           {paragraphFocus && onToggleParagraphFocus && (
@@ -213,7 +213,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <Focus className="w-3 h-3" strokeWidth={1.85} />
-              <span className="hidden md:inline">段落聚焦</span>
+              <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
             </button>
           )}
           {onOpenNoteReminder && (
@@ -224,7 +224,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-subtle hover:text-primary transition-all duration-150 active:scale-[0.97]"
             >
               <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span className="hidden sm:inline">设提醒</span>
+              <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
             </button>
           )}
           {onToggleSidebar && (
@@ -243,7 +243,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               ) : (
                 <Maximize2 className="w-3 h-3" strokeWidth={1.85} />
               )}
-              <span className="hidden sm:inline">{sidebarCollapsed ? '退出专注' : '专注'}</span>
+              <span className="mv-footer-action-label hidden sm:inline">{sidebarCollapsed ? '退出专注' : '专注'}</span>
             </button>
           )}
 

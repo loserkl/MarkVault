@@ -119,8 +119,11 @@ export default function App() {
   const [sidebarWidth, setSidebarWidth] = useState<number>(
     () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListW')) || 300))
   )
-  const sidebarWidthRef = useRef(sidebarWidth)
-  sidebarWidthRef.current = sidebarWidth
+  const [sidebarNarrowWidth, setSidebarNarrowWidth] = useState<number>(
+    () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListNarrowW')) || 260))
+  )
+  const sidebarWidthsRef = useRef({ wide: sidebarWidth, narrow: sidebarNarrowWidth })
+  sidebarWidthsRef.current = { wide: sidebarWidth, narrow: sidebarNarrowWidth }
   const [draggingSidebar, setDraggingSidebar] = useState(false)
   const beginSidebarResize = useCallback(() => setDraggingSidebar(true), [])
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
@@ -325,13 +328,15 @@ export default function App() {
   useEffect(() => {
     if (!draggingSidebar) return
     let rafId: number | null = null
-    let pendingWidth = sidebarWidthRef.current
+    const compact = window.innerWidth < 1100
+    const setWidth = compact ? setSidebarNarrowWidth : setSidebarWidth
+    let pendingWidth = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
     const onMove = (e: MouseEvent) => {
       pendingWidth = Math.max(260, Math.min(380, window.innerWidth - 56 - 480, e.clientX - 56))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
-          setSidebarWidth(pendingWidth)
+          setWidth(pendingWidth)
         })
       }
     }
@@ -340,8 +345,8 @@ export default function App() {
         cancelAnimationFrame(rafId)
         rafId = null
       }
-      setSidebarWidth(pendingWidth)
-      localStorage.setItem('mv:noteListW', String(pendingWidth))
+      setWidth(pendingWidth)
+      localStorage.setItem(compact ? 'mv:noteListNarrowW' : 'mv:noteListW', String(pendingWidth))
       setDraggingSidebar(false)
     }
     document.body.style.cursor = 'col-resize'
@@ -1906,6 +1911,7 @@ export default function App() {
       <div className="mv-workspace-body flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
         <UnifiedSidebar
           width={sidebarWidth}
+          narrowWidth={sidebarNarrowWidth}
           visible={sidebarOpen}
           dragging={draggingSidebar}
           onToggleList={toggleSidebar}

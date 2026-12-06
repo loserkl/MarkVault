@@ -395,10 +395,9 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               })}
             </div>
           )}
-        </div>
-
-        <div className="mv-outline-stats shrink-0">
-          字数 {wordCount.toLocaleString()} · 约 {readingMinutes} 分钟阅读
+          <div className="mv-outline-stats">
+            字数 {wordCount.toLocaleString()} · 约 {readingMinutes} 分钟阅读
+          </div>
         </div>
 
         {/* Quiet Borderless Backlinks Footer Dock */}

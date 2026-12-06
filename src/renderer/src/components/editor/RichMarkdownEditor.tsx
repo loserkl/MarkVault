@@ -1283,7 +1283,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               if (wrap) {
                 const wrapRect = wrap.getBoundingClientRect()
                 const targetTop = wrap.scrollTop + (coords.top - wrapRect.top) - wrapRect.height / 3
-                wrap.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+                wrap.scrollTo({ top: Math.max(0, targetTop), behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
               }
             } catch {
               // ignore
@@ -1821,7 +1821,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               0,
               wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24 - (wrap.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0)
             )
-            wrap.scrollTo({ top: targetTop, behavior: 'smooth' })
+            wrap.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
             flashHeadingElement(target)
           },
           getMarkdown: () => {

@@ -102,7 +102,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
               (target.getBoundingClientRect().top - container.getBoundingClientRect().top) -
               24
           )
-          container.scrollTo({ top: targetTop, behavior: 'smooth' })
+          container.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
           flashPreviewHeading(target)
         }
       }),

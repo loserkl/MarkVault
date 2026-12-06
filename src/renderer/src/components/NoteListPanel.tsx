@@ -17,8 +17,6 @@ import {
   AlertTriangle,
   RotateCcw,
   Sparkles,
-  Upload,
-  FolderInput,
   Copy,
   FileText,
   MoreHorizontal,
@@ -60,11 +58,12 @@ const SORT_LABELS: Record<NoteSortBy, string> = {
   title: '按标题排序'
 }
 
-type NoteListPanelProps = Omit<UnifiedSidebarProps, 'dragging' | 'onResizeStart' | 'syncStatus' |
+type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' | 'onResizeStart' | 'syncStatus' |
   'onSwitchVault' | 'onOpenVaultInOs' | 'onSyncNow' | 'onResumeSync' | 'onOpenSyncLogs' |
   'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' |
   'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
-  'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag'>
+  'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
+  'onImportAny' | 'onImportFolder' | 'onImportZipFolder'>
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({
@@ -89,9 +88,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onFocusEditor,
     onCreateNote,
     onOpenTemplates,
-    onImportAny,
-    onImportFolder,
-    onImportZipFolder,
     onCreateFolder,
     onRenameFolder,
     onDeleteFolder,
@@ -948,24 +944,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             label="从模板新建…"
             onSelect={onOpenTemplates}
           />
-          <MenuSeparator />
-          <MenuItem
-            icon={<Upload className="w-4 h-4" strokeWidth={1.75} />}
-            label="导入文件…"
-            onSelect={onImportAny}
-          />
-          <MenuItem
-            icon={<FolderInput className="w-4 h-4" strokeWidth={1.75} />}
-            label="导入 Markdown 文件夹…"
-            onSelect={onImportFolder}
-          />
-          {onImportZipFolder && (
-            <MenuItem
-              icon={<Upload className="w-4 h-4" strokeWidth={1.75} />}
-              label="导入 ZIP 压缩包…"
-              onSelect={onImportZipFolder}
-            />
-          )}
         </PortalMenu>
 
         {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}

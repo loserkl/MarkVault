@@ -155,14 +155,14 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </Tooltip>
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
-        <div className="mv-rail-group" aria-label="笔记管理">
+        <div className="mv-rail-group" role="group" aria-label="笔记管理">
           <RailButton icon={<LibraryBig />} label="全部笔记" active={selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
           <RailButton icon={<FolderTree />} label="文件目录" active={selection.type === 'tree' || selection.type === 'folder'} onClick={() => onSelectNav({ type: 'tree' })} />
           <RailButton icon={<Star />} label="收藏夹" active={selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
           <RailButton ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen(v => !v)} />
         </div>
         <div className="mv-rail-separator" />
-        <div className="mv-rail-group" aria-label="日程与统计">
+        <div className="mv-rail-group" role="group" aria-label="日程与统计">
           {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut="Mod+Shift+D" onClick={onOpenDailyNote} />}
           {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut="Mod+Shift+T" count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
           {onOpenTasks && <RailButton icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
