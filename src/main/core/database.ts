@@ -2881,8 +2881,6 @@ flowchart LR
     const folder = this.ensureDailyFolder()
     const title = formatDailyNoteTitle(targetKey)
     const template = [
-      `# ${title}`,
-      '',
       '## 今日计划',
       '',
       '- [ ] ',

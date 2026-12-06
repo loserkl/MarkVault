@@ -174,12 +174,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
   const [outlineWidth, setOutlineWidth] = useState<number>(() => {
     const saved = Number(localStorage.getItem('mv:outlineW'))
-    return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 272
+    return Number.isFinite(saved) && saved >= 200 && saved <= 280 ? saved : 220
   })
   const [draggingOutline, setDraggingOutline] = useState(false)
   const outlineDragRef = useRef<{ startX: number; startWidth: number }>({
     startX: 0,
-    startWidth: 272
+    startWidth: 220
   })
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(-1)
   const [addingTag, setAddingTag] = useState(false)
@@ -362,7 +362,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     let pendingWidth = outlineDragRef.current.startWidth
     const onMove = (e: MouseEvent) => {
       const delta = outlineDragRef.current.startX - e.clientX
-      pendingWidth = Math.max(200, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
+      pendingWidth = Math.max(200, Math.min(280, Math.round(outlineDragRef.current.startWidth + delta)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -602,7 +602,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
 
   const renderAiDrawer = () => (
-    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false} className="mv-editor-inspector">
+    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false} className="mv-editor-inspector mv-ai-inspector">
       {aiEverOpened && (
         <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
           <AiAssistantPanel
@@ -840,7 +840,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           className="mv-document-title w-full bg-transparent placeholder:text-tertiary focus:outline-none select-text"
         />
 
-        <div className="mv-document-meta mt-3 flex items-center flex-wrap gap-x-2 gap-y-1.5 text-caption text-secondary">
+        <div className="mv-document-meta mt-3 flex items-center flex-wrap gap-x-2 gap-y-1.5 text-footnote text-tertiary">
           <DropdownSelect
             ariaLabel="选择所属文件夹"
             disabled={note.isDeleted}
@@ -863,7 +863,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           {note.tags.map((tag) => (
             <span
               key={tag.id}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle/75 border border-separator/60 text-secondary text-caption hover:border-separator-strong transition-colors"
+              className="mv-document-tag inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle text-secondary transition-colors"
             >
               {onSelectTag ? (
                 <button
@@ -1193,12 +1193,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           side="right"
           dragging={draggingOutline}
           unmountOnExit={false}
-          className="mv-editor-inspector"
+          className="mv-editor-inspector mv-outline-inspector"
         >
           {outlineEverOpened && (
             <OutlinePanel
               noteId={note.id}
               noteTitle={note.title}
+              wordCount={note.wordCount}
               headings={headings}
               activeHeadingIndex={activeHeadingIdx}
               backlinks={backlinks}

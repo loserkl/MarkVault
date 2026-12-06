@@ -29,11 +29,21 @@ describe('Daily Journal, Quick Memos, Reminders & Zero-Polling Scheduler', () =>
       const first = db.openOrCreateDailyNote('2026-12-06')
       expect(first.created).toBe(true)
       expect(first.note.title).toBe('2026-12-06 周日')
+      expect(first.note.contentMd.startsWith('## 今日计划')).toBe(true)
+      expect(first.note.contentMd).not.toContain('# 2026-12-06 周日')
       expect(first.note.tags.some((t) => t.name === '日记')).toBe(true)
 
       const second = db.openOrCreateDailyNote('2026-12-06')
       expect(second.created).toBe(false)
       expect(second.note.id).toBe(first.note.id)
+
+      const existingTitle = '2026-12-05 周六'
+      const existingContent = `# ${existingTitle}\n\n## 今日计划\n\n已有正文`
+      const existing = db.createNote({ title: existingTitle, contentMd: existingContent })
+      const reopened = db.openOrCreateDailyNote('2026-12-05')
+      expect(reopened.created).toBe(false)
+      expect(reopened.note.id).toBe(existing.id)
+      expect(reopened.note.contentMd).toBe(existingContent)
 
       const m1 = db.appendDailyMemo('买咖啡豆和牛奶', '2026-12-06')
       const m2 = db.appendDailyMemo('下午 3 点同步项目进度', '2026-12-06')

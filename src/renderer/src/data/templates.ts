@@ -171,9 +171,7 @@ flowchart LR
       description: '今日 3 件最重要的事（MIT）、待办勾选与晚间复盘',
       defaultTitle: `每日记录 - ${today}`,
       tags: ['日记', '待办'],
-      contentMd: `# ${today} 每日计划
-
-## 今日最重要的 3 件事
+      contentMd: `## 今日计划
 
 - [ ] **首要任务 1**：
 - [ ] **首要任务 2**：

@@ -385,8 +385,8 @@
 }
 
 .mv-document {
-  --mv-document-width: 800px;
-  --mv-document-gutter: clamp(20px, 3.2vw, 42px);
+  --mv-document-width: var(--mv-doc-max-width);
+  --mv-document-gutter: clamp(24px, 6.5cqw, 48px);
   container: editor / inline-size;
 }
 
@@ -544,7 +544,24 @@
   }
 
   .mv-editor-inspector:not([aria-hidden='true']) {
-    box-shadow: -12px 0 36px -16px rgb(15 23 42 / 35%);
+    box-shadow: var(--mv-shadow-popover);
+  }
+
+  .mv-inspector-resizer {
+    display: none;
+  }
+}
+
+@media (max-width: 1279px) {
+  .mv-outline-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 15;
+    background: var(--mv-bg-window);
+  }
+
+  .mv-outline-inspector:not([aria-hidden='true']) {
+    box-shadow: var(--mv-shadow-popover);
   }
 
   .mv-inspector-resizer {
@@ -713,15 +730,62 @@
 }
 
 .mv-editor-footer {
+  height: var(--mv-statusbar-height);
   border-top: 1px solid var(--mv-separator);
+  background: var(--mv-bg-window);
+  font-size: 11px;
 }
 
-.mv-editor-footer {
-  background: var(--mv-bg-chrome);
+.mv-outline-panel {
+  padding: 18px 16px 10px;
+}
+
+.mv-outline-header {
+  min-height: 30px;
+  padding-bottom: 7px;
+}
+
+.mv-outline-list {
+  padding-top: 6px;
+}
+
+.mv-outline-row {
+  min-height: 28px;
+  padding-block: 5px;
+  padding-right: 3px;
+  color: var(--mv-text-secondary);
+  font-size: 13px;
+  line-height: 18px;
+  border-radius: 5px;
+}
+
+.mv-outline-row:hover {
+  background: var(--mv-bg-subtle);
+}
+
+.mv-outline-row[data-active='true']::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  bottom: 5px;
+  left: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--mv-fill-accent);
+}
+
+.mv-outline-stats {
+  margin-block: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .mv-document-heading {
-  padding-top: clamp(26px, 4vh, 44px);
+  padding-top: 32px;
 }
 
 .mv-document-heading[data-split='true'] {
@@ -739,10 +803,10 @@
 .mv-document-title {
   min-height: 1.25em;
   color: var(--mv-text-primary);
-  font-size: clamp(27px, 4.2cqw, 36px);
+  font-size: 32px;
   font-weight: 700;
-  line-height: 1.2;
-  letter-spacing: -0.035em;
+  line-height: 40px;
+  letter-spacing: -0.02em;
   caret-color: var(--mv-fill-accent);
 }
 
@@ -752,6 +816,17 @@
 
 .mv-document-meta {
   min-height: 26px;
+  color: var(--mv-text-tertiary);
+  font-size: 12px;
+}
+
+.mv-document-heading .mv-document-meta button {
+  font-size: 12px;
+}
+
+.mv-document-tag {
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .mv-document-folder {
@@ -831,5 +906,9 @@
 @media (prefers-reduced-motion: reduce) {
   .mv-rail-indicator, .mv-note-list-shell, .mv-format-bar {
     transition: none;
+  }
+
+  .mv-format-bar[data-dimmed='true'] {
+    transform: none;
   }
 }

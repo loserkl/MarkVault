@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlignVerticalJustifyCenter, BellPlus, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
+import { AlertTriangle, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
 import { usePresence } from '../../hooks/usePresence'
 
 interface EditorFooterProps {
@@ -84,7 +84,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     }
 
     return (
-      <footer className="mv-editor-footer relative h-9 shrink-0 px-4 flex items-center justify-between text-caption text-secondary select-none">
+      <footer className="mv-editor-footer relative shrink-0 px-4 flex items-center justify-between text-caption text-tertiary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
         <div ref={popRef} className="relative flex items-center gap-2">
           <button
@@ -250,19 +250,20 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
           <span className="w-px h-3.5 bg-separator mx-0.5" />
 
           <div className="inline-flex items-center gap-1.5 pl-0.5">
-            <span
-              aria-hidden="true"
-              className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
-                saving ? 'bg-warning mv-pulse-dot' : saveFailed ? 'bg-danger' : 'bg-success/85'
-              }`}
-            />
+            {saving ? (
+              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-warning mv-pulse-dot" />
+            ) : saveFailed ? (
+              <AlertTriangle className="w-3 h-3 text-danger" aria-hidden="true" />
+            ) : (
+              <Check className="w-3 h-3 text-success" aria-hidden="true" />
+            )}
             {saveFailed && !saving ? (
               <button type="button" onClick={onRetrySave} className="text-danger hover:underline">
                 保存失败，重试
               </button>
             ) : (
               <span className={saving ? 'text-secondary font-medium' : ''}>
-                {saving ? '正在保存…' : '已保存'}
+                {saving ? '保存中…' : '已保存'}
               </span>
             )}
           </div>

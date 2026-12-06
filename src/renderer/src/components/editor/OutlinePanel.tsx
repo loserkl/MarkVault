@@ -13,8 +13,7 @@ import type { NoteSummary } from '@shared/types'
 import {
   buildOutlineTree,
   getVisibleOutlineNodes,
-  resolveVisibleActiveIndex,
-  type OutlineTreeNode
+  resolveVisibleActiveIndex
 } from '../../utils/outline'
 
 export interface TocHeading {
@@ -27,6 +26,7 @@ export interface TocHeading {
 interface OutlinePanelProps {
   noteId?: string
   noteTitle: string
+  wordCount: number
   headings: TocHeading[]
   activeHeadingIndex?: number
   backlinks: NoteSummary[]
@@ -63,6 +63,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
   ({
     noteId,
     noteTitle,
+    wordCount,
     headings,
     activeHeadingIndex = -1,
     backlinks,
@@ -166,21 +167,15 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         ? Math.min(100, Math.round(((activeHeadingIndex + 1) / headings.length) * 100))
         : 0
 
-    const getDepthTypography = (node: OutlineTreeNode, isActive: boolean) => {
-      if (isActive) return 'text-accent font-medium'
-      if (node.depth === 0) return 'text-[13px] font-semibold text-primary'
-      if (node.depth === 1) return 'text-[12.5px] font-medium text-primary/90'
-      if (node.depth === 2) return 'text-[12px] font-normal text-secondary'
-      return 'text-[11.5px] font-normal text-tertiary'
-    }
+    const readingMinutes = Math.max(1, Math.ceil((wordCount || 1) / 350))
 
     return (
-      <aside className="w-full h-full flex flex-col border-l border-separator bg-list select-none overflow-hidden">
+      <aside className="mv-outline-panel w-full h-full flex flex-col border-l border-separator bg-window select-none overflow-hidden">
         {/* Minimal Borderless Outline Header */}
         <div className="shrink-0">
-          <div className="h-10 px-3.5 flex items-center justify-between gap-1.5">
+          <div className="mv-outline-header flex items-center justify-between gap-1.5">
             <div className="flex items-center gap-1.5 min-w-0">
-              <span className="text-[11.5px] font-semibold text-secondary tracking-wide truncate">
+              <span className="text-body font-semibold text-primary truncate">
                 大纲
               </span>
               {headings.length > 0 && (
@@ -300,7 +295,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         </div>
 
         {/* Scrollable Hierarchical Outline Tree */}
-        <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2 py-2">
+        <div ref={listScrollRef} className="mv-outline-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
           {headings.length === 0 ? (
             <div className="px-2.5 py-6 text-center space-y-1">
               <div className="text-footnote text-secondary">暂无标题目录</div>
@@ -324,18 +319,15 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               {visibleNodes.map((node) => {
                 const isActive = node.index === visibleActiveIndex
                 const isCollapsed = !isFiltering && collapsedIndices.has(node.index)
-                const indentPx = isFiltering ? 4 : Math.min(node.depth, 4) * 12 + 4
+                const indentPx = isFiltering ? 3 : Math.min(node.depth, 4) * 12 + 3
 
                 return (
                   <div
                     key={node.heading.id}
                     ref={isActive ? activeItemRef : null}
                     style={{ paddingLeft: `${indentPx}px` }}
-                    className={`group relative flex items-start gap-1 pr-2.5 py-[5px] rounded-[8px] transition-colors duration-150 ${
-                      isActive
-                        ? 'bg-accent-soft/90'
-                        : 'hover:bg-subtle/80'
-                    }`}
+                    data-active={isActive}
+                    className="mv-outline-row group relative flex items-start gap-1"
                   >
                     {/* Subtle depth dot OR interactive disclosure triangle */}
                     {node.hasChildren && !isFiltering ? (
@@ -355,17 +347,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                         />
                       </button>
                     ) : (
-                      <span className="w-4 h-4 mt-[2px] shrink-0 flex items-center justify-center pointer-events-none">
-                        <span
-                          className={`rounded-full transition-colors ${
-                            isActive
-                              ? 'w-1.5 h-1.5 bg-accent'
-                              : node.depth <= 1
-                                ? 'w-1 h-1 bg-tertiary/55'
-                                : 'w-1 h-1 bg-separator-strong/80'
-                          }`}
-                        />
-                      </span>
+                      <span className="w-4 h-4 shrink-0" aria-hidden="true" />
                     )}
 
                     {/* Main clickable heading label */}
@@ -391,10 +373,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       )}
 
                       <span
-                        className={`flex-1 min-w-0 line-clamp-2 leading-[1.38] break-words transition-colors ${getDepthTypography(
-                          node,
-                          isActive
-                        )} ${
+                        className={`flex-1 min-w-0 line-clamp-2 leading-[1.38] break-words transition-colors ${isActive ? 'font-medium text-accent' : 'text-secondary'} ${
                           node.taskState === 'checked' && !isActive
                             ? 'line-through opacity-65'
                             : ''
@@ -418,8 +397,12 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
           )}
         </div>
 
+        <div className="mv-outline-stats shrink-0">
+          字数 {wordCount.toLocaleString()} · 约 {readingMinutes} 分钟阅读
+        </div>
+
         {/* Quiet Borderless Backlinks Footer Dock */}
-        <div className="shrink-0 border-t border-separator/45 bg-transparent">
+        <div className="shrink-0 border-t border-separator bg-transparent">
           <div className="h-8 px-3 flex items-center justify-between gap-1">
             <button
               type="button"

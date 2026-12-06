@@ -183,7 +183,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       <div
         ref={previewRef}
         onClick={onClick}
-        className={`mv-preview-scroll relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-44 ${
+        className={`mv-preview-scroll relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-[120px] ${
           isSplit ? 'mv-split-preview flex-1 basis-1/2' : 'flex-1 bg-window'
         }`}
       >

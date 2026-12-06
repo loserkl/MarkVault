@@ -77,7 +77,7 @@ module.exports = {
         callout: ['14px', { lineHeight: '20px', fontWeight: '500' }],
         headline: ['15px', { lineHeight: '20px', fontWeight: '600' }],
         title: ['22px', { lineHeight: '28px', fontWeight: '700' }],
-        'doc-title': ['28px', { lineHeight: '34px', fontWeight: '700' }]
+        'doc-title': ['32px', { lineHeight: '40px', fontWeight: '700' }]
       },
       borderRadius: {
         sm: 'var(--mv-radius-sm)',

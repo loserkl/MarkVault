@@ -215,7 +215,7 @@
 /* ==================== Editorial Markdown Preview ==================== */
 .markdown-preview {
   user-select: text;
-  line-height: 1.82;
+  line-height: 1.75;
   font-size: var(--mv-font-size, 15px);
   color: var(--mv-text-primary);
   letter-spacing: 0.004em;
@@ -248,9 +248,9 @@
 }
 
 .markdown-preview h2 {
-  font-size: 1.42em;
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid var(--mv-separator);
+  font-size: 1.3333em;
+  font-weight: 600;
+  margin-top: 28px;
 }
 
 .markdown-preview h3 {
@@ -332,8 +332,9 @@
 .markdown-preview li.task-list-item input[type='checkbox'] {
   cursor: pointer;
   accent-color: var(--mv-fill-accent);
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   flex-shrink: 0;
   transform: translateY(1px);
 }
@@ -648,7 +649,7 @@
 /* ==================== Live Preview (WYSIWYG CodeMirror 6) ==================== */
 .cm-live-preview .cm-scroller {
   font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-  line-height: 1.82;
+  line-height: 1.75;
 }
 
 .editor-font-serif .cm-live-preview .cm-scroller {
@@ -1135,7 +1136,7 @@
 
 .mv-rich-prosemirror {
   font-size: var(--mv-font-size, 15px);
-  line-height: 1.82;
+  line-height: 1.75;
   color: var(--mv-text-primary);
   min-height: 360px;
   word-break: break-word;
@@ -1187,11 +1188,11 @@
 }
 
 .mv-rich-prosemirror h2 {
-  font-size: 1.36em;
-  font-weight: 700;
+  font-size: 1.3333em;
+  font-weight: 600;
   line-height: 1.38;
   letter-spacing: -0.016em;
-  margin-top: 1.25em;
+  margin-top: 28px;
   margin-bottom: 0.35em;
   color: var(--mv-text-primary);
 }
@@ -1313,8 +1314,9 @@
 }
 
 .mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox'] {
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
   accent-color: var(--mv-fill-accent);
   cursor: pointer;
   margin: 0;
@@ -1345,7 +1347,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox']:checked {
+.mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox']:checked {
     animation: none;
   }
 }

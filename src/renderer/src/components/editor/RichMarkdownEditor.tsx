@@ -2128,7 +2128,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           <div
             ref={canvasRef}
             className={`mv-document-column mv-document-content mv-note-enter ${
-              typewriterMode ? 'pb-[48vh]' : 'pb-44'
+              typewriterMode ? 'pb-[48vh]' : 'pb-[120px]'
             }`}
           >
             <EditorContent editor={editor} />
