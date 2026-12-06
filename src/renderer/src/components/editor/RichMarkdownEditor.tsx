@@ -149,6 +149,8 @@ interface RichMarkdownEditorProps {
   note: Note
   isDark: boolean
   showFormatBar?: boolean
+  toolbar?: React.ReactNode
+  heading?: React.ReactNode
   typewriterMode?: boolean
   paragraphFocus?: boolean
   trackActiveHeading?: boolean
@@ -267,6 +269,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       note,
       isDark,
       showFormatBar = false,
+      toolbar,
+      heading,
       typewriterMode = false,
       paragraphFocus = false,
       trackActiveHeading = false,
@@ -1815,7 +1819,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             onActiveHeadingChangeRef.current?.(index)
             const targetTop = Math.max(
               0,
-              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24
+              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24 - (wrap.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0)
             )
             wrap.scrollTo({ top: targetTop, behavior: 'smooth' })
             flashHeadingElement(target)
@@ -1965,6 +1969,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
         >
+          {toolbar}
+          {heading}
+
           {/* Scoped ProseMirror Find & Replace Bar (0px flow height overlay — zero document layout jump!) */}
           {findPresence.present && (
             <div className="sticky top-3 h-0 overflow-visible z-[45] flex justify-end px-6 pointer-events-none">

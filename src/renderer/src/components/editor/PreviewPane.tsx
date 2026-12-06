@@ -13,6 +13,7 @@ interface PreviewPaneProps {
   note: Note
   isDark: boolean
   isSplit: boolean
+  heading?: React.ReactNode
   previewRef: React.RefObject<HTMLDivElement | null>
   trackActiveHeading?: boolean
   onActiveHeadingChange?: (index: number) => void
@@ -37,6 +38,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       note,
       isDark,
       isSplit,
+      heading,
       previewRef,
       trackActiveHeading = false,
       onActiveHeadingChange,
@@ -181,10 +183,11 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       <div
         ref={previewRef}
         onClick={onClick}
-        className={`mv-preview-scroll mv-document-content relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-44 ${
+        className={`mv-preview-scroll relative h-full min-w-0 overflow-y-auto mv-thin-scroll pb-44 ${
           isSplit ? 'mv-split-preview flex-1 basis-1/2' : 'flex-1 bg-window'
         }`}
       >
+        {heading}
         {!effectiveMd.trim() ? (
           <EmptyState
             compact
@@ -207,7 +210,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         ) : (
           <article
             key={note.id}
-            className={`markdown-preview mv-note-enter ${isSplit ? '' : 'mv-document-column'}`}
+            className={`markdown-preview mv-document-content mv-note-enter ${isSplit ? '' : 'mv-document-column'}`}
             dangerouslySetInnerHTML={{ __html: previewResult.html }}
           />
         )}

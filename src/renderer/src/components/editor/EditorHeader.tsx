@@ -1,19 +1,8 @@
 import React, { useRef, useState } from 'react'
 import {
-  Table as TableIcon,
-  Image as ImageIcon,
-  Plus,
   ListTree,
   Share,
   MoreHorizontal,
-  FileCode,
-  MessageSquareQuote,
-  Sigma,
-  GitFork,
-  ChevronsUpDown,
-  Link as LinkIcon,
-  FileSymlink,
-  Calendar,
   Copy,
   FileText,
   FileType2,
@@ -29,10 +18,8 @@ import {
   Pin,
   Star,
   Trash2,
-  Minus,
   BookmarkPlus,
   BellPlus,
-  ListOrdered,
   Sparkles,
   Focus,
   AlignVerticalJustifyCenter,
@@ -79,18 +66,6 @@ interface EditorHeaderProps {
   onToggleTypewriter?: () => void
   onToggleParagraphFocus?: () => void
   onPolishTypography?: () => void
-  onInsertCodeBlock: () => void
-  onOpenTableModal: () => void
-  onPickImage: () => void
-  onInsertCallout: () => void
-  onInsertMathBlock: () => void
-  onInsertMermaidBlock: () => void
-  onInsertDetailsBlock: () => void
-  onInsertHorizontalRule: () => void
-  onOpenLinkPrompt: () => void
-  onOpenWikiLinkPrompt: () => void
-  onInsertTimestamp: () => void
-  onInsertToc?: () => void
   onCopyRichText: (theme?: PublishTheme) => void
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
@@ -131,18 +106,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onToggleTypewriter,
   onToggleParagraphFocus,
   onPolishTypography,
-  onInsertCodeBlock,
-  onOpenTableModal,
-  onPickImage,
-  onInsertCallout,
-  onInsertMathBlock,
-  onInsertMermaidBlock,
-  onInsertDetailsBlock,
-  onInsertHorizontalRule,
-  onOpenLinkPrompt,
-  onOpenWikiLinkPrompt,
-  onInsertTimestamp,
-  onInsertToc,
   onCopyRichText,
   onExportNote,
   onExportVaultZip,
@@ -156,8 +119,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onOpenNoteReminder,
   onDeleteNote
 }) => {
-  const [openMenu, setOpenMenu] = useState<'insert' | 'share' | 'more' | null>(null)
-  const insertBtnRef = useRef<HTMLButtonElement | null>(null)
+  const [openMenu, setOpenMenu] = useState<'share' | 'more' | null>(null)
   const shareBtnRef = useRef<HTMLButtonElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
 
@@ -177,42 +139,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           ]}
         />
       </div>
-
-      {canEdit && (
-        <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-insert">
-          <IconButton
-            label={showFormatBar ? '收起格式栏' : '展开格式栏'}
-            active={showFormatBar}
-            aria-expanded={showFormatBar}
-            className="mv-format-toggle mv-editor-action"
-            onClick={onToggleFormatBar}
-          >
-            <span className="text-[12.5px] font-semibold tracking-tight">Aa</span>
-            <span className="mv-editor-action-label">格式</span>
-          </IconButton>
-          <IconButton
-            ref={insertBtnRef}
-            label="插入更多内容块"
-            active={openMenu === 'insert'}
-            aria-expanded={openMenu === 'insert'}
-            className="mv-editor-action"
-            onClick={() => setOpenMenu((m) => (m === 'insert' ? null : 'insert'))}
-          >
-            <Plus className="w-4 h-4" strokeWidth={1.75} />
-            <span className="mv-editor-action-label">插入</span>
-          </IconButton>
-          <span aria-hidden="true" className="mv-editor-action-divider" />
-          <IconButton label="插入表格" onClick={onOpenTableModal}>
-            <TableIcon className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label="插入图片" onClick={onPickImage}>
-            <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-          <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
-            <FileCode className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-        </div>
-      )}
 
       <div onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
@@ -267,76 +193,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
       </div>
-
-      {/* Portal: Insert Block Menu */}
-      <PortalMenu
-        open={openMenu === 'insert'}
-        anchorEl={insertBtnRef.current}
-        align="left"
-        widthClass="w-56"
-        onClose={() => setOpenMenu(null)}
-      >
-        <MenuSection title="内容与媒体" />
-        <MenuItem icon={<TableIcon className="w-4 h-4" strokeWidth={1.75} />} label="表格" onSelect={onOpenTableModal} />
-        <MenuItem icon={<ImageIcon className="w-4 h-4" strokeWidth={1.75} />} label="图片" onSelect={onPickImage} />
-        <MenuItem
-          icon={<FileCode className="w-4 h-4" strokeWidth={1.75} />}
-          label="代码块"
-          shortcut="Mod+Shift+C"
-          onSelect={onInsertCodeBlock}
-        />
-        <MenuItem
-          icon={<MessageSquareQuote className="w-4 h-4" strokeWidth={1.75} />}
-          label="提示卡片"
-          onSelect={onInsertCallout}
-        />
-        <MenuItem
-          icon={<Sigma className="w-4 h-4" strokeWidth={1.75} />}
-          label="数学公式"
-          onSelect={onInsertMathBlock}
-        />
-        <MenuItem
-          icon={<GitFork className="w-4 h-4" strokeWidth={1.75} />}
-          label="Mermaid 流程图"
-          onSelect={onInsertMermaidBlock}
-        />
-        <MenuItem
-          icon={<ChevronsUpDown className="w-4 h-4" strokeWidth={1.75} />}
-          label="折叠详情块"
-          onSelect={onInsertDetailsBlock}
-        />
-        <MenuItem
-          icon={<Minus className="w-4 h-4" strokeWidth={1.75} />}
-          label="分割线"
-          onSelect={onInsertHorizontalRule}
-        />
-        <MenuSeparator />
-        <MenuSection title="链接与引用" />
-        <MenuItem
-          icon={<LinkIcon className="w-4 h-4" strokeWidth={1.75} />}
-          label="超链接"
-          onSelect={onOpenLinkPrompt}
-        />
-        <MenuItem
-          icon={<FileSymlink className="w-4 h-4" strokeWidth={1.75} />}
-          label="双链笔记"
-          onSelect={onOpenWikiLinkPrompt}
-        />
-        <MenuSeparator />
-        <MenuSection title="文档结构" />
-        <MenuItem
-          icon={<Calendar className="w-4 h-4" strokeWidth={1.75} />}
-          label="当前日期时间"
-          onSelect={onInsertTimestamp}
-        />
-        {onInsertToc && (
-          <MenuItem
-            icon={<ListOrdered className="w-4 h-4" strokeWidth={1.75} />}
-            label="一键生成文档目录 (TOC)"
-            onSelect={onInsertToc}
-          />
-        )}
-      </PortalMenu>
 
       {/* Portal: Share & Export Menu */}
       <PortalMenu
@@ -415,6 +271,17 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         widthClass="w-64"
         onClose={() => setOpenMenu(null)}
       >
+        {canEdit && (
+          <>
+            <MenuItem
+              label={showFormatBar ? '收起格式栏' : '展开格式栏'}
+              icon={<span className="font-semibold text-footnote">Aa</span>}
+              checked={showFormatBar}
+              onSelect={onToggleFormatBar}
+            />
+            <MenuSeparator />
+          </>
+        )}
         <div className="px-2 py-2 space-y-2">
           <div className="text-caption font-medium text-secondary">排版样式</div>
           <SegmentedControl<EditorFontStyle>
