@@ -96,6 +96,20 @@ describe('VaultDatabase: SQLite Vault, FTS5 Chinese Search, Snapshot & Orphan Cl
       const mirrored = db.exportMirrorMarkdown()
       expect(mirrored).toBeGreaterThanOrEqual(2)
       expect(fs.existsSync(path.join(vaultDir, 'exports', '技术文档', '分布式同步设计.md'))).toBe(true)
+
+      // WikiLink backlinks & note duplication
+      const linkingNote = db.createNote({
+        folderId: folder.id,
+        title: '索引总览',
+        contentMd: '参考 [[分布式同步设计]] 获取更多细节。'
+      })
+      const backlinks = db.getBacklinks(note.id)
+      expect(backlinks.some((b) => b.id === linkingNote.id)).toBe(true)
+      expect(db.findNoteByTitle('分布式同步设计')?.id).toBe(note.id)
+
+      const duplicated = db.duplicateNote(note.id)
+      expect(duplicated.title).toContain('分布式同步设计')
+      expect(duplicated.id).not.toBe(note.id)
     } finally {
       db.close()
     }

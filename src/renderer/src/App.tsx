@@ -42,6 +42,7 @@ export default function App() {
   const [tags, setTags] = useState<Tag[]>([])
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [activeNote, setActiveNote] = useState<Note | null>(null)
+  const [backlinks, setBacklinks] = useState<NoteSummary[]>([])
   const [stats, setStats] = useState<VaultStats | null>(null)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
     state: 'unconfigured',
@@ -52,11 +53,20 @@ export default function App() {
     currentBranch: 'main'
   })
 
-  // UI state
+  // UI & resizable layout state
   const [selection, setSelection] = useState<NavSelection>({ type: 'all' })
   const [listFilterText, setListFilterText] = useState('')
   const [sortBy, setSortBy] = useState<'updated_at' | 'created_at' | 'title'>('updated_at')
   const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [zenMode, setZenMode] = useState(false)
+  const [sidebarWidth, setSidebarWidth] = useState<number>(
+    () => Number(localStorage.getItem('mv:sidebarW')) || 224
+  )
+  const [noteListWidth, setNoteListWidth] = useState<number>(
+    () => Number(localStorage.getItem('mv:noteListW')) || 280
+  )
+  const [draggingPane, setDraggingPane] = useState<'sidebar' | 'list' | null>(null)
+
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('git')
@@ -76,6 +86,32 @@ export default function App() {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     toastTimerRef.current = setTimeout(() => setToast(null), 3800)
   }, [])
+
+  // Drag-to-resize pane handler
+  useEffect(() => {
+    if (!draggingPane) return
+    const onMove = (e: MouseEvent) => {
+      if (draggingPane === 'sidebar') {
+        const w = Math.max(176, Math.min(340, e.clientX))
+        setSidebarWidth(w)
+        localStorage.setItem('mv:sidebarW', String(w))
+      } else {
+        const offset = sidebarOpen ? sidebarWidth : 0
+        const w = Math.max(220, Math.min(420, e.clientX - offset))
+        setNoteListWidth(w)
+        localStorage.setItem('mv:noteListW', String(w))
+      }
+    }
+    const onUp = () => setDraggingPane(null)
+    document.body.style.cursor = 'col-resize'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      document.body.style.cursor = ''
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingPane, sidebarOpen, sidebarWidth])
 
   // Theme resolution (system / light / dark)
   useEffect(() => {
@@ -123,16 +159,29 @@ export default function App() {
     return list
   }, [selection, listFilterText, sortBy])
 
+  const refreshBacklinks = useCallback(async (noteId: string | null) => {
+    if (!noteId) {
+      setBacklinks([])
+      return
+    }
+    try {
+      const bl = await window.api.getBacklinks(noteId)
+      setBacklinks(bl)
+    } catch {
+      setBacklinks([])
+    }
+  }, [])
+
   const refreshAll = useCallback(async () => {
     if (!appConfig?.currentVaultPath) return
     await Promise.all([refreshMetadata(), refreshNotesList()])
     if (activeNoteRef.current) {
       const fresh = await window.api.getNote(activeNoteRef.current.id)
       setActiveNote(fresh)
+      await refreshBacklinks(fresh?.id ?? null)
     }
-  }, [appConfig?.currentVaultPath, refreshMetadata, refreshNotesList])
+  }, [appConfig?.currentVaultPath, refreshMetadata, refreshNotesList, refreshBacklinks])
 
-  // Load vault data whenever vault opens or filters change
   useEffect(() => {
     if (!appConfig?.currentVaultPath) return
     void refreshMetadata()
@@ -144,11 +193,15 @@ export default function App() {
       if (!activeNoteRef.current && list.length > 0) {
         const first = await window.api.getNote(list[0].id)
         setActiveNote(first)
+        await refreshBacklinks(first?.id ?? null)
       }
     })
-  }, [appConfig?.currentVaultPath, refreshNotesList])
+  }, [appConfig?.currentVaultPath, refreshNotesList, refreshBacklinks])
 
-  // Close dropdown menus on outside click
+  useEffect(() => {
+    void refreshBacklinks(activeNote?.id ?? null)
+  }, [activeNote?.id, refreshBacklinks])
+
   useEffect(() => {
     const closeMenus = () => {
       setImportMenuOpen(false)
@@ -211,7 +264,6 @@ export default function App() {
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleSyncNow = useCallback(async () => {
-    // Flush any pending unsaved note edit before snapshotting!
     if (saveTimerRef.current && activeNoteRef.current) {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
@@ -225,7 +277,6 @@ export default function App() {
     await refreshAll()
   }, [refreshAll, showToast])
 
-  // Subscribe to Electron main events (sync status, git pull reload, native menu actions)
   useEffect(() => {
     const unsubSync = window.api.onSyncStatusChanged((status) => {
       setSyncStatus(status)
@@ -260,7 +311,7 @@ export default function App() {
     handleImportMdFolder
   ])
 
-  // Global keyboard shortcuts fallback (works cleanly on both macOS & Windows)
+  // Global keyboard shortcuts (Cmd/Ctrl + K search, Cmd/Ctrl + Shift + S sync, Cmd/Ctrl + \ Zen mode)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
@@ -271,16 +322,16 @@ export default function App() {
       } else if (e.key.toLowerCase() === 's' && e.shiftKey) {
         e.preventDefault()
         void handleSyncNow()
+      } else if (e.key === '\\') {
+        e.preventDefault()
+        setZenMode((v) => !v)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [handleSyncNow])
 
-  const scheduleNoteSave = (
-    noteId: string,
-    patch: { title?: string; contentMd?: string }
-  ) => {
+  const scheduleNoteSave = (noteId: string, patch: { title?: string; contentMd?: string }) => {
     setSaving(true)
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(async () => {
@@ -302,11 +353,10 @@ export default function App() {
       } finally {
         setSaving(false)
       }
-    }, 450)
+    }, 420)
   }
 
   const handleSelectNote = async (id: string) => {
-    // Flush pending edit before switching note
     if (saveTimerRef.current && activeNoteRef.current) {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
@@ -317,6 +367,22 @@ export default function App() {
     }
     const loaded = await window.api.getNote(id)
     setActiveNote(loaded)
+  }
+
+  const handleOpenWikiLink = async (title: string) => {
+    const res = await window.api.openOrCreateNoteByTitle(title, activeNote?.folderId ?? null)
+    setActiveNote(res.note)
+    if (res.created) {
+      await Promise.all([refreshMetadata(), refreshNotesList()])
+      showToast(`已通过双链新建笔记「${res.note.title}」`)
+    }
+  }
+
+  const handleDuplicateNote = async (noteId: string) => {
+    const copy = await window.api.duplicateNote(noteId)
+    setActiveNote(copy)
+    await Promise.all([refreshMetadata(), refreshNotesList()])
+    showToast(`已创建副本「${copy.title}」`)
   }
 
   const handleChangeTitle = (title: string) => {
@@ -369,7 +435,6 @@ export default function App() {
     e.preventDefault()
     setGlobalDragOver(false)
     const files = Array.from(e.dataTransfer.files)
-    // Ignore pure image drops (handled inside editor)
     const docOrMdFiles = files.filter((f) => !f.type.startsWith('image/'))
     if (docOrMdFiles.length === 0) return
     const paths = docOrMdFiles.map((f) => window.api.getPathForFile(f)).filter(Boolean)
@@ -394,7 +459,7 @@ export default function App() {
   }
 
   if (!appConfig) {
-    return <div className="h-full w-full bg-white dark:bg-slate-950" />
+    return <div className="h-full w-full bg-white dark:bg-[#0d1117]" />
   }
 
   const isMac = appConfig.platform === 'darwin'
@@ -426,7 +491,11 @@ export default function App() {
   return (
     <div
       onDragOver={(e) => {
-        if (Array.from(e.dataTransfer.items).some((i) => i.kind === 'file' && !i.type.startsWith('image/'))) {
+        if (
+          Array.from(e.dataTransfer.items).some(
+            (i) => i.kind === 'file' && !i.type.startsWith('image/')
+          )
+        ) {
           e.preventDefault()
           setGlobalDragOver(true)
         }
@@ -435,36 +504,39 @@ export default function App() {
         if (e.currentTarget === e.target) setGlobalDragOver(false)
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
-      className="h-full w-full flex flex-col bg-white dark:bg-slate-950 relative overflow-hidden"
+      className="h-full w-full flex flex-col bg-white dark:bg-[#0d1117] relative overflow-hidden"
     >
-      {/* Top Toolbar / macOS Inset Titlebar */}
+      {/* Frosted Minimal Top Titlebar */}
       <header
-        className={`h-11 shrink-0 titlebar-drag bg-slate-50/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 ${
+        className={`h-11 shrink-0 titlebar-drag bg-[#f6f7f9]/95 dark:bg-[#11151e]/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between gap-3 ${
           isMac ? 'pl-20' : 'pl-3'
-        } pr-3`}
+        } pr-3.5`}
       >
         <div className="flex items-center gap-2 titlebar-no-drag">
           <button
-            title={sidebarOpen ? '隐藏侧边栏' : '显示侧边栏'}
-            onClick={() => setSidebarOpen((v) => !v)}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200"
+            title={zenMode ? '退出专注模式' : sidebarOpen ? '隐藏侧边栏' : '显示侧边栏'}
+            onClick={() => {
+              if (zenMode) setZenMode(false)
+              else setSidebarOpen((v) => !v)
+            }}
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
           >
             <PanelLeft className="w-4 h-4" />
           </button>
 
           <button
             onClick={() => setSearchOpen(true)}
-            className="flex items-center gap-2 px-3 py-1 rounded-lg bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-xs text-slate-500 dark:text-slate-400 transition-colors w-52 sm:w-64"
+            className="flex items-center gap-2 px-3 py-1 rounded-lg bg-white/80 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/60 hover:border-indigo-400/70 text-xs text-slate-400 transition-all w-52 sm:w-64 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
           >
             <Search className="w-3.5 h-3.5 shrink-0" />
-            <span className="flex-1 text-left truncate">全文搜索笔记...</span>
-            <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-900 text-slate-400 font-mono">
+            <span className="flex-1 text-left truncate">全文速搜笔记...</span>
+            <kbd className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-900 text-slate-400 font-mono">
               {isMac ? '⌘K' : 'Ctrl+K'}
             </kbd>
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 titlebar-no-drag">
+        <div className="flex items-center gap-1 titlebar-no-drag">
           {/* Import Dropdown */}
           <div className="relative">
             <button
@@ -473,30 +545,30 @@ export default function App() {
                 setImportMenuOpen((v) => !v)
                 setExportMenuOpen(false)
               }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
             >
-              <Upload className="w-3.5 h-3.5 text-blue-500" />
+              <Upload className="w-3.5 h-3.5 text-indigo-500" />
               <span>导入</span>
               <ChevronDown className="w-3 h-3 opacity-60" />
             </button>
             {importMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-40 text-xs"
+                className="absolute right-0 mt-1.5 w-60 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl border border-slate-200/90 dark:border-slate-700/80 p-1.5 z-40 text-xs"
               >
                 <button
                   onClick={() => {
                     setImportMenuOpen(false)
                     void handleImportWord()
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
                 >
-                  <FileType2 className="w-4 h-4 text-blue-500" />
+                  <FileType2 className="w-4 h-4 text-indigo-500" />
                   <div>
                     <div className="font-medium text-slate-800 dark:text-slate-100">
                       导入 Word (.docx / .doc)
                     </div>
-                    <div className="text-[10px] text-slate-400">自动转 Markdown 并提取图片</div>
+                    <div className="text-[10.5px] text-slate-400">自动转 Markdown 并提取图片</div>
                   </div>
                 </button>
                 <button
@@ -504,14 +576,14 @@ export default function App() {
                     setImportMenuOpen(false)
                     void handleImportMdFiles()
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
                 >
                   <FileText className="w-4 h-4 text-emerald-500" />
                   <div>
                     <div className="font-medium text-slate-800 dark:text-slate-100">
                       导入 Markdown 文件
                     </div>
-                    <div className="text-[10px] text-slate-400">支持多选并自动迁入本地图片</div>
+                    <div className="text-[10.5px] text-slate-400">支持多选并自动迁入本地图片</div>
                   </div>
                 </button>
                 <button
@@ -519,14 +591,14 @@ export default function App() {
                     setImportMenuOpen(false)
                     void handleImportMdFolder()
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5 transition-colors"
                 >
                   <FolderInput className="w-4 h-4 text-amber-500" />
                   <div>
                     <div className="font-medium text-slate-800 dark:text-slate-100">
                       导入 Markdown 文件夹
                     </div>
-                    <div className="text-[10px] text-slate-400">递归保留原有子目录层级</div>
+                    <div className="text-[10.5px] text-slate-400">递归保留原有子目录层级</div>
                   </div>
                 </button>
               </div>
@@ -541,7 +613,7 @@ export default function App() {
                 setExportMenuOpen((v) => !v)
                 setImportMenuOpen(false)
               }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-200/80 dark:hover:bg-slate-800 transition-colors"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
             >
               <Download className="w-3.5 h-3.5 text-emerald-500" />
               <span>导出</span>
@@ -550,9 +622,9 @@ export default function App() {
             {exportMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 py-1.5 z-40 text-xs"
+                className="absolute right-0 mt-1.5 w-56 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-2xl border border-slate-200/90 dark:border-slate-700/80 p-1.5 z-40 text-xs"
               >
-                <div className="px-3.5 py-1 text-[10px] font-semibold uppercase text-slate-400">
+                <div className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                   导出当前笔记
                 </div>
                 <button
@@ -561,7 +633,7 @@ export default function App() {
                     setExportMenuOpen(false)
                     void handleExportNote('md')
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
                 >
                   <FileText className="w-4 h-4 text-slate-500" />
                   <span>Markdown (.md + 图片)</span>
@@ -572,9 +644,9 @@ export default function App() {
                     setExportMenuOpen(false)
                     void handleExportNote('docx')
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
                 >
-                  <FileType2 className="w-4 h-4 text-blue-500" />
+                  <FileType2 className="w-4 h-4 text-indigo-500" />
                   <span>Word 文档 (.docx)</span>
                 </button>
                 <button
@@ -583,7 +655,7 @@ export default function App() {
                     setExportMenuOpen(false)
                     void handleExportNote('pdf')
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
                 >
                   <Printer className="w-4 h-4 text-rose-500" />
                   <span>PDF 文档 (.pdf)</span>
@@ -594,7 +666,7 @@ export default function App() {
                     setExportMenuOpen(false)
                     void handleExportNote('html')
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 flex items-center gap-2.5"
                 >
                   <FileCode2 className="w-4 h-4 text-amber-500" />
                   <span>单文件 HTML (内嵌图片)</span>
@@ -605,7 +677,7 @@ export default function App() {
                     setExportMenuOpen(false)
                     void handleExportVaultZip()
                   }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
+                  className="w-full px-3 py-2 rounded-lg text-left hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2.5"
                 >
                   <FileArchive className="w-4 h-4 text-emerald-500" />
                   <span>
@@ -622,7 +694,7 @@ export default function App() {
               const updated = await window.api.setTheme(isDark ? 'light' : 'dark')
               setAppConfig(updated)
             }}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/80 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
           >
             {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -633,96 +705,126 @@ export default function App() {
               setSettingsTab('git')
               setSettingsOpen(true)
             }}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/80 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200"
+            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
           >
             <Settings className="w-4 h-4" />
           </button>
         </div>
       </header>
 
-      {/* Main Three-Pane Workspace */}
+      {/* Main Resizable Three-Pane Workspace */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {sidebarOpen && (
-          <Sidebar
-            folders={folders}
-            tags={tags}
-            stats={stats}
-            selection={selection}
-            onSelect={(sel) => {
-              setSelection(sel)
-              setListFilterText('')
-            }}
-            onCreateFolder={async (name, parentId) => {
-              await window.api.createFolder(name, parentId)
-              await refreshMetadata()
-            }}
-            onRenameFolder={async (id, name) => {
-              await window.api.renameFolder(id, name)
-              await refreshMetadata()
-            }}
-            onDeleteFolder={async (id) => {
-              await window.api.deleteFolder(id)
-              if (selection.type === 'folder' && selection.folderId === id) {
-                setSelection({ type: 'all' })
-              }
-              await refreshAll()
-            }}
-            onDropFilesToFolder={async (paths, folderId) => {
-              const res = await window.api.importDroppedPaths(paths, folderId)
-              await handleImportResult(res)
-            }}
-            onSwitchVault={() => void handleSwitchVault()}
-            onOpenVaultInOs={() => void window.api.openVaultInOs()}
-          />
+        {!zenMode && sidebarOpen && (
+          <>
+            <Sidebar
+              width={sidebarWidth}
+              folders={folders}
+              tags={tags}
+              stats={stats}
+              selection={selection}
+              onSelect={(sel) => {
+                setSelection(sel)
+                setListFilterText('')
+              }}
+              onCreateFolder={async (name, parentId) => {
+                await window.api.createFolder(name, parentId)
+                await refreshMetadata()
+              }}
+              onRenameFolder={async (id, name) => {
+                await window.api.renameFolder(id, name)
+                await refreshMetadata()
+              }}
+              onDeleteFolder={async (id) => {
+                await window.api.deleteFolder(id)
+                if (selection.type === 'folder' && selection.folderId === id) {
+                  setSelection({ type: 'all' })
+                }
+                await refreshAll()
+              }}
+              onDropFilesToFolder={async (paths, folderId) => {
+                const res = await window.api.importDroppedPaths(paths, folderId)
+                await handleImportResult(res)
+              }}
+              onSwitchVault={() => void handleSwitchVault()}
+              onOpenVaultInOs={() => void window.api.openVaultInOs()}
+            />
+            <div
+              onMouseDown={() => setDraggingPane('sidebar')}
+              className={`pane-resizer ${draggingPane === 'sidebar' ? 'dragging' : ''}`}
+            />
+          </>
         )}
 
-        <NoteList
-          title={activeListTitle}
-          notes={notes}
-          selectedNoteId={activeNote?.id ?? null}
-          isTrashView={selection.type === 'trash'}
-          filterText={listFilterText}
-          sortBy={sortBy}
-          onFilterTextChange={setListFilterText}
-          onSortByChange={setSortBy}
-          onSelectNote={(id) => void handleSelectNote(id)}
-          onCreateNote={() => void handleCreateNote()}
-          onTogglePin={async (note) => {
-            await window.api.updateNote(note.id, { isPinned: !note.isPinned })
-            await refreshAll()
-          }}
-          onToggleFavorite={async (note) => {
-            await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
-            await refreshAll()
-          }}
-          onDeleteNote={async (id) => {
-            await window.api.deleteNote(id)
-            if (activeNote?.id === id) setActiveNote(null)
-            await refreshAll()
-            showToast('笔记已移入回收站')
-          }}
-          onRestoreNote={async (id) => {
-            const restored = await window.api.restoreNote(id)
-            if (restored) setActiveNote(restored)
-            await refreshAll()
-            showToast('笔记已恢复')
-          }}
-          onEmptyTrash={async () => {
-            if (!window.confirm('确定清空回收站中所有笔记内容吗？此操作不可撤销。')) return
-            await window.api.emptyTrash()
-            setActiveNote(null)
-            await refreshAll()
-            showToast('回收站已清空')
-          }}
-        />
+        {!zenMode && (
+          <>
+            <NoteList
+              width={noteListWidth}
+              title={activeListTitle}
+              notes={notes}
+              selectedNoteId={activeNote?.id ?? null}
+              isTrashView={selection.type === 'trash'}
+              filterText={listFilterText}
+              sortBy={sortBy}
+              onFilterTextChange={setListFilterText}
+              onSortByChange={setSortBy}
+              onSelectNote={(id) => void handleSelectNote(id)}
+              onCreateNote={() => void handleCreateNote()}
+              onTogglePin={async (note) => {
+                await window.api.updateNote(note.id, { isPinned: !note.isPinned })
+                await refreshAll()
+              }}
+              onToggleFavorite={async (note) => {
+                await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
+                await refreshAll()
+              }}
+              onDeleteNote={async (id) => {
+                await window.api.deleteNote(id)
+                if (activeNote?.id === id) setActiveNote(null)
+                await refreshAll()
+                showToast('笔记已移入回收站')
+              }}
+              onRestoreNote={async (id) => {
+                const restored = await window.api.restoreNote(id)
+                if (restored) setActiveNote(restored)
+                await refreshAll()
+                showToast('笔记已恢复')
+              }}
+              onEmptyTrash={async () => {
+                if (!window.confirm('确定清空回收站中所有笔记内容吗？此操作不可撤销。')) return
+                await window.api.emptyTrash()
+                setActiveNote(null)
+                await refreshAll()
+                showToast('回收站已清空')
+              }}
+            />
+            <div
+              onMouseDown={() => setDraggingPane('list')}
+              className={`pane-resizer ${draggingPane === 'list' ? 'dragging' : ''}`}
+            />
+          </>
+        )}
 
         <MarkdownEditor
           note={activeNote}
           folders={folders}
+          backlinks={backlinks}
           isDark={isDark}
+          zenMode={zenMode}
+          onToggleZenMode={() => setZenMode((v) => !v)}
           onChangeTitle={handleChangeTitle}
           onChangeContent={handleChangeContent}
           onChangeFolder={(fid) => void handleChangeFolder(fid)}
+          onTogglePin={async (note) => {
+            const updated = await window.api.updateNote(note.id, { isPinned: !note.isPinned })
+            setActiveNote(updated)
+            await refreshAll()
+          }}
+          onToggleFavorite={async (note) => {
+            const updated = await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
+            setActiveNote(updated)
+            await refreshAll()
+          }}
+          onDuplicateNote={handleDuplicateNote}
           onAddTag={async (noteId, tagName) => {
             await window.api.createAndAttachTag(noteId, tagName)
             await refreshAll()
@@ -743,6 +845,8 @@ export default function App() {
             await refreshAll()
             showToast('笔记已恢复')
           }}
+          onOpenWikiLink={handleOpenWikiLink}
+          onSelectNote={(id) => void handleSelectNote(id)}
           onToast={showToast}
         />
       </div>
@@ -784,19 +888,19 @@ export default function App() {
 
       {/* Global Drag-Drop Overlay */}
       {globalDragOver && (
-        <div className="fixed inset-0 z-50 bg-blue-600/15 backdrop-blur-[2px] border-4 border-dashed border-blue-500 flex items-center justify-center pointer-events-none">
-          <div className="px-6 py-4 rounded-2xl bg-white dark:bg-slate-900 shadow-2xl text-center">
-            <Upload className="w-8 h-8 text-blue-600 mx-auto mb-2" />
+        <div className="fixed inset-0 z-50 bg-indigo-600/12 backdrop-blur-sm border-4 border-dashed border-indigo-500 flex items-center justify-center pointer-events-none">
+          <div className="px-7 py-5 rounded-2xl bg-white/95 dark:bg-slate-900/95 shadow-2xl text-center border border-indigo-200 dark:border-indigo-800">
+            <Upload className="w-8 h-8 text-indigo-600 mx-auto mb-2" />
             <div className="text-sm font-semibold text-slate-900 dark:text-white">
-              松开鼠标即可导入 Word (.docx/.doc) 或 Markdown 文件/目录
+              松开即可导入 Word (.docx/.doc) 或 Markdown 文件/目录
             </div>
           </div>
         </div>
       )}
 
-      {/* Toast Notification */}
+      {/* Sleek Toast Notification */}
       {toast && (
-        <div className="fixed bottom-10 right-4 z-50 max-w-md px-4 py-2.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-medium shadow-xl">
+        <div className="fixed bottom-10 right-4 z-50 max-w-md px-4 py-2.5 rounded-xl bg-slate-900/95 dark:bg-slate-100/95 backdrop-blur-md text-white dark:text-slate-900 text-xs font-medium shadow-2xl border border-white/10 dark:border-slate-300">
           {toast}
         </div>
       )}

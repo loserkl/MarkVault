@@ -115,14 +115,14 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
         <div className="w-full max-w-2xl">
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-blue-600 text-white shadow-lg shadow-blue-600/25 mb-4">
-              <Database className="w-7 h-7" />
+            <div className="inline-flex items-center justify-center w-16 h-16 rounded-[18px] bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white shadow-xl shadow-indigo-600/30 mb-4 ring-1 ring-white/25">
+              <Database className="w-8 h-8" />
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
               欢迎使用 MarkVault
             </h1>
             <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-              本地 SQLite 主库 + 图片统一存放于单一文件夹，定时同步至 Gitee / GitHub，换电脑无忧
+              极致轻量 · 本地 SQLite 随 Git 定时同步 · 跨 macOS & Windows 无痛换机
             </p>
           </div>
 

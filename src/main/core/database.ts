@@ -181,24 +181,40 @@ export class VaultDatabase {
     const tag = this.createOrGetTag('指南', '#3b82f6')
     const welcomeMd = `# 欢迎使用 MarkVault
 
-MarkVault 是一款**本地优先、SQLite 随 Git 定时同步**的跨平台（macOS & Windows）Markdown 笔记软件。
+> [!TIP]
+> **本地优先 · 极致轻量 · SQLite 随 Git 定时同步** — 所有笔记数据与图片统一存放在当前文件夹，换电脑只需克隆 Git 仓库即可 100% 恢复。
 
-## 核心特性
+## 核心能力一览
 
-- **单一文件夹自包含**：所有数据（\`data/notes.sqlite\` 主库 + \`assets/\` 图片）都保存在当前仓库文件夹内。
-- **SQLite 同步到 Git**：定时使用 \`VACUUM INTO\` 生成事务一致性快照并推送到 Gitee / GitHub，内置**行级自动合并引擎**，多台电脑同时编辑不丢笔记。
-- **Word / Markdown 导入导出**：支持直接拖入 \`.docx\` / \`.doc\` / \`.md\` 文件，自动提取嵌入图片到本地 \`assets/\`；支持导出 Markdown、Word、PDF、HTML。
-- **毫秒级中文全文检索**：按 \`Cmd/Ctrl + K\` 随时模糊搜索全部笔记标题与正文。
+| 特性 | 说明 |
+| :--- | :--- |
+| **SQLite 同步至 Git** | 同步前通过 \`VACUUM INTO\` 生成事务一致性快照，内置三路**行级自动合并引擎**，双机并发编辑不丢字 |
+| **Word / Markdown 互通** | 直接拖入 \`.docx\` / \`.doc\` / \`.md\` 文件，自动提取图片至 \`assets/\`；支持导出 MD / Word / PDF / HTML |
+| **高阶 Markdown 语法** | 支持 ==高亮标记==、数学公式、Mermaid 流程图、Callout 提示框、\`[[双链笔记]]\`、可勾选任务清单 |
+| **写作效率工具** | 输入 \`/\` 呼出斜杠命令菜单，\`Cmd/Ctrl + K\` 毫秒级中英文检索，\`Cmd/Ctrl + \\\` 进入专注模式 |
 
-## 快捷操作提示
+## 数学公式与 Mermaid 图表示例
 
-1. 截图后在编辑器中直接按 \`Cmd/Ctrl + V\` 粘贴，图片将自动去重保存到 \`assets/\`。
-2. 点击右上角 **设置** 配置你的 Gitee 或 GitHub 仓库地址与 Token，开启定时自动同步。
-3. 换新电脑时，只需选择 **「从 Git 仓库恢复」**，所有笔记、目录、标签与图片即可一键还原。
+欧拉恒等式：$e^{i\\pi} + 1 = 0$，以及块级公式：
 
-- [x] 初始化本地笔记仓库
-- [ ] 配置 Gitee / GitHub 定时自动同步
-- [ ] 导入现有的 Word 或 Markdown 文档
+$$
+\\text{SyncSafety} = \\text{VACUUM INTO} + \\text{RowLevelMerge}(L, R, B)
+$$
+
+\`\`\`mermaid
+flowchart LR
+    Edit["本地编辑 (WAL)"] --> Snap["VACUUM INTO 快照"]
+    Snap --> Git["Gitee / GitHub"]
+    Git --> Merge["行级三路自动合并"]
+    Merge --> Multi["macOS & Windows 无缝同步"]
+\`\`\`
+
+## 开始清单
+
+- [x] 初始化单一文件夹本地笔记仓库
+- [ ] 在右上角 **设置** 中绑定 Gitee / GitHub 开启定时自动同步
+- [ ] 拖入一份 \`.docx\` 或 \`.md\` 文档体验无损导入
+- [ ] 尝试在编辑器中输入 \`/\` 体验斜杠命令，或按 \`Cmd/Ctrl + V\` 粘贴截图
 `
     const note = this.createNote({
       folderId: folder.id,
@@ -908,6 +924,51 @@ MarkVault 是一款**本地优先、SQLite 随 Git 定时同步**的跨平台（
       )
       .run(now, this.deviceName, conflictNoteId)
     this.bumpDataVersion()
+  }
+
+  public duplicateNote(id: string): Note {
+    const src = this.getNote(id)
+    if (!src) throw new Error(`Note not found: ${id}`)
+    const copy = this.createNote({
+      folderId: src.folderId,
+      title: `${src.title} (副本)`,
+      contentMd: src.contentMd,
+      isFavorite: src.isFavorite
+    })
+    for (const tag of src.tags) {
+      this.addTagToNote(copy.id, tag.id)
+    }
+    return this.getNote(copy.id)!
+  }
+
+  /**
+   * Find all active notes that link to this note via [[Note Title]] WikiLinks.
+   */
+  public getBacklinks(noteId: string): NoteSummary[] {
+    const target = this.getNote(noteId)
+    if (!target || !target.title.trim()) return []
+    const pattern = `%[[${target.title.trim()}]]%`
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM notes
+         WHERE is_deleted = 0 AND id != ? AND content_md LIKE ?
+         ORDER BY updated_at DESC LIMIT 50`
+      )
+      .all(noteId, pattern) as NoteRow[]
+    const tagsMap = this.getTagsMapForNotes(rows.map((r) => r.id))
+    return rows.map((r) => this.mapNoteSummary(r, tagsMap.get(r.id) || []))
+  }
+
+  public findNoteByTitle(title: string): Note | null {
+    const trimmed = title.trim()
+    if (!trimmed) return null
+    const row = this.db
+      .prepare(
+        `SELECT * FROM notes WHERE is_deleted = 0 AND LOWER(title) = LOWER(?) ORDER BY updated_at DESC LIMIT 1`
+      )
+      .get(trimmed) as NoteRow | undefined
+    if (!row) return null
+    return this.mapNote(row, this.getTagsForNote(row.id))
   }
 
   // ==================== Tags ====================

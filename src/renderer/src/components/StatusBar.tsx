@@ -94,15 +94,15 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   }
 
   return (
-    <footer className="h-7 shrink-0 px-3 bg-slate-50 dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+    <footer className="h-7 shrink-0 px-3.5 bg-[#f6f7f9] dark:bg-[#11151e] border-t border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
       <div className="flex items-center gap-3 min-w-0">
-        <span className="tabular-nums">{wordCount.toLocaleString()} 字</span>
-        {saving && <span className="text-blue-500">保存中...</span>}
+        <span className="tabular-nums font-medium">{wordCount.toLocaleString()} 字</span>
+        {saving && <span className="text-indigo-500">保存中...</span>}
         {stats && (
           <button
             onClick={onOpenSyncSettings}
             title="查看仓库存储空间与 SQLite 状态"
-            className="hidden sm:flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200"
+            className="hidden sm:flex items-center gap-1 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
           >
             <Database className="w-3 h-3" />
             <span>SQLite: {formatBytes(stats.snapshotDbBytes || stats.workingDbBytes)}</span>
@@ -125,7 +125,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
           onClick={onSyncNow}
           disabled={syncStatus.state === 'syncing'}
           title="立即生成 SQLite 快照并同步至 Git (Cmd/Ctrl + Shift + S)"
-          className="px-2 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 hover:bg-blue-600 hover:text-white text-slate-700 dark:text-slate-200 disabled:opacity-50 flex items-center gap-1 transition-colors"
+          className="px-2.5 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-700 dark:text-slate-200 disabled:opacity-50 flex items-center gap-1 transition-colors font-medium"
         >
           <RefreshCw className={`w-3 h-3 ${syncStatus.state === 'syncing' ? 'animate-spin' : ''}`} />
           同步

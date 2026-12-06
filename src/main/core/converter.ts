@@ -11,7 +11,7 @@ import JSZip from 'jszip'
 import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks TS definitions
 import taskLists from 'markdown-it-task-lists'
-import hljs from 'highlight.js'
+import hljs from '../../shared/hljsCore'
 import {
   BorderStyle,
   Document,

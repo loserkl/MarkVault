@@ -676,8 +676,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <kbd className="font-mono">Cmd / Ctrl + N</kbd>
                   </div>
                   <div className="flex justify-between">
-                    <span>全文快速搜索</span>
+                    <span>全文快速搜索 (FTS5)</span>
                     <kbd className="font-mono">Cmd / Ctrl + K</kbd>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>文内查找与替换</span>
+                    <kbd className="font-mono">Cmd / Ctrl + F</kbd>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>专注 / 禅模式</span>
+                    <kbd className="font-mono">Cmd / Ctrl + \</kbd>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>斜杠命令菜单（标题/公式/图表）</span>
+                    <kbd className="font-mono">输入 /</kbd>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>加粗 / 斜体 / 行内代码 / 高亮</span>
+                    <kbd className="font-mono">Cmd/Ctrl + B / I / E / Shift+H</kbd>
                   </div>
                   <div className="flex justify-between">
                     <span>立即同步到 Git</span>

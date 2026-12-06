@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="55%" stop-color="#4338CA"/>
+      <stop offset="100%" stop-color="#1E1B4B"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#818CF8"/>
+    </linearGradient>
+  </defs>
+  <!-- macOS Big Sur / Sequoia Squircle Background -->
+  <rect x="76" y="76" width="872" height="872" rx="196" fill="url(#bg)"/>
+  <rect x="86" y="86" width="852" height="420" rx="186" fill="url(#glow)"/>
+  <rect x="76" y="76" width="872" height="872" rx="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="8"/>
+
+  <!-- Subtle Notebook Page Card -->
+  <rect x="218" y="216" width="588" height="592" rx="92" fill="#FFFFFF" fill-opacity="0.1"/>
+
+  <!-- Crisp Geometric Markdown "M" Monogram + Down Arrow -->
+  <path d="M292 678 V352 H374 L484 504 L594 352 H676 V678 H598 V474 L484 624 L370 474 V678 Z" fill="#FFFFFF"/>
+
+  <!-- Modern Downward Markdown / Vault Sync Accent Badge -->
+  <circle cx="716" cy="680" r="88" fill="url(#accent)"/>
+  <path d="M716 632 V712 M682 680 L716 716 L750 680" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+</svg>

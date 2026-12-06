@@ -74,6 +74,16 @@ export const api = {
   ): Promise<boolean> => ipcRenderer.invoke('notes:resolve-conflict', conflictNoteId, action),
   searchNotes: (query: string): Promise<SearchResult[]> =>
     ipcRenderer.invoke('notes:search', query),
+  duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
+  getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
+    ipcRenderer.invoke('notes:backlinks', noteId),
+  openOrCreateNoteByTitle: (
+    title: string,
+    folderId: string | null
+  ): Promise<{ note: Note; created: boolean }> =>
+    ipcRenderer.invoke('notes:open-or-create-by-title', title, folderId),
+  writeRichClipboard: (html: string, text: string): Promise<boolean> =>
+    ipcRenderer.invoke('clipboard:write-rich', html, text),
 
   // Tags
   listTags: (): Promise<Tag[]> => ipcRenderer.invoke('tags:list'),

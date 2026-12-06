@@ -9,7 +9,7 @@ import {
   FolderPlus,
   ChevronRight,
   ChevronDown,
-  Tag as TagIcon,
+  Hash,
   Pencil,
   X,
   Check,
@@ -26,6 +26,7 @@ export type NavSelection =
   | { type: 'tag'; tagId: string }
 
 interface SidebarProps {
+  width: number
   folders: Folder[]
   tags: Tag[]
   stats: VaultStats | null
@@ -40,6 +41,7 @@ interface SidebarProps {
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  width,
   folders,
   tags,
   stats,
@@ -122,17 +124,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       if (e.key === 'Enter') void submitRename()
                       if (e.key === 'Escape') setRenamingId(null)
                     }}
-                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-blue-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
+                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
                   />
                   <button
                     onClick={() => void submitRename()}
-                    className="p-1 text-emerald-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
+                    className="p-1 text-emerald-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
                   >
                     <Check className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setRenamingId(null)}
-                    className="p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
+                    className="p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -147,12 +149,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onDragLeave={() => setDragOverFolderId(null)}
                   onDrop={(e) => void handleFolderDrop(e, folder.id)}
                   style={{ paddingLeft: `${8 + depth * 14}px` }}
-                  className={`group flex items-center gap-1.5 pr-2 py-1.5 mx-1.5 rounded-lg cursor-pointer text-[13px] transition-colors ${
+                  className={`group flex items-center gap-1.5 pr-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-all ${
                     isDragTarget
-                      ? 'bg-blue-100 dark:bg-blue-900/50 ring-1 ring-blue-500'
+                      ? 'bg-indigo-100 dark:bg-indigo-900/50 ring-1 ring-indigo-500'
                       : isSelected
-                        ? 'bg-blue-600 text-white font-medium'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
+                        ? 'bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-slate-800/60'
                   }`}
                 >
                   <button
@@ -162,7 +164,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       toggleExpand(folder.id)
                     }}
                     className={`w-4 h-4 flex items-center justify-center shrink-0 ${
-                      hasChildren ? 'opacity-70 hover:opacity-100' : 'opacity-0 pointer-events-none'
+                      hasChildren ? 'opacity-60 hover:opacity-100' : 'opacity-0 pointer-events-none'
                     }`}
                   >
                     {isExp ? (
@@ -172,9 +174,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     )}
                   </button>
                   {isSelected || isExp ? (
-                    <FolderOpen className="w-4 h-4 shrink-0 opacity-85" />
+                    <FolderOpen
+                      className={`w-4 h-4 shrink-0 ${
+                        isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'
+                      }`}
+                    />
                   ) : (
-                    <FolderIcon className="w-4 h-4 shrink-0 opacity-75" />
+                    <FolderIcon className="w-4 h-4 shrink-0 text-slate-400" />
                   )}
                   <span className="truncate flex-1">{folder.name}</span>
 
@@ -186,7 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setCreatingParentId(folder.id)
                         setNewFolderName('')
                       }}
-                      className={`p-0.5 rounded ${isSelected ? 'hover:bg-blue-500' : 'hover:bg-slate-300 dark:hover:bg-slate-700'}`}
+                      className="p-0.5 rounded hover:bg-slate-300/70 dark:hover:bg-slate-700"
                     >
                       <FolderPlus className="w-3 h-3" />
                     </button>
@@ -197,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setRenamingId(folder.id)
                         setRenameText(folder.name)
                       }}
-                      className={`p-0.5 rounded ${isSelected ? 'hover:bg-blue-500' : 'hover:bg-slate-300 dark:hover:bg-slate-700'}`}
+                      className="p-0.5 rounded hover:bg-slate-300/70 dark:hover:bg-slate-700"
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
@@ -205,11 +211,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       title="删除文件夹"
                       onClick={(e) => {
                         e.stopPropagation()
-                        if (window.confirm(`确定删除文件夹「${folder.name}」吗？文件夹下的笔记将移入回收站。`)) {
+                        if (
+                          window.confirm(
+                            `确定删除文件夹「${folder.name}」吗？文件夹下的笔记将移入回收站。`
+                          )
+                        ) {
                           void onDeleteFolder(folder.id)
                         }
                       }}
-                      className={`p-0.5 rounded ${isSelected ? 'hover:bg-blue-500' : 'hover:bg-rose-100 dark:hover:bg-rose-900/50 hover:text-rose-600'}`}
+                      className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50 hover:text-rose-600"
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
@@ -217,7 +227,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
                   <span
                     className={`group-hover:hidden text-[11px] tabular-nums shrink-0 ${
-                      isSelected ? 'text-blue-100' : 'text-slate-400'
+                      isSelected ? 'text-indigo-600/80 dark:text-indigo-300/80' : 'text-slate-400'
                     }`}
                   >
                     {folder.noteCount || 0}
@@ -227,7 +237,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
               {creatingParentId === folder.id && (
                 <div
-                  className="flex items-center gap-1 py-1 pr-2"
+                  className="flex items-center gap-1 py-1 pr-2.5"
                   style={{ paddingLeft: `${24 + depth * 14}px` }}
                 >
                   <input
@@ -239,7 +249,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       if (e.key === 'Enter') void submitCreateFolder()
                       if (e.key === 'Escape') setCreatingParentId(undefined)
                     }}
-                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-blue-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
+                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
                   />
                   <button
                     onClick={() => void submitCreateFolder()}
@@ -259,54 +269,61 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   const navItemClass = (active: boolean) =>
-    `flex items-center gap-2.5 px-2.5 py-1.5 mx-1.5 rounded-lg cursor-pointer text-[13px] transition-colors ${
+    `flex items-center gap-2.5 px-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-all ${
       active
-        ? 'bg-blue-600 text-white font-medium'
-        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800/80'
+        ? 'bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold'
+        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-slate-800/60'
     }`
 
-  const vaultName = stats?.vaultPath ? stats.vaultPath.split(/[\\/]/).filter(Boolean).pop() : '笔记仓库'
+  const vaultName = stats?.vaultPath
+    ? stats.vaultPath.split(/[\\/]/).filter(Boolean).pop()
+    : '笔记仓库'
 
   return (
-    <aside className="w-56 shrink-0 h-full flex flex-col bg-slate-50/90 dark:bg-slate-900/90 border-r border-slate-200 dark:border-slate-800">
-      <div className="flex-1 overflow-y-auto py-2.5 space-y-5">
+    <aside
+      style={{ width: `${width}px` }}
+      className="shrink-0 h-full flex flex-col bg-[#f6f7f9] dark:bg-[#11151e] border-r border-slate-200/80 dark:border-slate-800/80"
+    >
+      <div className="flex-1 overflow-y-auto py-3 space-y-5">
         {/* Smart Views */}
         <div className="space-y-0.5">
           <div
             onClick={() => onSelect({ type: 'all' })}
             className={navItemClass(selection.type === 'all')}
           >
-            <FileText className="w-4 h-4 shrink-0 opacity-85" />
-            <span className="flex-1 truncate">全部笔记</span>
-            <span
-              className={`text-[11px] tabular-nums ${
-                selection.type === 'all' ? 'text-blue-100' : 'text-slate-400'
+            <FileText
+              className={`w-4 h-4 shrink-0 ${
+                selection.type === 'all' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'
               }`}
-            >
-              {stats?.noteCount ?? 0}
-            </span>
+            />
+            <span className="flex-1 truncate">全部笔记</span>
+            <span className="text-[11px] tabular-nums opacity-70">{stats?.noteCount ?? 0}</span>
           </div>
 
           <div
             onClick={() => onSelect({ type: 'favorites' })}
             className={navItemClass(selection.type === 'favorites')}
           >
-            <Star className="w-4 h-4 shrink-0 opacity-85" />
+            <Star
+              className={`w-4 h-4 shrink-0 ${
+                selection.type === 'favorites' ? 'text-amber-500 fill-amber-500' : 'text-slate-400'
+              }`}
+            />
             <span className="flex-1 truncate">收藏夹</span>
           </div>
 
           {(stats?.conflictCount ?? 0) > 0 && (
             <div
               onClick={() => onSelect({ type: 'conflicts' })}
-              className={`flex items-center gap-2.5 px-2.5 py-1.5 mx-1.5 rounded-lg cursor-pointer text-[13px] transition-colors ${
+              className={`flex items-center gap-2.5 px-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-colors ${
                 selection.type === 'conflicts'
-                  ? 'bg-amber-500 text-white font-medium'
-                  : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/50'
+                  ? 'bg-amber-500 text-white font-semibold'
+                  : 'bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
               }`}
             >
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span className="flex-1 truncate">冲突副本</span>
-              <span className="text-[11px] font-semibold px-1.5 py-0.2 rounded-full bg-amber-500/20">
+              <span className="text-[11px] font-semibold px-1.5 rounded-full bg-amber-500/20">
                 {stats?.conflictCount}
               </span>
             </div>
@@ -316,23 +333,21 @@ export const Sidebar: React.FC<SidebarProps> = ({
             onClick={() => onSelect({ type: 'trash' })}
             className={navItemClass(selection.type === 'trash')}
           >
-            <Trash2 className="w-4 h-4 shrink-0 opacity-80" />
+            <Trash2
+              className={`w-4 h-4 shrink-0 ${
+                selection.type === 'trash' ? 'text-rose-500' : 'text-slate-400'
+              }`}
+            />
             <span className="flex-1 truncate">回收站</span>
             {(stats?.trashCount ?? 0) > 0 && (
-              <span
-                className={`text-[11px] tabular-nums ${
-                  selection.type === 'trash' ? 'text-blue-100' : 'text-slate-400'
-                }`}
-              >
-                {stats?.trashCount}
-              </span>
+              <span className="text-[11px] tabular-nums opacity-70">{stats?.trashCount}</span>
             )}
           </div>
         </div>
 
         {/* Folders Tree */}
         <div>
-          <div className="px-3.5 mb-1 flex items-center justify-between">
+          <div className="px-4 mb-1.5 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               目录
             </span>
@@ -342,14 +357,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 setCreatingParentId(null)
                 setNewFolderName('')
               }}
-              className="p-1 rounded hover:bg-slate-200 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+              className="p-1 rounded-md hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
             >
               <FolderPlus className="w-3.5 h-3.5" />
             </button>
           </div>
 
           {creatingParentId === null && (
-            <div className="flex items-center gap-1 px-2.5 py-1">
+            <div className="flex items-center gap-1 px-3 py-1">
               <input
                 autoFocus
                 placeholder="新文件夹名称..."
@@ -359,7 +374,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   if (e.key === 'Enter') void submitCreateFolder()
                   if (e.key === 'Escape') setCreatingParentId(undefined)
                 }}
-                className="flex-1 min-w-0 text-xs px-2 py-1 rounded border border-blue-500 bg-white dark:bg-slate-950 focus:outline-none select-text"
+                className="flex-1 min-w-0 text-xs px-2.5 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-950 focus:outline-none select-text"
               />
               <button
                 onClick={() => void submitCreateFolder()}
@@ -373,14 +388,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="space-y-0.5">
             {renderFolderTree(null, 0)}
             {folders.length === 0 && creatingParentId === undefined && (
-              <div className="px-4 py-2 text-xs text-slate-400">暂无目录，点击 + 创建</div>
+              <div className="px-4 py-2 text-xs text-slate-400">点击右上角 + 创建目录</div>
             )}
           </div>
         </div>
 
         {/* Tags */}
         <div>
-          <div className="px-3.5 mb-1 flex items-center justify-between">
+          <div className="px-4 mb-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
               标签
             </span>
@@ -394,18 +409,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onClick={() => onSelect({ type: 'tag', tagId: tag.id })}
                   className={navItemClass(isSelected)}
                 >
-                  <TagIcon
+                  <Hash
                     className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: isSelected ? '#ffffff' : tag.color }}
+                    style={{ color: isSelected ? undefined : tag.color || '#6366f1' }}
                   />
                   <span className="flex-1 truncate">{tag.name}</span>
-                  <span
-                    className={`text-[11px] tabular-nums ${
-                      isSelected ? 'text-blue-100' : 'text-slate-400'
-                    }`}
-                  >
-                    {tag.noteCount ?? 0}
-                  </span>
+                  <span className="text-[11px] tabular-nums opacity-70">{tag.noteCount ?? 0}</span>
                 </div>
               )
             })}
@@ -417,19 +426,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
       </div>
 
       {/* Vault Switcher Footer */}
-      <div className="p-2 border-t border-slate-200 dark:border-slate-800 flex items-center gap-1">
+      <div className="p-2.5 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center gap-1">
         <button
           onClick={onSwitchVault}
-          title={stats?.vaultPath || '切换仓库'}
-          className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+          title={`当前仓库: ${stats?.vaultPath || ''}\n点击切换或克隆其他仓库`}
+          className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 transition-colors"
         >
-          <HardDrive className="w-3.5 h-3.5 shrink-0 text-blue-500" />
+          <HardDrive className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
           <span className="truncate font-medium">{vaultName}</span>
         </button>
         <button
           onClick={onOpenVaultInOs}
-          title="在文件管理器中打开仓库文件夹"
-          className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-800 dark:hover:text-slate-200"
+          title="在 Finder / 资源管理器中打开仓库文件夹"
+          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
         >
           <FolderOpen className="w-3.5 h-3.5" />
         </button>

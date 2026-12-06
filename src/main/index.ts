@@ -3,6 +3,7 @@ import path from 'path'
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,
@@ -428,6 +429,32 @@ function registerIpcHandlers(): void {
   )
 
   ipcMain.handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
+
+  ipcMain.handle('notes:duplicate', (_e, id: string) => {
+    const copy = requireDb().duplicateNote(id)
+    activeSync?.notifyLocalChange()
+    return copy
+  })
+
+  ipcMain.handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
+
+  ipcMain.handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) => {
+    const db = requireDb()
+    const existing = db.findNoteByTitle(title)
+    if (existing) return { note: existing, created: false }
+    const created = db.createNote({
+      folderId,
+      title: title.trim() || '无标题笔记',
+      contentMd: `# ${title.trim()}\n\n`
+    })
+    activeSync?.notifyLocalChange()
+    return { note: created, created: true }
+  })
+
+  ipcMain.handle('clipboard:write-rich', (_e, html: string, text: string) => {
+    clipboard.write({ html, text })
+    return true
+  })
 
   // ==================== Tags ====================
   ipcMain.handle('tags:list', () => requireDb().listTags())

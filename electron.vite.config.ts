@@ -5,6 +5,9 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
+    build: {
+      minify: 'esbuild'
+    },
     resolve: {
       alias: {
         '@shared': resolve('src/shared')
@@ -13,6 +16,9 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
+    build: {
+      minify: 'esbuild'
+    },
     resolve: {
       alias: {
         '@shared': resolve('src/shared')
@@ -20,6 +26,25 @@ export default defineConfig({
     }
   },
   renderer: {
+    build: {
+      minify: 'esbuild',
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            'vendor-react': ['react', 'react-dom'],
+            'vendor-codemirror': [
+              '@codemirror/state',
+              '@codemirror/view',
+              '@codemirror/commands',
+              '@codemirror/search',
+              '@codemirror/lang-markdown',
+              '@codemirror/language'
+            ],
+            'vendor-katex': ['katex']
+          }
+        }
+      }
+    },
     resolve: {
       alias: {
         '@renderer': resolve('src/renderer/src'),
