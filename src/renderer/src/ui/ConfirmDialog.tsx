@@ -40,6 +40,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
       <Sheet
         open={Boolean(state)}
         widthClass="max-w-sm"
+        zIndexClass="z-[80]"
         hideHeader
         onClose={() => finish(false)}
         footer={

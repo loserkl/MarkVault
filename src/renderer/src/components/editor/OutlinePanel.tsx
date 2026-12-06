@@ -23,7 +23,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({
   onJumpHeading,
   onSelectNote
 }) => (
-  <aside className="w-56 shrink-0 h-full overflow-y-auto border-l border-separator bg-list p-4 space-y-6">
+  <aside className="w-56 shrink-0 h-full overflow-y-auto border-l border-separator bg-list p-4 space-y-6 mv-slide-left">
     <div>
       <div className="text-caption font-semibold text-secondary mb-2">文档大纲</div>
       {headings.length === 0 ? (
@@ -36,7 +36,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({
               type="button"
               onClick={() => onJumpHeading(h)}
               style={{ paddingLeft: `${(h.level - 1) * 12 + 8}px` }}
-              className="w-full text-left text-footnote py-1 pr-2 rounded-sm hover:bg-subtle text-primary truncate block transition-colors"
+              className="w-full text-left text-footnote py-1 pr-2 rounded-sm hover:bg-subtle hover:translate-x-0.5 text-primary truncate block transition-all duration-150"
             >
               {h.text}
             </button>

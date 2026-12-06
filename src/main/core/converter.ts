@@ -13,6 +13,7 @@ import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks TS definitions
 import taskLists from 'markdown-it-task-lists'
 import hljs from '../../shared/hljsCore'
+import { sanitizeNoteHtml } from '../../shared/noteHtml'
 import {
   BorderStyle,
   Document,
@@ -36,6 +37,7 @@ import {
   findMarkdownImages,
   mimeTypeFromExt,
   resolveInsideVault,
+  resolveVaultAssetPath,
   sanitizeFileName
 } from './pathUtils'
 
@@ -130,10 +132,11 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
         const psScript = [
           `$word = New-Object -ComObject Word.Application`,
           `$word.Visible = $false`,
-          `$doc = $word.Documents.Open('${docFilePath.replace(/'/g, "''")}')`,
-          `$doc.SaveAs([ref]'${tmpDocx.replace(/'/g, "''")}', [ref]16)`,
-          `$doc.Close()`,
-          `$word.Quit()`
+          `$word.AutomationSecurity = 3`,
+          `$word.DisplayAlerts = 0`,
+          `try { $doc = $word.Documents.Open('${docFilePath.replace(/'/g, "''")}', $false, $true, $false); ` +
+            `try { $doc.SaveAs([ref]'${tmpDocx.replace(/'/g, "''")}', [ref]16) } finally { $doc.Close(0) } ` +
+            `} finally { $word.Quit(0) }`
         ].join('; ')
         await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
           timeout: 45000
@@ -321,7 +324,8 @@ async function importSingleMarkdownFile(
   filePath: string,
   targetFolderId: string | null,
   options: { localizeRemoteImages?: boolean },
-  warnings: string[]
+  warnings: string[],
+  sourceRoot = path.dirname(filePath)
 ): Promise<{ note: Note; extractedImages: number }> {
   const raw = fs.readFileSync(filePath, 'utf8')
   const parsed = parseYamlFrontmatter(raw)
@@ -341,17 +345,7 @@ async function importSingleMarkdownFile(
     if (/^https?:\/\//i.test(rawSrc)) {
       if (!options.localizeRemoteImages) continue
       try {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 10000)
-        const resp = await fetch(rawSrc, { signal: controller.signal })
-        clearTimeout(timer)
-        if (!resp.ok) continue
-        const arrBuf = await resp.arrayBuffer()
-        const buf = Buffer.from(arrBuf)
-        const mime = resp.headers.get('content-type') || 'image/png'
-        const urlPath = new URL(rawSrc).pathname
-        const name = path.basename(urlPath) || `remote.${extFromMimeType(mime)}`
-        const att = db.saveAttachmentBuffer(buf, name, mime)
+        const att = await downloadImportedImage(db, rawSrc)
         extractedImages++
         const replacement = img.isHtml
           ? img.fullMatch.replace(img.src, att.relPath)
@@ -363,30 +357,15 @@ async function importSingleMarkdownFile(
       continue
     }
 
-    // Local relative / absolute image path -> copy into Vault/assets/
-    let decodedSrc = rawSrc
     try {
-      decodedSrc = decodeURIComponent(rawSrc)
+      const att = importLocalImage(db, rawSrc, sourceDir, sourceRoot)
+      extractedImages++
+      const replacement = img.isHtml
+        ? img.fullMatch.replace(img.src, att.relPath)
+        : `![${img.alt}](${att.relPath})`
+      content = content.split(img.fullMatch).join(replacement)
     } catch {
-      // keep raw
-    }
-    const candidatePath = path.isAbsolute(decodedSrc)
-      ? decodedSrc
-      : path.resolve(sourceDir, decodedSrc)
-
-    if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
-      try {
-        const buf = fs.readFileSync(candidatePath)
-        const ext = path.extname(candidatePath)
-        const att = db.saveAttachmentBuffer(buf, path.basename(candidatePath), mimeTypeFromExt(ext))
-        extractedImages++
-        const replacement = img.isHtml
-          ? img.fullMatch.replace(img.src, att.relPath)
-          : `![${img.alt}](${att.relPath})`
-        content = content.split(img.fullMatch).join(replacement)
-      } catch {
-        warnings.push(`读取本地图片失败: ${candidatePath}`)
-      }
+      warnings.push(`跳过无法安全读取的本地图片: ${rawSrc}`)
     }
   }
 
@@ -409,6 +388,53 @@ async function importSingleMarkdownFile(
   }
 
   return { note: db.getNote(note.id)!, extractedImages }
+}
+
+const MAX_IMPORTED_IMAGE_BYTES = 25 * 1024 * 1024
+
+function importLocalImage(db: VaultDatabase, src: string, sourceDir: string, sourceRoot = sourceDir) {
+  const relativeSrc = decodeURIComponent(src).replace(/\\/g, '/')
+  if (path.posix.isAbsolute(relativeSrc) || /^[a-z][a-z\d+.-]*:/i.test(relativeSrc)) {
+    throw new Error('导入图片必须使用相对路径')
+  }
+  const relative = path.relative(sourceRoot, path.resolve(sourceDir, relativeSrc))
+  const fullPath = resolveInsideVault(sourceRoot, relative)
+  const mime = mimeTypeFromExt(path.extname(fullPath))
+  const entry = fs.lstatSync(fullPath)
+  if (!mime.startsWith('image/') || !entry.isFile() || entry.nlink > 1 || entry.size > MAX_IMPORTED_IMAGE_BYTES) {
+    throw new Error('导入的本地图片格式、路径或大小不受支持')
+  }
+  return db.saveAttachmentBuffer(fs.readFileSync(fullPath), path.basename(fullPath), mime)
+}
+
+async function downloadImportedImage(db: VaultDatabase, url: string) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+  const mime = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? ''
+  const ext = extFromMimeType(mime)
+  if (!response.ok || !response.body || ext === 'bin' ||
+      Number(response.headers.get('content-length')) > MAX_IMPORTED_IMAGE_BYTES) {
+    await response.body?.cancel()
+    throw new Error('远程图片的格式或大小不受支持')
+  }
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > MAX_IMPORTED_IMAGE_BYTES) throw new Error('远程图片超过大小限制')
+      chunks.push(value)
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined)
+  }
+
+  const pathname = new URL(response.url || url).pathname
+  const name = path.basename(pathname, path.extname(pathname))
+  return db.saveAttachmentBuffer(Buffer.concat(chunks, size), `${name || 'remote'}.${ext}`, mime)
 }
 
 /**
@@ -471,7 +497,7 @@ export async function importMarkdownFolder(
         }
       } else if (entry.isFile() && /\.(md|markdown|txt)$/i.test(entry.name)) {
         try {
-          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings)
+          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings, dirPath)
           importedNotes.push(res.note)
           extractedImages += res.extractedImages
         } catch (err) {
@@ -543,11 +569,19 @@ export function exportNoteToMarkdownFile(
     const refs = extractAssetRefsFromMarkdown(note.contentMd)
     for (const rel of refs) {
       try {
-        const src = resolveInsideVault(db.paths.root, rel)
-        if (fs.existsSync(src)) {
-          const dest = path.join(outDir, ...rel.split('/'))
+        const src = resolveVaultAssetPath(db.paths.root, rel)
+        if (fs.lstatSync(src, { throwIfNoEntry: false })?.isFile()) {
+          const dest = resolveVaultAssetPath(outDir, rel)
+          if (src === dest) continue
           fs.mkdirSync(path.dirname(dest), { recursive: true })
-          fs.copyFileSync(src, dest)
+          const tmpDir = fs.mkdtempSync(path.join(path.dirname(dest), '.markvault-'))
+          try {
+            const temp = path.join(tmpDir, 'asset')
+            fs.copyFileSync(src, temp)
+            fs.renameSync(temp, dest)
+          } finally {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+          }
         }
       } catch {
         // skip broken asset ref
@@ -622,8 +656,8 @@ export async function exportToMarkdownZip(
     for (const assetRel of extractAssetRefsFromMarkdown(note.contentMd)) {
       if (addedAssets.has(assetRel)) continue
       try {
-        const fullAsset = resolveInsideVault(db.paths.root, assetRel)
-        if (fs.existsSync(fullAsset)) {
+        const fullAsset = resolveVaultAssetPath(db.paths.root, assetRel)
+        if (fs.lstatSync(fullAsset, { throwIfNoEntry: false })?.isFile()) {
           zip.file(assetRel, fs.readFileSync(fullAsset))
           addedAssets.add(assetRel)
         }
@@ -647,21 +681,21 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
   if (!note) throw new Error('笔记不存在')
 
   const md = createMarkdownRenderer()
-  let renderedBody = md.render(note.contentMd)
-
-  // Inline local assets/... images as Base64 data URLs for portable HTML & PDF printing
-  renderedBody = renderedBody.replace(/src="(assets\/[^"]+)"/gi, (_match, relPath: string) => {
-    try {
-      const fullPath = resolveInsideVault(db.paths.root, relPath)
-      if (fs.existsSync(fullPath)) {
-        const buf = fs.readFileSync(fullPath)
+  const renderedBody = sanitizeNoteHtml(md.render(note.contentMd), {
+    resolveImageSrc(src) {
+      if (/^(https?:\/\/|data:)/i.test(src)) return src
+      try {
+        const relPath = decodeURIComponent(src).replace(/^\.\//, '')
+        const fullPath = resolveVaultAssetPath(db.paths.root, relPath)
         const mime = mimeTypeFromExt(path.extname(fullPath))
-        return `src="data:${mime};base64,${buf.toString('base64')}"`
+        if (mime.startsWith('image/') && fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
+          return `data:${mime};base64,${fs.readFileSync(fullPath).toString('base64')}`
+        }
+      } catch {
+        // Keep the image description when the source cannot be embedded.
       }
-    } catch {
-      // keep original
+      return null
     }
-    return `src="${relPath}"`
   })
 
   const escapedTitle = note.title
@@ -674,6 +708,7 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: http: https:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'" />
   <title>${escapedTitle}</title>
   <style>
     * { box-sizing: border-box; }
@@ -830,8 +865,8 @@ export async function exportNoteToDocxFile(
         const src = t.attrGet('src') || ''
         if (src.startsWith('assets/')) {
           try {
-            const fullPath = resolveInsideVault(db.paths.root, src)
-            if (fs.existsSync(fullPath)) {
+            const fullPath = resolveVaultAssetPath(db.paths.root, decodeURIComponent(src))
+            if (fs.lstatSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
               const ext = path.extname(fullPath).toLowerCase().replace('.', '')
               const imgType =
                 ext === 'png'
@@ -1198,10 +1233,7 @@ export async function importHtmlFiles(
       const title = (titleMatch ? titleMatch[1].trim() : '') || fileBase || '导入网页'
 
       const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml)
-      let cleanHtml = (bodyMatch ? bodyMatch[1] : rawHtml)
-        .replace(/<script[\s\S]*?<\/script>/gi, '')
-        .replace(/<style[\s\S]*?<\/style>/gi, '')
-        .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
+      const cleanHtml = sanitizeNoteHtml(bodyMatch ? bodyMatch[1] : rawHtml)
 
       let markdown = turndown.turndown(cleanHtml).replace(/\n{3,}/g, '\n\n').trim()
 
@@ -1211,26 +1243,12 @@ export async function importHtmlFiles(
       for (const img of imgs) {
         const src = img.src.trim()
         if (!src || /^https?:\/\//i.test(src) || src.startsWith('data:')) continue
-        let decoded = src
         try {
-          decoded = decodeURIComponent(src)
+          const att = importLocalImage(db, src, sourceDir)
+          extractedImages++
+          markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
         } catch {
-          // keep raw
-        }
-        const candidate = path.isAbsolute(decoded) ? decoded : path.resolve(sourceDir, decoded)
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          try {
-            const imgBuf = fs.readFileSync(candidate)
-            const att = db.saveAttachmentBuffer(
-              imgBuf,
-              path.basename(candidate),
-              mimeTypeFromExt(path.extname(candidate))
-            )
-            extractedImages++
-            markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
-          } catch {
-            // ignore
-          }
+          warnings.push(`跳过无法安全读取的本地图片: ${src}`)
         }
       }
 

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { Folder, Note, NoteSummary } from '@shared/types'
 import {
+  extractHeadingsFromMarkdown,
   renderMarkdownWithToc,
   renderMermaidBlocksInContainer,
   toggleTaskCheckboxInMarkdown
@@ -187,11 +188,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     }
   }, [focusTrigger, isRichMode])
 
-  const {
-    html: previewHtml,
-    headings,
-    hasMermaid
-  } = useMemo(() => renderMarkdownWithToc(note?.contentMd || ''), [note?.contentMd])
+  // Only generate preview HTML when preview pane is mounted (split/preview mode),
+  // saving per-keystroke HTML/hljs/KaTeX/DOM allocations in WYSIWYG 写作 mode!
+  const previewResult = useMemo(
+    () => (viewMode === 'edit' ? null : renderMarkdownWithToc(note?.contentMd || '')),
+    [note?.contentMd, viewMode]
+  )
+  const previewHtml = previewResult?.html ?? ''
+  const hasMermaid = previewResult?.hasMermaid ?? false
+  const headings = useMemo<TocHeading[]>(() => {
+    if (viewMode !== 'edit') return previewResult?.headings ?? []
+    return showOutline ? extractHeadingsFromMarkdown(note?.contentMd || '') : []
+  }, [viewMode, previewResult, showOutline, note?.contentMd])
 
   useEffect(() => {
     if (!hasMermaid || viewMode === 'edit' || !previewRef.current) return
@@ -299,6 +307,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         copyBtn.textContent = '已复制'
         copyBtn.classList.add('copied')
         setTimeout(() => {
+          if (!copyBtn.isConnected) return
           copyBtn.textContent = prev || '复制'
           copyBtn.classList.remove('copied')
         }, 1600)
@@ -314,6 +323,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       return
     }
 
+    // Intercept normal external links in Preview / Read mode so Electron never navigates away
+    const anchorEl = target.closest<HTMLAnchorElement>('a[href]')
+    if (anchorEl) {
+      const href = anchorEl.getAttribute('href') || ''
+      e.preventDefault()
+      if (/^(https?:\/\/|mailto:)/i.test(href)) {
+        window.open(href, '_blank')
+      }
+      return
+    }
+
     if (target.tagName === 'IMG' && target.classList.contains('md-zoomable-img')) {
       const src = target.getAttribute('src')
       if (src) setLightboxSrc(src)
@@ -322,7 +342,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const handleCopyRichText = async () => {
     if (!note) return
-    await window.api.writeRichClipboard(previewHtml, note.contentMd)
+    const html = previewHtml || renderMarkdownWithToc(note.contentMd).html
+    await window.api.writeRichClipboard(html, note.contentMd)
     onToast('已复制为富文本', 'success')
   }
 
@@ -527,7 +548,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       )}
 
       {note.isDeleted && (
-        <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger">
+        <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
           <span>此笔记位于废纸篓中（只读）</span>
           <Button
             variant="destructive"
@@ -541,7 +562,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       )}
 
       {note.isConflictCopy && !note.isDeleted && (
-        <div className="px-6 py-2 bg-warning-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-primary">
+        <div className="px-6 py-2 bg-warning-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-primary mv-slide-down">
           <div className="flex items-center gap-2 min-w-0">
             <AlertTriangle className="w-4 h-4 text-warning shrink-0" strokeWidth={1.75} />
             <span className="truncate">多端同时编辑产生的冲突副本，可与原笔记对比处理</span>
@@ -579,6 +600,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             value={note.title}
             onChange={(e) => onChangeTitle(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter') {
                 e.preventDefault()
                 if (isRichMode) richRef.current?.focus()
@@ -638,6 +660,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   onChange={(e) => setTagInput(e.target.value)}
                   onBlur={() => void handleSubmitTag()}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter') void handleSubmitTag()
                     if (e.key === 'Escape') {
                       setAddingTag(false)
@@ -668,6 +691,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       >
         {viewMode === 'edit' && (
           <RichMarkdownEditor
+            key={`${note.id}:${note.isDeleted ? 'ro' : 'rw'}`}
             ref={richRef}
             note={note}
             isDark={isDark}
@@ -703,19 +727,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 title="实时预览"
                 description="选中文字可快速格式化，输入 / 插入内容块"
                 actions={
-                  <>
-                    <Button variant="secondary" size="sm" onClick={onOpenTemplates}>
-                      从模板新建
-                    </Button>
-                    <Button variant="secondary" size="sm" onClick={() => setTableModalOpen(true)}>
-                      插入表格
-                    </Button>
-                  </>
+                  !note.isDeleted ? (
+                    <>
+                      <Button variant="secondary" size="sm" onClick={onOpenTemplates}>
+                        从模板新建
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => setTableModalOpen(true)}>
+                        插入表格
+                      </Button>
+                    </>
+                  ) : undefined
                 }
               />
             ) : (
               <article
-                className="markdown-preview max-w-[740px] mx-auto"
+                key={note.id}
+                className="markdown-preview max-w-[740px] mx-auto mv-note-enter"
                 dangerouslySetInnerHTML={{ __html: previewHtml }}
               />
             )}
@@ -780,7 +807,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         createPortal(
           <div
             onClick={() => setLightboxSrc(null)}
-            className="fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out"
+            className="fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out mv-backdrop-in"
           >
             <div className="absolute top-4 right-4">
               <IconButton label="关闭预览" shortcut="Esc" onClick={() => setLightboxSrc(null)}>
@@ -791,7 +818,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               src={lightboxSrc}
               alt="图片预览"
               onClick={(e) => e.stopPropagation()}
-              className="max-w-[92vw] max-h-[88vh] rounded-lg shadow-modal object-contain cursor-default"
+              className="max-w-[92vw] max-h-[88vh] rounded-lg shadow-modal object-contain cursor-default mv-sheet-in"
             />
           </div>,
           document.body

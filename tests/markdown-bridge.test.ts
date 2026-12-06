@@ -12,6 +12,10 @@ import {
   serializeProseMirrorDocToMarkdown
 } from '../src/renderer/src/components/editor/markdownBridge'
 import { getNoteTemplates } from '../src/renderer/src/data/templates'
+import {
+  extractHeadingsFromMarkdown,
+  renderMarkdownWithToc
+} from '../src/renderer/src/utils/markdown'
 
 const TestCallout = Node.create({
   name: 'callout',
@@ -236,11 +240,57 @@ describe('Lossless Markdown <-> ProseMirror Bridge', () => {
     expect(md.endsWith('\n\n')).toBe(false)
   })
 
+  it('preserves nested formatting inside ==highlight==, empty task items, and text code blocks', () => {
+    const html = markdownToTiptapHtml('==**加粗高亮**==\n\n- [ ]\n- [x] 完成')
+    expect(html).toContain('<mark><strong>加粗高亮</strong></mark>')
+    expect(html).toContain('data-type="taskList"')
+    expect(html).toContain('data-type="taskItem" data-checked="false"')
+
+    const doc = schema.node('doc', null, [
+      schema.node('codeBlock', { language: 'text' }, [schema.text('plain notes')])
+    ])
+    expect(serializeProseMirrorDocToMarkdown(doc)).toBe('```text\nplain notes\n```')
+  })
+
   it('detects Markdown text accurately on clipboard paste', () => {
     expect(looksLikeMarkdown('普通的一句中文')).toBe(false)
     expect(looksLikeMarkdown('## 二级标题\n内容')).toBe(true)
     expect(looksLikeMarkdown('```ts\nconst a = 1\n```')).toBe(true)
     expect(looksLikeMarkdown('- [ ] 待办事项')).toBe(true)
     expect(looksLikeMarkdown('| A | B |\n| --- | --- |\n| 1 | 2 |')).toBe(true)
+  })
+
+  it('extracts headings cleanly without HTML and isolates singleton renderMarkdownWithToc calls', () => {
+    const md1 = [
+      '# 概览',
+      '```bash',
+      '# 这不是标题',
+      '```',
+      '$$',
+      '# 数学公式内的注释',
+      '$$',
+      '## **核心特性**',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```'
+    ].join('\n')
+
+    const extracted = extractHeadingsFromMarkdown(md1)
+    expect(extracted.map((h) => [h.level, h.text])).toEqual([
+      [1, '概览'],
+      [2, '核心特性']
+    ])
+
+    const r1 = renderMarkdownWithToc(md1)
+    expect(r1.hasMermaid).toBe(true)
+    expect(r1.headings.length).toBe(2)
+
+    // Subsequent call on singleton MarkdownIt must start with a clean env
+    const r2 = renderMarkdownWithToc('### 第二篇笔记\n\n普通正文')
+    expect(r2.hasMermaid).toBe(false)
+    expect(r2.headings.map((h) => [h.level, h.text, h.id])).toEqual([
+      [3, '第二篇笔记', 'heading-0']
+    ])
   })
 })

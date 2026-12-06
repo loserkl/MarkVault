@@ -1,5 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
+import { sanitizeNoteHtml } from '@shared/noteHtml'
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
@@ -248,11 +249,11 @@ function createEditorMarkdownParser(): MarkdownIt {
         ) {
           const firstChild = inlineTok.children[0]
           if (firstChild.type === 'text') {
-            const m = /^\[([ xX])\]\s+/.exec(firstChild.content)
+            const m = /^\[([ xX])\](?:\s+|$)/.exec(firstChild.content)
             if (m) {
               const checked = m[1].toLowerCase() === 'x'
               firstChild.content = firstChild.content.slice(m[0].length)
-              inlineTok.content = inlineTok.content.replace(/^\[([ xX])\]\s+/, '')
+              inlineTok.content = inlineTok.content.replace(/^\[([ xX])\](?:\s+|$)/, '')
               tok.attrSet('data-type', 'taskItem')
               tok.attrSet('data-checked', checked ? 'true' : 'false')
               ulStack[ulStack.length - 1].hasTasks = true
@@ -332,7 +333,7 @@ function createEditorMarkdownParser(): MarkdownIt {
     `<span data-type="math-inline" data-latex="${escapeHtml(tokens[idx].content)}"></span>`
 
   md.renderer.rules.mv_highlight = (tokens, idx) =>
-    `<mark>${escapeHtml(tokens[idx].content)}</mark>`
+    `<mark>${md.renderInline(tokens[idx].content)}</mark>`
 
   md.renderer.rules.mv_wikilink = (tokens, idx) => {
     const title = tokens[idx].content
@@ -389,7 +390,7 @@ export function markdownToTiptapHtml(markdown: string): string {
     cachedParser = createEditorMarkdownParser()
   }
   try {
-    const rendered = cachedParser.render(markdown)
+    const rendered = sanitizeNoteHtml(cachedParser.render(markdown), { vaultPreview: true })
     return rendered || '<p></p>'
   } catch (err) {
     console.error('[markdownBridge] parse error:', err)
@@ -608,7 +609,7 @@ function serializeFencedCode(lang: string, code: string): string {
     }
   }
   const fence = '`'.repeat(maxBackticks + 1)
-  const cleanLang = lang === 'text' || lang === 'plaintext' ? '' : lang.trim()
+  const cleanLang = lang.trim() === 'auto' ? '' : lang.trim()
   return `${fence}${cleanLang}\n${code}\n${fence}`
 }
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type { AppConfig, ImportResult, NoteSummary } from '@shared/types'
 import { WelcomeScreen } from './components/WelcomeScreen'
@@ -14,6 +14,9 @@ import type { NoteTemplate } from './data/templates'
 import { useVault } from './hooks/useVault'
 import { useNoteAutosave } from './hooks/useNoteAutosave'
 import { useSyncStatus } from './hooks/useSyncStatus'
+import { clearMermaidCache } from './utils/markdown'
+import { clearCodeHighlightCache } from './components/editor/codeHighlightPlugin'
+import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { useConfirm, useToast } from './ui'
 
 export default function App() {
@@ -25,7 +28,11 @@ export default function App() {
 
   // Layout state (single unified Apple sidebar + spacious editor)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [viewMode, setViewMode] = useState<EditorViewMode>('edit')
+  const [viewMode, setViewModeState] = useState<EditorViewMode>('edit')
+  const setViewMode = useCallback((mode: EditorViewMode) => {
+    commitFocusedNodeViewDraft()
+    setViewModeState(mode)
+  }, [])
   const [sidebarWidth, setSidebarWidth] = useState<number>(
     () => Number(localStorage.getItem('mv:unifiedSidebarW')) || 284
   )
@@ -43,6 +50,7 @@ export default function App() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
   const [globalDragOver, setGlobalDragOver] = useState(false)
+  const dragDepthRef = useRef(0)
 
   const vaultPath = appConfig?.currentVaultPath ?? null
 
@@ -104,6 +112,20 @@ export default function App() {
     if (!vaultPath || activeNote || notes.length === 0) return
     void window.api.getNote(notes[0].id).then(setActiveNote)
   }, [vaultPath, activeNote, notes, setActiveNote])
+
+  // Global dragend/drop cleanup so the file-drop overlay can NEVER stay stuck on screen
+  useEffect(() => {
+    const clearDrag = () => {
+      dragDepthRef.current = 0
+      setGlobalDragOver(false)
+    }
+    window.addEventListener('dragend', clearDrag)
+    window.addEventListener('drop', clearDrag)
+    return () => {
+      window.removeEventListener('dragend', clearDrag)
+      window.removeEventListener('drop', clearDrag)
+    }
+  }, [])
 
   // Native macOS inactive window state (.window-inactive dims sidebar/list selection)
   useEffect(() => {
@@ -261,8 +283,17 @@ export default function App() {
     async (noteId: string) => {
       await flushPendingSave()
       await window.api.deleteNote(noteId)
-      if (activeNote?.id === noteId) setActiveNote(null)
+      // Refresh vault lists BEFORE clearing activeNote so auto-select never re-opens the just-deleted note!
       await refreshVaultLists()
+      if (activeNote?.id === noteId) {
+        const nextNote = notes.find((n) => n.id !== noteId)
+        if (nextNote) {
+          const loaded = await window.api.getNote(nextNote.id)
+          setActiveNote(loaded)
+        } else {
+          setActiveNote(null)
+        }
+      }
       toast({
         kind: 'info',
         message: '已移到废纸篓',
@@ -278,7 +309,7 @@ export default function App() {
         durationMs: 5000
       })
     },
-    [flushPendingSave, activeNote?.id, setActiveNote, refreshVaultLists, toast]
+    [flushPendingSave, activeNote?.id, notes, setActiveNote, refreshVaultLists, toast]
   )
 
   const handleExportNote = useCallback(
@@ -353,9 +384,26 @@ export default function App() {
     })
 
     const unsubMenu = window.api.onMenuAction((action) => {
+      if (action === 'toggle-theme') {
+        void window.api.setTheme(isDark ? 'light' : 'dark').then(setAppConfig)
+        return
+      }
+      if (action === 'open-shortcuts') {
+        setHelpTab('shortcuts')
+        setHelpOpen(true)
+        return
+      }
+      if (action === 'open-help') {
+        setHelpTab('quickstart')
+        setHelpOpen(true)
+        return
+      }
+      // Vault-scoped menu actions must do nothing while on WelcomeScreen
+      if (!vaultPath) return
+
       if (action === 'new-note') void handleCreateNote()
       else if (action === 'new-from-template') setTemplatesOpen(true)
-      else if (action === 'quick-search') setSearchOpen(true)
+      else if (action === 'quick-search') setSearchOpen((v) => !v)
       else if (action === 'open-settings') openSettings('general', false)
       else if (action === 'open-sync-logs') openSettings('sync', false)
       else if (action === 'sync-now') void handleSyncNow()
@@ -368,19 +416,10 @@ export default function App() {
       else if (action === 'export-md') void handleExportNote('md')
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
-      else if (action === 'toggle-theme') {
-        void window.api.setTheme(isDark ? 'light' : 'dark').then(setAppConfig)
-      } else if (action === 'toggle-zen') setSidebarOpen((v) => !v)
+      else if (action === 'toggle-zen') setSidebarOpen((v) => !v)
       else if (action === 'view-edit') setViewMode('edit')
       else if (action === 'view-split') setViewMode('split')
       else if (action === 'view-preview') setViewMode('preview')
-      else if (action === 'open-shortcuts') {
-        setHelpTab('shortcuts')
-        setHelpOpen(true)
-      } else if (action === 'open-help') {
-        setHelpTab('quickstart')
-        setHelpOpen(true)
-      }
     })
 
     return () => {
@@ -388,6 +427,7 @@ export default function App() {
       unsubMenu()
     }
   }, [
+    vaultPath,
     refreshVaultLists,
     handleVaultReloaded,
     toast,
@@ -404,31 +444,32 @@ export default function App() {
     isDark
   ])
 
-  // Global keyboard shortcuts (Cmd/Ctrl + K, Shift+S, \, 1/2/3, /, ,)
+  // Fallback global shortcuts (non-macOS where native menu may be hidden; macOS uses Menu accelerators cleanly with zero double-trigger)
   useEffect(() => {
+    if (!vaultPath || appConfig?.platform === 'darwin') return
     const onKeyDown = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      if (!mod) return
+      if (!mod || e.altKey) return
       const key = e.key.toLowerCase()
-      if (key === 'k') {
+      if (key === 'k' && !e.shiftKey) {
         e.preventDefault()
         setSearchOpen((v) => !v)
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
         void handleSyncNow()
-      } else if (e.key === '\\') {
+      } else if (e.key === '\\' && !e.shiftKey) {
         e.preventDefault()
         setSidebarOpen((v) => !v)
-      } else if (e.key === '1') {
+      } else if (e.key === '1' && !e.shiftKey) {
         e.preventDefault()
         setViewMode('edit')
-      } else if (e.key === '2') {
+      } else if (e.key === '2' && !e.shiftKey) {
         e.preventDefault()
         setViewMode('split')
-      } else if (e.key === '3') {
+      } else if (e.key === '3' && !e.shiftKey) {
         e.preventDefault()
         setViewMode('preview')
-      } else if (e.key === '/') {
+      } else if (e.key === '/' && !e.shiftKey) {
         e.preventDefault()
         setHelpTab('shortcuts')
         setHelpOpen(true)
@@ -436,7 +477,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [handleSyncNow])
+  }, [vaultPath, appConfig?.platform, handleSyncNow])
 
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />
@@ -450,6 +491,8 @@ export default function App() {
         recentVaults={appConfig.recentVaults}
         isMac={isMac}
         onVaultOpened={async () => {
+          clearCodeHighlightCache()
+          clearMermaidCache()
           const fresh = await window.api.getAppConfig()
           setAppConfig(fresh)
           setActiveNote(null)
@@ -470,6 +513,7 @@ export default function App() {
 
   const handleGlobalDrop = async (e: React.DragEvent) => {
     e.preventDefault()
+    dragDepthRef.current = 0
     setGlobalDragOver(false)
     if (e.dataTransfer.getData('application/x-markvault-note')) return
     const files = Array.from(e.dataTransfer.files).filter((f) => !f.type.startsWith('image/'))
@@ -481,8 +525,30 @@ export default function App() {
     }
   }
 
+  const isDescendantFolder = (targetFolderId: string, deletedRootId: string): boolean => {
+    let cur: string | null = targetFolderId
+    const visited = new Set<string>()
+    while (cur && !visited.has(cur)) {
+      if (cur === deletedRootId) return true
+      visited.add(cur)
+      cur = folders.find((f) => f.id === cur)?.parentId ?? null
+    }
+    return false
+  }
+
   return (
     <div
+      onDragEnter={(e) => {
+        if (
+          Array.from(e.dataTransfer.items).some(
+            (i) => i.kind === 'file' && !i.type.startsWith('image/')
+          )
+        ) {
+          e.preventDefault()
+          dragDepthRef.current++
+          setGlobalDragOver(true)
+        }
+      }}
       onDragOver={(e) => {
         if (
           Array.from(e.dataTransfer.items).some(
@@ -490,123 +556,152 @@ export default function App() {
           )
         ) {
           e.preventDefault()
-          setGlobalDragOver(true)
         }
       }}
-      onDragLeave={(e) => {
-        if (e.currentTarget === e.target) setGlobalDragOver(false)
+      onDragLeave={() => {
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+        if (dragDepthRef.current === 0) setGlobalDragOver(false)
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
       className="h-full w-full flex bg-window relative overflow-hidden"
     >
+      <div
+        data-dragging={draggingSidebar}
+        aria-hidden={!sidebarOpen}
+        style={{
+          width: sidebarOpen ? `${sidebarWidth}px` : '0px',
+          opacity: sidebarOpen ? 1 : 0,
+          pointerEvents: sidebarOpen ? 'auto' : 'none'
+        }}
+        className="mv-sidebar-shell shrink-0 h-full overflow-hidden"
+      >
+        <UnifiedSidebar
+          width={sidebarWidth}
+          isMac={isMac}
+          title={activeListTitle}
+          folders={folders}
+          tags={tags}
+          notes={notes}
+          stats={stats}
+          syncStatus={syncStatus}
+          selection={selection}
+          selectedNoteId={activeNote?.id ?? null}
+          filterText={filterText}
+          sortBy={sortBy}
+          onSelectNav={(sel) => {
+            setSelection(sel)
+            setFilterText('')
+          }}
+          onCollapseSidebar={() => setSidebarOpen(false)}
+          onOpenGlobalSearch={() => setSearchOpen(true)}
+          onFilterTextChange={setFilterText}
+          onSortByChange={setSortBy}
+          onSelectNote={(id) => void selectNote(id)}
+          onFocusEditor={() => setEditorFocusTrigger((c) => c + 1)}
+          onCreateNote={() => void handleCreateNote()}
+          onOpenTemplates={() => setTemplatesOpen(true)}
+          onImportAny={() => void handleImportAny()}
+          onImportFolder={() => void handleImportMdFolder()}
+          onCreateFolder={async (name, parentId) => {
+            await window.api.createFolder(name, parentId)
+            await refreshMetadata()
+          }}
+          onRenameFolder={async (id, name) => {
+            await window.api.renameFolder(id, name)
+            await refreshMetadata()
+          }}
+          onDeleteFolder={async (id) => {
+            await flushPendingSave()
+            await window.api.deleteFolder(id)
+            if (
+              selection.type === 'folder' &&
+              isDescendantFolder(selection.folderId, id)
+            ) {
+              setSelection({ type: 'all' })
+            }
+            await refreshVaultLists()
+            if (activeNote?.folderId && isDescendantFolder(activeNote.folderId, id)) {
+              setActiveNote(null)
+            }
+          }}
+          onDeleteTag={async (tagId) => {
+            await flushPendingSave()
+            await window.api.deleteTag(tagId)
+            if (selection.type === 'tag' && selection.tagId === tagId) {
+              setSelection({ type: 'all' })
+            }
+            await refreshVaultLists()
+            if (activeNote) {
+              const fresh = await window.api.getNote(activeNote.id)
+              setActiveNote(fresh)
+            }
+          }}
+          onTogglePin={async (note: NoteSummary) => {
+            await flushPendingSave()
+            const updated = await window.api.updateNote(note.id, { isPinned: !note.isPinned })
+            if (activeNote?.id === note.id) setActiveNote(updated)
+            await refreshVaultLists()
+          }}
+          onToggleFavorite={async (note: NoteSummary) => {
+            await flushPendingSave()
+            const updated = await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
+            if (activeNote?.id === note.id) setActiveNote(updated)
+            await refreshVaultLists()
+          }}
+          onDuplicateNote={async (id) => {
+            await flushPendingSave()
+            const copy = await window.api.duplicateNote(id)
+            setActiveNote(copy)
+            await refreshVaultLists()
+            toast({ kind: 'success', message: `已创建副本「${copy.title}」` })
+          }}
+          onMoveNoteToFolder={handleMoveNoteToFolder}
+          onDropFilesToFolder={async (paths, folderId) => {
+            dragDepthRef.current = 0
+            setGlobalDragOver(false)
+            const res = await window.api.importDroppedPaths(paths, folderId)
+            await handleImportResult(res)
+          }}
+          onDeleteNote={(note) => void handleDeleteNoteWithUndo(note.id)}
+          onRestoreNote={async (id) => {
+            const restored = await window.api.restoreNote(id)
+            if (restored) setActiveNote(restored)
+            await refreshVaultLists()
+            toast({ kind: 'success', message: '笔记已放回原处' })
+          }}
+          onEmptyTrash={async () => {
+            const ok = await confirm({
+              title: '清空废纸篓？',
+              message: '废纸篓中的笔记将被永久清空，此操作不可撤销。',
+              confirmText: '清空废纸篓',
+              destructive: true
+            })
+            if (!ok) return
+            await window.api.emptyTrash()
+            await refreshVaultLists()
+            if (activeNote?.isDeleted) setActiveNote(null)
+            toast({ kind: 'success', message: '废纸篓已清空' })
+          }}
+          onSwitchVault={async () => {
+            await flushPendingSave()
+            clearCodeHighlightCache()
+            clearMermaidCache()
+            await window.api.closeVault()
+            const fresh = await window.api.getAppConfig()
+            setAppConfig(fresh)
+            setActiveNote(null)
+          }}
+          onOpenVaultInOs={() => void window.api.openVaultInOs()}
+          onSyncNow={() => void handleSyncNow()}
+          onResumeSync={() => void window.api.resumeSync()}
+          onOpenSettings={openSettings}
+        />
+      </div>
       {sidebarOpen && (
-        <>
-          <UnifiedSidebar
-            width={sidebarWidth}
-            isMac={isMac}
-            title={activeListTitle}
-            folders={folders}
-            tags={tags}
-            notes={notes}
-            stats={stats}
-            syncStatus={syncStatus}
-            selection={selection}
-            selectedNoteId={activeNote?.id ?? null}
-            filterText={filterText}
-            sortBy={sortBy}
-            onSelectNav={(sel) => {
-              setSelection(sel)
-              setFilterText('')
-            }}
-            onCollapseSidebar={() => setSidebarOpen(false)}
-            onOpenGlobalSearch={() => setSearchOpen(true)}
-            onFilterTextChange={setFilterText}
-            onSortByChange={setSortBy}
-            onSelectNote={(id) => void selectNote(id)}
-            onFocusEditor={() => setEditorFocusTrigger((c) => c + 1)}
-            onCreateNote={() => void handleCreateNote()}
-            onOpenTemplates={() => setTemplatesOpen(true)}
-            onImportAny={() => void handleImportAny()}
-            onImportFolder={() => void handleImportMdFolder()}
-            onCreateFolder={async (name, parentId) => {
-              await window.api.createFolder(name, parentId)
-              await refreshMetadata()
-            }}
-            onRenameFolder={async (id, name) => {
-              await window.api.renameFolder(id, name)
-              await refreshMetadata()
-            }}
-            onDeleteFolder={async (id) => {
-              await window.api.deleteFolder(id)
-              if (selection.type === 'folder' && selection.folderId === id) {
-                setSelection({ type: 'all' })
-              }
-              await refreshVaultLists()
-            }}
-            onDeleteTag={async (tagId) => {
-              await window.api.deleteTag(tagId)
-              if (selection.type === 'tag' && selection.tagId === tagId) {
-                setSelection({ type: 'all' })
-              }
-              await refreshVaultLists()
-            }}
-            onTogglePin={async (note: NoteSummary) => {
-              await window.api.updateNote(note.id, { isPinned: !note.isPinned })
-              await refreshVaultLists()
-            }}
-            onToggleFavorite={async (note: NoteSummary) => {
-              await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
-              await refreshVaultLists()
-            }}
-            onDuplicateNote={async (id) => {
-              await flushPendingSave()
-              const copy = await window.api.duplicateNote(id)
-              setActiveNote(copy)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: `已创建副本「${copy.title}」` })
-            }}
-            onMoveNoteToFolder={handleMoveNoteToFolder}
-            onDropFilesToFolder={async (paths, folderId) => {
-              const res = await window.api.importDroppedPaths(paths, folderId)
-              await handleImportResult(res)
-            }}
-            onDeleteNote={(note) => void handleDeleteNoteWithUndo(note.id)}
-            onRestoreNote={async (id) => {
-              const restored = await window.api.restoreNote(id)
-              if (restored) setActiveNote(restored)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: '笔记已放回原处' })
-            }}
-            onEmptyTrash={async () => {
-              const ok = await confirm({
-                title: '清空废纸篓？',
-                message: '废纸篓中的笔记将被永久清空，此操作不可撤销。',
-                confirmText: '清空废纸篓',
-                destructive: true
-              })
-              if (!ok) return
-              await window.api.emptyTrash()
-              setActiveNote(null)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: '废纸篓已清空' })
-            }}
-            onSwitchVault={async () => {
-              await flushPendingSave()
-              await window.api.closeVault()
-              const fresh = await window.api.getAppConfig()
-              setAppConfig(fresh)
-              setActiveNote(null)
-            }}
-            onOpenVaultInOs={() => void window.api.openVaultInOs()}
-            onSyncNow={() => void handleSyncNow()}
-            onResumeSync={() => void window.api.resumeSync()}
-            onOpenSettings={openSettings}
-          />
-          <div
-            onMouseDown={() => setDraggingSidebar(true)}
-            className={`pane-resizer ${draggingSidebar ? 'dragging' : ''}`}
-          />
-        </>
+        <div
+          onMouseDown={() => setDraggingSidebar(true)}
+          className={`pane-resizer ${draggingSidebar ? 'dragging' : ''}`}
+        />
       )}
 
       <MarkdownEditor
@@ -624,16 +719,19 @@ export default function App() {
         onChangeContent={handleChangeContent}
         onChangeFolder={async (fid) => {
           if (!activeNote) return
+          await flushPendingSave()
           const updated = await window.api.updateNote(activeNote.id, { folderId: fid })
           setActiveNote(updated)
           await refreshVaultLists()
         }}
         onTogglePin={async (note) => {
+          await flushPendingSave()
           const updated = await window.api.updateNote(note.id, { isPinned: !note.isPinned })
           setActiveNote(updated)
           await refreshVaultLists()
         }}
         onToggleFavorite={async (note) => {
+          await flushPendingSave()
           const updated = await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
           setActiveNote(updated)
           await refreshVaultLists()
@@ -647,12 +745,14 @@ export default function App() {
         }}
         onDeleteNote={handleDeleteNoteWithUndo}
         onAddTag={async (noteId, tagName) => {
+          await flushPendingSave()
           await window.api.createAndAttachTag(noteId, tagName)
           const fresh = await window.api.getNote(noteId)
           if (fresh) setActiveNote(fresh)
           await refreshVaultLists()
         }}
         onRemoveTag={async (noteId, tagId) => {
+          await flushPendingSave()
           await window.api.detachTag(noteId, tagId)
           const fresh = await window.api.getNote(noteId)
           if (fresh) setActiveNote(fresh)
@@ -660,13 +760,14 @@ export default function App() {
         }}
         onOpenConflictCompare={(copyId) => setConflictCopyId(copyId)}
         onResolveConflict={async (noteId, action) => {
+          await flushPendingSave()
           await window.api.resolveConflictCopy(noteId, action)
+          await refreshVaultLists()
           if (action === 'delete') setActiveNote(null)
           else {
             const fresh = await window.api.getNote(noteId)
             setActiveNote(fresh)
           }
-          await refreshVaultLists()
           toast({ kind: 'success', message: action === 'delete' ? '已删除冲突副本' : '已保留为独立笔记' })
         }}
         onRestoreNote={async (noteId) => {
@@ -684,7 +785,9 @@ export default function App() {
             toast({ kind: 'info', message: `已新建双链笔记「${res.note.title}」` })
           }
         }}
-        onOpenHistory={() => setHistoryOpen(true)}
+        onOpenHistory={() => {
+          void flushPendingSave().then(() => setHistoryOpen(true))
+        }}
         onCreateNote={() => void handleCreateNote()}
         onOpenTemplates={() => setTemplatesOpen(true)}
         onExportNote={(fmt) => void handleExportNote(fmt)}
@@ -740,6 +843,7 @@ export default function App() {
         open={historyOpen}
         noteId={activeNote?.id ?? null}
         noteTitle={activeNote?.title ?? ''}
+        onBeforeSnapshot={flushPendingSave}
         onClose={() => setHistoryOpen(false)}
         onRestored={async (nid) => {
           const loaded = await window.api.getNote(nid)
@@ -791,8 +895,8 @@ export default function App() {
       />
 
       {globalDragOver && (
-        <div className="fixed inset-0 z-[80] bg-accent-soft backdrop-blur-sm border-4 border-dashed border-accent flex items-center justify-center pointer-events-none">
-          <div className="px-6 py-4 rounded-xl bg-elevated shadow-modal text-center border border-separator-strong">
+        <div className="fixed inset-0 z-[80] bg-accent-soft backdrop-blur-sm border-4 border-dashed border-accent flex items-center justify-center pointer-events-none mv-backdrop-in">
+          <div className="px-6 py-4 rounded-xl bg-elevated shadow-modal text-center border border-separator-strong mv-sheet-in">
             <Upload className="w-8 h-8 text-accent mx-auto mb-2" strokeWidth={1.75} />
             <div className="text-callout font-semibold text-primary">
               松开以导入文件

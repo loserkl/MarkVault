@@ -156,6 +156,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
   const composeBtnRef = useRef<HTMLButtonElement | null>(null)
   const sortBtnRef = useRef<HTMLButtonElement | null>(null)
   const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
+  const noteListRef = useRef<HTMLDivElement | null>(null)
 
   const isTrashView = selection.type === 'trash'
   const isFilteredBySubScope =
@@ -206,21 +207,39 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
   }
 
   const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (notes.length === 0) return
     const idx = notes.findIndex((n) => n.id === selectedNoteId)
 
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      const next = notes[Math.min(notes.length - 1, idx + 1)]
-      if (next) onSelectNote(next.id)
+      const nextIdx = Math.min(notes.length - 1, idx + 1)
+      const next = notes[nextIdx]
+      if (next) {
+        onSelectNote(next.id)
+        ;(noteListRef.current?.children[nextIdx] as HTMLElement | undefined)?.scrollIntoView({
+          block: 'nearest'
+        })
+      }
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      const prev = notes[Math.max(0, idx - 1)]
-      if (prev) onSelectNote(prev.id)
+      const prevIdx = Math.max(0, idx - 1)
+      const prev = notes[prevIdx]
+      if (prev) {
+        onSelectNote(prev.id)
+        ;(noteListRef.current?.children[prevIdx] as HTMLElement | undefined)?.scrollIntoView({
+          block: 'nearest'
+        })
+      }
     } else if (e.key === 'Enter' && selectedNoteId) {
       e.preventDefault()
       onFocusEditor()
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedNoteId && !isTrashView) {
+    } else if (
+      (e.metaKey || e.ctrlKey) &&
+      (e.key === 'Delete' || e.key === 'Backspace') &&
+      selectedNoteId &&
+      !isTrashView
+    ) {
       const curr = notes[idx]
       if (curr) {
         e.preventDefault()
@@ -251,6 +270,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                     value={renameText}
                     onChange={(e) => setRenameText(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') void submitRename()
                       if (e.key === 'Escape') setRenamingId(null)
                     }}
@@ -274,7 +294,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                     e.preventDefault()
                     setDragOverFolderId(folder.id)
                   }}
-                  onDragLeave={() => setDragOverFolderId(null)}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDragOverFolderId(null)
+                    }
+                  }}
                   onDrop={(e) => void handleFolderDrop(e, folder.id)}
                   style={{ paddingLeft: `${4 + depth * 12}px` }}
                   className={`group h-7 flex items-center gap-1.5 pr-2 rounded-md cursor-pointer text-footnote transition-colors select-none ${
@@ -296,11 +320,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                       hasChildren ? 'opacity-65 hover:opacity-100' : 'opacity-0 pointer-events-none'
                     }`}
                   >
-                    {isExp ? (
-                      <ChevronDown className="w-3 h-3" strokeWidth={1.75} />
-                    ) : (
-                      <ChevronRight className="w-3 h-3" strokeWidth={1.75} />
-                    )}
+                    <ChevronRight
+                      className="w-3 h-3 mv-chevron"
+                      data-open={isExp}
+                      strokeWidth={1.75}
+                    />
                   </button>
                   {isSelected || isExp ? (
                     <FolderOpen
@@ -385,6 +409,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') void submitCreateFolder()
                       if (e.key === 'Escape') setCreatingParentId(undefined)
                     }}
@@ -396,7 +421,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                 </div>
               )}
 
-              {hasChildren && isExp && renderFolderTree(folder.id, depth + 1)}
+              {hasChildren && (
+                <div className="mv-accordion" data-open={isExp}>
+                  <div className="mv-accordion-inner">{renderFolderTree(folder.id, depth + 1)}</div>
+                </div>
+              )}
             </div>
           )
         })}
@@ -436,7 +465,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
             active={composeMenuOpen}
             onClick={() => setComposeMenuOpen((v) => !v)}
           >
-            <ChevronDown className="w-4 h-4" strokeWidth={1.75} />
+            <ChevronDown
+              className={`w-4 h-4 transition-transform duration-200 ${composeMenuOpen ? 'rotate-180' : ''}`}
+              strokeWidth={1.75}
+            />
           </IconButton>
         </div>
       </div>
@@ -475,53 +507,77 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
         </IconButton>
       </div>
 
-      {/* Unified Quick Scope Tabs (全部 · 收藏 · 废纸篓) */}
+      {/* Unified Quick Scope Tabs (全部 · 收藏 · 废纸篓) with GPU Sliding Thumb */}
       <div className="px-2.5 pb-2 shrink-0 space-y-1.5">
-        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-md bg-subtle border border-separator">
-          <button
-            type="button"
-            onClick={() => onSelectNav({ type: 'all' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
-              selection.type === 'all'
-                ? 'bg-elevated text-primary shadow-sm mv-sheen'
-                : 'text-secondary hover:text-primary'
-            }`}
-          >
-            <span>全部</span>
-            <span className="tabular-nums opacity-75">{stats?.noteCount ?? 0}</span>
-          </button>
+        {(() => {
+          const scopeIdx =
+            selection.type === 'all'
+              ? 0
+              : selection.type === 'favorites'
+                ? 1
+                : selection.type === 'trash'
+                  ? 2
+                  : -1
+          return (
+            <div className="relative grid grid-cols-3 p-0.5 rounded-md bg-subtle border border-separator">
+              <span
+                aria-hidden="true"
+                style={{
+                  width: 'calc((100% - 4px) / 3)',
+                  transform: `translateX(${Math.max(0, scopeIdx) * 100}%)`
+                }}
+                className={`mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-sm bg-elevated shadow-sm mv-sheen ${
+                  scopeIdx >= 0 ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
+              <button
+                type="button"
+                onClick={() => onSelectNav({ type: 'all' })}
+                className={`relative z-[1] h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors duration-150 active:scale-[0.97] ${
+                  selection.type === 'all'
+                    ? 'text-primary'
+                    : 'text-secondary hover:text-primary'
+                }`}
+              >
+                <span>全部</span>
+                <span className="tabular-nums opacity-75">{stats?.noteCount ?? 0}</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectNav({ type: 'favorites' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
-              selection.type === 'favorites'
-                ? 'bg-elevated text-primary shadow-sm mv-sheen'
-                : 'text-secondary hover:text-primary'
-            }`}
-          >
-            <Star
-              className={`w-3 h-3 ${selection.type === 'favorites' ? 'text-warning fill-current' : ''}`}
-              strokeWidth={1.75}
-            />
-            <span>收藏</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => onSelectNav({ type: 'favorites' })}
+                className={`relative z-[1] h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors duration-150 active:scale-[0.97] ${
+                  selection.type === 'favorites'
+                    ? 'text-primary'
+                    : 'text-secondary hover:text-primary'
+                }`}
+              >
+                <Star
+                  className={`w-3 h-3 transition-transform duration-200 ${
+                    selection.type === 'favorites' ? 'text-warning fill-current scale-105' : ''
+                  }`}
+                  strokeWidth={1.75}
+                />
+                <span>收藏</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => onSelectNav({ type: 'trash' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
-              selection.type === 'trash'
-                ? 'bg-elevated text-primary shadow-sm mv-sheen'
-                : 'text-secondary hover:text-primary'
-            }`}
-          >
-            <span>废纸篓</span>
-            {(stats?.trashCount ?? 0) > 0 && (
-              <span className="tabular-nums opacity-75">{stats?.trashCount}</span>
-            )}
-          </button>
-        </div>
+              <button
+                type="button"
+                onClick={() => onSelectNav({ type: 'trash' })}
+                className={`relative z-[1] h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors duration-150 active:scale-[0.97] ${
+                  selection.type === 'trash'
+                    ? 'text-primary'
+                    : 'text-secondary hover:text-primary'
+                }`}
+              >
+                <span>废纸篓</span>
+                {(stats?.trashCount ?? 0) > 0 && (
+                  <span className="tabular-nums opacity-75">{stats?.trashCount}</span>
+                )}
+              </button>
+            </div>
+          )
+        })()}
 
         {(stats?.conflictCount ?? 0) > 0 && (
           <button
@@ -551,13 +607,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
             <button
               type="button"
               onClick={() => setFoldersSectionOpen((v) => !v)}
-              className="flex items-center gap-1 text-caption font-semibold text-secondary hover:text-primary"
+              className="flex items-center gap-1 text-caption font-semibold text-secondary hover:text-primary transition-colors"
             >
-              {foldersSectionOpen ? (
-                <ChevronDown className="w-3 h-3" strokeWidth={2} />
-              ) : (
-                <ChevronRight className="w-3 h-3" strokeWidth={2} />
-              )}
+              <ChevronRight
+                className="w-3 h-3 mv-chevron"
+                data-open={foldersSectionOpen}
+                strokeWidth={2}
+              />
               <span>文件夹</span>
               {folders.length > 0 && (
                 <span className="tabular-nums text-tertiary font-normal">{folders.length}</span>
@@ -572,14 +628,14 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                 setCreatingParentId(null)
                 setNewFolderName('')
               }}
-              className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle transition-colors"
+              className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle transition-colors active:scale-90"
             >
               <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>
           </div>
 
-          {foldersSectionOpen && (
-            <div className="space-y-0.5">
+          <div className="mv-accordion" data-open={foldersSectionOpen}>
+            <div className="mv-accordion-inner space-y-0.5">
               {creatingParentId === null && (
                 <div className="flex items-center gap-1 px-1 py-0.5">
                   <input
@@ -588,6 +644,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                     value={newFolderName}
                     onChange={(e) => setNewFolderName(e.target.value)}
                     onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') void submitCreateFolder()
                       if (e.key === 'Escape') setCreatingParentId(undefined)
                     }}
@@ -605,7 +662,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                 <div className="px-2 py-0.5 text-caption text-tertiary">暂无文件夹</div>
               )}
             </div>
-          )}
+          </div>
         </div>
 
         {/* Compact Wrapping Tag Chips */}
@@ -614,19 +671,19 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
             <button
               type="button"
               onClick={() => setTagsSectionOpen((v) => !v)}
-              className="flex items-center gap-1 px-1 mb-1 text-caption font-semibold text-secondary hover:text-primary"
+              className="flex items-center gap-1 px-1 mb-1 text-caption font-semibold text-secondary hover:text-primary transition-colors"
             >
-              {tagsSectionOpen ? (
-                <ChevronDown className="w-3 h-3" strokeWidth={2} />
-              ) : (
-                <ChevronRight className="w-3 h-3" strokeWidth={2} />
-              )}
+              <ChevronRight
+                className="w-3 h-3 mv-chevron"
+                data-open={tagsSectionOpen}
+                strokeWidth={2}
+              />
               <span>标签</span>
               <span className="tabular-nums text-tertiary font-normal">{tags.length}</span>
             </button>
 
-            {tagsSectionOpen && (
-              <div className="flex flex-wrap gap-1 px-1">
+            <div className="mv-accordion" data-open={tagsSectionOpen}>
+              <div className="mv-accordion-inner flex flex-wrap gap-1 px-1 pb-0.5">
                 {tags.map((tag) => {
                   const isSelected = selection.type === 'tag' && selection.tagId === tag.id
                   return (
@@ -640,9 +697,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                         e.preventDefault()
                         setTagCtxMenu({ tag, x: e.clientX, y: e.clientY })
                       }}
-                      className={`inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-caption transition-colors ${
+                      className={`inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full text-caption transition-all duration-150 active:scale-95 ${
                         isSelected
-                          ? 'bg-active-nav text-on-accent font-medium'
+                          ? 'bg-active-nav text-on-accent font-medium shadow-sm'
                           : 'bg-subtle text-secondary hover:bg-subtle-hover hover:text-primary'
                       }`}
                     >
@@ -652,7 +709,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                   )
                 })}
               </div>
-            )}
+            </div>
           </div>
         )}
       </div>
@@ -685,6 +742,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
       </div>
 
       <div
+        ref={noteListRef}
         tabIndex={0}
         onKeyDown={handleListKeyDown}
         className="flex-1 min-h-0 overflow-y-auto px-2 pb-2 space-y-1 focus:outline-none"
@@ -726,12 +784,18 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                   e.preventDefault()
                   setCtxMenu({ note, x: e.clientX, y: e.clientY })
                 }}
-                className={`px-2.5 py-2 rounded-lg cursor-pointer transition-all select-none ${
+                className={`relative px-2.5 py-2 rounded-lg cursor-pointer transition-all duration-150 active:scale-[0.99] select-none ${
                   isSelected
                     ? 'bg-selected ring-1 ring-accent/25 mv-sheen'
                     : 'hover:bg-subtle'
                 }`}
               >
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute left-0.5 top-2 bottom-2 w-[3px] rounded-full bg-accent transition-all duration-200 ${
+                    isSelected ? 'opacity-100 scale-y-100' : 'opacity-0 scale-y-50'
+                  }`}
+                />
                 <div className="flex items-center gap-1.5 min-w-0">
                   {note.isPinned && (
                     <Pin
@@ -793,7 +857,12 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
         >
           <HardDrive className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
           <span className="truncate flex-1 text-left">{vaultName}</span>
-          <ChevronDown className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+          <ChevronDown
+            className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-200 ${
+              vaultMenuOpen ? 'rotate-180' : ''
+            }`}
+            strokeWidth={1.75}
+          />
         </button>
 
         <div className="flex items-center gap-1">

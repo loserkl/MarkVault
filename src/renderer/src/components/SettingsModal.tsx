@@ -111,10 +111,34 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (open) {
       setTab(initialTab)
       setTestResult(null)
-      setDeviceName(appConfig.deviceName)
       void loadAll()
     }
-  }, [open, initialTab, appConfig.deviceName])
+  }, [open, initialTab])
+
+  useEffect(() => {
+    setDeviceName(appConfig.deviceName)
+  }, [appConfig.deviceName])
+
+  const patchGitOption = async (
+    patch: Partial<{
+      autoSyncEnabled: boolean
+      syncIntervalMinutes: number
+      debounceSeconds: number
+      syncOnQuit: boolean
+      mirrorExportsMd: boolean
+      gitBinaryPath: string
+    }>
+  ) => {
+    if (!gitCfg) return
+    const next = { ...gitCfg, ...patch }
+    setGitCfg(next)
+    try {
+      const updated = await window.api.updateGitConfig(patch)
+      setGitCfg(updated)
+    } catch (err) {
+      onToast(`保存设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
 
   const handleTest = async () => {
     if (!gitCfg) return
@@ -535,7 +559,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     control={
                       <Switch
                         checked={gitCfg.autoSyncEnabled}
-                        onChange={(v) => setGitCfg({ ...gitCfg, autoSyncEnabled: v })}
+                        onChange={(v) => void patchGitOption({ autoSyncEnabled: v })}
                         ariaLabel="启用定时同步"
                       />
                     }
@@ -549,7 +573,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             ? gitCfg.syncIntervalMinutes
                             : 15
                         )}
-                        onChange={(v) => setGitCfg({ ...gitCfg, syncIntervalMinutes: Number(v) })}
+                        onChange={(v) => void patchGitOption({ syncIntervalMinutes: Number(v) })}
                         options={[
                           { value: '5', label: '5 分钟' },
                           { value: '15', label: '15 分钟' },
@@ -569,7 +593,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             ? gitCfg.debounceSeconds
                             : 60
                         )}
-                        onChange={(v) => setGitCfg({ ...gitCfg, debounceSeconds: Number(v) })}
+                        onChange={(v) => void patchGitOption({ debounceSeconds: Number(v) })}
                         options={[
                           { value: '30', label: '30 秒' },
                           { value: '60', label: '1 分钟' },
@@ -585,7 +609,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     control={
                       <Switch
                         checked={gitCfg.syncOnQuit}
-                        onChange={(v) => setGitCfg({ ...gitCfg, syncOnQuit: v })}
+                        onChange={(v) => void patchGitOption({ syncOnQuit: v })}
                         ariaLabel="退出时同步"
                       />
                     }
@@ -692,7 +716,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         control={
                           <Switch
                             checked={gitCfg.mirrorExportsMd}
-                            onChange={(v) => setGitCfg({ ...gitCfg, mirrorExportsMd: v })}
+                            onChange={(v) => void patchGitOption({ mirrorExportsMd: v })}
                             ariaLabel="同步 Markdown 镜像"
                           />
                         }
@@ -705,6 +729,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <TextField
                               value={gitCfg.gitBinaryPath}
                               onChange={(e) => setGitCfg({ ...gitCfg, gitBinaryPath: e.target.value })}
+                              onBlur={() =>
+                                void patchGitOption({ gitBinaryPath: gitCfg.gitBinaryPath })
+                              }
                               placeholder="自动检测"
                             />
                           </div>

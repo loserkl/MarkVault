@@ -45,6 +45,11 @@
   --mv-radius-lg: 12px;
   --mv-radius-xl: 16px;
 
+  /* Apple Sequoia / Linear Motion Curves (GPU-Composited, Zero-Overhead) */
+  --mv-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --mv-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mv-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+
   /* CodeMirror & IDE Code Card Tokens (Light — Xcode / GitHub Light Crisp) */
   --mv-cm-text: #18191d;
   --mv-cm-heading: #18191d;
@@ -170,24 +175,207 @@
   box-shadow: var(--mv-surface-sheen);
 }
 
-/* Crisp macOS Popover / Sheet entrance animation (120ms ease-out) */
+/* ==================== Apple Sequoia Motion Primitives (100% GPU-Composited) ==================== */
+/* Uses independent scale/translate so inline transform: translateX(-50%) is NEVER overridden. */
+/* Never sets permanent will-change to avoid Chromium compositor VRAM bloat. */
+
 @keyframes mv-pop-in {
   from {
     opacity: 0;
-    transform: translateY(-2px) scale(0.985);
+    scale: 0.97;
+    translate: 0 -3px;
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mv-sheet-enter {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 8px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-toast-enter {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: 0 12px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-slide-down-enter {
+  from {
+    opacity: 0;
+    translate: 0 -6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-slide-left-enter {
+  from {
+    opacity: 0;
+    translate: 12px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-note-fade {
+  from {
+    opacity: 0;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-check-pop {
+  0% {
+    scale: 0.82;
+  }
+  60% {
+    scale: 1.14;
+  }
+  100% {
+    scale: 1;
   }
 }
 
 .mv-animate-in {
-  animation: mv-pop-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  animation: mv-pop-in 150ms var(--mv-ease-out) both;
+}
+
+.mv-backdrop-in {
+  animation: mv-fade-in 160ms var(--mv-ease-out) both;
+}
+
+.mv-sheet-in {
+  animation: mv-sheet-enter 210ms var(--mv-ease-apple) both;
+}
+
+.mv-toast-in {
+  animation: mv-toast-enter 230ms var(--mv-ease-spring) both;
+}
+
+.mv-slide-down {
+  animation: mv-slide-down-enter 180ms var(--mv-ease-apple) both;
+}
+
+.mv-slide-left {
+  animation: mv-slide-left-enter 200ms var(--mv-ease-apple) both;
+}
+
+.mv-note-enter {
+  animation: mv-note-fade 170ms var(--mv-ease-out) both;
+}
+
+.mv-check-pop {
+  animation: mv-check-pop 240ms var(--mv-ease-spring);
+}
+
+/* Smooth CSS Grid Accordion (zero JS height measurement, zero ResizeObserver) */
+.mv-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 190ms var(--mv-ease-apple),
+    opacity 150ms ease;
+}
+
+.mv-accordion[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mv-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+  transition: visibility 0s linear 190ms;
+  visibility: hidden;
+}
+
+.mv-accordion[data-open='true'] > .mv-accordion-inner {
+  transition: visibility 0s linear 0s;
+  visibility: visible;
+}
+
+/* Smooth rotating disclosure chevron (0deg -> 90deg) */
+.mv-chevron {
+  transition: transform 190ms var(--mv-ease-apple);
+}
+
+.mv-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+/* Smooth Sidebar Collapse/Expand (disabled during manual drag resize for 120fps tracking) */
+.mv-sidebar-shell {
+  transition:
+    width 210ms var(--mv-ease-apple),
+    opacity 170ms ease;
+}
+
+.mv-sidebar-shell[data-dragging='true'] {
+  transition: none;
+}
+
+/* Fluid macOS SegmentedControl Sliding Thumb */
+.mv-seg-thumb {
+  transition:
+    transform 220ms var(--mv-ease-apple),
+    width 220ms var(--mv-ease-apple),
+    opacity 150ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .mv-animate-in {
-    animation: none;
+  .mv-animate-in,
+  .mv-backdrop-in,
+  .mv-sheet-in,
+  .mv-toast-in,
+  .mv-slide-down,
+  .mv-slide-left,
+  .mv-note-enter,
+  .mv-check-pop {
+    animation: none !important;
+  }
+
+  .mv-accordion,
+  .mv-accordion-inner,
+  .mv-chevron,
+  .mv-sidebar-shell,
+  .mv-seg-thumb {
+    transition: none !important;
   }
 }

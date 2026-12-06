@@ -52,7 +52,7 @@ export const FormatBar: React.FC<FormatBarProps> = ({
   onToggleOrderedList,
   onToggleTaskList
 }) => (
-  <div className="h-9 shrink-0 px-4 border-b border-separator bg-list flex items-center gap-1 overflow-x-auto">
+  <div className="h-9 shrink-0 px-4 border-b border-separator bg-list flex items-center gap-1 overflow-x-auto mv-slide-down">
     <IconButton label="撤销" shortcut="Mod+Z" onClick={onUndo}>
       <Undo2 className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>

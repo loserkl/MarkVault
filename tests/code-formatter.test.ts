@@ -36,6 +36,12 @@ describe('Built-in Multi-Language Code Formatter', () => {
     expect(res.formatted).toContain('  return "a;b{c}";')
   })
 
+  it('handles whitespace-only code safely without returning an error', () => {
+    const res = formatCode('   \n  ', 'text')
+    expect(res.error).toBeUndefined()
+    expect(res.formatted).toBe('')
+  })
+
   it('formats nested HTML/XML cleanly', () => {
     const raw = '<div><header><h1>Title</h1></header><main><p>Hello</p></main></div>'
     const res = formatCode(raw, 'html')

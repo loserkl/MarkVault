@@ -14,6 +14,7 @@ import type {
   VaultReloadPayload
 } from '../../shared/types'
 import { VaultDatabase, verifySqliteFile } from '../core/database'
+import { validateGitRemoteUrl } from '../core/configStore'
 import { mergeSqliteDatabases } from '../core/sqliteMerger'
 import { VAULT_GITIGNORE_CONTENT } from '../core/schema'
 import { WriteGate } from './writeGate'
@@ -24,6 +25,8 @@ import {
 } from './errors'
 
 const execFileAsync = promisify(execFile)
+const gitSafetyArgs = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'protocol.ext.allow=never']
+const gitAuthHeaderEnv = 'MARKVAULT_GIT_AUTH_HEADER'
 
 export interface GitExecOptions {
   cwd: string
@@ -35,39 +38,32 @@ export interface GitExecOptions {
   timeoutMs?: number
 }
 
-export function buildAuthGitArgs(opts: GitExecOptions): string[] {
-  const args: string[] = []
-  if (
-    opts.authType === 'https_token' &&
-    opts.token &&
-    opts.remoteUrl &&
-    /^https?:\/\//i.test(opts.remoteUrl)
-  ) {
-    const user = opts.username?.trim() || 'oauth2'
-    const basic = Buffer.from(`${user}:${opts.token}`, 'utf8').toString('base64')
-    args.push('-c', 'credential.helper=', '-c', `http.extraheader=Authorization: Basic ${basic}`)
-  }
-  return args
-}
-
 export async function runGit(
   args: string[],
   opts: GitExecOptions,
   includeAuth = false
 ): Promise<string> {
   const gitBin = opts.gitBin?.trim() || 'git'
-  const finalArgs = includeAuth ? [...buildAuthGitArgs(opts), ...args] : args
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+  const finalArgs = [...gitSafetyArgs]
+  const remoteUrl = includeAuth ? validateGitRemoteUrl(opts.remoteUrl ?? '') : ''
+  if (opts.authType === 'https_token' && opts.token && /^https?:\/\//i.test(remoteUrl)) {
+    const remote = new URL(remoteUrl)
+    if (remote.protocol !== 'https:') throw new Error('使用 Git 令牌时，远程仓库地址必须使用 HTTPS')
+    const user = opts.username?.trim() || 'oauth2'
+    const basic = Buffer.from(`${user}:${opts.token}`, 'utf8').toString('base64')
+    env[gitAuthHeaderEnv] = `Authorization: Basic ${basic}`
+    const scope = `${remote.origin}${remote.pathname.replace(/\/$/, '')}/`
+    finalArgs.push('-c', 'credential.helper=', '-c', 'http.followRedirects=false',
+      `--config-env=http.${scope}.extraHeader=${gitAuthHeaderEnv}`)
+  }
 
   try {
-    const { stdout } = await execFileAsync(gitBin, finalArgs, {
+    const { stdout } = await execFileAsync(gitBin, [...finalArgs, ...args], {
       cwd: opts.cwd,
       timeout: opts.timeoutMs ?? 60000,
       maxBuffer: 20 * 1024 * 1024,
-      env: {
-        ...process.env,
-        GIT_TERMINAL_PROMPT: '0',
-        LC_ALL: 'C'
-      }
+      env
     })
     return stdout
   } catch (err) {
@@ -87,7 +83,7 @@ export async function runGit(
 
 export async function runGitBuffer(args: string[], opts: GitExecOptions): Promise<Buffer> {
   const gitBin = opts.gitBin?.trim() || 'git'
-  const { stdout } = await execFileAsync(gitBin, args, {
+  const { stdout } = await execFileAsync(gitBin, [...gitSafetyArgs, ...args], {
     cwd: opts.cwd,
     timeout: opts.timeoutMs ?? 30000,
     maxBuffer: 256 * 1024 * 1024,
@@ -114,7 +110,7 @@ export async function testRemoteGitConnection(params: {
   const tmpDir = os.tmpdir()
   try {
     const out = await runGit(
-      ['ls-remote', '--heads', params.remoteUrl.trim()],
+      ['ls-remote', '--heads', '--', params.remoteUrl.trim()],
       {
         cwd: tmpDir,
         gitBin: params.gitBinaryPath,
@@ -152,6 +148,7 @@ export async function testRemoteGitConnection(params: {
 }
 
 export async function cloneVaultFromGit(params: CloneVaultParams): Promise<{ vaultPath: string }> {
+  const remoteUrl = validateGitRemoteUrl(params.remoteUrl)
   const targetDir = path.resolve(params.targetDir)
   if (fs.existsSync(targetDir)) {
     const entries = fs.readdirSync(targetDir).filter((n) => n !== '.DS_Store')
@@ -166,7 +163,7 @@ export async function cloneVaultFromGit(params: CloneVaultParams): Promise<{ vau
   const opts: GitExecOptions = {
     cwd: parentDir,
     gitBin: params.gitBinaryPath,
-    remoteUrl: params.remoteUrl.trim(),
+    remoteUrl,
     authType: params.authType,
     username: params.username,
     token: params.token,
@@ -174,13 +171,57 @@ export async function cloneVaultFromGit(params: CloneVaultParams): Promise<{ vau
   }
 
   const branch = params.branch.trim() || 'main'
+  const cloneArgs = ['clone', '--no-checkout', '--no-local']
+  const cloneTarget = ['--', remoteUrl, targetDir]
   try {
-    await runGit(['clone', '--branch', branch, params.remoteUrl.trim(), targetDir], opts, true)
+    await runGit([...cloneArgs, '--branch', branch, ...cloneTarget], opts, true)
   } catch {
-    await runGit(['clone', params.remoteUrl.trim(), targetDir], opts, true)
+    await runGit([...cloneArgs, ...cloneTarget], opts, true)
+  }
+
+  const checkoutOpts = { ...opts, cwd: targetDir }
+  const head = (await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], checkoutOpts).catch(() => '')).trim()
+  if (head) {
+    await assertSafeVaultTree(head, checkoutOpts)
+    await runGit(['reset', '--hard', head], checkoutOpts)
   }
 
   return { vaultPath: targetDir }
+}
+
+function portableGitName(name: string): string {
+  return name.toLowerCase().replace(/[. ]+$/, '')
+}
+
+function assertGitPath(safe: boolean, relative: string): void {
+  if (!safe) throw new SyncIntegrityError(`Git 包含不安全的仓库路径: ${relative}`)
+}
+
+async function assertSafeVaultTree(commit: string, opts: GitExecOptions): Promise<void> {
+  const list = async (tree: string) => {
+    const output = await runGit(['ls-tree', '-z', tree], opts)
+    return output.split('\0').filter(Boolean).map((entry) => ({
+      mode: entry.slice(0, 6),
+      name: entry.slice(entry.indexOf('\t') + 1)
+    }))
+  }
+  const root = await list(commit)
+  for (const { name, mode } of root) {
+    const key = portableGitName(name)
+    assertGitPath(key !== '.local', '.local')
+    if (key === 'data' || key === 'assets' || key === 'exports') {
+      assertGitPath(name === key && mode === '040000', key)
+    } else if (key === '.gitignore') {
+      assertGitPath(name === key && /^100[67]/.test(mode), key)
+    }
+  }
+  if (root.some(({ name }) => name === 'data')) {
+    for (const { name, mode } of await list(`${commit}:data`)) {
+      const key = portableGitName(name)
+      if (key === 'notes.sqlite') assertGitPath(name === key && /^100[67]/.test(mode), `data/${key}`)
+      assertGitPath(!/^notes\.sqlite-(?:wal|shm|journal)$/.test(key), `data/${key}`)
+    }
+  }
 }
 
 export interface SyncPipelineRunResult extends SyncResult {
@@ -244,6 +285,8 @@ export class SyncPipeline {
    * - Ensure repo initialized, user.name/email, .gitignore, origin remote
    */
   public async preflight(cfg: GitConfig, token: string): Promise<string> {
+    this.deps.db.assertSafeVaultLayout()
+    const remoteUrl = validateGitRemoteUrl(cfg.remoteUrl)
     const opts = this.gitOpts(cfg, token)
     const gitDir = path.join(this.deps.db.paths.root, '.git')
     const branch = cfg.branch.trim() || 'main'
@@ -275,6 +318,9 @@ export class SyncPipeline {
       }
     }
 
+    const tracked = await runGit(['ls-files', '-z'], opts)
+    assertGitPath(!tracked.split('\0').some((file) => portableGitName(file.split('/')[0]) === '.local'), '.local')
+
     const hasName = await runGit(['config', 'user.name'], opts).catch(() => '')
     if (!hasName.trim()) {
       await runGit(['config', 'user.name', this.deps.db.deviceName || 'MarkVault'], opts)
@@ -288,12 +334,12 @@ export class SyncPipeline {
       fs.writeFileSync(this.deps.db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
     }
 
-    if (cfg.remoteUrl.trim()) {
+    if (remoteUrl) {
       const currentRemote = await runGit(['remote', 'get-url', 'origin'], opts).catch(() => '')
       if (!currentRemote.trim()) {
-        await runGit(['remote', 'add', 'origin', cfg.remoteUrl.trim()], opts)
-      } else if (currentRemote.trim() !== cfg.remoteUrl.trim()) {
-        await runGit(['remote', 'set-url', 'origin', cfg.remoteUrl.trim()], opts)
+        await runGit(['remote', 'add', '--', 'origin', remoteUrl], opts)
+      } else if (currentRemote.trim() !== remoteUrl) {
+        await runGit(['remote', 'set-url', '--', 'origin', remoteUrl], opts)
       }
     }
 
@@ -433,9 +479,13 @@ export class SyncPipeline {
     }
 
     await runGit(['add', '-A', '--', ...pathsToAdd], opts)
-    const status = await runGit(['status', '--porcelain'], opts)
-    if (!status.trim()) {
+    const staged = (await runGit(['diff', '--cached', '--name-only', '-z', '--no-renames'], opts))
+      .split('\0').filter(Boolean)
+    if (!staged.length) {
       return false
+    }
+    if (staged.some((file) => !pathsToAdd.some((managed) => file === managed || file.startsWith(`${managed}/`)))) {
+      throw new Error('Git 暂存区包含其他文件，请先处理这些文件再同步笔记')
     }
     await runGit(['commit', '-m', commitMsg], opts)
     return true
@@ -560,9 +610,10 @@ export class SyncPipeline {
         }
       }
 
-      // Compare HEAD vs origin/<branch>
+      const remoteCommit = (await runGit(['rev-parse', '--verify', 'FETCH_HEAD^{commit}'], opts)).trim()
+      await assertSafeVaultTree(remoteCommit, opts)
       const countsRaw = (
-        await runGit(['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`], opts)
+        await runGit(['rev-list', '--left-right', '--count', `HEAD...${remoteCommit}`], opts)
       ).trim()
       const [aheadStr, behindStr] = countsRaw.split(/\s+/)
       const ahead = parseInt(aheadStr || '0', 10) || 0
@@ -627,7 +678,7 @@ export class SyncPipeline {
       this.deps.onProgress?.('integrate', '正在整合远端更新…')
 
       const integration = await this.integrateRemoteChanges({
-        branch,
+        remoteCommit,
         ahead,
         behind,
         snapVersion,
@@ -710,7 +761,7 @@ export class SyncPipeline {
    * 7. Release WriteGate, finalize Git merge/commit.
    */
   private async integrateRemoteChanges(params: {
-    branch: string
+    remoteCommit: string
     ahead: number
     behind: number
     snapVersion: number
@@ -723,7 +774,7 @@ export class SyncPipeline {
     mergeReport: MergeReport | null
     newSnapVersion: number
   }> {
-    const { branch, ahead, cfg, token, opts } = params
+    const { remoteCommit, ahead, cfg, token, opts } = params
     const db = this.deps.db
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-integrate-'))
     const preMergeTmp = path.join(tmpDir, 'pre-merge.sqlite')
@@ -742,7 +793,7 @@ export class SyncPipeline {
         ? await this.tryExtractGitBlob(`${preMergeHead}:data/notes.sqlite`, preMergeTmp, opts)
         : false
       const hasRemote = await this.tryExtractGitBlob(
-        `origin/${branch}:data/notes.sqlite`,
+        `${remoteCommit}:data/notes.sqlite`,
         remoteTmp,
         opts
       )
@@ -766,7 +817,7 @@ export class SyncPipeline {
           let hasBase = false
           try {
             const baseCommit = (
-              await runGit(['merge-base', 'HEAD', `origin/${branch}`], opts)
+              await runGit(['merge-base', 'HEAD', remoteCommit], opts)
             ).trim()
             if (baseCommit) {
               hasBase = await this.tryExtractGitBlob(
@@ -844,7 +895,7 @@ export class SyncPipeline {
 
       // WriteGate is now open; apply Git tree update & commit
       if (ahead === 0 && !didSecondStageMerge && hasRemote) {
-        await runGit(['merge', '--ff-only', `origin/${branch}`], opts)
+        await runGit(['merge', '--ff-only', remoteCommit], opts)
         gitMutated = 'ff'
         markFinalized()
         if (cfg.mirrorExportsMd) {
@@ -860,7 +911,7 @@ export class SyncPipeline {
 
       if (ahead === 0 && didSecondStageMerge && hasRemote) {
         // Fast-forward to remote (brings in remote assets/), then layer final merged snapshot on top
-        await runGit(['merge', '--ff-only', `origin/${branch}`], opts)
+        await runGit(['merge', '--ff-only', remoteCommit], opts)
         gitMutated = 'ff'
         fs.mkdirSync(db.paths.dataDir, { recursive: true })
         fs.copyFileSync(chosenFinalPath!, db.paths.snapshotDb)
@@ -881,7 +932,7 @@ export class SyncPipeline {
 
       // Diverged (ahead > 0) or remote had no notes.sqlite -> Git merge commit bringing in remote assets/
       try {
-        await runGit(['merge', '--no-commit', '--no-ff', `origin/${branch}`], opts)
+        await runGit(['merge', '--no-commit', '--no-ff', remoteCommit], opts)
       } catch {
         // Expected when data/notes.sqlite or mirror files conflict at Git blob level
       }

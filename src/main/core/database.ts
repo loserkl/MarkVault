@@ -35,6 +35,7 @@ import {
   extractSummaryAndWordCount,
   mimeTypeFromExt,
   resolveInsideVault,
+  resolveVaultAssetPath,
   sanitizeFileName,
   sha256Buffer,
   sha256String,
@@ -93,6 +94,7 @@ export function verifySqliteFile(
   let testDb: Database.Database | null = null
   try {
     testDb = new Database(dbPath, { readonly: true, fileMustExist: true })
+    testDb.pragma('trusted_schema = OFF')
     const rows = testDb.pragma(fullCheck ? 'integrity_check' : 'quick_check') as Array<
       Record<string, string>
     >
@@ -177,6 +179,7 @@ export class VaultDatabase {
   }
 
   private ensureVaultLayout(): void {
+    this.assertSafeVaultLayout()
     fs.mkdirSync(this.paths.root, { recursive: true })
     fs.mkdirSync(this.paths.dataDir, { recursive: true })
     fs.mkdirSync(this.paths.assetsDir, { recursive: true })
@@ -230,12 +233,36 @@ export class VaultDatabase {
     }
   }
 
+  public assertSafeVaultLayout(): void {
+    const { root, dataDir, assetsDir, exportsDir, localDir, backupsDir, snapshotDb, workingDb, searchDb, gitignore } = this.paths
+    resolveInsideVault(root, '.git')
+    for (const dir of [dataDir, assetsDir, exportsDir, localDir, backupsDir]) {
+      const fullPath = resolveInsideVault(root, path.relative(root, dir))
+      const entry = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+      if (entry && !entry.isDirectory()) throw new Error(`笔记仓库目录无效: ${path.relative(root, dir)}`)
+    }
+    const dbFiles = [snapshotDb, workingDb, searchDb].flatMap((dbPath) =>
+      ['', '-wal', '-shm', '-journal'].map((suffix) => dbPath + suffix)
+    )
+    for (const file of [gitignore, ...dbFiles]) {
+      const relative = path.relative(root, file)
+      const fullPath = resolveInsideVault(root, relative)
+      const entry = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+      if (entry && (!entry.isFile() || entry.nlink > 1)) {
+        throw new Error(`笔记仓库文件无效: ${relative}`)
+      }
+    }
+  }
+
   private openDatabases(): void {
     this.db = new Database(this.paths.workingDb)
+    this.db.pragma('trusted_schema = OFF')
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('synchronous = NORMAL')
     this.db.pragma('foreign_keys = OFF') // Allow flexible row-level merging without strict FK ordering failures
     this.db.pragma('busy_timeout = 5000')
+    this.db.pragma('cache_size = -8000') // Cap SQLite page cache at 8MB to keep memory footprint lean
+    this.db.pragma('wal_autocheckpoint = 1000')
     this.db.exec(MAIN_DB_SCHEMA_SQL)
 
     const now = Date.now()
@@ -261,9 +288,11 @@ export class VaultDatabase {
     }
 
     this.searchDb = new Database(this.paths.searchDb)
+    this.searchDb.pragma('trusted_schema = OFF')
     this.searchDb.pragma('journal_mode = WAL')
     this.searchDb.pragma('synchronous = NORMAL')
     this.searchDb.pragma('busy_timeout = 5000')
+    this.searchDb.pragma('cache_size = -4000') // Cap FTS5 search DB page cache at 4MB
     this.searchDb.exec(SEARCH_DB_SCHEMA_SQL)
 
     // Ensure FTS5 index is populated if empty while working DB has notes
@@ -494,10 +523,13 @@ flowchart LR
 
   private reopenWorkingConnection(): void {
     this.db = new Database(this.paths.workingDb)
+    this.db.pragma('trusted_schema = OFF')
     this.db.pragma('journal_mode = WAL')
     this.db.pragma('synchronous = NORMAL')
     this.db.pragma('foreign_keys = OFF')
     this.db.pragma('busy_timeout = 5000')
+    this.db.pragma('cache_size = -8000')
+    this.db.pragma('wal_autocheckpoint = 1000')
     this.db.exec(MAIN_DB_SCHEMA_SQL)
   }
 
@@ -1508,10 +1540,10 @@ flowchart LR
       | undefined
 
     if (existing) {
-      const fullPath = resolveInsideVault(this.paths.root, existing.rel_path)
+      const fullPath = resolveVaultAssetPath(this.paths.root, existing.rel_path)
       if (!fs.existsSync(fullPath)) {
         fs.mkdirSync(path.dirname(fullPath), { recursive: true })
-        fs.writeFileSync(fullPath, buffer)
+        fs.writeFileSync(fullPath, buffer, { flag: 'wx' })
       }
       if (existing.is_deleted) {
         this.db
@@ -1540,10 +1572,15 @@ flowchart LR
     const yyyy = String(d.getFullYear())
     const mm = String(d.getMonth() + 1).padStart(2, '0')
     const relPath = toPosixPath(`assets/${yyyy}/${mm}/${sha256.slice(0, 16)}.${ext}`)
-    const fullPath = resolveInsideVault(this.paths.root, relPath)
+    const fullPath = resolveVaultAssetPath(this.paths.root, relPath)
 
     fs.mkdirSync(path.dirname(fullPath), { recursive: true })
-    fs.writeFileSync(fullPath, buffer)
+    try {
+      fs.writeFileSync(fullPath, buffer, { flag: 'wx' })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST' ||
+          !fs.lstatSync(fullPath).isFile() || !fs.readFileSync(fullPath).equals(buffer)) throw err
+    }
 
     const id = ulid()
     this.db
@@ -1653,9 +1690,9 @@ flowchart LR
 
     for (const att of orphans) {
       try {
-        const fullPath = resolveInsideVault(this.paths.root, att.relPath)
-        if (fs.existsSync(fullPath)) {
-          const stat = fs.statSync(fullPath)
+        const fullPath = resolveVaultAssetPath(this.paths.root, att.relPath)
+        const stat = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+        if (stat) {
           fs.unlinkSync(fullPath)
           freedBytes += stat.size
           removedFiles++
@@ -1971,9 +2008,9 @@ flowchart LR
   private scanBackupFiles(): LocalBackupInfo[] {
     if (!fs.existsSync(this.paths.backupsDir)) return []
     const files = fs
-      .readdirSync(this.paths.backupsDir)
-      .filter((f) => f.endsWith('.sqlite'))
-      .map((fileName) => {
+      .readdirSync(this.paths.backupsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith('.sqlite'))
+      .map(({ name: fileName }) => {
         const fullPath = path.join(this.paths.backupsDir, fileName)
         const stat = fs.statSync(fullPath)
         return {
@@ -2119,7 +2156,7 @@ flowchart LR
     for (const n of activeNotes) {
       for (const rel of extractAssetRefsFromMarkdown(n.content_md)) {
         try {
-          const full = resolveInsideVault(this.paths.root, rel)
+          const full = resolveVaultAssetPath(this.paths.root, rel)
           if (!fs.existsSync(full)) missingSet.add(rel)
         } catch {
           missingSet.add(rel)

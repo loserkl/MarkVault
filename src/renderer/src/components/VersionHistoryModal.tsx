@@ -8,6 +8,7 @@ interface VersionHistoryModalProps {
   open: boolean
   noteId: string | null
   noteTitle: string
+  onBeforeSnapshot?: () => Promise<void>
   onClose: () => void
   onRestored: (noteId: string) => Promise<void>
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -17,6 +18,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   open,
   noteId,
   noteTitle,
+  onBeforeSnapshot,
   onClose,
   onRestored,
   onToast
@@ -49,6 +51,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
 
   const handleSaveManual = async () => {
     if (!noteId) return
+    await onBeforeSnapshot?.()
     await window.api.saveNoteVersion(noteId, '手动快照')
     await loadVersions()
     onToast('已保存当前快照', 'success')

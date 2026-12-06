@@ -36,7 +36,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
           ref={ref}
           type={type}
           aria-label={label}
-          className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none shrink-0 ${stateCls} ${className}`}
+          className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all duration-150 active:scale-[0.92] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none shrink-0 ${stateCls} ${className}`}
           {...rest}
         >
           {children}

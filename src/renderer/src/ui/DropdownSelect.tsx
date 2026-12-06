@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
 import { PortalMenu } from './Menu'
 
@@ -59,7 +59,9 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
+  const [highlightIdx, setHighlightIdx] = useState(0)
   const btnRef = useRef<HTMLButtonElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value) || null,
@@ -76,6 +78,18 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         (opt.hint && opt.hint.toLowerCase().includes(q))
     )
   }, [options, query])
+
+  useEffect(() => {
+    if (!open) return
+    const activeIdx = filtered.findIndex((o) => o.value === value)
+    setHighlightIdx(activeIdx >= 0 ? activeIdx : 0)
+  }, [open, query, filtered, value])
+
+  useEffect(() => {
+    if (!open || !listRef.current) return
+    const item = listRef.current.children[highlightIdx] as HTMLElement | undefined
+    item?.scrollIntoView({ block: 'nearest' })
+  }, [open, highlightIdx])
 
   const handleClose = () => {
     setOpen(false)
@@ -135,10 +149,20 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && filtered.length > 0) {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'ArrowDown' && filtered.length > 0) {
                     e.preventDefault()
-                    onChange(filtered[0].value)
-                    handleClose()
+                    setHighlightIdx((i) => (i + 1) % filtered.length)
+                  } else if (e.key === 'ArrowUp' && filtered.length > 0) {
+                    e.preventDefault()
+                    setHighlightIdx((i) => (i - 1 + filtered.length) % filtered.length)
+                  } else if (e.key === 'Enter' && filtered.length > 0) {
+                    e.preventDefault()
+                    const chosen = filtered[Math.min(highlightIdx, filtered.length - 1)]
+                    if (chosen) {
+                      onChange(chosen.value)
+                      handleClose()
+                    }
                   }
                 }}
                 placeholder={searchPlaceholder}
@@ -148,17 +172,19 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           </div>
         )}
 
-        <div className="max-h-60 overflow-y-auto space-y-0.5">
+        <div ref={listRef} className="max-h-60 overflow-y-auto space-y-0.5">
           {filtered.length === 0 ? (
             <div className="px-2.5 py-3 text-center text-caption text-tertiary">无匹配项</div>
           ) : (
-            filtered.map((opt) => {
+            filtered.map((opt, idx) => {
               const active = opt.value === value
+              const highlighted = searchable && idx === highlightIdx
               return (
                 <button
                   key={opt.value}
                   type="button"
                   role="menuitem"
+                  onMouseEnter={() => setHighlightIdx(idx)}
                   onClick={() => {
                     onChange(opt.value)
                     handleClose()
@@ -166,7 +192,9 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                   className={`w-full h-7 px-2.5 rounded-md text-left flex items-center gap-2 transition-colors select-none ${
                     active
                       ? 'bg-accent-soft text-accent font-medium'
-                      : 'text-primary hover:bg-subtle-hover'
+                      : highlighted
+                        ? 'bg-subtle-hover text-primary'
+                        : 'text-primary hover:bg-subtle-hover'
                   }`}
                 >
                   {opt.dotClass && (

@@ -171,7 +171,7 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
               if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
             }}
             onMouseLeave={scheduleHidePopover}
-            className="fixed z-[85] w-64 rounded-lg bg-elevated border border-separator-strong shadow-popover p-3 space-y-2 text-footnote text-primary mv-animate-in"
+            className="fixed z-[55] w-64 rounded-xl mv-glass border border-separator-strong p-3 space-y-2 text-footnote text-primary mv-animate-in"
           >
             <div className="flex items-center justify-between">
               <span className="font-semibold text-primary">同步状态</span>

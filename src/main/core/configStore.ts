@@ -9,14 +9,10 @@ export interface SecretCryptoAdapter {
   decrypt(cipherBase64: string): string
 }
 
-/**
- * Fallback obfuscator only used in headless test environments where Electron safeStorage isn't present.
- * In Electron runtime (macOS Keychain / Windows DPAPI), Electron's native safeStorage adapter is always injected.
- */
-export const fallbackCryptoAdapter: SecretCryptoAdapter = {
+const unavailableCryptoAdapter: SecretCryptoAdapter = {
   isAvailable: () => false,
-  encrypt: (plain) => Buffer.from(plain, 'utf8').toString('base64'),
-  decrypt: (cipher) => Buffer.from(cipher, 'base64').toString('utf8')
+  encrypt: () => { throw new Error('系统安全存储不可用') },
+  decrypt: () => { throw new Error('系统安全存储不可用') }
 }
 
 interface PersistedVaultGitConfig {
@@ -58,16 +54,27 @@ export function defaultGitConfig(): GitConfig {
   }
 }
 
+export function validateGitRemoteUrl(remote: string): string {
+  const value = remote.trim()
+  if (/^https?:\/\//i.test(value)) {
+    const url = URL.parse(value)
+    if (!url) throw new Error('Git 远程仓库地址无效')
+    if (url.username || url.password) throw new Error('请将 Git 凭据填写在用户名和令牌字段中')
+  }
+  return value
+}
+
 export class ConfigStore {
   private readonly filePath: string
   private readonly crypto: SecretCryptoAdapter
   private data: PersistedAppConfig
 
-  constructor(configDir: string, cryptoAdapter: SecretCryptoAdapter = fallbackCryptoAdapter) {
+  constructor(configDir: string, cryptoAdapter: SecretCryptoAdapter = unavailableCryptoAdapter) {
     fs.mkdirSync(configDir, { recursive: true })
     this.filePath = path.join(configDir, 'markvault-config.json')
     this.crypto = cryptoAdapter
     this.data = this.load()
+    this.migrateLegacyTokens()
   }
 
   private load(): PersistedAppConfig {
@@ -93,9 +100,33 @@ export class ConfigStore {
   }
 
   private save(): void {
-    const tmp = `${this.filePath}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), 'utf8')
-    fs.renameSync(tmp, this.filePath)
+    const tempDir = fs.mkdtempSync(path.join(path.dirname(this.filePath), '.markvault-config-'))
+    try {
+      const tempFile = path.join(tempDir, 'config.json')
+      fs.writeFileSync(tempFile, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
+      fs.renameSync(tempFile, this.filePath)
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true })
+    }
+  }
+
+  private migrateLegacyTokens(): void {
+    let changed = false
+    for (const entry of Object.values(this.data.vaultGitConfigs)) {
+      if (!entry?.encryptedToken || entry.tokenEncryptedWithOs) continue
+      let encrypted: string | undefined
+      try {
+        if (this.crypto.isAvailable()) {
+          encrypted = this.crypto.encrypt(Buffer.from(entry.encryptedToken, 'base64').toString('utf8'))
+        }
+      } catch {
+        // Discard reversibly encoded credentials if the OS cannot protect them.
+      }
+      entry.encryptedToken = encrypted
+      entry.tokenEncryptedWithOs = Boolean(encrypted)
+      changed = true
+    }
+    if (changed) this.save()
   }
 
   public getAppConfig(): AppConfig {
@@ -152,12 +183,9 @@ export class ConfigStore {
   public getDecryptedGitToken(vaultPath: string): string {
     const key = path.resolve(vaultPath)
     const raw = this.data.vaultGitConfigs[key]
-    if (!raw?.encryptedToken) return ''
+    if (!raw?.encryptedToken || !raw.tokenEncryptedWithOs) return ''
     try {
-      if (raw.tokenEncryptedWithOs && this.crypto.isAvailable()) {
-        return this.crypto.decrypt(raw.encryptedToken)
-      }
-      return Buffer.from(raw.encryptedToken, 'base64').toString('utf8')
+      return this.crypto.isAvailable() ? this.crypto.decrypt(raw.encryptedToken) : ''
     } catch {
       return ''
     }
@@ -172,7 +200,7 @@ export class ConfigStore {
     }
 
     const updated: PersistedVaultGitConfig = {
-      remoteUrl: patch.remoteUrl !== undefined ? patch.remoteUrl.trim() : existing.remoteUrl,
+      remoteUrl: patch.remoteUrl !== undefined ? validateGitRemoteUrl(patch.remoteUrl) : existing.remoteUrl,
       branch: patch.branch !== undefined ? patch.branch.trim() || 'main' : existing.branch,
       authType: patch.authType !== undefined ? patch.authType : existing.authType,
       username: patch.username !== undefined ? patch.username.trim() : existing.username,
@@ -199,13 +227,9 @@ export class ConfigStore {
       updated.encryptedToken = undefined
       updated.tokenEncryptedWithOs = false
     } else if (patch.token !== undefined && patch.token.length > 0) {
-      if (this.crypto.isAvailable()) {
-        updated.encryptedToken = this.crypto.encrypt(patch.token)
-        updated.tokenEncryptedWithOs = true
-      } else {
-        updated.encryptedToken = Buffer.from(patch.token, 'utf8').toString('base64')
-        updated.tokenEncryptedWithOs = false
-      }
+      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法保存 Git 令牌')
+      updated.encryptedToken = this.crypto.encrypt(patch.token)
+      updated.tokenEncryptedWithOs = true
     }
 
     this.data.vaultGitConfigs[key] = updated

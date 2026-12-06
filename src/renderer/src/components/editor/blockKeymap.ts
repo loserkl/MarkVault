@@ -1,0 +1,543 @@
+import { Extension, type Editor } from '@tiptap/core'
+import { type EditorState, Selection, TextSelection } from '@tiptap/pm/state'
+
+const CARD_CONTAINERS = ['callout', 'detailsBlock'] as const
+const ENTER_CONTAINED_BLOCKS = [
+  'callout',
+  'detailsBlock',
+  'blockquote',
+  'tableCell',
+  'tableHeader'
+] as const
+const MOD_ENTER_EXIT_BLOCKS = [
+  'codeBlock',
+  'callout',
+  'detailsBlock',
+  'blockquote',
+  'table'
+] as const
+const INNER_LIST_OR_CODE = ['listItem', 'taskItem', 'codeBlock'] as const
+
+function isComposing(editor: Editor): boolean {
+  try {
+    return Boolean(editor.view?.composing)
+  } catch {
+    return false
+  }
+}
+
+function safeEndOfTextblock(editor: Editor, dir: 'up' | 'down'): boolean | null {
+  try {
+    if (editor.view && !editor.view.isDestroyed && typeof editor.view.endOfTextblock === 'function') {
+      return editor.view.endOfTextblock(dir)
+    }
+  } catch {
+    // Headless / test environments without layout metrics fall back to logical offsets
+  }
+  return null
+}
+
+/**
+ * Find the innermost ancestor depth whose node type name is in `names`. Returns -1 if none.
+ */
+export function findAncestorDepth(state: EditorState, names: readonly string[]): number {
+  const { $from } = state.selection
+  for (let d = $from.depth; d > 0; d--) {
+    if (names.includes($from.node(d).type.name)) {
+      return d
+    }
+  }
+  return -1
+}
+
+/**
+ * Move selection cleanly into the paragraph right after the node at `pos`,
+ * inserting a new empty paragraph if the node is followed by another non-paragraph block
+ * or sits at the very end of the document.
+ */
+export function continueAfterNode(editor: Editor, pos: number | undefined): boolean {
+  if (editor.isDestroyed || !editor.isEditable || typeof pos !== 'number') return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+  const node = state.doc.nodeAt(pos)
+  if (!node) return false
+
+  const after = pos + node.nodeSize
+  const $after = state.doc.resolve(after)
+  const paragraph = state.schema.nodes.paragraph
+  const tr = state.tr
+  let selection: Selection | null
+
+  if ($after.parent.isTextblock) {
+    selection = TextSelection.create(state.doc, after)
+  } else if ($after.nodeAfter?.type === paragraph) {
+    selection = TextSelection.create(state.doc, after + 1)
+  } else if ($after.parent.canReplaceWith($after.index(), $after.index(), paragraph)) {
+    tr.insert(after, paragraph.create())
+    selection = TextSelection.create(tr.doc, after + 1)
+  } else {
+    selection = Selection.findFrom($after, 1, true)
+  }
+
+  if (!selection) return false
+  view.dispatch(tr.setSelection(selection).scrollIntoView())
+  view.focus()
+  return true
+}
+
+/**
+ * Insert a paragraph immediately before `pos` (typically pos === 0) and focus it,
+ * so the user is never trapped when a note starts with a card, code block, or table.
+ */
+export function insertParagraphBeforeNode(editor: Editor, pos: number): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+  const $before = state.doc.resolve(pos)
+  const paragraph = state.schema.nodes.paragraph
+  if (!$before.parent.canReplaceWith($before.index(), $before.index(), paragraph)) return false
+  const tr = state.tr.insert(pos, paragraph.create())
+  tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView()
+  view.dispatch(tr)
+  view.focus()
+  return true
+}
+
+/**
+ * Scoped Cmd/Ctrl+A: first press selects all content inside the enclosing block/card/cell;
+ * second press falls through to ProseMirror's default whole-document select-all.
+ */
+export function selectAncestorContentFirst(editor: Editor, depth: number): boolean {
+  const { state, view } = editor
+  if (depth <= 0 || view.isDestroyed) return false
+  const { $from, from, to } = state.selection
+  const start = $from.start(depth)
+  const end = $from.end(depth)
+  const targetSel = TextSelection.between(state.doc.resolve(start), state.doc.resolve(end))
+  if (from === targetSel.from && to === targetSel.to) {
+    return false
+  }
+  view.dispatch(state.tr.setSelection(targetSel))
+  return true
+}
+
+/**
+ * Insert a container card (`callout` or `detailsBlock`) cleanly without self-nesting
+ * and place the cursor directly inside its inner paragraph.
+ */
+export function insertContainerCard(
+  editor: Editor,
+  type: 'callout' | 'detailsBlock',
+  attrs: Record<string, unknown>
+): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+
+  const cardType = state.schema.nodes[type]
+  const paragraph = state.schema.nodes.paragraph
+  if (!cardType || !paragraph) return false
+
+  const cardNode = cardType.create(attrs, paragraph.create())
+  const { $from } = state.selection
+
+  // Avoid illegal/confusing nesting inside the same card type or inside a table
+  const blockDepth = findAncestorDepth(state, [type, 'table'])
+  if (blockDepth > 0) {
+    const insertPos = $from.after(blockDepth)
+    const tr = state.tr.insert(insertPos, cardNode)
+    const cursorPos = insertPos + 2
+    tr.setSelection(TextSelection.create(tr.doc, cursorPos)).scrollIntoView()
+    view.dispatch(tr)
+    view.focus()
+    return true
+  }
+
+  // Replace empty top-level paragraph in-place so no stray empty line is left above the card
+  if (
+    $from.depth === 1 &&
+    $from.parent.type === paragraph &&
+    $from.parent.content.size === 0
+  ) {
+    const start = $from.before(1)
+    const end = $from.after(1)
+    const tr = state.tr.replaceWith(start, end, cardNode)
+    tr.setSelection(TextSelection.create(tr.doc, start + 2)).scrollIntoView()
+    view.dispatch(tr)
+    view.focus()
+    return true
+  }
+
+  // Otherwise insert cleanly right after the current top-level block
+  const insertPos = $from.depth >= 1 ? $from.after(1) : state.doc.content.size
+  const tr = state.tr.insert(insertPos, cardNode)
+  tr.setSelection(TextSelection.create(tr.doc, insertPos + 2)).scrollIntoView()
+  view.dispatch(tr)
+  view.focus()
+  return true
+}
+
+/**
+ * Ensure clicking blank whitespace below the last block (e.g. Callout, CodeBlock, Table, Mermaid)
+ * always creates/focuses a plain trailing paragraph instead of trapping the cursor inside the card.
+ */
+export function focusOrAppendTrailingParagraph(editor: Editor): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+
+  const paragraph = state.schema.nodes.paragraph
+  const lastChild = state.doc.lastChild
+  if (lastChild && lastChild.type === paragraph) {
+    const pos = Math.max(1, state.doc.content.size - 1)
+    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)).scrollIntoView())
+    view.focus()
+    return true
+  }
+
+  const endPos = state.doc.content.size
+  const tr = state.tr.insert(endPos, paragraph.create())
+  tr.setSelection(TextSelection.create(tr.doc, endPos + 1)).scrollIntoView()
+  view.dispatch(tr)
+  view.focus()
+  return true
+}
+
+/**
+ * Prevents ProseMirror's `liftEmptyBlock` from unexpectedly ejecting the cursor out of
+ * Callout, DetailsBlock, Blockquote, or TableCell on double-Enter, splitting cards/cells
+ * on empty middle lines, or deleting newly inserted empty cards on the first Enter!
+ */
+export function handleContainerEnter(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state } = editor
+  const containerDepth = findAncestorDepth(state, ENTER_CONTAINED_BLOCKS)
+  if (containerDepth < 0) return false
+
+  // Let nested list items / task items / code blocks inside a container handle Enter themselves
+  const innerDepth = findAncestorDepth(state, INNER_LIST_OR_CODE)
+  if (innerDepth > containerDepth) return false
+
+  const { $from } = state.selection
+  if (!$from.parent.isTextblock) return false
+
+  // Always split into a new paragraph cleanly INSIDE the container (never lift/eject/split container)
+  return editor.commands.splitBlock()
+}
+
+/**
+ * Safe Backspace inside Callout & DetailsBlock cards:
+ * - Never unexpectedly unwraps or deletes a non-empty card at offset 0 of its first paragraph
+ * - Converts a completely empty card cleanly back into a normal paragraph
+ * - Lets paragraph 2+ merge normally into paragraph 1 inside the card
+ */
+export function handleCardBackspace(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state, view } = editor
+  const { selection } = state
+  if (!selection.empty) return false
+
+  const cardDepth = findAncestorDepth(state, CARD_CONTAINERS)
+  if (cardDepth < 0) return false
+
+  // Let inner lists or code blocks handle their own Backspace
+  const innerDepth = findAncestorDepth(state, INNER_LIST_OR_CODE)
+  if (innerDepth > cardDepth) return false
+
+  const { $from } = selection
+  if ($from.parentOffset !== 0) return false
+
+  // Only intercept at the very first child of the card
+  const isFirstChild = $from.index(cardDepth) === 0
+  if (!isFirstChild) return false
+
+  const cardNode = $from.node(cardDepth)
+  const cardPos = $from.before(cardDepth)
+  const paragraph = state.schema.nodes.paragraph
+
+  // If the first child is a heading, convert heading -> paragraph inside the card first
+  if ($from.parent.type.name === 'heading') {
+    return editor.commands.setNode('paragraph')
+  }
+
+  // Completely empty single-child card -> remove the card cleanly and keep a normal paragraph
+  if (cardNode.childCount === 1 && cardNode.textContent.length === 0) {
+    const tr = state.tr.replaceWith(cardPos, cardPos + cardNode.nodeSize, paragraph.create())
+    tr.setSelection(TextSelection.create(tr.doc, cardPos + 1)).scrollIntoView()
+    view.dispatch(tr)
+    return true
+  }
+
+  // Non-empty card at very start -> consume Backspace so the card is never silently smashed/unwrapped
+  return true
+}
+
+/**
+ * Clean Backspace inside Blockquote:
+ * - Fixes Tiptap Blockquote's default handler that splits/lifts paragraph 2+ out of the quote!
+ * - At child 2+ offset 0: merges cleanly with the previous paragraph INSIDE the blockquote
+ * - At child 1 offset 0: converts heading->paragraph, or unwraps the quote cleanly keeping text
+ */
+export function handleBlockquoteBackspace(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state, view } = editor
+  const { selection } = state
+  if (!selection.empty) return false
+
+  const bqDepth = findAncestorDepth(state, ['blockquote'])
+  if (bqDepth < 0) return false
+
+  const innerDepth = findAncestorDepth(state, INNER_LIST_OR_CODE)
+  if (innerDepth > bqDepth) return false
+
+  const { $from } = selection
+  if ($from.parentOffset !== 0) return false
+
+  // Only handle direct textblock children of blockquote
+  if ($from.depth !== bqDepth + 1) return false
+
+  const childIdx = $from.index(bqDepth)
+  if (childIdx > 0) {
+    // Merge paragraph 2+ back into the previous paragraph INSIDE the blockquote (never lift/split!)
+    return editor.commands.joinBackward()
+  }
+
+  // First child at offset 0
+  if ($from.parent.type.name === 'heading') {
+    return editor.commands.setNode('paragraph')
+  }
+
+  const bqNode = $from.node(bqDepth)
+  const bqPos = $from.before(bqDepth)
+  if (bqNode.childCount === 1 && bqNode.textContent.length === 0) {
+    const tr = state.tr.replaceWith(
+      bqPos,
+      bqPos + bqNode.nodeSize,
+      state.schema.nodes.paragraph.create()
+    )
+    tr.setSelection(TextSelection.create(tr.doc, bqPos + 1)).scrollIntoView()
+    view.dispatch(tr)
+    return true
+  }
+
+  // Unwrap the quote cleanly while preserving all text
+  return editor.commands.lift('blockquote')
+}
+
+/**
+ * IDE-grade Enter inside CodeBlock:
+ * - Always inserts a newline inside the code block (never ejects on triple-Enter!)
+ * - Preserves the current line's leading indentation (spaces/tabs)
+ */
+export function handleCodeBlockEnter(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state, view } = editor
+  const { $from, from, to } = state.selection
+  if ($from.parent.type.name !== 'codeBlock') return false
+
+  const textBefore = $from.parent.textBetween(0, $from.parentOffset, '\n', '\n')
+  const lastNl = textBefore.lastIndexOf('\n')
+  const currentLine = textBefore.slice(lastNl + 1)
+  const indentMatch = /^([ \t]*)/.exec(currentLine)
+  const indent = indentMatch ? indentMatch[1] : ''
+
+  const tr = state.tr.insertText(`\n${indent}`, from, to).scrollIntoView()
+  view.dispatch(tr)
+  return true
+}
+
+/**
+ * Safe Backspace inside CodeBlock:
+ * - Fixes @tiptap/extension-code-block's bug where Backspace at pos===1 turns a non-empty
+ *   50-line code block into plain text!
+ * - Only converts to a paragraph when the code block is completely empty.
+ */
+export function handleCodeBlockBackspace(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state } = editor
+  const { selection } = state
+  if (!selection.empty) return false
+
+  const { $anchor } = selection
+  if ($anchor.parent.type.name !== 'codeBlock') return false
+  if ($anchor.parentOffset !== 0) return false
+
+  if ($anchor.parent.textContent.length === 0) {
+    return editor.commands.clearNodes()
+  }
+
+  // Non-empty code block at offset 0: protect code from accidental destruction!
+  return true
+}
+
+/**
+ * Universal Cmd/Ctrl+Enter (`Mod-Enter`): cleanly jump out below the enclosing card/block/table.
+ */
+export function handleContainerModEnter(editor: Editor): boolean {
+  if (isComposing(editor)) return false
+  const { state } = editor
+  const depth = findAncestorDepth(state, MOD_ENTER_EXIT_BLOCKS)
+  if (depth < 0) return false
+  return continueAfterNode(editor, state.selection.$from.before(depth))
+}
+
+function isAtAllAncestorBoundary(
+  $from: import('@tiptap/pm/model').ResolvedPos,
+  ancestorDepth: number,
+  dir: 'up' | 'down'
+): boolean {
+  for (let d = ancestorDepth; d < $from.depth; d++) {
+    const idx = $from.index(d)
+    if (dir === 'up') {
+      if (idx !== 0) return false
+    } else {
+      if (idx !== $from.node(d).childCount - 1) return false
+    }
+  }
+  return true
+}
+
+/**
+ * Smooth ArrowUp / ArrowDown boundary navigation for isolated cards, code blocks, quotes, and tables:
+ * - Never traps the cursor at the top or bottom of the document
+ * - Only exits on ArrowUp/ArrowDown when actually at the first/last line across all nested children
+ */
+export function handleBlockBoundaryArrow(editor: Editor, dir: 'up' | 'down'): boolean {
+  if (isComposing(editor)) return false
+  const { state, view } = editor
+  const { selection, doc } = state
+  if (!selection.empty) return false
+  const { $from } = selection
+
+  // 1. CodeBlock boundary navigation (line-based)
+  if ($from.parent.type.name === 'codeBlock') {
+    const codePos = $from.before()
+    const fullText = $from.parent.textContent
+    if (dir === 'up') {
+      const beforeText = fullText.slice(0, $from.parentOffset)
+      if (beforeText.includes('\n')) return false
+      const visualEnd = safeEndOfTextblock(editor, 'up')
+      if (visualEnd === false) return false
+      if (codePos === 0) return insertParagraphBeforeNode(editor, 0)
+      const prevSel = Selection.near(doc.resolve(codePos), -1)
+      if (prevSel.from < codePos) {
+        view.dispatch(state.tr.setSelection(prevSel).scrollIntoView())
+        return true
+      }
+      return false
+    } else {
+      const afterText = fullText.slice($from.parentOffset)
+      if (afterText.includes('\n')) return false
+      const visualEnd = safeEndOfTextblock(editor, 'down')
+      if (visualEnd === false) return false
+      return continueAfterNode(editor, codePos)
+    }
+  }
+
+  // 2. Table boundary navigation (first/last row & first/last block inside cell)
+  const tableDepth = findAncestorDepth(state, ['table'])
+  if (tableDepth > 0) {
+    const tablePos = $from.before(tableDepth)
+    const tableNode = $from.node(tableDepth)
+    const rowDepth = tableDepth + 1
+    if ($from.depth >= rowDepth) {
+      const rowIdx = $from.index(tableDepth)
+      const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+      if (dir === 'up' && rowIdx === 0 && tablePos === 0 && cellDepth > 0) {
+        if (!isAtAllAncestorBoundary($from, cellDepth, 'up')) return false
+        const visualEnd = safeEndOfTextblock(editor, 'up')
+        if (visualEnd === false) return false
+        if (visualEnd === null && $from.parentOffset !== 0) return false
+        return insertParagraphBeforeNode(editor, 0)
+      }
+      if (dir === 'down' && rowIdx === tableNode.childCount - 1 && cellDepth > 0) {
+        if (!isAtAllAncestorBoundary($from, cellDepth, 'down')) return false
+        const visualEnd = safeEndOfTextblock(editor, 'down')
+        if (visualEnd === false) return false
+        if (visualEnd === null && $from.parentOffset !== $from.parent.content.size) return false
+        return continueAfterNode(editor, tablePos)
+      }
+    }
+    return false
+  }
+
+  // 3. Callout / DetailsBlock / Blockquote boundary navigation (checks every nested depth!)
+  const boxDepth = findAncestorDepth(state, ['callout', 'detailsBlock', 'blockquote'])
+  if (boxDepth > 0) {
+    const boxPos = $from.before(boxDepth)
+    if (dir === 'up' && isAtAllAncestorBoundary($from, boxDepth, 'up')) {
+      const visualEnd = safeEndOfTextblock(editor, 'up')
+      if (visualEnd === false) return false
+      if (visualEnd === null && $from.parentOffset !== 0) return false
+      if (boxPos === 0) return insertParagraphBeforeNode(editor, 0)
+      const prevSel = Selection.near(doc.resolve(boxPos), -1)
+      if (prevSel.from < boxPos) {
+        view.dispatch(state.tr.setSelection(prevSel).scrollIntoView())
+        return true
+      }
+      return false
+    }
+    if (dir === 'down' && isAtAllAncestorBoundary($from, boxDepth, 'down')) {
+      const visualEnd = safeEndOfTextblock(editor, 'down')
+      if (visualEnd === false) return false
+      if (visualEnd === null && $from.parentOffset !== $from.parent.content.size) return false
+      return continueAfterNode(editor, boxPos)
+    }
+  }
+
+  return false
+}
+
+/**
+ * High-priority unified block keyboard extension (priority 200) so it runs cleanly BEFORE
+ * Tiptap's default Keymap (`liftEmptyBlock`), HardBreak (`Mod-Enter`), Blockquote (`Backspace`),
+ * and CodeBlock (`Backspace` pos===1 / `exitOnTripleEnter`).
+ */
+export const UnifiedBlockKeymapExtension = Extension.create({
+  name: 'mvUnifiedBlockKeymap',
+  priority: 200,
+
+  addKeyboardShortcuts() {
+    return {
+      Enter: () => {
+        if (handleCodeBlockEnter(this.editor)) return true
+        if (handleContainerEnter(this.editor)) return true
+        return false
+      },
+      'Shift-Enter': () => {
+        if (isComposing(this.editor)) return false
+        const { state, view } = this.editor
+        if (state.selection.$from.parent.type.name === 'codeBlock') {
+          const { from, to } = state.selection
+          view.dispatch(state.tr.insertText('\n', from, to).scrollIntoView())
+          return true
+        }
+        return false
+      },
+      'Mod-Enter': () => handleContainerModEnter(this.editor),
+      Backspace: () => {
+        if (handleCodeBlockBackspace(this.editor)) return true
+        if (handleCardBackspace(this.editor)) return true
+        if (handleBlockquoteBackspace(this.editor)) return true
+        return false
+      },
+      'Mod-a': () => {
+        if (isComposing(this.editor)) return false
+        const depth = findAncestorDepth(this.editor.state, [
+          'codeBlock',
+          'tableCell',
+          'tableHeader',
+          'callout',
+          'detailsBlock',
+          'blockquote'
+        ])
+        if (depth > 0) {
+          return selectAncestorContentFirst(this.editor, depth)
+        }
+        return false
+      },
+      ArrowUp: () => handleBlockBoundaryArrow(this.editor, 'up'),
+      ArrowDown: () => handleBlockBoundaryArrow(this.editor, 'down')
+    }
+  }
+})

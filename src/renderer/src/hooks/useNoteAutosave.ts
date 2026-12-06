@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Note, NoteSummary, VaultReloadPayload } from '@shared/types'
 import { useToast } from '../ui'
+import { commitFocusedNodeViewDraft } from '../components/editor/nodeViewDraft'
+
+interface PendingPatch {
+  noteId: string
+  title: string
+  contentMd: string
+  baseRevision: number
+}
 
 interface UseNoteAutosaveParams {
   onAfterSave: () => Promise<void>
@@ -17,13 +25,10 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
   activeNoteRef.current = activeNote
 
   // Track pending unsaved patch + baseRevision for optimistic concurrency (B5)
-  const pendingRef = useRef<{
-    noteId: string
-    title: string
-    contentMd: string
-    baseRevision: number
-  } | null>(null)
+  const pendingRef = useRef<PendingPatch | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const inFlightRef = useRef<Promise<void> | null>(null)
+  const selectSeqRef = useRef(0)
 
   const refreshBacklinks = useCallback(async (noteId: string | null) => {
     if (!noteId) {
@@ -42,61 +47,93 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
     void refreshBacklinks(activeNote?.id ?? null)
   }, [activeNote?.id, refreshBacklinks])
 
-  const commitPending = useCallback(async () => {
+  const drainPendingSaves = useCallback(async () => {
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
     }
-    const pending = pendingRef.current
-    if (!pending) return
-    pendingRef.current = null
 
-    setSaving(true)
-    try {
-      const res = await window.api.updateNoteChecked(
-        pending.noteId,
-        { title: pending.title, contentMd: pending.contentMd },
-        pending.baseRevision
-      )
-
-      if (res.status === 'conflict') {
-        if (activeNoteRef.current?.id === res.note.id) {
-          setActiveNote(res.note)
-        }
-        await onAfterSave()
-        toast({
-          kind: 'info',
-          message: '此笔记已在其他设备更新，你的修改已另存为冲突副本',
-          action: {
-            label: '查看',
-            onClick: () => onOpenConflictCopy(res.conflictCopyId)
-          },
-          durationMs: 6000
-        })
-        return
-      }
-
-      const saved = res.note
-      setActiveNote((prev) =>
-        prev && prev.id === saved.id
-          ? {
-              ...prev,
-              summary: saved.summary,
-              wordCount: saved.wordCount,
-              updatedAt: saved.updatedAt,
-              revision: saved.revision
-            }
-          : prev
-      )
-      await onAfterSave()
-    } catch (err) {
-      toast({
-        kind: 'error',
-        message: `保存失败：${err instanceof Error ? err.message : String(err)}`
-      })
-    } finally {
-      setSaving(false)
+    // If a save is already in-flight, wait for it to finish, then re-check if more edits queued
+    if (inFlightRef.current) {
+      await inFlightRef.current
+      if (!pendingRef.current) return
     }
+
+    const readPending = (): PendingPatch | null => pendingRef.current
+
+    const runLoop = async () => {
+      setSaving(true)
+      try {
+        while (readPending()) {
+          const pending = readPending()!
+          pendingRef.current = null
+
+          const res = await window.api.updateNoteChecked(
+            pending.noteId,
+            { title: pending.title, contentMd: pending.contentMd },
+            pending.baseRevision
+          )
+
+          if (res.status === 'conflict') {
+            // Drop stale follow-up queued against the conflicted baseRevision
+            const queuedAfterConflict = readPending()
+            if (queuedAfterConflict && queuedAfterConflict.noteId === res.note.id) {
+              pendingRef.current = null
+            }
+            if (activeNoteRef.current?.id === res.note.id) {
+              setActiveNote(res.note)
+            }
+            await onAfterSave()
+            toast({
+              kind: 'info',
+              message: '此笔记已在其他设备更新，你的修改已另存为冲突副本',
+              action: {
+                label: '查看',
+                onClick: () => onOpenConflictCopy(res.conflictCopyId)
+              },
+              durationMs: 6000
+            })
+            continue
+          }
+
+          const saved = res.note
+          // Critical concurrency fix: if user kept typing while IPC was in flight,
+          // advance queued patch's baseRevision so the follow-up save never triggers a false conflict!
+          const queuedAfterSave = readPending()
+          if (queuedAfterSave && queuedAfterSave.noteId === saved.id) {
+            queuedAfterSave.baseRevision = saved.revision
+          }
+
+          setActiveNote((prev) =>
+            prev && prev.id === saved.id
+              ? {
+                  ...prev,
+                  summary: saved.summary,
+                  wordCount: saved.wordCount,
+                  updatedAt: saved.updatedAt,
+                  revision: saved.revision
+                }
+              : prev
+          )
+          await onAfterSave()
+        }
+      } catch (err) {
+        toast({
+          kind: 'error',
+          message: `保存失败：${err instanceof Error ? err.message : String(err)}`
+        })
+      } finally {
+        setSaving(false)
+      }
+    }
+
+    const promise = runLoop().finally(() => {
+      if (inFlightRef.current === promise) {
+        inFlightRef.current = null
+      }
+    })
+    inFlightRef.current = promise
+    await promise
   }, [onAfterSave, onOpenConflictCopy, toast])
 
   const scheduleSave = useCallback(
@@ -113,16 +150,16 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
       }
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
-        void commitPending()
+        void drainPendingSaves()
       }, 420)
     },
-    [commitPending]
+    [drainPendingSaves]
   )
 
   const handleChangeTitle = useCallback(
     (title: string) => {
       const curr = activeNoteRef.current
-      if (!curr) return
+      if (!curr || curr.isDeleted) return
       const next = { ...curr, title }
       setActiveNote(next)
       scheduleSave(curr, title, curr.contentMd)
@@ -133,7 +170,7 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
   const handleChangeContent = useCallback(
     (contentMd: string) => {
       const curr = activeNoteRef.current
-      if (!curr) return
+      if (!curr || curr.isDeleted) return
       const next = { ...curr, contentMd }
       setActiveNote(next)
       scheduleSave(curr, curr.title, contentMd)
@@ -141,21 +178,29 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
     [scheduleSave]
   )
 
+  const flushPendingSave = useCallback(() => {
+    commitFocusedNodeViewDraft()
+    return drainPendingSaves()
+  }, [drainPendingSaves])
+
   const selectNote = useCallback(
     async (id: string) => {
-      await commitPending()
+      const seq = ++selectSeqRef.current
+      await flushPendingSave()
       const loaded = await window.api.getNote(id)
+      // Ignore stale IPC responses when user clicks rapidly or holds ArrowDown
+      if (selectSeqRef.current !== seq) return
       setActiveNote(loaded)
     },
-    [commitPending]
+    [flushPendingSave]
   )
 
   // Flush on window blur and on main-process pre-integration sync:flush-request (B4)
   useEffect(() => {
-    const onBlur = () => void commitPending()
+    const onBlur = () => void flushPendingSave()
     window.addEventListener('blur', onBlur)
     const unsubFlush = window.api.onSyncFlushRequest((requestId) => {
-      void commitPending().finally(() => {
+      void flushPendingSave().finally(() => {
         window.api.ackSyncFlush(requestId)
       })
     })
@@ -163,7 +208,12 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
       window.removeEventListener('blur', onBlur)
       unsubFlush()
     }
-  }, [commitPending])
+  }, [flushPendingSave])
+
+  useEffect(() => () => {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = null
+  }, [])
 
   // Refresh active note safely on vault:reloaded without clobbering unsaved edits
   const handleVaultReloaded = useCallback(
@@ -175,15 +225,16 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
         await refreshBacklinks(curr.id)
         return
       }
-      // If user has unsaved edits in flight, flush them via baseRevision check so nothing is lost
-      if (pendingRef.current && pendingRef.current.noteId === curr.id) {
-        await commitPending()
+      if ((pendingRef.current && pendingRef.current.noteId === curr.id) || inFlightRef.current) {
+        await drainPendingSaves()
       }
       const fresh = await window.api.getNote(curr.id)
-      setActiveNote(fresh)
+      if (activeNoteRef.current?.id === curr.id) {
+        setActiveNote(fresh)
+      }
       await refreshBacklinks(fresh?.id ?? null)
     },
-    [commitPending, refreshBacklinks]
+    [drainPendingSaves, refreshBacklinks]
   )
 
   return {
@@ -191,7 +242,7 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
     setActiveNote,
     backlinks,
     saving,
-    flushPendingSave: commitPending,
+    flushPendingSave,
     selectNote,
     handleChangeTitle,
     handleChangeContent,

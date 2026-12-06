@@ -1,5 +1,8 @@
 import path from 'path'
 import crypto from 'crypto'
+import fs from 'fs'
+
+const windowsDeviceName = /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i
 
 /**
  * Normalize any OS path to POSIX forward-slash relative path for storage in SQLite & Markdown.
@@ -10,20 +13,31 @@ export function toPosixPath(p: string): string {
 }
 
 /**
- * Safely resolve a POSIX relative path inside a vault root, preventing directory traversal.
+ * Resolve a relative path without following symlinks below the selected root.
+ * Missing components are allowed so callers can create files.
  */
 export function resolveInsideVault(vaultPath: string, relPosixPath: string): string {
-  const cleaned = toPosixPath(relPosixPath)
-  const segments = cleaned.split('/').filter((s) => s.length > 0 && s !== '.')
-  if (segments.some((s) => s === '..')) {
-    throw new Error(`Invalid relative path outside vault: ${relPosixPath}`)
+  const segments = relPosixPath.replace(/\\/g, '/').split('/')
+  if (segments.some((s) => !s || /[<>:"|?*\x00-\x1f]|[. ]$/.test(s) || windowsDeviceName.test(s))) {
+    throw new Error(`Invalid relative path: ${relPosixPath}`)
   }
-  const full = path.resolve(vaultPath, ...segments)
-  const normalizedRoot = path.resolve(vaultPath)
-  if (full !== normalizedRoot && !full.startsWith(normalizedRoot + path.sep)) {
-    throw new Error(`Path escapes vault root: ${relPosixPath}`)
+  let full = path.resolve(vaultPath)
+  for (const [index, segment] of segments.entries()) {
+    full = path.join(full, segment)
+    const entry = fs.lstatSync(full, { throwIfNoEntry: false })
+    if (entry && !entry.isDirectory() && (index !== segments.length - 1 || !entry.isFile())) {
+      throw new Error(`Unsafe relative path: ${relPosixPath}`)
+    }
   }
   return full
+}
+
+export function resolveVaultAssetPath(vaultPath: string, relPosixPath: string): string {
+  if (!relPosixPath.startsWith('assets/')) throw new Error('附件必须位于 assets 目录内')
+  const fullPath = resolveInsideVault(vaultPath, relPosixPath)
+  const entry = fs.lstatSync(fullPath, { throwIfNoEntry: false })
+  if (entry && (!entry.isFile() || entry.nlink > 1)) throw new Error('附件路径必须指向普通文件')
+  return fullPath
 }
 
 /**
@@ -32,13 +46,11 @@ export function resolveInsideVault(vaultPath: string, relPosixPath: string): str
 export function sanitizeFileName(name: string, fallback = 'untitled'): string {
   const cleaned = name
     .replace(/[<>:"/\\|?*\x00-\x1F]/g, '_')
-    .replace(/\.+$/g, '')
     .trim()
     .slice(0, 120)
+    .replace(/[. ]+$/, '')
   // Guard Windows reserved device names
-  const upper = cleaned.toUpperCase()
-  const reserved = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/
-  if (!cleaned || reserved.test(upper)) {
+  if (!cleaned || windowsDeviceName.test(cleaned)) {
     return fallback
   }
   return cleaned
@@ -70,7 +82,7 @@ export function mimeTypeFromExt(ext: string): string {
     docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
     doc: 'application/msword'
   }
-  return map[lower] || 'application/octet-stream'
+  return Object.hasOwn(map, lower) ? map[lower] : 'application/octet-stream'
 }
 
 export function extFromMimeType(mime: string): string {
@@ -87,7 +99,7 @@ export function extFromMimeType(mime: string): string {
     'image/avif': 'avif',
     'image/tiff': 'tiff'
   }
-  return map[lower] || 'bin'
+  return Object.hasOwn(map, lower) ? map[lower] : 'bin'
 }
 
 /**

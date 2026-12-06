@@ -1,4 +1,4 @@
-import React from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 
 export interface SegmentedOption<T extends string> {
   value: T
@@ -20,27 +20,56 @@ export function SegmentedControl<T extends string>({
   className = '',
   fullWidth = false
 }: SegmentedControlProps<T>) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null)
+
+  const activeIdx = options.findIndex((o) => o.value === value)
+
+  useLayoutEffect(() => {
+    const el = activeIdx >= 0 ? itemRefs.current[activeIdx] : null
+    if (!el) {
+      setThumb(null)
+      return
+    }
+    setThumb({ left: el.offsetLeft, width: el.offsetWidth })
+  }, [activeIdx, options.length, fullWidth])
+
   return (
     <div
+      ref={containerRef}
       role="tablist"
-      className={`inline-flex items-center p-0.5 rounded-md bg-subtle border border-separator ${
+      className={`relative inline-flex items-center p-0.5 rounded-md bg-subtle border border-separator ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
-      {options.map((opt) => {
+      {thumb && (
+        <span
+          aria-hidden="true"
+          style={{
+            width: `${thumb.width}px`,
+            transform: `translateX(${thumb.left}px)`
+          }}
+          className="mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm bg-elevated shadow-sm mv-sheen"
+        />
+      )}
+      {options.map((opt, idx) => {
         const active = opt.value === value
         return (
           <button
             key={opt.value}
+            ref={(el) => {
+              itemRefs.current[idx] = el
+            }}
             type="button"
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`px-3 h-6 rounded-sm text-footnote transition-all select-none ${
+            className={`relative z-[1] px-3 h-6 rounded-sm text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active
-                ? 'bg-elevated text-primary font-medium shadow-sm mv-sheen'
+                ? 'text-primary font-medium'
                 : 'text-secondary hover:text-primary'
             }`}
           >

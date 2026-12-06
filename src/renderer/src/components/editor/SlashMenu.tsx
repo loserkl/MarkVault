@@ -18,7 +18,7 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({ menu, commands, onSelect, 
   return createPortal(
     <div
       style={{ left: `${menu.x}px`, top: `${menu.y}px` }}
-      className="fixed z-[85] w-64 max-h-64 overflow-y-auto rounded-lg bg-elevated border border-separator-strong shadow-popover p-1 mv-animate-in"
+      className="fixed z-[50] w-64 max-h-64 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
     >
       <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
         <span>插入内容</span>

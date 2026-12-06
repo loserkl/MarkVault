@@ -3,6 +3,12 @@ import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import { formatShortcut } from './Kbd'
 
+let openPortalMenuCount = 0
+
+export function hasOpenPortalMenu(): boolean {
+  return openPortalMenuCount > 0
+}
+
 interface MenuContextValue {
   close: () => void
 }
@@ -30,6 +36,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useLayoutEffect(() => {
     if (!open) {
@@ -69,15 +77,19 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
 
   useEffect(() => {
     if (!open) return
+    openPortalMenuCount++
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
       if (anchorEl?.contains(e.target as Node)) return
-      onClose()
+      onCloseRef.current()
     }
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
         e.preventDefault()
-        onClose()
+        e.stopPropagation()
+        e.stopImmediatePropagation()
+        onCloseRef.current()
         return
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -98,15 +110,25 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         items[next]?.focus()
       }
     }
-    window.addEventListener('mousedown', onPointerDown)
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('resize', onClose)
-    return () => {
-      window.removeEventListener('mousedown', onPointerDown)
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('resize', onClose)
+    const onAncestorScroll = (e: Event) => {
+      const target = e.target as Node | null
+      if (target && menuRef.current?.contains(target)) return
+      onCloseRef.current()
     }
-  }, [open, anchorEl, onClose])
+    const onResize = () => onCloseRef.current()
+
+    window.addEventListener('mousedown', onPointerDown, true)
+    window.addEventListener('keydown', onKeyDown, true)
+    window.addEventListener('scroll', onAncestorScroll, true)
+    window.addEventListener('resize', onResize)
+    return () => {
+      openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
+      window.removeEventListener('mousedown', onPointerDown, true)
+      window.removeEventListener('keydown', onKeyDown, true)
+      window.removeEventListener('scroll', onAncestorScroll, true)
+      window.removeEventListener('resize', onResize)
+    }
+  }, [open, anchorEl])
 
   if (!open) return null
 

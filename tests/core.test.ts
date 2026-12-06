@@ -354,7 +354,7 @@ describe('Multi-Format Import/Export & Zero-Corruption Disaster Recovery', () =>
       ])
       XLSX.utils.book_append_sheet(wb, ws, '排期表')
       const xlsxPath = path.join(srcDir, '项目排期.xlsx')
-      XLSX.writeFile(wb, xlsxPath)
+      fs.writeFileSync(xlsxPath, XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer)
 
       const excelRes = await importExcelOrCsvFiles(db, [xlsxPath], null)
       expect(excelRes.importedNotes.length).toBe(1)

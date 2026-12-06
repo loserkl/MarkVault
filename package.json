@@ -22,7 +22,7 @@
   "dependencies": {
     "@codemirror/search": "^6.7.3",
     "@lezer/markdown": "^1.8.3",
-    "better-sqlite3": "^11.8.1",
+    "better-sqlite3": "^13.2.0",
     "diff": "^9.0.0",
     "docx": "^9.1.1",
     "highlight.js": "^11.11.1",
@@ -33,11 +33,12 @@
     "markdown-it": "^14.1.0",
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^12.4.1",
+    "sanitize-html": "^2.18.2",
     "turndown": "^7.2.0",
     "turndown-plugin-gfm": "^1.0.2",
     "ulid": "^2.3.0",
     "unpdf": "^2.2.3",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.8.0",
@@ -64,11 +65,12 @@
     "@types/node": "^22.13.4",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.4",
+    "@types/sanitize-html": "^2.16.0",
     "@types/turndown": "^5.0.5",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
-    "electron": "^34.2.0",
-    "electron-builder": "^25.1.8",
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0",
     "electron-vite": "^3.0.0",
     "lowlight": "^3.3.0",
     "postcss": "^8.5.1",
@@ -77,6 +79,6 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
     "vite": "^6.1.0",
-    "vitest": "^3.0.5"
+    "vitest": "^5.1.2"
   }
 }

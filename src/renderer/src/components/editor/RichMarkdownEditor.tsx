@@ -9,11 +9,13 @@ import React, {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent } from '@tiptap/react'
+import { TextSelection } from '@tiptap/pm/state'
 import {
   Heading1,
   Heading2,
   Heading3,
   FileCode,
+  CornerDownLeft,
   Table as TableIcon,
   CheckSquare,
   List,
@@ -36,6 +38,7 @@ import {
   Trash2
 } from 'lucide-react'
 import type { Note } from '@shared/types'
+import { sanitizeNoteHtml } from '@shared/noteHtml'
 import {
   type CalloutKind,
   looksLikeMarkdown,
@@ -43,7 +46,12 @@ import {
   resolveVaultAssetUrl,
   serializeProseMirrorDocToMarkdown
 } from './markdownBridge'
-import { createRichEditorExtensions } from './richExtensions'
+import {
+  createRichEditorExtensions,
+  EditorThemeContext,
+  findHighlightPluginKey
+} from './richExtensions'
+import { focusOrAppendTrailingParagraph, handleContainerModEnter, insertContainerCard } from './blockKeymap'
 import { SelectionBubble } from './SelectionBubble'
 
 export interface ActiveFormatState {
@@ -162,18 +170,21 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const onLightboxRef = useRef(onOpenImageLightbox)
     const onToastRef = useRef(onToast)
     const onFormatChangeRef = useRef(onActiveFormatChange)
-    const isDarkRef = useRef(isDark)
 
     onChangeRef.current = onChangeContent
     onWikiRef.current = onOpenWikiLink
     onLightboxRef.current = onOpenImageLightbox
     onToastRef.current = onToast
     onFormatChangeRef.current = onActiveFormatChange
-    isDarkRef.current = isDark
 
-    const loadedNoteIdRef = useRef<string | null>(null)
+    // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
+    const loadedNoteIdRef = useRef<string>(note.id)
     const lastEmittedMdRef = useRef<string>(note.contentMd)
+    const syncingExternalRef = useRef<boolean>(false)
     const editorWrapRef = useRef<HTMLDivElement | null>(null)
+    const canvasRef = useRef<HTMLDivElement | null>(null)
+    const slashMenuElRef = useRef<HTMLDivElement | null>(null)
+    const linkPopoverElRef = useRef<HTMLDivElement | null>(null)
 
     const [bubblePos, setBubblePos] = useState<{ x: number; y: number } | null>(null)
     const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
@@ -194,21 +205,33 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       y: number
       href: string
       editing: boolean
+      pos?: number
     } | null>(null)
     const [linkInput, setLinkInput] = useState('')
     const [wikiPromptOpen, setWikiPromptOpen] = useState(false)
     const [wikiInput, setWikiInput] = useState('')
+
+    // Scoped ProseMirror Find state (never touches sidebar or deletes text)
     const [findOpen, setFindOpen] = useState(false)
     const [findQuery, setFindQuery] = useState('')
+    const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number }>({
+      current: 0,
+      total: 0
+    })
     const findInputRef = useRef<HTMLInputElement | null>(null)
+
+    const openFindBar = useCallback(() => {
+      setFindOpen(true)
+      findInputRef.current?.focus()
+      findInputRef.current?.select()
+    }, [])
 
     const extensions = useMemo(
       () =>
         createRichEditorExtensions({
           onOpenWikiLink: (title) => onWikiRef.current(title),
           onOpenImageLightbox: (src) => onLightboxRef.current(src),
-          onToast: (m, k) => onToastRef.current(m, k),
-          getIsDark: () => isDarkRef.current
+          onToast: (m, k) => onToastRef.current(m, k)
         }),
       []
     )
@@ -251,11 +274,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           class: 'mv-rich-prosemirror focus:outline-none',
           spellcheck: 'false'
         },
+        transformPastedHTML: (html) => sanitizeNoteHtml(html, { vaultPreview: true }),
         handlePaste: (view, event) => {
           const dt = event.clipboardData
           if (!dt) return false
 
-          // 1. Image paste -> save directly to vault assets/
           const files = Array.from(dt.files).filter((f) => f.type.startsWith('image/'))
           if (files.length > 0) {
             event.preventDefault()
@@ -273,7 +296,6 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             return true
           }
 
-          // 2. Smart Markdown paste (outside code blocks) -> convert directly to rich nodes
           const html = dt.getData('text/html')
           const text = dt.getData('text/plain')
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
@@ -304,23 +326,26 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           })
           return true
         },
-        handleClick: (_view, _pos, event) => {
+        handleClick: (_view, pos, event) => {
           const target = event.target as HTMLElement | null
           const linkEl = target?.closest<HTMLAnchorElement>('a.mv-rich-link')
           if (linkEl) {
             const href = linkEl.getAttribute('href') || ''
-            if ((event.metaKey || event.ctrlKey) && /^https?:\/\//i.test(href)) {
+            if ((event.metaKey || event.ctrlKey) && /^(https?:\/\/|mailto:)/i.test(href)) {
               event.preventDefault()
               window.open(href, '_blank')
               return true
             }
+            // Move selection directly onto the clicked link so Edit/Remove ALWAYS target this exact link!
+            editor?.commands.setTextSelection(pos)
             const rect = linkEl.getBoundingClientRect()
             setLinkInput(href)
             setLinkPopover({
-              x: Math.max(160, Math.min(window.innerWidth - 160, rect.left + rect.width / 2)),
+              x: Math.max(170, Math.min(window.innerWidth - 170, rect.left + rect.width / 2)),
               y: rect.bottom + 8,
               href,
-              editing: false
+              editing: false,
+              pos
             })
             return true
           }
@@ -329,6 +354,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         }
       },
       onUpdate: ({ editor: ed }) => {
+        if (syncingExternalRef.current) return
         const md = serializeProseMirrorDocToMarkdown(ed.state.doc)
         if (md !== lastEmittedMdRef.current) {
           lastEmittedMdRef.current = md
@@ -337,7 +363,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     })
 
-    // Sync active format state, selection bubble, slash command menu, and floating table toolbar
+    // Sync active format state, selection bubble, slash menu, and floating table toolbar
     const updateUiOverlays = useCallback(() => {
       if (!editor || editor.isDestroyed) return
 
@@ -362,6 +388,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       const { state, view } = editor
       const { from, to, empty, $from } = state.selection
 
+      if (!view.hasFocus()) {
+        setBubblePos(null)
+        setSlashMenu(null)
+        return
+      }
+
       // Table floating toolbar
       if (editor.isEditable && editor.isActive('table')) {
         try {
@@ -373,9 +405,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           const tableEl = el?.closest('table')
           if (tableEl) {
             const rect = tableEl.getBoundingClientRect()
-            const topY = Math.max(60, rect.top - 40)
-            const centerX = Math.max(200, Math.min(window.innerWidth - 200, rect.left + rect.width / 2))
-            setTableToolbarPos({ x: centerX, y: topY })
+            if (rect.bottom < 56 || rect.top > window.innerHeight - 20) {
+              setTableToolbarPos(null)
+            } else {
+              const topY = Math.max(60, rect.top - 40)
+              const centerX = Math.max(
+                220,
+                Math.min(window.innerWidth - 220, rect.left + rect.width / 2)
+              )
+              setTableToolbarPos({ x: centerX, y: topY })
+            }
           } else {
             setTableToolbarPos(null)
           }
@@ -386,9 +425,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         setTableToolbarPos(null)
       }
 
-      // Selection Bubble (only for non-empty text selection outside code blocks)
       const inCodeBlock = editor.isActive('codeBlock')
-      if (!empty && editor.isEditable && !inCodeBlock) {
+      if (state.selection instanceof TextSelection && !empty && editor.isEditable && !inCodeBlock) {
         setSlashMenu(null)
         try {
           const startCoords = view.coordsAtPos(from)
@@ -404,7 +442,6 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
       setBubblePos(null)
 
-      // Slash Command detection (/...)
       if (empty && editor.isEditable && !inCodeBlock && $from.parent.isTextblock) {
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc')
         const match = /(?:^|\s)(\/[^\s/]{0,20})$/.exec(textBefore)
@@ -437,59 +474,175 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (!editor) return
       editor.on('selectionUpdate', updateUiOverlays)
       editor.on('transaction', updateUiOverlays)
+      editor.on('focus', updateUiOverlays)
+      editor.on('blur', updateUiOverlays)
       return () => {
         editor.off('selectionUpdate', updateUiOverlays)
         editor.off('transaction', updateUiOverlays)
+        editor.off('focus', updateUiOverlays)
+        editor.off('blur', updateUiOverlays)
       }
     }, [editor, updateUiOverlays])
 
-    // Sync note changes (switching notes or external reload / returning from source mode)
+    // Sync external content changes (remote sync reload, version restore, returning from Source mode)
     useEffect(() => {
       if (!editor || editor.isDestroyed) return
-      editor.setEditable(!note.isDeleted)
 
       const noteChanged = loadedNoteIdRef.current !== note.id
       const externalMdChanged = note.contentMd !== lastEmittedMdRef.current
       if (noteChanged || externalMdChanged) {
-        loadedNoteIdRef.current = note.id
-        lastEmittedMdRef.current = note.contentMd
-        editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
+        syncingExternalRef.current = true
+        try {
+          loadedNoteIdRef.current = note.id
+          lastEmittedMdRef.current = note.contentMd
+          editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
+          editor.setEditable(!note.isDeleted, false)
+        } finally {
+          syncingExternalRef.current = false
+        }
         setSlashMenu(null)
         setBubblePos(null)
         setLinkPopover(null)
+      } else if (editor.isEditable !== !note.isDeleted) {
+        syncingExternalRef.current = true
+        try {
+          editor.setEditable(!note.isDeleted, false)
+        } finally {
+          syncingExternalRef.current = false
+        }
       }
     }, [editor, note.id, note.contentMd, note.isDeleted])
 
-    // Global editor shortcuts (Mod+Shift+C code block, Mod+Shift+H highlight, Mod+F find)
+    // Scroll dismissal / repositioning so floating overlays never freeze in mid-air
+    useEffect(() => {
+      const wrap = editorWrapRef.current
+      if (!wrap) return
+      const onScroll = () => {
+        setBubblePos(null)
+        setSlashMenu(null)
+        setLinkPopover(null)
+        updateUiOverlays()
+      }
+      wrap.addEventListener('scroll', onScroll, { passive: true })
+      return () => wrap.removeEventListener('scroll', onScroll)
+    }, [updateUiOverlays])
+
+    // Dismiss SlashMenu & LinkPopover on outside click / Escape
+    useEffect(() => {
+      if (!slashMenu && !linkPopover) return
+      const onMouseDown = (e: MouseEvent) => {
+        const target = e.target as Node | null
+        if (slashMenu && slashMenuElRef.current && !slashMenuElRef.current.contains(target)) {
+          setSlashMenu(null)
+        }
+        if (linkPopover && linkPopoverElRef.current && !linkPopoverElRef.current.contains(target)) {
+          setLinkPopover(null)
+        }
+      }
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+          if (linkPopover) {
+            e.preventDefault()
+            setLinkPopover(null)
+            editor?.commands.focus()
+          }
+        }
+      }
+      window.addEventListener('mousedown', onMouseDown, true)
+      window.addEventListener('keydown', onKeyDown, true)
+      return () => {
+        window.removeEventListener('mousedown', onMouseDown, true)
+        window.removeEventListener('keydown', onKeyDown, true)
+      }
+    }, [Boolean(slashMenu), Boolean(linkPopover), editor])
+
+    // Window Escape handler for WikiLink prompt modal
+    useEffect(() => {
+      if (!wikiPromptOpen) return
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+          e.preventDefault()
+          e.stopPropagation()
+          setWikiPromptOpen(false)
+        }
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }, [wikiPromptOpen])
+
+    // Window Cmd+F + scoped editor shortcuts (ignoring inputs/textareas inside NodeViews/FindBar!)
     useEffect(() => {
       if (!editor) return
-      const onKeyDown = (e: KeyboardEvent) => {
+      const onWindowKeyDown = (e: KeyboardEvent) => {
         const mod = e.metaKey || e.ctrlKey
-        if (mod && e.key.toLowerCase() === 'f') {
+        if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
           e.preventDefault()
-          setFindOpen(true)
-          setTimeout(() => findInputRef.current?.focus(), 20)
-          return
+          openFindBar()
         }
-        if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && editor.isEditable) {
+      }
+      const onWrapKeyDown = (e: KeyboardEvent) => {
+        const target = e.target as HTMLElement | null
+        if (target?.closest('input, textarea, select')) return
+        const mod = e.metaKey || e.ctrlKey
+        if (!mod || !editor.isEditable) return
+        if (e.shiftKey && e.key.toLowerCase() === 'c') {
           e.preventDefault()
           editor.chain().focus().setCodeBlock().run()
-          return
-        }
-        if (mod && e.shiftKey && e.key.toLowerCase() === 'h' && editor.isEditable) {
+        } else if (e.shiftKey && e.key.toLowerCase() === 'h') {
           e.preventDefault()
           editor.chain().focus().toggleHighlight().run()
-          return
-        }
-        if (mod && e.key.toLowerCase() === 'l' && !e.shiftKey && editor.isEditable) {
+        } else if (!e.shiftKey && e.key.toLowerCase() === 'l') {
           e.preventDefault()
           editor.chain().focus().toggleTaskList().run()
         }
       }
+      window.addEventListener('keydown', onWindowKeyDown)
       const el = editorWrapRef.current
-      el?.addEventListener('keydown', onKeyDown)
-      return () => el?.removeEventListener('keydown', onKeyDown)
-    }, [editor])
+      el?.addEventListener('keydown', onWrapKeyDown)
+      return () => {
+        window.removeEventListener('keydown', onWindowKeyDown)
+        el?.removeEventListener('keydown', onWrapKeyDown)
+      }
+    }, [editor, openFindBar])
+
+    // ProseMirror Scoped Find controller (zero focus theft, zero deleted text)
+    const dispatchFind = useCallback(
+      (query: string, activeIndex: number, scrollToMatch = true) => {
+        if (!editor || editor.isDestroyed) return
+        const tr = editor.state.tr.setMeta(findHighlightPluginKey, { query, activeIndex })
+        editor.view.dispatch(tr)
+        const state = findHighlightPluginKey.getState(editor.state)
+        const total = state?.matches.length ?? 0
+        const current = total > 0 ? (state?.activeIndex ?? 0) + 1 : 0
+        setFindMatchInfo({ current, total })
+
+        if (scrollToMatch && total > 0 && state) {
+          const active = state.matches[state.activeIndex]
+          if (active) {
+            try {
+              const coords = editor.view.coordsAtPos(active.from)
+              const wrap = editorWrapRef.current
+              if (wrap) {
+                const wrapRect = wrap.getBoundingClientRect()
+                const targetTop = wrap.scrollTop + (coords.top - wrapRect.top) - wrapRect.height / 3
+                wrap.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' })
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+      },
+      [editor]
+    )
+
+    const closeFind = useCallback(() => {
+      setFindOpen(false)
+      setFindQuery('')
+      setFindMatchInfo({ current: 0, total: 0 })
+      dispatchFind('', 0, false)
+      editor?.commands.focus()
+    }, [dispatchFind, editor])
 
     // Slash commands list
     const slashItems = useMemo<RichSlashItem[]>(() => {
@@ -538,12 +691,23 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           desc: '直接点单元格输入，支持增删行列',
           keywords: 'table biaoge 表格 矩阵',
           icon: <TableIcon className="w-4 h-4" strokeWidth={1.75} />,
-          run: () =>
-            editor
-              .chain()
-              .focus()
-              .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
-              .run()
+          run: () => {
+            if (editor.isActive('table')) {
+              const { $from } = editor.state.selection
+              for (let d = $from.depth; d > 0; d--) {
+                if ($from.node(d).type.name === 'table') {
+                  editor
+                    .chain()
+                    .focus()
+                    .setTextSelection($from.after(d))
+                    .insertTable({ rows: 3, cols: 3, withHeaderRow: true })
+                    .run()
+                  return
+                }
+              }
+            }
+            editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()
+          }
         },
         {
           id: 'todo',
@@ -575,16 +739,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           desc: '醒目的说明/提示/警告卡片',
           keywords: 'callout tip note tishi 提示 卡片',
           icon: <MessageSquareQuote className="w-4 h-4" strokeWidth={1.75} />,
-          run: () =>
-            editor
-              .chain()
-              .focus()
-              .insertContent({
-                type: 'callout',
-                attrs: { kind: 'tip' },
-                content: [{ type: 'paragraph' }]
-              })
-              .run()
+          run: () => {
+            insertContainerCard(editor, 'callout', { kind: 'tip' })
+          }
         },
         {
           id: 'quote',
@@ -637,16 +794,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           desc: '可点击展开/收起的折叠面板',
           keywords: 'details toggle zhedie 折叠 详情',
           icon: <ChevronsUpDown className="w-4 h-4" strokeWidth={1.75} />,
-          run: () =>
-            editor
-              .chain()
-              .focus()
-              .insertContent({
-                type: 'detailsBlock',
-                attrs: { summary: '点击展开详情' },
-                content: [{ type: 'paragraph' }]
-              })
-              .run()
+          run: () => {
+            insertContainerCard(editor, 'detailsBlock', { summary: '点击展开详情' })
+          }
         },
         {
           id: 'hr',
@@ -693,10 +843,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       [editor]
     )
 
-    // Keyboard navigation for Slash Menu
+    // Keyboard navigation for Slash Menu (with CJK IME composition guard!)
     useEffect(() => {
       if (!slashMenu) return
       const onKey = (e: KeyboardEvent) => {
+        if (e.isComposing || e.keyCode === 229) return
         const list = filteredSlashRef.current
         if (list.length === 0) {
           if (e.key === 'Escape') setSlashMenu(null)
@@ -731,7 +882,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     }, [Boolean(slashMenu), executeSlashItem])
 
     const openLinkEditor = useCallback(() => {
-      if (!editor) return
+      if (!editor || !editor.isEditable) return
       const existingHref = String(editor.getAttributes('link').href || '')
       setLinkInput(existingHref || 'https://')
       try {
@@ -740,14 +891,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           x: Math.max(170, Math.min(window.innerWidth - 170, coords.left)),
           y: coords.bottom + 10,
           href: existingHref,
-          editing: true
+          editing: true,
+          pos: editor.state.selection.from
         })
       } catch {
         setLinkPopover({
           x: window.innerWidth / 2,
           y: 140,
           href: existingHref,
-          editing: true
+          editing: true,
+          pos: editor.state.selection.from
         })
       }
     }, [editor])
@@ -773,10 +926,39 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           lang
             ? editor?.chain().focus().setCodeBlock({ language: lang }).run()
             : editor?.chain().focus().setCodeBlock().run(),
-        insertTable: (rows = 3, cols = 3) =>
-          editor?.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run(),
+        insertTable: (rows = 3, cols = 3) => {
+          if (!editor) return
+          if (editor.isActive('table')) {
+            const { $from } = editor.state.selection
+            for (let d = $from.depth; d > 0; d--) {
+              if ($from.node(d).type.name === 'table') {
+                editor
+                  .chain()
+                  .focus()
+                  .setTextSelection($from.after(d))
+                  .insertTable({ rows, cols, withHeaderRow: true })
+                  .run()
+                return
+              }
+            }
+          }
+          editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
+        },
         insertMarkdownBlock: (md) => {
-          editor?.chain().focus().insertContent(markdownToTiptapHtml(md)).run()
+          if (!editor) return
+          const html = markdownToTiptapHtml(md)
+          // Never nest a <table> inside an existing <td>; move right after enclosing table first!
+          if (html.includes('<table') && editor.isActive('table')) {
+            const { $from } = editor.state.selection
+            for (let d = $from.depth; d > 0; d--) {
+              if ($from.node(d).type.name === 'table') {
+                const after = $from.after(d)
+                editor.chain().focus().insertContentAt(after, html).run()
+                return
+              }
+            }
+          }
+          editor.chain().focus().insertContent(html).run()
         },
         insertImage: (relPath, alt) => {
           editor
@@ -786,16 +968,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             .updateAttributes('image', { rawSrc: relPath })
             .run()
         },
-        insertCallout: (kind = 'tip') =>
-          editor
-            ?.chain()
-            .focus()
-            .insertContent({
-              type: 'callout',
-              attrs: { kind },
-              content: [{ type: 'paragraph' }]
-            })
-            .run(),
+        insertCallout: (kind = 'tip') => {
+          if (editor) insertContainerCard(editor, 'callout', { kind })
+        },
         insertMathBlock: () =>
           editor
             ?.chain()
@@ -808,19 +983,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             .focus()
             .insertContent({
               type: 'mermaidBlock',
-              attrs: { code: 'flowchart LR\n    A["开始"] --> B["完成"]' }
+              attrs: { code: 'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]' }
             })
             .run(),
-        insertDetailsBlock: () =>
-          editor
-            ?.chain()
-            .focus()
-            .insertContent({
-              type: 'detailsBlock',
-              attrs: { summary: '点击展开详情' },
-              content: [{ type: 'paragraph' }]
-            })
-            .run(),
+        insertDetailsBlock: () => {
+          if (editor) insertContainerCard(editor, 'detailsBlock', { summary: '点击展开详情' })
+        },
         insertHorizontalRule: () => editor?.chain().focus().setHorizontalRule().run(),
         insertText: (text) => editor?.chain().focus().insertContent(text).run(),
         openLinkPrompt: openLinkEditor,
@@ -828,35 +996,42 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           setWikiInput('')
           setWikiPromptOpen(true)
         },
-        openFind: () => {
-          setFindOpen(true)
-          setTimeout(() => findInputRef.current?.focus(), 20)
-        },
+        openFind: openFindBar,
         jumpToHeadingIndex: (index) => {
-          const headings = editorWrapRef.current?.querySelectorAll<HTMLElement>(
-            '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
-          )
-          const target = headings?.[index]
+          const allHeadings = Array.from(
+            editorWrapRef.current?.querySelectorAll<HTMLElement>(
+              '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
+            ) || []
+          ).filter((el) => Boolean(el.textContent?.trim()))
+          const target = allHeadings[index]
           if (target) {
             target.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
         }
       }),
-      [editor, openLinkEditor]
+      [editor, openFindBar, openLinkEditor]
     )
 
     const applyLink = () => {
-      if (!editor) return
+      if (!editor || !editor.isEditable) return
       const url = linkInput.trim()
+      if (typeof linkPopover?.pos === 'number' && editor.state.selection.empty) {
+        editor.commands.setTextSelection(linkPopover.pos)
+      }
       if (!url) {
         editor.chain().focus().extendMarkRange('link').unsetLink().run()
       } else {
         const finalUrl = /^https?:\/\/|^mailto:/i.test(url) ? url : `https://${url}`
         if (editor.state.selection.empty && !editor.isActive('link')) {
+          // Structured JSON insertion (zero HTML escaping/injection risks)
           editor
             .chain()
             .focus()
-            .insertContent(`<a href="${finalUrl}">${finalUrl}</a>`)
+            .insertContent({
+              type: 'text',
+              text: finalUrl,
+              marks: [{ type: 'link', attrs: { href: finalUrl } }]
+            })
             .run()
         } else {
           editor.chain().focus().extendMarkRange('link').setLink({ href: finalUrl }).run()
@@ -865,388 +1040,427 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       setLinkPopover(null)
     }
 
-    const runFind = (backwards = false) => {
-      const q = findQuery.trim()
-      if (!q) return
-      // Native browser incremental find highlights and scrolls right to the match in Electron
-      ;(window as unknown as { find?: (...args: unknown[]) => boolean }).find?.(
-        q,
-        false,
-        backwards,
-        true,
-        false,
-        false,
-        false
-      )
-    }
+    const clampedSlashIdx =
+      slashMenu && filteredSlashItems.length > 0
+        ? Math.min(slashMenu.activeIdx, filteredSlashItems.length - 1)
+        : 0
 
     return (
-      <div
-        ref={editorWrapRef}
-        onClick={(e) => {
-          // Clicking empty canvas below text focuses editor cleanly at end
-          if (e.target === e.currentTarget && editor && !note.isDeleted) {
-            editor.commands.focus('end')
-          }
-        }}
-        className="mv-rich-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text"
-      >
-        {/* Clean Floating Find Bar (Cmd+F) */}
-        {findOpen && (
-          <div className="sticky top-3 z-20 flex justify-end px-6 pointer-events-none">
-            <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong">
-              <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-              <input
-                ref={findInputRef}
-                value={findQuery}
-                onChange={(e) => setFindQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault()
-                    runFind(e.shiftKey)
-                  } else if (e.key === 'Escape') {
-                    setFindOpen(false)
-                    editor?.commands.focus()
-                  }
-                }}
-                placeholder="在当前笔记中查找…"
-                className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
-              />
-              <button
-                type="button"
-                onClick={() => runFind(true)}
-                className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary"
-              >
-                上一个
-              </button>
-              <button
-                type="button"
-                onClick={() => runFind(false)}
-                className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary"
-              >
-                下一个
-              </button>
-              <button
-                type="button"
-                aria-label="关闭查找"
-                onClick={() => {
-                  setFindOpen(false)
-                  editor?.commands.focus()
-                }}
-                className="p-0.5 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Centered Apple Reading/Writing Canvas */}
-        <div className="max-w-[760px] w-full mx-auto px-8 pt-6 pb-40">
-          <EditorContent editor={editor} />
-        </div>
-
-        {/* Floating Selection Formatting Bubble */}
-        <SelectionBubble
-          position={slashMenu || linkPopover ? null : bubblePos}
-          active={activeFormat}
-          onToggleHeading={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
-          onToggleBold={() => editor?.chain().focus().toggleBold().run()}
-          onToggleItalic={() => editor?.chain().focus().toggleItalic().run()}
-          onToggleUnderline={() => editor?.chain().focus().toggleUnderline().run()}
-          onToggleStrike={() => editor?.chain().focus().toggleStrike().run()}
-          onToggleHighlight={() => editor?.chain().focus().toggleHighlight().run()}
-          onToggleCode={() => editor?.chain().focus().toggleCode().run()}
-          onOpenLink={openLinkEditor}
-        />
-
-        {/* Floating Visual Table Controls when cursor is inside a table */}
-        {tableToolbarPos &&
-          editor &&
-          createPortal(
-            <div
-              style={{
-                left: `${tableToolbarPos.x}px`,
-                top: `${tableToolbarPos.y}px`,
-                transform: 'translateX(-50%)'
-              }}
-              onMouseDown={(e) => e.preventDefault()}
-              className="fixed z-[80] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
-            >
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().addRowBefore().run()}
-                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-              >
-                <Plus className="w-3 h-3" strokeWidth={2} />
-                <span>上行</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().addRowAfter().run()}
-                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-              >
-                <Plus className="w-3 h-3" strokeWidth={2} />
-                <span>下行</span>
-              </button>
-              <div className="w-px h-3.5 bg-separator mx-0.5" />
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().addColumnBefore().run()}
-                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-              >
-                <Plus className="w-3 h-3" strokeWidth={2} />
-                <span>左列</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().addColumnAfter().run()}
-                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-              >
-                <Plus className="w-3 h-3" strokeWidth={2} />
-                <span>右列</span>
-              </button>
-              <div className="w-px h-3.5 bg-separator mx-0.5" />
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().deleteRow().run()}
-                className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
-              >
-                删行
-              </button>
-              <button
-                type="button"
-                onClick={() => editor.chain().focus().deleteColumn().run()}
-                className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
-              >
-                删列
-              </button>
-              <button
-                type="button"
-                aria-label="删除表格"
-                onClick={() => editor.chain().focus().deleteTable().run()}
-                className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-danger hover:bg-danger-soft"
-              >
-                <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                <span>删表</span>
-              </button>
-              <div className="w-px h-3.5 bg-separator mx-0.5" />
-              <button
-                type="button"
-                onClick={onOpenTableModal}
-                className="px-2 py-1 rounded-sm text-accent hover:bg-accent-soft font-medium"
-              >
-                新建表格
-              </button>
-            </div>,
-            document.body
-          )}
-
-        {/* Slash Command Menu Portal */}
-        {slashMenu &&
-          filteredSlashItems.length > 0 &&
-          createPortal(
-            <div
-              style={{ left: `${slashMenu.x}px`, top: `${slashMenu.y}px` }}
-              onMouseDown={(e) => e.preventDefault()}
-              className="fixed z-[85] w-64 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
-            >
-              <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
-                <span>插入内容块</span>
-                <span className="font-mono text-tertiary">↑↓ · ↵</span>
-              </div>
-              {filteredSlashItems.map((cmd, idx) => {
-                const isActive = idx === slashMenu.activeIdx
-                return (
-                  <button
-                    key={cmd.id}
-                    type="button"
-                    onMouseEnter={() =>
-                      setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
-                    }
-                    onClick={() => executeSlashItem(cmd)}
-                    className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
-                      isActive ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
-                    }`}
-                  >
-                    <span
-                      className={`w-7 h-7 rounded-sm flex items-center justify-center shrink-0 ${
-                        isActive ? 'bg-on-accent/15 text-on-accent' : 'bg-subtle text-secondary'
-                      }`}
-                    >
-                      {cmd.icon}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-body font-medium truncate">{cmd.label}</span>
-                      <span
-                        className={`block text-caption truncate ${
-                          isActive ? 'text-on-accent/80' : 'text-secondary'
-                        }`}
-                      >
-                        {cmd.desc}
-                      </span>
-                    </span>
-                  </button>
-                )
-              })}
-            </div>,
-            document.body
-          )}
-
-        {/* Inline Link Popover */}
-        {linkPopover &&
-          createPortal(
-            <div
-              style={{
-                left: `${linkPopover.x}px`,
-                top: `${linkPopover.y}px`,
-                transform: 'translateX(-50%)'
-              }}
-              className="fixed z-[88] px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
-            >
-              {linkPopover.editing ? (
-                <>
-                  <input
-                    autoFocus
-                    value={linkInput}
-                    onChange={(e) => setLinkInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        applyLink()
-                      } else if (e.key === 'Escape') {
-                        setLinkPopover(null)
-                        editor?.commands.focus()
-                      }
-                    }}
-                    placeholder="https://example.com"
-                    className="w-56 h-7 px-2 rounded-sm border border-accent bg-window text-footnote text-primary focus:outline-none select-text"
-                  />
-                  <button
-                    type="button"
-                    aria-label="确认链接"
-                    onClick={applyLink}
-                    className="h-7 px-2 rounded-sm bg-accent text-on-accent text-caption font-medium inline-flex items-center gap-1"
-                  >
-                    <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                    <span>确定</span>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="取消"
-                    onClick={() => setLinkPopover(null)}
-                    className="h-7 w-7 rounded-sm text-secondary hover:bg-subtle flex items-center justify-center"
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
-                </>
-              ) : (
-                <>
-                  <span className="max-w-[200px] truncate text-caption text-secondary">
-                    {linkPopover.href}
-                  </span>
-                  {/^https?:\/\//i.test(linkPopover.href) && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        window.open(linkPopover.href, '_blank')
-                        setLinkPopover(null)
-                      }}
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-accent hover:bg-accent-soft"
-                    >
-                      <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
-                      <span>打开</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLinkPopover((p) => (p ? { ...p, editing: true } : null))
-                    }
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary"
-                  >
-                    <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                    <span>编辑</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      editor?.chain().focus().extendMarkRange('link').unsetLink().run()
-                      setLinkPopover(null)
-                    }}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-danger hover:bg-danger-soft"
-                  >
-                    <Link2Off className="w-3 h-3" strokeWidth={1.75} />
-                    <span>移除</span>
-                  </button>
-                </>
-              )}
-            </div>,
-            document.body
-          )}
-
-        {/* Inline WikiLink Prompt */}
-        {wikiPromptOpen &&
-          createPortal(
-            <div
-              onClick={() => setWikiPromptOpen(false)}
-              className="fixed inset-0 z-[90] bg-overlay/40 flex items-center justify-center p-4"
-            >
-              <div
-                onClick={(e) => e.stopPropagation()}
-                className="w-80 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
-              >
-                <div className="text-headline text-primary">插入双链笔记</div>
+      <EditorThemeContext.Provider value={isDark}>
+        <div
+          ref={editorWrapRef}
+          onClick={(e) => {
+            if (!editor || note.isDeleted) return
+            const target = e.target as HTMLElement | null
+            // Clicking empty margin or blank space below the last block always focuses/creates a trailing paragraph
+            if (target === editorWrapRef.current || target === canvasRef.current) {
+              focusOrAppendTrailingParagraph(editor)
+              return
+            }
+            const pmRoot = editorWrapRef.current?.querySelector('.mv-rich-prosemirror')
+            if (pmRoot && target === pmRoot && pmRoot.lastElementChild) {
+              const lastRect = pmRoot.lastElementChild.getBoundingClientRect()
+              if (e.clientY > lastRect.bottom + 4) {
+                focusOrAppendTrailingParagraph(editor)
+              }
+            }
+          }}
+          className="mv-rich-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text"
+        >
+          {/* Scoped ProseMirror Find Bar (Cmd+F — never leaves focus, never edits text) */}
+          {findOpen && (
+            <div className="sticky top-3 z-[45] flex justify-end px-6 pointer-events-none">
+              <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong mv-slide-down">
+                <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                 <input
+                  ref={findInputRef}
                   autoFocus
-                  value={wikiInput}
-                  onChange={(e) => setWikiInput(e.target.value)}
+                  value={findQuery}
+                  onChange={(e) => {
+                    const next = e.target.value
+                    setFindQuery(next)
+                    dispatchFind(next, 0, true)
+                  }}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && wikiInput.trim()) {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Enter') {
                       e.preventDefault()
-                      editor
-                        ?.chain()
-                        .focus()
-                        .insertContent({ type: 'wikiLink', attrs: { title: wikiInput.trim() } })
-                        .run()
-                      setWikiPromptOpen(false)
+                      if (findMatchInfo.total > 0) {
+                        const delta = e.shiftKey ? -1 : 1
+                        dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
+                      }
                     } else if (e.key === 'Escape') {
-                      setWikiPromptOpen(false)
+                      e.preventDefault()
+                      closeFind()
                     }
                   }}
-                  placeholder="输入目标笔记标题…"
-                  className="w-full h-8 px-2.5 rounded-md border border-separator-strong bg-window text-body text-primary focus:outline-none focus:border-accent select-text"
+                  placeholder="在当前笔记中查找…"
+                  className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setWikiPromptOpen(false)}
-                    className="px-3 py-1 rounded-md text-footnote text-secondary hover:bg-subtle"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!wikiInput.trim()}
-                    onClick={() => {
-                      if (!wikiInput.trim()) return
-                      editor
-                        ?.chain()
-                        .focus()
-                        .insertContent({ type: 'wikiLink', attrs: { title: wikiInput.trim() } })
-                        .run()
-                      setWikiPromptOpen(false)
-                    }}
-                    className="px-3 py-1 rounded-md bg-accent text-on-accent text-footnote font-medium disabled:opacity-40"
-                  >
-                    插入
-                  </button>
-                </div>
+                {findQuery.trim() && (
+                  <span className="text-caption font-mono text-tertiary tabular-nums px-1">
+                    {findMatchInfo.total > 0
+                      ? `${findMatchInfo.current}/${findMatchInfo.total}`
+                      : '0/0'}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={findMatchInfo.total === 0}
+                  onClick={() => dispatchFind(findQuery, findMatchInfo.current - 2, true)}
+                  className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
+                >
+                  上一个
+                </button>
+                <button
+                  type="button"
+                  disabled={findMatchInfo.total === 0}
+                  onClick={() => dispatchFind(findQuery, findMatchInfo.current, true)}
+                  className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
+                >
+                  下一个
+                </button>
+                <button
+                  type="button"
+                  aria-label="关闭查找"
+                  onClick={closeFind}
+                  className="p-0.5 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
               </div>
-            </div>,
-            document.body
+            </div>
           )}
-      </div>
+
+          {/* Centered Apple Reading/Writing Canvas */}
+          <div ref={canvasRef} className="max-w-[760px] w-full mx-auto px-8 pt-6 pb-40 mv-note-enter">
+            <EditorContent editor={editor} />
+          </div>
+
+          {/* Floating Selection Formatting Bubble (z-50: safely below modals z-70) */}
+          <SelectionBubble
+            position={slashMenu || linkPopover ? null : bubblePos}
+            active={activeFormat}
+            onToggleHeading={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+            onToggleBold={() => editor?.chain().focus().toggleBold().run()}
+            onToggleItalic={() => editor?.chain().focus().toggleItalic().run()}
+            onToggleUnderline={() => editor?.chain().focus().toggleUnderline().run()}
+            onToggleStrike={() => editor?.chain().focus().toggleStrike().run()}
+            onToggleHighlight={() => editor?.chain().focus().toggleHighlight().run()}
+            onToggleCode={() => editor?.chain().focus().toggleCode().run()}
+            onOpenLink={openLinkEditor}
+          />
+
+          {/* Floating Visual Table Controls (z-45: below modals z-70) */}
+          {tableToolbarPos &&
+            editor &&
+            createPortal(
+              <div
+                style={{
+                  left: `${tableToolbarPos.x}px`,
+                  top: `${tableToolbarPos.y}px`,
+                  transform: 'translateX(-50%)'
+                }}
+                onMouseDown={(e) => e.preventDefault()}
+                className="fixed z-[45] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
+              >
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addRowBefore().run()}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={2} />
+                  <span>上行</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addRowAfter().run()}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={2} />
+                  <span>下行</span>
+                </button>
+                <div className="w-px h-3.5 bg-separator mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addColumnBefore().run()}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={2} />
+                  <span>左列</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().addColumnAfter().run()}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <Plus className="w-3 h-3" strokeWidth={2} />
+                  <span>右列</span>
+                </button>
+                <div className="w-px h-3.5 bg-separator mx-0.5" />
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().deleteRow().run()}
+                  className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
+                >
+                  删行
+                </button>
+                <button
+                  type="button"
+                  onClick={() => editor.chain().focus().deleteColumn().run()}
+                  className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
+                >
+                  删列
+                </button>
+                <button
+                  type="button"
+                  aria-label="在表格后继续编辑"
+                  title="在下方继续"
+                  onClick={() => handleContainerModEnter(editor)}
+                  className="p-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                >
+                  <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  aria-label="删除表格"
+                  onClick={() => editor.chain().focus().deleteTable().run()}
+                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-danger hover:bg-danger-soft"
+                >
+                  <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                  <span>删表</span>
+                </button>
+                <div className="w-px h-3.5 bg-separator mx-0.5" />
+                <button
+                  type="button"
+                  onClick={onOpenTableModal}
+                  className="px-2 py-1 rounded-sm text-accent hover:bg-accent-soft font-medium"
+                >
+                  新建表格
+                </button>
+              </div>,
+              document.body
+            )}
+
+          {/* Slash Command Menu Portal (z-50) */}
+          {slashMenu &&
+            filteredSlashItems.length > 0 &&
+            createPortal(
+              <div
+                ref={slashMenuElRef}
+                style={{ left: `${slashMenu.x}px`, top: `${slashMenu.y}px` }}
+                onMouseDown={(e) => e.preventDefault()}
+                className="fixed z-[50] w-64 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
+              >
+                <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
+                  <span>插入内容块</span>
+                  <span className="font-mono text-tertiary">↑↓ · ↵</span>
+                </div>
+                {filteredSlashItems.map((cmd, idx) => {
+                  const isActive = idx === clampedSlashIdx
+                  return (
+                    <button
+                      key={cmd.id}
+                      type="button"
+                      onMouseEnter={() =>
+                        setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
+                      }
+                      onClick={() => executeSlashItem(cmd)}
+                      className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
+                        isActive ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`w-7 h-7 rounded-sm flex items-center justify-center shrink-0 ${
+                          isActive ? 'bg-on-accent/15 text-on-accent' : 'bg-subtle text-secondary'
+                        }`}
+                      >
+                        {cmd.icon}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-body font-medium truncate">{cmd.label}</span>
+                        <span
+                          className={`block text-caption truncate ${
+                            isActive ? 'text-on-accent/80' : 'text-secondary'
+                          }`}
+                        >
+                          {cmd.desc}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>,
+              document.body
+            )}
+
+          {/* Inline Link Popover (z-52) */}
+          {linkPopover &&
+            createPortal(
+              <div
+                ref={linkPopoverElRef}
+                style={{
+                  left: `${linkPopover.x}px`,
+                  top: `${linkPopover.y}px`,
+                  transform: 'translateX(-50%)'
+                }}
+                className="fixed z-[52] px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
+              >
+                {linkPopover.editing && editor?.isEditable ? (
+                  <>
+                    <input
+                      autoFocus
+                      value={linkInput}
+                      onChange={(e) => setLinkInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          applyLink()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          setLinkPopover(null)
+                          editor?.commands.focus()
+                        }
+                      }}
+                      placeholder="https://example.com"
+                      className="w-56 h-7 px-2 rounded-sm border border-accent bg-window text-footnote text-primary focus:outline-none select-text"
+                    />
+                    <button
+                      type="button"
+                      aria-label="确认链接"
+                      onClick={applyLink}
+                      className="h-7 px-2 rounded-sm bg-accent text-on-accent text-caption font-medium inline-flex items-center gap-1"
+                    >
+                      <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                      <span>确定</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="取消"
+                      onClick={() => setLinkPopover(null)}
+                      className="h-7 w-7 rounded-sm text-secondary hover:bg-subtle flex items-center justify-center"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span className="max-w-[200px] truncate text-caption text-secondary">
+                      {linkPopover.href}
+                    </span>
+                    {/^(https?:\/\/|mailto:)/i.test(linkPopover.href) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          window.open(linkPopover.href, '_blank')
+                          setLinkPopover(null)
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-accent hover:bg-accent-soft"
+                      >
+                        <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                        <span>打开</span>
+                      </button>
+                    )}
+                    {editor?.isEditable && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLinkPopover((p) => (p ? { ...p, editing: true } : null))
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary"
+                        >
+                          <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                          <span>编辑</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof linkPopover.pos === 'number') {
+                              editor.commands.setTextSelection(linkPopover.pos)
+                            }
+                            editor.chain().focus().extendMarkRange('link').unsetLink().run()
+                            setLinkPopover(null)
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-danger hover:bg-danger-soft"
+                        >
+                          <Link2Off className="w-3 h-3" strokeWidth={1.75} />
+                          <span>移除</span>
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>,
+              document.body
+            )}
+
+          {/* Inline WikiLink Prompt (z-70) */}
+          {wikiPromptOpen &&
+            createPortal(
+              <div
+                onClick={() => setWikiPromptOpen(false)}
+                className="fixed inset-0 z-[70] bg-overlay/40 backdrop-blur-sm flex items-center justify-center p-4"
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-80 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
+                >
+                  <div className="text-headline text-primary">插入双链笔记</div>
+                  <input
+                    autoFocus
+                    value={wikiInput}
+                    onChange={(e) => setWikiInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                      if (e.key === 'Enter' && wikiInput.trim()) {
+                        e.preventDefault()
+                        editor
+                          ?.chain()
+                          .focus()
+                          .insertContent({ type: 'wikiLink', attrs: { title: wikiInput.trim() } })
+                          .run()
+                        setWikiPromptOpen(false)
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        setWikiPromptOpen(false)
+                      }
+                    }}
+                    placeholder="输入目标笔记标题…"
+                    className="w-full h-8 px-2.5 rounded-md border border-separator-strong bg-window text-body text-primary focus:outline-none focus:border-accent select-text"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setWikiPromptOpen(false)}
+                      className="px-3 py-1 rounded-md text-footnote text-secondary hover:bg-subtle"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!wikiInput.trim()}
+                      onClick={() => {
+                        if (!wikiInput.trim()) return
+                        editor
+                          ?.chain()
+                          .focus()
+                          .insertContent({ type: 'wikiLink', attrs: { title: wikiInput.trim() } })
+                          .run()
+                        setWikiPromptOpen(false)
+                      }}
+                      className="px-3 py-1 rounded-md bg-accent text-on-accent text-footnote font-medium disabled:opacity-40"
+                    >
+                      插入
+                    </button>
+                  </div>
+                </div>
+              </div>,
+              document.body
+            )}
+        </div>
+      </EditorThemeContext.Provider>
     )
   }
 )

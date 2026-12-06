@@ -1,13 +1,17 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Node, mergeAttributes, nodeInputRule } from '@tiptap/core'
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
+import { Plugin, PluginKey, Selection } from '@tiptap/pm/state'
+import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import StarterKit from '@tiptap/starter-kit'
+import Blockquote from '@tiptap/extension-blockquote'
 import CodeBlock from '@tiptap/extension-code-block'
+import HardBreak from '@tiptap/extension-hard-break'
 import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
 import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
-import { Placeholder, TrailingNode } from '@tiptap/extensions'
+import { Placeholder } from '@tiptap/extensions'
 import {
   NodeViewContent,
   NodeViewWrapper,
@@ -17,7 +21,6 @@ import {
 import katex from 'katex'
 import {
   Check,
-  ChevronDown,
   ChevronRight,
   Copy,
   FileSymlink,
@@ -33,7 +36,7 @@ import {
   WrapText,
   CornerDownLeft
 } from 'lucide-react'
-import { renderMermaidBlocksInContainer } from '../../utils/markdown'
+import { renderMermaidSvg } from '../../utils/markdown'
 import { DropdownSelect, type DropdownOption } from '../../ui'
 import {
   CODE_LANGUAGES,
@@ -42,18 +45,135 @@ import {
 } from './lowlightSetup'
 import { createCodeHighlightPlugin } from './codeHighlightPlugin'
 import { formatCode } from './codeFormatter'
+import { useNodeViewDraftInput } from './nodeViewDraft'
+import { continueAfterNode, UnifiedBlockKeymapExtension } from './blockKeymap'
 import {
   type CalloutKind,
   resolveVaultAssetUrl,
   stripVaultAssetPrefix
 } from './markdownBridge'
 
+export const EditorThemeContext = createContext<boolean>(false)
+
 export interface RichEditorCallbacks {
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
-  getIsDark: () => boolean
 }
+
+/**
+ * Shared stopEvent handler for ALL React NodeViews:
+ * Prevents ProseMirror from intercepting clicks/keystrokes inside non-editable chrome
+ * (buttons, icons, inputs, textareas, dropdowns) so toolbar clicks never hijack selection
+ * and typing inside Mermaid/Math/Details inputs never triggers ProseMirror Delete/Enter.
+ */
+function stopInteractiveNodeViewEvent({ event }: { event: Event }): boolean {
+  const eventTarget = event.target
+  const target = eventTarget instanceof globalThis.Node
+    ? eventTarget instanceof Element ? eventTarget : eventTarget.parentElement
+    : null
+  if (!target) return false
+  const wrapper = target.closest('[data-node-view-wrapper]')
+  const content = target.closest('[data-node-view-content-react]')
+  if (content?.closest('[data-node-view-wrapper]') === wrapper) return false
+  if (
+    target.closest(
+      'button, input, textarea, select, option, [role="menu"], [role="menuitem"], [contenteditable="false"]'
+    )
+  ) {
+    return true
+  }
+  return false
+}
+
+// ==================== 0. ProseMirror Scoped In-Note Find Plugin ====================
+
+export interface FindPluginState {
+  query: string
+  activeIndex: number
+  matches: Array<{ from: number; to: number }>
+  decorations: DecorationSet
+}
+
+export const findHighlightPluginKey = new PluginKey<FindPluginState>('mvFindHighlight')
+
+function computeFindState(
+  doc: import('@tiptap/pm/model').Node,
+  query: string,
+  requestedIndex: number
+): FindPluginState {
+  const q = query.trim()
+  if (!q) {
+    return { query: '', activeIndex: 0, matches: [], decorations: DecorationSet.empty }
+  }
+  const needle = q.toLowerCase()
+  const matches: Array<{ from: number; to: number }> = []
+
+  doc.descendants((node, pos) => {
+    if (!node.isText || !node.text) return true
+    const hay = node.text.toLowerCase()
+    let idx = hay.indexOf(needle)
+    while (idx !== -1) {
+      matches.push({ from: pos + idx, to: pos + idx + needle.length })
+      idx = hay.indexOf(needle, idx + Math.max(1, needle.length))
+    }
+    return true
+  })
+
+  const activeIndex =
+    matches.length > 0 ? ((requestedIndex % matches.length) + matches.length) % matches.length : 0
+
+  const decos = matches.map((m, i) =>
+    Decoration.inline(m.from, m.to, {
+      class: i === activeIndex ? 'mv-find-match mv-find-match-active' : 'mv-find-match'
+    })
+  )
+
+  return {
+    query: q,
+    activeIndex,
+    matches,
+    decorations: DecorationSet.create(doc, decos)
+  }
+}
+
+export const FindHighlightExtension = Extension.create({
+  name: 'mvFindHighlight',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<FindPluginState>({
+        key: findHighlightPluginKey,
+        state: {
+          init: () => ({
+            query: '',
+            activeIndex: 0,
+            matches: [],
+            decorations: DecorationSet.empty
+          }),
+          apply: (tr, prev, _oldState, newState) => {
+            const meta = tr.getMeta(findHighlightPluginKey) as
+              | { query?: string; activeIndex?: number }
+              | undefined
+            if (meta) {
+              const nextQuery = meta.query !== undefined ? meta.query : prev.query
+              const nextIndex = meta.activeIndex !== undefined ? meta.activeIndex : prev.activeIndex
+              return computeFindState(newState.doc, nextQuery, nextIndex)
+            }
+            if (tr.docChanged && prev.query) {
+              return computeFindState(newState.doc, prev.query, prev.activeIndex)
+            }
+            return prev
+          }
+        },
+        props: {
+          decorations(state) {
+            return findHighlightPluginKey.getState(state)?.decorations ?? DecorationSet.empty
+          }
+        }
+      })
+    ]
+  }
+})
 
 // ==================== 1. IDE-Grade Interactive Code Block Card ====================
 
@@ -70,6 +190,15 @@ const createCodeBlockCardView = (
     const [copied, setCopied] = useState(false)
     const [formattedState, setFormattedState] = useState(false)
     const [wordWrap, setWordWrap] = useState(false)
+    const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const formatTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+    useEffect(() => {
+      return () => {
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+        if (formatTimerRef.current) clearTimeout(formatTimerRef.current)
+      }
+    }, [])
 
     const isEditable = editor.isEditable
     const rawLang = String(node.attrs.language || '').trim()
@@ -77,7 +206,6 @@ const createCodeBlockCardView = (
     const codeText = node.textContent || ''
     const lineCount = Math.max(1, codeText.split('\n').length)
 
-    // Auto-detect display hint when language is 'auto'
     const detectedLang = useMemo(() => {
       if (normalizedLang !== 'auto' || !codeText.trim()) return null
       const det = detectCodeLanguage(codeText)
@@ -88,7 +216,7 @@ const createCodeBlockCardView = (
       const hasCustom =
         normalizedLang &&
         !CODE_LANGUAGES.some((l) => l.value === normalizedLang)
-      const list: DropdownOption[] = hasCustom
+      return hasCustom
         ? [
             {
               value: normalizedLang,
@@ -106,7 +234,6 @@ const createCodeBlockCardView = (
             hint: l.hint,
             dotClass: l.dotClass
           }))
-      return list
     }, [normalizedLang, detectedLang])
 
     const handleCopy = (e: React.MouseEvent) => {
@@ -114,7 +241,8 @@ const createCodeBlockCardView = (
       e.stopPropagation()
       void navigator.clipboard.writeText(codeText).then(() => {
         setCopied(true)
-        setTimeout(() => setCopied(false), 1500)
+        if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+        copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
       })
     }
 
@@ -139,38 +267,22 @@ const createCodeBlockCardView = (
 
       const from = pos + 1
       const to = pos + node.nodeSize - 1
-      const tr = editor.state.tr.replaceWith(
-        from,
-        to,
-        editor.state.schema.text(result.formatted)
-      )
-      // If language was 'auto' and we detected a real language, tag it cleanly too
+      const tr = result.formatted
+        ? editor.state.tr.replaceWith(from, to, editor.state.schema.text(result.formatted))
+        : editor.state.tr.delete(from, to)
       if (normalizedLang === 'auto' && detectedLang) {
         tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: detectedLang })
       }
       editor.view.dispatch(tr)
       setFormattedState(true)
-      setTimeout(() => setFormattedState(false), 1500)
+      if (formatTimerRef.current) clearTimeout(formatTimerRef.current)
+      formatTimerRef.current = setTimeout(() => setFormattedState(false), 1500)
     }
 
     const handleExitBelow = (e: React.MouseEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (!isEditable) return
-      const pos = typeof getPos === 'function' ? getPos() : undefined
-      if (typeof pos !== 'number') return
-      const afterPos = pos + node.nodeSize
-      const docSize = editor.state.doc.content.size
-      if (afterPos >= docSize) {
-        editor
-          .chain()
-          .focus()
-          .insertContentAt(afterPos, { type: 'paragraph' })
-          .setTextSelection(afterPos + 1)
-          .run()
-      } else {
-        editor.chain().focus().setTextSelection(afterPos + 1).run()
-      }
+      continueAfterNode(editor, getPos())
     }
 
     return (
@@ -181,7 +293,6 @@ const createCodeBlockCardView = (
           className="mv-rich-code-header h-10 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            {/* Subtle macOS 3-dot window accent */}
             <div className="mv-code-dots flex items-center gap-1.5 shrink-0" aria-hidden="true">
               <span className="mv-code-dot mv-code-dot-red" />
               <span className="mv-code-dot mv-code-dot-yellow" />
@@ -208,14 +319,14 @@ const createCodeBlockCardView = (
             </span>
           </div>
 
-          {/* Right Action Pills */}
           <div className="flex items-center gap-1 shrink-0">
             {isEditable && (
               <button
                 type="button"
                 title="格式化代码 (⌥⇧F)"
-                onMouseDown={handleFormat}
-                className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all ${
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={handleFormat}
+                className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
                   formattedState
                     ? 'bg-success-soft text-success'
                     : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -223,7 +334,7 @@ const createCodeBlockCardView = (
               >
                 {formattedState ? (
                   <>
-                    <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2.2} />
                     <span>已格式化</span>
                   </>
                 ) : (
@@ -238,12 +349,12 @@ const createCodeBlockCardView = (
             <button
               type="button"
               title={wordWrap ? '关闭自动换行' : '开启自动换行'}
-              onMouseDown={(e) => {
-                e.preventDefault()
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
                 e.stopPropagation()
                 setWordWrap((v) => !v)
               }}
-              className={`h-6 w-6 inline-flex items-center justify-center rounded-md transition-colors ${
+              className={`h-6 w-6 inline-flex items-center justify-center rounded-md transition-all active:scale-[0.92] ${
                 wordWrap
                   ? 'bg-accent-soft text-accent'
                   : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -255,8 +366,9 @@ const createCodeBlockCardView = (
             <button
               type="button"
               title="复制代码"
-              onMouseDown={handleCopy}
-              className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all ${
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleCopy}
+              className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
                 copied
                   ? 'bg-accent text-on-accent'
                   : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -264,7 +376,7 @@ const createCodeBlockCardView = (
             >
               {copied ? (
                 <>
-                  <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2.2} />
                   <span>已复制</span>
                 </>
               ) : (
@@ -280,8 +392,8 @@ const createCodeBlockCardView = (
                 type="button"
                 title="删除代码块"
                 aria-label="删除代码块"
-                onMouseDown={(e) => {
-                  e.preventDefault()
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
                   e.stopPropagation()
                   deleteNode()
                 }}
@@ -293,19 +405,21 @@ const createCodeBlockCardView = (
           </div>
         </div>
 
-        {/* Code Body: Synchronized Line Numbers Gutter + Real Syntax-Highlighted Editor */}
+        {/* Code Body: Line Numbers Gutter (hidden when wordWrap enabled to avoid line-height drift) */}
         <div className="mv-rich-code-body flex items-stretch overflow-x-auto">
-          <div
-            contentEditable={false}
-            aria-hidden="true"
-            className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums"
-          >
-            {Array.from({ length: lineCount }, (_, idx) => (
-              <div key={idx} className="mv-rich-code-line-num">
-                {idx + 1}
-              </div>
-            ))}
-          </div>
+          {!wordWrap && (
+            <div
+              contentEditable={false}
+              aria-hidden="true"
+              className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums"
+            >
+              {Array.from({ length: lineCount }, (_, idx) => (
+                <div key={idx} className="mv-rich-code-line-num">
+                  {idx + 1}
+                </div>
+              ))}
+            </div>
+          )}
 
           <pre
             className={`mv-rich-code-pre flex-1 min-w-0 m-0 ${
@@ -316,12 +430,13 @@ const createCodeBlockCardView = (
           </pre>
         </div>
 
-        {/* Whisper-thin Hover-Only Exit Pill (Zero Bulky Footer) */}
+        {/* Whisper-thin Hover-Only Exit Pill */}
         {isEditable && (
           <button
             type="button"
             contentEditable={false}
-            onMouseDown={handleExitBelow}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={handleExitBelow}
             className="opacity-0 group-hover:opacity-100 absolute bottom-2 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-elevated/90 border border-separator-strong text-caption text-tertiary hover:text-primary shadow-sm transition-all select-none"
           >
             <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
@@ -341,10 +456,6 @@ export function createCodeBlockCardExtension(
     addKeyboardShortcuts() {
       return {
         ...this.parent?.(),
-        Tab: () => {
-          if (!this.editor.isActive('codeBlock')) return false
-          return this.editor.commands.insertContent('  ')
-        },
         'Alt-Shift-f': () => {
           if (!this.editor.isActive('codeBlock')) return false
           const { state } = this.editor
@@ -362,34 +473,17 @@ export function createCodeBlockCardExtension(
                 return true
               }
               if (result.changed) {
-                const tr = state.tr.replaceWith(
-                  pos + 1,
-                  pos + node.nodeSize - 1,
-                  state.schema.text(result.formatted)
-                )
+                const tr = result.formatted
+                  ? state.tr.replaceWith(
+                      pos + 1,
+                      pos + node.nodeSize - 1,
+                      state.schema.text(result.formatted)
+                    )
+                  : state.tr.delete(pos + 1, pos + node.nodeSize - 1)
                 this.editor.view.dispatch(tr)
                 onToast?.('代码已格式化', 'success')
               }
               return true
-            }
-          }
-          return false
-        },
-        'Mod-Enter': () => {
-          if (!this.editor.isActive('codeBlock')) return false
-          const { state } = this.editor
-          const { $from } = state.selection
-          for (let d = $from.depth; d > 0; d--) {
-            if ($from.node(d).type.name === 'codeBlock') {
-              const after = $from.after(d)
-              if (after >= state.doc.content.size) {
-                return this.editor
-                  .chain()
-                  .insertContentAt(after, { type: 'paragraph' })
-                  .setTextSelection(after + 1)
-                  .run()
-              }
-              return this.editor.chain().setTextSelection(after + 1).run()
             }
           }
           return false
@@ -400,12 +494,17 @@ export function createCodeBlockCardExtension(
       return [...(this.parent?.() || []), createCodeHighlightPlugin(this.name)]
     },
     addNodeView() {
-      return ReactNodeViewRenderer(createCodeBlockCardView(onToast))
+      return ReactNodeViewRenderer(createCodeBlockCardView(onToast), {
+        stopEvent: stopInteractiveNodeViewEvent
+      })
     }
   }).configure({
     defaultLanguage: null,
-    exitOnTripleEnter: true,
-    exitOnArrowDown: true
+    enableTabIndentation: true,
+    tabSize: 2,
+    exitOnTripleEnter: false,
+    exitOnArrowDown: false,
+    exitOnArrowUp: false
   })
 }
 
@@ -430,7 +529,7 @@ const CALLOUT_OPTIONS: DropdownOption[] = (Object.keys(CALLOUT_CONFIG) as Callou
   })
 )
 
-const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor }) => {
+const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
   const kind = (CALLOUT_CONFIG[node.attrs.kind as CalloutKind]
     ? node.attrs.kind
     : 'note') as CalloutKind
@@ -458,18 +557,30 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
           />
         </div>
         {isEditable && (
-          <button
-            type="button"
-            aria-label="删除提示卡片"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              deleteNode()
-            }}
-            className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-secondary hover:bg-danger-soft hover:text-danger transition-all"
-          >
-            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="在提示卡片后继续编辑"
+              title="在下方继续 (⌘↵)"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => continueAfterNode(editor, getPos())}
+              className="p-1 rounded-md text-secondary hover:bg-subtle hover:text-primary transition-colors active:scale-90"
+            >
+              <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
+              aria-label="删除提示卡片"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.stopPropagation()
+                deleteNode()
+              }}
+              className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-secondary hover:bg-danger-soft hover:text-danger transition-all"
+            >
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </button>
+          </div>
         )}
       </div>
       <NodeViewContent className="mv-rich-callout-body" />
@@ -482,6 +593,7 @@ export const CalloutExtension = Node.create({
   group: 'block',
   content: 'block+',
   defining: true,
+  isolating: true,
 
   addAttributes() {
     return {
@@ -502,16 +614,20 @@ export const CalloutExtension = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(CalloutView)
+    return ReactNodeViewRenderer(CalloutView, {
+      stopEvent: stopInteractiveNodeViewEvent
+    })
   }
 })
 
 // ==================== 3. Interactive KaTeX Math Block & Inline ====================
 
-const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor }) => {
+const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(!latex.trim())
   const [draft, setDraft] = useState(latex)
+  const finishing = useRef(false)
+
   const isEditable = editor.isEditable
 
   useEffect(() => {
@@ -528,9 +644,23 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
     }
   }, [editing, draft, latex])
 
-  const commit = () => {
-    updateAttributes({ latex: draft.trim() || 'E = mc^2' })
+  const save = () => {
+    const next = draft.trim()
+    if (next && next !== latex) {
+      updateAttributes({ latex: next })
+    } else if (!next && !latex) {
+      updateAttributes({ latex: 'E = mc^2' })
+    }
+  }
+  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
+
+  const finish = (keepDraft: boolean) => {
+    finishing.current = true
+    if (keepDraft) save()
+    else setDraft(latex)
     setEditing(false)
+    continueAfterNode(editor, getPos())
+    finishing.current = false
   }
 
   return (
@@ -572,26 +702,32 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
       </div>
 
       {editing && isEditable && (
-        <div className="px-3 py-2.5 border-t border-separator bg-window space-y-2">
+        <div className="px-3 py-2.5 border-t border-separator bg-window space-y-2 mv-slide-down">
           <textarea
+            ref={inputRef}
+            aria-label="数学公式源码"
             autoFocus
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
+            onBlur={(e) => {
+              if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
+            }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault()
-                commit()
+                finish(true)
               } else if (e.key === 'Escape') {
-                setDraft(latex)
-                setEditing(false)
+                e.preventDefault()
+                finish(false)
               }
             }}
             placeholder="输入 LaTeX 公式，例如 E = mc^2"
             className="w-full px-2.5 py-1.5 rounded-md border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text resize-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-caption text-tertiary">支持 LaTeX 语法 · ⌘↵ 完成</span>
+            <span className="text-caption text-tertiary">支持 LaTeX 语法 · ⌘↵ 完成 · Esc 取消</span>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
@@ -602,7 +738,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
               </button>
               <button
                 type="button"
-                onClick={commit}
+                onClick={() => finish(true)}
                 className="px-3 py-1 rounded-md bg-accent text-on-accent text-caption font-medium"
               >
                 完成
@@ -640,14 +776,31 @@ export const MathBlockExtension = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(MathBlockView)
+    return ReactNodeViewRenderer(MathBlockView, {
+      stopEvent: stopInteractiveNodeViewEvent
+    })
   }
 })
 
-const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor }) => {
+const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, getPos }) => {
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(latex)
+  const finishing = useRef(false)
+
+  const save = () => {
+    const value = draft.trim()
+    if (value && value !== latex) updateAttributes({ latex: value })
+  }
+  const inputRef = useNodeViewDraftInput<HTMLInputElement>(editing, save)
+
+  const finish = (keepDraft: boolean) => {
+    finishing.current = true
+    if (keepDraft) save()
+    setEditing(false)
+    continueAfterNode(editor, getPos())
+    finishing.current = false
+  }
 
   const html = useMemo(() => {
     try {
@@ -661,21 +814,23 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
     return (
       <NodeViewWrapper as="span" contentEditable={false} className="inline-flex items-center gap-1 mx-0.5">
         <input
+          ref={inputRef}
+          aria-label="行内公式源码"
           autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
-            updateAttributes({ latex: draft.trim() || latex })
+            if (!finishing.current) save()
             setEditing(false)
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
             if (e.key === 'Enter') {
               e.preventDefault()
-              updateAttributes({ latex: draft.trim() || latex })
-              setEditing(false)
+              finish(true)
             } else if (e.key === 'Escape') {
-              setDraft(latex)
-              setEditing(false)
+              e.preventDefault()
+              finish(false)
             }
           }}
           className="px-1.5 py-0.5 rounded-sm border border-accent bg-window font-mono text-caption text-primary focus:outline-none select-text"
@@ -725,65 +880,137 @@ export const MathInlineExtension = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(MathInlineView)
+    return ReactNodeViewRenderer(MathInlineView, {
+      stopEvent: stopInteractiveNodeViewEvent
+    })
   }
 })
 
-// ==================== 4. Interactive Mermaid Flowchart Card ====================
+// ==================== 4. Interactive Mermaid Flowchart Card (Reactive Theme + Zero Leak) ====================
 
-const createMermaidView = (getIsDark: () => boolean): React.FC<NodeViewProps> => {
-  const MermaidBlockView: React.FC<NodeViewProps> = ({
-    node,
-    updateAttributes,
-    deleteNode,
-    editor
-  }) => {
-    const code = String(node.attrs.code || '')
-    const [editing, setEditing] = useState(!code.trim())
-    const [draft, setDraft] = useState(code)
-    const diagramRef = useRef<HTMLDivElement | null>(null)
-    const isEditable = editor.isEditable
+const MermaidBlockView: React.FC<NodeViewProps> = ({
+  node,
+  updateAttributes,
+  deleteNode,
+  editor,
+  getPos
+}) => {
+  const isDark = useContext(EditorThemeContext)
+  const code = String(node.attrs.code || '')
+  const [editing, setEditing] = useState(!code.trim())
+  const [draft, setDraft] = useState(code)
+  const [svgHtml, setSvgHtml] = useState<string>('')
+  const [renderError, setRenderError] = useState<string | null>(null)
+  const [loading, setLoading] = useState<boolean>(true)
+  const [copied, setCopied] = useState(false)
 
-    useEffect(() => {
-      setDraft(code)
-    }, [code])
+  const renderSeqRef = useRef(0)
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const finishing = useRef(false)
 
-    const activeCode = editing ? draft : code
+  const isEditable = editor.isEditable
+  const activeCode = editing ? draft : code
 
-    useEffect(() => {
-      const container = diagramRef.current
-      if (!container || !activeCode.trim()) return
-      const timer = setTimeout(() => {
-        const block = container.querySelector<HTMLElement>('.mermaid-block')
-        if (block) {
-          block.setAttribute('data-mermaid', encodeURIComponent(activeCode))
-          block.innerHTML = '<div class="mermaid-loading">正在渲染流程图…</div>'
-          void renderMermaidBlocksInContainer(container, getIsDark())
+  useEffect(() => {
+    setDraft(code)
+  }, [code])
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+    }
+  }, [])
+
+  // Serialized, theme-reactive, non-destructive Mermaid SVG rendering
+  useEffect(() => {
+    const seq = ++renderSeqRef.current
+    if (!activeCode.trim()) {
+      setSvgHtml('')
+      setRenderError(null)
+      setLoading(false)
+      return
+    }
+
+    const timer = setTimeout(() => {
+      void renderMermaidSvg(activeCode, isDark).then((res) => {
+        if (renderSeqRef.current !== seq) return
+        setLoading(false)
+        if (res.svg) {
+          setSvgHtml(res.svg)
+          setRenderError(null)
+        } else {
+          // Keep last valid SVG visible during active editing while surfacing concise syntax error
+          if (!editing) setSvgHtml('')
+          setRenderError(res.error || '无法解析 Mermaid 图表语法')
         }
-      }, editing ? 280 : 30)
-      return () => clearTimeout(timer)
-    }, [activeCode, editing])
+      })
+    }, editing ? 260 : 20)
 
-    return (
-      <NodeViewWrapper
-        contentEditable={false}
-        className="mv-rich-mermaid-card my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
-      >
-        <div className="flex items-center justify-between px-3.5 py-2 border-b border-separator bg-subtle/40">
-          <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
+    return () => {
+      renderSeqRef.current++
+      clearTimeout(timer)
+    }
+  }, [activeCode, isDark, editing])
+
+  const save = () => {
+    if (draft !== code) {
+      updateAttributes({ code: draft })
+    }
+  }
+  const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
+
+  const finish = (keepDraft: boolean) => {
+    finishing.current = true
+    if (keepDraft) save()
+    else setDraft(code)
+    setEditing(false)
+    continueAfterNode(editor, getPos())
+    finishing.current = false
+  }
+
+  return (
+    <NodeViewWrapper
+      contentEditable={false}
+      className="mv-rich-mermaid-card my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
+    >
+      <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-separator bg-subtle/40">
+        <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(activeCode).then(() => {
+                setCopied(true)
+                if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current)
+                copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
+              })
+            }}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
+              copied
+                ? 'bg-accent text-on-accent'
+                : 'text-secondary hover:bg-subtle-hover hover:text-primary'
+            }`}
+          >
+            {copied ? (
+              <Check className="w-3 h-3 mv-check-pop" strokeWidth={2.2} />
+            ) : (
+              <Copy className="w-3 h-3" strokeWidth={1.75} />
+            )}
+            <span>{copied ? '已复制' : '复制代码'}</span>
+          </button>
+
           {isEditable && (
-            <div className="flex items-center gap-1">
+            <>
               <button
                 type="button"
                 onClick={() => {
                   if (editing) {
-                    updateAttributes({ code: draft })
-                    setEditing(false)
+                    finish(true)
                   } else {
                     setEditing(true)
                   }
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-colors ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
                   editing
                     ? 'bg-accent text-on-accent'
                     : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -794,80 +1021,143 @@ const createMermaidView = (getIsDark: () => boolean): React.FC<NodeViewProps> =>
               </button>
               <button
                 type="button"
+                aria-label="删除流程图"
                 onClick={() => deleteNode()}
                 className="p-1 rounded-md text-tertiary hover:bg-danger-soft hover:text-danger transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
-            </div>
+            </>
           )}
         </div>
+      </div>
 
-        <div ref={diagramRef} className="px-4 py-4 overflow-x-auto flex justify-center">
-          <div className="mermaid-block w-full" data-mermaid={encodeURIComponent(activeCode)} />
-        </div>
+      {/* Rendered Diagram Canvas */}
+      <div
+        onDoubleClick={() => {
+          if (isEditable && !editing) setEditing(true)
+        }}
+        className="px-4 py-4 overflow-x-auto"
+      >
+        {loading && !svgHtml ? (
+          <div className="mermaid-loading text-center">正在渲染流程图…</div>
+        ) : svgHtml ? (
+          <div className="mermaid-block" dangerouslySetInnerHTML={{ __html: svgHtml }} />
+        ) : !renderError ? (
+          <div className="mermaid-loading text-center">点击「编辑图表」输入 Mermaid 流程图代码</div>
+        ) : null}
 
-        {editing && isEditable && (
-          <div className="px-3 py-2.5 border-t border-separator bg-window">
-            <textarea
-              autoFocus
-              rows={5}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
-                  e.preventDefault()
-                  updateAttributes({ code: draft })
-                  setEditing(false)
-                }
-              }}
-              className="w-full px-2.5 py-2 rounded-md border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text"
-            />
-          </div>
+        {renderError && (
+          <pre className="mermaid-error mt-2">Mermaid 语法提示：{renderError}</pre>
         )}
-      </NodeViewWrapper>
-    )
-  }
-  return MermaidBlockView
+      </div>
+
+      {editing && isEditable && (
+        <div className="px-3.5 py-3 border-t border-separator bg-window space-y-2 mv-slide-down">
+          <textarea
+            ref={inputRef}
+            aria-label="Mermaid 图表源码"
+            autoFocus
+            rows={6}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={(e) => {
+              if (!finishing.current && !e.currentTarget.closest('[data-node-view-wrapper]')?.contains(e.relatedTarget)) save()
+            }}
+            onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                e.preventDefault()
+                finish(true)
+              } else if (e.key === 'Escape') {
+                e.preventDefault()
+                finish(false)
+              }
+            }}
+            placeholder={'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]'}
+            className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
+          />
+          <div className="flex items-center justify-between text-caption text-tertiary">
+            <span>支持 flowchart / sequenceDiagram / mindmap / gantt · ⌘↵ 完成 · Esc 取消</span>
+            <button
+              type="button"
+              onClick={() => finish(true)}
+              className="px-3 py-1 rounded-md bg-accent text-on-accent font-medium"
+            >
+              完成预览
+            </button>
+          </div>
+        </div>
+      )}
+    </NodeViewWrapper>
+  )
 }
 
-export function createMermaidBlockExtension(getIsDark: () => boolean) {
-  return Node.create({
-    name: 'mermaidBlock',
-    group: 'block',
-    atom: true,
-    selectable: true,
+export const MermaidBlockExtension = Node.create({
+  name: 'mermaidBlock',
+  group: 'block',
+  atom: true,
+  selectable: true,
 
-    addAttributes() {
-      return {
-        code: {
-          default: 'flowchart LR\n    A["开始"] --> B["完成"]',
-          parseHTML: (el) => el.getAttribute('data-code') || '',
-          renderHTML: (attrs) => ({ 'data-code': attrs.code })
-        }
+  addAttributes() {
+    return {
+      code: {
+        default: 'flowchart LR\n    A["开始"] --> B["完成"]',
+        parseHTML: (el) => el.getAttribute('data-code') || '',
+        renderHTML: (attrs) => ({ 'data-code': attrs.code })
       }
-    },
-
-    parseHTML() {
-      return [{ tag: 'div[data-type="mermaid-block"]' }]
-    },
-
-    renderHTML({ HTMLAttributes }) {
-      return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'mermaid-block' })]
-    },
-
-    addNodeView() {
-      return ReactNodeViewRenderer(createMermaidView(getIsDark))
     }
-  })
-}
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="mermaid-block"]' }]
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'mermaid-block' })]
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(MermaidBlockView, {
+      stopEvent: stopInteractiveNodeViewEvent
+    })
+  }
+})
 
 // ==================== 5. Collapsible Details Block ====================
 
-const DetailsBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor }) => {
+const DetailsBlockView: React.FC<NodeViewProps> = ({
+  node,
+  updateAttributes,
+  editor,
+  getPos
+}) => {
   const [open, setOpen] = useState(true)
-  const summary = String(node.attrs.summary || '点击展开详情')
+  const storedSummary =
+    typeof node.attrs.summary === 'string' ? node.attrs.summary : '点击展开详情'
+  const [titleDraft, setTitleDraft] = useState(storedSummary)
   const isEditable = editor.isEditable
+
+  useEffect(() => {
+    setTitleDraft(storedSummary)
+  }, [storedSummary])
+
+  // Auto-expand if editor selection moves inside while collapsed so cursor never disappears
+  useEffect(() => {
+    if (open) return
+    const checkSelection = () => {
+      const pos = typeof getPos === 'function' ? getPos() : undefined
+      if (typeof pos !== 'number') return
+      const { from, to } = editor.state.selection
+      if (from > pos && to < pos + node.nodeSize) {
+        setOpen(true)
+      }
+    }
+    editor.on('selectionUpdate', checkSelection)
+    return () => {
+      editor.off('selectionUpdate', checkSelection)
+    }
+  }, [open, editor, getPos, node.nodeSize])
 
   return (
     <NodeViewWrapper className="mv-rich-details my-4 rounded-xl border border-separator bg-list/70 mv-sheen overflow-hidden">
@@ -878,25 +1168,86 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, edi
         <button
           type="button"
           aria-label={open ? '收起详情' : '展开详情'}
-          onClick={() => setOpen((v) => !v)}
-          className="w-5 h-5 flex items-center justify-center rounded-sm text-secondary hover:bg-subtle"
+          aria-expanded={open}
+          onClick={() => {
+            if (open && isEditable) {
+              const pos = getPos()
+              const { from, to } = editor.state.selection
+              if (typeof pos === 'number' && from > pos && to < pos + node.nodeSize) {
+                continueAfterNode(editor, pos)
+              }
+            }
+            setOpen(!open)
+          }}
+          className="w-5 h-5 flex items-center justify-center rounded-sm text-secondary hover:bg-subtle transition-colors active:scale-90"
         >
-          {open ? (
-            <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
-          )}
+          <ChevronRight
+            className="w-3.5 h-3.5 mv-chevron"
+            data-open={open}
+            strokeWidth={2}
+          />
         </button>
         <input
           disabled={!isEditable}
-          value={summary}
-          onChange={(e) => updateAttributes({ summary: e.target.value })}
-          onMouseDown={(e) => e.stopPropagation()}
-          className="flex-1 bg-transparent text-callout font-medium text-primary focus:outline-none select-text"
+          value={titleDraft}
+          placeholder="输入折叠标题…"
+          onChange={(e) => {
+            setTitleDraft(e.target.value)
+            updateAttributes({ summary: e.target.value })
+          }}
+          onBlur={() => {
+            if (!titleDraft.trim()) {
+              setTitleDraft('点击展开详情')
+              updateAttributes({ summary: '点击展开详情' })
+            }
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              const wasClosed = !open
+              setOpen(true)
+              const pos = getPos()
+              if (typeof pos === 'number') {
+                const moveFocus = () => {
+                  if (editor.isDestroyed || editor.view.isDestroyed) return
+                  const { state, view } = editor
+                  const curNode = state.doc.nodeAt(pos)
+                  if (!curNode) return
+                  const selection = Selection.findFrom(state.doc.resolve(pos + 1), 1, true)
+                  if (selection && selection.from < pos + curNode.nodeSize - 1) {
+                    view.dispatch(state.tr.setSelection(selection).scrollIntoView())
+                    editor.commands.focus()
+                  } else {
+                    continueAfterNode(editor, pos)
+                  }
+                }
+                if (wasClosed) requestAnimationFrame(moveFocus)
+                else moveFocus()
+              }
+            }
+          }}
+          className="flex-1 bg-transparent text-callout font-medium text-primary placeholder:text-tertiary focus:outline-none select-text"
         />
+        {isEditable && (
+          <button
+            type="button"
+            aria-label="在折叠卡片后继续编辑"
+            title="在下方继续 (⌘↵)"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => continueAfterNode(editor, getPos())}
+            className="p-1 rounded-md text-secondary hover:bg-subtle hover:text-primary transition-colors active:scale-90"
+          >
+            <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </button>
+        )}
       </div>
-      <div className={open ? 'px-4 py-3' : 'hidden'}>
-        <NodeViewContent className="mv-rich-details-body" />
+      <div className="mv-accordion" data-open={open} inert={!open} aria-hidden={!open}>
+        <div className="mv-accordion-inner">
+          <div className="px-4 py-3">
+            <NodeViewContent className="mv-rich-details-body" />
+          </div>
+        </div>
       </div>
     </NodeViewWrapper>
   )
@@ -907,12 +1258,13 @@ export const DetailsBlockExtension = Node.create({
   group: 'block',
   content: 'block+',
   defining: true,
+  isolating: true,
 
   addAttributes() {
     return {
       summary: {
         default: '点击展开详情',
-        parseHTML: (el) => el.getAttribute('data-summary') || '点击展开详情',
+        parseHTML: (el) => el.getAttribute('data-summary') ?? '点击展开详情',
         renderHTML: (attrs) => ({ 'data-summary': attrs.summary })
       }
     }
@@ -927,7 +1279,9 @@ export const DetailsBlockExtension = Node.create({
   },
 
   addNodeView() {
-    return ReactNodeViewRenderer(DetailsBlockView)
+    return ReactNodeViewRenderer(DetailsBlockView, {
+      stopEvent: stopInteractiveNodeViewEvent
+    })
   }
 })
 
@@ -995,7 +1349,9 @@ export function createWikiLinkExtension(onOpenWikiLink: (title: string) => void)
     },
 
     addNodeView() {
-      return ReactNodeViewRenderer(createWikiLinkView(onOpenWikiLink))
+      return ReactNodeViewRenderer(createWikiLinkView(onOpenWikiLink), {
+        stopEvent: stopInteractiveNodeViewEvent
+      })
     }
   })
 }
@@ -1026,7 +1382,7 @@ const createVaultImageView = (
             e.preventDefault()
             onOpenImageLightbox(resolvedSrc)
           }}
-          className="max-w-full max-h-[480px] rounded-xl border border-separator object-contain cursor-zoom-in block shadow-sm"
+          className="max-w-full max-h-[480px] rounded-xl border border-separator object-contain cursor-zoom-in block shadow-sm transition-transform duration-200 hover:scale-[1.006]"
         />
         <span className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
           <button
@@ -1078,7 +1434,9 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
       }
     },
     addNodeView() {
-      return ReactNodeViewRenderer(createVaultImageView(onOpenImageLightbox))
+      return ReactNodeViewRenderer(createVaultImageView(onOpenImageLightbox), {
+        stopEvent: stopInteractiveNodeViewEvent
+      })
     }
   }).configure({
     inline: true,
@@ -1115,12 +1473,41 @@ export const AlignedTableHeader = TableHeader.extend({
   }
 })
 
+// ==================== 9. Safe Blockquote & Shift-Only HardBreak ====================
+
+/**
+ * Isolated Blockquote without Tiptap's default Backspace rule that lifts/splits paragraph 2+
+ * out of the quote. Enter/Backspace/Mod-Enter/Arrow behavior is unified in UnifiedBlockKeymapExtension.
+ */
+export const SafeBlockquoteExtension = Blockquote.extend({
+  isolating: true,
+  addKeyboardShortcuts() {
+    return {
+      'Mod-Shift-b': () => this.editor.commands.toggleBlockquote()
+    }
+  }
+})
+
+/**
+ * Keeps Shift-Enter for inline soft line breaks while freeing Mod-Enter (⌘↵)
+ * for universally exiting Callout / Details / CodeBlock / Blockquote / Table cards.
+ */
+export const ShiftOnlyHardBreakExtension = HardBreak.extend({
+  addKeyboardShortcuts() {
+    return {
+      'Shift-Enter': () => this.editor.commands.setHardBreak()
+    }
+  }
+})
+
 // ==================== Extension Assembler ====================
 
 export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
   return [
     StarterKit.configure({
       codeBlock: false,
+      blockquote: false,
+      hardBreak: false,
       link: {
         openOnClick: false,
         autolink: true,
@@ -1129,12 +1516,16 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
         }
       }
     }),
+    SafeBlockquoteExtension,
+    ShiftOnlyHardBreakExtension,
+    UnifiedBlockKeymapExtension,
     Highlight.configure({ multicolor: false }),
+    FindHighlightExtension,
     createCodeBlockCardExtension(callbacks.onToast),
     CalloutExtension,
     MathBlockExtension,
     MathInlineExtension,
-    createMermaidBlockExtension(callbacks.getIsDark),
+    MermaidBlockExtension,
     DetailsBlockExtension,
     createWikiLinkExtension(callbacks.onOpenWikiLink),
     createVaultImageExtension(callbacks.onOpenImageLightbox),
@@ -1146,7 +1537,6 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     AlignedTableCell,
     Placeholder.configure({
       placeholder: '开始书写，输入 / 快速插入标题、代码块或表格…'
-    }),
-    TrailingNode
+    })
   ]
 }

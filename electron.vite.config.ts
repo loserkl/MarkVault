@@ -57,6 +57,28 @@ export default defineConfig({
         '@shared': resolve('src/shared')
       }
     },
-    plugins: [react()]
+    plugins: [react(), {
+      name: 'markvault-renderer-csp',
+      apply: 'build',
+      transformIndexHtml() {
+        return [{
+          tag: 'meta',
+          attrs: {
+            'http-equiv': 'Content-Security-Policy',
+            content: [
+              "default-src 'none'",
+              "script-src 'self'",
+              "style-src 'self' 'unsafe-inline'",
+              "img-src 'self' vault-asset: data: blob: http: https:",
+              "font-src 'self' data:",
+              "connect-src 'self'",
+              "base-uri 'none'",
+              "form-action 'none'"
+            ].join('; ')
+          },
+          injectTo: 'head-prepend'
+        }]
+      }
+    }]
   }
 })

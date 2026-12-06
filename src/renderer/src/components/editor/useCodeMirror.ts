@@ -126,6 +126,7 @@ export function useCodeMirror(params: {
   } = params
 
   const viewRef = useRef<EditorView | null>(null)
+  const lastEmittedMdRef = useRef<string>(note?.contentMd ?? '')
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null)
 
@@ -275,7 +276,9 @@ export function useCodeMirror(params: {
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            onChangeRef.current(update.state.doc.toString())
+            const nextMd = update.state.doc.toString()
+            lastEmittedMdRef.current = nextMd
+            onChangeRef.current(nextMd)
           }
 
           if (update.docChanged || update.selectionSet) {
@@ -322,6 +325,7 @@ export function useCodeMirror(params: {
         }),
         EditorView.domEventHandlers({
           keydown: (event, view) => {
+            if (event.isComposing || event.keyCode === 229) return false
             const menu = slashMenuRef.current
             if (!menu) return false
             const q = menu.query.trim().toLowerCase()
@@ -403,9 +407,11 @@ export function useCodeMirror(params: {
 
     const view = new EditorView({ state, parent: containerRef.current })
     viewRef.current = view
+    lastEmittedMdRef.current = note.contentMd
 
     const onScroll = () => {
       setSelectionBubble(null)
+      setSlashMenu(null)
       syncPreviewToEditorScroll(view)
     }
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
@@ -415,14 +421,16 @@ export function useCodeMirror(params: {
       view.destroy()
       viewRef.current = null
     }
-  }, [note?.id, note?.isDeleted, enabled, livePreview, isDark])
+  }, [note?.id, note?.isDeleted, enabled, livePreview])
 
-  // Sync external updates (e.g. remote sync reload) while preserving approximate line position
+  // Sync external updates (e.g. remote sync reload) while avoiding echo overwrite during fast typing
   useEffect(() => {
     const view = viewRef.current
     if (!view || !note) return
+    if (note.contentMd === lastEmittedMdRef.current) return
     const currentDoc = view.state.doc.toString()
     if (currentDoc !== note.contentMd) {
+      lastEmittedMdRef.current = note.contentMd
       const oldLineNum = view.state.doc.lineAt(view.state.selection.main.head).number
       view.dispatch({
         changes: { from: 0, to: currentDoc.length, insert: note.contentMd }

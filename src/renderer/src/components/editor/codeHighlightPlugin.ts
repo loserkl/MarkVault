@@ -17,7 +17,12 @@ interface HastNode {
 }
 
 const spanCache = new Map<string, HighlightSpan[]>()
-const MAX_CACHE = 300
+const MAX_CACHE = 180
+const MAX_CACHED_CODE_LEN = 32_000
+
+export function clearCodeHighlightCache(): void {
+  spanCache.clear()
+}
 
 function collectSpans(
   nodes: HastNode[],
@@ -50,9 +55,16 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   const lang = rawLang.trim().toLowerCase()
   if (lang === 'text' || lang === 'plaintext') return []
 
-  const cacheKey = `${lang || 'auto'}\0${code}`
-  const cached = spanCache.get(cacheKey)
-  if (cached) return cached
+  const cacheKey = code.length <= MAX_CACHED_CODE_LEN ? `${lang || 'auto'}\0${code}` : null
+  if (cacheKey) {
+    const cached = spanCache.get(cacheKey)
+    if (cached) {
+      // Refresh LRU position
+      spanCache.delete(cacheKey)
+      spanCache.set(cacheKey, cached)
+      return cached
+    }
+  }
 
   let tree: { children?: HastNode[] } | null = null
   try {
@@ -70,11 +82,13 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
     collectSpans(tree.children, [], spans, { offset: 0 })
   }
 
-  if (spanCache.size >= MAX_CACHE) {
-    const oldest = spanCache.keys().next().value
-    if (oldest) spanCache.delete(oldest)
+  if (cacheKey) {
+    if (spanCache.size >= MAX_CACHE) {
+      const oldest = spanCache.keys().next().value
+      if (oldest) spanCache.delete(oldest)
+    }
+    spanCache.set(cacheKey, spans)
   }
-  spanCache.set(cacheKey, spans)
   return spans
 }
 

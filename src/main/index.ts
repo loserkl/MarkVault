@@ -4,6 +4,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ClipboardItem,
   dialog,
   ipcMain,
   Menu,
@@ -45,7 +46,8 @@ import {
   importWordFiles,
   renderNoteToStandaloneHtml
 } from './core/converter'
-import { resolveInsideVault, sanitizeFileName } from './core/pathUtils'
+import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
+import { sanitizeNoteHtml } from '../shared/noteHtml'
 
 // Process-level resilience: never crash mid-write on unexpected transient errors
 process.on('uncaughtException', (err) => {
@@ -61,14 +63,13 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'vault-asset',
     privileges: {
       standard: true,
-      secure: true,
-      supportFetchAPI: true,
-      corsEnabled: true
+      secure: true
     }
   }
 ])
 
 let mainWindow: BrowserWindow | null = null
+let rendererEntryUrl = ''
 let configStore: ConfigStore
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
@@ -104,7 +105,8 @@ function createOsCryptoAdapter(): SecretCryptoAdapter {
   return {
     isAvailable: () => {
       try {
-        return safeStorage.isEncryptionAvailable()
+        return safeStorage.isEncryptionAvailable() &&
+          (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text')
       } catch {
         return false
       }
@@ -313,7 +315,7 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu:action', 'view-edit')
         },
         {
-          label: '双栏视图',
+          label: '源码视图',
           accelerator: 'CmdOrCtrl+2',
           click: () => sendToRenderer('menu:action', 'view-split')
         },
@@ -324,7 +326,7 @@ function buildAppMenu(): void {
         },
         { type: 'separator' },
         {
-          label: '专注模式',
+          label: '收起 / 展开侧边栏',
           accelerator: 'CmdOrCtrl+\\',
           click: () => sendToRenderer('menu:action', 'toggle-zen')
         },
@@ -398,7 +400,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     title: 'MarkVault',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1e1e1e' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#15161a' : '#ffffff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
@@ -409,7 +411,7 @@ function createWindow(): void {
         }),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       contextIsolation: true,
       nodeIntegration: false
     }
@@ -429,36 +431,71 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
-  mainWindow.webContents.setWindowOpenHandler((details) => {
-    void shell.openExternal(details.url)
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    const devEntry = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+    if (devEntry && targetUrl.startsWith(devEntry)) return
+    if (targetUrl.startsWith('file://')) return
+    event.preventDefault()
+    try {
+      const { protocol } = new URL(targetUrl)
+      if (protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:') {
+        void shell.openExternal(targetUrl).catch(() => undefined)
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  })
+  mainWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  mainWindow.webContents.on('will-redirect', (event) => event.preventDefault())
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const scheme = URL.parse(url)?.protocol
+    if (scheme === 'https:' || scheme === 'http:' || scheme === 'mailto:') {
+      void shell.openExternal(url).catch(() => undefined)
+    }
     return { action: 'deny' }
   })
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
-  } else {
-    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
-  }
+  const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+  rendererEntryUrl = new URL(devUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html'))).href
+  void mainWindow.loadURL(rendererEntryUrl)
+}
+
+function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame
+  return Boolean(
+    mainWindow &&
+    !mainWindow.isDestroyed() &&
+    event.sender === mainWindow.webContents &&
+    frame &&
+    frame === mainWindow.webContents.mainFrame &&
+    frame.url.split('#', 1)[0] === rendererEntryUrl.split('#', 1)[0]
+  )
 }
 
 function registerIpcHandlers(): void {
+  const handle = (channel: string, listener: Parameters<typeof ipcMain.handle>[1]): void => {
+    ipcMain.handle(channel, (event, ...args) => {
+      if (!isAppRenderer(event)) throw new Error('此页面无权访问 MarkVault')
+      return listener(event, ...args)
+    })
+  }
   // ==================== App & Vault ====================
-  ipcMain.handle('app:get-config', () => configStore.getAppConfig())
+  handle('app:get-config', () => configStore.getAppConfig())
 
-  ipcMain.handle('app:set-theme', (_e, theme: ThemeMode) => {
+  handle('app:set-theme', (_e, theme: ThemeMode) => {
     configStore.setTheme(theme)
     nativeTheme.themeSource = theme
     return configStore.getAppConfig()
   })
 
-  ipcMain.handle('app:set-device-name', (_e, name: string) => {
+  handle('app:set-device-name', (_e, name: string) => {
     configStore.setDeviceName(name)
     return configStore.getAppConfig()
   })
 
-  ipcMain.handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
+  handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
 
-  ipcMain.handle('vault:pick-folder', async (_e, title = '选择笔记仓库文件夹') => {
+  handle('vault:pick-folder', async (_e, title = '选择笔记仓库文件夹') => {
     const res = await dialog.showOpenDialog(mainWindow!, {
       title,
       properties: ['openDirectory', 'createDirectory']
@@ -467,21 +504,21 @@ function registerIpcHandlers(): void {
     return res.filePaths[0]
   })
 
-  ipcMain.handle('vault:close', () => {
+  handle('vault:close', () => {
     closeActiveVault()
     configStore.setCurrentVaultPath(null)
     return true
   })
 
-  ipcMain.handle('vault:open-in-os', () => {
+  handle('vault:open-in-os', () => {
     const db = requireDb()
     void shell.openPath(db.paths.root)
     return true
   })
 
-  ipcMain.handle('vault:stats', () => requireDb().getStats())
+  handle('vault:stats', () => requireDb().getStats())
 
-  ipcMain.handle('vault:cleanup-orphans', () =>
+  handle('vault:cleanup-orphans', () =>
     runDbWrite(() => {
       const db = requireDb()
       const res = db.cleanupOrphanAttachments()
@@ -490,13 +527,13 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('vault:health-check', () => requireDb().runHealthCheck())
+  handle('vault:health-check', () => requireDb().runHealthCheck())
 
-  ipcMain.handle('vault:list-backups', () => requireDb().listLocalBackups())
+  handle('vault:list-backups', () => requireDb().listLocalBackups())
 
-  ipcMain.handle('vault:create-backup', () => requireDb().createLocalBackup('manual'))
+  handle('vault:create-backup', () => requireDb().createLocalBackup('manual'))
 
-  ipcMain.handle('vault:export-sqlite-backup', async () => {
+  handle('vault:export-sqlite-backup', async () => {
     const db = requireDb()
     const res = await dialog.showSaveDialog(mainWindow!, {
       title: '导出 SQLite 完整安全备份',
@@ -507,7 +544,7 @@ function registerIpcHandlers(): void {
     return db.exportDatabaseBackup(res.filePath)
   })
 
-  ipcMain.handle('vault:restore-sqlite-backup', async (_e, specificPath?: string) => {
+  handle('vault:restore-sqlite-backup', async (_e, specificPath?: string) => {
     const db = requireDb()
     let targetPath = specificPath
     if (!targetPath) {
@@ -528,9 +565,9 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Folders ====================
-  ipcMain.handle('folders:list', () => requireDb().listFolders())
+  handle('folders:list', () => requireDb().listFolders())
 
-  ipcMain.handle('folders:create', (_e, name: string, parentId: string | null) =>
+  handle('folders:create', (_e, name: string, parentId: string | null) =>
     runDbWrite(() => {
       const folder = requireDb().createFolder(name, parentId)
       activeSync?.notifyLocalChange()
@@ -538,7 +575,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('folders:rename', (_e, id: string, name: string) =>
+  handle('folders:rename', (_e, id: string, name: string) =>
     runDbWrite(() => {
       const folder = requireDb().renameFolder(id, name)
       activeSync?.notifyLocalChange()
@@ -546,7 +583,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('folders:delete', (_e, id: string) =>
+  handle('folders:delete', (_e, id: string) =>
     runDbWrite(() => {
       requireDb().deleteFolder(id)
       activeSync?.notifyLocalChange()
@@ -555,11 +592,11 @@ function registerIpcHandlers(): void {
   )
 
   // ==================== Notes ====================
-  ipcMain.handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
+  handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
 
-  ipcMain.handle('notes:get', (_e, id: string) => requireDb().getNote(id))
+  handle('notes:get', (_e, id: string) => requireDb().getNote(id))
 
-  ipcMain.handle(
+  handle(
     'notes:create',
     (_e, input: { folderId?: string | null; title?: string; contentMd?: string }) =>
       runDbWrite(() => {
@@ -569,7 +606,7 @@ function registerIpcHandlers(): void {
       })
   )
 
-  ipcMain.handle('notes:update', (_e, id: string, patch: NoteUpdatePatch) =>
+  handle('notes:update', (_e, id: string, patch: NoteUpdatePatch) =>
     runDbWrite(() => {
       const note = requireDb().updateNote(id, patch)
       activeSync?.notifyLocalChange()
@@ -577,7 +614,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle(
+  handle(
     'notes:update-checked',
     (_e, id: string, patch: NoteUpdatePatch, baseRevision?: number) =>
       runDbWrite(() => {
@@ -587,7 +624,7 @@ function registerIpcHandlers(): void {
       })
   )
 
-  ipcMain.handle('notes:delete', (_e, id: string) =>
+  handle('notes:delete', (_e, id: string) =>
     runDbWrite(() => {
       requireDb().softDeleteNote(id)
       activeSync?.notifyLocalChange()
@@ -595,7 +632,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('notes:restore', (_e, id: string) =>
+  handle('notes:restore', (_e, id: string) =>
     runDbWrite(() => {
       const note = requireDb().restoreNote(id)
       activeSync?.notifyLocalChange()
@@ -603,7 +640,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('notes:empty-trash', () =>
+  handle('notes:empty-trash', () =>
     runDbWrite(() => {
       const count = requireDb().emptyTrash()
       activeSync?.notifyLocalChange()
@@ -611,7 +648,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle(
+  handle(
     'notes:resolve-conflict',
     (_e, conflictNoteId: string, action: 'keep_as_normal' | 'delete') =>
       runDbWrite(() => {
@@ -621,11 +658,11 @@ function registerIpcHandlers(): void {
       })
   )
 
-  ipcMain.handle('conflict:get-pair', (_e, copyId: string) =>
+  handle('conflict:get-pair', (_e, copyId: string) =>
     requireDb().getConflictPair(copyId)
   )
 
-  ipcMain.handle('conflict:resolve', (_e, copyId: string, resolution: ConflictResolution) =>
+  handle('conflict:resolve', (_e, copyId: string, resolution: ConflictResolution) =>
     runDbWrite(() => {
       const note = requireDb().resolveConflictPair(copyId, resolution)
       activeSync?.notifyLocalChange()
@@ -633,14 +670,14 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('shell:show-item-in-folder', (_e, filePath: string) => {
+  handle('shell:show-item-in-folder', (_e, filePath: string) => {
     shell.showItemInFolder(filePath)
     return true
   })
 
-  ipcMain.handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
+  handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
 
-  ipcMain.handle('notes:duplicate', (_e, id: string) =>
+  handle('notes:duplicate', (_e, id: string) =>
     runDbWrite(() => {
       const copy = requireDb().duplicateNote(id)
       activeSync?.notifyLocalChange()
@@ -648,9 +685,9 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
+  handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
 
-  ipcMain.handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) =>
+  handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) =>
     runDbWrite(() => {
       const db = requireDb()
       const existing = db.findNoteByTitle(title)
@@ -665,18 +702,21 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('clipboard:write-rich', (_e, html: string, text: string) => {
-    clipboard.write({ html, text })
+  handle('clipboard:write-rich', async (_e, html: string, text: string) => {
+    await clipboard.write([new ClipboardItem({
+      'text/html': sanitizeNoteHtml(html, { vaultPreview: true }),
+      'text/plain': text
+    })])
     return true
   })
 
-  ipcMain.handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
+  handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
 
-  ipcMain.handle('notes:save-version', (_e, noteId: string, reason?: string) =>
+  handle('notes:save-version', (_e, noteId: string, reason?: string) =>
     requireDb().saveManualNoteVersion(noteId, reason)
   )
 
-  ipcMain.handle('notes:restore-version', (_e, noteId: string, versionId: number) =>
+  handle('notes:restore-version', (_e, noteId: string, versionId: number) =>
     runDbWrite(() => {
       const note = requireDb().restoreNoteVersion(noteId, versionId)
       activeSync?.notifyLocalChange()
@@ -685,9 +725,9 @@ function registerIpcHandlers(): void {
   )
 
   // ==================== Tags ====================
-  ipcMain.handle('tags:list', () => requireDb().listTags())
+  handle('tags:list', () => requireDb().listTags())
 
-  ipcMain.handle('tags:create-and-attach', (_e, noteId: string, tagName: string, color?: string) =>
+  handle('tags:create-and-attach', (_e, noteId: string, tagName: string, color?: string) =>
     runDbWrite(() => {
       const db = requireDb()
       const tag = db.createOrGetTag(tagName, color)
@@ -697,7 +737,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('tags:detach', (_e, noteId: string, tagId: string) =>
+  handle('tags:detach', (_e, noteId: string, tagId: string) =>
     runDbWrite(() => {
       requireDb().removeTagFromNote(noteId, tagId)
       activeSync?.notifyLocalChange()
@@ -705,7 +745,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('tags:rename', (_e, tagId: string, newName: string, color?: string) =>
+  handle('tags:rename', (_e, tagId: string, newName: string, color?: string) =>
     runDbWrite(() => {
       const tag = requireDb().renameTag(tagId, newName, color)
       activeSync?.notifyLocalChange()
@@ -713,7 +753,7 @@ function registerIpcHandlers(): void {
     })
   )
 
-  ipcMain.handle('tags:delete', (_e, tagId: string) =>
+  handle('tags:delete', (_e, tagId: string) =>
     runDbWrite(() => {
       requireDb().deleteTag(tagId)
       activeSync?.notifyLocalChange()
@@ -722,7 +762,7 @@ function registerIpcHandlers(): void {
   )
 
   // ==================== Attachments (Clipboard Paste / Image Insert) ====================
-  ipcMain.handle(
+  handle(
     'attachments:save-buffer',
     (_e, dataBase64: string, originalName: string, mimeType?: string) =>
       runDbWrite(() => {
@@ -734,7 +774,7 @@ function registerIpcHandlers(): void {
       })
   )
 
-  ipcMain.handle('attachments:pick-and-save', async () => {
+  handle('attachments:pick-and-save', async () => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '选择要插入的图片',
@@ -753,7 +793,7 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Import / Export ====================
-  ipcMain.handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
+  handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '万能导入：选择 Word / Excel / PDF / HTML / RTF / Markdown / TXT',
@@ -778,7 +818,7 @@ function registerIpcHandlers(): void {
     })
   })
 
-  ipcMain.handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
+  handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '选择 Word 文档导入为 Markdown',
@@ -793,7 +833,7 @@ function registerIpcHandlers(): void {
     })
   })
 
-  ipcMain.handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
+  handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '选择 Excel / CSV 表格导入为 Markdown 表格',
@@ -808,7 +848,7 @@ function registerIpcHandlers(): void {
     })
   })
 
-  ipcMain.handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
+  handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '选择 PDF 文档提取文本导入为 Markdown',
@@ -823,7 +863,7 @@ function registerIpcHandlers(): void {
     })
   })
 
-  ipcMain.handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
+  handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
       title: '选择 HTML 网页或 RTF 富文本导入',
@@ -853,7 +893,7 @@ function registerIpcHandlers(): void {
     })
   })
 
-  ipcMain.handle(
+  handle(
     'import:md-files-dialog',
     async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const db = requireDb()
@@ -873,7 +913,7 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle(
+  handle(
     'import:md-folder-dialog',
     async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const db = requireDb()
@@ -892,7 +932,7 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle(
+  handle(
     'import:dropped-paths',
     async (_e, filePaths: string[], targetFolderId: string | null) =>
       runDbWrite(async () => {
@@ -903,7 +943,7 @@ function registerIpcHandlers(): void {
       })
   )
 
-  ipcMain.handle(
+  handle(
     'export:note',
     async (_e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
       const db = requireDb()
@@ -949,7 +989,7 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.handle('export:vault-zip', async (_e, folderId: string | null) => {
+  handle('export:vault-zip', async (_e, folderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showSaveDialog(mainWindow!, {
       title: folderId ? '导出文件夹为 Markdown 压缩包' : '导出全部笔记为 Markdown 压缩包',
@@ -962,19 +1002,19 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Git Sync & New-Computer Restore ====================
-  ipcMain.handle('git:get-config', () => {
+  handle('git:get-config', () => {
     const db = requireDb()
     return configStore.getGitConfig(db.paths.root)
   })
 
-  ipcMain.handle('git:update-config', (_e, patch: GitConfigUpdate) => {
+  handle('git:update-config', (_e, patch: GitConfigUpdate) => {
     const db = requireDb()
     const updated = configStore.updateGitConfig(db.paths.root, patch)
     activeSync?.onConfigUpdated()
     return updated
   })
 
-  ipcMain.handle(
+  handle(
     'git:test-connection',
     async (
       _e,
@@ -994,27 +1034,28 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.on('sync:flush-ack', (_e, requestId: string) => {
+  ipcMain.on('sync:flush-ack', (event, requestId: string) => {
+    if (!isAppRenderer(event)) return
     const resolver = pendingFlushResolvers.get(requestId)
     if (resolver) resolver()
   })
 
-  ipcMain.handle('git:sync-now', async () => {
+  handle('git:sync-now', async () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.syncNow('manual')
   })
 
-  ipcMain.handle('git:pause', () => {
+  handle('git:pause', () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.pause()
   })
 
-  ipcMain.handle('git:resume', () => {
+  handle('git:resume', () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.resume()
   })
 
-  ipcMain.handle('git:status', () => {
+  handle('git:status', () => {
     if (!activeSync) {
       return {
         state: 'unconfigured',
@@ -1034,14 +1075,14 @@ function registerIpcHandlers(): void {
     return activeSync.getStatus()
   })
 
-  ipcMain.handle('git:logs', () => requireDb().listSyncLogs(50))
+  handle('git:logs', () => requireDb().listSyncLogs(50))
 
-  ipcMain.handle('git:compress-history', async () => {
+  handle('git:compress-history', async () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.compressGitHistory()
   })
 
-  ipcMain.handle('git:clone-vault', async (_e, params: CloneVaultParams) => {
+  handle('git:clone-vault', async (_e, params: CloneVaultParams) => {
     const { vaultPath } = await cloneVaultFromGit(params)
     // Persist the remote config + token right away so new machine is immediately sync-ready!
     configStore.updateGitConfig(vaultPath, {
@@ -1062,18 +1103,31 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = configStore.getAppConfig().theme
 
   // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
-  protocol.handle('vault-asset', (request) => {
+  protocol.handle('vault-asset', async (request) => {
     if (!activeDb) {
       return new Response('No active vault', { status: 404 })
     }
     try {
       const url = new URL(request.url)
-      const relPath = decodeURIComponent(url.pathname).replace(/^\/+/, '')
-      const fullPath = resolveInsideVault(activeDb.paths.root, relPath)
-      if (!fs.existsSync(fullPath)) {
+      if (url.host !== 'vault' || url.username || url.password || request.method !== 'GET') {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const relPath = decodeURIComponent(url.pathname.slice(1))
+      const fullPath = resolveVaultAssetPath(activeDb.paths.root, relPath)
+      const mime = mimeTypeFromExt(path.extname(fullPath))
+      if (!mime.startsWith('image/') || !fs.statSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
         return new Response('Asset not found', { status: 404 })
       }
-      return net.fetch(pathToFileURL(fullPath).toString())
+      const file = await net.fetch(pathToFileURL(fullPath).href)
+      return new Response(file.body, {
+        status: file.status,
+        headers: {
+          'Content-Type': mime,
+          'Content-Security-Policy': "default-src 'none'; sandbox",
+          'X-Content-Type-Options': 'nosniff',
+          'Cache-Control': 'no-store'
+        }
+      })
     } catch {
       return new Response('Forbidden', { status: 403 })
     }
