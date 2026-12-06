@@ -18,6 +18,7 @@ import type {
   PublishTheme,
   Tag
 } from '@shared/types'
+import { usePref } from '../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
 import {
@@ -163,9 +164,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   focusTrigger
 }) => {
   // Keep the floating formatting controls visible unless explicitly collapsed.
-  const [showFormatBar, setShowFormatBar] = useState<boolean>(
-    () => localStorage.getItem('mv:formatBar') !== '0'
-  )
+  const [showFormatBar, setShowFormatBar] = usePref('formatBar')
   const [showOutline, setShowOutline] = useState<boolean>(
     () => localStorage.getItem('mv:showOutline') === '1'
   )
@@ -202,18 +201,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     noteId: string
     items: TocHeading[]
   }>({ noteId: '', items: [] })
-  const [fontStyle, setFontStyle] = useState<EditorFontStyle>(
-    () => (localStorage.getItem('mv:fontStyle') as EditorFontStyle) || 'sans'
-  )
-  const [fontSize, setFontSize] = useState<number>(
-    () => Number(localStorage.getItem('mv:fontSize')) || 15
-  )
-  const [typewriterMode, setTypewriterMode] = useState<boolean>(
-    () => localStorage.getItem('mv:typewriterMode') === '1'
-  )
-  const [paragraphFocus, setParagraphFocus] = useState<boolean>(
-    () => localStorage.getItem('mv:paragraphFocus') === '1'
-  )
+  const [fontStyle, setFontStyle] = usePref('fontStyle')
+  const [fontSize, setFontSize] = usePref('fontSize')
+  const [typewriterMode, setTypewriterMode] = usePref('typewriterMode')
+  const [paragraphFocus, setParagraphFocus] = usePref('paragraphFocus')
 
   const richRef = useRef<RichEditorHandle | null>(null)
   const splitRef = useRef<SplitCodeEditorHandle | null>(null)
@@ -339,13 +330,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }, [tagInput, addingTag])
 
   useEffect(() => {
-    localStorage.setItem('mv:fontStyle', fontStyle)
-    localStorage.setItem('mv:fontSize', String(fontSize))
-    localStorage.setItem('mv:formatBar', showFormatBar ? '1' : '0')
     localStorage.setItem('mv:showOutline', showOutline ? '1' : '0')
-    localStorage.setItem('mv:typewriterMode', typewriterMode ? '1' : '0')
-    localStorage.setItem('mv:paragraphFocus', paragraphFocus ? '1' : '0')
-  }, [fontStyle, fontSize, showFormatBar, showOutline, typewriterMode, paragraphFocus])
+  }, [showOutline])
 
   useEffect(() => {
     if (!lightboxSrc) return

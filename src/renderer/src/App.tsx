@@ -40,6 +40,9 @@ import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
+import { getPref, usePref } from './utils/prefs'
+import { shortcut } from './data/shortcuts'
+import { ShortcutSheet } from './components/ShortcutSheet'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { NoteTemplate } from './data/templates'
@@ -111,7 +114,12 @@ export default function App() {
   // Workspace layout
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const toggleSidebar = useCallback(() => setSidebarOpen(v => !v), [])
-  const [viewMode, setViewModeState] = useState<EditorViewMode>('edit')
+  const [defaultView] = usePref('defaultView')
+  const [viewMode, setViewModeState] = useState<EditorViewMode>(defaultView)
+  useEffect(() => {
+    commitFocusedNodeViewDraft()
+    setViewModeState(defaultView)
+  }, [defaultView])
   const setViewMode = useCallback((mode: EditorViewMode) => {
     commitFocusedNodeViewDraft()
     setViewModeState(mode)
@@ -164,6 +172,7 @@ export default function App() {
   const [expandSyncLogs, setExpandSyncLogs] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [helpTab, setHelpTab] = useState<HelpTab>('quickstart')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
@@ -332,7 +341,8 @@ export default function App() {
     const setWidth = compact ? setSidebarNarrowWidth : setSidebarWidth
     let pendingWidth = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
     const onMove = (e: MouseEvent) => {
-      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - 56 - 480, e.clientX - 56))
+      const railWidth = getPref('railLabels') ? 180 : 56
+      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - railWidth - 480, e.clientX - railWidth))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -399,7 +409,7 @@ export default function App() {
     async (explicitFolderId?: string | null) => {
       if (!(await flushPendingSave())) return
       const folderId =
-        explicitFolderId !== undefined ? explicitFolderId : getCurrentTargetFolderId()
+        explicitFolderId !== undefined ? explicitFolderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
       const curSel = selectionRef.current
       if (curSel.type === 'trash' || curSel.type === 'conflicts') {
         setSelection({ type: 'tree' })
@@ -419,7 +429,7 @@ export default function App() {
   const handleCreateNoteWithTitle = useCallback(
     async (title: string) => {
       if (!(await flushPendingSave())) return
-      const folderId = getCurrentTargetFolderId()
+      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
       const curSel = selectionRef.current
       if (curSel.type === 'trash' || curSel.type === 'conflicts') {
         setSelection({ type: 'tree' })
@@ -440,7 +450,7 @@ export default function App() {
   const handleCreateFromTemplate = useCallback(
     async (tpl: NoteTemplate) => {
       if (!(await flushPendingSave())) return
-      const folderId = getCurrentTargetFolderId()
+      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
       const curSel = selectionRef.current
       if (curSel.type === 'trash' || curSel.type === 'conflicts') {
         setSelection({ type: 'tree' })
@@ -488,7 +498,7 @@ export default function App() {
   const handleCreateNoteFromAi = useCallback(
     async (title: string, contentMd: string) => {
       if (!(await flushPendingSave())) return
-      const folderId = getCurrentTargetFolderId()
+      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
       const curSel = selectionRef.current
       if (curSel.type === 'trash' || curSel.type === 'conflicts') {
         setSelection({ type: 'tree' })
@@ -1401,7 +1411,7 @@ export default function App() {
         label: '新建笔记',
         description: '在当前目录创建空白 Markdown 笔记',
         keywords: 'new note create 新建 笔记 写作',
-        shortcut: formatShortcut('Mod+N', mac),
+        shortcut: formatShortcut(shortcut('newNote'), mac),
         icon: <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => void handleCreateNote()
       },
@@ -1411,7 +1421,7 @@ export default function App() {
         label: aiPanelOpen ? '关闭 AI 写作助手' : '打开 AI 写作助手',
         description: '结合当前笔记润色文采、提炼摘要、续写灵感或自由对话',
         keywords: 'ai assistant chat deepseek openai ollama 写作 助手 润色 总结 翻译',
-        shortcut: formatShortcut('Mod+J', mac),
+        shortcut: formatShortcut(shortcut('ai'), mac),
         icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: handleToggleAiPanel
       },
@@ -1421,7 +1431,7 @@ export default function App() {
         label: '打开今日日记',
         description: '快速记录今天的工作日常与闪念',
         keywords: 'daily journal diary 今日 日记 每天',
-        shortcut: formatShortcut('Mod+Shift+D', mac),
+        shortcut: formatShortcut(shortcut('daily'), mac),
         icon: <CalendarDays className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => void handleOpenDailyNote()
       },
@@ -1449,7 +1459,7 @@ export default function App() {
         label: '插件中心 · 安装与管理插件',
         description: '管理自带插件、从本地安装 .mvplugin.json 插件包或新建自定义转换插件',
         keywords: 'plugin extension marketplace install 插件 扩展 安装 管理 工具',
-        shortcut: formatShortcut('Mod+Shift+P', mac),
+        shortcut: formatShortcut(shortcut('plugins'), mac),
         icon: <Puzzle className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: handleOpenPluginCenter
       },
@@ -1478,7 +1488,7 @@ export default function App() {
         label: '日程与定时提醒',
         description: '管理桌面提醒、重复习惯与关联笔记提醒',
         keywords: 'reminder alarm notification 提醒 日程 通知',
-        shortcut: formatShortcut('Mod+Shift+T', mac),
+        shortcut: formatShortcut(shortcut('templates'), mac),
         icon: <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: handleOpenDailyHub
       },
@@ -1507,7 +1517,7 @@ export default function App() {
         label: '切换为写作视图',
         description: '所见即所得富文本 Markdown 编辑',
         keywords: 'view edit rich wysiwyg 写作 视图 编辑',
-        shortcut: formatShortcut('Mod+1', mac),
+        shortcut: formatShortcut(shortcut('write'), mac),
         icon: <PenLine className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => setViewMode('edit')
       },
@@ -1517,7 +1527,7 @@ export default function App() {
         label: '切换为源码分栏视图',
         description: '左源码编辑 + 右实时预览',
         keywords: 'view split source markdown code 源码 双栏 分栏',
-        shortcut: formatShortcut('Mod+2', mac),
+        shortcut: formatShortcut(shortcut('source'), mac),
         icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => setViewMode('split')
       },
@@ -1527,7 +1537,7 @@ export default function App() {
         label: '切换为纯净阅读视图',
         description: '专注浏览排版效果与点击复选框',
         keywords: 'view preview read 阅读 预览',
-        shortcut: formatShortcut('Mod+3', mac),
+        shortcut: formatShortcut(shortcut('read'), mac),
         icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => setViewMode('preview')
       },
@@ -1559,7 +1569,7 @@ export default function App() {
         label: '立即同步到远程 Git',
         description: '拉取远端变更并推送本地快照',
         keywords: 'git sync push pull 同步 推送 备份',
-        shortcut: formatShortcut('Mod+Shift+S', mac),
+        shortcut: formatShortcut(shortcut('sync'), mac),
         icon: <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => void handleSyncNow()
       },
@@ -1575,12 +1585,12 @@ export default function App() {
       {
         id: 'help-shortcuts',
         category: '仓库与设置',
-        label: '快捷键与使用指南',
+        label: '快捷键速查',
         description: '查看全部快捷键速查表与 Markdown 语法示例',
         keywords: 'help shortcuts guide manual 帮助 快捷键 指南 文档',
-        shortcut: formatShortcut('Mod+/', mac),
+        shortcut: formatShortcut(shortcut('shortcuts'), mac),
         icon: <CircleHelp className="w-3.5 h-3.5" strokeWidth={1.85} />,
-        run: handleOpenHelp
+        run: () => setShortcutsOpen(true)
       },
       {
         id: 'settings',
@@ -1588,7 +1598,7 @@ export default function App() {
         label: '打开偏好设置',
         description: '管理仓库、外观、通知、AI 与 Git 同步',
         keywords: 'settings preferences config 设置 偏好 配置 通知',
-        shortcut: formatShortcut('Mod+,', mac),
+        shortcut: formatShortcut(shortcut('settings'), mac),
         icon: <Settings className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: () => openSettings('general')
       }
@@ -1706,8 +1716,7 @@ export default function App() {
         return
       }
       if (action === 'open-shortcuts') {
-        setHelpTab('shortcuts')
-        setHelpOpen(true)
+        setShortcutsOpen(true)
         return
       }
       if (action === 'open-help') {
@@ -1828,8 +1837,7 @@ export default function App() {
         setViewMode('preview')
       } else if (e.key === '/' && !e.shiftKey) {
         e.preventDefault()
-        setHelpTab('shortcuts')
-        setHelpOpen(true)
+        setShortcutsOpen(true)
       }
     }
     window.addEventListener('keydown', onKeyDown)
@@ -2128,6 +2136,10 @@ export default function App() {
         </Suspense>
       </LazyPresence>
 
+      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} onHelp={() => {
+        setShortcutsOpen(false)
+        handleOpenHelp()
+      }} />
       <LazyPresence open={helpOpen}>
         <Suspense fallback={null}>
           <HelpGuideModal

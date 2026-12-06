@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
-import { EditorState } from '@codemirror/state'
+import { Compartment, EditorState } from '@codemirror/state'
+import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
+import { getPref, usePref } from '../../utils/prefs'
+import { polishMarkdownTypography } from '@shared/textPolish'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { search, searchKeymap } from '@codemirror/search'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { GFM } from '@lezer/markdown'
-import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
+import { syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import type { SlashCommandItem } from './slashCommands'
@@ -124,6 +127,10 @@ export function useCodeMirror(params: {
     onToast
   } = params
 
+  const [spellcheck] = usePref('spellcheck')
+  const [tabIndent] = usePref('tabIndent')
+  const [autoPair] = usePref('autoPair')
+  const [inputOptions] = useState(() => new Compartment())
   const viewRef = useRef<EditorView | null>(null)
   const lastEmittedMdRef = useRef<string>(note?.contentMd ?? '')
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
@@ -277,6 +284,7 @@ export function useCodeMirror(params: {
       doc: note.contentMd,
       extensions: [
         history(),
+        inputOptions.of([]),
         drawSelection(),
         search({ top: true }),
         EditorView.lineWrapping,
@@ -393,6 +401,16 @@ export function useCodeMirror(params: {
               void handleInsertImageFiles(imgFiles)
               return true
             }
+            const text = event.clipboardData?.getData('text/plain')
+            if (text && getPref('pasteTypography')) {
+              const { content } = polishMarkdownTypography(text)
+              if (content !== text) {
+                event.preventDefault()
+                const view = viewRef.current
+                if (view) view.dispatch(view.state.replaceSelection(content))
+                return true
+              }
+            }
             return false
           },
           drop: (event) => {
@@ -454,6 +472,16 @@ export function useCodeMirror(params: {
       viewRef.current = null
     }
   }, [note?.id, note?.isDeleted, enabled])
+
+  useEffect(() => {
+    viewRef.current?.dispatch({
+      effects: inputOptions.reconfigure([
+        EditorView.contentAttributes.of({ spellcheck: String(spellcheck) }),
+        indentUnit.of(' '.repeat(Number(tabIndent))),
+        ...(autoPair ? [closeBrackets(), keymap.of(closeBracketsKeymap)] : [])
+      ])
+    })
+  }, [enabled, note?.id, note?.isDeleted, inputOptions, spellcheck, tabIndent, autoPair])
 
   // Sync external updates (e.g. remote sync reload) while avoiding echo overwrite during fast typing
   useEffect(() => {

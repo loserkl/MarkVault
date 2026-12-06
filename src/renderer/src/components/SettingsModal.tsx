@@ -23,7 +23,10 @@ import {
   PlugZap,
   Bell,
   BellRing,
-  FolderOpen
+  FolderOpen,
+  PenLine,
+  Keyboard,
+  X
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -41,9 +44,12 @@ import type {
   VaultStats
 } from '@shared/types'
 import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
+import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
+import { ShortcutList } from './ShortcutSheet'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
+  IconButton,
   DropdownSelect,
   SatinCollapse,
   SegmentedControl,
@@ -54,7 +60,7 @@ import {
   useConfirm
 } from '../ui'
 
-export type SettingsTab = 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about'
+export type SettingsTab = 'general' | 'appearance' | 'editor' | 'ai' | 'sync' | 'notifications' | 'shortcuts' | 'storage' | 'about'
 
 interface SettingsModalProps {
   open: boolean
@@ -346,9 +352,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }
 
   const handleSaveDeviceName = async () => {
-    const updated = await window.api.setDeviceName(deviceName)
-    onAppConfigUpdated(updated)
-    onToast('设备名称已更新', 'success')
+    if (deviceName.trim() === appConfig.deviceName) return
+    try {
+      const updated = await window.api.setDeviceName(deviceName)
+      onAppConfigUpdated(updated)
+    } catch (err) {
+      setDeviceName(appConfig.deviceName)
+      onToast(`更新设备名称失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
   }
 
   const handleSelectAiProvider = (provider: AiProviderPreset) => {
@@ -490,8 +501,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }> = [
     { id: 'general', label: '通用', icon: SlidersHorizontal },
     { id: 'appearance', label: '外观', icon: Palette },
+    { id: 'editor', label: '编辑器', icon: PenLine },
     { id: 'ai', label: 'AI 模型', icon: Sparkles },
     { id: 'sync', label: '同步', icon: GitBranch },
+    { id: 'notifications', label: '提醒与通知', icon: Bell },
+    { id: 'shortcuts', label: '快捷键', icon: Keyboard },
     { id: 'storage', label: '数据与备份', icon: Database },
     { id: 'about', label: '关于', icon: Info }
   ]
@@ -518,15 +532,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       open={open}
       title="偏好设置"
       hideHeader
-      widthClass="max-w-3xl"
-      heightClass="h-[620px] max-h-[86vh]"
+      widthClass="max-w-[min(900px,90vw)]"
+      heightClass="h-[620px] max-h-[90vh]"
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Apple Settings Sidebar */}
-        <div className="w-48 shrink-0 bg-sidebar border-r border-separator p-3 flex flex-col justify-between">
+        <div className="w-12 sm:w-[200px] shrink-0 bg-sidebar border-r border-separator p-1.5 sm:p-3 flex flex-col justify-between overflow-y-auto">
           <div className="space-y-1">
-            <div className="px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">偏好设置</div>
+            <div className="hidden sm:block px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">偏好设置</div>
             {navItems.map((item) => {
               const Icon = item.icon
               const active = tab === item.id
@@ -534,15 +548,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <button
                   key={item.id}
                   type="button"
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
                   onClick={() => {
                     setTab(item.id)
                     if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
                       void loadAll()
                     }
                   }}
-                  className={`w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-all duration-150 active:scale-[0.98] select-none ${
+                  className={`mv-keyboard-focus w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-all duration-150 active:scale-[0.98] select-none ${
                     active
-                      ? 'bg-elevated text-primary font-medium shadow-xs ring-1 ring-separator'
+                      ? 'bg-accent-soft text-accent font-medium'
                       : 'text-secondary hover:bg-subtle hover:text-primary'
                   }`}
                 >
@@ -550,16 +566,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-tertiary'}`}
                     strokeWidth={1.75}
                   />
-                  <span>{item.label}</span>
+                  <span className="hidden sm:inline truncate">{item.label}</span>
                 </button>
               )
             })}
           </div>
 
-          <div className="px-2.5 py-1.5 rounded-lg bg-subtle/60 border border-separator/70 flex items-center justify-between text-caption text-secondary">
-            <span className="font-medium">MarkVault</span>
-            <span className="font-mono text-caption text-tertiary">v0.2.0</span>
-          </div>
+          <p className="hidden sm:block px-2.5 py-2 text-caption text-tertiary">更改会立即生效</p>
         </div>
 
         {/* Right Panel */}
@@ -568,32 +581,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
-            <Button variant="secondary" size="sm" onClick={onClose}>
-              完成
-            </Button>
+            <IconButton label="关闭偏好设置" shortcut="Esc" onClick={onClose}><X size={16} /></IconButton>
           </div>
 
-          <div className="flex-1 overflow-y-auto mv-thin-scroll p-5 bg-list">
+          <div className="flex-1 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
             <div key={tab} className="space-y-5 mv-view-enter">
             {/* 1. General */}
             {tab === 'general' && (
               <>
+                <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
                 <SettingsGroup title="本机标识">
                   <SettingsRow
                     label="设备名称"
                     description="用于同步提交记录与冲突副本标记"
                     control={
-                      <div className="flex items-center gap-2 w-60">
+                      <div className="flex items-center gap-2 w-40 sm:w-52">
                         <div className="flex-1">
                           <TextField
+                            aria-label="设备名称"
                             value={deviceName}
+                            onBlur={() => void handleSaveDeviceName()}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') event.currentTarget.blur()
+                            }}
                             onChange={(e) => setDeviceName(e.target.value)}
                             placeholder="MacBook Pro"
                           />
                         </div>
-                        <Button variant="secondary" size="sm" onClick={() => void handleSaveDeviceName()}>
-                          保存
-                        </Button>
                       </div>
                     }
                   />
@@ -610,7 +624,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                   />
                 </SettingsGroup>
-
+              </>
+            )}
+            {tab === 'notifications' && (
+              <>
                 {notifPrefs && (
                   <SettingsGroup title="提醒与通知">
                     <SettingsRow
@@ -680,16 +697,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* 2. Appearance */}
             {tab === 'appearance' && (
+              <>
               <SettingsGroup title="界面主题">
                 <div className="p-4 space-y-3.5">
                   <div className="flex items-center justify-between gap-4">
                     <div>
                       <div className="text-body font-medium text-primary">外观风格</div>
-                      <div className="text-caption text-secondary mt-0.5">
+                      <div className="text-caption text-tertiary mt-0.5">
                         切换浅色、深色或跟随系统自动切换
                       </div>
                     </div>
                     <SegmentedControl<ThemeMode>
+                      label="外观风格"
                       value={appConfig.theme}
                       onChange={(m) => void handleThemeChange(m)}
                       options={[
@@ -714,6 +733,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         <button
                           key={opt.id}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => void handleThemeChange(opt.id)}
                           className={`group text-left p-2.5 rounded-xl border transition-all duration-150 active:scale-[0.98] ${
                             active
@@ -780,7 +800,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </SettingsGroup>
+              <SettingsGroup title="颜色与布局"><AppearancePreferences /></SettingsGroup>
+              </>
             )}
+
+            {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
+            {tab === 'shortcuts' && <ShortcutList searchable />}
 
             {/* 3. Sync (B7 4-card Apple grouped layout) */}
             {tab === 'sync' && gitCfg && (
@@ -1648,7 +1673,7 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
 }) => (
   <div className="space-y-2">
     <div className="px-1.5 text-caption font-semibold text-secondary tracking-wide">{title}</div>
-    <div className="rounded-xl mv-surface-card divide-y divide-separator overflow-hidden">
+    <div className="mv-card divide-y divide-separator overflow-hidden">
       {children}
     </div>
   </div>
@@ -1662,7 +1687,7 @@ const SettingsRow: React.FC<{
   <div className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-4">
     <div className="min-w-0">
       <div className="text-body font-medium text-primary">{label}</div>
-      {description && <div className="text-caption text-secondary mt-0.5">{description}</div>}
+      {description && <div className="text-caption text-tertiary mt-0.5">{description}</div>}
     </div>
     <div className="shrink-0">{control}</div>
   </div>

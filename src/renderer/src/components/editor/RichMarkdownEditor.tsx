@@ -43,6 +43,8 @@ import {
   ChevronRight,
   Replace
 } from 'lucide-react'
+import { getPref, usePref } from '../../utils/prefs'
+import { polishMarkdownTypography } from '@shared/textPolish'
 import type { Note, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import {
@@ -570,8 +572,28 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const editorProps = useMemo(
       () => ({
         attributes: {
-          class: 'mv-rich-prosemirror focus:outline-none',
-          spellcheck: 'false'
+          class: 'mv-rich-prosemirror focus:outline-none'
+        },
+        handleTextInput: (view: import('@tiptap/pm/view').EditorView, from: number, to: number, text: string) => {
+          if (!getPref('autoPair') || view.composing || view.state.selection.$from.parent.type.spec.code) return false
+          const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】' }
+          const next = view.state.doc.textBetween(to, to + 1 > view.state.doc.content.size ? to : to + 1)
+          const prev = from > 0 ? view.state.doc.textBetween(from - 1, from) : ''
+          const pair = pairs[text]
+          if (from === to && text === '[' && prev === '[' && next === ']') {
+            view.dispatch(view.state.tr.insertText('[', from, to + 1))
+            return true
+          }
+          if (from === to && next === text && Object.values(pairs).includes(text)) {
+            view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to + 1)))
+            return true
+          }
+          if (!pair) return false
+          const selected = view.state.doc.textBetween(from, to)
+          if (from !== to) return false
+          const transaction = view.state.tr.insertText(text + selected + pair, from, to)
+          view.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, from + text.length)))
+          return true
         },
         transformPastedHTML: (html: string) => sanitizeNoteHtml(html, { vaultPreview: true }),
         handlePaste: (view: import('@tiptap/pm/view').EditorView, event: ClipboardEvent) => {
@@ -598,9 +620,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           const html = dt.getData('text/html')
           const text = dt.getData('text/plain')
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
-          if (!html && text && !inCodeBlock && looksLikeMarkdown(text)) {
+          const polished = !html && text && !inCodeBlock && getPref('pasteTypography')
+            ? polishMarkdownTypography(text).content
+            : text
+          if (!html && polished && !inCodeBlock && (polished !== text || looksLikeMarkdown(polished))) {
             event.preventDefault()
-            editorRef.current?.commands.insertContent(markdownToTiptapHtml(text))
+            editorRef.current?.commands.insertContent(markdownToTiptapHtml(polished))
             return true
           }
           return false
@@ -669,6 +694,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       [uploadAndInsertImages]
     )
 
+    const [spellcheck] = usePref('spellcheck')
     const editor = useEditor({
       extensions,
       content: initialHtml,
@@ -917,6 +943,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     }, [editor, computeTableToolbarPos, ensureWikiCandidates])
 
     // Refresh format state immediately when user opens the FormatBar
+    useEffect(() => {
+      if (editor && !editor.isDestroyed) editor.view.dom.spellcheck = spellcheck
+    }, [editor, spellcheck])
+
     useEffect(() => {
       if (showFormatBar) updateUiOverlays()
     }, [showFormatBar, updateUiOverlays])

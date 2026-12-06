@@ -933,3 +933,85 @@
     display: none;
   }
 }
+
+.mv-rail-label { display: none; }
+
+:root[data-rail-labels="true"] { --mv-rail-width: 180px; }
+
+:root[data-rail-labels="true"] .mv-rail-label {
+  display: block;
+  flex: 1;
+  overflow: hidden;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--mv-ui-font);
+}
+
+:root[data-rail-labels="true"] .mv-rail-brand {
+  flex-direction: row;
+  padding-inline: 10px;
+}
+
+:root[data-rail-labels="true"] .mv-rail-wordmark { font-weight: 700; }
+
+:root[data-rail-labels="true"] .mv-nav-rail .mv-rail-button {
+  width: calc(100% - 16px);
+  padding-inline: 10px;
+  justify-content: start;
+  gap: 9px;
+}
+
+:root[data-rail-labels="true"] .mv-rail-button:has(.mv-rail-badge) .mv-rail-label {
+  padding-inline-end: 16px;
+}
+
+:root[data-rail-labels="true"] .mv-list-titlebar.is-mac,
+:root[data-rail-labels="true"] .mv-tabs-mac-collapsed { padding-inline-start: 12px; }
+
+@media (min-width: 860px) and (max-width: 1099px) {
+  :root[data-rail-labels="true"] .mv-note-list-shell {
+    --mv-list-effective-width: min(var(--mv-list-narrow-width, 260px), calc(100vw - var(--mv-rail-width) - 480px));
+  }
+}
+
+.mv-pref-input {
+  width: min(180px, 100%);
+  min-height: 32px;
+  border: 1px solid var(--mv-separator);
+  border-radius: 8px;
+  background: var(--mv-bg-window);
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.mv-appearance-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+
+.mv-appearance-controls > div:first-child > div { padding-inline: 0; }
+
+.mv-accent-choice {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  color: var(--mv-text-secondary);
+}
+
+.mv-accent-choice > span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 100%;
+  color: white;
+  background: var(--mv-swatch-color, var(--mv-fill-accent));
+}
+
+.mv-accent-choice[aria-pressed="true"] > span {
+  outline: 2px solid var(--mv-fill-accent);
+  outline-offset: 2px;
+}

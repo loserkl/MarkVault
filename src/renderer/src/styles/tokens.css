@@ -204,6 +204,7 @@
 
 :root[data-accent="indigo"] {
   --mv-fill-accent: rgb(71 68 147);
+
   --mv-fill-accent-hover: #353276;
   --mv-btn-ink: #3F3D83;
 }
@@ -217,6 +218,7 @@
 
 :root[data-accent="ocean"] {
   --mv-fill-accent: #2563A8;
+
   --mv-fill-accent-hover: #1D4F87;
   --mv-btn-ink: #22578F;
 }
@@ -230,6 +232,7 @@
 
 :root[data-accent="forest"] {
   --mv-fill-accent: #2F7A55;
+
   --mv-fill-accent-hover: #246244;
   --mv-btn-ink: #2A6B4B;
 }
@@ -243,6 +246,7 @@
 
 :root[data-accent="amber"] {
   --mv-fill-accent: #B06A12;
+
   --mv-fill-accent-hover: #8E550E;
   --mv-btn-ink: #9A5D10;
 }
@@ -256,6 +260,7 @@
 
 :root[data-accent="rose"] {
   --mv-fill-accent: #B23A62;
+
   --mv-fill-accent-hover: #922F50;
   --mv-btn-ink: #9E3457;
 }
@@ -269,6 +274,7 @@
 
 :root[data-accent="graphite"] {
   --mv-fill-accent: #3F4350;
+
   --mv-fill-accent-hover: #2E313B;
   --mv-btn-ink: #363944;
 }
@@ -829,3 +835,21 @@
     transform: none !important;
   }
 }
+
+[data-swatch="indigo"] { --mv-swatch-color: rgb(71 68 147); }
+.dark [data-swatch="indigo"] { --mv-swatch-color: #8C88E6; }
+
+[data-swatch="ocean"] { --mv-swatch-color: #2563A8; }
+.dark [data-swatch="ocean"] { --mv-swatch-color: #6FA8E8; }
+
+[data-swatch="forest"] { --mv-swatch-color: #2F7A55; }
+.dark [data-swatch="forest"] { --mv-swatch-color: #6CC79A; }
+
+[data-swatch="amber"] { --mv-swatch-color: #B06A12; }
+.dark [data-swatch="amber"] { --mv-swatch-color: #E8A955; }
+
+[data-swatch="rose"] { --mv-swatch-color: #B23A62; }
+.dark [data-swatch="rose"] { --mv-swatch-color: #E9839F; }
+
+[data-swatch="graphite"] { --mv-swatch-color: #3F4350; }
+.dark [data-swatch="graphite"] { --mv-swatch-color: #A9AEBD; }

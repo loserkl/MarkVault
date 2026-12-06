@@ -73,6 +73,7 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
       onClick={onClick}
     >
       <span className="mv-rail-icon" aria-hidden="true">{icon}</span>
+      <span className="mv-rail-label" aria-hidden="true">{label}</span>
       {count > 0 && <span className="mv-rail-badge" data-danger={Boolean(danger)}>{count > 99 ? '99+' : count}</span>}
     </IconButton>
   )
@@ -123,6 +124,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     update()
     const observer = new ResizeObserver(update)
     observer.observe(rail)
+    observer.observe(scroll)
+    for (const group of rail.querySelectorAll('.mv-rail-group, .mv-rail-brand')) observer.observe(group)
     scroll.addEventListener('scroll', update, { passive: true })
     return () => {
       observer.disconnect()
@@ -148,6 +151,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         <Tooltip label="MarkVault" side="right">
           <span className="mv-brand-mark mv-rail-brand-mark" aria-label="MarkVault"><NotebookPen /></span>
         </Tooltip>
+        <span className="mv-rail-label mv-rail-wordmark">MarkVault</span>
         <Tooltip label={`当前仓库：${vaultName || 'MarkVault'}`} side="right">
           <button ref={vaultBtnRef} className="mv-rail-vault mv-keyboard-focus titlebar-no-drag" type="button" aria-label="切换笔记仓库" aria-expanded={vaultMenuOpen} onClick={() => setVaultMenuOpen(v => !v)}>
             {(vaultName || 'M').slice(0, 1).toUpperCase()}
