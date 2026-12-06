@@ -172,24 +172,146 @@ export function normalizeVaultAssetRef(raw: string): string | null {
   return null
 }
 
+export interface MarkdownImageMatch {
+  fullMatch: string
+  alt: string
+  src: string
+  isHtml: boolean
+  isWikiEmbed?: boolean
+  isRefDef?: boolean
+}
+
+function stripMarkdownOutsideFences(md: string): string {
+  const lines = md.split('\n')
+  const out: string[] = []
+  let fenceChar: string | null = null
+  let fenceLen = 0
+  for (const line of lines) {
+    const m = /^\s*(`{3,}|~{3,})/.exec(line)
+    if (m) {
+      const ch = m[1][0]
+      const len = m[1].length
+      if (!fenceChar) {
+        fenceChar = ch
+        fenceLen = len
+        out.push('')
+        continue
+      } else if (fenceChar === ch && len >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+        fenceChar = null
+        fenceLen = 0
+        out.push('')
+        continue
+      }
+    }
+    out.push(fenceChar ? '' : line)
+  }
+  return out.join('\n')
+}
+
+function isImagePathLike(rawPath: string): boolean {
+  const cleaned = rawPath.split(/[?#]/, 1)[0].trim()
+  if (!cleaned) return false
+  return mimeTypeFromExt(path.extname(cleaned)).startsWith('image/')
+}
+
+function parseInlineImageTarget(rawInner: string): string {
+  const trimmed = rawInner.trim()
+  if (!trimmed) return ''
+  if (trimmed.startsWith('<')) {
+    const close = trimmed.indexOf('>')
+    if (close > 1) return trimmed.slice(1, close).trim()
+  }
+  // Strip optional trailing "title" or 'title'
+  const withoutTitle = trimmed.replace(/\s+(?:"[^"]*"|'[^']*')\s*$/, '').trim()
+  return withoutTitle
+}
+
 /**
- * Extract image URLs/paths (both local and remote) from Markdown for import rewriting.
+ * Extract image URLs/paths (local, remote, data URI, Obsidian `![[...]]`, and reference defs)
+ * from Markdown for import rewriting, safely skipping fenced code blocks.
  */
-export function findMarkdownImages(md: string): Array<{ fullMatch: string; alt: string; src: string; isHtml: boolean }> {
-  const results: Array<{ fullMatch: string; alt: string; src: string; isHtml: boolean }> = []
-  const mdRegex = /!\[([^\]]*)\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)/g
+export function findMarkdownImages(md: string): MarkdownImageMatch[] {
+  const results: MarkdownImageMatch[] = []
+  const scanText = stripMarkdownOutsideFences(md)
+
+  // 1. Standard Markdown inline images: ![alt](url "title") — supports spaces & balanced () in filenames
+  let i = 0
+  while (i < scanText.length) {
+    const bangIdx = scanText.indexOf('![', i)
+    if (bangIdx === -1) break
+    // Skip Obsidian ![[...]] here (handled below)
+    if (scanText[bangIdx + 2] === '[') {
+      i = bangIdx + 3
+      continue
+    }
+    const closeBracket = scanText.indexOf(']', bangIdx + 2)
+    if (closeBracket === -1 || scanText[closeBracket + 1] !== '(') {
+      i = bangIdx + 2
+      continue
+    }
+    const alt = scanText.slice(bangIdx + 2, closeBracket)
+    if (alt.includes('\n')) {
+      i = bangIdx + 2
+      continue
+    }
+    let pos = closeBracket + 2
+    let depth = 1
+    let inAngle = false
+    let quote: string | null = null
+    while (pos < scanText.length && depth > 0) {
+      const ch = scanText[pos]
+      if (ch === '\n') break
+      if (quote) {
+        if (ch === '\\') {
+          pos += 2
+          continue
+        }
+        if (ch === quote) quote = null
+      } else if (inAngle) {
+        if (ch === '>') inAngle = false
+      } else {
+        if (ch === '<' && pos === closeBracket + 2) inAngle = true
+        else if (ch === '"' || ch === "'") quote = ch
+        else if (ch === '(') depth++
+        else if (ch === ')') depth--
+      }
+      if (depth > 0) pos++
+    }
+    if (depth === 0) {
+      const fullMatch = scanText.slice(bangIdx, pos + 1)
+      const rawInner = scanText.slice(closeBracket + 2, pos)
+      const src = parseInlineImageTarget(rawInner)
+      if (src) {
+        results.push({ fullMatch, alt, src, isHtml: false })
+      }
+      i = pos + 1
+    } else {
+      i = bangIdx + 2
+    }
+  }
+
+  // 2. Obsidian wiki-embed images: ![[pic.png]], ![[dir/pic.png|500]], ![[pic.png|说明]]
+  const wikiImgRegex = /!\[\[([^\]|\n]+?)(?:\|([^\]\n]*))?\]\]/g
   let m: RegExpExecArray | null
-  while ((m = mdRegex.exec(md)) !== null) {
+  while ((m = wikiImgRegex.exec(scanText)) !== null) {
+    const target = m[1].trim()
+    if (!isImagePathLike(target)) continue
+    const rawAlias = (m[2] || '').trim()
+    // Obsidian size hints like |500 or |500x300 should not become literal alt text
+    const alt = /^\d+(?:x\d+)?$/i.test(rawAlias) ? '' : rawAlias
     results.push({
       fullMatch: m[0],
-      alt: m[1],
-      src: m[2].replace(/^<|>$/g, ''),
-      isHtml: false
+      alt,
+      src: target,
+      isHtml: false,
+      isWikiEmbed: true
     })
   }
-  const htmlRegex = /<img[^>]+src=["']([^"']+)["'][^>]*>/gi
-  while ((m = htmlRegex.exec(md)) !== null) {
-    const altMatch = /alt=["']([^"']*)["']/i.exec(m[0])
+
+  // 3. HTML <img src="..."> tags
+  const htmlRegex = /<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/gi
+  while ((m = htmlRegex.exec(scanText)) !== null) {
+    const altMatch = /\balt=["']([^"']*)["']/i.exec(m[0])
     results.push({
       fullMatch: m[0],
       alt: altMatch ? altMatch[1] : '',
@@ -197,5 +319,21 @@ export function findMarkdownImages(md: string): Array<{ fullMatch: string; alt: 
       isHtml: true
     })
   }
+
+  // 4. Markdown reference-style image definitions: [id]: ./images/logo.png "title"
+  const refDefRegex = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(<[^>]+>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*$/gm
+  while ((m = refDefRegex.exec(scanText)) !== null) {
+    const rawTarget = m[2].replace(/^<|>$/g, '').trim()
+    if (rawTarget.startsWith('data:image/') || isImagePathLike(rawTarget)) {
+      results.push({
+        fullMatch: m[0],
+        alt: '',
+        src: rawTarget,
+        isHtml: false,
+        isRefDef: true
+      })
+    }
+  }
+
   return results
 }

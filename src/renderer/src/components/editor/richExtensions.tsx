@@ -1493,7 +1493,7 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
 const textAlignAttr = {
   textAlign: {
     default: null,
-    parseHTML: (el: HTMLElement) => el.style.textAlign || null,
+    parseHTML: (el: HTMLElement) => el.style.textAlign || el.getAttribute('align') || null,
     renderHTML: (attrs: Record<string, unknown>) =>
       attrs.textAlign ? { style: `text-align: ${String(attrs.textAlign)}` } : {}
   }

@@ -5,6 +5,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import hljs from '@shared/hljsCore'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
+import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown,
@@ -256,14 +257,42 @@ function richInlinePlugin(md: MarkdownIt): void {
     `<sub>${md.utils.escapeHtml(tokens[idx].content)}</sub>`
 }
 
+const CALLOUT_ALIAS_KEYS: Record<string, keyof typeof CALLOUT_META> = {
+  NOTE: 'NOTE',
+  INFO: 'NOTE',
+  ABSTRACT: 'NOTE',
+  SUMMARY: 'NOTE',
+  TLDR: 'NOTE',
+  TODO: 'NOTE',
+  TIP: 'TIP',
+  HINT: 'TIP',
+  SUCCESS: 'TIP',
+  CHECK: 'TIP',
+  DONE: 'TIP',
+  IMPORTANT: 'IMPORTANT',
+  EXAMPLE: 'IMPORTANT',
+  WARNING: 'WARNING',
+  ATTENTION: 'WARNING',
+  QUESTION: 'WARNING',
+  HELP: 'WARNING',
+  FAQ: 'WARNING',
+  CAUTION: 'CAUTION',
+  DANGER: 'CAUTION',
+  ERROR: 'CAUTION',
+  FAILURE: 'CAUTION',
+  FAIL: 'CAUTION',
+  MISSING: 'CAUTION',
+  BUG: 'CAUTION'
+}
+
 /**
- * Transform GitHub-style Callout blockquotes: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]
+ * Transform GitHub / Obsidian Callout blockquotes: > [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION]
  */
 function transformCallouts(html: string): string {
   return html.replace(
-    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
+    /<blockquote([^>]*)>\s*<p([^>]*)>\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?(?:<br\s*\/?>|\n)?([\s\S]*?)<\/blockquote>/gi,
     (_m, bqAttrs: string, pAttrs: string, rawType: string, rest: string) => {
-      const key = rawType.toUpperCase()
+      const key = CALLOUT_ALIAS_KEYS[rawType.toUpperCase()] || 'NOTE'
       const meta = CALLOUT_META[key] || CALLOUT_META.NOTE
       const cleanedRest = rest.trimStart()
       return `<div class="md-callout md-callout-${meta.kind}"${bqAttrs}><div class="md-callout-title">${meta.icon}<span>${meta.label}</span></div><div class="md-callout-body"><p${pAttrs}>${cleanedRest}</div></div>`
@@ -289,6 +318,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
     typographer: true
   })
 
+  md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: true, label: false })
   md.use(mathPlugin)
   md.use(richInlinePlugin)

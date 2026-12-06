@@ -6,14 +6,18 @@ import {
   clipboard,
   ClipboardItem,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   nativeTheme,
   net,
+  Notification,
   powerMonitor,
   protocol,
   safeStorage,
-  shell
+  screen,
+  shell,
+  Tray
 } from 'electron'
 import { pathToFileURL } from 'url'
 import type {
@@ -21,13 +25,21 @@ import type {
   ConflictResolution,
   GitAuthType,
   GitConfigUpdate,
+  ImportProgress,
+  ImportResult,
   NoteQueryFilter,
   NoteUpdatePatch,
-  ThemeMode
+  ReminderCreateInput,
+  ReminderItem,
+  ReminderUpdatePatch,
+  ThemeMode,
+  WidgetState
 } from '../shared/types'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
+import { ReminderScheduler } from './core/reminderScheduler'
+import { createMarkVaultTrayIcon } from './core/trayIcon'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
 import { sanitizeNoteHtml } from '../shared/noteHtml'
@@ -62,13 +74,22 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+let widgetWindow: BrowserWindow | null = null
+let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
+let activeReminderScheduler: ReminderScheduler | null = null
 let activeWriteGate: WriteGate = new WriteGate()
 let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
 let startupBackupTimer: ReturnType<typeof setTimeout> | null = null
+let widgetSaveBoundsTimer: ReturnType<typeof setTimeout> | null = null
+let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
+let widgetCompact = false
+let widgetAnchoredToTray = false
+let widgetTransitioning = false
+let trayFocusBadgeText = ''
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let lastOnlineState = true
 let isQuitting = false
@@ -117,6 +138,651 @@ function sendToRenderer(channel: string, payload?: unknown): void {
   }
 }
 
+function sendToAllWindows(channel: string, payload?: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload)
+  }
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.send(channel, payload)
+  }
+}
+
+function ensureMainWindow(focus = true): BrowserWindow {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+  }
+  if (focus && mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.show()
+    mainWindow.focus()
+  }
+  return mainWindow!
+}
+
+function showOsNotification(title: string, body: string, onClick?: () => void): void {
+  if (!Notification.isSupported()) return
+  try {
+    const notif = new Notification({
+      title,
+      body,
+      silent: false
+    })
+    if (onClick) {
+      notif.on('click', () => {
+        try {
+          onClick()
+        } catch {
+          // ignore
+        }
+      })
+    }
+    notif.show()
+  } catch (err) {
+    console.error('[MarkVault Notification error]', err)
+  }
+}
+
+function formatReminderClock(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+const WIDGET_DEFAULT_WIDTH = 360
+const WIDGET_DEFAULT_HEIGHT = 500
+const WIDGET_MIN_WIDTH = 320
+const WIDGET_MIN_HEIGHT = 380
+const WIDGET_MAX_WIDTH = 480
+const WIDGET_MAX_HEIGHT = 760
+const WIDGET_COMPACT_WIDTH = 276
+const WIDGET_COMPACT_HEIGHT = 44
+
+function buildTrayContextMenu(): Menu {
+  const counts = activeDb
+    ? activeDb.getReminderBadgeCounts()
+    : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+  const upcoming = activeDb ? activeDb.listReminders({ includeDone: false }).slice(0, 5) : []
+  const widgetOpen = Boolean(widgetWindow && !widgetWindow.isDestroyed())
+
+  const menuTemplate: Electron.MenuItemConstructorOptions[] = [
+    {
+      label: widgetOpen ? '收起到顶部栏（释放内存）' : '打开桌面小工具',
+      accelerator: 'Alt+Shift+Space',
+      click: () => toggleWidgetWindow()
+    },
+    ...(widgetOpen
+      ? [
+          {
+            label: widgetCompact ? '展开完整小工具面板' : '缩小为迷你悬浮胶囊',
+            click: () => setWidgetCompact(!widgetCompact)
+          },
+          {
+            label: '贴靠到顶部栏下方',
+            click: () => dockWidgetToTray()
+          }
+        ]
+      : [
+          {
+            label: '以迷你悬浮胶囊打开',
+            click: () => openWidgetWindow({ forceCompact: true })
+          }
+        ]),
+    { type: 'separator' },
+    {
+      label: '打开今日日记',
+      accelerator: 'CmdOrCtrl+Shift+D',
+      enabled: Boolean(activeDb),
+      click: () => {
+        ensureMainWindow(true)
+        sendToRenderer('menu:action', 'open-daily-note')
+      }
+    },
+    {
+      label:
+        counts.pendingCount > 0 ? `日程与提醒（${counts.pendingCount} 待办）` : '日程与提醒',
+      enabled: Boolean(activeDb),
+      click: () => {
+        ensureMainWindow(true)
+        sendToRenderer('menu:action', 'open-daily-hub')
+      }
+    },
+    ...(upcoming.length > 0
+      ? [
+          { type: 'separator' as const },
+          ...upcoming.map((item) => ({
+            label: `${item.remindAt && item.remindAt <= Date.now() ? '● ' : '○ '}${item.title.slice(0, 22)}${item.title.length > 22 ? '…' : ''}${item.remindAt ? `  (${formatReminderClock(item.remindAt)})` : ''}`,
+            click: () => {
+              if (item.noteId) {
+                ensureMainWindow(true)
+                sendToRenderer('app:open-note', item.noteId)
+              } else {
+                openWidgetWindow({ forceCompact: false })
+              }
+            }
+          }))
+        ]
+      : []),
+    { type: 'separator' },
+    {
+      label: '立即同步',
+      enabled: Boolean(activeSync),
+      click: () => sendToRenderer('menu:action', 'sync-now')
+    },
+    {
+      label: '显示主窗口',
+      click: () => ensureMainWindow(true)
+    },
+    { type: 'separator' },
+    {
+      label: '退出 MarkVault',
+      click: () => app.quit()
+    }
+  ]
+
+  return Menu.buildFromTemplate(menuTemplate)
+}
+
+function refreshTrayMenu(): void {
+  if (!appTray || appTray.isDestroyed()) return
+  const counts = activeDb
+    ? activeDb.getReminderBadgeCounts()
+    : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+
+  if (process.platform === 'darwin') {
+    if (trayFocusBadgeText) {
+      appTray.setTitle(` ${trayFocusBadgeText}`)
+    } else if (counts.dueCount > 0) {
+      appTray.setTitle(` ${counts.dueCount}`)
+    } else {
+      appTray.setTitle('')
+    }
+  }
+  appTray.setToolTip(
+    trayFocusBadgeText
+      ? `MarkVault · 专注计时 ${trayFocusBadgeText}（左键切换小工具，右键菜单）`
+      : counts.dueCount > 0
+        ? `MarkVault · ${counts.dueCount} 条提醒已到期（左键切换小工具，右键菜单）`
+        : counts.pendingCount > 0
+          ? `MarkVault · ${counts.pendingCount} 条待办（左键切换小工具，右键菜单）`
+          : 'MarkVault · 左键随时呼出小工具，右键打开菜单'
+  )
+}
+
+function setupAppTray(): void {
+  if (appTray && !appTray.isDestroyed()) return
+  try {
+    appTray = new Tray(createMarkVaultTrayIcon())
+    // Left-click directly toggles the popover widget anchored beneath the top menu bar icon
+    appTray.on('click', (_event, bounds) => {
+      toggleWidgetFromTray(bounds)
+    })
+    // Right-click opens full quick-action menu without blocking instant left-click popover
+    appTray.on('right-click', () => {
+      if (appTray && !appTray.isDestroyed()) {
+        appTray.popUpContextMenu(buildTrayContextMenu())
+      }
+    })
+    refreshTrayMenu()
+  } catch (err) {
+    console.error('[MarkVault Tray init error]', err)
+  }
+}
+
+function notifyRemindersMutated(notifySync = true): void {
+  activeReminderScheduler?.rearm()
+  if (notifySync) activeSync?.notifyLocalChange()
+  refreshTrayMenu()
+  sendToAllWindows('reminders:changed')
+}
+
+function fireDueReminderNotifications(items: ReminderItem[]): void {
+  for (const item of items) {
+    const body = item.detail ? `${item.title}\n${item.detail}` : item.title
+    showOsNotification('MarkVault 提醒', body, () => {
+      if (item.noteId) {
+        ensureMainWindow(true)
+        sendToRenderer('app:open-note', item.noteId)
+      } else {
+        openWidgetWindow({ forceCompact: false })
+      }
+    })
+  }
+  refreshTrayMenu()
+  sendToAllWindows('reminders:changed')
+}
+
+function getWidgetState(): WidgetState {
+  const saved = configStore.getWidgetBounds()
+  const open = Boolean(widgetWindow && !widgetWindow.isDestroyed())
+  return {
+    ...saved,
+    compact: open ? widgetCompact : saved.compact,
+    anchoredToTray: open ? widgetAnchoredToTray : saved.anchoredToTray,
+    open
+  }
+}
+
+function broadcastWidgetState(): WidgetState {
+  const st = getWidgetState()
+  sendToAllWindows('widget:state-changed', st)
+  return st
+}
+
+function clampRectIntoDisplay(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  display?: Electron.Display
+): { x: number; y: number } {
+  const targetDisplay =
+    display ||
+    screen.getDisplayNearestPoint({
+      x: Math.round(x + width / 2),
+      y: Math.round(y + height / 2)
+    }) ||
+    screen.getPrimaryDisplay()
+  const wa = targetDisplay.workArea
+  const minX = wa.x + 8
+  const maxX = Math.max(minX, wa.x + wa.width - width - 8)
+  const minY = wa.y + 6
+  const maxY = Math.max(minY, wa.y + wa.height - height - 8)
+  return {
+    x: Math.round(Math.max(minX, Math.min(maxX, x))),
+    y: Math.round(Math.max(minY, Math.min(maxY, y)))
+  }
+}
+
+function computeTrayAnchorPosition(
+  trayBounds: Electron.Rectangle | null | undefined,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  if (trayBounds && trayBounds.width > 0 && trayBounds.height > 0) {
+    const display = screen.getDisplayMatching(trayBounds) || screen.getPrimaryDisplay()
+    const wa = display.workArea
+    const centeredX = Math.round(trayBounds.x + trayBounds.width / 2 - width / 2)
+    // On macOS (or top taskbar), anchor immediately below tray icon; on bottom Windows taskbar, anchor above
+    const isTopBar = trayBounds.y < wa.y + wa.height / 2
+    const rawY = isTopBar
+      ? Math.round(Math.max(wa.y + 6, trayBounds.y + trayBounds.height + 6))
+      : Math.round(trayBounds.y - height - 8)
+    return clampRectIntoDisplay(centeredX, rawY, width, height, display)
+  }
+  const primary = screen.getPrimaryDisplay().workArea
+  return clampRectIntoDisplay(primary.x + primary.width - width - 16, primary.y + 10, width, height)
+}
+
+function clampWidgetPosition(
+  x: number | undefined,
+  y: number | undefined,
+  width: number,
+  height: number
+): { x: number; y: number } {
+  const displays = screen.getAllDisplays()
+  const primary = screen.getPrimaryDisplay().workArea
+  if (typeof x === 'number' && typeof y === 'number') {
+    const onSomeScreen = displays.some((d) => {
+      const wa = d.workArea
+      return (
+        x + 60 >= wa.x &&
+        x <= wa.x + wa.width - 60 &&
+        y + 32 >= wa.y &&
+        y <= wa.y + wa.height - 32
+      )
+    })
+    if (onSomeScreen) return clampRectIntoDisplay(x, y, width, height)
+  }
+  return {
+    x: Math.round(primary.x + primary.width - width - 20),
+    y: Math.round(primary.y + 16)
+  }
+}
+
+function beginWidgetTransitionGuard(): void {
+  widgetTransitioning = true
+  if (widgetTransitionTimer) clearTimeout(widgetTransitionTimer)
+  widgetTransitionTimer = setTimeout(() => {
+    widgetTransitionTimer = null
+    widgetTransitioning = false
+  }, 360)
+}
+
+interface OpenWidgetOptions {
+  anchorToTrayBounds?: Electron.Rectangle | null
+  forceCompact?: boolean
+}
+
+function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
+      setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
+    } else if (options.anchorToTrayBounds) {
+      const b = widgetWindow.getBounds()
+      const pos = computeTrayAnchorPosition(options.anchorToTrayBounds, b.width, b.height)
+      beginWidgetTransitionGuard()
+      widgetAnchoredToTray = true
+      widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
+      configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
+    }
+    widgetWindow.show()
+    widgetWindow.focus()
+    refreshTrayMenu()
+    return broadcastWidgetState()
+  }
+
+  const isMac = process.platform === 'darwin'
+  const saved = configStore.getWidgetBounds()
+  const startCompact = options.forceCompact !== undefined ? options.forceCompact : false
+  widgetCompact = startCompact
+  widgetAnchoredToTray = Boolean(options.anchorToTrayBounds || saved.anchoredToTray)
+
+  const expandedW = Math.max(
+    WIDGET_MIN_WIDTH,
+    Math.min(WIDGET_MAX_WIDTH, saved.width ?? WIDGET_DEFAULT_WIDTH)
+  )
+  const expandedH = Math.max(
+    WIDGET_MIN_HEIGHT,
+    Math.min(WIDGET_MAX_HEIGHT, saved.height ?? WIDGET_DEFAULT_HEIGHT)
+  )
+  const width = startCompact ? WIDGET_COMPACT_WIDTH : expandedW
+  const height = startCompact ? WIDGET_COMPACT_HEIGHT : expandedH
+
+  const trayBounds =
+    options.anchorToTrayBounds ??
+    (widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null)
+  const pos = trayBounds
+    ? computeTrayAnchorPosition(trayBounds, width, height)
+    : clampWidgetPosition(saved.x, saved.y, width, height)
+
+  widgetWindow = new BrowserWindow({
+    x: pos.x,
+    y: pos.y,
+    width,
+    height,
+    minWidth: startCompact ? WIDGET_COMPACT_WIDTH : WIDGET_MIN_WIDTH,
+    minHeight: startCompact ? WIDGET_COMPACT_HEIGHT : WIDGET_MIN_HEIGHT,
+    maxWidth: startCompact ? WIDGET_COMPACT_WIDTH : WIDGET_MAX_WIDTH,
+    maxHeight: startCompact ? WIDGET_COMPACT_HEIGHT : WIDGET_MAX_HEIGHT,
+    show: false,
+    frame: false,
+    resizable: !startCompact,
+    skipTaskbar: true,
+    hasShadow: true,
+    alwaysOnTop: saved.alwaysOnTop,
+    title: 'MarkVault 桌面小工具',
+    backgroundColor: isMac
+      ? '#00000000'
+      : nativeTheme.shouldUseDarkColors
+        ? '#1b1d23'
+        : '#f4f5f8',
+    ...(isMac
+      ? {
+          vibrancy: 'under-window' as const,
+          visualEffectState: 'active' as const,
+          roundedCorners: true
+        }
+      : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  if (isMac && saved.alwaysOnTop) {
+    widgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  }
+
+  const persistBoundsDebounced = (fromUserMove: boolean) => {
+    if (widgetTransitioning) return
+    if (fromUserMove) {
+      widgetAnchoredToTray = false
+    }
+    if (widgetSaveBoundsTimer) clearTimeout(widgetSaveBoundsTimer)
+    widgetSaveBoundsTimer = setTimeout(() => {
+      widgetSaveBoundsTimer = null
+      if (!widgetWindow || widgetWindow.isDestroyed() || widgetTransitioning) return
+      const b = widgetWindow.getBounds()
+      if (widgetCompact) {
+        // Never overwrite saved expanded width/height while in mini capsule mode
+        configStore.updateWidgetBounds({ x: b.x, y: b.y, anchoredToTray: widgetAnchoredToTray })
+      } else {
+        configStore.updateWidgetBounds({
+          x: b.x,
+          y: b.y,
+          width: b.width,
+          height: b.height,
+          anchoredToTray: widgetAnchoredToTray
+        })
+      }
+      broadcastWidgetState()
+    }, 250)
+  }
+
+  widgetWindow.on('moved', () => persistBoundsDebounced(true))
+  widgetWindow.on('resized', () => persistBoundsDebounced(false))
+  widgetWindow.once('ready-to-show', () => {
+    widgetWindow?.show()
+    widgetWindow?.focus()
+    refreshTrayMenu()
+    broadcastWidgetState()
+  })
+  widgetWindow.on('closed', () => {
+    if (widgetSaveBoundsTimer) {
+      clearTimeout(widgetSaveBoundsTimer)
+      widgetSaveBoundsTimer = null
+    }
+    if (widgetTransitionTimer) {
+      clearTimeout(widgetTransitionTimer)
+      widgetTransitionTimer = null
+    }
+    widgetTransitioning = false
+    widgetCompact = false
+    widgetWindow = null
+    if (trayFocusBadgeText) {
+      trayFocusBadgeText = ''
+    }
+    refreshTrayMenu()
+    broadcastWidgetState()
+  })
+
+  widgetWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  widgetWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  widgetWindow.webContents.on('will-redirect', (event) => event.preventDefault())
+  widgetWindow.webContents.setWindowOpenHandler(({ url }) => {
+    const scheme = URL.parse(url)?.protocol
+    if (scheme === 'https:' || scheme === 'http:' || scheme === 'mailto:') {
+      void shell.openExternal(url).catch(() => undefined)
+    }
+    return { action: 'deny' }
+  })
+
+  const baseEntry = rendererEntryUrl.split('#', 1)[0]
+  void widgetWindow.loadURL(`${baseEntry}#widget`)
+  return broadcastWidgetState()
+}
+
+function closeWidgetWindow(): WidgetState {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    const b = widgetWindow.getBounds()
+    if (widgetCompact) {
+      configStore.updateWidgetBounds({
+        x: b.x,
+        y: b.y,
+        compact: false,
+        anchoredToTray: widgetAnchoredToTray
+      })
+    } else {
+      configStore.updateWidgetBounds({
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+        compact: false,
+        anchoredToTray: widgetAnchoredToTray
+      })
+    }
+    widgetWindow.close()
+  }
+  refreshTrayMenu()
+  return getWidgetState()
+}
+
+function toggleWidgetWindow(): WidgetState {
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    return closeWidgetWindow()
+  }
+  return openWidgetWindow({ forceCompact: false })
+}
+
+function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
+  const effectiveBounds =
+    trayBounds && trayBounds.width > 0
+      ? trayBounds
+      : appTray && !appTray.isDestroyed()
+        ? appTray.getBounds()
+        : undefined
+
+  if (!widgetWindow || widgetWindow.isDestroyed()) {
+    return openWidgetWindow({ anchorToTrayBounds: effectiveBounds, forceCompact: false })
+  }
+  if (widgetCompact) {
+    // Clicking top menu bar icon while minimized to capsule expands smoothly right below top bar
+    return setWidgetCompact(false, effectiveBounds)
+  }
+  if (widgetWindow.isVisible() && (widgetAnchoredToTray || widgetWindow.isFocused())) {
+    return closeWidgetWindow()
+  }
+  if (effectiveBounds) {
+    const b = widgetWindow.getBounds()
+    const pos = computeTrayAnchorPosition(effectiveBounds, b.width, b.height)
+    beginWidgetTransitionGuard()
+    widgetAnchoredToTray = true
+    widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
+    configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
+  }
+  widgetWindow.show()
+  widgetWindow.focus()
+  refreshTrayMenu()
+  return broadcastWidgetState()
+}
+
+function setWidgetCompact(
+  compact: boolean,
+  anchorTrayBounds?: Electron.Rectangle | null
+): WidgetState {
+  if (!widgetWindow || widgetWindow.isDestroyed()) {
+    return openWidgetWindow({ forceCompact: compact, anchorToTrayBounds: anchorTrayBounds })
+  }
+
+  const cur = widgetWindow.getBounds()
+  const saved = configStore.getWidgetBounds()
+
+  // Preserve current expanded dimensions before collapsing into mini capsule
+  if (compact && !widgetCompact && cur.width >= WIDGET_MIN_WIDTH && cur.height >= WIDGET_MIN_HEIGHT) {
+    configStore.updateWidgetBounds({ width: cur.width, height: cur.height })
+  }
+
+  const expandedW = Math.max(
+    WIDGET_MIN_WIDTH,
+    Math.min(WIDGET_MAX_WIDTH, (!widgetCompact ? cur.width : saved.width) ?? WIDGET_DEFAULT_WIDTH)
+  )
+  const expandedH = Math.max(
+    WIDGET_MIN_HEIGHT,
+    Math.min(WIDGET_MAX_HEIGHT, (!widgetCompact ? cur.height : saved.height) ?? WIDGET_DEFAULT_HEIGHT)
+  )
+
+  const targetW = compact ? WIDGET_COMPACT_WIDTH : expandedW
+  const targetH = compact ? WIDGET_COMPACT_HEIGHT : expandedH
+
+  let targetPos: { x: number; y: number }
+  if (anchorTrayBounds && anchorTrayBounds.width > 0) {
+    widgetAnchoredToTray = true
+    targetPos = computeTrayAnchorPosition(anchorTrayBounds, targetW, targetH)
+  } else {
+    const display =
+      screen.getDisplayNearestPoint({
+        x: Math.round(cur.x + cur.width / 2),
+        y: Math.round(cur.y + cur.height / 2)
+      }) || screen.getPrimaryDisplay()
+    const wa = display.workArea
+    // Keep right edge pinned when living on right half of screen; left edge when on left half
+    const isRightHalf = cur.x + cur.width / 2 > wa.x + wa.width / 2
+    const nextX = isRightHalf ? cur.x + cur.width - targetW : cur.x
+    targetPos = clampRectIntoDisplay(nextX, cur.y, targetW, targetH, display)
+  }
+
+  beginWidgetTransitionGuard()
+  widgetCompact = compact
+
+  if (compact) {
+    widgetWindow.setResizable(false)
+    widgetWindow.setMinimumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
+    widgetWindow.setMaximumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
+    widgetWindow.setBounds(
+      { x: targetPos.x, y: targetPos.y, width: WIDGET_COMPACT_WIDTH, height: WIDGET_COMPACT_HEIGHT },
+      true
+    )
+  } else {
+    widgetWindow.setMinimumSize(WIDGET_MIN_WIDTH, WIDGET_MIN_HEIGHT)
+    widgetWindow.setMaximumSize(WIDGET_MAX_WIDTH, WIDGET_MAX_HEIGHT)
+    widgetWindow.setResizable(true)
+    widgetWindow.setBounds(
+      { x: targetPos.x, y: targetPos.y, width: targetW, height: targetH },
+      true
+    )
+  }
+
+  configStore.updateWidgetBounds({
+    x: targetPos.x,
+    y: targetPos.y,
+    compact,
+    anchoredToTray: widgetAnchoredToTray
+  })
+  widgetWindow.show()
+  widgetWindow.focus()
+  refreshTrayMenu()
+  return broadcastWidgetState()
+}
+
+function dockWidgetToTray(): WidgetState {
+  const trayBounds = appTray && !appTray.isDestroyed() ? appTray.getBounds() : null
+  if (!widgetWindow || widgetWindow.isDestroyed()) {
+    return openWidgetWindow({ anchorToTrayBounds: trayBounds, forceCompact: false })
+  }
+  const b = widgetWindow.getBounds()
+  const pos = computeTrayAnchorPosition(trayBounds, b.width, b.height)
+  beginWidgetTransitionGuard()
+  widgetAnchoredToTray = true
+  widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
+  configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
+  widgetWindow.show()
+  widgetWindow.focus()
+  refreshTrayMenu()
+  return broadcastWidgetState()
+}
+
+function setWidgetAlwaysOnTop(pinned: boolean): WidgetState {
+  configStore.updateWidgetBounds({ alwaysOnTop: pinned })
+  if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.setAlwaysOnTop(pinned)
+    if (process.platform === 'darwin') {
+      widgetWindow.setVisibleOnAllWorkspaces(pinned, { visibleOnFullScreen: pinned })
+    }
+  }
+  return broadcastWidgetState()
+}
+
+function setTrayFocusBadge(text: string): boolean {
+  const clean = String(text || '').trim().slice(0, 10)
+  if (clean === trayFocusBadgeText) return true
+  trayFocusBadgeText = clean
+  refreshTrayMenu()
+  return true
+}
+
 function requireDb(): VaultDatabase {
   if (!activeDb) {
     throw new Error('尚未打开笔记仓库，请先创建、打开或从 Git 恢复一个仓库文件夹')
@@ -133,6 +799,10 @@ function closeActiveVault(): void {
     clearTimeout(startupBackupTimer)
     startupBackupTimer = null
   }
+  if (activeReminderScheduler) {
+    activeReminderScheduler.stop()
+    activeReminderScheduler = null
+  }
   if (activeSync) {
     activeSync.stopScheduler()
     activeSync = null
@@ -141,6 +811,8 @@ function closeActiveVault(): void {
     activeDb.close()
     activeDb = null
   }
+  refreshTrayMenu()
+  sendToAllWindows('reminders:changed')
 }
 
 function openVault(vaultPath: string): { vaultPath: string } {
@@ -167,16 +839,27 @@ function openVault(vaultPath: string): { vaultPath: string } {
     getConfig: () => configStore.getGitConfig(resolved),
     getToken: () => configStore.getDecryptedGitToken(resolved),
     onStatusChange: (status) => {
-      sendToRenderer('sync:status-changed', status)
+      sendToAllWindows('sync:status-changed', status)
     },
     onDatabaseReloaded: (payload) => {
-      sendToRenderer('vault:reloaded', payload)
+      activeReminderScheduler?.rearm()
+      refreshTrayMenu()
+      sendToAllWindows('vault:reloaded', payload)
+      sendToAllWindows('reminders:changed')
     },
     requestRendererFlush,
     isOnline: () => net.isOnline()
   })
   activeSync.startScheduler()
-  sendToRenderer('sync:status-changed', activeSync.getStatus())
+  sendToAllWindows('sync:status-changed', activeSync.getStatus())
+
+  activeReminderScheduler = new ReminderScheduler({
+    db: activeDb,
+    onDue: fireDueReminderNotifications
+  })
+  activeReminderScheduler.start()
+  refreshTrayMenu()
+  sendToAllWindows('reminders:changed')
 
   // Startup catch-up (B6): if unpushed commits or unsnapshotted changes exist 20s after opening, sync once
   startupSyncTimer = setTimeout(() => {
@@ -251,6 +934,21 @@ function buildAppMenu(): void {
           label: '新建笔记',
           accelerator: 'CmdOrCtrl+N',
           click: () => sendToRenderer('menu:action', 'new-note')
+        },
+        {
+          label: '今日日记',
+          accelerator: 'CmdOrCtrl+Shift+D',
+          click: () => sendToRenderer('menu:action', 'open-daily-note')
+        },
+        {
+          label: '日程与提醒',
+          accelerator: 'CmdOrCtrl+Shift+T',
+          click: () => sendToRenderer('menu:action', 'open-daily-hub')
+        },
+        {
+          label: '桌面悬浮小工具',
+          accelerator: 'Alt+Shift+Space',
+          click: () => toggleWidgetWindow()
         },
         {
           label: '从模板新建…',
@@ -473,14 +1171,27 @@ function createWindow(): void {
 
 function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   const frame = event.senderFrame
-  return Boolean(
+  if (!frame) return false
+  const expectedBase = rendererEntryUrl.split('#', 1)[0]
+  if (frame.url.split('#', 1)[0] !== expectedBase) return false
+
+  if (
     mainWindow &&
     !mainWindow.isDestroyed() &&
     event.sender === mainWindow.webContents &&
-    frame &&
-    frame === mainWindow.webContents.mainFrame &&
-    frame.url.split('#', 1)[0] === rendererEntryUrl.split('#', 1)[0]
-  )
+    frame === mainWindow.webContents.mainFrame
+  ) {
+    return true
+  }
+  if (
+    widgetWindow &&
+    !widgetWindow.isDestroyed() &&
+    event.sender === widgetWindow.webContents &&
+    frame === widgetWindow.webContents.mainFrame
+  ) {
+    return true
+  }
+  return false
 }
 
 function registerIpcHandlers(): void {
@@ -496,7 +1207,9 @@ function registerIpcHandlers(): void {
   handle('app:set-theme', (_e, theme: ThemeMode) => {
     configStore.setTheme(theme)
     nativeTheme.themeSource = theme
-    return configStore.getAppConfig()
+    const updated = configStore.getAppConfig()
+    sendToAllWindows('theme:changed', theme)
+    return updated
   })
 
   handle('app:set-device-name', (_e, name: string) => {
@@ -806,6 +1519,106 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Import / Export ====================
+  async function runTrackedImport(
+    initialLabel: string,
+    work: (
+      converter: typeof import('./core/converter'),
+      onProgress: import('./core/converter').ImportProgressCallback
+    ) => Promise<ImportResult>
+  ): Promise<ImportResult> {
+    const jobId = `import-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
+    let lastEmitAt = 0
+    let lastPhase = ''
+
+    const emit = (payload: ImportProgress, force = false) => {
+      const now = Date.now()
+      if (!force && payload.phase === lastPhase && now - lastEmitAt < 55) return
+      lastEmitAt = now
+      lastPhase = payload.phase
+      sendToRenderer('import:progress', payload)
+
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        if (payload.phase === 'done' || payload.phase === 'error') {
+          mainWindow.setProgressBar(-1)
+        } else if (payload.percent === null) {
+          mainWindow.setProgressBar(process.platform === 'darwin' ? 0.08 : 2)
+        } else {
+          mainWindow.setProgressBar(Math.max(0.02, Math.min(0.99, payload.percent / 100)))
+        }
+      }
+    }
+
+    emit(
+      {
+        jobId,
+        phase: 'preparing',
+        label: initialLabel,
+        percent: null,
+        completed: 0,
+        total: 0,
+        importedNotes: 0,
+        importedFolders: 0,
+        extractedImages: 0,
+        warningsCount: 0
+      },
+      true
+    )
+
+    try {
+      const converter = await loadConverter()
+      const out = await runDbWrite(async () => {
+        const result = await work(converter, (ev) => {
+          emit({ jobId, ...ev }, ev.phase !== lastPhase || (ev.total > 0 && ev.completed === ev.total))
+        })
+        if (result.importedNotes.length > 0 || result.importedFolders > 0) {
+          activeSync?.notifyLocalChange()
+        }
+        return result
+      })
+
+      emit(
+        {
+          jobId,
+          phase: 'done',
+          label: out.importedNotes.length > 0 ? '导入完成' : '导入已结束',
+          percent: 100,
+          completed: out.importedNotes.length,
+          total: out.importedNotes.length,
+          importedNotes: out.importedNotes.length,
+          importedFolders: out.importedFolders,
+          extractedImages: out.extractedImages,
+          warningsCount: out.warnings.length,
+          warnings: out.warnings
+        },
+        true
+      )
+      return out
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      emit(
+        {
+          jobId,
+          phase: 'error',
+          label: '导入失败',
+          percent: 100,
+          completed: 0,
+          total: 0,
+          importedNotes: 0,
+          importedFolders: 0,
+          extractedImages: 0,
+          warningsCount: 1,
+          errorMessage: message
+        },
+        true
+      )
+      throw err
+    } finally {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setProgressBar(-1)
+      }
+    }
+  }
+
   handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
@@ -825,12 +1638,9 @@ function registerIpcHandlers(): void {
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const { importAnySupportedPaths } = await loadConverter()
-    return runDbWrite(async () => {
-      const out = await importAnySupportedPaths(db, res.filePaths, targetFolderId)
-      if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
-      return out
-    })
+    return runTrackedImport('正在准备导入文件…', ({ importAnySupportedPaths }, onProgress) =>
+      importAnySupportedPaths(db, res.filePaths, targetFolderId, onProgress)
+    )
   })
 
   handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
@@ -841,12 +1651,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Word 文档', extensions: ['docx', 'doc'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const { importWordFiles } = await loadConverter()
-    return runDbWrite(async () => {
-      const out = await importWordFiles(db, res.filePaths, targetFolderId)
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
-    })
+    return runTrackedImport('正在准备导入 Word 文档…', ({ importWordFiles }, onProgress) =>
+      importWordFiles(db, res.filePaths, targetFolderId, onProgress)
+    )
   })
 
   handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
@@ -857,12 +1664,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xls', 'csv', 'tsv'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const { importExcelOrCsvFiles } = await loadConverter()
-    return runDbWrite(async () => {
-      const out = await importExcelOrCsvFiles(db, res.filePaths, targetFolderId)
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
-    })
+    return runTrackedImport('正在准备导入表格…', ({ importExcelOrCsvFiles }, onProgress) =>
+      importExcelOrCsvFiles(db, res.filePaths, targetFolderId, onProgress)
+    )
   })
 
   handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
@@ -873,12 +1677,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const { importPdfFiles } = await loadConverter()
-    return runDbWrite(async () => {
-      const out = await importPdfFiles(db, res.filePaths, targetFolderId)
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
-    })
+    return runTrackedImport('正在准备解析 PDF…', ({ importPdfFiles }, onProgress) =>
+      importPdfFiles(db, res.filePaths, targetFolderId, onProgress)
+    )
   })
 
   handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
@@ -889,27 +1690,9 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'HTML / RTF', extensions: ['html', 'htm', 'rtf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const { importHtmlFiles, importRtfFiles } = await loadConverter()
-    return runDbWrite(async () => {
-      const htmlPaths = res.filePaths.filter((p) => /\.html?$/i.test(p))
-      const rtfPaths = res.filePaths.filter((p) => /\.rtf$/i.test(p))
-      const importedNotes = []
-      let extractedImages = 0
-      const warnings: string[] = []
-      if (htmlPaths.length > 0) {
-        const r = await importHtmlFiles(db, htmlPaths, targetFolderId)
-        importedNotes.push(...r.importedNotes)
-        extractedImages += r.extractedImages
-        warnings.push(...r.warnings)
-      }
-      if (rtfPaths.length > 0) {
-        const r = await importRtfFiles(db, rtfPaths, targetFolderId)
-        importedNotes.push(...r.importedNotes)
-        warnings.push(...r.warnings)
-      }
-      if (importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
-    })
+    return runTrackedImport('正在准备导入文档…', ({ importAnySupportedPaths }, onProgress) =>
+      importAnySupportedPaths(db, res.filePaths, targetFolderId, onProgress)
+    )
   })
 
   handle(
@@ -922,14 +1705,12 @@ function registerIpcHandlers(): void {
         filters: [{ name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      const { importMarkdownFiles } = await loadConverter()
-      return runDbWrite(async () => {
-        const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
-          localizeRemoteImages
+      return runTrackedImport('正在准备导入 Markdown…', ({ importMarkdownFiles }, onProgress) =>
+        importMarkdownFiles(db, res.filePaths, targetFolderId, {
+          localizeRemoteImages,
+          onProgress
         })
-        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-        return out
-      })
+      )
     }
   )
 
@@ -942,14 +1723,12 @@ function registerIpcHandlers(): void {
         properties: ['openDirectory']
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      const { importMarkdownFolder } = await loadConverter()
-      return runDbWrite(async () => {
-        const out = await importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
-          localizeRemoteImages
+      return runTrackedImport('正在扫描文件夹…', ({ importMarkdownFolder }, onProgress) =>
+        importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
+          localizeRemoteImages,
+          onProgress
         })
-        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
-        return out
-      })
+      )
     }
   )
 
@@ -963,27 +1742,22 @@ function registerIpcHandlers(): void {
         filters: [{ name: 'ZIP 文件夹压缩包', extensions: ['zip'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      const { importZipFolders } = await loadConverter()
-      return runDbWrite(async () => {
-        const out = await importZipFolders(db, res.filePaths, targetFolderId, {
-          localizeRemoteImages
+      return runTrackedImport('正在准备解压压缩包…', ({ importZipFolders }, onProgress) =>
+        importZipFolders(db, res.filePaths, targetFolderId, {
+          localizeRemoteImages,
+          onProgress
         })
-        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
-        return out
-      })
+      )
     }
   )
 
   handle(
     'import:dropped-paths',
     async (_e, filePaths: string[], targetFolderId: string | null) => {
-      const { importAnySupportedPaths } = await loadConverter()
-      return runDbWrite(async () => {
-        const db = requireDb()
-        const out = await importAnySupportedPaths(db, filePaths, targetFolderId)
-        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
-        return out
-      })
+      const db = requireDb()
+      return runTrackedImport('正在准备导入拖入内容…', ({ importAnySupportedPaths }, onProgress) =>
+        importAnySupportedPaths(db, filePaths, targetFolderId, onProgress)
+      )
     }
   )
 
@@ -1142,6 +1916,91 @@ function registerIpcHandlers(): void {
     })
     return openVault(vaultPath)
   })
+
+  // ==================== Reminders, Daily Notes & Desktop Floating Widget ====================
+  handle('reminders:list', (_e, options?: { includeDone?: boolean }) => {
+    if (!activeDb) return []
+    return activeDb.listReminders(options)
+  })
+
+  handle('reminders:create', async (_e, input: ReminderCreateInput) => {
+    const item = await runDbWrite(() => requireDb().createReminder(input))
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle('reminders:update', async (_e, id: string, patch: ReminderUpdatePatch) => {
+    const item = await runDbWrite(() => requireDb().updateReminder(id, patch))
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle('reminders:toggle-done', async (_e, id: string, done?: boolean) => {
+    const item = await runDbWrite(() => requireDb().toggleReminderDone(id, done))
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle('reminders:snooze', async (_e, id: string, minutes: number) => {
+    const item = await runDbWrite(() => requireDb().snoozeReminder(id, minutes))
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle('reminders:delete', async (_e, id: string) => {
+    const ok = await runDbWrite(() => requireDb().deleteReminder(id))
+    notifyRemindersMutated(true)
+    return ok
+  })
+
+  handle('daily:summary', (_e, dateKey?: string) => {
+    if (!activeDb) return null
+    return activeDb.getDailySummary(dateKey)
+  })
+
+  handle('daily:open-or-create', async (_e, dateKey?: string) => {
+    const res = await runDbWrite(() => requireDb().openOrCreateDailyNote(dateKey))
+    if (res.created) {
+      activeSync?.notifyLocalChange()
+      sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
+    }
+    sendToAllWindows('reminders:changed')
+    return res
+  })
+
+  handle('daily:append-memo', async (_e, text: string, dateKey?: string) => {
+    const res = await runDbWrite(() => requireDb().appendDailyMemo(text, dateKey))
+    activeSync?.notifyLocalChange()
+    sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
+    sendToAllWindows('reminders:changed')
+    return res
+  })
+
+  handle('widget:get-state', () => getWidgetState())
+  handle('widget:open', () => openWidgetWindow())
+  handle('widget:close', () => closeWidgetWindow())
+  handle('widget:toggle', () => toggleWidgetWindow())
+  handle('widget:set-pinned', (_e, pinned: boolean) => setWidgetAlwaysOnTop(Boolean(pinned)))
+  handle('widget:set-compact', (_e, compact: boolean) => setWidgetCompact(Boolean(compact)))
+  handle('widget:dock-to-tray', () => dockWidgetToTray())
+  handle('widget:set-tray-badge', (_e, text: string) => setTrayFocusBadge(text))
+
+  handle('widget:show-main', (_e, noteId?: string | null) => {
+    ensureMainWindow(true)
+    if (noteId) {
+      sendToRenderer('app:open-note', noteId)
+    }
+    return true
+  })
+
+  handle('widget:notify', (_e, title: string, body: string) => {
+    const safeTitle = String(title || 'MarkVault').slice(0, 80)
+    const safeBody = String(body || '').slice(0, 240)
+    showOsNotification(safeTitle, safeBody, () => {
+      openWidgetWindow()
+    })
+    return true
+  })
 }
 
 app.whenReady().then(() => {
@@ -1193,13 +2052,25 @@ app.whenReady().then(() => {
   }
 
   createWindow()
+  setupAppTray()
 
-  // System wake & unlock triggers (B2)
+  // Global desktop shortcut for Desktop Floating Widget (non-conflicting across macOS & Windows)
+  try {
+    globalShortcut.register('Alt+Shift+Space', () => {
+      toggleWidgetWindow()
+    })
+  } catch {
+    // ignore if unavailable
+  }
+
+  // System wake & unlock triggers (B2 + missed reminders catch-up)
   powerMonitor.on('resume', () => {
     activeSync?.notifySystemResume()
+    activeReminderScheduler?.notifySystemResume()
   })
   powerMonitor.on('unlock-screen', () => {
     activeSync?.notifySystemResume()
+    activeReminderScheduler?.notifySystemResume()
   })
 
   // Periodic online state monitor (30s): transition offline -> online triggers immediate sync
@@ -1215,8 +2086,10 @@ app.whenReady().then(() => {
   }, 30_000)
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if (!mainWindow || mainWindow.isDestroyed()) {
       createWindow()
+    } else {
+      ensureMainWindow(true)
     }
   })
 })
@@ -1262,6 +2135,14 @@ app.on('before-quit', (event) => {
     onlineWatcherTimer = null
   }
   closeActiveVault()
+})
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll()
+  if (appTray && !appTray.isDestroyed()) {
+    appTray.destroy()
+    appTray = null
+  }
 })
 
 app.on('window-all-closed', () => {

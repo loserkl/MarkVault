@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { AppConfig, GitConfig, GitConfigUpdate, ThemeMode } from '../../shared/types'
+import type { AppConfig, GitConfig, GitConfigUpdate, ThemeMode, WidgetState } from '../../shared/types'
 
 export interface SecretCryptoAdapter {
   isAvailable(): boolean
@@ -36,6 +36,15 @@ interface PersistedAppConfig {
   theme: ThemeMode
   deviceName: string
   vaultGitConfigs: Record<string, PersistedVaultGitConfig>
+  widgetBounds?: {
+    x?: number
+    y?: number
+    width?: number
+    height?: number
+    alwaysOnTop: boolean
+    compact?: boolean
+    anchoredToTray?: boolean
+  }
 }
 
 export function defaultGitConfig(): GitConfig {
@@ -159,6 +168,28 @@ export class ConfigStore {
   public setDeviceName(name: string): void {
     this.data.deviceName = name.trim() || os.hostname()
     this.save()
+  }
+
+  public getWidgetBounds(): Omit<WidgetState, 'open'> {
+    return {
+      alwaysOnTop: this.data.widgetBounds?.alwaysOnTop ?? true,
+      compact: this.data.widgetBounds?.compact ?? false,
+      anchoredToTray: this.data.widgetBounds?.anchoredToTray ?? false,
+      x: this.data.widgetBounds?.x,
+      y: this.data.widgetBounds?.y,
+      width: this.data.widgetBounds?.width,
+      height: this.data.widgetBounds?.height
+    }
+  }
+
+  public updateWidgetBounds(patch: Partial<Omit<WidgetState, 'open'>>): Omit<WidgetState, 'open'> {
+    const prev = this.getWidgetBounds()
+    this.data.widgetBounds = {
+      ...prev,
+      ...patch
+    }
+    this.save()
+    return this.getWidgetBounds()
   }
 
   public getGitConfig(vaultPath: string): GitConfig {

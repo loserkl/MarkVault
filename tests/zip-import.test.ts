@@ -9,8 +9,10 @@ import {
   exportNoteToDocxFile,
   exportToMarkdownZip,
   importAnySupportedPaths,
+  importMarkdownFolder,
   importZipFolder,
-  importZipFolders
+  importZipFolders,
+  type ImportProgressEvent
 } from '../src/main/core/converter'
 
 const TINY_PNG_BUFFER = Buffer.from(
@@ -404,6 +406,75 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
       // Must NOT create empty folders when nothing was imported
       expect(db.listFolders().length).toBe(folderCountBefore)
       expect(db.runHealthCheck().ok).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('emits monotonic real-time progress events across preparing, extracting, and importing stages', async () => {
+    const vaultDir = makeTempDir('prog-vault')
+    const workDir = makeTempDir('prog-work')
+    const db = new VaultDatabase(vaultDir, 'MacBook')
+
+    try {
+      // 1. ZIP folder progress: preparing -> extracting -> importing (monotonic 0..100%)
+      const zip = new JSZip()
+      zip.file('知识库/第一章/笔记1.md', '# 笔记 1\n\n![图](../pic.png)')
+      zip.file('知识库/第二章/笔记2.md', '# 笔记 2')
+      zip.file('知识库/pic.png', TINY_PNG_BUFFER)
+      const zipPath = path.join(workDir, '知识库.zip')
+      fs.writeFileSync(zipPath, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
+
+      const zipEvents: ImportProgressEvent[] = []
+      const zipRes = await importZipFolder(db, zipPath, null, {
+        onProgress: (ev) => zipEvents.push(ev)
+      })
+      expect(zipRes.importedNotes.length).toBe(2)
+
+      const phases = zipEvents.map((e) => e.phase)
+      expect(phases).toContain('preparing')
+      expect(phases).toContain('extracting')
+      expect(phases).toContain('importing')
+
+      const numericPercents = zipEvents.map((e) => e.percent).filter((p): p is number => p !== null)
+      expect(numericPercents.length).toBeGreaterThanOrEqual(4)
+      for (let i = 1; i < numericPercents.length; i++) {
+        expect(numericPercents[i]).toBeGreaterThanOrEqual(numericPercents[i - 1])
+      }
+      expect(numericPercents[numericPercents.length - 1]).toBe(100)
+      expect(zipEvents[zipEvents.length - 1].importedNotes).toBe(2)
+      expect(zipEvents[zipEvents.length - 1].extractedImages).toBe(1)
+
+      // 2. Markdown folder progress: preparing -> importing -> 100%
+      const mdDir = path.join(workDir, '本地目录')
+      fs.mkdirSync(path.join(mdDir, '子目录'), { recursive: true })
+      fs.writeFileSync(path.join(mdDir, 'a.md'), '# A', 'utf8')
+      fs.writeFileSync(path.join(mdDir, '子目录', 'b.md'), '# B', 'utf8')
+
+      const folderEvents: ImportProgressEvent[] = []
+      const folderRes = await importMarkdownFolder(db, mdDir, null, {
+        onProgress: (ev) => folderEvents.push(ev)
+      })
+      expect(folderRes.importedNotes.length).toBe(2)
+      expect(folderEvents[0].phase).toBe('preparing')
+      expect(folderEvents.some((e) => e.phase === 'importing' && e.total === 2)).toBe(true)
+      expect(folderEvents[folderEvents.length - 1].percent).toBe(100)
+
+      // 3. Mixed drag-drop importAnySupportedPaths progress (file + zip)
+      const standaloneMd = path.join(workDir, '独立笔记.md')
+      fs.writeFileSync(standaloneMd, '# 独立笔记', 'utf8')
+
+      const mixedEvents: ImportProgressEvent[] = []
+      const mixedRes = await importAnySupportedPaths(db, [standaloneMd, zipPath], null, (ev) =>
+        mixedEvents.push(ev)
+      )
+      expect(mixedRes.importedNotes.length).toBe(3)
+      const mixedPercents = mixedEvents.map((e) => e.percent).filter((p): p is number => p !== null)
+      for (let i = 1; i < mixedPercents.length; i++) {
+        expect(mixedPercents[i]).toBeGreaterThanOrEqual(mixedPercents[i - 1])
+      }
+      expect(mixedPercents[mixedPercents.length - 1]).toBe(100)
+      expect(mixedEvents[mixedEvents.length - 1].importedNotes).toBe(3)
     } finally {
       db.close()
     }

@@ -90,6 +90,25 @@ CREATE TABLE IF NOT EXISTS app_meta (
   value TEXT NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS reminders (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  note_id TEXT NULL,
+  remind_at INTEGER NULL,
+  repeat_rule TEXT NOT NULL DEFAULT 'none',
+  priority INTEGER NOT NULL DEFAULT 0,
+  is_done INTEGER NOT NULL DEFAULT 0,
+  done_at INTEGER NULL,
+  notified_at INTEGER NULL,
+  is_deleted INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(is_deleted, is_done, remind_at);
 `
 
 export const SEARCH_DB_SCHEMA_SQL = `

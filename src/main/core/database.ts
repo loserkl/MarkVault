@@ -7,6 +7,8 @@ import type {
   Attachment,
   ConflictPair,
   ConflictResolution,
+  DailyMemoEntry,
+  DailySummary,
   Folder,
   HealthCheckReport,
   LocalBackupInfo,
@@ -16,6 +18,10 @@ import type {
   NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
+  ReminderCreateInput,
+  ReminderItem,
+  ReminderRepeatRule,
+  ReminderUpdatePatch,
   SearchResult,
   SyncLog,
   SyncLogStatus,
@@ -2426,6 +2432,475 @@ flowchart LR
       orphanAttachmentBytes
     }
   }
+
+  // ==================== Reminders & Daily Journal / Quick Memos ====================
+
+  private mapReminderRow(row: ReminderRow): ReminderItem {
+    const validRepeat: ReminderRepeatRule =
+      row.repeat_rule === 'daily' ||
+      row.repeat_rule === 'weekdays' ||
+      row.repeat_rule === 'weekly'
+        ? row.repeat_rule
+        : 'none'
+    return {
+      id: row.id,
+      title: row.title,
+      detail: row.detail || '',
+      noteId: row.note_id ?? null,
+      remindAt: row.remind_at ?? null,
+      repeatRule: validRepeat,
+      priority: row.priority === 1 ? 1 : 0,
+      isDone: row.is_done === 1,
+      doneAt: row.done_at ?? null,
+      notifiedAt: row.notified_at ?? null,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by || ''
+    }
+  }
+
+  public listReminders(options?: { includeDone?: boolean }): ReminderItem[] {
+    const includeDone = options?.includeDone ?? true
+    const where = includeDone ? `is_deleted = 0` : `is_deleted = 0 AND is_done = 0`
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM reminders
+         WHERE ${where}
+         ORDER BY
+           is_done ASC,
+           CASE WHEN remind_at IS NULL THEN 1 ELSE 0 END ASC,
+           remind_at ASC,
+           priority DESC,
+           created_at DESC
+         LIMIT 500`
+      )
+      .all() as ReminderRow[]
+    return rows.map((r) => this.mapReminderRow(r))
+  }
+
+  public getReminder(id: string): ReminderItem | null {
+    const row = this.db
+      .prepare(`SELECT * FROM reminders WHERE id = ? AND is_deleted = 0`)
+      .get(id) as ReminderRow | undefined
+    return row ? this.mapReminderRow(row) : null
+  }
+
+  public createReminder(input: ReminderCreateInput): ReminderItem {
+    const title = input.title.trim()
+    if (!title) throw new Error('提醒标题不能为空')
+    const id = ulid()
+    const now = Date.now()
+    const repeatRule: ReminderRepeatRule = input.repeatRule || 'none'
+    const priority = input.priority === 1 ? 1 : 0
+    const remindAt =
+      typeof input.remindAt === 'number' && Number.isFinite(input.remindAt)
+        ? Math.floor(input.remindAt)
+        : null
+
+    this.db
+      .prepare(
+        `INSERT INTO reminders (
+          id, title, detail, note_id, remind_at, repeat_rule, priority,
+          is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 0, ?, ?, ?)`
+      )
+      .run(
+        id,
+        title,
+        (input.detail || '').trim(),
+        input.noteId ?? null,
+        remindAt,
+        repeatRule,
+        priority,
+        now,
+        now,
+        this.deviceName
+      )
+
+    this.bumpDataVersion()
+    return this.getReminder(id)!
+  }
+
+  public updateReminder(id: string, patch: ReminderUpdatePatch): ReminderItem {
+    const existing = this.db
+      .prepare(`SELECT * FROM reminders WHERE id = ? AND is_deleted = 0`)
+      .get(id) as ReminderRow | undefined
+    if (!existing) throw new Error('未找到该提醒事项')
+
+    const now = Date.now()
+    const title = patch.title !== undefined ? patch.title.trim() || existing.title : existing.title
+    const detail = patch.detail !== undefined ? patch.detail.trim() : existing.detail
+    const noteId = patch.noteId !== undefined ? patch.noteId : existing.note_id
+    const remindAt = patch.remindAt !== undefined ? patch.remindAt : existing.remind_at
+    const repeatRule = patch.repeatRule !== undefined ? patch.repeatRule : existing.repeat_rule
+    const priority = patch.priority !== undefined ? (patch.priority === 1 ? 1 : 0) : existing.priority
+    const isDone = patch.isDone !== undefined ? (patch.isDone ? 1 : 0) : existing.is_done
+    const doneAt =
+      patch.isDone !== undefined ? (patch.isDone ? now : null) : existing.done_at
+    // If remindAt changed to a new time, reset notified_at so it fires again at the new schedule
+    const notifiedAt =
+      patch.remindAt !== undefined && patch.remindAt !== existing.remind_at
+        ? null
+        : existing.notified_at
+
+    this.db
+      .prepare(
+        `UPDATE reminders
+         SET title = ?, detail = ?, note_id = ?, remind_at = ?, repeat_rule = ?,
+             priority = ?, is_done = ?, done_at = ?, notified_at = ?,
+             updated_at = ?, updated_by = ?
+         WHERE id = ?`
+      )
+      .run(
+        title,
+        detail,
+        noteId,
+        remindAt,
+        repeatRule,
+        priority,
+        isDone,
+        doneAt,
+        notifiedAt,
+        now,
+        this.deviceName,
+        id
+      )
+
+    this.bumpDataVersion()
+    return this.getReminder(id)!
+  }
+
+  public toggleReminderDone(id: string, done?: boolean): ReminderItem {
+    const existing = this.db
+      .prepare(`SELECT * FROM reminders WHERE id = ? AND is_deleted = 0`)
+      .get(id) as ReminderRow | undefined
+    if (!existing) throw new Error('未找到该提醒事项')
+
+    const now = Date.now()
+    const nextDone = done !== undefined ? done : existing.is_done === 0
+
+    // Recurring reminders with a schedule roll forward cleanly to their next due timestamp
+    if (
+      nextDone &&
+      existing.remind_at !== null &&
+      (existing.repeat_rule === 'daily' ||
+        existing.repeat_rule === 'weekdays' ||
+        existing.repeat_rule === 'weekly')
+    ) {
+      const nextRemindAt = computeNextRemindAt(existing.remind_at, existing.repeat_rule, now)
+      this.db
+        .prepare(
+          `UPDATE reminders
+           SET remind_at = ?, is_done = 0, done_at = ?, notified_at = NULL,
+               updated_at = ?, updated_by = ?
+           WHERE id = ?`
+        )
+        .run(nextRemindAt, now, now, this.deviceName, id)
+      this.bumpDataVersion()
+      return this.getReminder(id)!
+    }
+
+    this.db
+      .prepare(
+        `UPDATE reminders
+         SET is_done = ?, done_at = ?, notified_at = CASE WHEN ? = 0 THEN NULL ELSE notified_at END,
+             updated_at = ?, updated_by = ?
+         WHERE id = ?`
+      )
+      .run(nextDone ? 1 : 0, nextDone ? now : null, nextDone ? 1 : 0, now, this.deviceName, id)
+
+    this.bumpDataVersion()
+    return this.getReminder(id)!
+  }
+
+  public snoozeReminder(id: string, minutes: number): ReminderItem {
+    const mins = Math.max(1, Math.min(60 * 24 * 30, Math.round(minutes)))
+    const nextAt = Date.now() + mins * 60_000
+    return this.updateReminder(id, { remindAt: nextAt, isDone: false })
+  }
+
+  public deleteReminder(id: string): boolean {
+    const now = Date.now()
+    const info = this.db
+      .prepare(
+        `UPDATE reminders SET is_deleted = 1, updated_at = ?, updated_by = ? WHERE id = ? AND is_deleted = 0`
+      )
+      .run(now, this.deviceName, id)
+    if (info.changes > 0) {
+      this.bumpDataVersion()
+      return true
+    }
+    return false
+  }
+
+  public getNextDueReminderAt(): number | null {
+    const row = this.db
+      .prepare(
+        `SELECT MIN(remind_at) AS next_at
+         FROM reminders
+         WHERE is_deleted = 0 AND is_done = 0 AND remind_at IS NOT NULL AND notified_at IS NULL`
+      )
+      .get() as { next_at: number | null } | undefined
+    return row?.next_at ?? null
+  }
+
+  public claimDueReminders(nowMs: number): ReminderItem[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM reminders
+         WHERE is_deleted = 0 AND is_done = 0 AND remind_at IS NOT NULL
+           AND remind_at <= ? AND notified_at IS NULL
+         ORDER BY remind_at ASC
+         LIMIT 20`
+      )
+      .all(nowMs) as ReminderRow[]
+
+    if (rows.length === 0) return []
+
+    const tx = this.db.transaction(() => {
+      const stmt = this.db.prepare(
+        `UPDATE reminders SET notified_at = ?, updated_at = ? WHERE id = ?`
+      )
+      for (const r of rows) {
+        stmt.run(nowMs, nowMs, r.id)
+      }
+    })
+    tx()
+
+    return rows.map((r) => this.mapReminderRow({ ...r, notified_at: nowMs, updated_at: nowMs }))
+  }
+
+  public getReminderBadgeCounts(nowMs = Date.now()): {
+    pendingCount: number
+    dueCount: number
+    completedTodayCount: number
+  } {
+    const d = new Date(nowMs)
+    const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+    const endOfDay = startOfDay + 24 * 60 * 60 * 1000 - 1
+
+    const row = this.db
+      .prepare(
+        `SELECT
+           SUM(CASE WHEN is_done = 0 THEN 1 ELSE 0 END) AS pending_count,
+           SUM(CASE WHEN is_done = 0 AND remind_at IS NOT NULL AND remind_at <= ? THEN 1 ELSE 0 END) AS due_count,
+           SUM(CASE WHEN done_at IS NOT NULL AND done_at >= ? AND done_at <= ? THEN 1 ELSE 0 END) AS done_today
+         FROM reminders
+         WHERE is_deleted = 0`
+      )
+      .get(nowMs, startOfDay, endOfDay) as
+      | { pending_count: number | null; due_count: number | null; done_today: number | null }
+      | undefined
+
+    return {
+      pendingCount: row?.pending_count ?? 0,
+      dueCount: row?.due_count ?? 0,
+      completedTodayCount: row?.done_today ?? 0
+    }
+  }
+
+  private ensureDailyFolder(): Folder {
+    const existing = this.db
+      .prepare(
+        `SELECT * FROM folders WHERE name = '日常日记' AND parent_id IS NULL AND is_deleted = 0 LIMIT 1`
+      )
+      .get() as FolderRow | undefined
+    if (existing) {
+      return {
+        id: existing.id,
+        name: existing.name,
+        parentId: existing.parent_id,
+        sortOrder: existing.sort_order,
+        isDeleted: existing.is_deleted === 1,
+        createdAt: existing.created_at,
+        updatedAt: existing.updated_at,
+        updatedBy: existing.updated_by
+      }
+    }
+    return this.createFolder('日常日记', null)
+  }
+
+  private findDailyNoteRow(dateKey: string): NoteRow | undefined {
+    return this.db
+      .prepare(
+        `SELECT * FROM notes
+         WHERE is_deleted = 0 AND (title = ? OR title LIKE ?)
+         ORDER BY updated_at DESC
+         LIMIT 1`
+      )
+      .get(dateKey, `${dateKey} %`) as NoteRow | undefined
+  }
+
+  public openOrCreateDailyNote(dateKey?: string): { note: Note; created: boolean } {
+    const targetKey = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
+      ? dateKey
+      : formatLocalDateKey(Date.now())
+    const existingRow = this.findDailyNoteRow(targetKey)
+    if (existingRow) {
+      return { note: this.getNote(existingRow.id)!, created: false }
+    }
+
+    const folder = this.ensureDailyFolder()
+    const title = formatDailyNoteTitle(targetKey)
+    const template = [
+      `# ${title}`,
+      '',
+      '## 今日计划',
+      '',
+      '- [ ] ',
+      '',
+      '## 闪念记录',
+      '',
+      '',
+      '## 日终小结',
+      '',
+      ''
+    ].join('\n')
+
+    const created = this.createNote({
+      folderId: folder.id,
+      title,
+      contentMd: template
+    })
+    try {
+      const tag = this.createOrGetTag('日记')
+      this.addTagToNote(created.id, tag.id)
+    } catch {
+      // ignore tag error
+    }
+    return { note: this.getNote(created.id)!, created: true }
+  }
+
+  public appendDailyMemo(
+    text: string,
+    dateKey?: string
+  ): { note: Note; memo: DailyMemoEntry; createdNote: boolean } {
+    const cleaned = text.trim()
+    if (!cleaned) throw new Error('速记内容不能为空')
+
+    const { note, created } = this.openOrCreateDailyNote(dateKey)
+    const now = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const time = `${pad(now.getHours())}:${pad(now.getMinutes())}`
+    const formattedLine = `- **${time}** ${cleaned.replace(/\r?\n/g, '\n  ')}`
+
+    const nextContent = insertMemoIntoDailyMarkdown(note.contentMd, formattedLine)
+    const updated = this.updateNote(note.id, { contentMd: nextContent })
+    return {
+      note: updated,
+      memo: { time, text: cleaned },
+      createdNote: created
+    }
+  }
+
+  public getDailySummary(dateKey?: string): DailySummary {
+    const targetKey = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
+      ? dateKey
+      : formatLocalDateKey(Date.now())
+    const title = formatDailyNoteTitle(targetKey)
+    const row = this.findDailyNoteRow(targetKey)
+    const memos = row ? parseDailyMemos(row.content_md) : []
+    const counts = this.getReminderBadgeCounts()
+
+    return {
+      dateKey: targetKey,
+      title: row?.title || title,
+      noteId: row?.id ?? null,
+      memos,
+      ...counts
+    }
+  }
+}
+
+interface ReminderRow {
+  id: string
+  title: string
+  detail: string
+  note_id: string | null
+  remind_at: number | null
+  repeat_rule: string
+  priority: number
+  is_done: number
+  done_at: number | null
+  notified_at: number | null
+  is_deleted: number
+  created_at: number
+  updated_at: number
+  updated_by: string
+}
+
+const WEEKDAY_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
+
+function formatLocalDateKey(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function formatDailyNoteTitle(dateKey: string): string {
+  const [y, m, day] = dateKey.split('-').map(Number)
+  const d = new Date(y, (m || 1) - 1, day || 1)
+  return `${dateKey} ${WEEKDAY_ZH[d.getDay()]}`
+}
+
+function computeNextRemindAt(
+  baseMs: number,
+  rule: 'daily' | 'weekdays' | 'weekly',
+  nowMs: number
+): number {
+  const d = new Date(baseMs)
+  const stepDays = rule === 'weekly' ? 7 : 1
+  let guard = 0
+  while (guard < 400) {
+    d.setDate(d.getDate() + stepDays)
+    guard++
+    if (rule === 'weekdays') {
+      const dow = d.getDay()
+      if (dow === 0 || dow === 6) continue
+    }
+    if (d.getTime() > nowMs) {
+      return d.getTime()
+    }
+  }
+  return nowMs + 24 * 60 * 60 * 1000
+}
+
+function insertMemoIntoDailyMarkdown(md: string, bulletLine: string): string {
+  const lines = md.split('\n')
+  const headingIdx = lines.findIndex((l) => /^##\s+闪念记录\s*$/.test(l.trim()))
+  if (headingIdx === -1) {
+    const base = md.trimEnd()
+    return base ? `${base}\n\n## 闪念记录\n\n${bulletLine}\n` : `## 闪念记录\n\n${bulletLine}\n`
+  }
+
+  let insertIdx = headingIdx + 1
+  while (insertIdx < lines.length && !/^##\s+/.test(lines[insertIdx])) {
+    insertIdx++
+  }
+
+  // Trim trailing blank lines inside the section before appending cleanly
+  let pos = insertIdx
+  while (pos > headingIdx + 1 && lines[pos - 1].trim() === '') {
+    pos--
+  }
+  if (pos === headingIdx + 1) {
+    lines.splice(pos, 0, '', bulletLine)
+  } else {
+    lines.splice(pos, 0, bulletLine)
+  }
+  return lines.join('\n')
+}
+
+function parseDailyMemos(md: string): DailyMemoEntry[] {
+  const memos: DailyMemoEntry[] = []
+  const lines = md.split('\n')
+  for (const line of lines) {
+    const m = /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/.exec(line.trim())
+    if (m) {
+      memos.push({ time: m[1], text: m[2].trim() })
+    }
+  }
+  return memos.reverse()
 }
 
 function safeFileSize(filePath: string): number {

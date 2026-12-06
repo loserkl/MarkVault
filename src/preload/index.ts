@@ -5,11 +5,14 @@ import type {
   CloneVaultParams,
   ConflictPair,
   ConflictResolution,
+  DailyMemoEntry,
+  DailySummary,
   Folder,
   GitAuthType,
   GitConfig,
   GitConfigUpdate,
   HealthCheckReport,
+  ImportProgress,
   ImportResult,
   LocalBackupInfo,
   Note,
@@ -18,6 +21,9 @@ import type {
   NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
+  ReminderCreateInput,
+  ReminderItem,
+  ReminderUpdatePatch,
   SearchResult,
   SyncLog,
   SyncResult,
@@ -26,7 +32,8 @@ import type {
   ThemeMode,
   UpdateNoteResult,
   VaultReloadPayload,
-  VaultStats
+  VaultStats,
+  WidgetState
 } from '../shared/types'
 
 export const api = {
@@ -193,6 +200,45 @@ export const api = {
     ipcRenderer.invoke('git:clone-vault', params),
   ackSyncFlush: (requestId: string): void => ipcRenderer.send('sync:flush-ack', requestId),
 
+  // Reminders, Daily Journal & Desktop Floating Widget
+  listReminders: (options?: { includeDone?: boolean }): Promise<ReminderItem[]> =>
+    ipcRenderer.invoke('reminders:list', options),
+  createReminder: (input: ReminderCreateInput): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:create', input),
+  updateReminder: (id: string, patch: ReminderUpdatePatch): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:update', id, patch),
+  toggleReminderDone: (id: string, done?: boolean): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:toggle-done', id, done),
+  snoozeReminder: (id: string, minutes: number): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:snooze', id, minutes),
+  deleteReminder: (id: string): Promise<boolean> => ipcRenderer.invoke('reminders:delete', id),
+
+  getDailySummary: (dateKey?: string): Promise<DailySummary | null> =>
+    ipcRenderer.invoke('daily:summary', dateKey),
+  openOrCreateDailyNote: (dateKey?: string): Promise<{ note: Note; created: boolean }> =>
+    ipcRenderer.invoke('daily:open-or-create', dateKey),
+  appendDailyMemo: (
+    text: string,
+    dateKey?: string
+  ): Promise<{ note: Note; memo: DailyMemoEntry; createdNote: boolean }> =>
+    ipcRenderer.invoke('daily:append-memo', text, dateKey),
+
+  getWidgetState: (): Promise<WidgetState> => ipcRenderer.invoke('widget:get-state'),
+  openWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:open'),
+  closeWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:close'),
+  toggleWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:toggle'),
+  setWidgetPinned: (pinned: boolean): Promise<WidgetState> =>
+    ipcRenderer.invoke('widget:set-pinned', pinned),
+  setWidgetCompact: (compact: boolean): Promise<WidgetState> =>
+    ipcRenderer.invoke('widget:set-compact', compact),
+  dockWidgetToTray: (): Promise<WidgetState> => ipcRenderer.invoke('widget:dock-to-tray'),
+  setTrayFocusBadge: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('widget:set-tray-badge', text),
+  showMainWindow: (noteId?: string | null): Promise<boolean> =>
+    ipcRenderer.invoke('widget:show-main', noteId),
+  sendOsNotification: (title: string, body: string): Promise<boolean> =>
+    ipcRenderer.invoke('widget:notify', title, body),
+
   // File drop helper (Electron 32+ safe webUtils API)
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 
@@ -217,6 +263,31 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, action: string) => callback(action)
     ipcRenderer.on('menu:action', handler)
     return () => ipcRenderer.removeListener('menu:action', handler)
+  },
+  onRemindersChanged: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('reminders:changed', handler)
+    return () => ipcRenderer.removeListener('reminders:changed', handler)
+  },
+  onOpenNoteRequest: (callback: (noteId: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, noteId: string) => callback(noteId)
+    ipcRenderer.on('app:open-note', handler)
+    return () => ipcRenderer.removeListener('app:open-note', handler)
+  },
+  onThemeChanged: (callback: (theme: ThemeMode) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, theme: ThemeMode) => callback(theme)
+    ipcRenderer.on('theme:changed', handler)
+    return () => ipcRenderer.removeListener('theme:changed', handler)
+  },
+  onImportProgress: (callback: (progress: ImportProgress) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, progress: ImportProgress) => callback(progress)
+    ipcRenderer.on('import:progress', handler)
+    return () => ipcRenderer.removeListener('import:progress', handler)
+  },
+  onWidgetStateChanged: (callback: (state: WidgetState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: WidgetState) => callback(state)
+    ipcRenderer.on('widget:state-changed', handler)
+    return () => ipcRenderer.removeListener('widget:state-changed', handler)
   }
 }
 

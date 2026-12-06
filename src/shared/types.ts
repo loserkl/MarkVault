@@ -163,6 +163,7 @@ export interface VaultReloadPayload {
   sourceDevice?: string
   mergedCount?: number
   conflictCount?: number
+  localSource?: boolean
 }
 
 export interface VaultStats {
@@ -212,6 +213,24 @@ export interface ImportResult {
   importedFolders: number
   extractedImages: number
   warnings: string[]
+}
+
+export type ImportProgressPhase = 'preparing' | 'extracting' | 'importing' | 'done' | 'error'
+
+export interface ImportProgress {
+  jobId: string
+  phase: ImportProgressPhase
+  label: string
+  currentItem?: string
+  percent: number | null
+  completed: number
+  total: number
+  importedNotes: number
+  importedFolders: number
+  extractedImages: number
+  warningsCount: number
+  warnings?: string[]
+  errorMessage?: string
 }
 
 export interface CloneVaultParams {
@@ -282,5 +301,68 @@ export interface HealthCheckReport {
   searchDbDetail: string
   missingAssetPaths: string[]
   backupCount: number
+}
+
+export type ReminderRepeatRule = 'none' | 'daily' | 'weekdays' | 'weekly'
+
+export interface ReminderItem {
+  id: string
+  title: string
+  detail: string
+  noteId: string | null
+  remindAt: number | null
+  repeatRule: ReminderRepeatRule
+  priority: 0 | 1
+  isDone: boolean
+  doneAt: number | null
+  notifiedAt: number | null
+  createdAt: number
+  updatedAt: number
+  updatedBy: string
+}
+
+export interface ReminderCreateInput {
+  title: string
+  detail?: string
+  noteId?: string | null
+  remindAt?: number | null
+  repeatRule?: ReminderRepeatRule
+  priority?: 0 | 1
+}
+
+export interface ReminderUpdatePatch {
+  title?: string
+  detail?: string
+  noteId?: string | null
+  remindAt?: number | null
+  repeatRule?: ReminderRepeatRule
+  priority?: 0 | 1
+  isDone?: boolean
+}
+
+export interface DailyMemoEntry {
+  time: string
+  text: string
+}
+
+export interface DailySummary {
+  dateKey: string
+  title: string
+  noteId: string | null
+  memos: DailyMemoEntry[]
+  pendingCount: number
+  dueCount: number
+  completedTodayCount: number
+}
+
+export interface WidgetState {
+  open: boolean
+  alwaysOnTop: boolean
+  compact: boolean
+  anchoredToTray: boolean
+  x?: number
+  y?: number
+  width?: number
+  height?: number
 }
 

@@ -5,14 +5,13 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import mammoth from 'mammoth'
 import TurndownService from 'turndown'
-// @ts-ignore turndown-plugin-gfm lacks bundled TS definitions
-import { gfm } from 'turndown-plugin-gfm'
 import JSZip from 'jszip'
 import * as XLSX from 'xlsx'
 import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks TS definitions
 import taskLists from 'markdown-it-task-lists'
 import hljs from '../../shared/hljsCore'
+import { cjkFriendlyEmphasisPlugin } from '../../shared/markdownCjk'
 import { sanitizeNoteHtml } from '../../shared/noteHtml'
 import {
   BorderStyle,
@@ -43,7 +42,174 @@ import {
 
 const execFileAsync = promisify(execFile)
 
-function createTurndown(): TurndownService {
+export interface ImportProgressEvent {
+  phase: 'preparing' | 'extracting' | 'importing'
+  label: string
+  currentItem?: string
+  percent: number | null
+  completed: number
+  total: number
+  importedNotes: number
+  importedFolders: number
+  extractedImages: number
+  warningsCount: number
+}
+
+export type ImportProgressCallback = (event: ImportProgressEvent) => void
+
+/**
+ * Periodically yields back to the Node event loop during large batch imports so
+ * Electron IPC progress messages flush smoothly and the main process stays responsive.
+ */
+function createYieldClock(intervalMs = 24): () => Promise<void> {
+  let lastYield = Date.now()
+  return async () => {
+    const now = Date.now()
+    if (now - lastYield >= intervalMs) {
+      lastYield = now
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+  }
+}
+
+function mapProgressSlice(
+  onProgress: ImportProgressCallback | undefined,
+  rangeStart: number,
+  rangeEnd: number,
+  baseCounts: { notes: number; folders: number; images: number; warnings: number }
+): ImportProgressCallback | undefined {
+  if (!onProgress) return undefined
+  const span = Math.max(0, rangeEnd - rangeStart)
+  return (ev) => {
+    const mappedPercent =
+      ev.percent === null
+        ? Math.round(rangeStart)
+        : Math.min(100, Math.max(0, Math.round(rangeStart + (ev.percent / 100) * span)))
+    onProgress({
+      ...ev,
+      percent: mappedPercent,
+      importedNotes: baseCounts.notes + ev.importedNotes,
+      importedFolders: baseCounts.folders + ev.importedFolders,
+      extractedImages: baseCounts.images + ev.extractedImages,
+      warningsCount: baseCounts.warnings + ev.warningsCount
+    })
+  }
+}
+
+interface DomLikeNode {
+  nodeName: string
+  nodeType: number
+  textContent: string | null
+  innerHTML?: string
+  className?: string
+  type?: string
+  checked?: boolean
+  parentNode?: DomLikeNode | null
+  firstChild?: DomLikeNode | null
+  nextSibling?: DomLikeNode | null
+  childNodes: ArrayLike<DomLikeNode>
+  children?: ArrayLike<DomLikeNode>
+  getAttribute?(name: string): string | null
+}
+
+function getElementChildren(node: DomLikeNode): DomLikeNode[] {
+  const out: DomLikeNode[] = []
+  const kids = node.childNodes
+  for (let i = 0; i < kids.length; i++) {
+    const child = kids[i]
+    if (child && child.nodeType === 1) out.push(child)
+  }
+  return out
+}
+
+function isInsideAncestor(node: DomLikeNode, tagName: string): boolean {
+  let cur = node.parentNode
+  while (cur) {
+    if (cur.nodeName === tagName) return true
+    cur = cur.parentNode
+  }
+  return false
+}
+
+function wrapInlineDelimiter(content: string, open: string, close = open): string {
+  const collapsed = content.replace(/\r?\n+/g, ' ')
+  if (!collapsed.trim()) return collapsed
+  const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(collapsed)
+  if (!m) return `${open}${collapsed}${close}`
+  return `${m[1]}${open}${m[2]}${close}${m[3]}`
+}
+
+function extractCellAlign(cell: DomLikeNode): 'left' | 'center' | 'right' | null {
+  const rawAlign = (cell.getAttribute?.('align') || '').trim().toLowerCase()
+  if (rawAlign === 'left' || rawAlign === 'center' || rawAlign === 'right') return rawAlign
+  const style = (cell.getAttribute?.('style') || '').toLowerCase()
+  const styleMatch = /text-align\s*:\s*(left|center|right)/i.exec(style)
+  if (styleMatch) return styleMatch[1].toLowerCase() as 'left' | 'center' | 'right'
+  return null
+}
+
+function collectDirectTableRows(tableNode: DomLikeNode): DomLikeNode[] {
+  const rows: DomLikeNode[] = []
+  const walk = (parent: DomLikeNode) => {
+    for (const child of getElementChildren(parent)) {
+      if (child.nodeName === 'TR') {
+        rows.push(child)
+      } else if (
+        child.nodeName === 'THEAD' ||
+        child.nodeName === 'TBODY' ||
+        child.nodeName === 'TFOOT'
+      ) {
+        walk(child)
+      }
+    }
+  }
+  walk(tableNode)
+  return rows
+}
+
+function normalizeTableCellMarkdown(rawMd: string): string {
+  return rawMd
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{2,}/g, '<br>')
+    .replace(/\n/g, '<br>')
+    .replace(/(?:\s*<br>\s*){2,}/g, '<br>')
+    .replace(/^(?:\s*<br>\s*)+|(?:\s*<br>\s*)+$/g, '')
+    .trim()
+    .replace(/(?<!\\)\|/g, '\\|')
+}
+
+function extractCodeLanguage(el: DomLikeNode | null | undefined): string {
+  if (!el) return ''
+  const cls = el.getAttribute?.('class') || el.className || ''
+  const match = /(?:language|lang|highlight-(?:text|source))-([a-zA-Z0-9_+#.-]+)/i.exec(cls)
+  return match ? match[1].toLowerCase() : ''
+}
+
+function formatFencedCode(lang: string, rawCode: string): string {
+  const code = rawCode.replace(/\r\n/g, '\n').replace(/\n$/, '')
+  let maxBackticks = 2
+  const matches = code.match(/`{3,}/g)
+  if (matches) {
+    for (const m of matches) {
+      if (m.length > maxBackticks) maxBackticks = m.length
+    }
+  }
+  const fence = '`'.repeat(maxBackticks + 1)
+  return `\n\n${fence}${lang}\n${code}\n${fence}\n\n`
+}
+
+/**
+ * Create a clean, GFM-compliant Turndown instance for Word (.docx/.doc), HTML and RTF conversion.
+ * Fixes common turndown & turndown-plugin-gfm defects:
+ * - Multi-line `<p>` cells & whitespace text nodes breaking Markdown tables
+ * - Headerless Word tables dumped as raw `<table>` HTML instead of GFM tables
+ * - `colspan` / `rowspan` alignment & unescaped `|` in table cells
+ * - Single-tilde `~strike~` clashing with subscript (uses standard `~~strike~~`)
+ * - Dropped `<mark>` highlights, `<u>` underlines, `<sup>`/`<sub>`, `<pre>` code blocks
+ * - Broken task checkboxes nested inside `<p>` / `<label>` inside `<li>`
+ * - Over-escaped intraword underscores (`open_id` -> `open\_id`) and loose `-   item` lists
+ */
+export function createTurndown(): TurndownService {
   const td = new TurndownService({
     headingStyle: 'atx',
     hr: '---',
@@ -51,18 +217,365 @@ function createTurndown(): TurndownService {
     codeBlockStyle: 'fenced',
     emDelimiter: '*'
   })
-  td.use(gfm)
-  // Keep line breaks clean
+
+  // Smarter Markdown text escaping: preserve intraword underscores (`open_id`, `wx_login.html`)
+  // and plain brackets (`[INFO]`, `arr[0]`) unless they would form Markdown link/wikilink syntax.
+  td.escape = (str: string) =>
+    str
+      .replace(/\\/g, '\\\\')
+      .replace(/\*/g, '\\*')
+      .replace(/^-/gm, '\\-')
+      .replace(/^\+ /gm, '\\+ ')
+      .replace(/^(=+)/gm, '\\$1')
+      .replace(/^(#{1,6}) /gm, '\\$1 ')
+      .replace(/`/g, '\\`')
+      .replace(/^~~~/gm, '\\~~~')
+      .replace(/^>/gm, '\\>')
+      .replace(/^(\d+)\. /gm, '$1\\. ')
+      .replace(/(?<![A-Za-z0-9])_(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])_(?![A-Za-z0-9])|(?<![A-Za-z0-9])_(?![A-Za-z0-9])/g, '\\_')
+      .replace(/\[\[/g, '\\[\\[')
+      .replace(/\[(?=[^\]]*\]\()/g, '\\[')
+
+  // Clean headings: never let internal `<br>` break ATX heading line; drop empty Word bookmark headings
+  td.addRule('cleanHeading', {
+    filter: ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'],
+    replacement: (content, node) => {
+      const level = Number(node.nodeName.charAt(1)) || 1
+      const clean = content.replace(/\s*\n+\s*/g, ' ').trim()
+      if (!clean) return ''
+      return `\n\n${'#'.repeat(level)} ${clean}\n\n`
+    }
+  })
+
+  // Clean inline emphasis / highlight / strike / underline / sub / sup
+  td.addRule('cleanStrong', {
+    filter: ['strong', 'b'],
+    replacement: (content) => wrapInlineDelimiter(content, '**')
+  })
+
+  td.addRule('cleanEm', {
+    filter: ['em', 'i'],
+    replacement: (content) => wrapInlineDelimiter(content, '*')
+  })
+
+  td.addRule('gfmStrikethrough', {
+    filter: (node) =>
+      node.nodeName === 'DEL' || node.nodeName === 'S' || node.nodeName === 'STRIKE',
+    replacement: (content) => wrapInlineDelimiter(content, '~~')
+  })
+
+  td.addRule('markHighlight', {
+    filter: 'mark',
+    replacement: (content) => wrapInlineDelimiter(content, '==')
+  })
+
+  td.addRule('underlineTag', {
+    filter: 'u',
+    replacement: (content) => wrapInlineDelimiter(content, '<u>', '</u>')
+  })
+
+  td.addRule('supTag', {
+    filter: 'sup',
+    replacement: (content) => (content.trim() ? `<sup>${content.trim()}</sup>` : '')
+  })
+
+  td.addRule('subTag', {
+    filter: 'sub',
+    replacement: (content) => (content.trim() ? `<sub>${content.trim()}</sub>` : '')
+  })
+
+  // Clean links: ignore empty bookmark anchors (e.g. Word `<a id="_Toc123"></a>`)
+  td.addRule('cleanAnchor', {
+    filter: 'a',
+    replacement: (content, node) => {
+      const el = node as unknown as DomLikeNode
+      const href = (el.getAttribute?.('href') || '').trim()
+      const cleanContent = content.replace(/\s*\n+\s*/g, ' ').trim()
+      if (!href) return cleanContent
+      if (!cleanContent) return ''
+      const title = (el.getAttribute?.('title') || '').trim()
+      const titlePart = title ? ` "${title.replace(/"/g, '\\"')}"` : ''
+      return `[${cleanContent}](${href}${titlePart})`
+    }
+  })
+
+  // Keep images clean
   td.addRule('imgWithAlt', {
     filter: 'img',
     replacement: (_content, node) => {
-      const el = node as unknown as { getAttribute(name: string): string | null }
-      const alt = (el.getAttribute('alt') || '').replace(/[\r\n]+/g, ' ')
-      const src = el.getAttribute('src') || ''
+      const el = node as unknown as DomLikeNode
+      const alt = (el.getAttribute?.('alt') || '').replace(/[\r\n]+/g, ' ').trim()
+      const src = (el.getAttribute?.('src') || '').trim()
       return src ? `![${alt}](${src})` : ''
     }
   })
+
+  // GitHub-style highlighted code wrapper `<div class="highlight-source-js"><pre>...</pre></div>`
+  td.addRule('highlightedCodeWrapper', {
+    filter: (node) => {
+      const el = node as unknown as DomLikeNode
+      if (el.nodeName !== 'DIV') return false
+      const cls = el.getAttribute?.('class') || el.className || ''
+      if (!/highlight-(?:text|source)-/i.test(cls)) return false
+      const kids = getElementChildren(el)
+      return kids.length === 1 && kids[0].nodeName === 'PRE'
+    },
+    replacement: (_content, node) => {
+      const el = node as unknown as DomLikeNode
+      const pre = getElementChildren(el)[0]
+      const lang = extractCodeLanguage(el) || extractCodeLanguage(pre)
+      return formatFencedCode(lang, pre.textContent || '')
+    }
+  })
+
+  // Fenced code blocks: handles `<pre><code>` AND bare `<pre>` (from Mammoth Word Code style!)
+  td.addRule('cleanFencedCode', {
+    filter: 'pre',
+    replacement: (_content, node) => {
+      const el = node as unknown as DomLikeNode
+      const kids = getElementChildren(el)
+      const codeChild = kids.length === 1 && kids[0].nodeName === 'CODE' ? kids[0] : null
+      const lang = extractCodeLanguage(codeChild) || extractCodeLanguage(el)
+      const rawText = (codeChild ? codeChild.textContent : el.textContent) || ''
+      if (isInsideAncestor(el, 'TD') || isInsideAncestor(el, 'TH')) {
+        const lines = rawText
+          .replace(/\r\n/g, '\n')
+          .trim()
+          .split('\n')
+          .map((l) => (l ? `\`${l.replace(/`/g, '\\`')}\`` : ''))
+          .filter(Boolean)
+        return lines.join('<br>')
+      }
+      return formatFencedCode(lang, rawText)
+    }
+  })
+
+  // Task list checkboxes anywhere inside an `<li>` (direct child, `<p>`, or `<label>`)
+  td.addRule('gfmTaskCheckbox', {
+    filter: (node) => {
+      const el = node as unknown as DomLikeNode
+      if (el.nodeName !== 'INPUT') return false
+      const type = (el.getAttribute?.('type') || el.type || '').toLowerCase()
+      return type === 'checkbox' && isInsideAncestor(el, 'LI')
+    },
+    replacement: (_content, node) => {
+      const el = node as unknown as DomLikeNode
+      const checked = Boolean(el.checked || el.getAttribute?.('checked') !== null)
+      return checked ? '[x] ' : '[ ] '
+    }
+  })
+
+  // Clean tight lists: single space after `-` / `1.`, clean 2-space nested indentation
+  td.addRule('cleanListItem', {
+    filter: 'li',
+    replacement: (content, node, options) => {
+      const el = node as unknown as DomLikeNode
+      const parent = el.parentNode
+      let prefix = `${options.bulletListMarker || '-'} `
+      if (parent && parent.nodeName === 'OL') {
+        const start = parseInt(parent.getAttribute?.('start') || '1', 10) || 1
+        const siblings = getElementChildren(parent).filter((c) => c.nodeName === 'LI')
+        const idx = Math.max(0, siblings.indexOf(el))
+        prefix = `${start + idx}. `
+      }
+      const cleaned = content
+        .replace(/^\n+/, '')
+        .replace(/\n+$/, '')
+        .replace(/\n{3,}/g, '\n\n')
+      // Normalize checkbox spacing if checkbox was inside `<p>`
+      const normalized = cleaned.replace(/^(\[[ xX]\])\s+/, '$1 ')
+      const indent = ' '.repeat(prefix.length)
+      const indented = normalized.replace(/\n/g, `\n${indent}`)
+      const hasNextLi = Boolean(
+        parent &&
+          getElementChildren(parent).some((c, i, arr) => c === el && i < arr.length - 1)
+      )
+      return `${prefix}${indented}${hasNextLi ? '\n' : ''}`
+    }
+  })
+
+  // Bulletproof GFM table converter (handles Mammoth `<p>` cells, headerless Word tables,
+  // whitespace text nodes, `colspan`/`rowspan`, alignment, and pipe escaping)
+  td.addRule('cleanGfmTable', {
+    filter: 'table',
+    replacement: (_content, node) => {
+      const tableEl = node as unknown as DomLikeNode
+      const trNodes = collectDirectTableRows(tableEl)
+      if (trNodes.length === 0) return ''
+
+      // Nested table inside a cell: flatten cleanly to `<br>` lines so outer table stays intact
+      if (isInsideAncestor(tableEl, 'TABLE')) {
+        const flatRows = trNodes
+          .map((tr) =>
+            getElementChildren(tr)
+              .filter((c) => c.nodeName === 'TH' || c.nodeName === 'TD')
+              .map((c) => normalizeTableCellMarkdown(td.turndown(c.innerHTML || '')))
+              .filter(Boolean)
+              .join(' / ')
+          )
+          .filter(Boolean)
+        return flatRows.join('<br>')
+      }
+
+      const grid: Array<Array<{ text: string; align: 'left' | 'center' | 'right' | null }>> = []
+      const activeRowspans: number[] = []
+
+      for (const tr of trNodes) {
+        const cellEls = getElementChildren(tr).filter(
+          (c) => c.nodeName === 'TH' || c.nodeName === 'TD'
+        )
+        if (cellEls.length === 0) continue
+
+        const row: Array<{ text: string; align: 'left' | 'center' | 'right' | null }> = []
+        let col = 0
+
+        const fillSpannedCols = () => {
+          while ((activeRowspans[col] ?? 0) > 0) {
+            row.push({ text: '', align: null })
+            activeRowspans[col]--
+            col++
+          }
+        }
+
+        for (const cellEl of cellEls) {
+          fillSpannedCols()
+          const colspan = Math.max(
+            1,
+            Math.min(20, parseInt(cellEl.getAttribute?.('colspan') || '1', 10) || 1)
+          )
+          const rowspan = Math.max(
+            1,
+            Math.min(50, parseInt(cellEl.getAttribute?.('rowspan') || '1', 10) || 1)
+          )
+          const align = extractCellAlign(cellEl)
+          const cellMd = normalizeTableCellMarkdown(td.turndown(cellEl.innerHTML || ''))
+
+          row.push({ text: cellMd, align })
+          if (rowspan > 1) {
+            activeRowspans[col] = Math.max(activeRowspans[col] ?? 0, rowspan - 1)
+          }
+          col++
+
+          for (let spanIdx = 1; spanIdx < colspan; spanIdx++) {
+            row.push({ text: '', align: null })
+            if (rowspan > 1) {
+              activeRowspans[col] = Math.max(activeRowspans[col] ?? 0, rowspan - 1)
+            }
+            col++
+          }
+        }
+        fillSpannedCols()
+
+        if (row.length > 0) grid.push(row)
+      }
+
+      if (grid.length === 0) return ''
+
+      const colCount = Math.max(1, ...grid.map((r) => r.length))
+      const padRow = (r: Array<{ text: string; align: 'left' | 'center' | 'right' | null }>) => {
+        const copy = [...r]
+        while (copy.length < colCount) copy.push({ text: '', align: null })
+        return copy
+      }
+
+      const header = padRow(grid[0])
+      const headerLine = `| ${header.map((c) => c.text).join(' | ')} |`
+      const sepLine = `| ${header
+        .map((c) => {
+          if (c.align === 'center') return ':---:'
+          if (c.align === 'right') return '---:'
+          if (c.align === 'left') return ':---'
+          return '---'
+        })
+        .join(' | ')} |`
+
+      const bodyLines = grid.slice(1).map((r) => {
+        const padded = padRow(r)
+        return `| ${padded.map((c) => c.text).join(' | ')} |`
+      })
+
+      return `\n\n${[headerLine, sepLine, ...bodyLines].join('\n')}\n\n`
+    }
+  })
+
   return td
+}
+
+/**
+ * Comprehensive Mammoth style map supporting English & Chinese Microsoft Word, WPS Office,
+ * Apple Pages, and LibreOffice heading/quote/code/highlight/underline/strikethrough styles.
+ */
+const WORD_MAMMOTH_STYLE_MAP = [
+  "p[style-name='Title'] => h1:fresh",
+  "p.Title => h1:fresh",
+  "p[style-name='标题'] => h1:fresh",
+  "p[style-name='Subtitle'] => h2:fresh",
+  "p.Subtitle => h2:fresh",
+  "p[style-name='副标题'] => h2:fresh",
+  "p[style-name='标题 1'] => h1:fresh",
+  "p[style-name='标题 2'] => h2:fresh",
+  "p[style-name='标题 3'] => h3:fresh",
+  "p[style-name='标题 4'] => h4:fresh",
+  "p[style-name='标题 5'] => h5:fresh",
+  "p[style-name='标题 6'] => h6:fresh",
+  "p[style-name='标题1'] => h1:fresh",
+  "p[style-name='标题2'] => h2:fresh",
+  "p[style-name='标题3'] => h3:fresh",
+  "p[style-name='标题4'] => h4:fresh",
+  "p[style-name='标题5'] => h5:fresh",
+  "p[style-name='标题6'] => h6:fresh",
+  "p[style-name='Quote'] => blockquote > p:fresh",
+  "p[style-name='Intense Quote'] => blockquote > p:fresh",
+  "p[style-name='Block Text'] => blockquote > p:fresh",
+  "p[style-name='引用'] => blockquote > p:fresh",
+  "p[style-name='明显引用'] => blockquote > p:fresh",
+  "p[style-name='Code'] => pre:separator('\\n')",
+  "p[style-name='Source Code'] => pre:separator('\\n')",
+  "p[style-name='Code Block'] => pre:separator('\\n')",
+  "p[style-name='HTML Preformatted'] => pre:separator('\\n')",
+  "p[style-name='代码'] => pre:separator('\\n')",
+  "p[style-name='代码块'] => pre:separator('\\n')",
+  "r[style-name='Code Char'] => code",
+  "r[style-name='Code'] => code",
+  "r[style-name='Verbatim Char'] => code",
+  "r[style-name='HTML Code'] => code",
+  "r[style-name='代码字符'] => code",
+  'highlight => mark',
+  'u => u',
+  'strike => del',
+  'p:unordered-list(6) => ul|ol > li > ul|ol > li > ul|ol > li > ul|ol > li > ul|ol > li > ul > li:fresh',
+  'p:ordered-list(6) => ul|ol > li > ul|ol > li > ul|ol > li > ul|ol > li > ul|ol > li > ol > li:fresh'
+]
+
+function sniffImageMime(buf: Buffer, declaredMime?: string): string {
+  const cleaned = (declaredMime || '').split(';', 1)[0].trim().toLowerCase()
+  if (cleaned.startsWith('image/') && extFromMimeType(cleaned) !== 'bin') {
+    return cleaned
+  }
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'image/png'
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (buf.length >= 4 && buf.subarray(0, 4).toString('ascii') === 'GIF8') {
+    return 'image/gif'
+  }
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp'
+  }
+  if (buf.length >= 2 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    return 'image/bmp'
+  }
+  const headText = buf.subarray(0, 256).toString('utf8').trimStart()
+  if (/^<(?:svg|\?xml[^>]*>\s*<svg)\b/i.test(headText)) {
+    return 'image/svg+xml'
+  }
+  return cleaned || 'image/png'
 }
 
 function createMarkdownRenderer(): MarkdownIt {
@@ -81,6 +594,7 @@ function createMarkdownRenderer(): MarkdownIt {
       return `<pre class="hljs"><code>${md.utils.escapeHtml(str)}</code></pre>`
     }
   })
+  md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: false, label: true })
   return md
 }
@@ -176,15 +690,32 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
 export async function importWordFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let extractedImages = 0
 
   const turndown = createTurndown()
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 Word 文档…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
     const ext = path.extname(filePath).toLowerCase()
     const rawTitle = path.basename(filePath, ext)
     let docxPath = filePath
@@ -196,7 +727,7 @@ export async function importWordFiles(
         docxPath = converted.tmpDocx
         cleanup = converted.cleanup
       } else if (ext !== '.docx') {
-        warnings.push(`跳过不支持的文件格式: ${path.basename(filePath)}`)
+        warnings.push(`跳过不支持的文件格式: ${fileName}`)
         continue
       }
 
@@ -205,11 +736,16 @@ export async function importWordFiles(
       const result = await mammoth.convertToHtml(
         { buffer: fileBuffer },
         {
+          styleMap: WORD_MAMMOTH_STYLE_MAP,
           convertImage: mammoth.images.imgElement(async (image) => {
             imageIndex++
             const imgBuf = await image.readAsBuffer()
-            const mime = image.contentType || 'image/png'
+            const mime = sniffImageMime(imgBuf, image.contentType)
             const imgExt = extFromMimeType(mime)
+            if (imgExt === 'bin') {
+              warnings.push(`[${fileName}] 跳过浏览器无法显示的图片格式 (${image.contentType || '未知'})`)
+              return { src: '' }
+            }
             const att = db.saveAttachmentBuffer(
               imgBuf,
               `${sanitizeFileName(rawTitle)}-img-${imageIndex}.${imgExt}`,
@@ -222,13 +758,16 @@ export async function importWordFiles(
       )
 
       for (const msg of result.messages) {
-        if (msg.type === 'warning') {
-          warnings.push(`[${path.basename(filePath)}] ${msg.message}`)
+        if (
+          msg.type === 'warning' &&
+          !/^Unrecognised (?:paragraph|run) style:/i.test(msg.message)
+        ) {
+          warnings.push(`[${fileName}] ${msg.message}`)
         }
       }
 
       let markdown = turndown.turndown(result.value || '')
-      markdown = markdown.replace(/\n{3,}/g, '\n\n').trim()
+      markdown = markdown.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
       const note = db.createNote({
         folderId: targetFolderId,
@@ -238,11 +777,25 @@ export async function importWordFiles(
       importedNotes.push(note)
     } catch (err) {
       warnings.push(
-        `导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入 ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     } finally {
       cleanup?.()
     }
+
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 Word 文档…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return {
@@ -262,16 +815,45 @@ interface ParsedFrontmatter {
   body: string
 }
 
+function isValidYamlFrontmatterBlock(yamlBlock: string): boolean {
+  const lines = yamlBlock.split('\n')
+  let hasKeyValue = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    // Indented lines (nested YAML objects, multi-line strings, list items) are valid
+    if (/^[ \t]+/.test(line)) continue
+    // Top-level YAML list items
+    if (/^-\s+/.test(trimmed)) continue
+    // Top-level YAML key: value (keys must not contain spaces or Markdown syntax)
+    if (/^[a-zA-Z0-9_.\u4e00-\u9fff-]+\s*:/.test(trimmed)) {
+      hasKeyValue = true
+      continue
+    }
+    // YAML comment (must not be a Markdown heading unless we already saw valid YAML keys)
+    if (trimmed.startsWith('#') && !/^#{1,6}\s+/.test(trimmed)) continue
+    return false
+  }
+  return hasKeyValue
+}
+
 export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
   const normalized = rawMd.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
-  const match = /^---\n([\s\S]*?)\n---\n?/.exec(normalized)
-  if (!match) {
+  const match = /^---[ \t]*\n([\s\S]*?)\n(?:---|\.\.\.)[ \t]*(?:\n|$)/.exec(normalized)
+  if (!match || !isValidYamlFrontmatterBlock(match[1])) {
     return { tags: [], body: normalized }
   }
 
   const yamlBlock = match[1]
   const body = normalized.slice(match[0].length)
   const result: ParsedFrontmatter = { tags: [], body }
+
+  const cleanTag = (raw: string) =>
+    raw
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/^#+/, '')
+      .trim()
 
   const lines = yamlBlock.split('\n')
   let inTagsList = false
@@ -280,7 +862,7 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
     if (!trimmed || trimmed.startsWith('#')) continue
 
     if (inTagsList && trimmed.startsWith('- ')) {
-      const val = trimmed.slice(2).trim().replace(/^["']|["']$/g, '')
+      const val = cleanTag(trimmed.slice(2))
       if (val) result.tags.push(val)
       continue
     } else if (!trimmed.startsWith('- ')) {
@@ -301,18 +883,19 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
     } else if (key === 'created_at' || key === 'date' || key === 'created') {
       const parsed = Date.parse(rawVal.replace(/^["']|["']$/g, ''))
       if (!Number.isNaN(parsed)) result.createdAt = parsed
-    } else if (key === 'tags') {
+    } else if (key === 'tags' || key === 'tag') {
       if (!rawVal) {
         inTagsList = true
       } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
         const inner = rawVal.slice(1, -1)
-        const parts = inner
-          .split(',')
-          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
-          .filter(Boolean)
+        const parts = inner.split(',').map(cleanTag).filter(Boolean)
+        result.tags.push(...parts)
+      } else if (rawVal.includes(',')) {
+        const parts = rawVal.split(',').map(cleanTag).filter(Boolean)
         result.tags.push(...parts)
       } else {
-        result.tags.push(rawVal.replace(/^["']|["']$/g, ''))
+        const val = cleanTag(rawVal)
+        if (val) result.tags.push(val)
       }
     }
   }
@@ -340,13 +923,63 @@ function readTextFileSmart(filePath: string): string {
   }
 }
 
+function findImageByBaseName(sourceRoot: string, targetName: string): string | null {
+  const lower = targetName.toLowerCase()
+  const walk = (dir: string, depth: number): string | null => {
+    if (depth > 8) return null
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return null
+    }
+    for (const e of entries) {
+      if (e.name.startsWith('.') || e.name === 'node_modules' || e.name === '__MACOSX') continue
+      const full = path.join(dir, e.name)
+      if (e.isFile() && e.name.toLowerCase() === lower) {
+        return full
+      }
+      if (e.isDirectory()) {
+        const found = walk(full, depth + 1)
+        if (found) return found
+      }
+    }
+    return null
+  }
+  return walk(sourceRoot, 0)
+}
+
+function importDataUriImage(db: VaultDatabase, dataUri: string, baseName = 'embedded') {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUri.trim())
+  if (!match) {
+    throw new Error('不支持的内联图片格式')
+  }
+  const declaredMime = match[1].toLowerCase()
+  const base64Body = match[2].replace(/\s+/g, '')
+  const estimatedBytes = Math.ceil((base64Body.length * 3) / 4)
+  if (estimatedBytes > MAX_IMPORTED_IMAGE_BYTES) {
+    throw new Error('内联图片超过大小限制')
+  }
+  const buf = Buffer.from(base64Body, 'base64')
+  if (buf.length === 0 || buf.length > MAX_IMPORTED_IMAGE_BYTES) {
+    throw new Error('内联图片内容无效或超过大小限制')
+  }
+  const mime = sniffImageMime(buf, declaredMime)
+  const ext = extFromMimeType(mime)
+  if (ext === 'bin') {
+    throw new Error('不支持的内联图片类型')
+  }
+  return db.saveAttachmentBuffer(buf, `${sanitizeFileName(baseName, 'embedded')}.${ext}`, mime)
+}
+
 async function importSingleMarkdownFile(
   db: VaultDatabase,
   filePath: string,
   targetFolderId: string | null,
   options: { localizeRemoteImages?: boolean },
   warnings: string[],
-  sourceRoot = path.dirname(filePath)
+  sourceRoot = path.dirname(filePath),
+  isFolderOrZipScope = path.resolve(sourceRoot) !== path.resolve(path.dirname(filePath))
 ): Promise<{ note: Note; extractedImages: number }> {
   const raw = readTextFileSmart(filePath)
   const parsed = parseYamlFrontmatter(raw)
@@ -357,10 +990,41 @@ async function importSingleMarkdownFile(
   let content = parsed.body
   let extractedImages = 0
   const images = findMarkdownImages(content)
+  const resolvedCache = new Map<string, string>()
+
+  const formatReplacement = (
+    img: ReturnType<typeof findMarkdownImages>[number],
+    relPath: string
+  ): string => {
+    if (img.isHtml || img.isRefDef) {
+      return img.fullMatch.replace(img.src, relPath)
+    }
+    return `![${img.alt}](${relPath})`
+  }
 
   for (const img of images) {
     const rawSrc = img.src.trim()
-    if (!rawSrc || rawSrc.startsWith('data:')) continue
+    if (!rawSrc) continue
+
+    const cachedRel = resolvedCache.get(rawSrc)
+    if (cachedRel) {
+      content = content.split(img.fullMatch).join(formatReplacement(img, cachedRel))
+      continue
+    }
+
+    // Embedded Base64 image -> extract & deduplicate into Vault/assets/
+    if (/^data:image\//i.test(rawSrc)) {
+      try {
+        const att = importDataUriImage(db, rawSrc, fileBaseName)
+        extractedImages++
+        resolvedCache.set(rawSrc, att.relPath)
+        content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
+      } catch {
+        // Leave original inline data URI untouched if invalid
+      }
+      continue
+    }
+    if (rawSrc.startsWith('data:')) continue
 
     // Remote image localization (optional)
     if (/^https?:\/\//i.test(rawSrc)) {
@@ -368,10 +1032,8 @@ async function importSingleMarkdownFile(
       try {
         const att = await downloadImportedImage(db, rawSrc)
         extractedImages++
-        const replacement = img.isHtml
-          ? img.fullMatch.replace(img.src, att.relPath)
-          : `![${img.alt}](${att.relPath})`
-        content = content.split(img.fullMatch).join(replacement)
+        resolvedCache.set(rawSrc, att.relPath)
+        content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
       } catch {
         warnings.push(`下载网络图片失败，已保留原链接: ${rawSrc}`)
       }
@@ -379,12 +1041,13 @@ async function importSingleMarkdownFile(
     }
 
     try {
-      const att = importLocalImage(db, rawSrc, sourceDir, sourceRoot)
+      const att = importLocalImage(db, rawSrc, sourceDir, sourceRoot, {
+        allowRootRelative: isFolderOrZipScope,
+        allowWikiLookup: Boolean(img.isWikiEmbed)
+      })
       extractedImages++
-      const replacement = img.isHtml
-        ? img.fullMatch.replace(img.src, att.relPath)
-        : `![${img.alt}](${att.relPath})`
-      content = content.split(img.fullMatch).join(replacement)
+      resolvedCache.set(rawSrc, att.relPath)
+      content = content.split(img.fullMatch).join(formatReplacement(img, att.relPath))
     } catch {
       warnings.push(`跳过无法安全读取的本地图片: ${rawSrc}`)
     }
@@ -413,19 +1076,78 @@ async function importSingleMarkdownFile(
 
 const MAX_IMPORTED_IMAGE_BYTES = 25 * 1024 * 1024
 
-function importLocalImage(db: VaultDatabase, src: string, sourceDir: string, sourceRoot = sourceDir) {
-  const relativeSrc = decodeUriComponentSafe(src).replace(/\\/g, '/')
-  if (path.posix.isAbsolute(relativeSrc) || /^[a-z][a-z\d+.-]*:/i.test(relativeSrc)) {
+function importLocalImage(
+  db: VaultDatabase,
+  src: string,
+  sourceDir: string,
+  sourceRoot = sourceDir,
+  opts: { allowRootRelative?: boolean; allowWikiLookup?: boolean } = {}
+) {
+  const withoutQueryHash = src.split(/[?#]/, 1)[0].trim()
+  const relativeSrc = decodeUriComponentSafe(withoutQueryHash).replace(/\\/g, '/')
+  if (/^[a-z][a-z\d+.-]*:/i.test(relativeSrc)) {
     throw new Error('导入图片必须使用相对路径')
   }
-  const relative = path.relative(sourceRoot, path.resolve(sourceDir, relativeSrc))
-  const fullPath = resolveInsideVault(sourceRoot, relative)
-  const mime = mimeTypeFromExt(path.extname(fullPath))
-  const entry = fs.lstatSync(fullPath)
-  if (!mime.startsWith('image/') || !entry.isFile() || entry.nlink > 1 || entry.size > MAX_IMPORTED_IMAGE_BYTES) {
+
+  let candidateFullPath: string | null = null
+
+  if (path.posix.isAbsolute(relativeSrc)) {
+    if (!opts.allowRootRelative) {
+      throw new Error('导入图片必须使用相对路径')
+    }
+    const stripped = relativeSrc.replace(/^\/+/, '')
+    if (!stripped) throw new Error('导入图片路径无效')
+    candidateFullPath = resolveInsideVault(sourceRoot, stripped)
+  } else {
+    // 1. Try relative to current note's directory
+    try {
+      const rel = path.relative(sourceRoot, path.resolve(sourceDir, relativeSrc))
+      const resolved = resolveInsideVault(sourceRoot, rel)
+      if (fs.existsSync(resolved)) {
+        candidateFullPath = resolved
+      }
+    } catch {
+      // Fall through to root-relative / wiki lookup below
+    }
+
+    // 2. For Obsidian/folder imports: try relative to sourceRoot (e.g. `assets/pic.png` from a subfolder)
+    if (!candidateFullPath && path.resolve(sourceRoot) !== path.resolve(sourceDir)) {
+      try {
+        const cleanedRel = relativeSrc.replace(/^\.\//, '')
+        const resolved = resolveInsideVault(sourceRoot, cleanedRel)
+        if (fs.existsSync(resolved)) {
+          candidateFullPath = resolved
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    // 3. For Obsidian ![[pic.png]] embeds: search inside sourceRoot by basename
+    if (!candidateFullPath && opts.allowWikiLookup && !relativeSrc.includes('/')) {
+      const found = findImageByBaseName(sourceRoot, relativeSrc)
+      if (found) {
+        const rel = path.relative(sourceRoot, found)
+        candidateFullPath = resolveInsideVault(sourceRoot, rel)
+      }
+    }
+  }
+
+  if (!candidateFullPath) {
+    throw new Error('导入的本地图片不存在或路径不安全')
+  }
+
+  const mime = mimeTypeFromExt(path.extname(candidateFullPath))
+  const entry = fs.lstatSync(candidateFullPath)
+  if (
+    !mime.startsWith('image/') ||
+    !entry.isFile() ||
+    entry.nlink > 1 ||
+    entry.size > MAX_IMPORTED_IMAGE_BYTES
+  ) {
     throw new Error('导入的本地图片格式、路径或大小不受支持')
   }
-  return db.saveAttachmentBuffer(fs.readFileSync(fullPath), path.basename(fullPath), mime)
+  return db.saveAttachmentBuffer(fs.readFileSync(candidateFullPath), path.basename(candidateFullPath), mime)
 }
 
 async function downloadImportedImage(db: VaultDatabase, url: string) {
@@ -465,22 +1187,51 @@ export async function importMarkdownFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: string | null = null,
-  options: { localizeRemoteImages?: boolean } = {}
+  options: { localizeRemoteImages?: boolean; onProgress?: ImportProgressCallback } = {}
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let extractedImages = 0
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    options.onProgress?.({
+      phase: 'importing',
+      label: '正在导入 Markdown 笔记…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
     try {
       const res = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings)
       importedNotes.push(res.note)
       extractedImages += res.extractedImages
     } catch (err) {
       warnings.push(
-        `导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入 ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+    options.onProgress?.({
+      phase: 'importing',
+      label: '正在导入 Markdown 笔记…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return { importedNotes, importedFolders: 0, extractedImages, warnings }
@@ -493,19 +1244,38 @@ export async function importMarkdownFolder(
   db: VaultDatabase,
   dirPath: string,
   targetFolderId: string | null = null,
-  options: { localizeRemoteImages?: boolean } = {}
+  options: { localizeRemoteImages?: boolean; onProgress?: ImportProgressCallback } = {}
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let extractedImages = 0
   const createdFolderIds = new Set<string>()
+  const maybeYield = createYieldClock()
 
   const rootName = path.basename(dirPath)
+  options.onProgress?.({
+    phase: 'preparing',
+    label: '正在扫描文件夹…',
+    currentItem: rootName,
+    percent: null,
+    completed: 0,
+    total: 0,
+    importedNotes: 0,
+    importedFolders: 0,
+    extractedImages: 0,
+    warningsCount: 0
+  })
+
+  const totalFiles = countMarkdownFiles(dirPath)
+  let processed = 0
+
   const rootFolderId = db.findOrCreateFolderPath([rootName], targetFolderId)
   if (rootFolderId) createdFolderIds.add(rootFolderId)
 
   const walk = async (currentDir: string, parentFolderId: string | null): Promise<void> => {
-    const entries = fs.readdirSync(currentDir, { withFileTypes: true })
+    const entries = fs
+      .readdirSync(currentDir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
     for (const entry of entries) {
       if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
       const fullPath = path.join(currentDir, entry.name)
@@ -517,8 +1287,21 @@ export async function importMarkdownFolder(
           await walk(fullPath, subId)
         }
       } else if (entry.isFile() && /\.(md|markdown|txt)$/i.test(entry.name)) {
+        const displayPath = path.relative(dirPath, fullPath).replace(/\\/g, '/')
+        options.onProgress?.({
+          phase: 'importing',
+          label: '正在导入文件夹笔记…',
+          currentItem: displayPath,
+          percent: totalFiles > 0 ? Math.round((processed / totalFiles) * 100) : 0,
+          completed: processed,
+          total: totalFiles,
+          importedNotes: importedNotes.length,
+          importedFolders: createdFolderIds.size,
+          extractedImages,
+          warningsCount: warnings.length
+        })
         try {
-          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings, dirPath)
+          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings, dirPath, true)
           importedNotes.push(res.note)
           extractedImages += res.extractedImages
         } catch (err) {
@@ -526,6 +1309,20 @@ export async function importMarkdownFolder(
             `导入 ${fullPath} 失败: ${err instanceof Error ? err.message : String(err)}`
           )
         }
+        processed++
+        options.onProgress?.({
+          phase: 'importing',
+          label: '正在导入文件夹笔记…',
+          currentItem: displayPath,
+          percent: totalFiles > 0 ? Math.round((processed / totalFiles) * 100) : 100,
+          completed: processed,
+          total: totalFiles,
+          importedNotes: importedNotes.length,
+          importedFolders: createdFolderIds.size,
+          extractedImages,
+          warningsCount: warnings.length
+        })
+        await maybeYield()
       }
     }
   }
@@ -538,6 +1335,22 @@ export async function importMarkdownFolder(
     extractedImages,
     warnings
   }
+}
+
+function countMarkdownFiles(dir: string): number {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let count = 0
+  for (const e of entries) {
+    if (e.name.startsWith('.') || e.name === 'node_modules') continue
+    if (e.isFile() && /\.(md|markdown|txt)$/i.test(e.name)) count++
+    else if (e.isDirectory()) count += countMarkdownFiles(path.join(dir, e.name))
+  }
+  return count
 }
 
 function containsMarkdownFiles(dir: string): boolean {
@@ -1087,13 +1900,30 @@ function escapeMdTableCell(val: unknown): string {
 export async function importExcelOrCsvFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   const MAX_ROWS_PER_SHEET = 2000
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入表格文件…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
     try {
       const ext = path.extname(filePath).toLowerCase()
       const title = path.basename(filePath, ext) || '导入表格'
@@ -1144,27 +1974,40 @@ export async function importExcelOrCsvFiles(
             `> [!NOTE]`,
             `> 原工作表共 ${rawRows.length} 行，为保障轻量流畅体验已截取前 ${MAX_ROWS_PER_SHEET} 行。`
           )
-          warnings.push(`${path.basename(filePath)} (${sheetName}) 超过 ${MAX_ROWS_PER_SHEET} 行已自动截取`)
+          warnings.push(`${fileName} (${sheetName}) 超过 ${MAX_ROWS_PER_SHEET} 行已自动截取`)
         }
         sections.push('')
       }
 
       if (nonEmptySheets === 0) {
-        warnings.push(`${path.basename(filePath)} 为空表格，已跳过`)
-        continue
+        warnings.push(`${fileName} 为空表格，已跳过`)
+      } else {
+        const note = db.createNote({
+          folderId: targetFolderId,
+          title,
+          contentMd: sections.join('\n').trim()
+        })
+        importedNotes.push(note)
       }
-
-      const note = db.createNote({
-        folderId: targetFolderId,
-        title,
-        contentMd: sections.join('\n').trim()
-      })
-      importedNotes.push(note)
     } catch (err) {
       warnings.push(
-        `导入表格 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入表格 ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入表格文件…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
@@ -1176,14 +2019,31 @@ export async function importExcelOrCsvFiles(
 export async function importPdfFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
   const { extractText, getDocumentProxy } = await import('unpdf')
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    onProgress?.({
+      phase: 'importing',
+      label: '正在提取 PDF 文本…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
     try {
       const title = path.basename(filePath, path.extname(filePath)) || 'PDF 笔记'
       const buf = fs.readFileSync(filePath)
@@ -1203,31 +2063,44 @@ export async function importPdfFiles(
 
       if (cleanedPages.length === 0) {
         warnings.push(
-          `${path.basename(filePath)} 未检测到可提取文本（可能是纯图片扫描件 PDF）`
+          `${fileName} 未检测到可提取文本（可能是纯图片扫描件 PDF）`
         )
-        continue
-      }
-
-      const mdParts: string[] = [`# ${title}`, '']
-      if (cleanedPages.length === 1) {
-        mdParts.push(cleanedPages[0])
       } else {
-        cleanedPages.forEach((pageText, idx) => {
-          mdParts.push(`## 第 ${idx + 1} 页`, '', pageText, '')
-        })
-      }
+        const mdParts: string[] = [`# ${title}`, '']
+        if (cleanedPages.length === 1) {
+          mdParts.push(cleanedPages[0])
+        } else {
+          cleanedPages.forEach((pageText, idx) => {
+            mdParts.push(`## 第 ${idx + 1} 页`, '', pageText, '')
+          })
+        }
 
-      const note = db.createNote({
-        folderId: targetFolderId,
-        title,
-        contentMd: mdParts.join('\n').trim()
-      })
-      importedNotes.push(note)
+        const note = db.createNote({
+          folderId: targetFolderId,
+          title,
+          contentMd: mdParts.join('\n').trim()
+        })
+        importedNotes.push(note)
+      }
     } catch (err) {
       warnings.push(
-        `导入 PDF ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入 PDF ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+
+    onProgress?.({
+      phase: 'importing',
+      label: '正在提取 PDF 文本…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
@@ -1240,14 +2113,31 @@ export async function importHtmlFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: string | null = null,
-  sourceRoot?: string
+  sourceRoot?: string,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let extractedImages = 0
   const turndown = createTurndown()
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 HTML 网页…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
     try {
       const rawHtml = readTextFileSmart(filePath)
       const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml)
@@ -1259,15 +2149,38 @@ export async function importHtmlFiles(
 
       let markdown = turndown.turndown(cleanHtml).replace(/\n{3,}/g, '\n\n').trim()
 
-      // Migrate local relative images referenced inside the HTML
+      // Migrate local relative & embedded Base64 images referenced inside the HTML
       const sourceDir = path.dirname(filePath)
+      const effectiveRoot = sourceRoot ?? sourceDir
+      const isFolderOrZipScope = path.resolve(effectiveRoot) !== path.resolve(sourceDir)
       const imgs = findMarkdownImages(markdown)
+      const resolvedCache = new Map<string, string>()
       for (const img of imgs) {
         const src = img.src.trim()
-        if (!src || /^https?:\/\//i.test(src) || src.startsWith('data:')) continue
+        if (!src || /^https?:\/\//i.test(src)) continue
+        const cached = resolvedCache.get(src)
+        if (cached) {
+          markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${cached})`)
+          continue
+        }
+        if (/^data:image\//i.test(src)) {
+          try {
+            const att = importDataUriImage(db, src, fileBase)
+            extractedImages++
+            resolvedCache.set(src, att.relPath)
+            markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
+          } catch {
+            // keep original data URI if invalid
+          }
+          continue
+        }
+        if (src.startsWith('data:')) continue
         try {
-          const att = importLocalImage(db, src, sourceDir, sourceRoot ?? sourceDir)
+          const att = importLocalImage(db, src, sourceDir, effectiveRoot, {
+            allowRootRelative: isFolderOrZipScope
+          })
           extractedImages++
+          resolvedCache.set(src, att.relPath)
           markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
         } catch {
           warnings.push(`跳过无法安全读取的本地图片: ${src}`)
@@ -1282,9 +2195,23 @@ export async function importHtmlFiles(
       importedNotes.push(note)
     } catch (err) {
       warnings.push(
-        `导入 HTML ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入 HTML ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 HTML 网页…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return { importedNotes, importedFolders: 0, extractedImages, warnings }
@@ -1297,13 +2224,30 @@ export async function importHtmlFiles(
 export async function importRtfFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   const turndown = createTurndown()
+  const total = filePaths.length
+  const maybeYield = createYieldClock()
 
-  for (const filePath of filePaths) {
+  for (let i = 0; i < filePaths.length; i++) {
+    const filePath = filePaths[i]
+    const fileName = path.basename(filePath)
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 RTF 文档…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round((i / total) * 100) : 0,
+      completed: i,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
     try {
       const title = path.basename(filePath, path.extname(filePath)) || 'RTF 笔记'
       let markdown = ''
@@ -1345,9 +2289,23 @@ export async function importRtfFiles(
       importedNotes.push(note)
     } catch (err) {
       warnings.push(
-        `导入 RTF ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+        `导入 RTF ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
       )
     }
+
+    onProgress?.({
+      phase: 'importing',
+      label: '正在导入 RTF 文档…',
+      currentItem: fileName,
+      percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
+      completed: i + 1,
+      total,
+      importedNotes: importedNotes.length,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: warnings.length
+    })
+    await maybeYield()
   }
 
   return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
@@ -1380,6 +2338,7 @@ export interface ZipImportOptions {
   maxEntryBytes?: number
   maxTotalUncompressedBytes?: number
   maxEntries?: number
+  onProgress?: ImportProgressCallback
 }
 
 function isImportableFolderDocExt(ext: string): boolean {
@@ -1598,6 +2557,22 @@ function containsImportableDocs(dir: string): boolean {
   return false
 }
 
+function countImportableDocs(dir: string): number {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return 0
+  }
+  let count = 0
+  for (const e of entries) {
+    if (isIgnoredImportFileName(e.name)) continue
+    if (e.isFile() && isImportableFolderDocExt(path.extname(e.name))) count++
+    else if (e.isDirectory()) count += countImportableDocs(path.join(dir, e.name))
+  }
+  return count
+}
+
 /**
  * Import an entire folder packaged as a .zip archive, preserving folder hierarchy,
  * supporting all MarkVault document formats (Markdown, Word, Excel/CSV, PDF, HTML, RTF)
@@ -1613,15 +2588,30 @@ export async function importZipFolder(
   const warnings: string[] = []
   let extractedImages = 0
   const createdFolderIds = new Set<string>()
+  const maybeYield = createYieldClock()
 
   const zipFileName = path.basename(zipPath)
   const maxEntryBytes = options.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES
   const maxTotalBytes = options.maxTotalUncompressedBytes ?? MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES
   const maxEntries = options.maxEntries ?? MAX_ZIP_ENTRIES
+  const onProgress = options.onProgress
 
   let extractRoot: string | null = null
 
   try {
+    onProgress?.({
+      phase: 'preparing',
+      label: '正在读取压缩包…',
+      currentItem: zipFileName,
+      percent: 2,
+      completed: 0,
+      total: 0,
+      importedNotes: 0,
+      importedFolders: 0,
+      extractedImages: 0,
+      warningsCount: 0
+    })
+
     const stat = fs.statSync(zipPath)
     if (!stat.isFile()) {
       warnings.push(`跳过无效压缩包: ${zipFileName}`)
@@ -1654,26 +2644,40 @@ export async function importZipFolder(
       return { importedNotes, importedFolders: 0, extractedImages, warnings }
     }
 
-    extractRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-zip-'))
-    const usedRelPaths = new Set<string>()
-    let totalExtractedBytes = 0
+    // Pre-plan extractable entries so extraction phase has an exact total
+    const plannedEntries: Array<{
+      entry: JSZip.JSZipObject
+      segments: string[]
+      isDoc: boolean
+      isImg: boolean
+    }> = []
 
     for (const entry of entries) {
       if (entry.dir) continue
-
       const parsedPath = parseSafeZipEntryPath(entry)
       if (parsedPath.status === 'ignore') continue
       if (parsedPath.status === 'unsafe') {
         warnings.push(parsedPath.reason)
         continue
       }
-
-      const segments = [...parsedPath.segments]
-      const fileName = segments[segments.length - 1]
+      const fileName = parsedPath.segments[parsedPath.segments.length - 1]
       const ext = path.extname(fileName).toLowerCase()
       const isDoc = isImportableFolderDocExt(ext)
       const isImg = mimeTypeFromExt(ext).startsWith('image/')
       if (!isDoc && !isImg) continue
+      plannedEntries.push({ entry, segments: parsedPath.segments, isDoc, isImg })
+    }
+
+    extractRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-zip-'))
+    const usedRelPaths = new Set<string>()
+    let totalExtractedBytes = 0
+    const extractTotal = plannedEntries.length
+
+    for (let idx = 0; idx < plannedEntries.length; idx++) {
+      const { entry, isDoc, isImg } = plannedEntries[idx]
+      const segments = [...plannedEntries[idx].segments]
+      const fileName = segments[segments.length - 1]
+      const ext = path.extname(fileName).toLowerCase()
 
       // Avoid case-insensitive or post-sanitization collisions on disk
       let relPosix = segments.join('/')
@@ -1686,6 +2690,19 @@ export async function importZipFolder(
           relPosix = segments.join('/')
         }
       }
+
+      onProgress?.({
+        phase: 'extracting',
+        label: '正在解压压缩包…',
+        currentItem: relPosix,
+        percent: 5 + (extractTotal > 0 ? Math.round((idx / extractTotal) * 35) : 35),
+        completed: idx,
+        total: extractTotal,
+        importedNotes: 0,
+        importedFolders: 0,
+        extractedImages: 0,
+        warningsCount: warnings.length
+      })
 
       let destPath: string
       try {
@@ -1716,6 +2733,20 @@ export async function importZipFolder(
           )
         }
       }
+
+      onProgress?.({
+        phase: 'extracting',
+        label: '正在解压压缩包…',
+        currentItem: relPosix,
+        percent: 5 + (extractTotal > 0 ? Math.round(((idx + 1) / extractTotal) * 35) : 35),
+        completed: idx + 1,
+        total: extractTotal,
+        importedNotes: 0,
+        importedFolders: 0,
+        extractedImages: 0,
+        warningsCount: warnings.length
+      })
+      await maybeYield()
     }
 
     if (!containsImportableDocs(extractRoot)) {
@@ -1744,6 +2775,9 @@ export async function importZipFolder(
       rootFolderName = topDocDirs[0].name
       walkStartDir = path.join(extractRoot, topDocDirs[0].name)
     }
+
+    const totalDocs = countImportableDocs(walkStartDir)
+    let processedDocs = 0
 
     const rootFolderId = db.findOrCreateFolderPath([rootFolderName], targetFolderId)
     if (rootFolderId) createdFolderIds.add(rootFolderId)
@@ -1776,6 +2810,20 @@ export async function importZipFolder(
         const ext = path.extname(entry.name).toLowerCase()
         if (!isImportableFolderDocExt(ext)) continue
 
+        const displayPath = path.relative(walkStartDir, fullPath).replace(/\\/g, '/')
+        onProgress?.({
+          phase: 'importing',
+          label: '正在导入文档与图片…',
+          currentItem: displayPath,
+          percent: 40 + (totalDocs > 0 ? Math.round((processedDocs / totalDocs) * 60) : 0),
+          completed: processedDocs,
+          total: totalDocs,
+          importedNotes: importedNotes.length,
+          importedFolders: createdFolderIds.size,
+          extractedImages,
+          warningsCount: warnings.length
+        })
+
         if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
           try {
             const res = await importSingleMarkdownFile(
@@ -1784,7 +2832,8 @@ export async function importZipFolder(
               parentFolderId,
               options,
               warnings,
-              extractRoot!
+              extractRoot!,
+              true
             )
             importedNotes.push(res.note)
             extractedImages += res.extractedImages
@@ -1804,6 +2853,21 @@ export async function importZipFolder(
         } else if (ext === '.rtf') {
           absorbSubResult(await importRtfFiles(db, [fullPath], parentFolderId))
         }
+
+        processedDocs++
+        onProgress?.({
+          phase: 'importing',
+          label: '正在导入文档与图片…',
+          currentItem: displayPath,
+          percent: 40 + (totalDocs > 0 ? Math.round((processedDocs / totalDocs) * 60) : 60),
+          completed: processedDocs,
+          total: totalDocs,
+          importedNotes: importedNotes.length,
+          importedFolders: createdFolderIds.size,
+          extractedImages,
+          warningsCount: warnings.length
+        })
+        await maybeYield()
       }
     }
 
@@ -1839,13 +2903,30 @@ export async function importZipFolders(
   targetFolderId: string | null = null,
   options: ZipImportOptions = {}
 ): Promise<ImportResult> {
+  if (zipPaths.length === 1) {
+    return importZipFolder(db, zipPaths[0], targetFolderId, options)
+  }
+
   const importedNotes: ImportResult['importedNotes'] = []
   let importedFolders = 0
   let extractedImages = 0
   const warnings: string[] = []
+  const totalZips = zipPaths.length
 
-  for (const zipPath of zipPaths) {
-    const res = await importZipFolder(db, zipPath, targetFolderId, options)
+  for (let i = 0; i < zipPaths.length; i++) {
+    const zipPath = zipPaths[i]
+    const sliceStart = (i / totalZips) * 100
+    const sliceEnd = ((i + 1) / totalZips) * 100
+    const subProgress = mapProgressSlice(options.onProgress, sliceStart, sliceEnd, {
+      notes: importedNotes.length,
+      folders: importedFolders,
+      images: extractedImages,
+      warnings: warnings.length
+    })
+    const res = await importZipFolder(db, zipPath, targetFolderId, {
+      ...options,
+      onProgress: subProgress
+    })
     importedNotes.push(...res.importedNotes)
     importedFolders += res.importedFolders
     extractedImages += res.extractedImages
@@ -1861,8 +2942,21 @@ export async function importZipFolders(
 export async function importAnySupportedPaths(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  onProgress?: ImportProgressCallback
 ): Promise<ImportResult> {
+  onProgress?.({
+    phase: 'preparing',
+    label: '正在扫描待导入项目…',
+    percent: null,
+    completed: 0,
+    total: 0,
+    importedNotes: 0,
+    importedFolders: 0,
+    extractedImages: 0,
+    warningsCount: 0
+  })
+
   const wordFiles: string[] = []
   const excelFiles: string[] = []
   const pdfFiles: string[] = []
@@ -1904,14 +2998,76 @@ export async function importAnySupportedPaths(
     warnings.push(...r.warnings)
   }
 
-  if (wordFiles.length > 0) absorb(await importWordFiles(db, wordFiles, targetFolderId))
-  if (excelFiles.length > 0) absorb(await importExcelOrCsvFiles(db, excelFiles, targetFolderId))
-  if (pdfFiles.length > 0) absorb(await importPdfFiles(db, pdfFiles, targetFolderId))
-  if (htmlFiles.length > 0) absorb(await importHtmlFiles(db, htmlFiles, targetFolderId))
-  if (rtfFiles.length > 0) absorb(await importRtfFiles(db, rtfFiles, targetFolderId))
-  if (mdFiles.length > 0) absorb(await importMarkdownFiles(db, mdFiles, targetFolderId))
-  if (zipFiles.length > 0) absorb(await importZipFolders(db, zipFiles, targetFolderId))
-  for (const d of dirs) absorb(await importMarkdownFolder(db, d, targetFolderId))
+  type ImportStep = {
+    weight: number
+    run: (cb: ImportProgressCallback | undefined) => Promise<ImportResult>
+  }
+
+  const steps: ImportStep[] = []
+  if (wordFiles.length > 0) {
+    steps.push({
+      weight: wordFiles.length,
+      run: (cb) => importWordFiles(db, wordFiles, targetFolderId, cb)
+    })
+  }
+  if (excelFiles.length > 0) {
+    steps.push({
+      weight: excelFiles.length,
+      run: (cb) => importExcelOrCsvFiles(db, excelFiles, targetFolderId, cb)
+    })
+  }
+  if (pdfFiles.length > 0) {
+    steps.push({
+      weight: pdfFiles.length,
+      run: (cb) => importPdfFiles(db, pdfFiles, targetFolderId, cb)
+    })
+  }
+  if (htmlFiles.length > 0) {
+    steps.push({
+      weight: htmlFiles.length,
+      run: (cb) => importHtmlFiles(db, htmlFiles, targetFolderId, undefined, cb)
+    })
+  }
+  if (rtfFiles.length > 0) {
+    steps.push({
+      weight: rtfFiles.length,
+      run: (cb) => importRtfFiles(db, rtfFiles, targetFolderId, cb)
+    })
+  }
+  if (mdFiles.length > 0) {
+    steps.push({
+      weight: mdFiles.length,
+      run: (cb) => importMarkdownFiles(db, mdFiles, targetFolderId, { onProgress: cb })
+    })
+  }
+  if (zipFiles.length > 0) {
+    steps.push({
+      weight: zipFiles.length * 5,
+      run: (cb) => importZipFolders(db, zipFiles, targetFolderId, { onProgress: cb })
+    })
+  }
+  for (const d of dirs) {
+    steps.push({
+      weight: 5,
+      run: (cb) => importMarkdownFolder(db, d, targetFolderId, { onProgress: cb })
+    })
+  }
+
+  const totalWeight = steps.reduce((sum, s) => sum + s.weight, 0)
+  let accWeight = 0
+
+  for (const step of steps) {
+    const startPct = totalWeight > 0 ? (accWeight / totalWeight) * 100 : 0
+    accWeight += step.weight
+    const endPct = totalWeight > 0 ? (accWeight / totalWeight) * 100 : 100
+    const subProgress = mapProgressSlice(onProgress, startPct, endPct, {
+      notes: importedNotes.length,
+      folders: importedFolders,
+      images: extractedImages,
+      warnings: warnings.length
+    })
+    absorb(await step.run(subProgress))
+  }
 
   return { importedNotes, importedFolders, extractedImages, warnings }
 }

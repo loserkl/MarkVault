@@ -71,6 +71,23 @@ interface RawNoteAttachment {
   updated_at: number
 }
 
+interface RawReminder {
+  id: string
+  title: string
+  detail: string
+  note_id: string | null
+  remind_at: number | null
+  repeat_rule: string
+  priority: number
+  is_done: number
+  done_at: number | null
+  notified_at: number | null
+  is_deleted: number
+  created_at: number
+  updated_at: number
+  updated_by: string
+}
+
 function formatConflictStamp(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -496,6 +513,44 @@ export function mergeSqliteDatabases(params: {
       )
       for (const na of noteAttsMap.values()) {
         insNA.run(na.note_id, na.attachment_id, na.is_deleted, na.updated_at)
+      }
+
+      // 7. Merge reminders (LWW by updated_at; backward-compatible if older DB has no reminders table)
+      const localReminders = new Map(
+        readAll<RawReminder>(localDb, `SELECT * FROM reminders`).map((r) => [r.id, r])
+      )
+      const remoteReminders = new Map(
+        readAll<RawReminder>(remoteDb, `SELECT * FROM reminders`).map((r) => [r.id, r])
+      )
+      const allReminderIds = new Set([...localReminders.keys(), ...remoteReminders.keys()])
+      const insReminder = outDb.prepare(
+        `INSERT INTO reminders (
+          id, title, detail, note_id, remind_at, repeat_rule, priority,
+          is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const id of allReminderIds) {
+        const l = localReminders.get(id)
+        const r = remoteReminders.get(id)
+        const chosen =
+          l && !r ? l : !l && r ? r : l && r ? (r.updated_at > l.updated_at ? r : l) : null
+        if (!chosen) continue
+        insReminder.run(
+          chosen.id,
+          chosen.title,
+          chosen.detail ?? '',
+          chosen.note_id ?? null,
+          chosen.remind_at ?? null,
+          chosen.repeat_rule || 'none',
+          chosen.priority ?? 0,
+          chosen.is_done ?? 0,
+          chosen.done_at ?? null,
+          chosen.notified_at ?? null,
+          chosen.is_deleted ?? 0,
+          chosen.created_at ?? now,
+          chosen.updated_at ?? now,
+          chosen.updated_by ?? ''
+        )
       }
 
       const insMeta = outDb.prepare(

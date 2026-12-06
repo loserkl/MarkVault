@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import { Upload } from 'lucide-react'
-import type { AppConfig, ImportResult, Note, NoteSummary } from '@shared/types'
+import type { AppConfig, ImportProgress, ImportResult, Note, NoteSummary } from '@shared/types'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
 import { MarkdownEditor, type EditorViewMode } from './components/MarkdownEditor'
+import { ImportProgressCard } from './components/ImportProgressCard'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { NoteTemplate } from './data/templates'
@@ -36,6 +37,9 @@ const VersionHistoryModal = lazy(() =>
 const ConflictResolveSheet = lazy(() =>
   import('./components/ConflictResolveSheet').then((m) => ({ default: m.ConflictResolveSheet }))
 )
+const DailyHubModal = lazy(() =>
+  import('./components/DailyHubModal').then((m) => ({ default: m.DailyHubModal }))
+)
 
 export default function App() {
   const toast = useToast()
@@ -62,6 +66,11 @@ export default function App() {
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [dailyHubOpen, setDailyHubOpen] = useState(false)
+  const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
+    pendingCount: 0,
+    dueCount: 0
+  })
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('sync')
   const [highlightSyncIssue, setHighlightSyncIssue] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
@@ -69,6 +78,8 @@ export default function App() {
   const [helpTab, setHelpTab] = useState<HelpTab>('quickstart')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
+  const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
+  const handleDismissImportProgress = useCallback(() => setImportProgress(null), [])
   const [emptyingTrash, setEmptyingTrash] = useState(false)
   const emptyingTrashRef = useRef(false)
   const [globalDragOver, setGlobalDragOver] = useState(false)
@@ -310,48 +321,60 @@ export default function App() {
         res.importedNotes.length > 0 &&
         (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts')
       ) {
-        setSelection({ type: 'all' })
+        setSelection({ type: 'tree' })
       }
       await refreshVaultLists()
       if (res.importedNotes.length > 0) {
         const first = await window.api.getNote(res.importedNotes[0].id)
         setActiveNote(first)
-        const parts: string[] = []
-        if (res.importedFolders > 0) parts.push(`${res.importedFolders} 个文件夹`)
-        parts.push(`${res.importedNotes.length} 篇笔记`)
-        if (res.extractedImages > 0) parts.push(`${res.extractedImages} 张图片`)
-        const warnSuffix = res.warnings.length > 0 ? `（另有 ${res.warnings.length} 条跳过提示）` : ''
-        toast({ kind: 'success', message: `已导入 ${parts.join('、')}${warnSuffix}` })
-      } else if (res.warnings.length > 0) {
-        toast({ kind: 'error', message: res.warnings[0] })
       }
     },
-    [refreshVaultLists, setActiveNote, setSelection, toast]
+    [refreshVaultLists, setActiveNote, setSelection]
   )
 
   const handleImportAny = useCallback(async () => {
-    const res = await window.api.importAnyDialog(getCurrentTargetFolderId())
-    await handleImportResult(res)
+    try {
+      const res = await window.api.importAnyDialog(getCurrentTargetFolderId())
+      await handleImportResult(res)
+    } catch {
+      // ImportProgressCard displays the error state from main process
+    }
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleImportWord = useCallback(async () => {
-    const res = await window.api.importWordDialog(getCurrentTargetFolderId())
-    await handleImportResult(res)
+    try {
+      const res = await window.api.importWordDialog(getCurrentTargetFolderId())
+      await handleImportResult(res)
+    } catch {
+      // ImportProgressCard displays the error state from main process
+    }
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleImportMdFiles = useCallback(async () => {
-    const res = await window.api.importMdFilesDialog(getCurrentTargetFolderId(), false)
-    await handleImportResult(res)
+    try {
+      const res = await window.api.importMdFilesDialog(getCurrentTargetFolderId(), false)
+      await handleImportResult(res)
+    } catch {
+      // ImportProgressCard displays the error state from main process
+    }
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleImportMdFolder = useCallback(async () => {
-    const res = await window.api.importMdFolderDialog(getCurrentTargetFolderId(), false)
-    await handleImportResult(res)
+    try {
+      const res = await window.api.importMdFolderDialog(getCurrentTargetFolderId(), false)
+      await handleImportResult(res)
+    } catch {
+      // ImportProgressCard displays the error state from main process
+    }
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleImportZipFolder = useCallback(async () => {
-    const res = await window.api.importZipFolderDialog(getCurrentTargetFolderId(), false)
-    await handleImportResult(res)
+    try {
+      const res = await window.api.importZipFolderDialog(getCurrentTargetFolderId(), false)
+      await handleImportResult(res)
+    } catch {
+      // ImportProgressCard displays the error state from main process
+    }
   }, [getCurrentTargetFolderId, handleImportResult])
 
   const handleSyncNow = useCallback(async () => {
@@ -572,8 +595,12 @@ export default function App() {
     async (paths: string[], folderId: string | null) => {
       dragDepthRef.current = 0
       setGlobalDragOver(false)
-      const res = await window.api.importDroppedPaths(paths, folderId)
-      await handleImportResult(res)
+      try {
+        const res = await window.api.importDroppedPaths(paths, folderId)
+        await handleImportResult(res)
+      } catch {
+        // ImportProgressCard displays the error state from main process
+      }
     },
     [handleImportResult]
   )
@@ -632,6 +659,36 @@ export default function App() {
   const handleOpenVaultInOs = useCallback(() => void window.api.openVaultInOs(), [])
   const handleSyncNowCb = useCallback(() => void handleSyncNow(), [handleSyncNow])
   const handleResumeSync = useCallback(() => void window.api.resumeSync(), [])
+  const handleOpenDailyHub = useCallback(() => setDailyHubOpen(true), [])
+  const handleToggleWidget = useCallback(() => void window.api.toggleWidget(), [])
+  const handleOpenDailyNote = useCallback(async () => {
+    await flushPendingSave()
+    const res = await window.api.openOrCreateDailyNote()
+    setActiveNote(res.note)
+    if (res.created) {
+      await refreshVaultLists()
+      toast({ kind: 'success', message: `已创建今日日记「${res.note.title}」` })
+    }
+    setEditorFocusTrigger((c) => c + 1)
+  }, [flushPendingSave, setActiveNote, refreshVaultLists, toast])
+  const handleOpenDailyNoteCb = useCallback(() => void handleOpenDailyNote(), [handleOpenDailyNote])
+
+  // Event-driven reminder badge sync (zero polling!)
+  useEffect(() => {
+    if (!vaultPath) {
+      setReminderBadge({ pendingCount: 0, dueCount: 0 })
+      return
+    }
+    const refreshBadge = () => {
+      void window.api.getDailySummary().then((sum) => {
+        if (sum) {
+          setReminderBadge({ pendingCount: sum.pendingCount, dueCount: sum.dueCount })
+        }
+      })
+    }
+    refreshBadge()
+    return window.api.onRemindersChanged(refreshBadge)
+  }, [vaultPath])
 
   // IPC subscriptions (vault:reloaded & native menu bar actions) — stable deps, zero keystroke churn!
   useEffect(() => {
@@ -645,9 +702,14 @@ export default function App() {
           action: { label: '查看', onClick: () => setSelection({ type: 'conflicts' }) },
           durationMs: 6000
         })
-      } else if (payload?.changedNoteIds && payload.changedNoteIds.length > 0) {
+      } else if (payload?.changedNoteIds && payload.changedNoteIds.length > 0 && !payload.localSource) {
         toast({ kind: 'info', message: '已从其他设备同步更新' })
       }
+    })
+
+    const unsubOpenNote = window.api.onOpenNoteRequest((noteId) => {
+      if (!vaultPath) return
+      void selectNote(noteId)
     })
 
     const unsubMenu = window.api.onMenuAction((action) => {
@@ -669,6 +731,8 @@ export default function App() {
       if (!vaultPath) return
 
       if (action === 'new-note') void handleCreateNote()
+      else if (action === 'open-daily-note') void handleOpenDailyNote()
+      else if (action === 'open-daily-hub') setDailyHubOpen(true)
       else if (action === 'new-from-template') setTemplatesOpen(true)
       else if (action === 'quick-search') setSearchOpen((v) => !v)
       else if (action === 'open-settings') openSettings('general', false)
@@ -690,9 +754,15 @@ export default function App() {
       else if (action === 'view-preview') setViewMode('preview')
     })
 
+    const unsubImportProgress = window.api.onImportProgress((progress) => {
+      setImportProgress(progress)
+    })
+
     return () => {
       unsubReload()
+      unsubOpenNote()
       unsubMenu()
+      unsubImportProgress()
     }
   }, [
     vaultPath,
@@ -700,7 +770,9 @@ export default function App() {
     handleVaultReloaded,
     toast,
     setSelection,
+    selectNote,
     handleCreateNote,
+    handleOpenDailyNote,
     openSettings,
     handleSyncNow,
     handleImportAny,
@@ -725,6 +797,12 @@ export default function App() {
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
         void handleSyncNow()
+      } else if (key === 'd' && e.shiftKey) {
+        e.preventDefault()
+        void handleOpenDailyNote()
+      } else if (key === 't' && e.shiftKey) {
+        e.preventDefault()
+        setDailyHubOpen((v) => !v)
       } else if (e.key === '\\' && !e.shiftKey) {
         e.preventDefault()
         setSidebarOpen((v) => !v)
@@ -745,7 +823,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [vaultPath, appConfig?.platform, handleSyncNow, setViewMode])
+  }, [vaultPath, appConfig?.platform, handleSyncNow, handleOpenDailyNote, setViewMode])
 
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />
@@ -781,8 +859,12 @@ export default function App() {
     if (files.length === 0) return
     const paths = files.map((f) => window.api.getPathForFile(f)).filter(Boolean)
     if (paths.length > 0) {
-      const res = await window.api.importDroppedPaths(paths, getCurrentTargetFolderId())
-      await handleImportResult(res)
+      try {
+        const res = await window.api.importDroppedPaths(paths, getCurrentTargetFolderId())
+        await handleImportResult(res)
+      } catch {
+        // ImportProgressCard displays the error state from main process
+      }
     }
   }
 
@@ -867,6 +949,11 @@ export default function App() {
           onOpenVaultInOs={handleOpenVaultInOs}
           onSyncNow={handleSyncNowCb}
           onResumeSync={handleResumeSync}
+          dueReminderCount={reminderBadge.dueCount}
+          pendingReminderCount={reminderBadge.pendingCount}
+          onOpenDailyNote={handleOpenDailyNoteCb}
+          onOpenDailyHub={handleOpenDailyHub}
+          onToggleWidget={handleToggleWidget}
           onOpenSettings={openSettings}
         />
       </div>
@@ -1051,6 +1138,20 @@ export default function App() {
         </Suspense>
       )}
 
+      {dailyHubOpen && (
+        <Suspense fallback={null}>
+          <DailyHubModal
+            open={dailyHubOpen}
+            activeNoteId={activeNote?.id ?? null}
+            activeNoteTitle={activeNote?.title ?? ''}
+            onClose={() => setDailyHubOpen(false)}
+            onOpenNote={handleSelectNoteCb}
+            onOpenDailyNote={handleOpenDailyNoteCb}
+            onToast={(message, kind = 'info') => toast({ message, kind })}
+          />
+        </Suspense>
+      )}
+
       {settingsOpen && (
         <Suspense fallback={null}>
           <SettingsModal
@@ -1078,6 +1179,11 @@ export default function App() {
           />
         </Suspense>
       )}
+
+      <ImportProgressCard
+        progress={importProgress}
+        onDismiss={handleDismissImportProgress}
+      />
 
       {globalDragOver && (
         <div className="fixed inset-0 z-[80] bg-accent-soft backdrop-blur-sm border-4 border-dashed border-accent flex items-center justify-center pointer-events-none mv-backdrop-in">

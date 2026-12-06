@@ -27,7 +27,10 @@ import {
   Hash,
   MoreHorizontal,
   Plus,
-  FilePlus2
+  FilePlus2,
+  CalendarDays,
+  Bell,
+  PictureInPicture2
 } from 'lucide-react'
 import type { Folder, NoteSummary, SyncStatus, Tag, VaultStats } from '@shared/types'
 import type { NavSelection, NoteSortBy } from '../hooks/useVault'
@@ -87,6 +90,11 @@ interface UnifiedSidebarProps {
   onOpenVaultInOs: () => void
   onSyncNow: () => void
   onResumeSync: () => void
+  dueReminderCount?: number
+  pendingReminderCount?: number
+  onOpenDailyNote?: () => void
+  onOpenDailyHub?: () => void
+  onToggleWidget?: () => void
   onOpenSettings: (
     tab?: 'general' | 'appearance' | 'sync' | 'storage' | 'about',
     highlightIssue?: boolean
@@ -142,6 +150,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     onOpenVaultInOs,
     onSyncNow,
     onResumeSync,
+    dueReminderCount = 0,
+    pendingReminderCount = 0,
+    onOpenDailyNote,
+    onOpenDailyHub,
+    onToggleWidget,
     onOpenSettings
   }) => {
     const confirm = useConfirm()
@@ -1082,7 +1095,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         </div>
 
         {/* Zone 4: Sleek Single-Row Minimal Footer (36px, aligned flush with EditorFooter) */}
-        <div className="h-9 px-2 border-t border-separator flex items-center gap-1 shrink-0">
+        <div className="h-9 px-2 border-t border-separator flex items-center gap-0.5 shrink-0">
           <SyncStatusPill
             status={syncStatus}
             onSyncNow={onSyncNow}
@@ -1090,6 +1103,54 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             onOpenSyncSettings={(highlightIssue) => onOpenSettings('sync', highlightIssue)}
             onOpenSyncLogs={() => onOpenSettings('sync', false)}
           />
+
+          {onOpenDailyNote && (
+            <IconButton
+              label="今日日记"
+              shortcut="Mod+Shift+D"
+              tooltipSide="top"
+              onClick={onOpenDailyNote}
+            >
+              <CalendarDays className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+          )}
+
+          {onOpenDailyHub && (
+            <IconButton
+              label={
+                dueReminderCount > 0
+                  ? `日程与提醒（${dueReminderCount} 条到期）`
+                  : pendingReminderCount > 0
+                    ? `日程与提醒（${pendingReminderCount} 条待办）`
+                    : '日程与提醒'
+              }
+              shortcut="Mod+Shift+T"
+              tooltipSide="top"
+              onClick={onOpenDailyHub}
+              className="relative"
+            >
+              <Bell className="w-4 h-4" strokeWidth={1.75} />
+              {(dueReminderCount > 0 || pendingReminderCount > 0) && (
+                <span
+                  aria-hidden="true"
+                  className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
+                    dueReminderCount > 0 ? 'bg-danger' : 'bg-accent'
+                  }`}
+                />
+              )}
+            </IconButton>
+          )}
+
+          {onToggleWidget && (
+            <IconButton
+              label="桌面悬浮小工具"
+              shortcut="Alt+Shift+Space"
+              tooltipSide="top"
+              onClick={onToggleWidget}
+            >
+              <PictureInPicture2 className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+          )}
 
           <IconButton
             label="偏好设置"

@@ -1,8 +1,40 @@
 import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
+import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
+
+const CALLOUT_ALIAS_MAP: Record<string, CalloutKind> = {
+  note: 'note',
+  info: 'note',
+  abstract: 'note',
+  summary: 'note',
+  tldr: 'note',
+  todo: 'note',
+  tip: 'tip',
+  hint: 'tip',
+  success: 'tip',
+  check: 'tip',
+  done: 'tip',
+  important: 'important',
+  example: 'important',
+  warning: 'warning',
+  attention: 'warning',
+  question: 'warning',
+  help: 'warning',
+  faq: 'warning',
+  caution: 'caution',
+  danger: 'caution',
+  error: 'caution',
+  failure: 'caution',
+  fail: 'caution',
+  missing: 'caution',
+  bug: 'caution'
+}
+
+const CALLOUT_MARKER_RE =
+  /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?\s*/i
 
 function escapeHtml(str: string): string {
   return str
@@ -60,6 +92,7 @@ function createEditorMarkdownParser(): MarkdownIt {
     breaks: false,
     typographer: false
   })
+  md.use(cjkFriendlyEmphasisPlugin)
 
   // 1. Block math: $$ ... $$
   md.block.ruler.after('fence', 'mv_math_block', (state, startLine, endLine, silent) => {
@@ -285,9 +318,9 @@ function createEditorMarkdownParser(): MarkdownIt {
         ) {
           const firstChild = inlineTok.children[0]
           if (firstChild.type === 'text') {
-            const m = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i.exec(firstChild.content)
+            const m = CALLOUT_MARKER_RE.exec(firstChild.content)
             if (m) {
-              const kind = m[1].toLowerCase() as CalloutKind
+              const kind: CalloutKind = CALLOUT_ALIAS_MAP[m[1].toLowerCase()] ?? 'note'
               isCallout = true
               tok.tag = 'div'
               tok.attrSet('data-type', 'callout')
