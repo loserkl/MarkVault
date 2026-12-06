@@ -1,0 +1,48 @@
+import React from 'react'
+import { Loader2 } from 'lucide-react'
+
+export type ButtonVariant = 'primary' | 'secondary' | 'plain' | 'destructive'
+export type ButtonSize = 'sm' | 'md'
+
+interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant
+  size?: ButtonSize
+  loading?: boolean
+  icon?: React.ReactNode
+}
+
+const variantClasses: Record<ButtonVariant, string> = {
+  primary: 'bg-accent hover:bg-accent-hover text-white shadow-sm',
+  secondary: 'bg-elevated hover:bg-subtle-hover text-primary border border-separator-strong',
+  plain: 'bg-transparent hover:bg-subtle text-primary',
+  destructive: 'bg-danger hover:bg-danger-hover text-white shadow-sm'
+}
+
+const sizeClasses: Record<ButtonSize, string> = {
+  sm: 'h-7 px-3 text-footnote gap-1.5 rounded-md',
+  md: 'h-8 px-4 text-body gap-2 rounded-md'
+}
+
+export const Button: React.FC<ButtonProps> = ({
+  variant = 'secondary',
+  size = 'md',
+  loading = false,
+  icon,
+  disabled,
+  className = '',
+  children,
+  type = 'button',
+  ...rest
+}) => {
+  return (
+    <button
+      type={type}
+      disabled={disabled || loading}
+      className={`inline-flex items-center justify-center font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none select-none shrink-0 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      {...rest}
+    >
+      {loading ? <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.75} /> : icon}
+      {children}
+    </button>
+  )
+}

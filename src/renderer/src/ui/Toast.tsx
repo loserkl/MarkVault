@@ -1,0 +1,106 @@
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { CheckCircle2, AlertCircle } from 'lucide-react'
+
+export type ToastKind = 'info' | 'success' | 'error'
+
+export interface ToastAction {
+  label: string
+  onClick: () => void
+}
+
+export interface ToastInput {
+  message: string
+  kind?: ToastKind
+  action?: ToastAction
+  durationMs?: number
+}
+
+interface ToastItem {
+  id: number
+  message: string
+  kind: ToastKind
+  action?: ToastAction
+}
+
+type ShowToastFn = (input: string | ToastInput) => void
+
+const ToastContext = createContext<ShowToastFn>(() => {})
+
+export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [item, setItem] = useState<ToastItem | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const idRef = useRef(1)
+
+  const dismiss = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    setItem(null)
+  }, [])
+
+  const showToast = useCallback<ShowToastFn>(
+    (input) => {
+      const normalized: ToastInput =
+        typeof input === 'string' ? { message: input, kind: 'info' } : input
+      const kind: ToastKind = normalized.kind ?? 'info'
+      const duration = normalized.durationMs ?? (kind === 'error' ? 6000 : 3200)
+
+      if (timerRef.current) clearTimeout(timerRef.current)
+      const id = ++idRef.current
+      setItem({
+        id,
+        message: normalized.message,
+        kind,
+        action: normalized.action
+      })
+      timerRef.current = setTimeout(() => {
+        setItem((curr) => (curr && curr.id === id ? null : curr))
+      }, duration)
+    },
+    []
+  )
+
+  return (
+    <ToastContext.Provider value={showToast}>
+      {children}
+      {item &&
+        createPortal(
+          <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-[95] pointer-events-none px-4">
+            <div
+              role="status"
+              aria-live="polite"
+              className="pointer-events-auto max-w-lg px-4 py-2 rounded-full bg-hud text-hud-text shadow-popover backdrop-blur-md flex items-center gap-2 text-footnote font-medium mv-animate-in"
+            >
+              {item.kind === 'success' && (
+                <CheckCircle2 className="w-4 h-4 text-success shrink-0" strokeWidth={1.75} />
+              )}
+              {item.kind === 'error' && (
+                <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={1.75} />
+              )}
+              <span className="truncate">{item.message}</span>
+              {item.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fn = item.action!.onClick
+                    dismiss()
+                    fn()
+                  }}
+                  className="ml-1 px-2 py-0.5 rounded-sm bg-accent text-white text-caption font-medium hover:bg-accent-hover transition-colors shrink-0"
+                >
+                  {item.action.label}
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </ToastContext.Provider>
+  )
+}
+
+export function useToast(): ShowToastFn {
+  return useContext(ToastContext)
+}

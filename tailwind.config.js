@@ -22,6 +22,54 @@ module.exports = {
           '"Liberation Mono"',
           'monospace'
         ]
+      },
+      colors: {
+        window: 'var(--mv-bg-window)',
+        sidebar: 'var(--mv-bg-sidebar)',
+        list: 'var(--mv-bg-list)',
+        elevated: 'var(--mv-bg-elevated)',
+        subtle: 'var(--mv-bg-subtle)',
+        'subtle-hover': 'var(--mv-bg-subtle-hover)',
+        selected: 'var(--mv-bg-selected)',
+        'active-nav': 'var(--mv-bg-active-nav)',
+        overlay: 'var(--mv-bg-overlay)',
+        hud: 'var(--mv-bg-hud)',
+        'hud-text': 'var(--mv-text-hud)',
+        accent: 'var(--mv-fill-accent)',
+        'accent-hover': 'var(--mv-fill-accent-hover)',
+        'accent-soft': 'var(--mv-fill-accent-soft)',
+        danger: 'var(--mv-fill-danger)',
+        'danger-hover': 'var(--mv-fill-danger-hover)',
+        'danger-soft': 'var(--mv-fill-danger-soft)',
+        warning: 'var(--mv-fill-warning)',
+        'warning-soft': 'var(--mv-fill-warning-soft)',
+        success: 'var(--mv-fill-success)',
+        'success-soft': 'var(--mv-fill-success-soft)',
+        primary: 'var(--mv-text-primary)',
+        secondary: 'var(--mv-text-secondary)',
+        tertiary: 'var(--mv-text-tertiary)',
+        'on-accent': 'var(--mv-text-on-accent)',
+        separator: 'var(--mv-separator)',
+        'separator-strong': 'var(--mv-separator-strong)'
+      },
+      fontSize: {
+        caption: ['11px', { lineHeight: '14px', fontWeight: '400' }],
+        footnote: ['12px', { lineHeight: '16px', fontWeight: '400' }],
+        body: ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        callout: ['14px', { lineHeight: '20px', fontWeight: '500' }],
+        headline: ['15px', { lineHeight: '20px', fontWeight: '600' }],
+        title: ['22px', { lineHeight: '28px', fontWeight: '700' }],
+        'doc-title': ['28px', { lineHeight: '34px', fontWeight: '700' }]
+      },
+      borderRadius: {
+        sm: 'var(--mv-radius-sm)',
+        md: 'var(--mv-radius-md)',
+        lg: 'var(--mv-radius-lg)',
+        xl: 'var(--mv-radius-xl)'
+      },
+      boxShadow: {
+        popover: 'var(--mv-shadow-popover)',
+        modal: 'var(--mv-shadow-modal)'
       }
     }
   },
