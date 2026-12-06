@@ -1,17 +1,31 @@
-import type { AiChatMessage } from '../../shared/types'
+import type { AiChatMessage, AiFetchModelsResult, AiModelOption } from '../../shared/types'
 export { AI_PROVIDER_PRESETS, getAiProviderPreset, type AiProviderPresetMeta } from '../../shared/aiPresets'
+
+export function isLocalOrLanHostname(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
+  if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.local')) {
+    return true
+  }
+  // Private RFC1918 IPv4 ranges (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16) & link-local
+  if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true
+  const m172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(h)
+  if (m172) {
+    const second = Number(m172[1])
+    if (second >= 16 && second <= 31) return true
+  }
+  return false
+}
 
 export function validateAiBaseUrl(rawUrl: string): string {
   const trimmed = rawUrl.trim().replace(/\/+$/, '')
   if (!trimmed) throw new Error('请填写 AI 接口 Base URL')
   const parsed = URL.parse(trimmed)
   if (!parsed) throw new Error('AI 接口地址格式无效')
-  const isLocal =
-    parsed.hostname === 'localhost' ||
-    parsed.hostname === '127.0.0.1' ||
-    parsed.hostname === '::1'
+  const isLocal = isLocalOrLanHostname(parsed.hostname)
   if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLocal)) {
-    throw new Error('远程 AI 接口必须使用 https://（仅本机 Ollama 允许 http://127.0.0.1）')
+    throw new Error('远程 AI 接口必须使用 https://（仅本机或局域网服务允许 http://）')
   }
   if (parsed.username || parsed.password) {
     throw new Error('请勿将密钥写入 URL，请填写在 API Key 字段中')
@@ -19,10 +33,250 @@ export function validateAiBaseUrl(rawUrl: string): string {
   return trimmed
 }
 
+/**
+ * Normalizes any user-pasted AI endpoint URL (e.g. ending in /chat/completions, /completions, /models)
+ * into a clean Base URL while preserving query parameters cleanly.
+ */
+export function normalizeAiBaseUrl(rawUrl: string): string {
+  const valid = validateAiBaseUrl(rawUrl)
+  const parsed = new URL(valid)
+  const cleanPath = parsed.pathname
+    .replace(/\/+$/, '')
+    .replace(/\/chat\/completions$/i, '')
+    .replace(/\/completions$/i, '')
+    .replace(/\/responses$/i, '')
+    .replace(/\/models$/i, '')
+    .replace(/\/api\/tags$/i, '')
+  parsed.pathname = cleanPath || '/'
+  const out = parsed.toString()
+  return cleanPath ? out.replace(/\/+$/, '') : out.replace(/\/(?=\?|$)/, '')
+}
+
+function appendPathPreservingQuery(baseUrl: string, suffixPath: string): string {
+  const parsed = new URL(baseUrl)
+  const basePath = parsed.pathname.replace(/\/+$/, '')
+  const cleanSuffix = suffixPath.startsWith('/') ? suffixPath : `/${suffixPath}`
+  parsed.pathname = `${basePath}${cleanSuffix}`
+  return parsed.toString()
+}
+
 export function buildChatCompletionsUrl(baseUrl: string): string {
   const clean = validateAiBaseUrl(baseUrl)
-  if (/\/chat\/completions$/i.test(clean)) return clean
-  return `${clean}/chat/completions`
+  const parsed = new URL(clean)
+  const trimmedPath = parsed.pathname.replace(/\/+$/, '')
+  if (/\/chat\/completions$/i.test(trimmedPath)) {
+    parsed.pathname = trimmedPath
+    return parsed.toString()
+  }
+  const normalizedBase = normalizeAiBaseUrl(clean)
+  return appendPathPreservingQuery(normalizedBase, '/chat/completions')
+}
+
+export interface ModelDiscoveryCandidate {
+  modelsUrl: string
+  resolvedBaseUrl: string
+  kind: 'openai' | 'ollama'
+}
+
+/**
+ * Generates deduplicated candidate model-list URLs from any user-pasted endpoint:
+ * - Standard OpenAI / One-API / New-API / DeepSeek / OpenRouter (/v1/models)
+ * - Direct <base>/models (for versioned paths like /api/paas/v4 or root-mounted proxies)
+ * - Native Ollama (/api/tags)
+ */
+export function buildModelsDiscoveryCandidates(rawUrl: string): ModelDiscoveryCandidate[] {
+  const base = normalizeAiBaseUrl(rawUrl)
+  const parsed = new URL(base)
+  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  const hasVersionSegment = /\/v\d+(?:alpha|beta)?(?:\/|$)/i.test(cleanPath)
+
+  const candidates: ModelDiscoveryCandidate[] = []
+  const seen = new Set<string>()
+  const push = (c: ModelDiscoveryCandidate) => {
+    if (!seen.has(c.modelsUrl)) {
+      seen.add(c.modelsUrl)
+      candidates.push(c)
+    }
+  }
+
+  if (hasVersionSegment) {
+    push({
+      modelsUrl: appendPathPreservingQuery(base, '/models'),
+      resolvedBaseUrl: base,
+      kind: 'openai'
+    })
+  } else {
+    // Bare host or unversioned prefix: try /v1/models first (most OpenAI proxies mount under /v1)
+    const withV1 = appendPathPreservingQuery(base, '/v1')
+    push({
+      modelsUrl: appendPathPreservingQuery(withV1, '/models'),
+      resolvedBaseUrl: withV1,
+      kind: 'openai'
+    })
+    push({
+      modelsUrl: appendPathPreservingQuery(base, '/models'),
+      resolvedBaseUrl: base,
+      kind: 'openai'
+    })
+  }
+
+  // Ollama native /api/tags fallback (useful for Ollama on localhost or LAN)
+  const ollamaRoot = new URL(base)
+  ollamaRoot.pathname = '/api/tags'
+  const ollamaBase = new URL(base)
+  ollamaBase.pathname = '/v1'
+  push({
+    modelsUrl: ollamaRoot.toString(),
+    resolvedBaseUrl: ollamaBase.toString().replace(/\/+$/, ''),
+    kind: 'ollama'
+  })
+
+  return candidates
+}
+
+/**
+ * Parses model IDs from OpenAI `{ data: [...] }`, Ollama/Gemini `{ models: [...] }`,
+ * or bare array responses.
+ */
+export function parseModelsResponse(payload: unknown): AiModelOption[] {
+  if (!payload || typeof payload !== 'object') return []
+
+  const rawItems: unknown[] = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { data?: unknown }).data)
+      ? ((payload as { data: unknown[] }).data)
+      : Array.isArray((payload as { models?: unknown }).models)
+        ? ((payload as { models: unknown[] }).models)
+        : Array.isArray((payload as { data?: { data?: unknown } }).data?.data)
+          ? ((payload as { data: { data: unknown[] } }).data.data)
+          : []
+
+  const seen = new Set<string>()
+  const out: AiModelOption[] = []
+
+  for (const item of rawItems) {
+    let rawId = ''
+    let ownedBy: string | undefined
+
+    if (typeof item === 'string') {
+      rawId = item.trim()
+    } else if (item && typeof item === 'object') {
+      const obj = item as Record<string, unknown>
+      const candidateId =
+        typeof obj.id === 'string'
+          ? obj.id
+          : typeof obj.model === 'string'
+            ? obj.model
+            : typeof obj.name === 'string'
+              ? obj.name
+              : ''
+      rawId = candidateId.trim().replace(/^models\//, '')
+      if (typeof obj.owned_by === 'string' && obj.owned_by.trim()) {
+        ownedBy = obj.owned_by.trim()
+      } else if (typeof obj.ownedBy === 'string' && obj.ownedBy.trim()) {
+        ownedBy = obj.ownedBy.trim()
+      }
+    }
+
+    if (!rawId || seen.has(rawId)) continue
+    seen.add(rawId)
+    out.push(ownedBy ? { id: rawId, ownedBy } : { id: rawId })
+  }
+
+  return out
+}
+
+/**
+ * Queries candidate /models (or Ollama /api/tags) endpoints to auto-discover available AI models.
+ */
+export async function fetchAiModels(params: {
+  baseUrl: string
+  apiKey?: string
+}): Promise<AiFetchModelsResult> {
+  const started = Date.now()
+  let candidates: ModelDiscoveryCandidate[]
+  try {
+    candidates = buildModelsDiscoveryCandidates(params.baseUrl)
+  } catch (err) {
+    return {
+      ok: false,
+      models: [],
+      message: err instanceof Error ? err.message : String(err),
+      latencyMs: Date.now() - started
+    }
+  }
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  const cleanKey = (params.apiKey || '').trim()
+  if (cleanKey) {
+    headers.Authorization = `Bearer ${cleanKey}`
+  }
+
+  let authFailed = false
+  let lastError = ''
+
+  for (const cand of candidates) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 10_000)
+    try {
+      const res = await fetch(cand.modelsUrl, {
+        method: 'GET',
+        headers,
+        signal: controller.signal
+      })
+
+      if (res.status === 401 || res.status === 403) {
+        authFailed = true
+        lastError = cleanKey
+          ? 'API Key 无效或无权获取模型列表，请检查密钥'
+          : '该接口需要鉴权，请先填写 API Key 再点「获取模型」'
+        continue
+      }
+      if (!res.ok) {
+        lastError = `接口返回状态 ${res.status}`
+        continue
+      }
+
+      const contentType = res.headers.get('content-type') || ''
+      const text = await res.text()
+      if (!text.trim()) continue
+      if (!contentType.includes('json') && !text.trim().startsWith('{') && !text.trim().startsWith('[')) {
+        lastError = '该地址返回的不是 JSON 模型列表'
+        continue
+      }
+
+      const parsed = JSON.parse(text) as unknown
+      const models = parseModelsResponse(parsed)
+      if (models.length > 0) {
+        const latencyMs = Date.now() - started
+        return {
+          ok: true,
+          models,
+          resolvedBaseUrl: cand.resolvedBaseUrl,
+          message: `已获取 ${models.length} 个可用模型 (${latencyMs}ms)`,
+          latencyMs
+        }
+      }
+      lastError = '服务端返回了空的模型列表'
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        lastError = '获取模型超时（10 秒无响应），请检查网络或地址'
+      } else {
+        lastError = `连接失败：${err instanceof Error ? err.message : String(err)}`
+      }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  return {
+    ok: false,
+    models: [],
+    message: authFailed
+      ? lastError
+      : lastError || '未能从该地址自动获取模型列表，可手动填写模型名称',
+    latencyMs: Date.now() - started
+  }
 }
 
 /**

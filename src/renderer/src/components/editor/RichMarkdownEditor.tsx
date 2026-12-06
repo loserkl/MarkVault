@@ -51,17 +51,20 @@ import {
   serializeProseMirrorDocToMarkdown
 } from './markdownBridge'
 import {
+  activeBlockFocusPluginKey,
   createRichEditorExtensions,
   EditorThemeContext,
   findHighlightPluginKey
 } from './richExtensions'
 import {
   focusOrAppendTrailingParagraph,
+  focusViewWithoutScroll,
   getActiveTableColumnAlignment,
   handleContainerModEnter,
   insertContainerCard,
   setTableColumnAlignment
 } from './blockKeymap'
+import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { SelectionBubble } from './SelectionBubble'
 
@@ -234,9 +237,18 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
     const lastEmittedMdRef = useRef<string>(note.contentMd)
+    const recentEmittedMdRef = useRef<Set<string>>(new Set([note.contentMd]))
     const syncingExternalRef = useRef<boolean>(false)
     const hasPendingSerializeRef = useRef<boolean>(false)
     const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const isPointerDraggingRef = useRef<boolean>(false)
+    const pointerDownInfoRef = useRef<{
+      x: number
+      y: number
+      startedInEmptySpace: boolean
+    } | null>(null)
+    const paragraphFocusRef = useRef<boolean>(paragraphFocus)
+    paragraphFocusRef.current = paragraphFocus
     const editorRef = useRef<ReturnType<typeof useEditor>>(null)
     const editorWrapRef = useRef<HTMLDivElement | null>(null)
     const canvasRef = useRef<HTMLDivElement | null>(null)
@@ -295,9 +307,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     linkPopoverRef.current = linkPopover
 
     const [linkInput, setLinkInput] = useState('')
+    const linkInputRef = useRef<HTMLInputElement | null>(null)
     const [wikiPromptOpen, setWikiPromptOpen] = useState(false)
     const [wikiInput, setWikiInput] = useState('')
     const [wikiPromptIdx, setWikiPromptIdx] = useState(0)
+
+    useEffect(() => {
+      if (!linkPopover?.editing) return
+      const raf = requestAnimationFrame(() => {
+        linkInputRef.current?.focus({ preventScroll: true })
+        linkInputRef.current?.select()
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [linkPopover?.editing])
 
     const ensureWikiCandidates = useCallback(() => {
       // Refresh vault note list at most once every 5s when [[ menu or prompt opens
@@ -319,10 +341,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       total: 0
     })
     const findInputRef = useRef<HTMLInputElement | null>(null)
+    const findPresence = usePresence(findOpen, 145)
+
+    useEffect(() => {
+      if (!findOpen) return
+      const raf = requestAnimationFrame(() => {
+        findInputRef.current?.focus({ preventScroll: true })
+        findInputRef.current?.select()
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [findOpen])
 
     const openFindBar = useCallback(() => {
       setFindOpen(true)
-      findInputRef.current?.focus()
+      findInputRef.current?.focus({ preventScroll: true })
       findInputRef.current?.select()
     }, [])
 
@@ -365,6 +397,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       []
     )
 
+    const recordEmittedMd = useCallback((md: string) => {
+      lastEmittedMdRef.current = md
+      const set = recentEmittedMdRef.current
+      set.add(md)
+      if (set.size > 8) {
+        const oldest = set.values().next().value
+        if (oldest !== undefined) set.delete(oldest)
+      }
+    }, [])
+
     const flushSerializedMarkdown = useCallback(() => {
       if (serializeTimerRef.current) {
         clearTimeout(serializeTimerRef.current)
@@ -376,10 +418,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (!ed || ed.isDestroyed) return
       const md = serializeProseMirrorDocToMarkdown(ed.state.doc)
       if (md !== lastEmittedMdRef.current) {
-        lastEmittedMdRef.current = md
+        recordEmittedMd(md)
         onChangeRef.current(md)
       }
-    }, [])
+    }, [recordEmittedMd])
 
     useEffect(() => {
       const unregister = registerEditorContentFlusher(flushSerializedMarkdown)
@@ -392,18 +434,24 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     }, [flushSerializedMarkdown])
 
-    const editor = useEditor({
-      extensions,
-      content: markdownToTiptapHtml(note.contentMd),
-      editable: !note.isDeleted,
-      shouldRerenderOnTransaction: false,
-      editorProps: {
+    // Capture initial HTML & editorProps ONCE with stable references!
+    // CRITICAL (@tiptap/react v3): If `content` or `editorProps` changes reference on re-render,
+    // Tiptap's EditorInstanceManager calls `editor.setOptions()` -> `view.setProps()` + `view.updateState()`
+    // mid-selection, which cancels Chromium's active drag selection or snaps it back to collapsed!
+    const initialHtml = useMemo(
+      () => markdownToTiptapHtml(note.contentMd),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      []
+    )
+
+    const editorProps = useMemo(
+      () => ({
         attributes: {
           class: 'mv-rich-prosemirror focus:outline-none',
           spellcheck: 'false'
         },
-        transformPastedHTML: (html) => sanitizeNoteHtml(html, { vaultPreview: true }),
-        handlePaste: (view, event) => {
+        transformPastedHTML: (html: string) => sanitizeNoteHtml(html, { vaultPreview: true }),
+        handlePaste: (view: import('@tiptap/pm/view').EditorView, event: ClipboardEvent) => {
           const dt = event.clipboardData
           if (!dt) return false
 
@@ -411,7 +459,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           if (files.length > 0) {
             event.preventDefault()
             void uploadAndInsertImages(files, (relPath, alt) => {
-              editor
+              editorRef.current
                 ?.chain()
                 .focus()
                 .setImage({
@@ -429,12 +477,17 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           const inCodeBlock = view.state.selection.$from.parent.type.name === 'codeBlock'
           if (!html && text && !inCodeBlock && looksLikeMarkdown(text)) {
             event.preventDefault()
-            editor?.commands.insertContent(markdownToTiptapHtml(text))
+            editorRef.current?.commands.insertContent(markdownToTiptapHtml(text))
             return true
           }
           return false
         },
-        handleDrop: (_view, event, _slice, moved) => {
+        handleDrop: (
+          _view: import('@tiptap/pm/view').EditorView,
+          event: DragEvent,
+          _slice: import('@tiptap/pm/model').Slice,
+          moved: boolean
+        ) => {
           if (moved || !event.dataTransfer) return false
           const files = Array.from(event.dataTransfer.files).filter((f) =>
             f.type.startsWith('image/')
@@ -442,7 +495,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           if (files.length === 0) return false
           event.preventDefault()
           void uploadAndInsertImages(files, (relPath, alt) => {
-            editor
+            editorRef.current
               ?.chain()
               .focus()
               .setImage({
@@ -454,7 +507,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           })
           return true
         },
-        handleClick: (_view, pos, event) => {
+        handleClick: (
+          view: import('@tiptap/pm/view').EditorView,
+          pos: number,
+          event: MouseEvent
+        ) => {
+          // Never collapse a text range selection when a mouse drag finishes over a link!
+          const domSel = window.getSelection()
+          if (!view.state.selection.empty || (domSel && !domSel.isCollapsed)) {
+            return false
+          }
           const target = event.target as HTMLElement | null
           const linkEl = target?.closest<HTMLAnchorElement>('a.mv-rich-link')
           if (linkEl) {
@@ -465,7 +527,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               return true
             }
             // Move selection directly onto the clicked link so Edit/Remove ALWAYS target this exact link!
-            editor?.commands.setTextSelection(pos)
+            editorRef.current?.commands.setTextSelection(pos)
             const rect = linkEl.getBoundingClientRect()
             setLinkInput(href)
             setLinkPopover({
@@ -480,7 +542,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           setLinkPopover(null)
           return false
         }
-      },
+      }),
+      [uploadAndInsertImages]
+    )
+
+    const editor = useEditor({
+      extensions,
+      content: initialHtml,
+      editable: !note.isDeleted,
+      shouldRerenderOnTransaction: false,
+      editorProps,
       onUpdate: () => {
         if (syncingExternalRef.current) return
         hasPendingSerializeRef.current = true
@@ -526,8 +597,17 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       const { state, view } = editor
       const { from, to, empty, $from } = state.selection
       const focused = view.hasFocus()
+      const dragging = isPointerDraggingRef.current
       const hasRangeSelection =
-        focused && state.selection instanceof TextSelection && !empty && editor.isEditable
+        focused && !dragging && state.selection instanceof TextSelection && !empty && editor.isEditable
+
+      // While mouse button is held down during drag selection, NEVER pop up bubbles or churn React state!
+      if (dragging) {
+        if (bubblePosRef.current !== null) setBubblePos(null)
+        if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
+        return
+      }
 
       // Only pay for 13x editor.isActive() when FormatBar or SelectionBubble actually needs it!
       if (showFormatBarRef.current || hasRangeSelection) {
@@ -597,7 +677,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (bubblePosRef.current !== null) setBubblePos(null)
 
       // Typewriter scrolling: smoothly keep the active caret comfortably near 42% viewport height
-      if (typewriterModeRef.current && empty && editor.isEditable) {
+      if (typewriterModeRef.current && empty && editor.isEditable && !isPointerDraggingRef.current) {
         const wrap = editorWrapRef.current
         if (wrap) {
           try {
@@ -709,6 +789,31 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (showFormatBar) updateUiOverlays()
     }, [showFormatBar, updateUiOverlays])
 
+    // Sync paragraphFocus flag into ActiveBlockFocusExtension (zero decorations when off!)
+    useEffect(() => {
+      if (!editor || editor.isDestroyed || editor.view.isDestroyed) return
+      editor.view.dispatch(
+        editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: paragraphFocus })
+      )
+    }, [editor, paragraphFocus])
+
+    // Reveal SelectionBubble cleanly ONLY after mouse drag finishes (never mid-drag!)
+    useEffect(() => {
+      const onPointerEnd = () => {
+        if (!isPointerDraggingRef.current) return
+        isPointerDraggingRef.current = false
+        requestAnimationFrame(() => {
+          updateUiOverlays()
+        })
+      }
+      window.addEventListener('mouseup', onPointerEnd, true)
+      window.addEventListener('blur', onPointerEnd)
+      return () => {
+        window.removeEventListener('mouseup', onPointerEnd, true)
+        window.removeEventListener('blur', onPointerEnd)
+      }
+    }, [updateUiOverlays])
+
     useEffect(() => {
       if (!editor) return
       let rafId: number | null = null
@@ -741,7 +846,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (!editor || editor.isDestroyed) return
 
       const noteChanged = loadedNoteIdRef.current !== note.id
-      const externalMdChanged = note.contentMd !== lastEmittedMdRef.current
+      const isRecentLocalEcho =
+        !noteChanged &&
+        (note.contentMd === lastEmittedMdRef.current ||
+          recentEmittedMdRef.current.has(note.contentMd) ||
+          hasPendingSerializeRef.current)
+      const externalMdChanged = !noteChanged && !isRecentLocalEcho
       if (noteChanged || externalMdChanged) {
         if (serializeTimerRef.current) {
           clearTimeout(serializeTimerRef.current)
@@ -751,6 +861,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         syncingExternalRef.current = true
         try {
           loadedNoteIdRef.current = note.id
+          recentEmittedMdRef.current = new Set([note.contentMd])
           lastEmittedMdRef.current = note.contentMd
           editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
           if (noteChanged) {
@@ -761,6 +872,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               plugins: editor.state.plugins
             })
             editor.view.updateState(freshState)
+            if (paragraphFocusRef.current) {
+              editor.view.dispatch(
+                editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
+              )
+            }
             if (editorWrapRef.current) {
               editorWrapRef.current.scrollTop = 0
             }
@@ -934,7 +1050,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       setFindQuery('')
       setFindMatchInfo({ current: 0, total: 0 })
       dispatchFind('', 0, false)
-      editor?.commands.focus()
+      focusViewWithoutScroll(editor?.view)
     }, [dispatchFind, editor])
 
     // Slash commands list
@@ -1322,120 +1438,117 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
 
     useImperativeHandle(
       ref,
-      () => ({
-        focus: () => editor?.commands.focus(),
-        undo: () => editor?.chain().focus().undo().run(),
-        redo: () => editor?.chain().focus().redo().run(),
-        toggleHeading: (level) => editor?.chain().focus().toggleHeading({ level }).run(),
-        toggleBold: () => editor?.chain().focus().toggleBold().run(),
-        toggleItalic: () => editor?.chain().focus().toggleItalic().run(),
-        toggleUnderline: () => editor?.chain().focus().toggleUnderline().run(),
-        toggleHighlight: () => editor?.chain().focus().toggleHighlight().run(),
-        toggleStrike: () => editor?.chain().focus().toggleStrike().run(),
-        toggleCode: () => editor?.chain().focus().toggleCode().run(),
-        toggleBlockquote: () => editor?.chain().focus().toggleBlockquote().run(),
-        toggleBulletList: () => editor?.chain().focus().toggleBulletList().run(),
-        toggleOrderedList: () => editor?.chain().focus().toggleOrderedList().run(),
-        toggleTaskList: () => editor?.chain().focus().toggleTaskList().run(),
-        insertCodeBlock: (lang) =>
-          lang
-            ? editor?.chain().focus().setCodeBlock({ language: lang }).run()
-            : editor?.chain().focus().setCodeBlock().run(),
-        insertTable: (rows = 3, cols = 3) => {
-          if (!editor) return
-          if (editor.isActive('table')) {
-            const { $from } = editor.state.selection
-            for (let d = $from.depth; d > 0; d--) {
-              if ($from.node(d).type.name === 'table') {
-                editor
-                  .chain()
-                  .focus()
-                  .setTextSelection($from.after(d))
-                  .insertTable({ rows, cols, withHeaderRow: true })
-                  .run()
-                return
-              }
-            }
-          }
-          editor.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run()
-        },
-        insertMarkdownBlock: (md) => {
-          if (!editor) return
-          const html = markdownToTiptapHtml(md)
-          // Never nest a <table> inside an existing <td>; move right after enclosing table first!
-          if (html.includes('<table') && editor.isActive('table')) {
-            const { $from } = editor.state.selection
-            for (let d = $from.depth; d > 0; d--) {
-              if ($from.node(d).type.name === 'table') {
-                const after = $from.after(d)
-                editor.chain().focus().insertContentAt(after, html).run()
-                return
-              }
-            }
-          }
-          editor.chain().focus().insertContent(html).run()
-        },
-        insertImage: (relPath, alt) => {
-          editor
-            ?.chain()
-            .focus()
-            .setImage({ src: resolveVaultAssetUrl(relPath), alt })
-            .updateAttributes('image', { rawSrc: relPath })
-            .run()
-        },
-        insertCallout: (kind = 'tip') => {
-          if (editor) insertContainerCard(editor, 'callout', { kind })
-        },
-        insertMathBlock: () =>
-          editor
-            ?.chain()
-            .focus()
-            .insertContent({ type: 'mathBlock', attrs: { latex: '' } })
-            .run(),
-        insertMermaidBlock: () =>
-          editor
-            ?.chain()
-            .focus()
-            .insertContent({
-              type: 'mermaidBlock',
-              attrs: { code: 'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]' }
-            })
-            .run(),
-        insertDetailsBlock: () => {
-          if (editor) insertContainerCard(editor, 'detailsBlock', { summary: '点击展开详情' })
-        },
-        insertHorizontalRule: () => editor?.chain().focus().setHorizontalRule().run(),
-        insertText: (text) => editor?.chain().focus().insertContent(text).run(),
-        openLinkPrompt: openLinkEditor,
-        openWikiLinkPrompt: () => {
-          setWikiInput('')
-          setWikiPromptIdx(0)
-          ensureWikiCandidates()
-          setWikiPromptOpen(true)
-        },
-        openFind: openFindBar,
-        jumpToHeadingIndex: (index) => {
-          const allHeadings = Array.from(
-            editorWrapRef.current?.querySelectorAll<HTMLElement>(
-              '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
-            ) || []
-          ).filter((el) => Boolean(el.textContent?.trim()))
-          const target = allHeadings[index]
-          if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          }
-        },
-        getMarkdown: () => {
-          if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
-          return serializeProseMirrorDocToMarkdown(editor.state.doc)
-        },
-        replaceFullMarkdown: (md) => {
-          if (!editor || editor.isDestroyed || !editor.isEditable) return
-          // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
-          editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
-          flushSerializedMarkdown()
+      () => {
+        const focusChain = () => {
+          if (!editor) return null
+          focusViewWithoutScroll(editor.view)
+          return editor.chain().focus(null, { scrollIntoView: false })
         }
-      }),
+        return {
+          focus: () => focusViewWithoutScroll(editor?.view),
+          undo: () => focusChain()?.undo().run(),
+          redo: () => focusChain()?.redo().run(),
+          toggleHeading: (level) => focusChain()?.toggleHeading({ level }).run(),
+          toggleBold: () => focusChain()?.toggleBold().run(),
+          toggleItalic: () => focusChain()?.toggleItalic().run(),
+          toggleUnderline: () => focusChain()?.toggleUnderline().run(),
+          toggleHighlight: () => focusChain()?.toggleHighlight().run(),
+          toggleStrike: () => focusChain()?.toggleStrike().run(),
+          toggleCode: () => focusChain()?.toggleCode().run(),
+          toggleBlockquote: () => focusChain()?.toggleBlockquote().run(),
+          toggleBulletList: () => focusChain()?.toggleBulletList().run(),
+          toggleOrderedList: () => focusChain()?.toggleOrderedList().run(),
+          toggleTaskList: () => focusChain()?.toggleTaskList().run(),
+          insertCodeBlock: (lang) =>
+            lang
+              ? focusChain()?.setCodeBlock({ language: lang }).run()
+              : focusChain()?.setCodeBlock().run(),
+          insertTable: (rows = 3, cols = 3) => {
+            if (!editor) return
+            if (editor.isActive('table')) {
+              const { $from } = editor.state.selection
+              for (let d = $from.depth; d > 0; d--) {
+                if ($from.node(d).type.name === 'table') {
+                  focusChain()
+                    ?.setTextSelection($from.after(d))
+                    .insertTable({ rows, cols, withHeaderRow: true })
+                    .run()
+                  return
+                }
+              }
+            }
+            focusChain()?.insertTable({ rows, cols, withHeaderRow: true }).run()
+          },
+          insertMarkdownBlock: (md) => {
+            if (!editor) return
+            const html = markdownToTiptapHtml(md)
+            // Never nest a <table> inside an existing <td>; move right after enclosing table first!
+            if (html.includes('<table') && editor.isActive('table')) {
+              const { $from } = editor.state.selection
+              for (let d = $from.depth; d > 0; d--) {
+                if ($from.node(d).type.name === 'table') {
+                  const after = $from.after(d)
+                  focusChain()?.insertContentAt(after, html).run()
+                  return
+                }
+              }
+            }
+            focusChain()?.insertContent(html).run()
+          },
+          insertImage: (relPath, alt) => {
+            focusChain()
+              ?.setImage({ src: resolveVaultAssetUrl(relPath), alt })
+              .updateAttributes('image', { rawSrc: relPath })
+              .run()
+          },
+          insertCallout: (kind = 'tip') => {
+            if (editor) insertContainerCard(editor, 'callout', { kind })
+          },
+          insertMathBlock: () =>
+            focusChain()?.insertContent({ type: 'mathBlock', attrs: { latex: '' } }).run(),
+          insertMermaidBlock: () =>
+            focusChain()
+              ?.insertContent({
+                type: 'mermaidBlock',
+                attrs: { code: 'flowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]' }
+              })
+              .run(),
+          insertDetailsBlock: () => {
+            if (editor) insertContainerCard(editor, 'detailsBlock', { summary: '点击展开详情' })
+          },
+          insertHorizontalRule: () => focusChain()?.setHorizontalRule().run(),
+          insertText: (text) => focusChain()?.insertContent(text).run(),
+          openLinkPrompt: openLinkEditor,
+          openWikiLinkPrompt: () => {
+            setWikiInput('')
+            setWikiPromptIdx(0)
+            ensureWikiCandidates()
+            setWikiPromptOpen(true)
+          },
+          openFind: openFindBar,
+          jumpToHeadingIndex: (index) => {
+            const allHeadings = Array.from(
+              editorWrapRef.current?.querySelectorAll<HTMLElement>(
+                '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
+              ) || []
+            ).filter((el) => Boolean(el.textContent?.trim()))
+            const target = allHeadings[index]
+            if (target) {
+              target.scrollIntoView({ behavior: 'smooth', block: 'start' })
+            }
+          },
+          getMarkdown: () => {
+            if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
+            return serializeProseMirrorDocToMarkdown(editor.state.doc)
+          },
+          replaceFullMarkdown: (md) => {
+            if (!editor || editor.isDestroyed || !editor.isEditable) return
+            // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
+            editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
+            flushSerializedMarkdown()
+          }
+        }
+      },
       [editor, openFindBar, openLinkEditor, ensureWikiCandidates, flushSerializedMarkdown]
     )
 
@@ -1481,34 +1594,78 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       <EditorThemeContext.Provider value={isDark}>
         <div
           ref={editorWrapRef}
-          onClick={(e) => {
-            if (!editor || note.isDeleted) return
-            const target = e.target as HTMLElement | null
-            // Clicking empty margin or blank space below the last block always focuses/creates a trailing paragraph
-            if (target === editorWrapRef.current || target === canvasRef.current) {
-              focusOrAppendTrailingParagraph(editor)
-              return
+          onMouseDown={(e) => {
+            if (e.button === 0) {
+              isPointerDraggingRef.current = true
+              if (bubblePosRef.current !== null) setBubblePos(null)
             }
+            const target = e.target as HTMLElement | null
             const pmRoot = editorWrapRef.current?.querySelector('.mv-rich-prosemirror')
-            if (pmRoot && target === pmRoot && pmRoot.lastElementChild) {
-              const lastRect = pmRoot.lastElementChild.getBoundingClientRect()
-              if (e.clientY > lastRect.bottom + 4) {
+            const isBlankContainer =
+              target === editorWrapRef.current ||
+              target === canvasRef.current ||
+              target === pmRoot
+            let startedInEmptySpace = false
+            if (isBlankContainer) {
+              const lastEl = pmRoot?.lastElementChild
+              if (!lastEl) {
+                startedInEmptySpace = true
+              } else {
+                const lastRect = lastEl.getBoundingClientRect()
+                // Only treat clicks BELOW the last block as trailing empty space (never left/right margins beside content!)
+                if (e.clientY > lastRect.bottom + 8) {
+                  startedInEmptySpace = true
+                }
+              }
+            }
+            pointerDownInfoRef.current = {
+              x: e.clientX,
+              y: e.clientY,
+              startedInEmptySpace
+            }
+          }}
+          onClick={(e) => {
+            const down = pointerDownInfoRef.current
+            pointerDownInfoRef.current = null
+            if (!editor || note.isDeleted) return
+
+            // CRITICAL: Never collapse a finished drag selection when mouseup lands in padding/margins!
+            if (!editor.state.selection.empty) return
+            const domSel = window.getSelection()
+            if (domSel && !domSel.isCollapsed) return
+            if (down) {
+              if (!down.startedInEmptySpace) return
+              if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return
+            }
+
+            const target = e.target as HTMLElement | null
+            const pmRoot = editorWrapRef.current?.querySelector('.mv-rich-prosemirror')
+            if (
+              target === editorWrapRef.current ||
+              target === canvasRef.current ||
+              target === pmRoot
+            ) {
+              const lastEl = pmRoot?.lastElementChild
+              if (!lastEl || e.clientY > lastEl.getBoundingClientRect().bottom + 8) {
                 focusOrAppendTrailingParagraph(editor)
               }
             }
           }}
-          className={`mv-rich-scroll mv-thin-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
+          className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
         >
-          {/* Scoped ProseMirror Find Bar (Cmd+F — never leaves focus, never edits text) */}
-          {findOpen && (
-            <div className="sticky top-3 z-[45] flex justify-end px-6 pointer-events-none">
-              <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong mv-slide-down">
+          {/* Scoped ProseMirror Find Bar (0px flow height overlay — zero document layout jump!) */}
+          {findPresence.present && (
+            <div className="sticky top-3 h-0 overflow-visible z-[45] flex justify-end px-6 pointer-events-none">
+              <div
+                className={`pointer-events-auto self-start flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
+                  findPresence.phase === 'closing' ? 'mv-animate-out' : 'mv-slide-down'
+                }`}
+              >
                 <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                 <input
                   ref={findInputRef}
-                  autoFocus
                   value={findQuery}
                   onChange={(e) => {
                     const next = e.target.value
@@ -1865,7 +2022,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 {linkPopover.editing && editor?.isEditable ? (
                   <>
                     <input
-                      autoFocus
+                      ref={linkInputRef}
                       value={linkInput}
                       onChange={(e) => setLinkInput(e.target.value)}
                       onKeyDown={(e) => {
@@ -1876,7 +2033,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                         } else if (e.key === 'Escape') {
                           e.preventDefault()
                           setLinkPopover(null)
-                          editor?.commands.focus()
+                          focusViewWithoutScroll(editor?.view)
                         }
                       }}
                       placeholder="https://example.com"

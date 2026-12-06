@@ -45,6 +45,13 @@
   contain-intrinsic-size: auto 32px;
 }
 
+/* Prevent horizontal layout jitter when vertical scrollbar appears/disappears */
+.mv-rich-scroll,
+.mv-preview-scroll {
+  scrollbar-gutter: stable;
+  overflow-anchor: auto;
+}
+
 /* Subtle macOS-style overlay scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
@@ -1115,12 +1122,29 @@
 
 
 /* ==================== Zero-Syntax WYSIWYG Rich Editor (Tiptap / ProseMirror) ==================== */
+.mv-rich-scroll,
+.mv-rich-prosemirror {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 .mv-rich-prosemirror {
   font-size: var(--mv-font-size, 15px);
   line-height: 1.82;
   color: var(--mv-text-primary);
   min-height: 360px;
   word-break: break-word;
+}
+
+.mv-rich-prosemirror ::selection,
+.mv-rich-prosemirror::selection {
+  background-color: var(--mv-cm-selection);
+}
+
+.mv-rich-prosemirror .ProseMirror-selectednode {
+  outline: 2px solid var(--mv-fill-accent);
+  outline-offset: 2px;
+  border-radius: var(--mv-radius-md);
 }
 
 .editor-font-sans .mv-rich-prosemirror {
@@ -1395,7 +1419,7 @@
 }
 
 .mv-rich-code-card:focus-within {
-  border-color: rgba(0, 122, 255, 0.42);
+  border-color: var(--mv-separator-strong);
   box-shadow: 0 0 0 2px var(--mv-fill-accent-soft), var(--mv-code-card-shadow);
 }
 

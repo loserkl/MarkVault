@@ -377,15 +377,19 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [aiConfig]
   )
 
-  const isLocalOllama = Boolean(
+  const allowKeylessEndpoint = Boolean(
     aiConfig &&
       (aiConfig.provider === 'ollama' ||
+        aiConfig.provider === 'custom' ||
         aiConfig.baseUrl.includes('127.0.0.1') ||
         aiConfig.baseUrl.includes('localhost'))
   )
 
   const isConfigured = Boolean(
-    aiConfig && aiConfig.baseUrl.trim() && aiConfig.model.trim() && (aiConfig.hasApiKey || isLocalOllama)
+    aiConfig &&
+      aiConfig.baseUrl.trim() &&
+      aiConfig.model.trim() &&
+      (aiConfig.hasApiKey || allowKeylessEndpoint)
   )
 
   const handleStop = useCallback(() => {

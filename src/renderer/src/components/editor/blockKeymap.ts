@@ -26,6 +26,27 @@ function isComposing(editor: Editor): boolean {
   }
 }
 
+/**
+ * Focus ProseMirror without letting Chromium run a native focus-scroll jump
+ * (which fights ProseMirror's own scrollIntoView and causes visible vertical page jitter).
+ */
+export function focusViewWithoutScroll(view: Editor['view'] | null | undefined): void {
+  if (!view || view.isDestroyed) return
+  try {
+    if (typeof view.dom?.focus === 'function') {
+      view.dom.focus({ preventScroll: true })
+      return
+    }
+  } catch {
+    // fallback for older/headless environments
+  }
+  try {
+    view.focus()
+  } catch {
+    // ignore
+  }
+}
+
 function safeEndOfTextblock(editor: Editor, dir: 'up' | 'down'): boolean | null {
   try {
     if (editor.view && !editor.view.isDestroyed && typeof editor.view.endOfTextblock === 'function') {
@@ -81,7 +102,7 @@ export function continueAfterNode(editor: Editor, pos: number | undefined): bool
 
   if (!selection) return false
   view.dispatch(tr.setSelection(selection).scrollIntoView())
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 
@@ -99,7 +120,7 @@ export function insertParagraphBeforeNode(editor: Editor, pos: number): boolean 
   const tr = state.tr.insert(pos, paragraph.create())
   tr.setSelection(TextSelection.create(tr.doc, pos + 1)).scrollIntoView()
   view.dispatch(tr)
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 
@@ -149,7 +170,7 @@ export function insertContainerCard(
     const cursorPos = insertPos + 2
     tr.setSelection(TextSelection.create(tr.doc, cursorPos)).scrollIntoView()
     view.dispatch(tr)
-    view.focus()
+    focusViewWithoutScroll(view)
     return true
   }
 
@@ -164,7 +185,7 @@ export function insertContainerCard(
     const tr = state.tr.replaceWith(start, end, cardNode)
     tr.setSelection(TextSelection.create(tr.doc, start + 2)).scrollIntoView()
     view.dispatch(tr)
-    view.focus()
+    focusViewWithoutScroll(view)
     return true
   }
 
@@ -173,7 +194,7 @@ export function insertContainerCard(
   const tr = state.tr.insert(insertPos, cardNode)
   tr.setSelection(TextSelection.create(tr.doc, insertPos + 2)).scrollIntoView()
   view.dispatch(tr)
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 
@@ -190,16 +211,16 @@ export function focusOrAppendTrailingParagraph(editor: Editor): boolean {
   const lastChild = state.doc.lastChild
   if (lastChild && lastChild.type === paragraph) {
     const pos = Math.max(1, state.doc.content.size - 1)
-    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)).scrollIntoView())
-    view.focus()
+    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos)))
+    focusViewWithoutScroll(view)
     return true
   }
 
   const endPos = state.doc.content.size
   const tr = state.tr.insert(endPos, paragraph.create())
-  tr.setSelection(TextSelection.create(tr.doc, endPos + 1)).scrollIntoView()
+  tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
   view.dispatch(tr)
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 
@@ -536,7 +557,7 @@ export function moveCurrentBlock(editor: Editor, dir: 'up' | 'down'): boolean {
   const targetPos = Math.max(0, Math.min(tr.doc.content.size, nextBlockStart + relOffset))
   const nextSel = Selection.near(tr.doc.resolve(targetPos))
   view.dispatch(tr.setSelection(nextSel).scrollIntoView())
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 
@@ -589,7 +610,7 @@ export function setTableColumnAlignment(
   if (changed) {
     view.dispatch(tr)
   }
-  view.focus()
+  focusViewWithoutScroll(view)
   return true
 }
 

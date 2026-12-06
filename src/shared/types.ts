@@ -462,6 +462,19 @@ export interface AiChatMessage {
   content: string
 }
 
+export interface AiModelOption {
+  id: string
+  ownedBy?: string
+}
+
+export interface AiFetchModelsResult {
+  ok: boolean
+  models: AiModelOption[]
+  resolvedBaseUrl?: string
+  message: string
+  latencyMs: number
+}
+
 export interface AiStreamEvent {
   requestId: string
   type: 'delta' | 'done' | 'error'

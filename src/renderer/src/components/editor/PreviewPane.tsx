@@ -63,7 +63,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     <div
       ref={previewRef}
       onClick={onClick}
-      className={`h-full min-w-0 overflow-y-auto mv-thin-scroll px-8 pt-5 pb-44 scroll-smooth ${
+      className={`mv-preview-scroll h-full min-w-0 overflow-y-auto mv-thin-scroll px-8 pt-5 pb-44 scroll-smooth ${
         isSplit ? 'flex-1 basis-1/2 bg-list' : 'flex-1 bg-window'
       }`}
     >

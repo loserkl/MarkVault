@@ -250,6 +250,29 @@ export function useCodeMirror(params: {
       }
     ])
 
+    let pointerDragging = false
+
+    const computeSelectionBubble = (view: EditorView) => {
+      if (pointerDragging || note.isDeleted) {
+        if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+        return
+      }
+      const sel = view.state.selection.main
+      if (!sel.empty && view.hasFocus) {
+        setSlashMenu(null)
+        const startCoords = view.coordsAtPos(sel.from)
+        const endCoords = view.coordsAtPos(sel.to)
+        if (startCoords && endCoords) {
+          const centerX = (startCoords.left + endCoords.right) / 2
+          const clampedX = Math.max(150, Math.min(window.innerWidth - 150, centerX))
+          const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
+          setSelectionBubble({ x: clampedX, y: topY })
+          return
+        }
+      }
+      if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+    }
+
     const state = EditorState.create({
       doc: note.contentMd,
       extensions: [
@@ -275,15 +298,7 @@ export function useCodeMirror(params: {
             const sel = update.state.selection.main
 
             if (!sel.empty && !note.isDeleted) {
-              setSlashMenu(null)
-              const startCoords = update.view.coordsAtPos(sel.from)
-              const endCoords = update.view.coordsAtPos(sel.to)
-              if (startCoords && endCoords) {
-                const centerX = (startCoords.left + endCoords.right) / 2
-                const clampedX = Math.max(150, Math.min(window.innerWidth - 150, centerX))
-                const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
-                setSelectionBubble({ x: clampedX, y: topY })
-              }
+              computeSelectionBubble(update.view)
               return
             } else if (selectionBubbleRef.current !== null) {
               setSelectionBubble(null)
@@ -399,6 +414,23 @@ export function useCodeMirror(params: {
     viewRef.current = view
     lastEmittedMdRef.current = note.contentMd
 
+    const onDomMouseDown = (e: MouseEvent) => {
+      if (e.button === 0) {
+        pointerDragging = true
+        if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+      }
+    }
+    const onWindowMouseUp = () => {
+      if (!pointerDragging) return
+      pointerDragging = false
+      requestAnimationFrame(() => {
+        if (viewRef.current === view) computeSelectionBubble(view)
+      })
+    }
+    view.dom.addEventListener('mousedown', onDomMouseDown)
+    window.addEventListener('mouseup', onWindowMouseUp, true)
+    window.addEventListener('blur', onWindowMouseUp)
+
     let scrollRaf: number | null = null
     const onScroll = () => {
       if (selectionBubbleRef.current !== null) setSelectionBubble(null)
@@ -414,6 +446,9 @@ export function useCodeMirror(params: {
 
     return () => {
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf)
+      view.dom.removeEventListener('mousedown', onDomMouseDown)
+      window.removeEventListener('mouseup', onWindowMouseUp, true)
+      window.removeEventListener('blur', onWindowMouseUp)
       view.scrollDOM.removeEventListener('scroll', onScroll)
       view.destroy()
       viewRef.current = null

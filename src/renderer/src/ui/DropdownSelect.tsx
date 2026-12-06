@@ -62,6 +62,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   const [highlightIdx, setHighlightIdx] = useState(0)
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value) || null,
@@ -86,9 +87,26 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   }, [open, query, filtered, value])
 
   useEffect(() => {
+    if (!open || !searchable) return
+    const raf = requestAnimationFrame(() => {
+      searchInputRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [open, searchable])
+
+  useEffect(() => {
     if (!open || !listRef.current) return
-    const item = listRef.current.children[highlightIdx] as HTMLElement | undefined
-    item?.scrollIntoView({ block: 'nearest' })
+    const list = listRef.current
+    const item = list.children[highlightIdx] as HTMLElement | undefined
+    if (!item) return
+    // Adjust only the menu's internal scrollTop so ancestor editor scrollbars NEVER jump
+    const itemTop = item.offsetTop
+    const itemBottom = itemTop + item.offsetHeight
+    if (itemTop < list.scrollTop) {
+      list.scrollTop = itemTop
+    } else if (itemBottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = itemBottom - list.clientHeight
+    }
   }, [open, highlightIdx])
 
   const handleClose = () => {
@@ -105,7 +123,10 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         aria-label={ariaLabel}
         aria-haspopup="listbox"
         aria-expanded={open}
-        onMouseDown={(e) => e.stopPropagation()}
+        onMouseDown={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+        }}
         onClick={(e) => {
           e.stopPropagation()
           if (!disabled) setOpen((v) => !v)
@@ -145,7 +166,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                 strokeWidth={1.75}
               />
               <input
-                autoFocus
+                ref={searchInputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {

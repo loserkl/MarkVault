@@ -159,12 +159,15 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
   return (
     <header
-      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window/92 backdrop-blur-md ${
+      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window/92 backdrop-blur-md overflow-hidden ${
         sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
       }`}
     >
       {/* Left: Expand Sidebar (when collapsed) + Format & Insert Controls */}
-      <div className="flex items-center gap-0.5 titlebar-no-drag">
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        className="flex items-center gap-0.5 min-w-0 overflow-x-auto mv-thin-scroll titlebar-no-drag"
+      >
         {sidebarCollapsed && (
           <>
             <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
@@ -210,8 +213,11 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         )}
       </div>
 
-      {/* Right: Segmented Mode + Outline + Share + More */}
-      <div className="flex items-center gap-1.5 titlebar-no-drag">
+      {/* Right: Segmented Mode + AI + Outline + Share + More */}
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        className="flex items-center gap-1.5 shrink-0 titlebar-no-drag"
+      >
         <SegmentedControl<EditorViewMode>
           value={viewMode}
           onChange={onViewModeChange}

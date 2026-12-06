@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlignVerticalJustifyCenter, BellPlus, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
+import { usePresence } from '../../hooks/usePresence'
 
 interface EditorFooterProps {
   wordCount: number
@@ -30,6 +31,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     onOpenNoteReminder
   }) => {
     const [statsOpen, setStatsOpen] = useState(false)
+    const statsPresence = usePresence(statsOpen, 145)
     const [wordGoal, setWordGoal] = useState<number>(
       () => Number(localStorage.getItem('mv:wordGoal')) || 0
     )
@@ -40,7 +42,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
     // Compute fine-grained stats ONLY when user opens the popover (zero typing overhead!)
     const detailStats = useMemo(() => {
-      if (!statsOpen) return null
+      if (!statsPresence.present) return null
       const cjkCount = (contentMd.match(/[\u4e00-\u9fff]/g) || []).length
       const enWordCount = (contentMd.match(/[A-Za-z0-9_'-]+/g) || []).length
       const lines = contentMd ? contentMd.split('\n').length : 0
@@ -52,7 +54,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         : 0
       const charsNoSpace = contentMd.replace(/\s+/g, '').length
       return { cjkCount, enWordCount, lines, paragraphs, charsNoSpace }
-    }, [statsOpen, contentMd])
+    }, [statsPresence.present, contentMd])
 
     useEffect(() => {
       if (!statsOpen) return
@@ -114,8 +116,14 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             )}
           </button>
 
-          {statsOpen && detailStats && (
-            <div className="absolute bottom-10 left-0 z-50 w-[268px] p-3.5 rounded-2xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] space-y-3 mv-animate-in">
+          {statsPresence.present && detailStats && (
+            <div
+              className={`absolute bottom-10 left-0 z-50 w-[268px] p-3.5 rounded-2xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] space-y-3 ${
+                statsPresence.phase === 'closing'
+                  ? 'mv-animate-out pointer-events-none'
+                  : 'mv-animate-in'
+              }`}
+            >
               <div className="flex items-center justify-between text-caption font-semibold text-primary">
                 <span>文档统计</span>
                 <span className="text-tertiary font-normal">

@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import type {
   AiConfig,
+  AiModelOption,
   AiProviderPreset,
   AppConfig,
   GitAuthType,
@@ -39,6 +40,7 @@ import { AI_PROVIDER_PRESETS, getAiProviderPreset } from '@shared/aiPresets'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
+  DropdownSelect,
   SatinCollapse,
   SegmentedControl,
   Select,
@@ -104,6 +106,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [clearAiKey, setClearAiKey] = useState(false)
   const [testingAi, setTestingAi] = useState(false)
   const [savingAi, setSavingAi] = useState(false)
+  const [fetchingAiModels, setFetchingAiModels] = useState(false)
+  const [aiModels, setAiModels] = useState<AiModelOption[]>([])
+  const [aiModelsNote, setAiModelsNote] = useState<{ ok: boolean; msg: string } | null>(null)
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const loadAll = async () => {
@@ -130,6 +135,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTab(initialTab)
       setTestResult(null)
       setAiTestResult(null)
+      setAiModels([])
+      setAiModelsNote(null)
       void loadAll()
     }
   }, [open, initialTab])
@@ -324,11 +331,73 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     if (!aiCfg) return
     const meta = getAiProviderPreset(provider)
     setAiTestResult(null)
+    setAiModels([])
+    setAiModelsNote(null)
     setAiCfg({
       ...aiCfg,
       provider,
       baseUrl: provider === 'custom' ? aiCfg.baseUrl : meta.baseUrl,
       model: provider === 'custom' ? aiCfg.model : meta.defaultModel
+    })
+  }
+
+  const handleFetchAiModels = async (opts?: { urlOverride?: string; silent?: boolean }) => {
+    const targetUrl = (opts?.urlOverride ?? aiCfg?.baseUrl ?? '').trim()
+    if (!targetUrl) {
+      if (!opts?.silent) setAiModelsNote({ ok: false, msg: '请先填写接口地址 (Base URL)' })
+      return
+    }
+    setFetchingAiModels(true)
+    if (!opts?.silent) setAiModelsNote(null)
+    try {
+      const res = await window.api.fetchAiModels({
+        baseUrl: targetUrl,
+        apiKey: clearAiKey ? '' : aiKeyInput.trim() || undefined,
+        clearApiKey: clearAiKey
+      })
+      if (res.ok && res.models.length > 0) {
+        setAiModels(res.models)
+        setAiModelsNote({ ok: true, msg: res.message })
+        setAiCfg((prev) => {
+          if (!prev) return prev
+          const nextBaseUrl = res.resolvedBaseUrl || prev.baseUrl
+          const hasCurrentModel = res.models.some((m) => m.id === prev.model.trim())
+          const nextModel = !prev.model.trim() || !hasCurrentModel ? res.models[0].id : prev.model
+          return {
+            ...prev,
+            baseUrl: nextBaseUrl,
+            model: nextModel
+          }
+        })
+      } else {
+        setAiModels([])
+        setAiModelsNote({ ok: false, msg: res.message })
+      }
+    } catch (err) {
+      setAiModels([])
+      setAiModelsNote({
+        ok: false,
+        msg: err instanceof Error ? err.message : String(err)
+      })
+    } finally {
+      setFetchingAiModels(false)
+    }
+  }
+
+  const handleAiBaseUrlChange = (nextUrl: string) => {
+    setAiTestResult(null)
+    setAiCfg((prev) => {
+      if (!prev) return prev
+      // Auto-switch preset to 'custom' when pasting an external non-matching URL
+      let nextProvider = prev.provider
+      const trimmed = nextUrl.trim()
+      if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+        const matched = AI_PROVIDER_PRESETS.find(
+          (p) => p.baseUrl && trimmed.toLowerCase().startsWith(p.baseUrl.toLowerCase())
+        )
+        nextProvider = matched ? matched.id : 'custom'
+      }
+      return { ...prev, provider: nextProvider, baseUrl: nextUrl }
     })
   }
 
@@ -340,6 +409,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       const res = await window.api.testAiConnection({
         baseUrl: aiCfg.baseUrl,
         apiKey: clearAiKey ? '' : aiKeyInput.trim() || undefined,
+        clearApiKey: clearAiKey,
         model: aiCfg.model
       })
       setAiTestResult({
@@ -1154,24 +1224,107 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 <SettingsGroup title="接口与密钥（本机直连 · 零中转）">
                   <div className="p-4 space-y-3.5">
-                    <TextField
-                      label="接口地址 (Base URL)"
-                      value={aiCfg.baseUrl}
-                      onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })}
-                      placeholder="https://api.deepseek.com/v1"
-                      hint="远程接口强制 HTTPS；本机 Ollama 可使用 http://127.0.0.1:11434/v1"
-                    />
+                    <div className="space-y-1">
+                      <label className="block text-footnote font-medium text-secondary">
+                        接口地址 (Base URL)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="flex-1 min-w-0">
+                          <TextField
+                            value={aiCfg.baseUrl}
+                            onChange={(e) => handleAiBaseUrlChange(e.target.value)}
+                            onPaste={(e) => {
+                              const pasted = e.clipboardData.getData('text').trim()
+                              if (/^https?:\/\//i.test(pasted)) {
+                                // Let React apply the pasted value, then auto-discover available models
+                                setTimeout(() => {
+                                  void handleFetchAiModels({ urlOverride: pasted, silent: true })
+                                }, 50)
+                              }
+                            }}
+                            placeholder="粘贴任意地址，如 https://proxy.example.com/v1"
+                          />
+                        </div>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="md"
+                          loading={fetchingAiModels}
+                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                          onClick={() => void handleFetchAiModels()}
+                        >
+                          获取模型
+                        </Button>
+                      </div>
+                      <p className="text-caption text-tertiary">
+                        粘贴地址会自动补全路径并尝试拉取模型；支持 OpenAI 兼容中转站与本机/局域网 Ollama
+                      </p>
+                    </div>
 
-                    <TextField
-                      label="模型名称 (Model)"
-                      value={aiCfg.model}
-                      onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                      placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
-                    />
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="block text-footnote font-medium text-secondary">
+                          模型名称 (Model)
+                        </label>
+                        {aiModels.length > 0 && (
+                          <span className="text-caption text-success tabular-nums">
+                            已发现 {aiModels.length} 个模型
+                          </span>
+                        )}
+                      </div>
+
+                      {aiModels.length > 0 && (
+                        <DropdownSelect
+                          ariaLabel="从已获取的模型列表中选择"
+                          searchable
+                          searchPlaceholder="搜索模型名称…"
+                          value={aiCfg.model}
+                          options={aiModels.map((m) => ({
+                            value: m.id,
+                            label: m.id,
+                            hint: m.ownedBy
+                          }))}
+                          placeholder="点击从自动获取的列表中选择模型…"
+                          menuWidthClass="w-80"
+                          onChange={(val) => setAiCfg({ ...aiCfg, model: val })}
+                        />
+                      )}
+
+                      <TextField
+                        value={aiCfg.model}
+                        onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                        placeholder={
+                          aiModels.length > 0
+                            ? '上方可直接选择，也可在此手动输入或微调模型 ID'
+                            : '点击上方「获取模型」自动填充，或手动输入模型名'
+                        }
+                      />
+
+                      {aiModelsNote && (
+                        <div
+                          className={`px-2.5 py-1.5 rounded-md text-caption flex items-center gap-1.5 mv-slide-down ${
+                            aiModelsNote.ok
+                              ? 'bg-success-soft text-success'
+                              : 'bg-warning-soft text-primary'
+                          }`}
+                        >
+                          {aiModelsNote.ok ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.85} />
+                          )}
+                          <span className="break-all">{aiModelsNote.msg}</span>
+                        </div>
+                      )}
+                    </div>
 
                     <div className="space-y-1.5">
                       <TextField
-                        label="API Key"
+                        label={
+                          aiCfg.provider === 'custom' || aiCfg.provider === 'ollama'
+                            ? 'API Key（选填，若接口无需鉴权可留空）'
+                            : 'API Key'
+                        }
                         type="password"
                         value={aiKeyInput}
                         onChange={(e) => {
@@ -1181,9 +1334,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         placeholder={
                           aiCfg.provider === 'ollama'
                             ? '本地 Ollama 通常无需填写 API Key'
-                            : aiCfg.hasApiKey && !clearAiKey
-                              ? '••••••••••••••••（已通过系统钥匙串加密保存，留空保持不变）'
-                              : '粘贴你的 API Key（sk-...）'
+                            : aiCfg.provider === 'custom'
+                              ? aiCfg.hasApiKey && !clearAiKey
+                                ? '••••••••••••••••（已加密保存，留空保持不变）'
+                                : '若朋友未提供 Key 可留空；需要鉴权时填入后再点「获取模型」'
+                              : aiCfg.hasApiKey && !clearAiKey
+                                ? '••••••••••••••••（已通过系统钥匙串加密保存，留空保持不变）'
+                                : '粘贴你的 API Key（sk-...）'
                         }
                       />
 

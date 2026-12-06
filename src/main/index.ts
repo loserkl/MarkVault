@@ -47,7 +47,12 @@ import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
-import { streamAiChatCompletion, testAiConnection } from './core/aiService'
+import {
+  fetchAiModels,
+  isLocalOrLanHostname,
+  streamAiChatCompletion,
+  testAiConnection
+} from './core/aiService'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
@@ -2560,12 +2565,42 @@ function registerIpcHandlers(): void {
     return updated
   })
   handle(
+    'ai:fetch-models',
+    async (_e, params?: { baseUrl?: string; apiKey?: string; clearApiKey?: boolean }) => {
+      const cfg = configStore.getAiConfig()
+      const baseUrl = params?.baseUrl?.trim() || cfg.baseUrl
+      let apiKey = ''
+      if (params?.apiKey !== undefined) {
+        apiKey = params.apiKey.trim()
+      } else if (!params?.clearApiKey) {
+        const targetOrigin = URL.parse(baseUrl)?.origin
+        const savedOrigin = URL.parse(cfg.baseUrl)?.origin
+        if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
+          apiKey = configStore.getDecryptedAiApiKey()
+        }
+      }
+      return fetchAiModels({ baseUrl, apiKey })
+    }
+  )
+  handle(
     'ai:test-connection',
-    async (_e, params?: { baseUrl?: string; apiKey?: string; model?: string }) => {
+    async (
+      _e,
+      params?: { baseUrl?: string; apiKey?: string; model?: string; clearApiKey?: boolean }
+    ) => {
       const cfg = configStore.getAiConfig()
       const baseUrl = params?.baseUrl?.trim() || cfg.baseUrl
       const model = params?.model?.trim() || cfg.model
-      const apiKey = params?.apiKey?.trim() || configStore.getDecryptedAiApiKey()
+      let apiKey = ''
+      if (params?.apiKey !== undefined) {
+        apiKey = params.apiKey.trim()
+      } else if (!params?.clearApiKey) {
+        const targetOrigin = URL.parse(baseUrl)?.origin
+        const savedOrigin = URL.parse(cfg.baseUrl)?.origin
+        if (targetOrigin && savedOrigin && targetOrigin === savedOrigin) {
+          apiKey = configStore.getDecryptedAiApiKey()
+        }
+      }
       return testAiConnection({ baseUrl, apiKey, model })
     }
   )
@@ -2574,8 +2609,12 @@ function registerIpcHandlers(): void {
     (event, params: { requestId: string; messages: AiChatMessage[]; temperature?: number }) => {
       const cfg = configStore.getAiConfig()
       const apiKey = configStore.getDecryptedAiApiKey()
-      const isLocal = cfg.baseUrl.includes('127.0.0.1') || cfg.baseUrl.includes('localhost')
-      if (!isLocal && !apiKey) {
+      const parsedHost = URL.parse(cfg.baseUrl)?.hostname ?? ''
+      const allowKeyless =
+        cfg.provider === 'custom' ||
+        cfg.provider === 'ollama' ||
+        isLocalOrLanHostname(parsedHost)
+      if (!allowKeyless && !apiKey) {
         const errEvt: AiStreamEvent = {
           requestId: params.requestId,
           type: 'error',

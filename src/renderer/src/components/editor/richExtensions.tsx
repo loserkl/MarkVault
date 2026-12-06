@@ -40,7 +40,7 @@ import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
 import { renderMermaidSvg } from '../../utils/mermaidRenderer'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
-import { DropdownSelect, type DropdownOption } from '../../ui'
+import { DropdownSelect, SatinCollapse, type DropdownOption } from '../../ui'
 import {
   CODE_LANGUAGES,
   detectCodeLanguage,
@@ -50,6 +50,9 @@ import { createCodeHighlightPlugin } from './codeHighlightPlugin'
 import { formatCode } from './codeFormatter'
 import { useNodeViewDraftInput } from './nodeViewDraft'
 import { continueAfterNode, UnifiedBlockKeymapExtension } from './blockKeymap'
+import { ActiveBlockFocusExtension, activeBlockFocusPluginKey } from './activeBlockFocus'
+
+export { activeBlockFocusPluginKey }
 import {
   type CalloutKind,
   resolveVaultAssetUrl,
@@ -64,13 +67,29 @@ export interface RichEditorCallbacks {
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
+const PASS_THROUGH_SELECTION_EVENTS = new Set([
+  'mousemove',
+  'mouseup',
+  'pointermove',
+  'pointerup',
+  'selectionchange',
+  'dragover',
+  'drop'
+])
+
+function hasActiveDomTextSelection(): boolean {
+  const sel = typeof window !== 'undefined' ? window.getSelection() : null
+  return Boolean(sel && !sel.isCollapsed && sel.toString().length > 0)
+}
+
 /**
  * Shared stopEvent handler for ALL React NodeViews:
- * Prevents ProseMirror from intercepting clicks/keystrokes inside non-editable chrome
- * (buttons, icons, inputs, textareas, dropdowns) so toolbar clicks never hijack selection
- * and typing inside Mermaid/Math/Details inputs never triggers ProseMirror Delete/Enter.
+ * Prevents ProseMirror from intercepting clicks/keystrokes inside interactive controls
+ * (buttons, inputs, textareas, dropdowns) while NEVER swallowing drag-selection mouse events
+ * across non-editable headers/chips so cross-block text selection stays rock-solid.
  */
 function stopInteractiveNodeViewEvent({ event }: { event: Event }): boolean {
+  if (PASS_THROUGH_SELECTION_EVENTS.has(event.type)) return false
   const eventTarget = event.target
   const target = eventTarget instanceof globalThis.Node
     ? eventTarget instanceof Element ? eventTarget : eventTarget.parentElement
@@ -81,10 +100,13 @@ function stopInteractiveNodeViewEvent({ event }: { event: Event }): boolean {
   if (content?.closest('[data-node-view-wrapper]') === wrapper) return false
   if (
     target.closest(
-      'button, input, textarea, select, option, [role="menu"], [role="menuitem"], [contenteditable="false"]'
+      'button, input, textarea, select, option, [role="menu"], [role="menuitem"]'
     )
   ) {
     return true
+  }
+  if (target.closest('[contenteditable="false"]')) {
+    return event.type !== 'mousedown' && event.type !== 'pointerdown'
   }
   return false
 }
@@ -311,6 +333,7 @@ const createCodeBlockCardView = (
         {/* IDE / Raycast Header Bar */}
         <div
           contentEditable={false}
+          onMouseDown={(e) => e.preventDefault()}
           className="mv-rich-code-header h-9 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
           <div className="flex items-center gap-2.5 min-w-0">
@@ -426,12 +449,13 @@ const createCodeBlockCardView = (
           </div>
         </div>
 
-        {/* Code Body: Line Numbers Gutter (hidden when wordWrap enabled to avoid line-height drift) */}
-        <div className="mv-rich-code-body flex items-stretch overflow-x-auto">
+        {/* Code Body: Single scroll surface on <pre> so gutter stays fixed and never triggers double-scrollbar jitter */}
+        <div className="mv-rich-code-body flex items-stretch overflow-hidden">
           {!wordWrap && (
             <div
               contentEditable={false}
               aria-hidden="true"
+              onMouseDown={(e) => e.preventDefault()}
               className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums"
             >
               {gutterLines}
@@ -439,11 +463,14 @@ const createCodeBlockCardView = (
           )}
 
           <pre
-            className={`mv-rich-code-pre flex-1 min-w-0 m-0 ${
+            className={`mv-rich-code-pre mv-thin-scroll flex-1 min-w-0 m-0 ${
               wordWrap ? 'mv-rich-code-wrap' : ''
             }`}
           >
-            <NodeViewContent className="mv-rich-code-content font-mono" />
+            <NodeViewContent
+              className="mv-rich-code-content font-mono"
+              style={{ whiteSpace: wordWrap ? 'pre-wrap' : 'pre' }}
+            />
           </pre>
         </div>
 
@@ -698,6 +725,14 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
   }
   const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
 
+  useEffect(() => {
+    if (!editing || !isEditable) return
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [editing, isEditable, inputRef])
+
   const finish = (keepDraft: boolean) => {
     finishing.current = true
     if (keepDraft) save()
@@ -713,7 +748,9 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
       className="mv-rich-math-card group my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
     >
       <div
+        onMouseDown={(e) => e.preventDefault()}
         onClick={() => {
+          if (hasActiveDomTextSelection()) return
           if (isEditable && !editing) setEditing(true)
         }}
         className={`px-4 py-4 overflow-x-auto text-center relative ${isEditable ? 'cursor-pointer' : ''}`}
@@ -723,6 +760,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
           <div className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 setEditing(true)
@@ -733,6 +771,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
             </button>
             <button
               type="button"
+              onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 deleteNode()
@@ -745,12 +784,11 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
         )}
       </div>
 
-      {editing && isEditable && (
-        <div className="px-3 py-2.5 border-t border-separator bg-window space-y-2 mv-slide-down">
+      <SatinCollapse open={editing && isEditable} unmountOnExit>
+        <div className="px-3 py-2.5 border-t border-separator bg-window space-y-2">
           <textarea
             ref={inputRef}
             aria-label="数学公式源码"
-            autoFocus
             rows={2}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -783,14 +821,14 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
               <button
                 type="button"
                 onClick={() => finish(true)}
-                className="px-3 py-1 rounded-md bg-accent text-on-accent text-caption font-medium"
+                className="px-3 py-1 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium"
               >
                 完成
               </button>
             </div>
           </div>
         </div>
-      )}
+      </SatinCollapse>
     </NodeViewWrapper>
   )
 }
@@ -839,6 +877,14 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   }
   const inputRef = useNodeViewDraftInput<HTMLInputElement>(editing, save)
 
+  useEffect(() => {
+    if (!editing || !editor.isEditable) return
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [editing, editor.isEditable, inputRef])
+
   const finish = (keepDraft: boolean) => {
     finishing.current = true
     if (keepDraft) save()
@@ -863,7 +909,6 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
         <input
           ref={inputRef}
           aria-label="行内公式源码"
-          autoFocus
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={() => {
@@ -891,6 +936,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
       as="span"
       contentEditable={false}
       onClick={() => {
+        if (hasActiveDomTextSelection()) return
         if (editor.isEditable) {
           setDraft(latex)
           setEditing(true)
@@ -954,6 +1000,8 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
   const renderSeqRef = useRef(0)
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const finishing = useRef(false)
+  const editingRef = useRef(editing)
+  editingRef.current = editing
 
   const isEditable = editor.isEditable
   const activeCode = editing ? draft : code
@@ -968,7 +1016,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     }
   }, [])
 
-  // Serialized, theme-reactive, non-destructive Mermaid SVG rendering
+  // Serialized, theme-reactive, non-destructive Mermaid SVG rendering (never re-renders on pure edit-toggle!)
   useEffect(() => {
     const seq = ++renderSeqRef.current
     if (!activeCode.trim()) {
@@ -987,17 +1035,17 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
           setRenderError(null)
         } else {
           // Keep last valid SVG visible during active editing while surfacing concise syntax error
-          if (!editing) setSvgHtml('')
+          if (!editingRef.current) setSvgHtml('')
           setRenderError(res.error || '无法解析 Mermaid 图表语法')
         }
       })
-    }, editing ? 260 : 20)
+    }, editingRef.current ? 260 : 20)
 
     return () => {
       renderSeqRef.current++
       clearTimeout(timer)
     }
-  }, [activeCode, isDark, editing])
+  }, [activeCode, isDark])
 
   const save = () => {
     if (draft !== code) {
@@ -1005,6 +1053,14 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     }
   }
   const inputRef = useNodeViewDraftInput<HTMLTextAreaElement>(editing, save)
+
+  useEffect(() => {
+    if (!editing || !isEditable) return
+    const raf = requestAnimationFrame(() => {
+      inputRef.current?.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [editing, isEditable, inputRef])
 
   const finish = (keepDraft: boolean) => {
     finishing.current = true
@@ -1020,11 +1076,15 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
       contentEditable={false}
       className="mv-rich-mermaid-card my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
     >
-      <div className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-separator bg-subtle/40">
+      <div
+        onMouseDown={(e) => e.preventDefault()}
+        className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-separator bg-subtle/40"
+      >
         <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
         <div className="flex items-center gap-1">
           <button
             type="button"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               void navigator.clipboard.writeText(activeCode).then(() => {
                 setCopied(true)
@@ -1050,6 +1110,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
             <>
               <button
                 type="button"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
                   if (editing) {
                     finish(true)
@@ -1059,7 +1120,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
                 }}
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
                   editing
-                    ? 'bg-accent text-on-accent'
+                    ? 'bg-ink text-on-ink'
                     : 'text-secondary hover:bg-subtle-hover hover:text-primary'
                 }`}
               >
@@ -1069,6 +1130,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
               <button
                 type="button"
                 aria-label="删除流程图"
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => deleteNode()}
                 className="p-1 rounded-md text-tertiary hover:bg-danger-soft hover:text-danger transition-colors"
               >
@@ -1081,6 +1143,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
 
       {/* Rendered Diagram Canvas */}
       <div
+        onMouseDown={(e) => e.preventDefault()}
         onDoubleClick={() => {
           if (isEditable && !editing) setEditing(true)
         }}
@@ -1099,12 +1162,11 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
         )}
       </div>
 
-      {editing && isEditable && (
-        <div className="px-3.5 py-3 border-t border-separator bg-window space-y-2 mv-slide-down">
+      <SatinCollapse open={editing && isEditable} unmountOnExit>
+        <div className="px-3.5 py-3 border-t border-separator bg-window space-y-2">
           <textarea
             ref={inputRef}
             aria-label="Mermaid 图表源码"
-            autoFocus
             rows={6}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
@@ -1129,13 +1191,13 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
             <button
               type="button"
               onClick={() => finish(true)}
-              className="px-3 py-1 rounded-md bg-accent text-on-accent font-medium"
+              className="px-3 py-1 rounded-md bg-ink hover:bg-ink-hover text-on-ink font-medium"
             >
               完成预览
             </button>
           </div>
         </div>
-      )}
+      </SatinCollapse>
     </NodeViewWrapper>
   )
 }
@@ -1216,6 +1278,7 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
           type="button"
           aria-label={open ? '收起详情' : '展开详情'}
           aria-expanded={open}
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             if (open && isEditable) {
               const pos = getPos()
@@ -1413,6 +1476,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
           onMouseEnter={handleMouseEnter}
           onMouseLeave={clearHover}
           onClick={(e: React.MouseEvent) => {
+            if (hasActiveDomTextSelection()) return
             e.preventDefault()
             e.stopPropagation()
             clearHover()
@@ -1567,10 +1631,19 @@ const createVaultImageView = (
 
     const [editingCaption, setEditingCaption] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
+    const captionInputRef = useRef<HTMLInputElement | null>(null)
 
     useEffect(() => {
       if (!editingCaption) setCaptionDraft(rawAlt)
     }, [rawAlt, editingCaption])
+
+    useEffect(() => {
+      if (!editingCaption || !isEditable) return
+      const raf = requestAnimationFrame(() => {
+        captionInputRef.current?.focus({ preventScroll: true })
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [editingCaption, isEditable])
 
     const commitCaption = () => {
       const next = captionDraft.trim()
@@ -1593,14 +1666,16 @@ const createVaultImageView = (
           src={resolvedSrc}
           alt={rawAlt || '图片'}
           onClick={(e) => {
+            if (hasActiveDomTextSelection()) return
             e.preventDefault()
             onOpenImageLightbox(resolvedSrc)
           }}
           className={`${
             widthAttr && widthAttr !== '100%' ? 'w-full' : 'max-w-full'
-          } max-h-[520px] rounded-xl border border-separator object-contain cursor-zoom-in block shadow-sm transition-transform duration-200 hover:scale-[1.004]`}
+          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-sm transition-colors duration-200`}
         />
         <span
+          onMouseDown={(e) => e.preventDefault()}
           className={`${
             selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
           } absolute top-2 right-2 flex items-center gap-1 transition-opacity`}
@@ -1674,7 +1749,7 @@ const createVaultImageView = (
           <span className="block mt-1.5 text-center">
             {editingCaption && isEditable ? (
               <input
-                autoFocus
+                ref={captionInputRef}
                 value={captionDraft}
                 onChange={(e) => setCaptionDraft(e.target.value)}
                 onBlur={commitCaption}
@@ -1801,47 +1876,6 @@ export const ShiftOnlyHardBreakExtension = HardBreak.extend({
     return {
       'Shift-Enter': () => this.editor.commands.setHardBreak()
     }
-  }
-})
-
-// ==================== 10. Active Top-Level Block Decoration (Paragraph Focus Mode) ====================
-
-const activeBlockFocusPluginKey = new PluginKey<DecorationSet>('mvActiveBlockFocus')
-
-function buildActiveBlockDeco(state: import('@tiptap/pm/state').EditorState): DecorationSet {
-  const { $from } = state.selection
-  if ($from.depth < 1) return DecorationSet.empty
-  const start = $from.before(1)
-  const end = $from.after(1)
-  if (end <= start) return DecorationSet.empty
-  return DecorationSet.create(state.doc, [
-    Decoration.node(start, end, { class: 'mv-active-block' })
-  ])
-}
-
-export const ActiveBlockFocusExtension = Extension.create({
-  name: 'mvActiveBlockFocus',
-
-  addProseMirrorPlugins() {
-    return [
-      new Plugin<DecorationSet>({
-        key: activeBlockFocusPluginKey,
-        state: {
-          init(_config, state) {
-            return buildActiveBlockDeco(state)
-          },
-          apply(tr, prev, _oldState, newState) {
-            if (!tr.docChanged && !tr.selectionSet) return prev
-            return buildActiveBlockDeco(newState)
-          }
-        },
-        props: {
-          decorations(state) {
-            return activeBlockFocusPluginKey.getState(state) ?? DecorationSet.empty
-          }
-        }
-      })
-    ]
   }
 })
 

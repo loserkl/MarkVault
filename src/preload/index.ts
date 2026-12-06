@@ -3,6 +3,7 @@ import type {
   AiChatMessage,
   AiConfig,
   AiConfigUpdate,
+  AiFetchModelsResult,
   AiStreamEvent,
   AppConfig,
   Attachment,
@@ -300,10 +301,16 @@ export const api = {
   getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),
   updateAiConfig: (patch: AiConfigUpdate): Promise<AiConfig> =>
     ipcRenderer.invoke('ai:update-config', patch),
+  fetchAiModels: (params?: {
+    baseUrl?: string
+    apiKey?: string
+    clearApiKey?: boolean
+  }): Promise<AiFetchModelsResult> => ipcRenderer.invoke('ai:fetch-models', params),
   testAiConnection: (params?: {
     baseUrl?: string
     apiKey?: string
     model?: string
+    clearApiKey?: boolean
   }): Promise<{ ok: boolean; message: string; latencyMs: number }> =>
     ipcRenderer.invoke('ai:test-connection', params),
   streamAiChat: (params: {

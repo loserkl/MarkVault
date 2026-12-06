@@ -243,6 +243,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     async (e: React.MouseEvent<HTMLDivElement>) => {
       const target = e.target as HTMLElement
 
+      // Never trigger link/image navigation if user just finished dragging a text selection
+      const domSel = window.getSelection()
+      if (domSel && !domSel.isCollapsed && domSel.toString().trim().length > 0) {
+        return
+      }
+
       if (
         target.tagName === 'INPUT' &&
         target.getAttribute('type') === 'checkbox' &&

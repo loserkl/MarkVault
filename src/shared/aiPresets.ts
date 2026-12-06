@@ -63,8 +63,8 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
     label: '自定义兼容',
     baseUrl: '',
     defaultModel: '',
-    requiresKey: true,
-    hint: '任意 OpenAI 兼容中转（SiliconFlow / OpenRouter 等）'
+    requiresKey: false,
+    hint: '任意 OpenAI 兼容中转或自建地址，粘贴地址可自动获取模型（Key 按需选填）'
   }
 ]
 

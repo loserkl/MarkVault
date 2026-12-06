@@ -26,6 +26,36 @@ interface PortalMenuProps {
   children: React.ReactNode
 }
 
+function computeMenuCoords(
+  anchorEl: HTMLElement | null | undefined,
+  point: { x: number; y: number } | null | undefined,
+  align: 'left' | 'right',
+  el: HTMLDivElement | null
+): { left: number; top: number } {
+  const mw = el?.offsetWidth || 224
+  const mh = el?.offsetHeight || 260
+  const margin = 8
+
+  let left = margin
+  let top = margin
+
+  if (point) {
+    left = point.x
+    top = point.y
+  } else if (anchorEl) {
+    const rect = anchorEl.getBoundingClientRect()
+    left = align === 'right' ? rect.right - mw : rect.left
+    top = rect.bottom + 6
+    if (top + mh > window.innerHeight - margin && rect.top - mh - 6 > margin) {
+      top = rect.top - mh - 6
+    }
+  }
+
+  left = Math.max(margin, Math.min(window.innerWidth - mw - margin, left))
+  top = Math.max(margin, Math.min(window.innerHeight - mh - margin, top))
+  return { left, top }
+}
+
 export const PortalMenu: React.FC<PortalMenuProps> = ({
   open,
   anchorEl,
@@ -36,41 +66,20 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   children
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null)
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(() =>
+    open ? computeMenuCoords(anchorEl, point, align, null) : null
+  )
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useLayoutEffect(() => {
     if (!open) return
-    const compute = () => {
-      const el = menuRef.current
-      const mw = el?.offsetWidth || 224
-      const mh = el?.offsetHeight || 260
-      const margin = 8
-
-      let left = margin
-      let top = margin
-
-      if (point) {
-        left = point.x
-        top = point.y
-      } else if (anchorEl) {
-        const rect = anchorEl.getBoundingClientRect()
-        left = align === 'right' ? rect.right - mw : rect.left
-        top = rect.bottom + 6
-        if (top + mh > window.innerHeight - margin && rect.top - mh - 6 > margin) {
-          top = rect.top - mh - 6
-        }
-      }
-
-      left = Math.max(margin, Math.min(window.innerWidth - mw - margin, left))
-      top = Math.max(margin, Math.min(window.innerHeight - mh - margin, top))
-      setPos({ left, top })
-    }
-
-    compute()
-    const raf = requestAnimationFrame(compute)
-    return () => cancelAnimationFrame(raf)
+    const next = computeMenuCoords(anchorEl, point, align, menuRef.current)
+    setPos((prev) =>
+      prev && Math.abs(prev.left - next.left) < 1 && Math.abs(prev.top - next.top) < 1
+        ? prev
+        : next
+    )
   }, [open, anchorEl, point, align])
 
   useEffect(() => {
@@ -133,6 +142,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   if (!present) return null
 
   const closing = phase === 'closing'
+  const effectivePos = pos ?? computeMenuCoords(anchorEl, point, align, menuRef.current)
 
   return createPortal(
     <MenuCtx.Provider value={{ close: onClose }}>
@@ -140,8 +150,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         ref={menuRef}
         role="menu"
         style={{
-          left: `${pos?.left ?? -9999}px`,
-          top: `${pos?.top ?? -9999}px`
+          left: `${effectivePos.left}px`,
+          top: `${effectivePos.top}px`
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
