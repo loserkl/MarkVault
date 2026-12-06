@@ -16,6 +16,13 @@
     background-color: var(--mv-bg-window);
     color: var(--mv-text-primary);
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background-color: var(--mv-cm-selection);
   }
 }
 
@@ -38,10 +45,10 @@
   contain-intrinsic-size: auto 32px;
 }
 
-/* Subtle macOS-style scrollbars */
+/* Subtle macOS-style overlay scrollbars */
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
 }
 
 ::-webkit-scrollbar-track {
@@ -51,10 +58,14 @@
 ::-webkit-scrollbar-thumb {
   background: var(--mv-separator-strong);
   border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--mv-text-tertiary);
+  border: 1.5px solid transparent;
+  background-clip: content-box;
 }
 
 /* Whisper-thin auto-fading sidebar scrollbar (macOS Sequoia overlay aesthetic) */
@@ -324,7 +335,8 @@
   font-size: 0.86em;
   background: var(--mv-cm-code-bg);
   color: var(--mv-cm-code);
-  padding: 0.16em 0.42em;
+  border: 1px solid var(--mv-separator);
+  padding: 0.12em 0.42em;
   border-radius: var(--mv-radius-sm);
 }
 
@@ -1132,34 +1144,35 @@
 }
 
 .mv-rich-prosemirror > * + * {
-  margin-top: 0.55em;
+  margin-top: 0.68em;
 }
 
 .mv-rich-prosemirror h1 {
-  font-size: 1.75em;
+  font-size: 1.72em;
   font-weight: 700;
   line-height: 1.32;
-  letter-spacing: -0.02em;
-  margin-top: 1.3em;
+  letter-spacing: -0.024em;
+  margin-top: 1.45em;
   margin-bottom: 0.45em;
   color: var(--mv-text-primary);
 }
 
 .mv-rich-prosemirror h2 {
-  font-size: 1.38em;
+  font-size: 1.36em;
   font-weight: 700;
   line-height: 1.38;
-  letter-spacing: -0.015em;
-  margin-top: 1.15em;
+  letter-spacing: -0.016em;
+  margin-top: 1.25em;
   margin-bottom: 0.35em;
   color: var(--mv-text-primary);
 }
 
 .mv-rich-prosemirror h3 {
-  font-size: 1.15em;
+  font-size: 1.14em;
   font-weight: 600;
   line-height: 1.44;
-  margin-top: 0.95em;
+  letter-spacing: -0.008em;
+  margin-top: 1.05em;
   margin-bottom: 0.25em;
   color: var(--mv-text-primary);
 }
@@ -1205,10 +1218,11 @@
 
 .mv-rich-prosemirror :not(pre) > code {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.87em;
+  font-size: 0.86em;
   background: var(--mv-cm-code-bg);
   color: var(--mv-cm-code);
-  padding: 2px 6px;
+  border: 1px solid var(--mv-separator);
+  padding: 1.5px 5.5px;
   border-radius: var(--mv-radius-sm);
 }
 
@@ -1298,6 +1312,7 @@
 .mv-rich-prosemirror ul[data-type='taskList'] li[data-checked='true'] > div > p {
   text-decoration: line-through;
   color: var(--mv-text-tertiary);
+  opacity: 0.72;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1380,7 +1395,8 @@
 }
 
 .mv-rich-code-card:focus-within {
-  border-color: rgba(0, 122, 255, 0.35);
+  border-color: rgba(0, 122, 255, 0.42);
+  box-shadow: 0 0 0 2px var(--mv-fill-accent-soft), var(--mv-code-card-shadow);
 }
 
 .mv-rich-code-header {
@@ -1555,11 +1571,20 @@
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  margin: 1.1em 0;
+  margin: 1.25em 0;
   border: 1px solid var(--mv-separator-strong);
   border-radius: var(--mv-radius-md);
   overflow: hidden;
   table-layout: auto;
+  box-shadow: var(--mv-shadow-card);
+}
+
+.mv-rich-prosemirror tbody tr {
+  transition: background-color 120ms ease;
+}
+
+.mv-rich-prosemirror tbody tr:hover td {
+  background: var(--mv-bg-subtle);
 }
 
 .mv-rich-prosemirror th,

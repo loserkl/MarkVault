@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`
           }}
-          className="mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm bg-elevated shadow-sm mv-sheen"
+          className="mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm bg-elevated shadow-card ring-1 ring-black/[0.04] dark:ring-white/[0.07] mv-sheen"
         />
       )}
       {options.map((opt, idx) => {

@@ -143,7 +143,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto rounded-lg mv-glass border border-separator-strong p-1.5 text-body text-primary mv-animate-in`}
+        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-body text-primary mv-animate-in`}
       >
         {children}
       </div>
@@ -181,7 +181,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         close()
         onSelect()
       }}
-      className={`w-full h-7 px-2.5 rounded-md text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
+      className={`w-full h-[30px] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
         danger
           ? 'text-danger hover:bg-danger hover:text-white focus:bg-danger focus:text-white'
           : checked

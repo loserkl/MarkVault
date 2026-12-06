@@ -63,7 +63,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
     <div
       ref={previewRef}
       onClick={onClick}
-      className={`h-full min-w-0 overflow-y-auto px-8 py-6 pb-32 scroll-smooth ${
+      className={`h-full min-w-0 overflow-y-auto mv-thin-scroll px-8 pt-5 pb-44 scroll-smooth ${
         isSplit ? 'flex-1 basis-1/2 bg-list' : 'flex-1 bg-window'
       }`}
     >
@@ -89,7 +89,7 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({
       ) : (
         <article
           key={note.id}
-          className="markdown-preview max-w-[740px] mx-auto mv-note-enter"
+          className="markdown-preview max-w-[760px] mx-auto mv-note-enter"
           dangerouslySetInnerHTML={{ __html: previewResult.html }}
         />
       )}

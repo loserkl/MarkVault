@@ -69,6 +69,7 @@ module.exports = {
         xl: 'var(--mv-radius-xl)'
       },
       boxShadow: {
+        card: 'var(--mv-shadow-card)',
         popover: 'var(--mv-shadow-popover)',
         modal: 'var(--mv-shadow-modal)'
       }

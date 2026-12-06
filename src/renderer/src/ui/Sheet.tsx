@@ -107,7 +107,7 @@ export const Sheet: React.FC<SheetProps> = ({
         ref={panelRef}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        className={`w-full ${widthClass} ${heightClass} bg-elevated rounded-xl shadow-modal border border-separator-strong flex flex-col overflow-hidden mv-sheet-in`}
+        className={`w-full ${widthClass} ${heightClass} bg-elevated rounded-2xl shadow-modal border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex flex-col overflow-hidden mv-sheet-in`}
       >
         {!hideHeader && (
           <div className="h-12 shrink-0 px-5 border-b border-separator flex items-center justify-between gap-3">

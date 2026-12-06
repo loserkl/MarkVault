@@ -131,16 +131,19 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
   return (
     <header
-      className={`h-[52px] shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window ${
-        sidebarCollapsed && isMac ? 'pl-20 pr-4' : 'px-4'
+      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window ${
+        sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
       }`}
     >
       {/* Left: Expand Sidebar (when collapsed) + Format & Insert Controls */}
-      <div className="flex items-center gap-1 titlebar-no-drag">
+      <div className="flex items-center gap-0.5 titlebar-no-drag">
         {sidebarCollapsed && (
-          <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
-            <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
+          <>
+            <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
+              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+            {canEdit && <div className="w-px h-4 bg-separator mx-1 shrink-0" />}
+          </>
         )}
 
         {canEdit && (
@@ -152,6 +155,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             >
               <span className="text-body font-semibold tracking-tight">Aa</span>
             </IconButton>
+
+            <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
             <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
               <FileCode className="w-4 h-4" strokeWidth={1.75} />
@@ -178,7 +183,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
       </div>
 
       {/* Right: Segmented Mode + Outline + Share + More */}
-      <div className="flex items-center gap-2 titlebar-no-drag">
+      <div className="flex items-center gap-1.5 titlebar-no-drag">
         <SegmentedControl<EditorViewMode>
           value={viewMode}
           onChange={onViewModeChange}
@@ -189,7 +194,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           ]}
         />
 
-        <div className="flex items-center gap-1">
+        <div className="w-px h-4 bg-separator mx-0.5 shrink-0" />
+
+        <div className="flex items-center gap-0.5">
           <div className="relative">
             <IconButton label="文档大纲与反向链接" active={showOutline} onClick={onToggleOutline}>
               <ListTree className="w-4 h-4" strokeWidth={1.75} />

@@ -78,7 +78,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               key={item.id}
               role="status"
               aria-live="polite"
-              className="pointer-events-auto max-w-lg px-4 py-2 rounded-full bg-hud text-hud-text shadow-popover backdrop-blur-md flex items-center gap-2 text-footnote font-medium mv-toast-in"
+              className="pointer-events-auto max-w-lg px-4 py-2 rounded-full bg-hud text-hud-text shadow-popover ring-1 ring-white/10 dark:ring-black/10 backdrop-blur-md flex items-center gap-2 text-footnote font-medium mv-toast-in"
             >
               {item.kind === 'success' && (
                 <CheckCircle2 className="w-4 h-4 text-success shrink-0 mv-check-pop" strokeWidth={1.75} />
@@ -95,7 +95,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                     dismiss()
                     fn()
                   }}
-                  className="ml-1 px-2 py-0.5 rounded-sm bg-accent text-white text-caption font-medium hover:bg-accent-hover transition-colors shrink-0"
+                  className="ml-1 px-2.5 py-0.5 rounded-full bg-accent text-white text-caption font-medium hover:bg-accent-hover transition-colors shrink-0"
                 >
                   {item.action.label}
                 </button>

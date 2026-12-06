@@ -110,21 +110,21 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div className="h-full w-full flex flex-col bg-sidebar">
       <div
-        className={`h-[52px] shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-20' : 'pl-4'} pr-4`}
+        className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[78px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
       </div>
 
       <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
         <div className="w-full max-w-2xl">
-          <div className="text-center mb-8">
-            <div className="inline-flex flex-col items-center justify-start w-16 h-16 rounded-xl bg-elevated shadow-popover mb-4 overflow-hidden border border-separator-strong">
+          <div className="text-center mb-9">
+            <div className="relative inline-flex flex-col items-center justify-start w-16 h-16 rounded-2xl bg-elevated shadow-popover mb-4 overflow-hidden border border-separator-strong mv-sheen">
               <div className="w-full h-4 bg-accent" />
               <div className="flex-1 flex items-center justify-center">
-                <span className="text-title text-primary leading-none">M</span>
+                <span className="text-title text-primary leading-none tracking-tight">M</span>
               </div>
             </div>
-            <h1 className="text-title text-primary">欢迎使用 MarkVault</h1>
+            <h1 className="text-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
             <p className="mt-2 text-body text-secondary">
               本地优先的 Markdown 笔记，可通过 Git 在多台电脑间同步
             </p>
@@ -153,15 +153,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="group text-left p-5 rounded-xl bg-elevated border border-separator-strong hover:border-accent transition-colors"
+                  className="group text-left p-5 rounded-2xl bg-elevated border border-separator-strong shadow-card hover:border-accent/60 hover:-translate-y-0.5 hover:shadow-popover transition-all duration-200 mv-sheen"
                 >
-                  <div className="w-10 h-10 rounded-lg bg-accent-soft text-accent flex items-center justify-center mb-3">
+                  <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center mb-3.5">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
                     <span>创建或打开本地仓库</span>
                     <ArrowRight
-                      className="w-4 h-4 text-tertiary group-hover:text-accent transition-colors"
+                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all"
                       strokeWidth={1.75}
                     />
                   </div>
@@ -176,15 +176,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-xl bg-elevated border border-separator-strong hover:border-accent transition-colors"
+                  className="group text-left p-5 rounded-2xl bg-elevated border border-separator-strong shadow-card hover:border-accent/60 hover:-translate-y-0.5 hover:shadow-popover transition-all duration-200 mv-sheen"
                 >
-                  <div className="w-10 h-10 rounded-lg bg-success-soft text-success flex items-center justify-center mb-3">
+                  <div className="w-10 h-10 rounded-xl bg-success-soft text-success flex items-center justify-center mb-3.5">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
                     <span>从 Git 仓库恢复</span>
                     <ArrowRight
-                      className="w-4 h-4 text-tertiary group-hover:text-accent transition-colors"
+                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all"
                       strokeWidth={1.75}
                     />
                   </div>
@@ -195,24 +195,35 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </div>
 
               {recentVaults.length > 0 && (
-                <div className="p-4 rounded-xl bg-elevated border border-separator">
-                  <div className="text-caption font-medium text-secondary flex items-center gap-1.5 mb-2">
+                <div className="p-4 rounded-2xl bg-elevated border border-separator shadow-card">
+                  <div className="px-2 text-caption font-medium text-secondary flex items-center gap-1.5 mb-2">
                     <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>最近打开的仓库</span>
                   </div>
                   <div className="space-y-1">
-                    {recentVaults.map((vp) => (
-                      <button
-                        key={vp}
-                        type="button"
-                        onClick={() => void handleOpenRecent(vp)}
-                        className="w-full h-8 text-left px-2 rounded-md hover:bg-subtle flex items-center gap-2 transition-colors"
-                      >
-                        <HardDrive className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
-                        <span className="text-body text-primary truncate flex-1">{vp}</span>
-                        <ArrowRight className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-                      </button>
-                    ))}
+                    {recentVaults.map((vp) => {
+                      const folderLabel = vp.split(/[\\/]/).filter(Boolean).pop() || vp
+                      return (
+                        <button
+                          key={vp}
+                          type="button"
+                          onClick={() => void handleOpenRecent(vp)}
+                          className="group w-full text-left px-2.5 py-2 rounded-lg hover:bg-subtle flex items-center gap-2.5 transition-colors"
+                        >
+                          <HardDrive className="w-4 h-4 text-secondary shrink-0" strokeWidth={1.75} />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-body font-medium text-primary truncate">
+                              {folderLabel}
+                            </div>
+                            <div className="text-caption text-tertiary truncate">{vp}</div>
+                          </div>
+                          <ArrowRight
+                            className="w-3.5 h-3.5 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all shrink-0"
+                            strokeWidth={1.75}
+                          />
+                        </button>
+                      )
+                    })}
                   </div>
                 </div>
               )}

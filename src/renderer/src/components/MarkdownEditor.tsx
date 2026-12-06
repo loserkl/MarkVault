@@ -301,8 +301,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     return (
       <main className="flex-1 h-full flex flex-col bg-window">
         <div
-          className={`h-[52px] shrink-0 titlebar-drag border-b border-separator flex items-center ${
-            sidebarCollapsed && isMac ? 'pl-20 pr-4' : 'px-4'
+          className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center ${
+            sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
           }`}
         >
           {sidebarCollapsed && (
@@ -510,11 +510,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </div>
       )}
 
-      {/* Editorial Title & Single-Line Metadata */}
-      <div className="pt-6 pb-4 border-b border-separator">
+      {/* Editorial Title & Single-Line Metadata (soft document-width divider instead of hard full-bleed bar) */}
+      <div className="shrink-0">
         <div
           className={
-            viewMode === 'split' ? 'px-8' : 'max-w-[760px] w-full mx-auto px-8'
+            viewMode === 'split'
+              ? 'px-8 pt-6 pb-3.5 border-b border-separator/80'
+              : 'max-w-[760px] w-full mx-auto px-8 pt-7 pb-4 border-b border-separator/75'
           }
         >
           <input
@@ -531,10 +533,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               }
             }}
             placeholder="无标题笔记"
-            className="w-full text-doc-title tracking-tight bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
+            className="w-full text-doc-title leading-[1.28] tracking-[-0.024em] bg-transparent text-primary placeholder:text-tertiary/70 focus:outline-none select-text"
           />
 
-          <div className="mt-2 flex items-center flex-wrap gap-2 text-caption text-secondary">
+          <div className="mt-2.5 flex items-center flex-wrap gap-1.5 text-caption text-secondary">
             <DropdownSelect
               ariaLabel="选择所属文件夹"
               disabled={note.isDeleted}
@@ -548,15 +550,15 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               onChange={(val) => onChangeFolder(val || null)}
             />
 
-            <span className="text-tertiary">·</span>
-            <span>{formatRelativeTime(note.updatedAt)}编辑</span>
+            <span className="text-tertiary/60">·</span>
+            <span className="text-tertiary tabular-nums">{formatRelativeTime(note.updatedAt)}编辑</span>
 
-            {note.tags.length > 0 && <span className="text-tertiary">·</span>}
+            {note.tags.length > 0 && <span className="text-tertiary/60">·</span>}
 
             {note.tags.map((tag) => (
               <span
                 key={tag.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle text-secondary text-caption"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle border border-separator/80 text-secondary text-caption hover:border-separator-strong transition-colors"
               >
                 <span>#{tag.name}</span>
                 {!note.isDeleted && (
@@ -564,7 +566,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                     type="button"
                     aria-label={`移除标签 ${tag.name}`}
                     onClick={() => void onRemoveTag(note.id, tag.id)}
-                    className="hover:text-danger"
+                    className="text-tertiary hover:text-danger transition-colors"
                   >
                     <X className="w-3 h-3" strokeWidth={1.75} />
                   </button>
@@ -588,15 +590,15 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                     }
                   }}
                   placeholder="输入标签"
-                  className="w-20 px-2 py-0.5 text-caption rounded-full border border-accent bg-window text-primary focus:outline-none select-text"
+                  className="w-24 px-2.5 py-0.5 text-caption rounded-full border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
                 />
               ) : (
                 <button
                   type="button"
                   onClick={() => setAddingTag(true)}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-caption text-secondary hover:text-accent hover:bg-subtle transition-colors"
+                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-caption text-tertiary hover:text-accent hover:bg-accent-soft transition-colors"
                 >
-                  <Plus className="w-3 h-3" strokeWidth={1.75} />
+                  <Plus className="w-3 h-3" strokeWidth={1.85} />
                   <span>标签</span>
                 </button>
               ))}

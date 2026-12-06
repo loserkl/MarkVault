@@ -1226,7 +1226,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               }
             }
           }}
-          className="mv-rich-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text"
+          className="mv-rich-scroll mv-thin-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text"
         >
           {/* Scoped ProseMirror Find Bar (Cmd+F — never leaves focus, never edits text) */}
           {findOpen && (
@@ -1294,7 +1294,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           )}
 
           {/* Centered Apple Reading/Writing Canvas */}
-          <div ref={canvasRef} className="max-w-[760px] w-full mx-auto px-8 pt-6 pb-40 mv-note-enter">
+          <div ref={canvasRef} className="max-w-[760px] w-full mx-auto px-8 pt-5 pb-44 mv-note-enter">
             <EditorContent editor={editor} />
           </div>
 

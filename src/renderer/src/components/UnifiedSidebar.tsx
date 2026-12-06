@@ -352,12 +352,18 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className={`mv-tree-item group h-8 px-2 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
+          className={`mv-tree-item group relative h-8 pl-2.5 pr-2 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
             isSelected
               ? 'bg-selected text-primary font-medium'
               : 'text-primary/90 hover:bg-subtle'
           }`}
         >
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none absolute left-0.5 top-2 bottom-2 w-[2.5px] rounded-full bg-accent transition-opacity duration-150 ${
+              isSelected ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
           {note.isPinned ? (
             <Pin
               className="w-3.5 h-3.5 text-accent shrink-0 fill-current"
@@ -621,7 +627,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         {/* Zone 1: Integrated 48px Apple Titlebar (Vault Switcher + Compose + More + Collapse) */}
         <div
           className={`h-12 shrink-0 titlebar-drag flex items-center justify-between gap-1 ${
-            isMac ? 'pl-[76px] pr-2' : 'px-2.5'
+            isMac ? 'pl-[78px] pr-2' : 'px-3'
           }`}
         >
           <button
@@ -669,8 +675,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 type="text"
                 value={filterText}
                 onChange={(e) => onFilterTextChange(e.target.value)}
-                placeholder="搜索…"
-                className="w-full h-7 pl-7 pr-9 text-footnote rounded-lg bg-subtle border border-transparent text-primary placeholder:text-tertiary focus:bg-window focus:border-accent/50 focus:ring-2 focus:ring-accent/20 focus:outline-none transition-all select-text"
+                placeholder="搜索笔记…"
+                className="w-full h-8 pl-7 pr-9 text-footnote rounded-lg bg-subtle border border-transparent text-primary placeholder:text-tertiary hover:bg-subtle-hover/70 focus:bg-window focus:border-accent/50 focus:ring-2 focus:ring-accent/20 focus:outline-none transition-colors select-text"
               />
               {filterText ? (
                 <button
@@ -720,7 +726,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 width: 'calc((100% - 4px) / 4)',
                 transform: `translateX(${Math.max(0, tabIdx) * 100}%)`
               }}
-              className={`mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated shadow-sm mv-sheen ${
+              className={`mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated shadow-card ring-1 ring-black/[0.04] dark:ring-white/[0.07] mv-sheen ${
                 tabIdx >= 0 ? 'opacity-100' : 'opacity-0'
               }`}
             />
@@ -748,7 +754,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             >
               <span>全部</span>
               {(stats?.noteCount ?? 0) > 0 && (
-                <span className="tabular-nums opacity-60">{stats?.noteCount}</span>
+                <span className="tabular-nums text-[10px] opacity-60">
+                  {(stats?.noteCount ?? 0) > 99 ? '99+' : stats?.noteCount}
+                </span>
               )}
             </button>
 
@@ -775,7 +783,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             >
               <span>废纸篓</span>
               {(stats?.trashCount ?? 0) > 0 && (
-                <span className="tabular-nums opacity-60">{stats?.trashCount}</span>
+                <span className="tabular-nums text-[10px] opacity-60">
+                  {(stats?.trashCount ?? 0) > 99 ? '99+' : stats?.trashCount}
+                </span>
               )}
             </button>
           </div>
@@ -998,10 +1008,16 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                         e.preventDefault()
                         setCtxMenu({ note, x: e.clientX, y: e.clientY })
                       }}
-                      className={`px-2.5 py-2 rounded-lg cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
+                      className={`relative pl-3 pr-2.5 py-2.5 rounded-lg cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
                         isSelected ? 'bg-selected' : 'hover:bg-subtle'
                       }`}
                     >
+                      <span
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute left-0.5 top-2.5 bottom-2.5 w-[2.5px] rounded-full bg-accent transition-opacity duration-150 ${
+                          isSelected ? 'opacity-100' : 'opacity-0'
+                        }`}
+                      />
                       <div className="flex items-center gap-1.5 min-w-0">
                         {note.isPinned && (
                           <Pin
@@ -1024,19 +1040,19 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                             strokeWidth={1.75}
                           />
                         )}
-                      </div>
-
-                      <div className="mt-0.5 flex items-baseline gap-1.5 text-caption">
-                        <span className="shrink-0 tabular-nums text-tertiary">
+                        <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
                           {formatRelativeTime(note.updatedAt)}
                         </span>
-                        {hasSummary && (
-                          <span className="truncate text-secondary">{note.summary}</span>
-                        )}
                       </div>
 
+                      {hasSummary && (
+                        <p className="mt-1 text-caption text-secondary/90 truncate leading-relaxed">
+                          {note.summary}
+                        </p>
+                      )}
+
                       {(folderName || note.tags.length > 0) && (
-                        <div className="mt-1 flex items-center gap-1.5 overflow-hidden text-caption">
+                        <div className="mt-1.5 flex items-center gap-1.5 overflow-hidden text-caption">
                           {folderName && (
                             <span className="inline-flex items-center gap-1 text-tertiary truncate max-w-[96px]">
                               <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
@@ -1046,7 +1062,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                           {note.tags.slice(0, 2).map((t) => (
                             <span
                               key={t.id}
-                              className="px-1.5 rounded-sm truncate max-w-[76px] bg-subtle text-secondary"
+                              className="px-1.5 py-[1px] rounded-sm truncate max-w-[76px] bg-subtle border border-separator/60 text-secondary"
                             >
                               #{t.name}
                             </span>
@@ -1065,8 +1081,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           )}
         </div>
 
-        {/* Zone 4: Sleek Single-Row Minimal Footer (Sync Status Pill + Settings) */}
-        <div className="h-10 px-2 border-t border-separator flex items-center gap-1 shrink-0">
+        {/* Zone 4: Sleek Single-Row Minimal Footer (36px, aligned flush with EditorFooter) */}
+        <div className="h-9 px-2 border-t border-separator flex items-center gap-1 shrink-0">
           <SyncStatusPill
             status={syncStatus}
             onSyncNow={onSyncNow}

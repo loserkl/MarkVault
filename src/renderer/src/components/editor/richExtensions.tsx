@@ -308,7 +308,7 @@ const createCodeBlockCardView = (
         {/* IDE / Raycast Header Bar */}
         <div
           contentEditable={false}
-          className="mv-rich-code-header h-10 flex items-center justify-between gap-2 px-3 border-b select-none"
+          className="mv-rich-code-header h-9 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="mv-code-dots flex items-center gap-1.5 shrink-0" aria-hidden="true">
