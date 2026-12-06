@@ -1,0 +1,160 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { execFileSync } from 'child_process'
+import { afterEach, describe, expect, it } from 'vitest'
+import { VaultDatabase } from '../src/main/core/database'
+import { GitSyncService, cloneVaultFromGit } from '../src/main/core/gitSync'
+import { defaultGitConfig } from '../src/main/core/configStore'
+
+const tempDirs: string[] = []
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // ignore
+    }
+  }
+})
+
+describe('P0 Sync Race Protection (S1: WriteGate + 2nd-Stage Merge)', () => {
+  it('preserves local edits made after snapshot and before remote integration, then pushes them cleanly', async () => {
+    const remoteBareDir = makeTempDir('mv-race-remote-')
+    execFileSync('git', ['init', '--bare', '-b', 'main', remoteBareDir])
+
+    // 1. Device A creates initial shared notes B & C and pushes to remote
+    const devADir = makeTempDir('mv-race-a-')
+    const dbA = new VaultDatabase(devADir, 'MacBook-A')
+    const cfgA = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+
+    const noteB = dbA.createNote({ title: '笔记 B', contentMd: '初始内容 B' })
+    const noteC = dbA.createNote({ title: '笔记 C', contentMd: '初始内容 C' })
+
+    let injectDuringPull = false
+    let noteAId = ''
+
+    const syncA = new GitSyncService({
+      db: dbA,
+      getConfig: () => cfgA,
+      getToken: () => '',
+      hooks: {
+        beforeIntegrate: () => {
+          if (!injectDuringPull) return
+          injectDuringPull = false
+          // Simulate user writing note A & editing note B AFTER snapshot was taken, BEFORE remote C is integrated!
+          const createdA = dbA.createNote({ title: '同步期间新建 A', contentMd: '新写的内容 A' })
+          noteAId = createdA.id
+          dbA.updateNote(noteB.id, { contentMd: '同步期间修改的 B' })
+        }
+      }
+    })
+
+    const initRes = await syncA.syncNow('manual')
+    expect(initRes.ok).toBe(true)
+
+    // 2. Device B clones remote, edits note C, and pushes to remote
+    const devBDir = path.join(makeTempDir('mv-race-b-parent-'), 'vault-b')
+    await cloneVaultFromGit({
+      remoteUrl: remoteBareDir,
+      branch: 'main',
+      authType: 'none',
+      targetDir: devBDir
+    })
+    const dbB = new VaultDatabase(devBDir, 'Windows-B')
+    const cfgB = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+    const syncB = new GitSyncService({ db: dbB, getConfig: () => cfgB, getToken: () => '' })
+
+    dbB.updateNote(noteC.id, { contentMd: '来自 Windows-B 的远端更新 C' })
+    const pushB = await syncB.syncNow('manual')
+    expect(pushB.ok).toBe(true)
+
+    // 3. Device A syncs (ahead=0, behind=1), while user writes note A and modifies note B mid-flight!
+    injectDuringPull = true
+    const syncARes = await syncA.syncNow('manual')
+    expect(syncARes.ok).toBe(true)
+
+    // Verify ALL THREE changes exist locally in Device A!
+    expect(dbA.getNote(noteAId)?.contentMd).toBe('新写的内容 A')
+    expect(dbA.getNote(noteB.id)?.contentMd).toBe('同步期间修改的 B')
+    expect(dbA.getNote(noteC.id)?.contentMd).toBe('来自 Windows-B 的远端更新 C')
+
+    // 4. Device A runs another sync (should be clean noop or push), then Device B syncs and receives A & B!
+    const syncA2 = await syncA.syncNow('manual')
+    expect(syncA2.ok).toBe(true)
+
+    const pullB = await syncB.syncNow('manual')
+    expect(pullB.ok).toBe(true)
+    expect(dbB.getNote(noteAId)?.contentMd).toBe('新写的内容 A')
+    expect(dbB.getNote(noteB.id)?.contentMd).toBe('同步期间修改的 B')
+    expect(dbB.getNote(noteC.id)?.contentMd).toBe('来自 Windows-B 的远端更新 C')
+
+    dbA.close()
+    dbB.close()
+  })
+
+  it('creates a conflict copy with conflict_source_id when both local mid-flight edit and remote edit touch the same note D', async () => {
+    const remoteBareDir = makeTempDir('mv-race-conflict-remote-')
+    execFileSync('git', ['init', '--bare', '-b', 'main', remoteBareDir])
+
+    const devADir = makeTempDir('mv-race-conflict-a-')
+    const dbA = new VaultDatabase(devADir, 'MacBook-A')
+    const cfgA = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+    const noteD = dbA.createNote({ title: '共享笔记 D', contentMd: '初始内容 D' })
+
+    let injectConflict = false
+    const syncA = new GitSyncService({
+      db: dbA,
+      getConfig: () => cfgA,
+      getToken: () => '',
+      hooks: {
+        beforeIntegrate: () => {
+          if (!injectConflict) return
+          injectConflict = false
+          dbA.updateNote(noteD.id, { contentMd: 'MacBook-A 同步期间并发修改的 D' })
+        }
+      }
+    })
+    expect((await syncA.syncNow('manual')).ok).toBe(true)
+
+    const devBDir = path.join(makeTempDir('mv-race-conflict-b-parent-'), 'vault-b')
+    await cloneVaultFromGit({
+      remoteUrl: remoteBareDir,
+      branch: 'main',
+      authType: 'none',
+      targetDir: devBDir
+    })
+    const dbB = new VaultDatabase(devBDir, 'Windows-B')
+    const cfgB = { ...defaultGitConfig(), remoteUrl: remoteBareDir, branch: 'main', authType: 'none' as const }
+    const syncB = new GitSyncService({ db: dbB, getConfig: () => cfgB, getToken: () => '' })
+
+    dbB.updateNote(noteD.id, { contentMd: 'Windows-B 修改的 D' })
+    expect((await syncB.syncNow('manual')).ok).toBe(true)
+
+    injectConflict = true
+    const resA = await syncA.syncNow('manual')
+    expect(resA.ok).toBe(true)
+    expect(resA.status).toBe('conflict_copies')
+
+    const latestD = dbA.getNote(noteD.id)!
+    const conflicts = dbA.listNotes({ conflictsOnly: true })
+    expect(conflicts.length).toBe(1)
+    const copy = dbA.getNote(conflicts[0].id)!
+    expect(copy.conflictSourceId).toBe(noteD.id)
+
+    // Both edits must survive (one in-place on D, the other in the conflict copy)
+    const contents = [latestD.contentMd, copy.contentMd].sort()
+    expect(contents).toEqual(['MacBook-A 同步期间并发修改的 D', 'Windows-B 修改的 D'].sort())
+
+    dbA.close()
+    dbB.close()
+  })
+})

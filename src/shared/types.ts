@@ -89,16 +89,80 @@ export interface GitConfigUpdate extends Partial<Omit<GitConfig, 'hasToken'>> {
   clearToken?: boolean
 }
 
-export type SyncState = 'idle' | 'syncing' | 'synced' | 'pending' | 'error' | 'unconfigured'
+export type SyncState =
+  | 'unconfigured'
+  | 'idle'
+  | 'pending'
+  | 'syncing'
+  | 'synced'
+  | 'offline'
+  | 'backoff'
+  | 'blocked'
+  | 'paused'
+  | 'error'
+
+export type SyncPhase =
+  | 'preflight'
+  | 'snapshot'
+  | 'commit'
+  | 'fetch'
+  | 'integrate'
+  | 'push'
+  | 'finalize'
+
+export type SyncErrorKind =
+  | 'offline'
+  | 'network'
+  | 'auth'
+  | 'not_found'
+  | 'rejected'
+  | 'lock'
+  | 'integrity'
+  | 'disk'
+  | 'unknown'
 
 export interface SyncStatus {
   state: SyncState
+  phase?: SyncPhase
   lastSyncedAt: number | null
-  lastError: string | null
+  lastAttemptAt: number | null
+  nextSyncAt: number | null
+  nextRetryAt: number | null
+  retryAttempt: number
+  ahead: number
+  behind: number
   pendingChanges: boolean
+  lastError: string | null
+  errorKind?: SyncErrorKind
   conflictCount: number
   currentBranch: string
   message?: string
+}
+
+export interface NoteUpdatePatch {
+  title?: string
+  contentMd?: string
+  folderId?: string | null
+  isPinned?: boolean
+  isFavorite?: boolean
+}
+
+export type UpdateNoteResult =
+  | { status: 'ok'; note: Note }
+  | { status: 'conflict'; note: Note; conflictCopyId: string; conflictCopy: Note }
+
+export interface ConflictPair {
+  copy: Note
+  original: Note | null
+}
+
+export type ConflictResolution = 'keep_original' | 'use_copy' | 'keep_both'
+
+export interface VaultReloadPayload {
+  changedNoteIds: string[]
+  sourceDevice?: string
+  mergedCount?: number
+  conflictCount?: number
 }
 
 export interface VaultStats {

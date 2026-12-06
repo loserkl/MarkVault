@@ -35,6 +35,12 @@ export default function App() {
   const [syncStatus, setSyncStatus] = useState<SyncStatus>({
     state: 'unconfigured',
     lastSyncedAt: null,
+    lastAttemptAt: null,
+    nextSyncAt: null,
+    nextRetryAt: null,
+    retryAttempt: 0,
+    ahead: 0,
+    behind: 0,
     lastError: null,
     pendingChanges: false,
     conflictCount: 0,

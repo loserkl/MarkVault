@@ -3,6 +3,8 @@ import type {
   AppConfig,
   Attachment,
   CloneVaultParams,
+  ConflictPair,
+  ConflictResolution,
   Folder,
   GitAuthType,
   GitConfig,
@@ -13,6 +15,7 @@ import type {
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
   SearchResult,
@@ -21,6 +24,8 @@ import type {
   SyncStatus,
   Tag,
   ThemeMode,
+  UpdateNoteResult,
+  VaultReloadPayload,
   VaultStats
 } from '../shared/types'
 
@@ -65,16 +70,14 @@ export const api = {
     title?: string
     contentMd?: string
   }): Promise<Note> => ipcRenderer.invoke('notes:create', input),
-  updateNote: (
+  updateNote: (id: string, patch: NoteUpdatePatch): Promise<Note> =>
+    ipcRenderer.invoke('notes:update', id, patch),
+  updateNoteChecked: (
     id: string,
-    patch: {
-      title?: string
-      contentMd?: string
-      folderId?: string | null
-      isPinned?: boolean
-      isFavorite?: boolean
-    }
-  ): Promise<Note> => ipcRenderer.invoke('notes:update', id, patch),
+    patch: NoteUpdatePatch,
+    baseRevision?: number
+  ): Promise<UpdateNoteResult> =>
+    ipcRenderer.invoke('notes:update-checked', id, patch, baseRevision),
   deleteNote: (id: string): Promise<boolean> => ipcRenderer.invoke('notes:delete', id),
   restoreNote: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:restore', id),
   emptyTrash: (): Promise<number> => ipcRenderer.invoke('notes:empty-trash'),
@@ -82,6 +85,15 @@ export const api = {
     conflictNoteId: string,
     action: 'keep_as_normal' | 'delete'
   ): Promise<boolean> => ipcRenderer.invoke('notes:resolve-conflict', conflictNoteId, action),
+  getConflictPair: (copyId: string): Promise<ConflictPair | null> =>
+    ipcRenderer.invoke('conflict:get-pair', copyId),
+  resolveConflictPair: (
+    copyId: string,
+    resolution: ConflictResolution
+  ): Promise<{ note: Note | null }> =>
+    ipcRenderer.invoke('conflict:resolve', copyId, resolution),
+  showItemInFolder: (filePath: string): Promise<boolean> =>
+    ipcRenderer.invoke('shell:show-item-in-folder', filePath),
   searchNotes: (query: string): Promise<SearchResult[]> =>
     ipcRenderer.invoke('notes:search', query),
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
@@ -168,12 +180,15 @@ export const api = {
   }): Promise<{ ok: boolean; message: string; branches: string[] }> =>
     ipcRenderer.invoke('git:test-connection', params),
   syncNow: (): Promise<SyncResult> => ipcRenderer.invoke('git:sync-now'),
+  pauseSync: (): Promise<SyncStatus> => ipcRenderer.invoke('git:pause'),
+  resumeSync: (): Promise<SyncStatus> => ipcRenderer.invoke('git:resume'),
   getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('git:status'),
   listSyncLogs: (): Promise<SyncLog[]> => ipcRenderer.invoke('git:logs'),
   compressGitHistory: (): Promise<{ ok: boolean; message: string; savedBytes: number }> =>
     ipcRenderer.invoke('git:compress-history'),
   cloneVaultFromGit: (params: CloneVaultParams): Promise<{ vaultPath: string }> =>
     ipcRenderer.invoke('git:clone-vault', params),
+  ackSyncFlush: (requestId: string): void => ipcRenderer.send('sync:flush-ack', requestId),
 
   // File drop helper (Electron 32+ safe webUtils API)
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
@@ -184,8 +199,14 @@ export const api = {
     ipcRenderer.on('sync:status-changed', handler)
     return () => ipcRenderer.removeListener('sync:status-changed', handler)
   },
-  onVaultReloaded: (callback: () => void): (() => void) => {
-    const handler = () => callback()
+  onSyncFlushRequest: (callback: (requestId: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, requestId: string) => callback(requestId)
+    ipcRenderer.on('sync:flush-request', handler)
+    return () => ipcRenderer.removeListener('sync:flush-request', handler)
+  },
+  onVaultReloaded: (callback: (payload?: VaultReloadPayload) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, payload?: VaultReloadPayload) =>
+      callback(payload)
     ipcRenderer.on('vault:reloaded', handler)
     return () => ipcRenderer.removeListener('vault:reloaded', handler)
   },

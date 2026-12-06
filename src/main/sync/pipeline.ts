@@ -1,0 +1,1056 @@
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import Database from 'better-sqlite3'
+import type {
+  CloneVaultParams,
+  GitAuthType,
+  GitConfig,
+  MergeReport,
+  SyncPhase,
+  SyncResult,
+  VaultReloadPayload
+} from '../../shared/types'
+import { VaultDatabase, verifySqliteFile } from '../core/database'
+import { mergeSqliteDatabases } from '../core/sqliteMerger'
+import { VAULT_GITIGNORE_CONTENT } from '../core/schema'
+import { WriteGate } from './writeGate'
+import {
+  classifySyncError,
+  sanitizeSecretText,
+  SyncIntegrityError
+} from './errors'
+
+const execFileAsync = promisify(execFile)
+
+export interface GitExecOptions {
+  cwd: string
+  gitBin?: string
+  remoteUrl?: string
+  authType?: GitAuthType
+  username?: string
+  token?: string
+  timeoutMs?: number
+}
+
+export function buildAuthGitArgs(opts: GitExecOptions): string[] {
+  const args: string[] = []
+  if (
+    opts.authType === 'https_token' &&
+    opts.token &&
+    opts.remoteUrl &&
+    /^https?:\/\//i.test(opts.remoteUrl)
+  ) {
+    const user = opts.username?.trim() || 'oauth2'
+    const basic = Buffer.from(`${user}:${opts.token}`, 'utf8').toString('base64')
+    args.push('-c', 'credential.helper=', '-c', `http.extraheader=Authorization: Basic ${basic}`)
+  }
+  return args
+}
+
+export async function runGit(
+  args: string[],
+  opts: GitExecOptions,
+  includeAuth = false
+): Promise<string> {
+  const gitBin = opts.gitBin?.trim() || 'git'
+  const finalArgs = includeAuth ? [...buildAuthGitArgs(opts), ...args] : args
+
+  try {
+    const { stdout } = await execFileAsync(gitBin, finalArgs, {
+      cwd: opts.cwd,
+      timeout: opts.timeoutMs ?? 60000,
+      maxBuffer: 20 * 1024 * 1024,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C'
+      }
+    })
+    return stdout
+  } catch (err) {
+    const raw =
+      err &&
+      typeof err === 'object' &&
+      'stderr' in err &&
+      typeof (err as { stderr: unknown }).stderr === 'string'
+        ? (err as { stderr: string }).stderr.trim() ||
+          (err instanceof Error ? err.message : String(err))
+        : err instanceof Error
+          ? err.message
+          : String(err)
+    throw new Error(sanitizeSecretText(raw, opts.token))
+  }
+}
+
+export async function runGitBuffer(args: string[], opts: GitExecOptions): Promise<Buffer> {
+  const gitBin = opts.gitBin?.trim() || 'git'
+  const { stdout } = await execFileAsync(gitBin, args, {
+    cwd: opts.cwd,
+    timeout: opts.timeoutMs ?? 30000,
+    maxBuffer: 256 * 1024 * 1024,
+    encoding: 'buffer',
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      LC_ALL: 'C'
+    }
+  })
+  return stdout as unknown as Buffer
+}
+
+export async function testRemoteGitConnection(params: {
+  remoteUrl: string
+  authType: GitAuthType
+  username?: string
+  token?: string
+  gitBinaryPath?: string
+}): Promise<{ ok: boolean; message: string; branches: string[] }> {
+  if (!params.remoteUrl.trim()) {
+    return { ok: false, message: '请输入 Git 远程仓库地址', branches: [] }
+  }
+  const tmpDir = os.tmpdir()
+  try {
+    const out = await runGit(
+      ['ls-remote', '--heads', params.remoteUrl.trim()],
+      {
+        cwd: tmpDir,
+        gitBin: params.gitBinaryPath,
+        remoteUrl: params.remoteUrl.trim(),
+        authType: params.authType,
+        username: params.username,
+        token: params.token,
+        timeoutMs: 20000
+      },
+      true
+    )
+    const branches = out
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => line.split('\t')[1]?.replace('refs/heads/', '') || '')
+      .filter(Boolean)
+
+    return {
+      ok: true,
+      message:
+        branches.length > 0
+          ? `连接成功，检测到远端分支：${branches.join(', ')}`
+          : '连接成功（空仓库，首次同步将自动创建分支）',
+      branches
+    }
+  } catch (err) {
+    const classified = classifySyncError(err, { token: params.token })
+    return {
+      ok: false,
+      message: classified.userMessage,
+      branches: []
+    }
+  }
+}
+
+export async function cloneVaultFromGit(params: CloneVaultParams): Promise<{ vaultPath: string }> {
+  const targetDir = path.resolve(params.targetDir)
+  if (fs.existsSync(targetDir)) {
+    const entries = fs.readdirSync(targetDir).filter((n) => n !== '.DS_Store')
+    if (entries.length > 0) {
+      throw new Error('目标文件夹不为空，请选择一个空文件夹')
+    }
+  } else {
+    fs.mkdirSync(targetDir, { recursive: true })
+  }
+
+  const parentDir = path.dirname(targetDir)
+  const opts: GitExecOptions = {
+    cwd: parentDir,
+    gitBin: params.gitBinaryPath,
+    remoteUrl: params.remoteUrl.trim(),
+    authType: params.authType,
+    username: params.username,
+    token: params.token,
+    timeoutMs: 120000
+  }
+
+  const branch = params.branch.trim() || 'main'
+  try {
+    await runGit(['clone', '--branch', branch, params.remoteUrl.trim(), targetDir], opts, true)
+  } catch {
+    await runGit(['clone', params.remoteUrl.trim(), targetDir], opts, true)
+  }
+
+  return { vaultPath: targetDir }
+}
+
+export interface SyncPipelineRunResult extends SyncResult {
+  ahead: number
+  behind: number
+  changedNoteIds?: string[]
+  errorKind?: import('../../shared/types').SyncErrorKind
+}
+
+export interface SyncPipelineHooks {
+  beforeIntegrate?: () => Promise<void> | void
+  beforePush?: () => Promise<void> | void
+}
+
+export interface SyncPipelineDeps {
+  db: VaultDatabase
+  writeGate: WriteGate
+  getConfig: () => GitConfig
+  getToken: () => string
+  onProgress?: (phase: SyncPhase, detail: string) => void
+  onDatabaseReloaded?: (payload: VaultReloadPayload) => void
+  requestRendererFlush?: () => Promise<void>
+  isOnline?: () => boolean
+  staleLockMs?: number
+  offloadSnapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
+  offloadMerge?: (params: {
+    localDbPath: string
+    remoteDbPath: string
+    baseDbPath: string | null
+    outputDbPath: string
+  }) => Promise<MergeReport>
+  hooks?: SyncPipelineHooks
+}
+
+const DEFAULT_STALE_LOCK_MS = 10 * 60 * 1000
+const MAX_PUSH_ATTEMPTS = 3
+
+export class SyncPipeline {
+  private readonly deps: SyncPipelineDeps
+
+  constructor(deps: SyncPipelineDeps) {
+    this.deps = deps
+  }
+
+  private gitOpts(cfg: GitConfig, token: string): GitExecOptions {
+    return {
+      cwd: this.deps.db.paths.root,
+      gitBin: cfg.gitBinaryPath,
+      remoteUrl: cfg.remoteUrl.trim(),
+      authType: cfg.authType,
+      username: cfg.username,
+      token,
+      timeoutMs: 90000
+    }
+  }
+
+  /**
+   * Preflight cleanup (B3/B6):
+   * - Abort any half-finished merge (`MERGE_HEAD`)
+   * - Remove stale `.git/index.lock` older than `staleLockMs` (default 10m)
+   * - Ensure repo initialized, user.name/email, .gitignore, origin remote
+   */
+  public async preflight(cfg: GitConfig, token: string): Promise<string> {
+    const opts = this.gitOpts(cfg, token)
+    const gitDir = path.join(this.deps.db.paths.root, '.git')
+    const branch = cfg.branch.trim() || 'main'
+
+    if (!fs.existsSync(gitDir)) {
+      await runGit(['init', '-b', branch], opts)
+    } else {
+      // Remove stale index.lock left behind by a killed git process
+      const lockPath = path.join(gitDir, 'index.lock')
+      if (fs.existsSync(lockPath)) {
+        try {
+          const stat = fs.statSync(lockPath)
+          const ageMs = Date.now() - stat.mtimeMs
+          const threshold = this.deps.staleLockMs ?? DEFAULT_STALE_LOCK_MS
+          if (ageMs >= threshold) {
+            fs.unlinkSync(lockPath)
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // Abort any residual incomplete merge (e.g. crash/quit during merge)
+      const mergeHead = path.join(gitDir, 'MERGE_HEAD')
+      if (fs.existsSync(mergeHead)) {
+        await runGit(['merge', '--abort'], opts).catch(async () => {
+          await runGit(['reset', '--merge'], opts).catch(() => {})
+        })
+      }
+    }
+
+    const hasName = await runGit(['config', 'user.name'], opts).catch(() => '')
+    if (!hasName.trim()) {
+      await runGit(['config', 'user.name', this.deps.db.deviceName || 'MarkVault'], opts)
+    }
+    const hasEmail = await runGit(['config', 'user.email'], opts).catch(() => '')
+    if (!hasEmail.trim()) {
+      await runGit(['config', 'user.email', 'markvault@local.note'], opts)
+    }
+
+    if (!fs.existsSync(this.deps.db.paths.gitignore)) {
+      fs.writeFileSync(this.deps.db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
+    }
+
+    if (cfg.remoteUrl.trim()) {
+      const currentRemote = await runGit(['remote', 'get-url', 'origin'], opts).catch(() => '')
+      if (!currentRemote.trim()) {
+        await runGit(['remote', 'add', 'origin', cfg.remoteUrl.trim()], opts)
+      } else if (currentRemote.trim() !== cfg.remoteUrl.trim()) {
+        await runGit(['remote', 'set-url', 'origin', cfg.remoteUrl.trim()], opts)
+      }
+    }
+
+    return await this.getCurrentBranchName(opts, branch)
+  }
+
+  public async getAheadBehind(cfg: GitConfig, token: string): Promise<{ ahead: number; behind: number }> {
+    const gitDir = path.join(this.deps.db.paths.root, '.git')
+    if (!fs.existsSync(gitDir) || !cfg.remoteUrl.trim()) {
+      return { ahead: 0, behind: 0 }
+    }
+    const opts = this.gitOpts(cfg, token)
+    const branch = await this.getCurrentBranchName(opts, cfg.branch.trim() || 'main')
+    try {
+      const countsRaw = (
+        await runGit(['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`], opts)
+      ).trim()
+      const [aheadStr, behindStr] = countsRaw.split(/\s+/)
+      return {
+        ahead: parseInt(aheadStr || '0', 10) || 0,
+        behind: parseInt(behindStr || '0', 10) || 0
+      }
+    } catch {
+      return { ahead: 0, behind: 0 }
+    }
+  }
+
+  private async getCurrentHeadHash(opts: GitExecOptions): Promise<string | null> {
+    try {
+      return (await runGit(['rev-parse', '--short', 'HEAD'], opts)).trim() || null
+    } catch {
+      return null
+    }
+  }
+
+  private async getFullHeadHash(opts: GitExecOptions): Promise<string | null> {
+    try {
+      return (await runGit(['rev-parse', 'HEAD'], opts)).trim() || null
+    } catch {
+      return null
+    }
+  }
+
+  private async getCurrentBranchName(opts: GitExecOptions, fallback: string): Promise<string> {
+    try {
+      const b = (await runGit(['symbolic-ref', '--short', 'HEAD'], opts)).trim()
+      return b || fallback
+    } catch {
+      return fallback
+    }
+  }
+
+  private async createVerifiedSnapshot(targetPath: string): Promise<void> {
+    this.deps.db.checkpointWal()
+    if (this.deps.offloadSnapshot) {
+      await this.deps.offloadSnapshot(this.deps.db.paths.workingDb, targetPath)
+      return
+    }
+    this.deps.db.vacuumWorkingInto(targetPath)
+    const check = verifySqliteFile(targetPath, true, true)
+    if (!check.ok) {
+      throw new SyncIntegrityError(`快照完整性校验失败: ${check.detail}`)
+    }
+  }
+
+  private async runMerge(params: {
+    localDbPath: string
+    remoteDbPath: string
+    baseDbPath: string | null
+    outputDbPath: string
+  }): Promise<MergeReport> {
+    if (this.deps.offloadMerge) {
+      return await this.deps.offloadMerge(params)
+    }
+    const report = mergeSqliteDatabases(params)
+    const check = verifySqliteFile(params.outputDbPath, true, true)
+    if (!check.ok) {
+      throw new SyncIntegrityError(`合并数据库完整性校验失败: ${check.detail}`)
+    }
+    return report
+  }
+
+  private async ensureSnapshotUpToDate(
+    cfg: GitConfig,
+    force = false
+  ): Promise<{ created: boolean; snapVersion: number }> {
+    const db = this.deps.db
+    const dataVer = db.getDataVersion()
+    const lastSnapVer = parseInt(db.getMeta('last_snapshot_version') || '0', 10)
+
+    if (!force && fs.existsSync(db.paths.snapshotDb) && dataVer <= lastSnapVer) {
+      return { created: false, snapVersion: dataVer }
+    }
+
+    fs.mkdirSync(db.paths.dataDir, { recursive: true })
+    const tmpPath = path.join(db.paths.dataDir, `notes.sqlite.${Date.now()}.tmp`)
+    let capturedVersion = dataVer
+    try {
+      await this.createVerifiedSnapshot(tmpPath)
+      capturedVersion = readSqliteDataVersion(tmpPath) ?? dataVer
+      // Atomic replace
+      if (fs.existsSync(db.paths.snapshotDb)) {
+        fs.unlinkSync(db.paths.snapshotDb)
+      }
+      fs.renameSync(tmpPath, db.paths.snapshotDb)
+      // Record exact snapshotted version so any concurrent edit (data_version > capturedVersion) stays pending
+      db.setMeta('last_snapshot_version', String(capturedVersion))
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath)
+        } catch {
+          // ignore
+        }
+      }
+      throw err
+    }
+
+    if (cfg.mirrorExportsMd) {
+      db.exportMirrorMarkdown()
+    }
+    return { created: true, snapVersion: capturedVersion }
+  }
+
+  private async stageAndCommitLocal(
+    cfg: GitConfig,
+    token: string,
+    commitMsg: string
+  ): Promise<boolean> {
+    const opts = this.gitOpts(cfg, token)
+    const pathsToAdd = ['data/notes.sqlite', '.gitignore']
+    if (fs.existsSync(this.deps.db.paths.assetsDir)) {
+      pathsToAdd.push('assets')
+    }
+    if (cfg.mirrorExportsMd && fs.existsSync(this.deps.db.paths.exportsDir)) {
+      pathsToAdd.push('exports')
+    }
+
+    await runGit(['add', '-A', '--', ...pathsToAdd], opts)
+    const status = await runGit(['status', '--porcelain'], opts)
+    if (!status.trim()) {
+      return false
+    }
+    await runGit(['commit', '-m', commitMsg], opts)
+    return true
+  }
+
+  private async flushRendererWithTimeout(): Promise<void> {
+    if (!this.deps.requestRendererFlush) return
+    await Promise.race([
+      this.deps.requestRendererFlush().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 1500))
+    ])
+  }
+
+  private async tryExtractGitBlob(refPath: string, outPath: string, opts: GitExecOptions): Promise<boolean> {
+    try {
+      const buf = await runGitBuffer(['show', refPath], opts)
+      if (!buf || buf.length === 0) return false
+      fs.writeFileSync(outPath, buf)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private async runOnce(
+    trigger: 'manual' | 'scheduled' | 'debounced' | 'quit' | 'resume' | 'online' | 'focus'
+  ): Promise<SyncPipelineRunResult> {
+    const db = this.deps.db
+    const cfg = this.deps.getConfig()
+    const token = this.deps.getToken()
+    const opts = this.gitOpts(cfg, token)
+    const startedAt = Date.now()
+
+    // 1. Preflight
+    this.deps.onProgress?.('preflight', '正在检查仓库状态…')
+    const branch = await this.preflight(cfg, token)
+
+    // 2. Snapshot
+    this.deps.onProgress?.('snapshot', '正在生成数据库快照…')
+    let { snapVersion } = await this.ensureSnapshotUpToDate(cfg, false)
+
+    // 3. Local commit
+    this.deps.onProgress?.('commit', '正在提交本地更改…')
+    const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19)
+    const committedLocal = await this.stageAndCommitLocal(
+      cfg,
+      token,
+      `sync(${db.deviceName}): ${stamp}`
+    )
+
+    // Local-only mode when no remote is configured
+    if (!cfg.remoteUrl.trim()) {
+      const hash = await this.getCurrentHeadHash(opts)
+      const message = committedLocal
+        ? '已保存本地快照（未配置远程仓库）'
+        : '本地无新增更改（未配置远程仓库）'
+      if (committedLocal || trigger === 'manual') {
+        db.addSyncLog({
+          status: committedLocal ? 'success' : 'noop',
+          commitHash: hash,
+          message,
+          durationMs: Date.now() - startedAt
+        })
+      }
+      return {
+        ok: true,
+        status: committedLocal ? 'success' : 'noop',
+        message,
+        commitHash: hash ?? undefined,
+        ahead: 0,
+        behind: 0
+      }
+    }
+
+    // Fast offline check before running remote git operations
+    if (this.deps.isOnline && !this.deps.isOnline()) {
+      throw new Error('Network is unreachable (offline)')
+    }
+
+    // 4. Fetch -> Integrate -> Push loop (retries up to 3x on non-fast-forward rejection)
+    for (let pushAttempt = 0; pushAttempt < MAX_PUSH_ATTEMPTS; pushAttempt++) {
+      this.deps.onProgress?.('fetch', '正在连接远程仓库…')
+
+      let remoteHasBranch = true
+      try {
+        await runGit(['fetch', 'origin', branch], opts, true)
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        if (/couldn't find remote ref|remote ref .* does not exist/i.test(msg)) {
+          remoteHasBranch = false
+        } else {
+          throw err
+        }
+      }
+
+      // Brand-new empty remote repo -> push initial branch
+      if (!remoteHasBranch) {
+        const hasHead = await this.getCurrentHeadHash(opts)
+        if (!hasHead) {
+          const forced = await this.ensureSnapshotUpToDate(cfg, true)
+          snapVersion = forced.snapVersion
+          await this.stageAndCommitLocal(cfg, token, `init(${db.deviceName}): initial vault`)
+        }
+        this.deps.onProgress?.('push', '正在上传初始仓库…')
+        await this.deps.hooks?.beforePush?.()
+        await runGit(['push', '-u', 'origin', branch], opts, true)
+        const hash = await this.getCurrentHeadHash(opts)
+        const message = `首次同步完成，已创建远端分支 ${branch}`
+        db.addSyncLog({
+          status: 'success',
+          commitHash: hash,
+          message,
+          durationMs: Date.now() - startedAt
+        })
+        return {
+          ok: true,
+          status: 'success',
+          message,
+          commitHash: hash ?? undefined,
+          ahead: 0,
+          behind: 0
+        }
+      }
+
+      // Compare HEAD vs origin/<branch>
+      const countsRaw = (
+        await runGit(['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`], opts)
+      ).trim()
+      const [aheadStr, behindStr] = countsRaw.split(/\s+/)
+      const ahead = parseInt(aheadStr || '0', 10) || 0
+      const behind = parseInt(behindStr || '0', 10) || 0
+
+      // Up to date
+      if (ahead === 0 && behind === 0) {
+        const hash = await this.getCurrentHeadHash(opts)
+        const message = '已是最新状态'
+        if (trigger === 'manual') {
+          db.addSyncLog({
+            status: 'noop',
+            commitHash: hash,
+            message,
+            durationMs: Date.now() - startedAt
+          })
+        }
+        return {
+          ok: true,
+          status: 'noop',
+          message,
+          commitHash: hash ?? undefined,
+          ahead: 0,
+          behind: 0
+        }
+      }
+
+      // Local ahead only -> push directly (loop back to fetch on non-fast-forward rejection)
+      if (ahead > 0 && behind === 0) {
+        this.deps.onProgress?.('push', '正在上传本地更改…')
+        await this.deps.hooks?.beforePush?.()
+        try {
+          await runGit(['push', 'origin', branch], opts, true)
+          const hash = await this.getCurrentHeadHash(opts)
+          const message = `已上传 ${ahead} 次提交到远程仓库`
+          db.addSyncLog({
+            status: 'success',
+            commitHash: hash,
+            changedNotes: ahead,
+            message,
+            durationMs: Date.now() - startedAt
+          })
+          return {
+            ok: true,
+            status: 'success',
+            message,
+            commitHash: hash ?? undefined,
+            ahead: 0,
+            behind: 0
+          }
+        } catch (err) {
+          const classified = classifySyncError(err, { token })
+          if (classified.kind === 'rejected' && pushAttempt < MAX_PUSH_ATTEMPTS - 1) {
+            continue
+          }
+          throw err
+        }
+      }
+
+      // Remote has new commits (behind > 0): Safe integration with WriteGate + 2nd-stage merge!
+      await this.deps.hooks?.beforeIntegrate?.()
+      this.deps.onProgress?.('integrate', '正在整合远端更新…')
+
+      const integration = await this.integrateRemoteChanges({
+        branch,
+        ahead,
+        behind,
+        snapVersion,
+        cfg,
+        token,
+        opts
+      })
+
+      snapVersion = integration.newSnapVersion
+
+      if (integration.needsPush) {
+        this.deps.onProgress?.('push', '正在上传合并结果…')
+        await this.deps.hooks?.beforePush?.()
+        try {
+          await runGit(['push', 'origin', branch], opts, true)
+        } catch (err) {
+          const classified = classifySyncError(err, { token })
+          if (classified.kind === 'rejected' && pushAttempt < MAX_PUSH_ATTEMPTS - 1) {
+            continue
+          }
+          throw err
+        }
+      }
+
+      const hash = await this.getCurrentHeadHash(opts)
+      const report = integration.mergeReport
+      const hasConflicts = (report?.conflictCopiesCreated ?? 0) > 0
+      const didMerge = Boolean(report)
+      const status = hasConflicts ? 'conflict_copies' : didMerge ? 'merged' : 'success'
+      const changedCount = report
+        ? report.insertedNotes + report.updatedNotes
+        : integration.changedNoteIds.length
+      const message = hasConflicts
+        ? `已合并远端更新，有 ${report!.conflictCopiesCreated} 篇笔记产生冲突副本`
+        : didMerge
+          ? `已无损合并多端更改（新增 ${report!.insertedNotes} 篇，更新 ${report!.updatedNotes} 篇）`
+          : `已同步来自远端的更新（${behind} 次提交）`
+
+      db.addSyncLog({
+        status,
+        commitHash: hash,
+        changedNotes: changedCount,
+        conflictCount: report?.conflictCopiesCreated ?? 0,
+        message,
+        durationMs: Date.now() - startedAt
+      })
+
+      if (integration.changedNoteIds.length > 0) {
+        this.deps.onDatabaseReloaded?.({
+          changedNoteIds: integration.changedNoteIds,
+          mergedCount: changedCount,
+          conflictCount: report?.conflictCopiesCreated ?? 0
+        })
+      }
+
+      return {
+        ok: true,
+        status,
+        message,
+        commitHash: hash ?? undefined,
+        mergeReport: report ?? undefined,
+        changedNoteIds: integration.changedNoteIds,
+        ahead: 0,
+        behind: 0
+      }
+    }
+
+    throw new Error('远端持续有并发提交，推送重试次数已用尽')
+  }
+
+  /**
+   * Race-free integration (B4):
+   * 1. Prepare remote / 1st-stage merged DB in temp dir.
+   * 2. Request renderer flush (1500ms budget).
+   * 3. Acquire WriteGate exclusive lock.
+   * 4. Check if live working.sqlite received edits AFTER `snapVersion`:
+   *    - If YES: snapshot live working.sqlite & run 2nd-stage 3-way merge against base snapshot!
+   * 5. Verify integrity of final DB BEFORE touching working.sqlite or committing Git.
+   * 6. Atomically swap working.sqlite (with pre-sync backup + incremental FTS update).
+   * 7. Release WriteGate, finalize Git merge/commit.
+   */
+  private async integrateRemoteChanges(params: {
+    branch: string
+    ahead: number
+    behind: number
+    snapVersion: number
+    cfg: GitConfig
+    token: string
+    opts: GitExecOptions
+  }): Promise<{
+    needsPush: boolean
+    changedNoteIds: string[]
+    mergeReport: MergeReport | null
+    newSnapVersion: number
+  }> {
+    const { branch, ahead, cfg, token, opts } = params
+    const db = this.deps.db
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-integrate-'))
+    const preMergeTmp = path.join(tmpDir, 'pre-merge.sqlite')
+    const remoteTmp = path.join(tmpDir, 'remote.sqlite')
+    const baseTmp = path.join(tmpDir, 'base.sqlite')
+    const stage1Tmp = path.join(tmpDir, 'stage1.sqlite')
+    const freshLocalTmp = path.join(tmpDir, 'fresh-local.sqlite')
+    const finalTmp = path.join(tmpDir, 'final.sqlite')
+
+    const preMergeHead = await this.getFullHeadHash(opts)
+    let gitMutated: 'none' | 'ff' | 'merge' = 'none'
+
+    try {
+      // Extract HEAD:data/notes.sqlite & origin/<branch>:data/notes.sqlite from Git object store
+      const hasPreMerge = preMergeHead
+        ? await this.tryExtractGitBlob(`${preMergeHead}:data/notes.sqlite`, preMergeTmp, opts)
+        : false
+      const hasRemote = await this.tryExtractGitBlob(
+        `origin/${branch}:data/notes.sqlite`,
+        remoteTmp,
+        opts
+      )
+
+      let stage1Report: MergeReport | null = null
+      let stage1DbPath: string | null = null
+
+      if (!hasRemote) {
+        // Remote branch has no data/notes.sqlite yet (e.g. Gitee repo initialized with README only)
+        stage1DbPath = hasPreMerge ? preMergeTmp : null
+      } else {
+        const remoteCheck = verifySqliteFile(remoteTmp, true, true)
+        if (!remoteCheck.ok) {
+          throw new SyncIntegrityError(`远端数据库完整性校验失败: ${remoteCheck.detail}`)
+        }
+
+        if (ahead === 0 || !hasPreMerge) {
+          stage1DbPath = remoteTmp
+        } else {
+          // Diverged (ahead > 0 && behind > 0): 1st-stage 3-way merge of HEAD vs origin/<branch>
+          let hasBase = false
+          try {
+            const baseCommit = (
+              await runGit(['merge-base', 'HEAD', `origin/${branch}`], opts)
+            ).trim()
+            if (baseCommit) {
+              hasBase = await this.tryExtractGitBlob(
+                `${baseCommit}:data/notes.sqlite`,
+                baseTmp,
+                opts
+              )
+            }
+          } catch {
+            hasBase = false
+          }
+
+          stage1Report = await this.runMerge({
+            localDbPath: preMergeTmp,
+            remoteDbPath: remoteTmp,
+            baseDbPath: hasBase ? baseTmp : null,
+            outputDbPath: stage1Tmp
+          })
+          stage1DbPath = stage1Tmp
+        }
+      }
+
+      // Ask renderer to flush any debounced edits into working.sqlite before closing the WriteGate
+      await this.flushRendererWithTimeout()
+
+      let changedNoteIds: string[] = []
+      let didSecondStageMerge = false
+      let combinedReport: MergeReport | null = stage1Report
+      let chosenFinalPath: string | null = stage1DbPath
+      let swappedVersion = params.snapVersion
+
+      // Enter exclusive WriteGate for the brief atomic integration window
+      await this.deps.writeGate.withExclusive(async () => {
+        const liveDataVer = db.getDataVersion()
+        const hadInFlightEdits = liveDataVer > params.snapVersion
+
+        if (hadInFlightEdits && stage1DbPath) {
+          // User edited working.sqlite AFTER the initial snapshot!
+          // Perform 2nd-stage 3-way merge: local = live working.sqlite, remote = stage1, base = preMerge snapshot
+          await this.createVerifiedSnapshot(freshLocalTmp)
+          const stage2Report = await this.runMerge({
+            localDbPath: freshLocalTmp,
+            remoteDbPath: stage1DbPath,
+            baseDbPath: hasPreMerge ? preMergeTmp : null,
+            outputDbPath: finalTmp
+          })
+          chosenFinalPath = finalTmp
+          didSecondStageMerge = true
+          combinedReport = combineMergeReports(stage1Report, stage2Report)
+        } else if (hadInFlightEdits && !stage1DbPath) {
+          await this.createVerifiedSnapshot(finalTmp)
+          chosenFinalPath = finalTmp
+          didSecondStageMerge = true
+        }
+
+        if (chosenFinalPath) {
+          const finalCheck = verifySqliteFile(chosenFinalPath, true, true)
+          if (!finalCheck.ok) {
+            throw new SyncIntegrityError(`最终合并结果完整性校验失败: ${finalCheck.detail}`)
+          }
+          const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync')
+          changedNoteIds = swapRes.changedNoteIds
+          swappedVersion = db.getDataVersion()
+        }
+      })
+
+      // WriteGate is now open; apply Git tree update & commit
+      if (ahead === 0 && !didSecondStageMerge && hasRemote) {
+        await runGit(['merge', '--ff-only', `origin/${branch}`], opts)
+        gitMutated = 'ff'
+        if (cfg.mirrorExportsMd) {
+          db.exportMirrorMarkdown()
+        }
+        return {
+          needsPush: false,
+          changedNoteIds,
+          mergeReport: combinedReport,
+          newSnapVersion: swappedVersion
+        }
+      }
+
+      if (ahead === 0 && didSecondStageMerge && hasRemote) {
+        // Fast-forward to remote (brings in remote assets/), then layer final merged snapshot on top
+        await runGit(['merge', '--ff-only', `origin/${branch}`], opts)
+        gitMutated = 'ff'
+        fs.mkdirSync(db.paths.dataDir, { recursive: true })
+        fs.copyFileSync(chosenFinalPath!, db.paths.snapshotDb)
+        fs.writeFileSync(db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
+        if (cfg.mirrorExportsMd) {
+          db.exportMirrorMarkdown()
+        }
+        const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19)
+        await this.stageAndCommitLocal(cfg, token, `sync(${db.deviceName}): merged edits during pull ${stamp}`)
+        return {
+          needsPush: true,
+          changedNoteIds,
+          mergeReport: combinedReport,
+          newSnapVersion: swappedVersion
+        }
+      }
+
+      // Diverged (ahead > 0) or remote had no notes.sqlite -> Git merge commit bringing in remote assets/
+      try {
+        await runGit(['merge', '--no-commit', '--no-ff', `origin/${branch}`], opts)
+      } catch {
+        // Expected when data/notes.sqlite or mirror files conflict at Git blob level
+      }
+      gitMutated = 'merge'
+
+      fs.writeFileSync(db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
+      if (chosenFinalPath) {
+        fs.mkdirSync(db.paths.dataDir, { recursive: true })
+        fs.copyFileSync(chosenFinalPath, db.paths.snapshotDb)
+      }
+      if (cfg.mirrorExportsMd) {
+        db.exportMirrorMarkdown()
+      }
+
+      const pathsToAdd = ['data/notes.sqlite', '.gitignore']
+      if (fs.existsSync(db.paths.assetsDir)) pathsToAdd.push('assets')
+      if (cfg.mirrorExportsMd && fs.existsSync(db.paths.exportsDir)) pathsToAdd.push('exports')
+
+      await runGit(['add', '-A', '--', ...pathsToAdd], opts)
+      const r = combinedReport
+      await runGit(
+        [
+          'commit',
+          '-m',
+          `merge(${db.deviceName}): auto-merged notes.sqlite (+${r?.insertedNotes ?? 0} ~${r?.updatedNotes ?? 0} conflicts:${r?.conflictCopiesCreated ?? 0})`
+        ],
+        opts
+      )
+
+      return {
+        needsPush: true,
+        changedNoteIds,
+        mergeReport: combinedReport,
+        newSnapVersion: swappedVersion
+      }
+    } catch (err) {
+      // Roll back dirty Git state if anything failed mid-integration
+      if (gitMutated === 'merge') {
+        await runGit(['merge', '--abort'], opts).catch(() => {})
+      } else if (gitMutated === 'ff' && preMergeHead) {
+        await runGit(['reset', '--hard', preMergeHead], opts).catch(() => {})
+      }
+      throw err
+    } finally {
+      try {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  public async run(
+    trigger: 'manual' | 'scheduled' | 'debounced' | 'quit' | 'resume' | 'online' | 'focus' = 'manual'
+  ): Promise<SyncPipelineRunResult> {
+    const cfg = this.deps.getConfig()
+    const token = this.deps.getToken()
+    const startedAt = Date.now()
+    let retriedLock = false
+
+    while (true) {
+      try {
+        return await this.runOnce(trigger)
+      } catch (err) {
+        const classified = classifySyncError(err, {
+          isOnline: this.deps.isOnline ? this.deps.isOnline() : undefined,
+          token
+        })
+
+        // Retry once after force-cleaning index.lock when a lock error is encountered
+        if (classified.kind === 'lock' && !retriedLock) {
+          retriedLock = true
+          const lockPath = path.join(this.deps.db.paths.root, '.git', 'index.lock')
+          if (fs.existsSync(lockPath)) {
+            try {
+              fs.unlinkSync(lockPath)
+            } catch {
+              // ignore
+            }
+          }
+          continue
+        }
+
+        const counts = await this.getAheadBehind(cfg, token)
+        this.deps.db.addSyncLog({
+          status: 'error',
+          message: classified.userMessage,
+          durationMs: Date.now() - startedAt
+        })
+
+        return {
+          ok: false,
+          status: 'error',
+          message: classified.userMessage,
+          errorKind: classified.kind,
+          ahead: counts.ahead,
+          behind: counts.behind
+        }
+      }
+    }
+  }
+
+  public async compressGitHistory(): Promise<{ ok: boolean; message: string; savedBytes: number }> {
+    const db = this.deps.db
+    const cfg = this.deps.getConfig()
+    const token = this.deps.getToken()
+    const opts = this.gitOpts(cfg, token)
+
+    try {
+      const beforeBytes = db.getStats().gitBytes
+      const branch = await this.preflight(cfg, token)
+
+      await this.ensureSnapshotUpToDate(cfg, true)
+      if (cfg.mirrorExportsMd) {
+        db.exportMirrorMarkdown()
+      }
+
+      const tempBranch = `compact-${Date.now()}`
+      await runGit(['checkout', '--orphan', tempBranch], opts)
+      const pathsToAdd = ['data/notes.sqlite', '.gitignore']
+      if (fs.existsSync(db.paths.assetsDir)) pathsToAdd.push('assets')
+      if (cfg.mirrorExportsMd && fs.existsSync(db.paths.exportsDir)) pathsToAdd.push('exports')
+
+      await runGit(['add', '-A', '--', ...pathsToAdd], opts)
+      await runGit(
+        ['commit', '-m', `chore(${db.deviceName}): compact sqlite history snapshot`],
+        opts
+      )
+      await runGit(['branch', '-M', tempBranch, branch], opts)
+      await runGit(['gc', '--prune=now', '--aggressive'], opts)
+
+      if (cfg.remoteUrl.trim()) {
+        await runGit(['push', '--force-with-lease', 'origin', branch], opts, true)
+      }
+
+      const afterBytes = db.getStats().gitBytes
+      const savedBytes = Math.max(0, beforeBytes - afterBytes)
+      const msg = `同步历史压缩完成，释放约 ${(savedBytes / 1024 / 1024).toFixed(2)} MB`
+      db.addSyncLog({
+        status: 'success',
+        commitHash: await this.getCurrentHeadHash(opts),
+        message: msg,
+        durationMs: 0
+      })
+      return { ok: true, message: msg, savedBytes }
+    } catch (err) {
+      const classified = classifySyncError(err, { token })
+      return { ok: false, message: `压缩失败：${classified.userMessage}`, savedBytes: 0 }
+    }
+  }
+}
+
+function readSqliteDataVersion(dbPath: string): number | null {
+  let conn: Database.Database | null = null
+  try {
+    conn = new Database(dbPath, { readonly: true, fileMustExist: true })
+    const row = conn
+      .prepare(`SELECT value FROM app_meta WHERE key = 'data_version'`)
+      .get() as { value: string } | undefined
+    return row ? parseInt(row.value, 10) : null
+  } catch {
+    return null
+  } finally {
+    try {
+      conn?.close()
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function combineMergeReports(a: MergeReport | null, b: MergeReport): MergeReport {
+  if (!a) return b
+  return {
+    insertedNotes: a.insertedNotes + b.insertedNotes,
+    updatedNotes: a.updatedNotes + b.updatedNotes,
+    conflictCopiesCreated: a.conflictCopiesCreated + b.conflictCopiesCreated,
+    mergedFolders: a.mergedFolders + b.mergedFolders,
+    mergedTags: a.mergedTags + b.mergedTags,
+    mergedAttachments: a.mergedAttachments + b.mergedAttachments,
+    conflictNoteTitles: [...a.conflictNoteTitles, ...b.conflictNoteTitles]
+  }
+}

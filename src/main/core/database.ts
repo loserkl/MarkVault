@@ -5,18 +5,22 @@ import Database from 'better-sqlite3'
 import { ulid } from 'ulid'
 import type {
   Attachment,
+  ConflictPair,
+  ConflictResolution,
   Folder,
   HealthCheckReport,
   LocalBackupInfo,
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
   SearchResult,
   SyncLog,
   SyncLogStatus,
   Tag,
+  UpdateNoteResult,
   VaultStats
 } from '../../shared/types'
 import {
@@ -66,6 +70,13 @@ export function getVaultPaths(vaultRoot: string): VaultPaths {
     searchDb: path.join(localDir, 'search_fts.sqlite'),
     gitignore: path.join(root, '.gitignore')
   }
+}
+
+/**
+ * Strip a trailing "[冲突副本 - device time]" suffix from a note title.
+ */
+export function stripConflictSuffix(title: string): string {
+  return title.replace(/\s*\[冲突副本[^\]]*\]\s*$/u, '').trim()
 }
 
 /**
@@ -344,6 +355,153 @@ flowchart LR
   }
 
   /**
+   * Flush WAL frames passively so external read-only connections (e.g. SyncWorker) see latest pages.
+   */
+  public checkpointWal(): void {
+    try {
+      this.db.pragma('wal_checkpoint(PASSIVE)')
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Lightweight fingerprint of every note row (including tombstones) used to compute
+   * exactly which notes changed after loading a synced database.
+   */
+  public getNoteFingerprints(): Map<string, string> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, content_hash, is_deleted, updated_at, revision, folder_id, title, is_pinned, is_favorite FROM notes`
+      )
+      .all() as Array<{
+      id: string
+      content_hash: string
+      is_deleted: number
+      updated_at: number
+      revision: number
+      folder_id: string | null
+      title: string
+      is_pinned: number
+      is_favorite: number
+    }>
+    const map = new Map<string, string>()
+    for (const r of rows) {
+      map.set(
+        r.id,
+        `${r.content_hash}|${r.is_deleted}|${r.revision}|${r.updated_at}|${r.folder_id ?? ''}|${r.title}|${r.is_pinned}|${r.is_favorite}`
+      )
+    }
+    return map
+  }
+
+  /**
+   * Write a transactionally consistent copy of the live working database to `targetPath`
+   * WITHOUT touching last_snapshot_version (used for the second-stage sync merge).
+   */
+  public vacuumWorkingInto(targetPath: string): void {
+    fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+    if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath)
+    const escaped = targetPath.replace(/'/g, "''")
+    this.db.exec(`VACUUM INTO '${escaped}'`)
+  }
+
+  /**
+   * Atomically replace working.sqlite with a verified SQLite file produced by sync integration.
+   * - Verifies full integrity BEFORE touching the live database.
+   * - Saves a rolling pre-sync backup into `.local/backups/` (and keeps an instant rollback target).
+   * - Incrementally refreshes FTS5 only for changed notes (falls back to full rebuild for > 200 changes).
+   * Callers MUST hold the WriteGate exclusive lock.
+   */
+  public swapWorkingDatabaseFromFile(
+    sourcePath: string,
+    backupTag = 'pre-sync'
+  ): { changedNoteIds: string[] } {
+    const check = verifySqliteFile(sourcePath, true, true)
+    if (!check.ok) {
+      throw new Error(`同步结果完整性校验未通过，已保留本地数据库不变: ${check.detail}`)
+    }
+
+    const before = this.getNoteFingerprints()
+
+    // Save a verified rolling backup of the previous working state before swapping
+    let rollbackPath: string | null = null
+    try {
+      const info = this.createLocalBackup(backupTag)
+      rollbackPath = info.fullPath
+    } catch {
+      // ignore if current working db is empty
+    }
+
+    // Stage the replacement next to working.sqlite so final swap is same-volume rename
+    const stagedPath = `${this.paths.workingDb}.swap-${Date.now()}.tmp`
+    if (fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath)
+    fs.copyFileSync(sourcePath, stagedPath)
+
+    try {
+      this.db.close()
+    } catch {
+      // ignore
+    }
+
+    try {
+      for (const suffix of ['-wal', '-shm']) {
+        const target = this.paths.workingDb + suffix
+        if (fs.existsSync(target)) fs.unlinkSync(target)
+      }
+      if (fs.existsSync(this.paths.workingDb)) fs.unlinkSync(this.paths.workingDb)
+      fs.renameSync(stagedPath, this.paths.workingDb)
+    } catch (err) {
+      if (!fs.existsSync(this.paths.workingDb) && rollbackPath && fs.existsSync(rollbackPath)) {
+        fs.copyFileSync(rollbackPath, this.paths.workingDb)
+      }
+      this.reopenWorkingConnection()
+      throw err
+    }
+
+    this.reopenWorkingConnection()
+
+    const currentVer = this.getDataVersion()
+    this.setMeta('last_snapshot_version', String(currentVer))
+
+    const after = this.getNoteFingerprints()
+    const changedNoteIds: string[] = []
+    for (const id of new Set([...before.keys(), ...after.keys()])) {
+      if (before.get(id) !== after.get(id)) {
+        changedNoteIds.push(id)
+      }
+    }
+
+    if (changedNoteIds.length > 200 || before.size === 0) {
+      this.rebuildFtsIndex()
+    } else {
+      for (const noteId of changedNoteIds) {
+        if (after.has(noteId)) {
+          this.upsertNoteFts(noteId)
+        } else {
+          this.deleteNoteFromFts(noteId)
+        }
+      }
+    }
+
+    return { changedNoteIds }
+  }
+
+  /** Mark the current working data_version as fully captured by data/notes.sqlite. */
+  public markSnapshotCurrent(): void {
+    this.setMeta('last_snapshot_version', String(this.getDataVersion()))
+  }
+
+  private reopenWorkingConnection(): void {
+    this.db = new Database(this.paths.workingDb)
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('synchronous = NORMAL')
+    this.db.pragma('foreign_keys = OFF')
+    this.db.pragma('busy_timeout = 5000')
+    this.db.exec(MAIN_DB_SCHEMA_SQL)
+  }
+
+  /**
    * Atomically reload the working database from data/notes.sqlite after a Git pull or merge.
    */
   public reloadFromSnapshot(): void {
@@ -365,13 +523,7 @@ flowchart LR
     }
     fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
 
-    this.db = new Database(this.paths.workingDb)
-    this.db.pragma('journal_mode = WAL')
-    this.db.pragma('synchronous = NORMAL')
-    this.db.pragma('foreign_keys = OFF')
-    this.db.pragma('busy_timeout = 5000')
-    this.db.exec(MAIN_DB_SCHEMA_SQL)
-
+    this.reopenWorkingConnection()
     const currentVer = this.getDataVersion()
     this.setMeta('last_snapshot_version', String(currentVer))
     this.rebuildFtsIndex()
@@ -894,16 +1046,13 @@ flowchart LR
     return this.getNote(id)!
   }
 
+  public updateNote(id: string, patch: NoteUpdatePatch): Note
+  public updateNote(id: string, patch: NoteUpdatePatch, baseRevision: number): UpdateNoteResult
   public updateNote(
     id: string,
-    patch: {
-      title?: string
-      contentMd?: string
-      folderId?: string | null
-      isPinned?: boolean
-      isFavorite?: boolean
-    }
-  ): Note {
+    patch: NoteUpdatePatch,
+    baseRevision?: number
+  ): Note | UpdateNoteResult {
     const existing = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as
       | NoteRow
       | undefined
@@ -927,8 +1076,63 @@ flowchart LR
       isPinned !== existing.is_pinned ||
       isFavorite !== existing.is_favorite
 
+    // Optimistic concurrency guard (B5):
+    // When baseRevision is supplied and stale with differing content, NEVER overwrite the newer note;
+    // preserve the incoming edit as a conflict copy linked to the original note.
+    if (baseRevision !== undefined && baseRevision !== existing.revision && contentChanged) {
+      const d = new Date(now)
+      const pad = (n: number) => String(n).padStart(2, '0')
+      const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`
+      const conflictId = ulid()
+      const conflictTitle = `${title || existing.title || '无标题笔记'} [冲突副本 - ${this.deviceName} ${stamp}]`
+      const conflictHash = sha256String(`${conflictTitle}\n${contentMd}`)
+
+      this.db
+        .prepare(
+          `INSERT INTO notes (
+            id, folder_id, title, content_md, summary, content_hash, revision,
+            word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+            is_deleted, deleted_at, created_at, updated_at, updated_by
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, 1, ?, 0, NULL, ?, ?, ?)`
+        )
+        .run(
+          conflictId,
+          folderId,
+          conflictTitle,
+          contentMd,
+          summary,
+          conflictHash,
+          wordCount,
+          isFavorite,
+          existing.id,
+          now,
+          now,
+          this.deviceName
+        )
+
+      // Clone active tags to the conflict copy
+      const existingTags = this.getTagsForNote(existing.id)
+      for (const tag of existingTags) {
+        this.addTagToNote(conflictId, tag.id)
+      }
+      this.syncNoteAttachmentRefs(conflictId, contentMd, now)
+      this.upsertNoteFts(conflictId)
+      this.bumpDataVersion()
+      this.recordNoteVersion(conflictId, conflictTitle, contentMd, wordCount, '并发保存冲突副本', true)
+
+      const latest = this.getNote(id)!
+      const conflictCopy = this.getNote(conflictId)!
+      return {
+        status: 'conflict',
+        note: latest,
+        conflictCopyId: conflictId,
+        conflictCopy
+      }
+    }
+
     if (!contentChanged && !metaChanged) {
-      return this.getNote(id)!
+      const current = this.getNote(id)!
+      return baseRevision !== undefined ? { status: 'ok', note: current } : current
     }
 
     const nextRevision = contentChanged ? existing.revision + 1 : existing.revision
@@ -963,7 +1167,8 @@ flowchart LR
     this.upsertNoteFts(id)
     this.bumpDataVersion()
 
-    return this.getNote(id)!
+    const updated = this.getNote(id)!
+    return baseRevision !== undefined ? { status: 'ok', note: updated } : updated
   }
 
   public softDeleteNote(id: string): void {
@@ -1025,14 +1230,93 @@ flowchart LR
       return
     }
     const now = Date.now()
-    this.db
-      .prepare(
-        `UPDATE notes
-         SET is_conflict_copy = 0, conflict_source_id = NULL, updated_at = ?, updated_by = ?
-         WHERE id = ?`
-      )
-      .run(now, this.deviceName, conflictNoteId)
+    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(conflictNoteId) as
+      | NoteRow
+      | undefined
+    const cleanTitle = row ? stripConflictSuffix(row.title) : null
+    if (row && cleanTitle && cleanTitle !== row.title) {
+      this.db
+        .prepare(
+          `UPDATE notes
+           SET is_conflict_copy = 0, conflict_source_id = NULL, title = ?, content_hash = ?, updated_at = ?, updated_by = ?
+           WHERE id = ?`
+        )
+        .run(cleanTitle, sha256String(`${cleanTitle}\n${row.content_md}`), now, this.deviceName, conflictNoteId)
+      this.upsertNoteFts(conflictNoteId)
+    } else {
+      this.db
+        .prepare(
+          `UPDATE notes
+           SET is_conflict_copy = 0, conflict_source_id = NULL, updated_at = ?, updated_by = ?
+           WHERE id = ?`
+        )
+        .run(now, this.deviceName, conflictNoteId)
+    }
     this.bumpDataVersion()
+  }
+
+  // ==================== Optimistic Concurrency & Conflict Center ====================
+
+  /**
+   * Revision-checked note update (optimistic concurrency).
+   * Delegates to `updateNote(id, patch, baseRevision)` so there is one single source of truth.
+   */
+  public updateNoteChecked(
+    id: string,
+    patch: NoteUpdatePatch,
+    baseRevision?: number
+  ): UpdateNoteResult {
+    if (typeof baseRevision === 'number') {
+      return this.updateNote(id, patch, baseRevision)
+    }
+    return { status: 'ok', note: this.updateNote(id, patch) }
+  }
+
+  public getConflictPair(copyId: string): ConflictPair | null {
+    const copy = this.getNote(copyId)
+    if (!copy) return null
+    const row = this.db
+      .prepare(`SELECT conflict_source_id FROM notes WHERE id = ?`)
+      .get(copyId) as { conflict_source_id: string | null } | undefined
+    const original = row?.conflict_source_id ? this.getNote(row.conflict_source_id) : null
+    return { copy, original: original && !original.isDeleted ? original : original }
+  }
+
+  /**
+   * Resolve a conflict copy against its original note. Every destructive path records a
+   * note version first so the user can always roll back via the history time machine.
+   */
+  public resolveConflictPair(copyId: string, resolution: ConflictResolution): Note | null {
+    const pair = this.getConflictPair(copyId)
+    if (!pair) throw new Error(`Conflict copy not found: ${copyId}`)
+    const { copy, original } = pair
+
+    if (resolution === 'keep_both' || !original) {
+      this.resolveConflictCopy(copyId, 'keep_as_normal')
+      return this.getNote(copyId)
+    }
+
+    if (resolution === 'keep_original') {
+      this.recordNoteVersion(copy.id, copy.title, copy.contentMd, copy.wordCount, '冲突处理前备份', true)
+      this.softDeleteNote(copyId)
+      return this.getNote(original.id)
+    }
+
+    // use_copy: protect original first, then write copy content into original
+    this.recordNoteVersion(
+      original.id,
+      original.title,
+      original.contentMd,
+      original.wordCount,
+      '冲突处理前备份',
+      true
+    )
+    const updated = this.updateNote(original.id, {
+      title: stripConflictSuffix(copy.title) || original.title,
+      contentMd: copy.contentMd
+    })
+    this.softDeleteNote(copyId)
+    return updated
   }
 
   public duplicateNote(id: string): Note {

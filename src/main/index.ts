@@ -16,14 +16,17 @@ import {
 import { pathToFileURL } from 'url'
 import type {
   CloneVaultParams,
+  ConflictResolution,
   GitAuthType,
   GitConfigUpdate,
   NoteQueryFilter,
+  NoteUpdatePatch,
   ThemeMode
 } from '../shared/types'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
+import { WriteGate } from './sync/writeGate'
 import {
   exportNoteTablesToCsvFile,
   exportNoteToDocxFile,
@@ -68,7 +71,30 @@ let mainWindow: BrowserWindow | null = null
 let configStore: ConfigStore
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
+let activeWriteGate: WriteGate = new WriteGate()
 let isQuitting = false
+const pendingFlushResolvers = new Map<string, () => void>()
+
+function runDbWrite<T>(fn: () => Promise<T> | T): Promise<T> {
+  return activeWriteGate.runWrite(fn)
+}
+
+function requestRendererFlush(): Promise<void> {
+  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve()
+  const requestId = `flush-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingFlushResolvers.delete(requestId)
+      resolve()
+    }, 1500)
+    pendingFlushResolvers.set(requestId, () => {
+      clearTimeout(timer)
+      pendingFlushResolvers.delete(requestId)
+      resolve()
+    })
+    sendToRenderer('sync:flush-request', requestId)
+  })
+}
 
 function createOsCryptoAdapter(): SecretCryptoAdapter {
   return {
@@ -114,19 +140,23 @@ function openVault(vaultPath: string): { vaultPath: string } {
   closeActiveVault()
 
   const appCfg = configStore.getAppConfig()
+  activeWriteGate = new WriteGate()
   activeDb = new VaultDatabase(resolved, appCfg.deviceName)
   configStore.setCurrentVaultPath(resolved)
 
   activeSync = new GitSyncService({
     db: activeDb,
+    writeGate: activeWriteGate,
     getConfig: () => configStore.getGitConfig(resolved),
     getToken: () => configStore.getDecryptedGitToken(resolved),
     onStatusChange: (status) => {
       sendToRenderer('sync:status-changed', status)
     },
-    onDatabaseReloaded: () => {
-      sendToRenderer('vault:reloaded')
-    }
+    onDatabaseReloaded: (payload) => {
+      sendToRenderer('vault:reloaded', payload)
+    },
+    requestRendererFlush,
+    isOnline: () => net.isOnline()
   })
   activeSync.startScheduler()
   sendToRenderer('sync:status-changed', activeSync.getStatus())
@@ -355,12 +385,14 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle('vault:stats', () => requireDb().getStats())
 
-  ipcMain.handle('vault:cleanup-orphans', () => {
-    const db = requireDb()
-    const res = db.cleanupOrphanAttachments()
-    if (res.removedFiles > 0) activeSync?.notifyLocalChange()
-    return res
-  })
+  ipcMain.handle('vault:cleanup-orphans', () =>
+    runDbWrite(() => {
+      const db = requireDb()
+      const res = db.cleanupOrphanAttachments()
+      if (res.removedFiles > 0) activeSync?.notifyLocalChange()
+      return res
+    })
+  )
 
   ipcMain.handle('vault:health-check', () => requireDb().runHealthCheck())
 
@@ -391,32 +423,40 @@ function registerIpcHandlers(): void {
       if (res.canceled || res.filePaths.length === 0) return null
       targetPath = res.filePaths[0]
     }
-    db.restoreFromSqliteBackup(targetPath)
-    activeSync?.notifyLocalChange()
-    sendToRenderer('vault:reloaded')
+    await runDbWrite(() => {
+      db.restoreFromSqliteBackup(targetPath!)
+      activeSync?.notifyLocalChange()
+    })
+    sendToRenderer('vault:reloaded', { changedNoteIds: [] })
     return { restoredFrom: targetPath }
   })
 
   // ==================== Folders ====================
   ipcMain.handle('folders:list', () => requireDb().listFolders())
 
-  ipcMain.handle('folders:create', (_e, name: string, parentId: string | null) => {
-    const folder = requireDb().createFolder(name, parentId)
-    activeSync?.notifyLocalChange()
-    return folder
-  })
+  ipcMain.handle('folders:create', (_e, name: string, parentId: string | null) =>
+    runDbWrite(() => {
+      const folder = requireDb().createFolder(name, parentId)
+      activeSync?.notifyLocalChange()
+      return folder
+    })
+  )
 
-  ipcMain.handle('folders:rename', (_e, id: string, name: string) => {
-    const folder = requireDb().renameFolder(id, name)
-    activeSync?.notifyLocalChange()
-    return folder
-  })
+  ipcMain.handle('folders:rename', (_e, id: string, name: string) =>
+    runDbWrite(() => {
+      const folder = requireDb().renameFolder(id, name)
+      activeSync?.notifyLocalChange()
+      return folder
+    })
+  )
 
-  ipcMain.handle('folders:delete', (_e, id: string) => {
-    requireDb().deleteFolder(id)
-    activeSync?.notifyLocalChange()
-    return true
-  })
+  ipcMain.handle('folders:delete', (_e, id: string) =>
+    runDbWrite(() => {
+      requireDb().deleteFolder(id)
+      activeSync?.notifyLocalChange()
+      return true
+    })
+  )
 
   // ==================== Notes ====================
   ipcMain.handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
@@ -425,81 +465,109 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(
     'notes:create',
-    (_e, input: { folderId?: string | null; title?: string; contentMd?: string }) => {
-      const note = requireDb().createNote(input)
-      activeSync?.notifyLocalChange()
-      return note
-    }
+    (_e, input: { folderId?: string | null; title?: string; contentMd?: string }) =>
+      runDbWrite(() => {
+        const note = requireDb().createNote(input)
+        activeSync?.notifyLocalChange()
+        return note
+      })
   )
 
-  ipcMain.handle(
-    'notes:update',
-    (
-      _e,
-      id: string,
-      patch: {
-        title?: string
-        contentMd?: string
-        folderId?: string | null
-        isPinned?: boolean
-        isFavorite?: boolean
-      }
-    ) => {
+  ipcMain.handle('notes:update', (_e, id: string, patch: NoteUpdatePatch) =>
+    runDbWrite(() => {
       const note = requireDb().updateNote(id, patch)
       activeSync?.notifyLocalChange()
       return note
-    }
+    })
   )
 
-  ipcMain.handle('notes:delete', (_e, id: string) => {
-    requireDb().softDeleteNote(id)
-    activeSync?.notifyLocalChange()
-    return true
-  })
+  ipcMain.handle(
+    'notes:update-checked',
+    (_e, id: string, patch: NoteUpdatePatch, baseRevision?: number) =>
+      runDbWrite(() => {
+        const res = requireDb().updateNoteChecked(id, patch, baseRevision)
+        activeSync?.notifyLocalChange()
+        return res
+      })
+  )
 
-  ipcMain.handle('notes:restore', (_e, id: string) => {
-    const note = requireDb().restoreNote(id)
-    activeSync?.notifyLocalChange()
-    return note
-  })
+  ipcMain.handle('notes:delete', (_e, id: string) =>
+    runDbWrite(() => {
+      requireDb().softDeleteNote(id)
+      activeSync?.notifyLocalChange()
+      return true
+    })
+  )
 
-  ipcMain.handle('notes:empty-trash', () => {
-    const count = requireDb().emptyTrash()
-    activeSync?.notifyLocalChange()
-    return count
-  })
+  ipcMain.handle('notes:restore', (_e, id: string) =>
+    runDbWrite(() => {
+      const note = requireDb().restoreNote(id)
+      activeSync?.notifyLocalChange()
+      return note
+    })
+  )
+
+  ipcMain.handle('notes:empty-trash', () =>
+    runDbWrite(() => {
+      const count = requireDb().emptyTrash()
+      activeSync?.notifyLocalChange()
+      return count
+    })
+  )
 
   ipcMain.handle(
     'notes:resolve-conflict',
-    (_e, conflictNoteId: string, action: 'keep_as_normal' | 'delete') => {
-      requireDb().resolveConflictCopy(conflictNoteId, action)
-      activeSync?.notifyLocalChange()
-      return true
-    }
+    (_e, conflictNoteId: string, action: 'keep_as_normal' | 'delete') =>
+      runDbWrite(() => {
+        requireDb().resolveConflictCopy(conflictNoteId, action)
+        activeSync?.notifyLocalChange()
+        return true
+      })
   )
+
+  ipcMain.handle('conflict:get-pair', (_e, copyId: string) =>
+    requireDb().getConflictPair(copyId)
+  )
+
+  ipcMain.handle('conflict:resolve', (_e, copyId: string, resolution: ConflictResolution) =>
+    runDbWrite(() => {
+      const note = requireDb().resolveConflictPair(copyId, resolution)
+      activeSync?.notifyLocalChange()
+      return { note }
+    })
+  )
+
+  ipcMain.handle('shell:show-item-in-folder', (_e, filePath: string) => {
+    shell.showItemInFolder(filePath)
+    return true
+  })
 
   ipcMain.handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
 
-  ipcMain.handle('notes:duplicate', (_e, id: string) => {
-    const copy = requireDb().duplicateNote(id)
-    activeSync?.notifyLocalChange()
-    return copy
-  })
+  ipcMain.handle('notes:duplicate', (_e, id: string) =>
+    runDbWrite(() => {
+      const copy = requireDb().duplicateNote(id)
+      activeSync?.notifyLocalChange()
+      return copy
+    })
+  )
 
   ipcMain.handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
 
-  ipcMain.handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) => {
-    const db = requireDb()
-    const existing = db.findNoteByTitle(title)
-    if (existing) return { note: existing, created: false }
-    const created = db.createNote({
-      folderId,
-      title: title.trim() || '无标题笔记',
-      contentMd: `# ${title.trim()}\n\n`
+  ipcMain.handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) =>
+    runDbWrite(() => {
+      const db = requireDb()
+      const existing = db.findNoteByTitle(title)
+      if (existing) return { note: existing, created: false }
+      const created = db.createNote({
+        folderId,
+        title: title.trim() || '无标题笔记',
+        contentMd: `# ${title.trim()}\n\n`
+      })
+      activeSync?.notifyLocalChange()
+      return { note: created, created: true }
     })
-    activeSync?.notifyLocalChange()
-    return { note: created, created: true }
-  })
+  )
 
   ipcMain.handle('clipboard:write-rich', (_e, html: string, text: string) => {
     clipboard.write({ html, text })
@@ -512,51 +580,62 @@ function registerIpcHandlers(): void {
     requireDb().saveManualNoteVersion(noteId, reason)
   )
 
-  ipcMain.handle('notes:restore-version', (_e, noteId: string, versionId: number) => {
-    const note = requireDb().restoreNoteVersion(noteId, versionId)
-    activeSync?.notifyLocalChange()
-    return note
-  })
+  ipcMain.handle('notes:restore-version', (_e, noteId: string, versionId: number) =>
+    runDbWrite(() => {
+      const note = requireDb().restoreNoteVersion(noteId, versionId)
+      activeSync?.notifyLocalChange()
+      return note
+    })
+  )
 
   // ==================== Tags ====================
   ipcMain.handle('tags:list', () => requireDb().listTags())
 
-  ipcMain.handle('tags:create-and-attach', (_e, noteId: string, tagName: string, color?: string) => {
-    const db = requireDb()
-    const tag = db.createOrGetTag(tagName, color)
-    db.addTagToNote(noteId, tag.id)
-    activeSync?.notifyLocalChange()
-    return tag
-  })
+  ipcMain.handle('tags:create-and-attach', (_e, noteId: string, tagName: string, color?: string) =>
+    runDbWrite(() => {
+      const db = requireDb()
+      const tag = db.createOrGetTag(tagName, color)
+      db.addTagToNote(noteId, tag.id)
+      activeSync?.notifyLocalChange()
+      return tag
+    })
+  )
 
-  ipcMain.handle('tags:detach', (_e, noteId: string, tagId: string) => {
-    requireDb().removeTagFromNote(noteId, tagId)
-    activeSync?.notifyLocalChange()
-    return true
-  })
+  ipcMain.handle('tags:detach', (_e, noteId: string, tagId: string) =>
+    runDbWrite(() => {
+      requireDb().removeTagFromNote(noteId, tagId)
+      activeSync?.notifyLocalChange()
+      return true
+    })
+  )
 
-  ipcMain.handle('tags:rename', (_e, tagId: string, newName: string, color?: string) => {
-    const tag = requireDb().renameTag(tagId, newName, color)
-    activeSync?.notifyLocalChange()
-    return tag
-  })
+  ipcMain.handle('tags:rename', (_e, tagId: string, newName: string, color?: string) =>
+    runDbWrite(() => {
+      const tag = requireDb().renameTag(tagId, newName, color)
+      activeSync?.notifyLocalChange()
+      return tag
+    })
+  )
 
-  ipcMain.handle('tags:delete', (_e, tagId: string) => {
-    requireDb().deleteTag(tagId)
-    activeSync?.notifyLocalChange()
-    return true
-  })
+  ipcMain.handle('tags:delete', (_e, tagId: string) =>
+    runDbWrite(() => {
+      requireDb().deleteTag(tagId)
+      activeSync?.notifyLocalChange()
+      return true
+    })
+  )
 
   // ==================== Attachments (Clipboard Paste / Image Insert) ====================
   ipcMain.handle(
     'attachments:save-buffer',
-    (_e, dataBase64: string, originalName: string, mimeType?: string) => {
-      const db = requireDb()
-      const buf = Buffer.from(dataBase64, 'base64')
-      const att = db.saveAttachmentBuffer(buf, originalName, mimeType)
-      activeSync?.notifyLocalChange()
-      return att
-    }
+    (_e, dataBase64: string, originalName: string, mimeType?: string) =>
+      runDbWrite(() => {
+        const db = requireDb()
+        const buf = Buffer.from(dataBase64, 'base64')
+        const att = db.saveAttachmentBuffer(buf, originalName, mimeType)
+        activeSync?.notifyLocalChange()
+        return att
+      })
   )
 
   ipcMain.handle('attachments:pick-and-save', async () => {
@@ -567,12 +646,14 @@ function registerIpcHandlers(): void {
       filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return []
-    const saved = res.filePaths.map((fp) => {
-      const buf = fs.readFileSync(fp)
-      return db.saveAttachmentBuffer(buf, path.basename(fp))
+    return runDbWrite(() => {
+      const saved = res.filePaths.map((fp) => {
+        const buf = fs.readFileSync(fp)
+        return db.saveAttachmentBuffer(buf, path.basename(fp))
+      })
+      activeSync?.notifyLocalChange()
+      return saved
     })
-    activeSync?.notifyLocalChange()
-    return saved
   })
 
   // ==================== Import / Export ====================
@@ -594,9 +675,11 @@ function registerIpcHandlers(): void {
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const out = await importAnySupportedPaths(db, res.filePaths, targetFolderId)
-    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-    return out
+    return runDbWrite(async () => {
+      const out = await importAnySupportedPaths(db, res.filePaths, targetFolderId)
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    })
   })
 
   ipcMain.handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
@@ -607,9 +690,11 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Word 文档', extensions: ['docx', 'doc'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const out = await importWordFiles(db, res.filePaths, targetFolderId)
-    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-    return out
+    return runDbWrite(async () => {
+      const out = await importWordFiles(db, res.filePaths, targetFolderId)
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    })
   })
 
   ipcMain.handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
@@ -620,9 +705,11 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xls', 'csv', 'tsv'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const out = await importExcelOrCsvFiles(db, res.filePaths, targetFolderId)
-    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-    return out
+    return runDbWrite(async () => {
+      const out = await importExcelOrCsvFiles(db, res.filePaths, targetFolderId)
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    })
   })
 
   ipcMain.handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
@@ -633,9 +720,11 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const out = await importPdfFiles(db, res.filePaths, targetFolderId)
-    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-    return out
+    return runDbWrite(async () => {
+      const out = await importPdfFiles(db, res.filePaths, targetFolderId)
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    })
   })
 
   ipcMain.handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
@@ -646,24 +735,26 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'HTML / RTF', extensions: ['html', 'htm', 'rtf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    const htmlPaths = res.filePaths.filter((p) => /\.html?$/i.test(p))
-    const rtfPaths = res.filePaths.filter((p) => /\.rtf$/i.test(p))
-    const importedNotes = []
-    let extractedImages = 0
-    const warnings: string[] = []
-    if (htmlPaths.length > 0) {
-      const r = await importHtmlFiles(db, htmlPaths, targetFolderId)
-      importedNotes.push(...r.importedNotes)
-      extractedImages += r.extractedImages
-      warnings.push(...r.warnings)
-    }
-    if (rtfPaths.length > 0) {
-      const r = await importRtfFiles(db, rtfPaths, targetFolderId)
-      importedNotes.push(...r.importedNotes)
-      warnings.push(...r.warnings)
-    }
-    if (importedNotes.length > 0) activeSync?.notifyLocalChange()
-    return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    return runDbWrite(async () => {
+      const htmlPaths = res.filePaths.filter((p) => /\.html?$/i.test(p))
+      const rtfPaths = res.filePaths.filter((p) => /\.rtf$/i.test(p))
+      const importedNotes = []
+      let extractedImages = 0
+      const warnings: string[] = []
+      if (htmlPaths.length > 0) {
+        const r = await importHtmlFiles(db, htmlPaths, targetFolderId)
+        importedNotes.push(...r.importedNotes)
+        extractedImages += r.extractedImages
+        warnings.push(...r.warnings)
+      }
+      if (rtfPaths.length > 0) {
+        const r = await importRtfFiles(db, rtfPaths, targetFolderId)
+        importedNotes.push(...r.importedNotes)
+        warnings.push(...r.warnings)
+      }
+      if (importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    })
   })
 
   ipcMain.handle(
@@ -676,11 +767,13 @@ function registerIpcHandlers(): void {
         filters: [{ name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
-        localizeRemoteImages
+      return runDbWrite(async () => {
+        const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
+          localizeRemoteImages
+        })
+        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+        return out
       })
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
     }
   )
 
@@ -693,22 +786,25 @@ function registerIpcHandlers(): void {
         properties: ['openDirectory']
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      const out = await importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
-        localizeRemoteImages
+      return runDbWrite(async () => {
+        const out = await importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
+          localizeRemoteImages
+        })
+        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+        return out
       })
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
     }
   )
 
   ipcMain.handle(
     'import:dropped-paths',
-    async (_e, filePaths: string[], targetFolderId: string | null) => {
-      const db = requireDb()
-      const out = await importAnySupportedPaths(db, filePaths, targetFolderId)
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return out
-    }
+    async (_e, filePaths: string[], targetFolderId: string | null) =>
+      runDbWrite(async () => {
+        const db = requireDb()
+        const out = await importAnySupportedPaths(db, filePaths, targetFolderId)
+        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+        return out
+      })
   )
 
   ipcMain.handle(
@@ -802,6 +898,11 @@ function registerIpcHandlers(): void {
     }
   )
 
+  ipcMain.on('sync:flush-ack', (_e, requestId: string) => {
+    const resolver = pendingFlushResolvers.get(requestId)
+    if (resolver) resolver()
+  })
+
   ipcMain.handle('git:sync-now', async () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.syncNow('manual')
@@ -812,8 +913,14 @@ function registerIpcHandlers(): void {
       return {
         state: 'unconfigured',
         lastSyncedAt: null,
-        lastError: null,
+        lastAttemptAt: null,
+        nextSyncAt: null,
+        nextRetryAt: null,
+        retryAttempt: 0,
+        ahead: 0,
+        behind: 0,
         pendingChanges: false,
+        lastError: null,
         conflictCount: 0,
         currentBranch: 'main'
       }
@@ -892,14 +999,31 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   if (activeDb && activeSync) {
     const cfg = configStore.getGitConfig(activeDb.paths.root)
-    if (cfg.syncOnQuit && activeDb.hasUnsnapshottedChanges()) {
+    if (cfg.syncOnQuit && (activeDb.hasUnsnapshottedChanges() || activeSync.getStatus().ahead > 0)) {
       event.preventDefault()
       isQuitting = true
-      // Quick quit-time sync with a 6s safety timeout so quitting never hangs
-      const timeout = new Promise<void>((resolve) => setTimeout(resolve, 6000))
+      // Quit-time sync with an 8s safety timeout: local snapshot/commit is safe even if remote push times out
+      let timedOut = false
+      const timeout = new Promise<void>((resolve) =>
+        setTimeout(() => {
+          timedOut = true
+          resolve()
+        }, 8000)
+      )
       Promise.race([activeSync.syncNow('quit').then(() => undefined), timeout])
         .catch(() => undefined)
         .finally(() => {
+          if (timedOut && activeDb) {
+            try {
+              activeDb.addSyncLog({
+                status: 'noop',
+                message: '退出时未能上传，下次启动将自动同步',
+                durationMs: 8000
+              })
+            } catch {
+              // ignore
+            }
+          }
           closeActiveVault()
           app.quit()
         })
