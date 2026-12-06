@@ -1,31 +1,82 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#4F46E5"/>
-      <stop offset="55%" stop-color="#4338CA"/>
-      <stop offset="100%" stop-color="#1E1B4B"/>
+    <!-- Soft macOS Dock drop shadow -->
+    <filter id="dockShadow" x="-15%" y="-12%" width="130%" height="132%">
+      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000000" flood-opacity="0.22"/>
+    </filter>
+    <!-- Crisp Porcelain Paper Surface -->
+    <linearGradient id="paperBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#F2F4F8"/>
     </linearGradient>
-    <linearGradient id="glow" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.28"/>
+    <!-- Authentic Apple Sapphire Blue Header Band -->
+    <linearGradient id="appleBlueBand" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2B95FF"/>
+      <stop offset="48%" stop-color="#007AFF"/>
+      <stop offset="100%" stop-color="#005AD6"/>
+    </linearGradient>
+    <!-- Subtle Top Specular Gloss -->
+    <linearGradient id="topGloss" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#38BDF8"/>
-      <stop offset="100%" stop-color="#818CF8"/>
+    <!-- Arrow Blue Gradient -->
+    <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0A84FF"/>
+      <stop offset="100%" stop-color="#0055D4"/>
     </linearGradient>
+    <!-- Exact macOS Big Sur / Sequoia Squircle Clip -->
+    <clipPath id="squircleClip">
+      <rect x="100" y="100" width="824" height="824" rx="185"/>
+    </clipPath>
   </defs>
-  <!-- macOS Big Sur / Sequoia Squircle Background -->
-  <rect x="76" y="76" width="872" height="872" rx="196" fill="url(#bg)"/>
-  <rect x="86" y="86" width="852" height="420" rx="186" fill="url(#glow)"/>
-  <rect x="76" y="76" width="872" height="872" rx="196" fill="none" stroke="#FFFFFF" stroke-opacity="0.18" stroke-width="8"/>
 
-  <!-- Subtle Notebook Page Card -->
-  <rect x="218" y="216" width="588" height="592" rx="92" fill="#FFFFFF" fill-opacity="0.1"/>
+  <!-- Base Squircle with Shadow -->
+  <g filter="url(#dockShadow)">
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#paperBg)"/>
+  </g>
 
-  <!-- Crisp Geometric Markdown "M" Monogram + Down Arrow -->
-  <path d="M292 678 V352 H374 L484 504 L594 352 H676 V678 H598 V474 L484 624 L370 474 V678 Z" fill="#FFFFFF"/>
+  <!-- Clipped Interior -->
+  <g clip-path="url(#squircleClip)">
+    <!-- Subtle Notebook Ruled Lines -->
+    <line x1="168" y1="454" x2="856" y2="454" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
+    <line x1="168" y1="564" x2="856" y2="564" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
+    <line x1="168" y1="674" x2="856" y2="674" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
+    <line x1="168" y1="784" x2="856" y2="784" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
 
-  <!-- Modern Downward Markdown / Vault Sync Accent Badge -->
-  <circle cx="716" cy="680" r="88" fill="url(#accent)"/>
-  <path d="M716 632 V712 M682 680 L716 716 L750 680" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+    <!-- Iconic Apple Blue Header Band -->
+    <rect x="100" y="100" width="824" height="224" fill="url(#appleBlueBand)"/>
+    <rect x="100" y="100" width="824" height="112" fill="url(#topGloss)"/>
+    <!-- Crisp Header Bottom Separator -->
+    <rect x="100" y="324" width="824" height="8" fill="#003D99" fill-opacity="0.16"/>
+
+    <!-- Optically Centered Markdown "M" + Downward Arrow -->
+    <g transform="translate(-18, 0)">
+      <path
+        d="M236 742 V442 H316 L418 590 L520 442 H600 V742 H524 V554 L418 700 L312 554 V742 Z"
+        fill="#1D1D1F"
+      />
+      <path
+        d="M726 471 V708 M656 638 L726 710 L796 638"
+        fill="none"
+        stroke="url(#arrowGrad)"
+        stroke-width="56"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
+    </g>
+  </g>
+
+  <!-- Crisp Hairline Rim for Visibility on Both Light & Dark Surfaces -->
+  <rect
+    x="102"
+    y="102"
+    width="820"
+    height="820"
+    rx="183"
+    fill="none"
+    stroke="#000000"
+    stroke-opacity="0.1"
+    stroke-width="4"
+  />
 </svg>

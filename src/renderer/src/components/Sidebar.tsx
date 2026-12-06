@@ -13,9 +13,16 @@ import {
   Pencil,
   X,
   Check,
-  HardDrive
+  HardDrive,
+  Settings,
+  HelpCircle,
+  Upload,
+  RefreshCw,
+  Sun,
+  Moon,
+  PanelLeftClose
 } from 'lucide-react'
-import type { Folder, Tag, VaultStats } from '@shared/types'
+import type { Folder, SyncStatus, Tag, VaultStats } from '@shared/types'
 
 export type NavSelection =
   | { type: 'all' }
@@ -27,11 +34,15 @@ export type NavSelection =
 
 interface SidebarProps {
   width: number
+  isMac: boolean
+  isDark: boolean
   folders: Folder[]
   tags: Tag[]
   stats: VaultStats | null
+  syncStatus: SyncStatus
   selection: NavSelection
   onSelect: (sel: NavSelection) => void
+  onCollapseSidebar: () => void
   onCreateFolder: (name: string, parentId: string | null) => Promise<void>
   onRenameFolder: (id: string, name: string) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
@@ -40,15 +51,24 @@ interface SidebarProps {
   onDropFilesToFolder: (paths: string[], folderId: string | null) => Promise<void>
   onSwitchVault: () => void
   onOpenVaultInOs: () => void
+  onSyncNow: () => void
+  onOpenImport: () => void
+  onToggleTheme: () => void
+  onOpenHelp: () => void
+  onOpenSettings: () => void
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   width,
+  isMac,
+  isDark,
   folders,
   tags,
   stats,
+  syncStatus,
   selection,
   onSelect,
+  onCollapseSidebar,
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
@@ -56,7 +76,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onMoveNoteToFolder,
   onDropFilesToFolder,
   onSwitchVault,
-  onOpenVaultInOs
+  onOpenVaultInOs,
+  onSyncNow,
+  onOpenImport,
+  onToggleTheme,
+  onOpenHelp,
+  onOpenSettings
 }) => {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [creatingParentId, setCreatingParentId] = useState<string | null | undefined>(undefined)
@@ -96,7 +121,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault()
     e.stopPropagation()
     setDragOverFolderId(null)
-    // Support moving a note into this folder via drag-and-drop!
     const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
     if (draggedNoteId) {
       await onMoveNoteToFolder(draggedNoteId, folderId)
@@ -123,7 +147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div key={folder.id}>
               {renamingId === folder.id ? (
                 <div
-                  className="flex items-center gap-1 py-1 pr-2"
+                  className="flex items-center gap-1 py-1 pr-2.5"
                   style={{ paddingLeft: `${10 + depth * 14}px` }}
                 >
                   <input
@@ -134,17 +158,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       if (e.key === 'Enter') void submitRename()
                       if (e.key === 'Escape') setRenamingId(null)
                     }}
-                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
+                    className="flex-1 min-w-0 text-[12.5px] px-2 py-1 rounded-md border border-[#007AFF] bg-white dark:bg-[#2c2c2e] focus:outline-none select-text"
                   />
                   <button
                     onClick={() => void submitRename()}
-                    className="p-1 text-emerald-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
+                    className="p-1 text-[#007AFF] hover:bg-black/5 dark:hover:bg-white/10 rounded"
                   >
                     <Check className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => setRenamingId(null)}
-                    className="p-1 text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
+                    className="p-1 text-[#86868b] hover:bg-black/5 dark:hover:bg-white/10 rounded"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -159,12 +183,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   onDragLeave={() => setDragOverFolderId(null)}
                   onDrop={(e) => void handleFolderDrop(e, folder.id)}
                   style={{ paddingLeft: `${8 + depth * 14}px` }}
-                  className={`group flex items-center gap-1.5 pr-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-all ${
+                  className={`group flex items-center gap-1.5 pr-2.5 py-[6px] mx-2.5 rounded-[8px] cursor-pointer text-[13px] transition-colors ${
                     isDragTarget
-                      ? 'bg-indigo-100 dark:bg-indigo-900/50 ring-1 ring-indigo-500'
+                      ? 'bg-[#007AFF]/15 ring-1 ring-[#007AFF]'
                       : isSelected
-                        ? 'bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-slate-800/60'
+                        ? 'bg-[#007AFF] text-white font-medium'
+                        : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
                   }`}
                 >
                   <button
@@ -174,23 +198,23 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       toggleExpand(folder.id)
                     }}
                     className={`w-4 h-4 flex items-center justify-center shrink-0 ${
-                      hasChildren ? 'opacity-60 hover:opacity-100' : 'opacity-0 pointer-events-none'
+                      hasChildren ? 'opacity-65 hover:opacity-100' : 'opacity-0 pointer-events-none'
                     }`}
                   >
                     {isExp ? (
-                      <ChevronDown className="w-3.5 h-3.5" />
+                      <ChevronDown className="w-3 h-3" />
                     ) : (
-                      <ChevronRight className="w-3.5 h-3.5" />
+                      <ChevronRight className="w-3 h-3" />
                     )}
                   </button>
                   {isSelected || isExp ? (
                     <FolderOpen
-                      className={`w-4 h-4 shrink-0 ${
-                        isSelected ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'
+                      className={`w-[15px] h-[15px] shrink-0 ${
+                        isSelected ? 'text-white' : 'text-[#007AFF] dark:text-[#0A84FF]'
                       }`}
                     />
                   ) : (
-                    <FolderIcon className="w-4 h-4 shrink-0 text-slate-400" />
+                    <FolderIcon className="w-[15px] h-[15px] shrink-0 text-[#007AFF] dark:text-[#0A84FF]" />
                   )}
                   <span className="truncate flex-1">{folder.name}</span>
 
@@ -202,7 +226,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setCreatingParentId(folder.id)
                         setNewFolderName('')
                       }}
-                      className="p-0.5 rounded hover:bg-slate-300/70 dark:hover:bg-slate-700"
+                      className={`p-0.5 rounded ${
+                        isSelected ? 'hover:bg-white/20' : 'hover:bg-black/10 dark:hover:bg-white/10'
+                      }`}
                     >
                       <FolderPlus className="w-3 h-3" />
                     </button>
@@ -213,7 +239,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         setRenamingId(folder.id)
                         setRenameText(folder.name)
                       }}
-                      className="p-0.5 rounded hover:bg-slate-300/70 dark:hover:bg-slate-700"
+                      className={`p-0.5 rounded ${
+                        isSelected ? 'hover:bg-white/20' : 'hover:bg-black/10 dark:hover:bg-white/10'
+                      }`}
                     >
                       <Pencil className="w-3 h-3" />
                     </button>
@@ -229,15 +257,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
                           void onDeleteFolder(folder.id)
                         }
                       }}
-                      className="p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50 hover:text-rose-600"
+                      className={`p-0.5 rounded ${
+                        isSelected
+                          ? 'hover:bg-white/20'
+                          : 'hover:bg-rose-500/15 hover:text-[#FF3B30]'
+                      }`}
                     >
                       <Trash2 className="w-3 h-3" />
                     </button>
                   </div>
 
                   <span
-                    className={`group-hover:hidden text-[11px] tabular-nums shrink-0 ${
-                      isSelected ? 'text-indigo-600/80 dark:text-indigo-300/80' : 'text-slate-400'
+                    className={`group-hover:hidden text-[11.5px] tabular-nums shrink-0 ${
+                      isSelected ? 'text-white/80' : 'text-[#86868b]'
                     }`}
                   >
                     {folder.noteCount || 0}
@@ -248,7 +280,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {creatingParentId === folder.id && (
                 <div
                   className="flex items-center gap-1 py-1 pr-2.5"
-                  style={{ paddingLeft: `${24 + depth * 14}px` }}
+                  style={{ paddingLeft: `${26 + depth * 14}px` }}
                 >
                   <input
                     autoFocus
@@ -259,11 +291,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
                       if (e.key === 'Enter') void submitCreateFolder()
                       if (e.key === 'Escape') setCreatingParentId(undefined)
                     }}
-                    className="flex-1 min-w-0 text-xs px-2 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-900 focus:outline-none select-text"
+                    className="flex-1 min-w-0 text-[12px] px-2 py-1 rounded-md border border-[#007AFF] bg-white dark:bg-[#2c2c2e] focus:outline-none select-text"
                   />
                   <button
                     onClick={() => void submitCreateFolder()}
-                    className="p-1 text-emerald-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
+                    className="p-1 text-[#007AFF] rounded"
                   >
                     <Check className="w-3.5 h-3.5" />
                   </button>
@@ -279,35 +311,74 @@ export const Sidebar: React.FC<SidebarProps> = ({
   }
 
   const navItemClass = (active: boolean) =>
-    `flex items-center gap-2.5 px-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-all ${
+    `flex items-center gap-2.5 px-2.5 py-[6px] mx-2.5 rounded-[8px] cursor-pointer text-[13px] transition-colors ${
       active
-        ? 'bg-indigo-600/12 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 font-semibold'
-        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/55 dark:hover:bg-slate-800/60'
+        ? 'bg-[#007AFF] text-white font-medium'
+        : 'text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.045] dark:hover:bg-white/[0.06]'
     }`
 
   const vaultName = stats?.vaultPath
     ? stats.vaultPath.split(/[\\/]/).filter(Boolean).pop()
     : '笔记仓库'
 
+  const syncDotClass =
+    syncStatus.state === 'syncing'
+      ? 'bg-[#007AFF] animate-pulse'
+      : syncStatus.state === 'synced'
+        ? 'bg-[#34C759]'
+        : syncStatus.state === 'pending'
+          ? 'bg-[#FF9F0A]'
+          : syncStatus.state === 'error'
+            ? 'bg-[#FF3B30]'
+            : 'bg-[#aeaeb2]'
+
   return (
     <aside
       style={{ width: `${width}px` }}
-      className="shrink-0 h-full flex flex-col bg-[#f6f7f9] dark:bg-[#11151e] border-r border-slate-200/80 dark:border-slate-800/80"
+      className="shrink-0 h-full flex flex-col bg-[#f2f2f7] dark:bg-[#1c1c1e] border-r border-black/[0.08] dark:border-white/[0.08]"
     >
-      <div className="flex-1 overflow-y-auto py-3 space-y-5">
-        {/* Smart Views */}
+      {/* Unified 52px macOS Sidebar Header aligned with Traffic Lights */}
+      <div
+        className={`h-[52px] shrink-0 titlebar-drag flex items-center justify-between ${
+          isMac ? 'pl-[78px] pr-2.5' : 'px-3.5'
+        }`}
+      >
+        {!isMac && (
+          <span className="text-[13px] font-semibold tracking-tight text-[#1d1d1f] dark:text-white">
+            MarkVault
+          </span>
+        )}
+        <div className="flex-1" />
+        <button
+          title="收起侧边栏"
+          onClick={onCollapseSidebar}
+          className="titlebar-no-drag p-1.5 rounded-lg text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
+        >
+          <PanelLeftClose className="w-[15px] h-[15px]" />
+        </button>
+      </div>
+
+      {/* Navigation Sections */}
+      <div className="flex-1 overflow-y-auto pb-3 space-y-5">
+        {/* Core Views */}
         <div className="space-y-0.5">
           <div
             onClick={() => onSelect({ type: 'all' })}
             className={navItemClass(selection.type === 'all')}
           >
             <FileText
-              className={`w-4 h-4 shrink-0 ${
-                selection.type === 'all' ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'
+              className={`w-[15px] h-[15px] shrink-0 ${
+                selection.type === 'all' ? 'text-white' : 'text-[#007AFF] dark:text-[#0A84FF]'
               }`}
             />
             <span className="flex-1 truncate">全部笔记</span>
-            <span className="text-[11px] tabular-nums opacity-70">{stats?.noteCount ?? 0}</span>
+            <span
+              className={`text-[11.5px] tabular-nums ${
+                selection.type === 'all' ? 'text-white/80' : 'text-[#86868b]'
+              }`}
+            >
+              {stats?.noteCount ?? 0}
+            </span>
           </div>
 
           <div
@@ -315,8 +386,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={navItemClass(selection.type === 'favorites')}
           >
             <Star
-              className={`w-4 h-4 shrink-0 ${
-                selection.type === 'favorites' ? 'text-amber-500 fill-amber-500' : 'text-slate-400'
+              className={`w-[15px] h-[15px] shrink-0 ${
+                selection.type === 'favorites'
+                  ? 'text-white fill-white'
+                  : 'text-[#FF9F0A]'
               }`}
             />
             <span className="flex-1 truncate">收藏夹</span>
@@ -325,17 +398,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           {(stats?.conflictCount ?? 0) > 0 && (
             <div
               onClick={() => onSelect({ type: 'conflicts' })}
-              className={`flex items-center gap-2.5 px-2.5 py-1.5 mx-2 rounded-lg cursor-pointer text-[13px] transition-colors ${
+              className={`flex items-center gap-2.5 px-2.5 py-[6px] mx-2.5 rounded-[8px] cursor-pointer text-[13px] transition-colors ${
                 selection.type === 'conflicts'
-                  ? 'bg-amber-500 text-white font-semibold'
-                  : 'bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20'
+                  ? 'bg-[#FF9F0A] text-white font-medium'
+                  : 'bg-[#FF9F0A]/15 text-[#b25000] dark:text-[#FFD60A] hover:bg-[#FF9F0A]/22'
               }`}
             >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <AlertTriangle className="w-[15px] h-[15px] shrink-0" />
               <span className="flex-1 truncate">冲突副本</span>
-              <span className="text-[11px] font-semibold px-1.5 rounded-full bg-amber-500/20">
-                {stats?.conflictCount}
-              </span>
+              <span className="text-[11px] font-semibold tabular-nums">{stats?.conflictCount}</span>
             </div>
           )}
 
@@ -344,30 +415,34 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className={navItemClass(selection.type === 'trash')}
           >
             <Trash2
-              className={`w-4 h-4 shrink-0 ${
-                selection.type === 'trash' ? 'text-rose-500' : 'text-slate-400'
+              className={`w-[15px] h-[15px] shrink-0 ${
+                selection.type === 'trash' ? 'text-white' : 'text-[#86868b]'
               }`}
             />
-            <span className="flex-1 truncate">回收站</span>
+            <span className="flex-1 truncate">废纸篓</span>
             {(stats?.trashCount ?? 0) > 0 && (
-              <span className="text-[11px] tabular-nums opacity-70">{stats?.trashCount}</span>
+              <span
+                className={`text-[11.5px] tabular-nums ${
+                  selection.type === 'trash' ? 'text-white/80' : 'text-[#86868b]'
+                }`}
+              >
+                {stats?.trashCount}
+              </span>
             )}
           </div>
         </div>
 
-        {/* Folders Tree */}
+        {/* Folders */}
         <div>
           <div className="px-4 mb-1.5 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              目录
-            </span>
+            <span className="text-[11px] font-semibold text-[#86868b] tracking-wide">文件夹</span>
             <button
               title="新建文件夹"
               onClick={() => {
                 setCreatingParentId(null)
                 setNewFolderName('')
               }}
-              className="p-1 rounded-md hover:bg-slate-200/80 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
+              className="p-0.5 rounded-md text-[#86868b] hover:text-[#1d1d1f] dark:hover:text-white hover:bg-black/[0.06] dark:hover:bg-white/[0.08] transition-colors"
             >
               <FolderPlus className="w-3.5 h-3.5" />
             </button>
@@ -377,18 +452,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="flex items-center gap-1 px-3 py-1">
               <input
                 autoFocus
-                placeholder="新文件夹名称..."
+                placeholder="输入文件夹名称..."
                 value={newFolderName}
                 onChange={(e) => setNewFolderName(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void submitCreateFolder()
                   if (e.key === 'Escape') setCreatingParentId(undefined)
                 }}
-                className="flex-1 min-w-0 text-xs px-2.5 py-1 rounded-lg border border-indigo-500 bg-white dark:bg-slate-950 focus:outline-none select-text"
+                className="flex-1 min-w-0 text-[12px] px-2 py-1 rounded-md border border-[#007AFF] bg-white dark:bg-[#2c2c2e] focus:outline-none select-text"
               />
               <button
                 onClick={() => void submitCreateFolder()}
-                className="p-1 text-emerald-600 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
+                className="p-1 text-[#007AFF] rounded"
               >
                 <Check className="w-3.5 h-3.5" />
               </button>
@@ -398,7 +473,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="space-y-0.5">
             {renderFolderTree(null, 0)}
             {folders.length === 0 && creatingParentId === undefined && (
-              <div className="px-4 py-2 text-xs text-slate-400">点击右上角 + 创建目录</div>
+              <div className="px-4 py-1.5 text-[12px] text-[#86868b]">暂无文件夹</div>
             )}
           </div>
         </div>
@@ -406,9 +481,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {/* Tags */}
         <div>
           <div className="px-4 mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              标签
-            </span>
+            <span className="text-[11px] font-semibold text-[#86868b] tracking-wide">标签</span>
           </div>
           <div className="space-y-0.5">
             {tags.map((tag) => {
@@ -420,8 +493,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className={`group ${navItemClass(isSelected)}`}
                 >
                   <Hash
-                    className="w-3.5 h-3.5 shrink-0"
-                    style={{ color: isSelected ? undefined : tag.color || '#6366f1' }}
+                    className={`w-[14px] h-[14px] shrink-0 ${
+                      isSelected ? 'text-white/90' : 'text-[#86868b]'
+                    }`}
                   />
                   <span className="flex-1 truncate">{tag.name}</span>
                   <button
@@ -432,40 +506,108 @@ export const Sidebar: React.FC<SidebarProps> = ({
                         void onDeleteTag(tag.id)
                       }
                     }}
-                    className="hidden group-hover:block p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50 text-slate-400 hover:text-rose-600"
+                    className={`hidden group-hover:block p-0.5 rounded ${
+                      isSelected ? 'hover:bg-white/20' : 'hover:bg-rose-500/15 hover:text-[#FF3B30]'
+                    }`}
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
-                  <span className="group-hover:hidden text-[11px] tabular-nums opacity-70">
+                  <span
+                    className={`group-hover:hidden text-[11.5px] tabular-nums ${
+                      isSelected ? 'text-white/80' : 'text-[#86868b]'
+                    }`}
+                  >
                     {tag.noteCount ?? 0}
                   </span>
                 </div>
               )
             })}
             {tags.length === 0 && (
-              <div className="px-4 py-1 text-xs text-slate-400">在笔记顶部添加标签</div>
+              <div className="px-4 py-1 text-[12px] text-[#86868b]">在笔记中可随时添加标签</div>
             )}
           </div>
         </div>
       </div>
 
-      {/* Vault Switcher Footer */}
-      <div className="p-2.5 border-t border-slate-200/80 dark:border-slate-800/80 flex items-center gap-1">
-        <button
-          onClick={onSwitchVault}
-          title={`当前仓库: ${stats?.vaultPath || ''}\n点击切换或克隆其他仓库`}
-          className="flex-1 min-w-0 flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 transition-colors"
-        >
-          <HardDrive className="w-3.5 h-3.5 shrink-0 text-indigo-500" />
-          <span className="truncate font-medium">{vaultName}</span>
-        </button>
-        <button
-          onClick={onOpenVaultInOs}
-          title="在 Finder / 资源管理器中打开仓库文件夹"
-          className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-200/60 dark:hover:bg-slate-800/80 hover:text-slate-800 dark:hover:text-slate-200 transition-colors"
-        >
-          <FolderOpen className="w-3.5 h-3.5" />
-        </button>
+      {/* Unified Calm Apple Footer inside Sidebar */}
+      <div className="p-2.5 border-t border-black/[0.07] dark:border-white/[0.08] space-y-1.5">
+        <div className="flex items-center gap-1">
+          <button
+            onClick={onSwitchVault}
+            title={`当前仓库: ${stats?.vaultPath || ''}\n点击切换或克隆其他 Git 仓库`}
+            className="flex-1 min-w-0 flex items-center gap-2 px-2 py-1.5 rounded-lg text-[12px] text-[#1d1d1f] dark:text-[#e5e5ea] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+          >
+            <HardDrive className="w-3.5 h-3.5 shrink-0 text-[#6e6e73] dark:text-[#98989d]" />
+            <span className="truncate font-medium">{vaultName}</span>
+          </button>
+          <button
+            onClick={onOpenVaultInOs}
+            title="在访达 / 资源管理器中打开本地仓库文件夹"
+            className="p-1.5 rounded-lg text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors"
+          >
+            <FolderOpen className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between px-1 pt-0.5">
+          <button
+            onClick={syncStatus.state === 'unconfigured' ? onOpenSettings : onSyncNow}
+            disabled={syncStatus.state === 'syncing'}
+            title={
+              syncStatus.state === 'unconfigured'
+                ? '点击绑定 Gitee / GitHub 远程仓库'
+                : syncStatus.state === 'error' && syncStatus.lastError
+                  ? `同步异常：${syncStatus.lastError}\n点击重试`
+                  : '点击立即同步 SQLite 与图片到 Git (Cmd/Ctrl + Shift + S)'
+            }
+            className="flex items-center gap-1.5 px-2 py-1 rounded-md text-[11.5px] text-[#515154] dark:text-[#aeaeb2] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] transition-colors disabled:opacity-50"
+          >
+            <span className={`w-2 h-2 rounded-full shrink-0 ${syncDotClass}`} />
+            <RefreshCw
+              className={`w-3 h-3 ${syncStatus.state === 'syncing' ? 'animate-spin' : ''}`}
+            />
+            <span>
+              {syncStatus.state === 'syncing'
+                ? '同步中'
+                : syncStatus.state === 'synced'
+                  ? '已同步'
+                  : syncStatus.state === 'error'
+                    ? '同步异常'
+                    : '同步'}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={onOpenImport}
+              title="万能导入文档 (Word / Excel / PDF / HTML / RTF / MD)"
+              className="p-1.5 rounded-md text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#1d1d1f] dark:hover:text-white transition-colors"
+            >
+              <Upload className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={onToggleTheme}
+              title={isDark ? '切换浅色外观' : '切换深色外观'}
+              className="p-1.5 rounded-md text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#1d1d1f] dark:hover:text-white transition-colors"
+            >
+              {isDark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              onClick={onOpenHelp}
+              title="新手使用指南与 Markdown 语法速查"
+              className="p-1.5 rounded-md text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#1d1d1f] dark:hover:text-white transition-colors"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={onOpenSettings}
+              title="偏好设置、Git 定时同步与数据体检"
+              className="p-1.5 rounded-md text-[#6e6e73] dark:text-[#98989d] hover:bg-black/[0.05] dark:hover:bg-white/[0.07] hover:text-[#1d1d1f] dark:hover:text-white transition-colors"
+            >
+              <Settings className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
     </aside>
   )

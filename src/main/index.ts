@@ -280,7 +280,7 @@ function createWindow(): void {
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 16, y: 16 }
+          trafficLightPosition: { x: 18, y: 18 }
         }
       : {
           autoHideMenuBar: false

@@ -2,7 +2,6 @@ import React, { useState } from 'react'
 import {
   FolderOpen,
   GitBranch,
-  Database,
   CheckCircle2,
   AlertCircle,
   Loader2,
@@ -106,22 +105,27 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-gradient-to-br from-slate-50 via-white to-blue-50/40 dark:from-slate-950 dark:via-slate-950 dark:to-slate-900">
+    <div className="h-full w-full flex flex-col bg-[#f5f5f7] dark:bg-[#161618]">
       {/* Draggable Titlebar */}
-      <div className={`h-11 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-20' : 'pl-4'} pr-4`}>
-        <span className="text-xs font-medium text-slate-400">MarkVault · 本地优先 Markdown 笔记</span>
+      <div className={`h-[52px] shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-20' : 'pl-4'} pr-4`}>
+        <span className="text-[12px] font-medium text-[#86868b]">MarkVault · 本地优先 Markdown 笔记</span>
       </div>
 
       <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
         <div className="w-full max-w-2xl">
           <div className="text-center mb-8">
-            <div className="inline-flex items-center justify-center w-16 h-16 rounded-[18px] bg-gradient-to-br from-indigo-500 via-indigo-600 to-violet-600 text-white shadow-xl shadow-indigo-600/30 mb-4 ring-1 ring-white/25">
-              <Database className="w-8 h-8" />
+            <div className="inline-flex flex-col items-center justify-start w-16 h-16 rounded-[18px] bg-white dark:bg-[#2c2c2e] shadow-[0_10px_28px_rgba(0,0,0,0.12)] dark:shadow-[0_12px_30px_rgba(0,0,0,0.5)] mb-4 overflow-hidden ring-1 ring-black/[0.08] dark:ring-white/[0.12]">
+              <div className="w-full h-4 bg-gradient-to-b from-[#0A84FF] to-[#0066D6]" />
+              <div className="flex-1 flex items-center justify-center">
+                <span className="text-[24px] font-extrabold tracking-tight text-[#1d1d1f] dark:text-white leading-none">
+                  M
+                </span>
+              </div>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <h1 className="text-2xl font-bold tracking-tight text-[#1d1d1f] dark:text-white">
               欢迎使用 MarkVault
             </h1>
-            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            <p className="mt-2 text-[13.5px] text-[#6e6e73] dark:text-[#98989d]">
               极致轻量 · 本地 SQLite 随 Git 定时同步 · 跨 macOS & Windows 无痛换机
             </p>
           </div>

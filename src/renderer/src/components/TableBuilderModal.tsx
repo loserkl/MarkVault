@@ -79,17 +79,17 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-2xl bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 overflow-hidden flex flex-col max-h-[85vh]"
       >
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <TableIcon className="w-4 h-4 text-indigo-500" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <TableIcon className="w-4 h-4 text-[#007AFF]" />
+            <h3 className="text-sm font-semibold text-[#1d1d1f] dark:text-white">
               可视化表格编辑器
             </h3>
-            <span className="text-[11px] text-slate-400">直接填写单元格，自动生成标准 Markdown 表格</span>
+            <span className="text-[11px] text-[#86868b]">直接填写单元格，自动生成标准 Markdown 表格</span>
           </div>
           <button
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="p-1 rounded-lg text-[#86868b] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -100,17 +100,17 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
             <button
               type="button"
               onClick={addRow}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.08] hover:bg-[#007AFF]/10 text-xs font-medium text-[#1d1d1f] dark:text-[#e5e5ea] flex items-center gap-1"
             >
-              <Plus className="w-3.5 h-3.5 text-indigo-500" />
+              <Plus className="w-3.5 h-3.5 text-[#007AFF]" />
               增加一行
             </button>
             <button
               type="button"
               onClick={addColumn}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1"
+              className="px-2.5 py-1.5 rounded-lg bg-black/[0.05] dark:bg-white/[0.08] hover:bg-[#007AFF]/10 text-xs font-medium text-[#1d1d1f] dark:text-[#e5e5ea] flex items-center gap-1"
             >
-              <Plus className="w-3.5 h-3.5 text-indigo-500" />
+              <Plus className="w-3.5 h-3.5 text-[#007AFF]" />
               增加一列
             </button>
             <span className="text-[11px] text-slate-400 ml-auto">
@@ -134,7 +134,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
                             setHeaders(headers.map((v, i) => (i === ci ? e.target.value : v)))
                           }
                           placeholder={`表头 ${ci + 1}`}
-                          className="flex-1 min-w-0 px-2 py-1 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 font-semibold text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500 select-text"
+                          className="flex-1 min-w-0 px-2 py-1 rounded bg-white dark:bg-[#2c2c2e] border border-black/[0.1] dark:border-white/[0.12] font-semibold text-[#1d1d1f] dark:text-white focus:outline-none focus:border-[#007AFF] select-text"
                         />
                         <button
                           type="button"
@@ -189,7 +189,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
                             )
                           }
                           placeholder="输入内容..."
-                          className="w-full px-2 py-1 rounded bg-transparent hover:bg-slate-50 dark:hover:bg-slate-800/50 focus:bg-white dark:focus:bg-slate-950 border border-transparent focus:border-indigo-500 focus:outline-none text-slate-700 dark:text-slate-200 select-text"
+                          className="w-full px-2 py-1 rounded bg-transparent hover:bg-black/[0.03] dark:hover:bg-white/[0.05] focus:bg-white dark:focus:bg-[#2c2c2e] border border-transparent focus:border-[#007AFF] focus:outline-none text-[#1d1d1f] dark:text-[#e5e5ea] select-text"
                         />
                       </td>
                     ))}
@@ -230,7 +230,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
           <button
             type="button"
             onClick={handleConfirm}
-            className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium shadow-sm"
+            className="px-4 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066d6] text-white text-xs font-medium shadow-sm"
           >
             插入表格到笔记
           </button>

@@ -102,8 +102,8 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       onClick={() => setTab(id)}
       className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-colors ${
         tab === id
-          ? 'bg-indigo-600 text-white shadow-sm'
-          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+          ? 'bg-[#007AFF] text-white shadow-sm'
+          : 'text-[#515154] dark:text-[#d1d1d6] hover:bg-black/[0.05] dark:hover:bg-white/[0.08]'
       }`}
     >
       <Icon className="w-3.5 h-3.5" />
@@ -114,16 +114,16 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[3px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-black/45 backdrop-blur-[3px] flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-3xl h-[640px] max-h-[88vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden"
+        className="w-full max-w-3xl h-[640px] max-h-[88vh] bg-white dark:bg-[#1c1c1e] rounded-2xl shadow-2xl border border-black/[0.08] dark:border-white/[0.1] flex flex-col overflow-hidden"
       >
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-indigo-500" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <BookOpen className="w-4 h-4 text-[#007AFF]" />
+            <h3 className="text-sm font-semibold text-[#1d1d1f] dark:text-white">
               MarkVault 新手操作指南与语法速查
             </h3>
           </div>
@@ -150,45 +150,45 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                   step="第 1 步"
                   title="所有笔记都在一个本地文件夹"
                   icon={FolderOpen}
-                  color="text-indigo-500"
+                  color="text-[#007AFF]"
                   desc="你的 SQLite 数据库 (data/notes.sqlite) 和图片附件 (assets/) 全部保存在你选择的本地仓库文件夹中。不绑定云账号、完全本地私有、随时可以拷走或上传 Git。"
                 />
                 <StepCard
                   step="第 2 步"
-                  title="零门槛写作：模板 + 可视化表格 + 斜杠命令"
+                  title="零门槛写作：选中即格式化 + 表格 + 斜杠"
                   icon={Sparkles}
-                  color="text-violet-500"
-                  desc="不用死记 Markdown 语法！点「模板」直接套用会议纪要/周报/方案；点「表格」像 Excel 一样填格生成表格；在编辑器输入 / 呼出快捷插入菜单；截图直接粘贴自动存图。"
+                  color="text-[#007AFF]"
+                  desc="不用死记 Markdown 语法！选中文字会自动浮出快捷格式条；点顶部 Aa 可开关格式栏；点表格图标像 Excel 一样填格；输入 / 呼出插入菜单；截图直接粘贴自动存图。"
                 />
                 <StepCard
                   step="第 3 步"
                   title="万能导入导出，打通办公文档"
                   icon={Upload}
-                  color="text-emerald-500"
-                  desc="直接把 Word (.docx/.doc)、Excel (.xlsx/.xls/.csv)、PDF、HTML、RTF 或 Markdown 文件夹拖进软件窗口，自动转换为笔记并提取图片；随时可导出为 MD / Word / PDF / HTML / TXT / CSV。"
+                  color="text-[#34C759]"
+                  desc="直接把 Word (.docx/.doc)、Excel (.xlsx/.xls/.csv)、PDF、HTML、RTF 或 Markdown 文件夹拖进窗口，自动转为笔记并提取图片；点右上角「分享」图标可导出 MD / Word / PDF / HTML / CSV。"
                 />
                 <StepCard
                   step="第 4 步"
                   title="绑定 Gitee / GitHub，换电脑无忧"
                   icon={GitBranch}
-                  color="text-amber-500"
-                  desc="点右上角「设置 → Git 定时同步」，填入 Gitee/GitHub 仓库和私人令牌。软件会在后台定时同步 SQLite 和图片；换新电脑（Mac 或 Windows）只需选「从 Git 恢复」即可秒级找回全部笔记！"
+                  color="text-[#FF9F0A]"
+                  desc="点左下角齿轮「设置 → Git 定时同步」，填入 Gitee/GitHub 仓库和私人令牌。后台定时同步 SQLite 和图片；换新电脑（Mac 或 Windows）只需选「从 Git 恢复」即可秒级找回全部笔记！"
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-900/60 space-y-1.5 text-slate-700 dark:text-slate-300">
-                <div className="font-semibold text-indigo-800 dark:text-indigo-300">
+              <div className="p-4 rounded-xl bg-[#007AFF]/[0.07] dark:bg-[#0A84FF]/15 border border-[#007AFF]/20 dark:border-[#0A84FF]/25 space-y-1.5 text-[#1d1d1f] dark:text-[#e5e5ea]">
+                <div className="font-semibold text-[#0055b3] dark:text-[#64b5ff]">
                   常用上手小技巧
                 </div>
                 <ul className="list-disc pl-5 space-y-1">
                   <li>
-                    <strong>整理分类</strong>：可以直接用鼠标将中间列表里的笔记<strong>拖拽到左侧任意文件夹</strong>中移动分类。
+                    <strong>整理分类</strong>：可以直接用鼠标将中间列表里的笔记<strong>拖拽到左侧任意文件夹</strong>中移动，或在笔记列表项上<strong>右键</strong>进行置顶、收藏、移动和创建副本。
                   </li>
                   <li>
                     <strong>调节布局</strong>：把鼠标移到三栏分割线上可以自由拖拽调整宽度；按 <code>{mod} + \</code> 一键进入沉浸专注模式。
                   </li>
                   <li>
-                    <strong>改错了不怕</strong>：编辑器右上角点击<strong>「历史版本」</strong>，随时查看并恢复任意历史时间点的笔记内容。
+                    <strong>改错了不怕</strong>：点击编辑器右上角 <strong>「⋯ → 历史版本时光机」</strong>，随时查看并恢复任意历史时间点的笔记内容。
                   </li>
                 </ul>
               </div>
@@ -209,10 +209,10 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                     <div className="font-semibold text-slate-800 dark:text-slate-100">
                       {item.name}
                     </div>
-                    <pre className="p-2 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 font-mono text-[11.5px] text-indigo-700 dark:text-indigo-300 overflow-x-auto whitespace-pre-wrap select-text">
+                    <pre className="p-2 rounded-lg bg-white dark:bg-[#2c2c2e] border border-black/[0.08] dark:border-white/[0.1] font-mono text-[11.5px] text-[#0066cc] dark:text-[#64b5ff] overflow-x-auto whitespace-pre-wrap select-text">
                       {item.syntax}
                     </pre>
-                    <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="text-[11px] text-[#6e6e73] dark:text-[#98989d]">
                       {item.desc}
                     </div>
                   </div>
@@ -223,7 +223,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                       onClose()
                     }}
                     title={hasActiveNote ? '直接插入到当前笔记末尾' : '请先打开一篇笔记'}
-                    className="shrink-0 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white font-medium flex items-center gap-1"
+                    className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066d6] disabled:opacity-40 text-white font-medium flex items-center gap-1"
                   >
                     <PlusCircle className="w-3.5 h-3.5" />
                     插入试用

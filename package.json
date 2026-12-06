@@ -16,6 +16,7 @@
     "postinstall": "electron-builder install-app-deps",
     "test": "node scripts/run-tests.mjs",
     "build:mac": "npm run build && electron-builder --mac",
+    "install:mac": "npm run build && electron-builder --mac dmg --arm64 && rm -rf /Applications/MarkVault.app && cp -R dist/mac-arm64/MarkVault.app /Applications/MarkVault.app && xattr -cr /Applications/MarkVault.app",
     "build:win": "npm run build && electron-builder --win"
   },
   "dependencies": {

@@ -75,17 +75,17 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-4xl h-[620px] max-h-[88vh] bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 flex flex-col overflow-hidden"
       >
-        <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+        <div className="px-5 py-3.5 border-b border-black/[0.06] dark:border-white/[0.08] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2 min-w-0">
-            <History className="w-4 h-4 text-indigo-500 shrink-0" />
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+            <History className="w-4 h-4 text-[#007AFF] shrink-0" />
+            <h3 className="text-sm font-semibold text-[#1d1d1f] dark:text-white truncate">
               历史版本时光机 · {noteTitle}
             </h3>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => void handleSaveManual()}
-              className="px-3 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-medium flex items-center gap-1.5"
+              className="px-3 py-1.5 rounded-lg bg-[#007AFF]/10 dark:bg-[#0A84FF]/20 text-[#007AFF] dark:text-[#64b5ff] hover:bg-[#007AFF]/20 text-xs font-medium flex items-center gap-1.5"
             >
               <Save className="w-3.5 h-3.5" />
               保存当前快照
@@ -115,12 +115,12 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   onClick={() => setSelectedId(v.id)}
                   className={`w-full text-left p-2.5 rounded-xl border transition-all ${
                     selected?.id === v.id
-                      ? 'bg-white dark:bg-slate-900 border-indigo-400 shadow-sm'
-                      : 'border-transparent hover:bg-white/70 dark:hover:bg-slate-900/50'
+                      ? 'bg-white dark:bg-[#2c2c2e] border-[#007AFF] shadow-sm'
+                      : 'border-transparent hover:bg-white/70 dark:hover:bg-white/[0.05]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
-                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300">
+                    <span className="text-[11px] font-semibold px-1.5 py-0.5 rounded bg-[#007AFF]/10 dark:bg-[#0A84FF]/20 text-[#007AFF] dark:text-[#64b5ff]">
                       {idx === 0 ? '最新 · ' : ''}
                       {v.reason}
                     </span>
@@ -152,7 +152,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   </div>
                   <button
                     onClick={() => void handleRestore(selected)}
-                    className="shrink-0 px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1.5 shadow-sm"
+                    className="shrink-0 px-3.5 py-1.5 rounded-lg bg-[#007AFF] hover:bg-[#0066d6] text-white text-xs font-medium flex items-center gap-1.5 shadow-sm"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     恢复到此版本
