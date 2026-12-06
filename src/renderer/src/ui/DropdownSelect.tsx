@@ -28,9 +28,9 @@ interface DropdownSelectProps {
 }
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
-  xs: 'h-6 px-2 text-caption gap-1.5 rounded-md',
-  sm: 'h-7 px-2.5 text-footnote gap-1.5 rounded-lg',
-  md: 'h-8 px-3 text-body gap-2 rounded-lg'
+  xs: 'h-6 px-2 text-caption gap-1.5 rounded-sm',
+  sm: 'h-7 px-2.5 text-footnote gap-1.5 rounded-md',
+  md: 'h-8 px-3 text-body gap-2 rounded-md'
 }
 
 const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', string> = {

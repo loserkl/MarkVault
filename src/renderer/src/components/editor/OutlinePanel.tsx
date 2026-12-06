@@ -23,12 +23,12 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(({
   onJumpHeading,
   onSelectNote
 }) => (
-  <aside className="mv-thin-scroll w-60 shrink-0 h-full overflow-y-auto border-l border-separator bg-list/80 px-3.5 py-4 space-y-5 mv-slide-left">
+  <aside className="mv-thin-scroll w-60 shrink-0 h-full overflow-y-auto border-l border-separator bg-list/80 px-3.5 py-4 space-y-5">
     <div>
       <div className="px-2 text-caption font-semibold text-tertiary uppercase tracking-wider mb-2.5 flex items-center justify-between">
         <span>文档大纲</span>
         {headings.length > 0 && (
-          <span className="font-mono tabular-nums text-[10px] opacity-75">{headings.length}</span>
+          <span className="font-mono tabular-nums text-caption opacity-75">{headings.length}</span>
         )}
       </div>
       {headings.length === 0 ? (
@@ -55,7 +55,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(({
     <div className="border-t border-separator/80 pt-4">
       <div className="px-2 text-caption font-semibold text-tertiary uppercase tracking-wider mb-2.5 flex items-center justify-between">
         <span>反向链接</span>
-        <span className="font-mono tabular-nums text-[10px] opacity-75">{backlinks.length}</span>
+        <span className="font-mono tabular-nums text-caption opacity-75">{backlinks.length}</span>
       </div>
       {backlinks.length === 0 ? (
         <div className="px-2 text-footnote text-tertiary leading-relaxed">

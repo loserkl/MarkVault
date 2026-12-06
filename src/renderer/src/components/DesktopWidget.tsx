@@ -38,7 +38,12 @@ import type {
   ReminderRepeatRule
 } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { formatFriendlyRemindTime } from './SmartTimePicker'
+import { SatinCollapse } from '../ui'
+import {
+  formatFriendlyRemindTime,
+  formatReminderCountdown,
+  getReminderTickIntervalMs
+} from './SmartTimePicker'
 import { ReminderEditorSheet, type ReminderDraftSavePayload } from './ReminderEditorSheet'
 
 type WidgetTab = 'tasks' | 'memo' | 'focus'
@@ -83,6 +88,8 @@ export const DesktopWidget: React.FC = () => {
   const [compact, setCompact] = useState(false)
   const [anchoredToTray, setAnchoredToTray] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [closingWidget, setClosingWidget] = useState(false)
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [hasVault, setHasVault] = useState(true)
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [summary, setSummary] = useState<DailySummary | null>(null)
@@ -236,17 +243,33 @@ export const DesktopWidget: React.FC = () => {
     }
   }, [loadData])
 
+  const handleCloseWidget = useCallback(() => {
+    if (closingWidget) return
+    setClosingWidget(true)
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    closeTimerRef.current = setTimeout(() => {
+      closeTimerRef.current = null
+      void window.api.closeWidget().finally(() => setClosingWidget(false))
+    }, 155)
+  }, [closingWidget])
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+    }
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.isComposing) {
         if (sheet.open) return
         if (settingsOpen) setSettingsOpen(false)
-        else if (!pinned) void window.api.closeWidget()
+        else if (!pinned) handleCloseWidget()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pinned, settingsOpen, sheet.open])
+  }, [pinned, settingsOpen, sheet.open, handleCloseWidget])
 
   useEffect(() => {
     if (!compact && tab === 'tasks' && hasVault && !settingsOpen && !sheet.open) {
@@ -256,17 +279,44 @@ export const DesktopWidget: React.FC = () => {
     return undefined
   }, [compact, tab, hasVault, settingsOpen, sheet.open])
 
-  const { overdueList, activeList, completedList } = useMemo(() => {
+  const { overdueList, activeList, completedList, nextUpcomingReminder } = useMemo(() => {
     const overdue: ReminderItem[] = []
     const active: ReminderItem[] = []
     const done: ReminderItem[] = []
+    let nearest: ReminderItem | null = null
     for (const r of reminders) {
       if (r.isDone) done.push(r)
       else if (r.remindAt !== null && r.remindAt <= nowMs) overdue.push(r)
-      else active.push(r)
+      else {
+        active.push(r)
+        if (
+          r.remindAt !== null &&
+          r.remindAt > nowMs &&
+          (!nearest || r.remindAt < (nearest.remindAt ?? Infinity))
+        ) {
+          nearest = r
+        }
+      }
     }
-    return { overdueList: overdue, activeList: active, completedList: done }
+    return {
+      overdueList: overdue,
+      activeList: active,
+      completedList: done,
+      nextUpcomingReminder: nearest
+    }
   }, [reminders, nowMs])
+
+  // Adaptive live countdown ticker for timed reminders (1s when <24h, 60s when >=24h, 0 CPU when none)
+  const reminderTickMs = useMemo(
+    () => (hasVault ? getReminderTickIntervalMs(reminders, nowMs) : null),
+    [hasVault, reminders, nowMs]
+  )
+
+  useEffect(() => {
+    if (!reminderTickMs) return
+    const id = setInterval(() => setNowMs(Date.now()), reminderTickMs)
+    return () => clearInterval(id)
+  }, [reminderTickMs])
 
   const naturalParsed = useMemo(() => {
     if (ignoreNatural || !quickInput.trim()) return null
@@ -470,10 +520,19 @@ export const DesktopWidget: React.FC = () => {
   const todayProgressPct =
     todayTotalCount > 0 ? Math.round((completedTodayCount / todayTotalCount) * 100) : 0
 
-  // Compact Mini Floating Capsule Mode (284×46px, Apple Dynamic-Island pill)
+  const nextCountdown =
+    nextUpcomingReminder && nextUpcomingReminder.remindAt !== null
+      ? formatReminderCountdown(nextUpcomingReminder.remindAt, nowMs)
+      : null
+
+  // Compact Mini Floating Bar Mode (284×46px, crisp micro-rounded bar)
   if (compact) {
     return (
-      <div className="h-full w-full px-2.5 flex items-center justify-between gap-2 mv-glass text-primary border border-separator-strong/80 rounded-2xl overflow-hidden select-none titlebar-drag">
+      <div
+        className={`h-full w-full px-2.5 flex items-center justify-between gap-2 mv-glass text-primary border border-separator-strong/80 rounded-xl overflow-hidden select-none titlebar-drag ${
+          closingWidget ? 'mv-widget-exit' : 'mv-animate-in'
+        }`}
+      >
         <div className="flex items-center gap-2 min-w-0 flex-1 h-full">
           <GripVertical className="w-3.5 h-3.5 text-tertiary/70 shrink-0" strokeWidth={1.75} />
           <span
@@ -482,9 +541,11 @@ export const DesktopWidget: React.FC = () => {
                 ? 'bg-accent animate-pulse'
                 : dueCount > 0
                   ? 'bg-danger'
-                  : pendingCount > 0
-                    ? 'bg-accent'
-                    : 'bg-success'
+                  : nextCountdown?.urgency === 'imminent'
+                    ? 'bg-warning mv-pulse-dot'
+                    : pendingCount > 0
+                      ? 'bg-accent'
+                      : 'bg-success'
             }`}
           />
           {focusState.running ? (
@@ -495,6 +556,21 @@ export const DesktopWidget: React.FC = () => {
             <span className="text-footnote font-semibold text-danger tabular-nums truncate">
               {dueCount} 条提醒到期
             </span>
+          ) : nextUpcomingReminder && nextCountdown ? (
+            <span className="flex items-center gap-1.5 min-w-0 text-footnote">
+              <span
+                className={`font-mono font-semibold tabular-nums shrink-0 ${
+                  nextCountdown.urgency === 'imminent'
+                    ? 'text-warning'
+                    : nextCountdown.urgency === 'soon'
+                      ? 'text-accent'
+                      : 'text-primary'
+                }`}
+              >
+                {nextCountdown.shortLabel}
+              </span>
+              <span className="text-secondary truncate">{nextUpcomingReminder.title}</span>
+            </span>
           ) : pendingCount > 0 ? (
             <span className="text-footnote font-medium text-primary tabular-nums truncate">
               {pendingCount} 条待办
@@ -504,14 +580,14 @@ export const DesktopWidget: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
+        <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
           {focusState.running && (
             <button
               type="button"
               title="暂停专注计时"
               aria-label="暂停专注计时"
               onClick={() => void handleStartPauseFocus()}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-accent hover:bg-accent-soft transition-all active:scale-90"
+              className="w-7 h-7 rounded-md flex items-center justify-center text-accent hover:bg-accent-soft transition-all active:scale-90"
             >
               <Pause className="w-3.5 h-3.5" strokeWidth={2} />
             </button>
@@ -521,7 +597,7 @@ export const DesktopWidget: React.FC = () => {
             title="快速记闪念"
             aria-label="快速记闪念"
             onClick={() => void handleToggleCompact(false, 'memo')}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-xs transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
           >
             <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
@@ -530,7 +606,7 @@ export const DesktopWidget: React.FC = () => {
             title="展开小工具"
             aria-label="展开小工具"
             onClick={() => void handleToggleCompact(false)}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-xs transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
           >
             <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
@@ -538,8 +614,8 @@ export const DesktopWidget: React.FC = () => {
             type="button"
             title="收起到顶部栏"
             aria-label="收起到顶部栏"
-            onClick={() => void window.api.closeWidget()}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-xs transition-all active:scale-90"
+            onClick={handleCloseWidget}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
@@ -549,7 +625,11 @@ export const DesktopWidget: React.FC = () => {
   }
 
   return (
-    <div className="relative h-full w-full flex flex-col bg-sidebar/94 mv-ambient-hero backdrop-blur-2xl text-primary border border-separator-strong/80 rounded-2xl overflow-hidden select-none">
+    <div
+      className={`relative h-full w-full flex flex-col bg-sidebar/94 mv-ambient-hero backdrop-blur-2xl text-primary border border-separator-strong/80 rounded-2xl overflow-hidden select-none ${
+        closingWidget ? 'mv-widget-exit' : 'mv-sheet-in'
+      }`}
+    >
       {/* Apple-Craft Minimal Header (no harsh bottom divider) */}
       <header className="h-12 px-4 pt-1 titlebar-drag flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-baseline gap-2 min-w-0">
@@ -558,22 +638,22 @@ export const DesktopWidget: React.FC = () => {
           </span>
           <span className="text-footnote text-tertiary font-medium">{weekdayLabel}</span>
           {dueCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-danger-soft text-danger text-caption font-semibold tabular-nums shrink-0">
+            <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger text-caption font-semibold tabular-nums shrink-0">
               {dueCount} 到期
             </span>
           )}
         </div>
 
-        <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
+        <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
           <button
             type="button"
             title={pinned ? '取消窗口置顶' : '窗口置顶'}
             aria-label={pinned ? '取消窗口置顶' : '窗口置顶'}
             onClick={() => void handleTogglePin()}
-            className={`w-7 h-7 rounded-full flex items-center justify-center transition-all active:scale-90 ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition-all active:scale-90 ${
               pinned
                 ? 'bg-accent-soft text-accent'
-                : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-xs'
+                : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card'
             }`}
           >
             <Pin className={`w-3.5 h-3.5 ${pinned ? 'fill-current' : ''}`} strokeWidth={1.85} />
@@ -583,20 +663,20 @@ export const DesktopWidget: React.FC = () => {
             title="提醒通知设置与更多"
             aria-label="提醒通知设置与更多"
             onClick={() => setSettingsOpen((v) => !v)}
-            className={`w-7 h-7 rounded-full flex items-center justify-center transition-all active:scale-90 ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition-all active:scale-90 ${
               settingsOpen
                 ? 'bg-accent-soft text-accent'
-                : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-xs'
+                : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card'
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
           <button
             type="button"
-            title="缩小为迷你悬浮胶囊"
-            aria-label="缩小为迷你悬浮胶囊"
+            title="缩小为迷你悬浮条"
+            aria-label="缩小为迷你悬浮条"
             onClick={() => void handleToggleCompact(true)}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:bg-elevated hover:text-primary hover:shadow-xs transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
           >
             <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
@@ -604,17 +684,17 @@ export const DesktopWidget: React.FC = () => {
             type="button"
             title="收起到顶部栏（不会弹出主窗口）"
             aria-label="收起到顶部栏"
-            onClick={() => void window.api.closeWidget()}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:bg-danger-soft hover:text-danger transition-all active:scale-90"
+            onClick={handleCloseWidget}
+            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-danger-soft hover:text-danger transition-all active:scale-90"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.85} />
           </button>
         </div>
       </header>
 
-      {/* Expandable Floating Settings Card */}
-      {settingsOpen && (
-        <div className="px-3.5 pb-2 shrink-0 mv-slide-down">
+      {/* Expandable Floating Settings Card (bidirectional SatinCollapse) */}
+      <SatinCollapse open={settingsOpen} unmountOnExit className="shrink-0">
+        <div className="px-3.5 pb-2">
           <div className="p-3 rounded-2xl bg-elevated border border-separator shadow-popover mv-sheen space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-caption font-semibold text-primary flex items-center gap-1.5">
@@ -703,7 +783,7 @@ export const DesktopWidget: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+      </SatinCollapse>
 
       {/* Tactile Pill Segmented Switcher */}
       <div className="px-3.5 pt-1 pb-2.5 shrink-0">
@@ -761,7 +841,7 @@ export const DesktopWidget: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.api.showMainWindow()}
-            className="h-8 px-4 rounded-full bg-accent text-on-accent text-footnote font-medium mv-btn-primary active:scale-95 transition-all"
+            className="h-8 px-4 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-footnote font-medium mv-btn-primary active:scale-95 transition-all"
           >
             打开主窗口
           </button>
@@ -853,6 +933,56 @@ export const DesktopWidget: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Next-Up Live Countdown Spotlight (ticks every second when <24h) */}
+          {nextUpcomingReminder && nextCountdown && nextUpcomingReminder.remindAt && (
+            <div className="px-3.5 pb-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => openEditSheet(nextUpcomingReminder)}
+                title="点击编辑该提醒"
+                className={`w-full px-3 py-2 rounded-lg border shadow-card flex items-center justify-between gap-2.5 text-left transition-all duration-150 active:scale-[0.99] ${
+                  nextCountdown.urgency === 'imminent'
+                    ? 'bg-warning-soft/55 border-warning/35 hover:border-warning/60'
+                    : 'bg-elevated border-separator hover:border-accent/45'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <span
+                    className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 ${
+                      nextCountdown.urgency === 'imminent'
+                        ? 'bg-warning/15 text-warning'
+                        : 'bg-accent-soft text-accent'
+                    }`}
+                  >
+                    <Timer className="w-3.5 h-3.5" strokeWidth={2} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-caption text-tertiary leading-none">
+                      <span>距离下次提醒</span>
+                      <span className="tabular-nums opacity-80">
+                        · {formatFriendlyRemindTime(nextUpcomingReminder.remindAt, nowMs)}
+                      </span>
+                    </div>
+                    <div className="text-footnote font-medium text-primary truncate mt-0.5 leading-snug">
+                      {nextUpcomingReminder.title}
+                    </div>
+                  </div>
+                </div>
+                <span
+                  className={`px-2 py-1 rounded-sm font-mono text-body font-semibold tabular-nums shrink-0 ${
+                    nextCountdown.urgency === 'imminent'
+                      ? 'bg-warning text-white'
+                      : nextCountdown.urgency === 'soon'
+                        ? 'bg-accent-soft text-accent'
+                        : 'bg-subtle text-primary'
+                  }`}
+                >
+                  {nextCountdown.shortLabel}
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* Whisper-Quiet Progress Strip */}
           {todayTotalCount > 0 && (
@@ -1021,7 +1151,7 @@ export const DesktopWidget: React.FC = () => {
                         setMemoText((prev) => (prev.trim() ? `${prev}\n${c.prefix}` : c.prefix))
                         memoInputRef.current?.focus()
                       }}
-                      className="h-6 px-2 rounded-full bg-list hover:bg-subtle border border-separator/70 text-caption text-secondary hover:text-primary transition-colors"
+                      className="h-6 px-2 rounded-sm bg-list hover:bg-subtle border border-separator/70 text-caption text-secondary hover:text-primary transition-colors"
                     >
                       {c.label}
                     </button>
@@ -1069,7 +1199,7 @@ export const DesktopWidget: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleMemoToReminder(m.text)}
-                        className="px-2 py-0.5 rounded-full bg-accent-soft text-accent text-caption font-medium hover:brightness-95 transition-all"
+                        className="px-2 py-0.5 rounded-sm bg-accent-soft text-accent text-caption font-medium hover:brightness-95 transition-all"
                       >
                         设提醒
                       </button>
@@ -1077,7 +1207,7 @@ export const DesktopWidget: React.FC = () => {
                         type="button"
                         title="复制内容"
                         onClick={() => void handleCopyText(m.text)}
-                        className="w-6 h-6 rounded-full flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
+                        className="w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
                       >
                         <Copy className="w-3 h-3" strokeWidth={1.8} />
                       </button>
@@ -1151,7 +1281,7 @@ export const DesktopWidget: React.FC = () => {
                 onClick={() =>
                   void handleSelectFocusPreset(Math.max(5, focusState.presetMinutes - 5))
                 }
-                className="w-8 h-8 rounded-full bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
+                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
               >
                 <Minus className="w-3.5 h-3.5" strokeWidth={2.2} />
               </button>
@@ -1199,7 +1329,7 @@ export const DesktopWidget: React.FC = () => {
                 onClick={() =>
                   void handleSelectFocusPreset(Math.min(120, focusState.presetMinutes + 5))
                 }
-                className="w-8 h-8 rounded-full bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
+                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2.2} />
               </button>
@@ -1229,7 +1359,7 @@ export const DesktopWidget: React.FC = () => {
                 type="button"
                 title="重置计时"
                 onClick={() => void handleSelectFocusPreset(focusState.presetMinutes)}
-                className="w-9 h-9 rounded-full bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-95 transition-all"
+                className="w-9 h-9 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-95 transition-all"
               >
                 <RotateCcw className="w-4 h-4" strokeWidth={1.85} />
               </button>
@@ -1252,9 +1382,9 @@ export const DesktopWidget: React.FC = () => {
         </div>
       )}
 
-      {/* Subtle Floating Toast Pill */}
+      {/* Crisp Floating Notification Bar */}
       {feedback && (
-        <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-hud text-hud text-caption font-medium shadow-popover whitespace-nowrap mv-popover-in">
+        <div className="pointer-events-none absolute bottom-10 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-md bg-hud text-hud-text text-caption font-medium shadow-popover whitespace-nowrap mv-toast-in">
           {feedback}
         </div>
       )}
@@ -1339,6 +1469,8 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
   onDelete
 }) => {
   const clockText = item.remindAt ? formatFriendlyRemindTime(item.remindAt, nowMs) : null
+  const countdown =
+    item.remindAt && !item.isDone ? formatReminderCountdown(item.remindAt, nowMs) : null
   return (
     <div
       className={`group px-3 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
@@ -1353,7 +1485,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
         type="button"
         aria-label={item.isDone ? '标为未完成' : '标为已完成'}
         onClick={onToggle}
-        className={`mt-0.5 w-[18px] h-[18px] rounded-full border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+        className={`mt-0.5 w-[18px] h-[18px] rounded-sm border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
           item.isDone
             ? 'bg-accent border-accent text-on-accent'
             : overdue
@@ -1400,8 +1532,23 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                 <span>{clockText}</span>
               </span>
             )}
+            {countdown && (
+              <span
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-[11px] leading-none tabular-nums ${
+                  countdown.urgency === 'overdue'
+                    ? 'bg-danger-soft text-danger font-medium'
+                    : countdown.urgency === 'imminent'
+                      ? 'bg-warning-soft text-warning font-semibold'
+                      : countdown.urgency === 'soon'
+                        ? 'bg-accent-soft text-accent font-medium'
+                        : 'bg-subtle text-secondary'
+                }`}
+              >
+                {countdown.label}
+              </span>
+            )}
             {item.repeatRule !== 'none' && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-subtle text-secondary">
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
                 <Repeat className="w-2.5 h-2.5" strokeWidth={1.8} />
                 <span>{REPEAT_LABELS[item.repeatRule]}</span>
               </span>
@@ -1424,7 +1571,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                   type="button"
                   title="5 分钟后再提醒"
                   onClick={() => onSnooze(5)}
-                  className="h-6 px-2 rounded-full bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
                 >
                   +5分
                 </button>
@@ -1432,7 +1579,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                   type="button"
                   title="15 分钟后再提醒"
                   onClick={() => onSnooze(15)}
-                  className="h-6 px-2 rounded-full bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
                 >
                   +15分
                 </button>
@@ -1444,7 +1591,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                 title="编辑提醒"
                 aria-label="编辑提醒"
                 onClick={onEdit}
-                className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
+                className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
               >
                 <Pencil className="w-3 h-3" strokeWidth={1.8} />
               </button>
@@ -1454,7 +1601,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
               title="删除提醒"
               aria-label="删除提醒"
               onClick={onDelete}
-              className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-full flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+              className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
             </button>

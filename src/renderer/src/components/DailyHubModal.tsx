@@ -16,7 +16,11 @@ import {
 import type { DailySummary, ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { Button, SegmentedControl, Sheet } from '../ui'
-import { formatFriendlyRemindTime } from './SmartTimePicker'
+import {
+  formatFriendlyRemindTime,
+  formatReminderCountdown,
+  getReminderTickIntervalMs
+} from './SmartTimePicker'
 import { ReminderEditorSheet, type ReminderDraftSavePayload } from './ReminderEditorSheet'
 
 interface DailyHubModalProps {
@@ -138,7 +142,20 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
     }
   }
 
-  const now = Date.now()
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  const reminderTickMs = useMemo(
+    () => (open ? getReminderTickIntervalMs(reminders, nowMs) : null),
+    [open, reminders, nowMs]
+  )
+
+  useEffect(() => {
+    if (!reminderTickMs) return
+    const id = setInterval(() => setNowMs(Date.now()), reminderTickMs)
+    return () => clearInterval(id)
+  }, [reminderTickMs])
+
+  const now = nowMs
 
   return (
     <>
@@ -230,7 +247,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   setPrefillTitle(quickInput.trim())
                   setEditorOpen(true)
                 }}
-                className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
               >
                 <Clock className="w-3.5 h-3.5" strokeWidth={1.85} />
                 <span>弹窗设置时间、重复与关联笔记</span>
@@ -286,6 +303,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             ) : (
               filtered.map((item) => {
                 const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= now
+                const countdown =
+                  !item.isDone && item.remindAt !== null
+                    ? formatReminderCountdown(item.remindAt, now)
+                    : null
                 return (
                   <div
                     key={item.id}
@@ -298,7 +319,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     <button
                       type="button"
                       onClick={() => void window.api.toggleReminderDone(item.id)}
-                      className={`mt-0.5 w-[18px] h-[18px] rounded-full border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+                      className={`mt-0.5 w-[18px] h-[18px] rounded-sm border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
                         item.isDone
                           ? 'bg-accent border-accent text-on-accent'
                           : overdue
@@ -346,11 +367,26 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             }`}
                           >
                             <Clock className="w-3 h-3" strokeWidth={1.8} />
-                            <span>{formatFriendlyRemindTime(item.remindAt)}</span>
+                            <span>{formatFriendlyRemindTime(item.remindAt, now)}</span>
+                          </span>
+                        )}
+                        {countdown && (
+                          <span
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-[11px] leading-none tabular-nums ${
+                              countdown.urgency === 'overdue'
+                                ? 'bg-danger-soft text-danger font-medium'
+                                : countdown.urgency === 'imminent'
+                                  ? 'bg-warning-soft text-warning font-semibold'
+                                  : countdown.urgency === 'soon'
+                                    ? 'bg-accent-soft text-accent font-medium'
+                                    : 'bg-subtle text-secondary'
+                            }`}
+                          >
+                            {countdown.label}
                           </span>
                         )}
                         {item.repeatRule !== 'none' && (
-                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-subtle text-secondary">
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
                             <Repeat className="w-2.5 h-2.5" strokeWidth={1.8} />
                             <span>{REPEAT_LABELS[item.repeatRule]}</span>
                           </span>
@@ -379,7 +415,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             void window.api.snoozeReminder(item.id, 15)
                             onToast('已延后 15 分钟再提醒', 'info')
                           }}
-                          className="h-6 px-2.5 rounded-full bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
+                          className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
                         >
                           +15分
                         </button>
@@ -392,7 +428,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             setEditingItem(item)
                             setEditorOpen(true)
                           }}
-                          className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
+                          className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
                         >
                           <Pencil className="w-3.5 h-3.5" strokeWidth={1.8} />
                         </button>
@@ -401,7 +437,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         type="button"
                         aria-label="删除提醒"
                         onClick={() => void window.api.deleteReminder(item.id)}
-                        className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+                        className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
                       </button>

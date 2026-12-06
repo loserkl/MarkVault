@@ -48,6 +48,87 @@ export function formatFriendlyRemindTime(ts: number, nowMs = Date.now()): string
   return `${target.getMonth() + 1}月${target.getDate()}日 ${hm}`
 }
 
+export interface ReminderCountdownInfo {
+  label: string
+  shortLabel: string
+  urgency: 'overdue' | 'imminent' | 'soon' | 'later'
+}
+
+export function formatReminderCountdown(
+  remindAt: number,
+  nowMs = Date.now()
+): ReminderCountdownInfo {
+  const diffMs = remindAt - nowMs
+  if (diffMs <= 0) {
+    const overSec = Math.floor(-diffMs / 1000)
+    if (overSec < 60) {
+      return { label: '刚刚到期', shortLabel: '已到期', urgency: 'overdue' }
+    }
+    if (overSec < 3600) {
+      const m = Math.floor(overSec / 60)
+      return { label: `已超时 ${m} 分钟`, shortLabel: `超时 ${m}分`, urgency: 'overdue' }
+    }
+    if (overSec < 86400) {
+      const h = Math.floor(overSec / 3600)
+      const m = Math.floor((overSec % 3600) / 60)
+      return {
+        label: m > 0 ? `已超时 ${h}小时${m}分` : `已超时 ${h}小时`,
+        shortLabel: `超时 ${h}时`,
+        urgency: 'overdue'
+      }
+    }
+    const d = Math.floor(overSec / 86400)
+    return { label: `已超时 ${d} 天`, shortLabel: `超时 ${d}天`, urgency: 'overdue' }
+  }
+
+  const totalSec = Math.ceil(diffMs / 1000)
+  if (totalSec < 3600) {
+    const mins = Math.floor(totalSec / 60)
+    const secs = totalSec % 60
+    const mmss = `${pad2(mins)}:${pad2(secs)}`
+    return {
+      label: `剩 ${mmss}`,
+      shortLabel: mmss,
+      urgency: totalSec <= 300 ? 'imminent' : 'soon'
+    }
+  }
+  if (totalSec < 86400) {
+    const hrs = Math.floor(totalSec / 3600)
+    const mins = Math.floor((totalSec % 3600) / 60)
+    const secs = totalSec % 60
+    const hhmmss = `${pad2(hrs)}:${pad2(mins)}:${pad2(secs)}`
+    return {
+      label: `剩 ${hhmmss}`,
+      shortLabel: hhmmss,
+      urgency: 'later'
+    }
+  }
+  const days = Math.floor(totalSec / 86400)
+  const hrs = Math.floor((totalSec % 86400) / 3600)
+  return {
+    label: hrs > 0 ? `剩 ${days}天${hrs}小时` : `剩 ${days}天`,
+    shortLabel: hrs > 0 ? `${days}天${hrs}时` : `${days}天`,
+    urgency: 'later'
+  }
+}
+
+export function getReminderTickIntervalMs(
+  reminders: ReadonlyArray<{ isDone: boolean; remindAt: number | null }>,
+  nowMs: number
+): number | null {
+  let hasAnyTimed = false
+  for (const r of reminders) {
+    if (r.isDone || r.remindAt === null) continue
+    hasAnyTimed = true
+    const diffMs = r.remindAt - nowMs
+    // Tick every 1s whenever any timed reminder is within 24h (or recently overdue)
+    if (diffMs <= 86_400_000) {
+      return 1000
+    }
+  }
+  return hasAnyTimed ? 60_000 : null
+}
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0')
 }

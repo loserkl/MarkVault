@@ -8,7 +8,8 @@ import {
   RotateCcw,
   FileText,
   PanelLeft,
-  GitCompare
+  GitCompare,
+  Sparkles
 } from 'lucide-react'
 import type { Folder, Note, NoteSummary, PublishTheme } from '@shared/types'
 import { polishMarkdownTypography } from '@shared/textPolish'
@@ -17,7 +18,15 @@ import {
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdownLight'
 import { formatRelativeTime } from '../utils/format'
-import { Button, DropdownSelect, IconButton } from '../ui'
+import { usePresence } from '../hooks/usePresence'
+import {
+  Button,
+  DropdownSelect,
+  IconButton,
+  LazyPresence,
+  SatinCollapse,
+  SatinDrawer
+} from '../ui'
 import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
 import { FormatBar } from './editor/FormatBar'
 import { OutlinePanel, type TocHeading } from './editor/OutlinePanel'
@@ -33,6 +42,7 @@ import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
 
 const SplitCodeEditor = lazy(() => import('./editor/SplitCodeEditor'))
 const PreviewPane = lazy(() => import('./editor/PreviewPane'))
+const AiAssistantPanel = lazy(() => import('./AiAssistantPanel'))
 const TableBuilderModal = lazy(() =>
   import('./TableBuilderModal').then((m) => ({ default: m.TableBuilderModal }))
 )
@@ -74,6 +84,10 @@ interface MarkdownEditorProps {
   onExportSqliteBackup: () => void
   onSelectNote: (noteId: string) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+  showAiPanel?: boolean
+  onToggleAiPanel?: () => void
+  onOpenAiSettings?: () => void
+  onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
   tabsBar?: React.ReactNode
   focusTrigger?: number
 }
@@ -113,6 +127,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onExportSqliteBackup,
   onSelectNote,
   onToast,
+  showAiPanel = false,
+  onToggleAiPanel,
+  onOpenAiSettings,
+  onCreateNoteFromAi,
   tabsBar,
   focusTrigger
 }) => {
@@ -124,6 +142,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [addingTag, setAddingTag] = useState(false)
   const [tagInput, setTagInput] = useState('')
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
+  const lastLightboxSrcRef = useRef<string | null>(null)
+  if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
+  const lightboxPresence = usePresence(Boolean(lightboxSrc), 185)
   const [tableModalOpen, setTableModalOpen] = useState(false)
   const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
   const [previewHeadings, setPreviewHeadings] = useState<TocHeading[]>([])
@@ -335,81 +356,143 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         ? 'editor-font-mono'
         : 'editor-font-sans'
 
+  const handleInsertMarkdownFromAi = useCallback(
+    (markdown: string) => {
+      if (!note || note.isDeleted) return
+      const block = `\n\n${markdown.trim()}\n\n`
+      if (isRichMode && richRef.current) {
+        richRef.current.insertMarkdownBlock(block)
+      } else if (splitRef.current) {
+        splitRef.current.insertTextAtCursor(block)
+      } else {
+        onChangeContent(`${note.contentMd.trimEnd()}${block}`)
+      }
+      onToast('已插入到当前笔记', 'success')
+    },
+    [isRichMode, note, onChangeContent, onToast]
+  )
+
+  const renderAiDrawer = () => (
+    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right">
+      <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
+        <AiAssistantPanel
+          note={note}
+          onClose={() => onToggleAiPanel?.()}
+          onOpenSettings={() => onOpenAiSettings?.()}
+          onInsertToNote={handleInsertMarkdownFromAi}
+          onCreateNoteFromAi={async (title, md) => {
+            if (onCreateNoteFromAi) {
+              await onCreateNoteFromAi(title, md)
+            }
+          }}
+          onToast={onToast}
+        />
+      </Suspense>
+    </SatinDrawer>
+  )
+
   if (!note) {
     return (
-      <main className="flex-1 h-full flex flex-col bg-window mv-ambient-hero">
-        <div
-          className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center ${
-            sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
-          }`}
-        >
-          {sidebarCollapsed && (
-            <div className="titlebar-no-drag">
-              <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
-                <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-              </IconButton>
+      <main className="flex-1 h-full flex bg-window mv-ambient-hero overflow-hidden">
+        <div className="flex-1 min-w-0 h-full flex flex-col">
+          <div
+            className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between ${
+              sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
+            }`}
+          >
+            <div>
+              {sidebarCollapsed && (
+                <div className="titlebar-no-drag">
+                  <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
+                    <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-        {/* Luxury Minimalist Matte Card Centerpiece (Vercel / Linear / Editorial Craft) */}
-        <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
-          <div className="flex flex-col items-center space-y-6 mv-sheet-in">
-            {/* Tilted Matte Floating Card Emblem */}
-            <div className="relative">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute -inset-8 rounded-full bg-accent/10 blur-3xl opacity-60"
-              />
-              <div className="relative w-44 h-28 rounded-2xl bg-elevated border border-separator-strong/90 shadow-modal mv-sheen p-4 flex flex-col justify-between -rotate-1 hover:rotate-0 transition-transform duration-300">
-                <div className="flex items-start justify-between">
-                  <div className="w-8 h-5 rounded-md bg-subtle border border-separator-strong/60 flex items-center justify-center">
-                    <FileText className="w-3 h-3 text-secondary" strokeWidth={1.8} />
+            {onToggleAiPanel && (
+              <div className="titlebar-no-drag">
+                <IconButton
+                  label="AI 写作助手"
+                  shortcut="Mod+J"
+                  active={showAiPanel}
+                  onClick={onToggleAiPanel}
+                >
+                  <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            )}
+          </div>
+          {/* Luxury Minimalist Matte Card Centerpiece (Vercel / Linear / Editorial Craft) */}
+          <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
+            <div className="flex flex-col items-center space-y-6 mv-sheet-in">
+              {/* Tilted Matte Floating Card Emblem */}
+              <div className="relative">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-8 rounded-full bg-accent/10 blur-3xl opacity-60"
+                />
+                <div className="relative w-44 h-28 rounded-2xl bg-elevated border border-separator-strong/90 shadow-modal mv-sheen p-4 flex flex-col justify-between -rotate-1 hover:rotate-0 transition-transform duration-300">
+                  <div className="flex items-start justify-between">
+                    <div className="w-8 h-5 rounded-md bg-subtle border border-separator-strong/60 flex items-center justify-center">
+                      <FileText className="w-3 h-3 text-secondary" strokeWidth={1.8} />
+                    </div>
+                    <div className="flex flex-col gap-0.5 pt-0.5 opacity-45">
+                      <span className="w-1 h-1 rounded-full bg-primary" />
+                      <span className="w-1 h-1 rounded-full bg-primary" />
+                      <span className="w-1 h-1 rounded-full bg-primary" />
+                    </div>
                   </div>
-                  <div className="flex flex-col gap-0.5 pt-0.5 opacity-45">
-                    <span className="w-1 h-1 rounded-full bg-primary" />
-                    <span className="w-1 h-1 rounded-full bg-primary" />
-                    <span className="w-1 h-1 rounded-full bg-primary" />
+                  <div className="flex items-end justify-between">
+                    <div className="space-y-1.5 w-16">
+                      <div className="h-1.5 rounded-full bg-subtle-hover w-12" />
+                      <div className="h-1.5 rounded-full bg-subtle w-16" />
+                    </div>
+                    <span className="font-serif italic text-callout font-semibold tracking-tight text-primary/90">
+                      Vault
+                    </span>
                   </div>
                 </div>
-                <div className="flex items-end justify-between">
-                  <div className="space-y-1.5 w-16">
-                    <div className="h-1.5 rounded-full bg-subtle-hover w-12" />
-                    <div className="h-1.5 rounded-full bg-subtle w-16" />
-                  </div>
-                  <span className="font-serif italic text-callout font-semibold tracking-tight text-primary/90">
-                    Vault
+              </div>
+
+              {/* Editorial Title + Hairline Tag */}
+              <div className="text-center space-y-2">
+                <div className="flex items-center justify-center gap-2">
+                  <span className="text-title font-bold tracking-tight text-primary">
+                    MARKVAULT{' '}
+                    <span className="font-serif italic font-semibold tracking-normal">Notes</span>
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded-sm border border-separator-strong text-caption text-tertiary">
+                    本地优先
                   </span>
                 </div>
+                <p className="text-footnote text-tertiary">
+                  选择一篇笔记继续写作，或直接拖入 Markdown / Word / PDF 文件
+                </p>
               </div>
-            </div>
 
-            {/* Editorial Title + Hairline Tag */}
-            <div className="text-center space-y-2">
-              <div className="flex items-center justify-center gap-2">
-                <span className="text-title font-bold tracking-tight text-primary">
-                  MARKVAULT{' '}
-                  <span className="font-serif italic font-semibold tracking-normal">Notes</span>
-                </span>
-                <span className="px-2 py-0.5 rounded-full border border-separator-strong text-caption text-tertiary">
-                  本地优先
-                </span>
+              {/* Restrained Monochrome Actions */}
+              <div className="flex items-center gap-2.5 pt-1">
+                <Button variant="primary" size="md" onClick={onCreateNote}>
+                  新建笔记
+                </Button>
+                <Button variant="secondary" size="md" onClick={onOpenTemplates}>
+                  从模板新建
+                </Button>
+                {onToggleAiPanel && (
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                    onClick={onToggleAiPanel}
+                  >
+                    AI 助手
+                  </Button>
+                )}
               </div>
-              <p className="text-footnote text-tertiary">
-                选择一篇笔记继续写作，或直接拖入 Markdown / Word / PDF 文件
-              </p>
-            </div>
-
-            {/* Restrained Monochrome Actions */}
-            <div className="flex items-center gap-2.5 pt-1">
-              <Button variant="primary" size="md" onClick={onCreateNote}>
-                新建笔记
-              </Button>
-              <Button variant="secondary" size="md" onClick={onOpenTemplates}>
-                从模板新建
-              </Button>
             </div>
           </div>
         </div>
+        {renderAiDrawer()}
       </main>
     )
   }
@@ -423,6 +506,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         viewMode={viewMode}
         showFormatBar={showFormatBar}
         showOutline={showOutline}
+        showAiPanel={showAiPanel}
         backlinksCount={backlinks.length}
         fontStyle={fontStyle}
         fontSize={fontSize}
@@ -432,6 +516,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
         onViewModeChange={onViewModeChange}
         onToggleOutline={() => setShowOutline((v) => !v)}
+        onToggleAiPanel={onToggleAiPanel}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
         onToggleTypewriter={() => {
@@ -538,7 +623,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
       {tabsBar}
 
-      {showFormatBar && viewMode !== 'preview' && !note.isDeleted && (
+      <SatinCollapse
+        open={showFormatBar && viewMode !== 'preview' && !note.isDeleted}
+        unmountOnExit
+        className="shrink-0"
+      >
         <FormatBar
           active={isRichMode ? activeFormat : undefined}
           onUndo={() => {
@@ -594,7 +683,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             else splitRef.current?.linePrefix('- [ ] ')
           }}
         />
-      )}
+      </SatinCollapse>
 
       {note.isDeleted && (
         <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
@@ -793,7 +882,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           </Suspense>
         )}
 
-        {showOutline && (
+        <SatinDrawer open={showOutline} widthPx={240} side="right">
           <OutlinePanel
             noteTitle={note.title}
             headings={headings}
@@ -801,7 +890,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote}
           />
-        )}
+        </SatinDrawer>
+
+        {renderAiDrawer()}
       </div>
 
       <EditorFooter
@@ -817,7 +908,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onOpenNoteReminder={!note.isDeleted ? onOpenNoteReminder : undefined}
       />
 
-      {tableModalOpen && (
+      <LazyPresence open={tableModalOpen}>
         <Suspense fallback={null}>
           <TableBuilderModal
             open={tableModalOpen}
@@ -835,13 +926,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             }}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {lightboxSrc &&
+      {lightboxPresence.present &&
+        lastLightboxSrcRef.current &&
         createPortal(
           <div
             onClick={() => setLightboxSrc(null)}
-            className="fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out mv-backdrop-in"
+            className={`fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
+              lightboxPresence.phase === 'closing' ? 'mv-backdrop-out' : 'mv-backdrop-in'
+            }`}
           >
             <div className="absolute top-4 right-4">
               <IconButton label="关闭预览" shortcut="Esc" onClick={() => setLightboxSrc(null)}>
@@ -849,10 +943,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               </IconButton>
             </div>
             <img
-              src={lightboxSrc}
+              src={lastLightboxSrcRef.current}
               alt="图片预览"
               onClick={(e) => e.stopPropagation()}
-              className="max-w-[92vw] max-h-[88vh] rounded-2xl shadow-modal ring-1 ring-white/15 object-contain cursor-default mv-sheet-in"
+              className={`max-w-[92vw] max-h-[88vh] rounded-2xl shadow-modal ring-1 ring-white/15 object-contain cursor-default ${
+                lightboxPresence.phase === 'closing' ? 'mv-sheet-out' : 'mv-sheet-in'
+              }`}
             />
           </div>,
           document.body

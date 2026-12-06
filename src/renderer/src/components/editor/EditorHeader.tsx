@@ -60,6 +60,7 @@ interface EditorHeaderProps {
   viewMode: EditorViewMode
   showFormatBar: boolean
   showOutline: boolean
+  showAiPanel?: boolean
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
@@ -69,6 +70,7 @@ interface EditorHeaderProps {
   onToggleFormatBar: () => void
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
+  onToggleAiPanel?: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
   onToggleTypewriter?: () => void
@@ -107,6 +109,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   viewMode,
   showFormatBar,
   showOutline,
+  showAiPanel = false,
   backlinksCount,
   fontStyle,
   fontSize,
@@ -116,6 +119,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onToggleFormatBar,
   onViewModeChange,
   onToggleOutline,
+  onToggleAiPanel,
   onFontStyleChange,
   onFontSizeChange,
   onToggleTypewriter,
@@ -221,6 +225,17 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         <div className="w-px h-4 bg-separator mx-0.5 shrink-0" />
 
         <div className="flex items-center gap-0.5">
+          {onToggleAiPanel && (
+            <IconButton
+              label="AI 写作助手"
+              shortcut="Mod+J"
+              active={showAiPanel}
+              onClick={onToggleAiPanel}
+            >
+              <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+          )}
+
           <div className="relative">
             <IconButton label="文档大纲与反向链接" active={showOutline} onClick={onToggleOutline}>
               <ListTree className="w-4 h-4" strokeWidth={1.75} />

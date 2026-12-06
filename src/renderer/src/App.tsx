@@ -30,7 +30,7 @@ import { useSyncStatus } from './hooks/useSyncStatus'
 import { clearMermaidCache } from './utils/mermaidRenderer'
 import { clearCodeHighlightCache } from './components/editor/codeHighlightPlugin'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
-import { useConfirm, useToast } from './ui'
+import { LazyPresence, useConfirm, useToast } from './ui'
 
 // Lazy-load secondary screens & modals so initial startup bundle stays lean
 const WelcomeScreen = lazy(() =>
@@ -86,6 +86,7 @@ export default function App() {
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [aiPanelOpen, setAiPanelOpen] = useState(false)
   const [dailyHubOpen, setDailyHubOpen] = useState(false)
   const [dailyHubLinkCurrent, setDailyHubLinkCurrent] = useState(false)
   const [insightsOpen, setInsightsOpen] = useState(false)
@@ -343,6 +344,34 @@ export default function App() {
     },
     [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
   )
+
+  const handleCreateNoteFromAi = useCallback(
+    async (title: string, contentMd: string) => {
+      await flushPendingSave()
+      const folderId = getCurrentTargetFolderId()
+      const curSel = selectionRef.current
+      if (curSel.type === 'trash' || curSel.type === 'conflicts') {
+        setSelection({ type: 'tree' })
+      }
+      const created = await window.api.createNote({
+        folderId,
+        title: title.trim() || 'AI 写作整理',
+        contentMd
+      })
+      setActiveNote(created)
+      await refreshVaultLists()
+      toast({ kind: 'success', message: `已另存为新笔记「${created.title}」` })
+    },
+    [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
+  )
+
+  const handleToggleAiPanel = useCallback(() => {
+    setAiPanelOpen((v) => !v)
+  }, [])
+
+  const handleOpenAiSettings = useCallback(() => {
+    openSettings('ai', false)
+  }, [openSettings])
 
   const handleImportResult = useCallback(
     async (res: ImportResult | null) => {
@@ -851,6 +880,15 @@ export default function App() {
         run: () => void handleCreateNote()
       },
       {
+        id: 'ai-assistant',
+        label: aiPanelOpen ? '关闭 AI 写作助手' : '打开 AI 写作助手',
+        description: '结合当前笔记润色文采、提炼摘要、续写灵感或自由对话',
+        keywords: 'ai assistant chat deepseek openai ollama 写作 助手 润色 总结 翻译',
+        shortcut: `${mod}J`,
+        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: handleToggleAiPanel
+      },
+      {
         id: 'daily-note',
         label: '打开今日日记',
         description: '快速记录今天的工作日常与闪念',
@@ -955,9 +993,11 @@ export default function App() {
   }, [
     appConfig?.platform,
     activeNote,
+    aiPanelOpen,
     sidebarOpen,
     isDark,
     handleCreateNote,
+    handleToggleAiPanel,
     handleOpenDailyNote,
     handleOpenInsights,
     handleOpenDailyHub,
@@ -1044,6 +1084,7 @@ export default function App() {
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') setSidebarOpen((v) => !v)
+      else if (action === 'toggle-ai') setAiPanelOpen((v) => !v)
       else if (action === 'view-edit') setViewMode('edit')
       else if (action === 'view-split') setViewMode('split')
       else if (action === 'view-preview') setViewMode('preview')
@@ -1089,6 +1130,9 @@ export default function App() {
       if (key === 'k' && !e.shiftKey) {
         e.preventDefault()
         setSearchOpen((v) => !v)
+      } else if (key === 'j' && !e.shiftKey) {
+        e.preventDefault()
+        setAiPanelOpen((v) => !v)
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
         void handleSyncNow()
@@ -1358,10 +1402,14 @@ export default function App() {
         }}
         onSelectNote={handleSelectNoteCb}
         onToast={(message, kind = 'info') => toast({ message, kind })}
+        showAiPanel={aiPanelOpen}
+        onToggleAiPanel={handleToggleAiPanel}
+        onOpenAiSettings={handleOpenAiSettings}
+        onCreateNoteFromAi={handleCreateNoteFromAi}
         focusTrigger={editorFocusTrigger}
       />
 
-      {searchOpen && (
+      <LazyPresence open={searchOpen}>
         <Suspense fallback={null}>
           <QuickSearchModal
             open={searchOpen}
@@ -1380,9 +1428,9 @@ export default function App() {
             }}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {templatesOpen && (
+      <LazyPresence open={templatesOpen}>
         <Suspense fallback={null}>
           <TemplateModal
             open={templatesOpen}
@@ -1390,9 +1438,9 @@ export default function App() {
             onSelectTemplate={(tpl) => void handleCreateFromTemplate(tpl)}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {helpOpen && (
+      <LazyPresence open={helpOpen}>
         <Suspense fallback={null}>
           <HelpGuideModal
             open={helpOpen}
@@ -1409,9 +1457,9 @@ export default function App() {
             }}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {historyOpen && (
+      <LazyPresence open={historyOpen}>
         <Suspense fallback={null}>
           <VersionHistoryModal
             open={historyOpen}
@@ -1428,9 +1476,9 @@ export default function App() {
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {Boolean(conflictCopyId) && (
+      <LazyPresence open={Boolean(conflictCopyId)}>
         <Suspense fallback={null}>
           <ConflictResolveSheet
             open={Boolean(conflictCopyId)}
@@ -1449,9 +1497,9 @@ export default function App() {
             }}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {dailyHubOpen && (
+      <LazyPresence open={dailyHubOpen}>
         <Suspense fallback={null}>
           <DailyHubModal
             open={dailyHubOpen}
@@ -1467,9 +1515,9 @@ export default function App() {
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {insightsOpen && (
+      <LazyPresence open={insightsOpen}>
         <Suspense fallback={null}>
           <VaultInsightsModal
             open={insightsOpen}
@@ -1488,9 +1536,9 @@ export default function App() {
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
-      {settingsOpen && (
+      <LazyPresence open={settingsOpen}>
         <Suspense fallback={null}>
           <SettingsModal
             open={settingsOpen}
@@ -1516,7 +1564,7 @@ export default function App() {
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
-      )}
+      </LazyPresence>
 
       <ImportProgressCard
         progress={importProgress}

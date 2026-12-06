@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Sparkles, ArrowRight, Bookmark } from 'lucide-react'
+import { Sparkles, Bookmark } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { getNoteTemplates, type NoteTemplate } from '../data/templates'
 import { Sheet } from '../ui'
@@ -9,6 +9,314 @@ interface TemplateModalProps {
   onClose: () => void
   onSelectTemplate: (tpl: NoteTemplate) => void
 }
+
+/**
+ * Miniature Satin architectural macOS window preview tailored to each template recipe.
+ * Pure semantic tokens, zero external assets, crisp in both Obsidian Dark and Alabaster Light.
+ */
+const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; category: string }> =
+  React.memo(({ templateId, isCustom, category }) => {
+    const renderSilhouette = () => {
+      if (isCustom) {
+        return (
+          <div className="p-2.5 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="h-2 w-16 rounded-full bg-primary/70" />
+              <div className="h-3 px-1.5 rounded-full bg-accent-soft text-accent flex items-center">
+                <Bookmark className="w-2 h-2" strokeWidth={2.4} />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="h-1.5 w-full rounded-full bg-subtle-hover" />
+              <div className="h-1.5 w-5/6 rounded-full bg-subtle" />
+              <div className="h-1.5 w-2/3 rounded-full bg-subtle" />
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <div className="h-6 rounded-md bg-sidebar border border-separator/80" />
+              <div className="h-6 rounded-md bg-sidebar border border-separator/80" />
+            </div>
+          </div>
+        )
+      }
+
+      switch (templateId) {
+        case 'meeting':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="pl-2 py-1 border-l-2 border-accent/70 bg-subtle/60 rounded-r-md space-y-1">
+                <div className="h-1.5 w-16 rounded-full bg-primary/70" />
+                <div className="h-1 w-24 rounded-full bg-tertiary/40" />
+              </div>
+              <div className="rounded-md border border-separator/80 overflow-hidden">
+                <div className="grid grid-cols-3 gap-1 px-1.5 py-1 bg-sidebar border-b border-separator/70">
+                  <div className="h-1 rounded-full bg-tertiary/50" />
+                  <div className="h-1 rounded-full bg-tertiary/50" />
+                  <div className="h-1 rounded-full bg-tertiary/50" />
+                </div>
+                <div className="grid grid-cols-3 gap-1 px-1.5 py-1">
+                  <div className="h-1 rounded-full bg-subtle-hover" />
+                  <div className="h-1 rounded-full bg-subtle-hover" />
+                  <div className="h-1 w-4 rounded-full bg-success/60" />
+                </div>
+                <div className="grid grid-cols-3 gap-1 px-1.5 py-1 border-t border-separator/50">
+                  <div className="h-1 rounded-full bg-subtle-hover" />
+                  <div className="h-1 rounded-full bg-subtle-hover" />
+                  <div className="h-1 w-4 rounded-full bg-accent/60" />
+                </div>
+              </div>
+            </div>
+          )
+
+        case 'weekly':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="grid grid-cols-3 gap-1.5">
+                <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
+                  <div className="h-1 w-5 rounded-full bg-tertiary/45" />
+                  <div className="h-2 w-8 rounded-full bg-primary/75" />
+                </div>
+                <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
+                  <div className="h-1 w-6 rounded-full bg-tertiary/45" />
+                  <div className="h-2 w-7 rounded-full bg-success/75" />
+                </div>
+                <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
+                  <div className="h-1 w-5 rounded-full bg-tertiary/45" />
+                  <div className="h-2 w-6 rounded-full bg-accent/75" />
+                </div>
+              </div>
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-xs bg-ink/80 shrink-0" />
+                  <div className="h-1.5 flex-1 rounded-full bg-subtle-hover" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-xs border border-separator-strong shrink-0" />
+                  <div className="h-1.5 w-3/4 rounded-full bg-subtle" />
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <div className="w-2 h-2 rounded-xs border border-separator-strong shrink-0" />
+                  <div className="h-1.5 w-2/3 rounded-full bg-subtle" />
+                </div>
+              </div>
+            </div>
+          )
+
+        case 'tech-design':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="h-1.5 w-20 rounded-full bg-primary/70" />
+              <div className="p-2 rounded-lg bg-sidebar border border-separator/80 flex items-center justify-between gap-1">
+                <div className="h-5 flex-1 rounded-md bg-window border border-separator flex items-center justify-center">
+                  <div className="h-1 w-5 rounded-full bg-primary/60" />
+                </div>
+                <div className="w-3 h-px bg-separator-strong shrink-0" />
+                <div className="h-5 flex-1 rounded-md bg-accent-soft border border-accent/35 flex items-center justify-center">
+                  <div className="h-1 w-5 rounded-full bg-accent" />
+                </div>
+                <div className="w-3 h-px bg-separator-strong shrink-0" />
+                <div className="h-5 flex-1 rounded-md bg-window border border-separator flex items-center justify-center">
+                  <div className="h-1 w-5 rounded-full bg-primary/60" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="h-1.5 w-5/6 rounded-full bg-subtle-hover" />
+                <div className="h-1.5 w-2/3 rounded-full bg-subtle" />
+              </div>
+            </div>
+          )
+
+        case 'reading':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="w-5 h-7 rounded-sm bg-subtle-hover border border-separator shrink-0" />
+                <div className="flex-1 space-y-1">
+                  <div className="h-1.5 w-20 rounded-full bg-primary/75" />
+                  <div className="h-1 w-14 rounded-full bg-tertiary/45" />
+                </div>
+              </div>
+              <div className="pl-2 py-1 border-l-2 border-separator-strong space-y-1">
+                <div className="h-1 w-full rounded-full bg-subtle-hover" />
+                <div className="h-1 w-4/5 rounded-full bg-accent/45" />
+              </div>
+              <div className="h-1.5 w-3/4 rounded-full bg-subtle" />
+            </div>
+          )
+
+        case 'daily':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="h-1.5 w-16 rounded-full bg-primary/75" />
+                <div className="h-1.5 w-10 rounded-full bg-accent/55" />
+              </div>
+              <div className="space-y-1.5">
+                {[true, true, false].map((done, idx) => (
+                  <div
+                    key={idx}
+                    className="px-2 py-1 rounded-md bg-sidebar border border-separator/75 flex items-center gap-2"
+                  >
+                    <span
+                      className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                        done ? 'bg-ink' : 'border border-separator-strong'
+                      }`}
+                    />
+                    <div
+                      className={`h-1.5 rounded-full ${
+                        done ? 'w-2/3 bg-tertiary/40' : 'w-4/5 bg-primary/55'
+                      }`}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+
+        case 'troubleshoot':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="px-2 py-1 rounded-md bg-danger-soft/75 border border-danger/25 flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-danger shrink-0" />
+                <div className="h-1 w-20 rounded-full bg-danger/60" />
+              </div>
+              <div className="p-2 rounded-md bg-sidebar border border-separator/85 space-y-1 font-mono">
+                <div className="h-1 w-3/4 rounded-full bg-primary/50" />
+                <div className="h-1 w-1/2 rounded-full bg-accent/55" />
+                <div className="h-1 w-2/3 rounded-full bg-success/55" />
+              </div>
+              <div className="h-1.5 w-1/2 rounded-full bg-subtle-hover" />
+            </div>
+          )
+
+        case 'prd':
+          return (
+            <div className="p-2.5 space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="h-3 px-1.5 rounded-xs bg-ink text-on-ink inline-flex items-center">
+                  <span className="w-2.5 h-1 rounded-full bg-on-ink/80" />
+                </span>
+                <div className="h-1.5 w-20 rounded-full bg-primary/70" />
+              </div>
+              <div className="space-y-1 pt-0.5">
+                <div className="flex items-center gap-1.5 p-1 rounded-sm bg-sidebar border border-separator/75">
+                  <span className="w-3 h-1.5 rounded-xs bg-danger/60 shrink-0" />
+                  <div className="h-1 flex-1 rounded-full bg-subtle-hover" />
+                </div>
+                <div className="flex items-center gap-1.5 p-1 rounded-sm bg-sidebar border border-separator/75">
+                  <span className="w-3 h-1.5 rounded-xs bg-warning/65 shrink-0" />
+                  <div className="h-1 w-3/4 rounded-full bg-subtle-hover" />
+                </div>
+                <div className="flex items-center gap-1.5 p-1 rounded-sm bg-sidebar border border-separator/75">
+                  <span className="w-3 h-1.5 rounded-xs bg-accent/65 shrink-0" />
+                  <div className="h-1 w-2/3 rounded-full bg-subtle" />
+                </div>
+              </div>
+            </div>
+          )
+
+        case 'okr':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <div className="h-1.5 w-16 rounded-full bg-primary/75" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/55" />
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
+                  <div className="h-full w-4/5 rounded-full bg-ink/85" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="flex items-center justify-between">
+                  <div className="h-1.5 w-20 rounded-full bg-primary/65" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/55" />
+                </div>
+                <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
+                  <div className="h-full w-3/5 rounded-full bg-accent/80" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
+                  <div className="h-full w-2/5 rounded-full bg-success/75" />
+                </div>
+              </div>
+            </div>
+          )
+
+        case 'retrospective':
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="grid grid-cols-2 gap-1.5">
+                <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
+                  <div className="h-1 w-8 rounded-full bg-success/70" />
+                  <div className="h-1 w-full rounded-full bg-subtle-hover" />
+                  <div className="h-1 w-3/4 rounded-full bg-subtle" />
+                </div>
+                <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
+                  <div className="h-1 w-8 rounded-full bg-warning/75" />
+                  <div className="h-1 w-full rounded-full bg-subtle-hover" />
+                  <div className="h-1 w-2/3 rounded-full bg-subtle" />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="h-1.5 w-5/6 rounded-full bg-subtle-hover" />
+                <div className="h-1.5 w-1/2 rounded-full bg-subtle" />
+              </div>
+            </div>
+          )
+
+        default:
+          return (
+            <div className="p-2.5 space-y-2">
+              <div className="flex items-center gap-2">
+                <div className="w-5 h-5 rounded-full bg-subtle-hover border border-separator shrink-0" />
+                <div className="flex-1 space-y-1">
+                  <div className="h-1.5 w-16 rounded-full bg-primary/70" />
+                  <div className="h-1 w-10 rounded-full bg-tertiary/45" />
+                </div>
+              </div>
+              <div className="space-y-1.5 pt-0.5">
+                {[85, 70, 92].map((pct, i) => (
+                  <div key={i} className="flex items-center gap-2">
+                    <div className="h-1 w-8 rounded-full bg-tertiary/45 shrink-0" />
+                    <div className="flex-1 h-1.5 rounded-full bg-subtle overflow-hidden">
+                      <div
+                        style={{ width: `${pct}%` }}
+                        className="h-full rounded-full bg-primary/55"
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )
+      }
+    }
+
+    return (
+      <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-200 group-hover:border-separator-strong">
+        {/* Miniature Satin macOS Window Chrome */}
+        <div className="h-4.5 px-2.5 py-1 border-b border-separator/70 bg-sidebar/85 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-1">
+            <span className="w-1.5 h-1.5 rounded-full bg-danger/70" />
+            <span className="w-1.5 h-1.5 rounded-full bg-warning/70" />
+            <span className="w-1.5 h-1.5 rounded-full bg-success/70" />
+          </div>
+          <span
+            className={`text-caption leading-none scale-90 origin-right ${
+              isCustom ? 'text-accent font-medium' : 'text-tertiary'
+            }`}
+          >
+            {category}
+          </span>
+        </div>
+
+        {/* Miniature Architectural Document Preview */}
+        <div className="flex-1 min-h-0 overflow-hidden bg-window">{renderSilhouette()}</div>
+      </div>
+    )
+  })
+TemplatePreviewCanvas.displayName = 'TemplatePreviewCanvas'
 
 export const TemplateModal: React.FC<TemplateModalProps> = ({
   open,
@@ -63,13 +371,13 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
   return (
     <Sheet
       open={open}
-      title="从模板新建"
-      subtitle="内置专业模板 + 你的个人同步模板（在任意笔记「更多操作」中可存为模板）"
+      title="模板配方库"
+      subtitle="精研内置写作结构 + 个人同步模板（任意笔记右上角「更多操作」可一键存为模板）"
       icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-3xl"
+      widthClass="max-w-4xl"
       onClose={onClose}
     >
-      {/* Editorial Underline Category Tabs (zero pill clutter) */}
+      {/* Editorial Underline Category Tabs */}
       <div className="px-5 border-b border-separator bg-window flex items-center gap-5 overflow-x-auto mv-thin-scroll shrink-0">
         {categories.map((cat) => {
           const active = activeCategory === cat
@@ -90,7 +398,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               )}
               <span
                 aria-hidden="true"
-                className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-accent transition-all duration-200 ${
+                className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-all duration-200 ${
                   active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
                 }`}
               />
@@ -99,9 +407,10 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
         })}
       </div>
 
+      {/* Satin 3-Column Visual Preview Recipe Showcase */}
       <div
         key={activeCategory}
-        className="p-5 overflow-y-auto mv-thin-scroll max-h-[65vh] bg-list/50 grid grid-cols-1 sm:grid-cols-2 gap-3 mv-stagger"
+        className="p-5 overflow-y-auto mv-thin-scroll max-h-[68vh] bg-list grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mv-stagger"
       >
         {visibleTemplates.map((tpl) => {
           const isCustom = tpl.category === '我的模板'
@@ -113,35 +422,22 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 onSelectTemplate(tpl)
                 onClose()
               }}
-              className="group text-left p-4 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/50 flex flex-col justify-between gap-2.5"
+              className="group text-left p-3 rounded-2xl mv-satin-card flex flex-col gap-3"
             >
-              <div className="flex items-start justify-between gap-2.5">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-9 h-9 rounded-lg bg-subtle border border-separator/80 group-hover:bg-accent-soft/70 group-hover:border-accent/25 flex items-center justify-center text-headline leading-none shrink-0 transition-colors duration-200">
-                    {tpl.emoji}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-callout font-semibold text-primary truncate">
-                      {tpl.name}
-                    </div>
-                    <div
-                      className={`inline-flex items-center gap-1 mt-0.5 text-caption ${
-                        isCustom ? 'text-accent font-medium' : 'text-tertiary'
-                      }`}
-                    >
-                      {isCustom && <Bookmark className="w-2.5 h-2.5" strokeWidth={2} />}
-                      <span>{tpl.category}</span>
-                    </div>
-                  </div>
+              <TemplatePreviewCanvas
+                templateId={tpl.id}
+                isCustom={isCustom}
+                category={tpl.category}
+              />
+
+              <div className="px-1 pb-0.5 space-y-1">
+                <div className="text-body font-semibold text-primary tracking-tight truncate">
+                  {tpl.name}
                 </div>
-                <ArrowRight
-                  className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all duration-200 shrink-0 mt-1"
-                  strokeWidth={1.85}
-                />
+                <p className="text-caption text-secondary leading-relaxed line-clamp-2">
+                  {tpl.description}
+                </p>
               </div>
-              <p className="text-footnote text-secondary leading-relaxed line-clamp-2">
-                {tpl.description}
-              </p>
             </button>
           )
         })}

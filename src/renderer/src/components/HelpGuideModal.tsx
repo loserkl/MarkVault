@@ -82,7 +82,8 @@ const SYNTAX_EXAMPLES = [
 
 const SHORTCUT_ITEMS = [
   ['新建笔记', 'Mod+N'],
-  ['全库搜索', 'Mod+K'],
+  ['全库搜索 / 命令面板', 'Mod+K'],
+  ['AI 写作助手', 'Mod+J'],
   ['查找与替换', 'Mod+F'],
   ['切换写作视图', 'Mod+1'],
   ['切换双栏视图', 'Mod+2'],

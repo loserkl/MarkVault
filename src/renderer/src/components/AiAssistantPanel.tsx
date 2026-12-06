@@ -516,7 +516,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             type="button"
             onClick={onOpenSettings}
             title="点击切换模型或修改配置"
-            className="min-w-0 px-2 py-0.5 rounded-full bg-subtle hover:bg-subtle-hover border border-separator/80 text-caption text-secondary hover:text-primary truncate transition-colors"
+            className="min-w-0 px-2 py-0.5 rounded-sm bg-subtle hover:bg-subtle-hover border border-separator/80 text-caption text-secondary hover:text-primary truncate transition-colors"
           >
             {isConfigured
               ? aiConfig?.model || presetMeta?.label

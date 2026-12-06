@@ -98,7 +98,7 @@ interface UnifiedSidebarProps {
   onOpenInsights?: () => void
   onToggleWidget?: () => void
   onOpenSettings: (
-    tab?: 'general' | 'appearance' | 'sync' | 'storage' | 'about',
+    tab?: 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about',
     highlightIssue?: boolean
   ) => void
 }

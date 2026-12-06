@@ -97,7 +97,7 @@ export const FloatingAlertBanner: React.FC = () => {
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-caption font-semibold ${badgeStyle}`}
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-caption font-semibold ${badgeStyle}`}
           >
             <Icon className="w-3 h-3 shrink-0" strokeWidth={2} />
             <span>{badgeText}</span>
@@ -106,7 +106,7 @@ export const FloatingAlertBanner: React.FC = () => {
             <span className="text-caption text-tertiary tabular-nums">{current.timeLabel}</span>
           )}
           {alerts.length > 1 && (
-            <span className="px-1.5 py-0.5 rounded-full bg-subtle text-secondary text-caption tabular-nums">
+            <span className="px-1.5 py-0.5 rounded-sm bg-subtle text-secondary text-caption tabular-nums">
               1/{alerts.length}
             </span>
           )}
@@ -115,7 +115,7 @@ export const FloatingAlertBanner: React.FC = () => {
           type="button"
           aria-label="关闭提醒"
           onClick={() => void window.api.dismissAlert(current.id)}
-          className="w-6 h-6 rounded-full flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
+          className="w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
         >
           <X className="w-3.5 h-3.5" strokeWidth={2} />
         </button>
@@ -135,7 +135,7 @@ export const FloatingAlertBanner: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleComplete()}
-                className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
+                className="inline-flex items-center gap-1 h-7 px-3 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
               >
                 <Check className="w-3 h-3" strokeWidth={2.5} />
                 <span>已完成</span>
@@ -143,7 +143,7 @@ export const FloatingAlertBanner: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleSnooze(5)}
-                className="inline-flex items-center gap-0.5 h-7 px-2.5 rounded-lg bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
+                className="inline-flex items-center gap-0.5 h-7 px-2.5 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
               >
                 <Clock className="w-3 h-3" strokeWidth={1.8} />
                 <span>+5分</span>
@@ -151,7 +151,7 @@ export const FloatingAlertBanner: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleSnooze(15)}
-                className="h-7 px-2.5 rounded-lg bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
+                className="h-7 px-2.5 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
               >
                 +15分
               </button>
@@ -160,7 +160,7 @@ export const FloatingAlertBanner: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleOpen()}
-                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-full text-accent hover:bg-accent-soft text-caption font-medium transition-colors"
+                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-accent hover:bg-accent-soft text-caption font-medium transition-colors"
               >
                 <ExternalLink className="w-3 h-3" strokeWidth={1.85} />
                 <span>笔记</span>
@@ -169,7 +169,7 @@ export const FloatingAlertBanner: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void window.api.dismissAlert(current.id)}
-                className="h-7 px-2.5 rounded-full text-tertiary hover:text-primary hover:bg-subtle text-caption transition-colors"
+                className="h-7 px-2.5 rounded-md text-tertiary hover:text-primary hover:bg-subtle text-caption transition-colors"
               >
                 知道了
               </button>
@@ -180,14 +180,14 @@ export const FloatingAlertBanner: React.FC = () => {
             <button
               type="button"
               onClick={() => void handleOpen()}
-              className="inline-flex items-center gap-1 h-7 px-3.5 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
+              className="inline-flex items-center gap-1 h-7 px-3.5 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
             >
               <span>打开小工具</span>
             </button>
             <button
               type="button"
               onClick={() => void window.api.dismissAlert(current.id)}
-              className="h-7 px-3 rounded-lg bg-transparent hover:bg-subtle border border-separator text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
+              className="h-7 px-3 rounded-md bg-transparent hover:bg-subtle border border-separator text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
             >
               知道了
             </button>

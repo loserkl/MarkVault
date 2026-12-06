@@ -3,23 +3,28 @@ import { DropdownSelect, type DropdownOption } from './DropdownSelect'
 
 interface TextFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
+  hint?: string
   error?: string
 }
 
 export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
-  ({ label, error, className = '', ...rest }, ref) => (
+  ({ label, hint, error, className = '', ...rest }, ref) => (
     <div className="space-y-1">
       {label && <label className="block text-footnote font-medium text-secondary">{label}</label>}
       <input
         ref={ref}
-        className={`w-full h-[34px] px-3 py-1.5 rounded-lg text-body bg-window text-primary placeholder:text-tertiary border mv-sheen ${
+        className={`w-full h-[34px] px-3 py-1.5 rounded-md text-body bg-window text-primary placeholder:text-tertiary border mv-sheen ${
           error
             ? 'border-danger focus:ring-danger/25'
             : 'border-separator-strong hover:border-separator-strong focus:border-accent focus:ring-accent/20'
         } focus:outline-none focus:ring-[3px] transition-all duration-150 select-text disabled:opacity-50 ${className}`}
         {...rest}
       />
-      {error && <p className="text-caption text-danger">{error}</p>}
+      {error ? (
+        <p className="text-caption text-danger">{error}</p>
+      ) : (
+        hint && <p className="text-caption text-tertiary">{hint}</p>
+      )}
     </div>
   )
 )
