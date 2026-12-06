@@ -87,10 +87,7 @@ export const api = {
   ): Promise<boolean> => ipcRenderer.invoke('notes:resolve-conflict', conflictNoteId, action),
   getConflictPair: (copyId: string): Promise<ConflictPair | null> =>
     ipcRenderer.invoke('conflict:get-pair', copyId),
-  resolveConflictPair: (
-    copyId: string,
-    resolution: ConflictResolution
-  ): Promise<{ note: Note | null }> =>
+  resolveConflictPair: (copyId: string, resolution: ConflictResolution): Promise<Note | null> =>
     ipcRenderer.invoke('conflict:resolve', copyId, resolution),
   showItemInFolder: (filePath: string): Promise<boolean> =>
     ipcRenderer.invoke('shell:show-item-in-folder', filePath),

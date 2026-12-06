@@ -9,6 +9,7 @@ import {
   Menu,
   nativeTheme,
   net,
+  powerMonitor,
   protocol,
   safeStorage,
   shell
@@ -72,6 +73,9 @@ let configStore: ConfigStore
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeWriteGate: WriteGate = new WriteGate()
+let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
+let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
+let lastOnlineState = true
 let isQuitting = false
 const pendingFlushResolvers = new Map<string, () => void>()
 
@@ -125,6 +129,10 @@ function requireDb(): VaultDatabase {
 }
 
 function closeActiveVault(): void {
+  if (startupSyncTimer) {
+    clearTimeout(startupSyncTimer)
+    startupSyncTimer = null
+  }
   if (activeSync) {
     activeSync.stopScheduler()
     activeSync = null
@@ -160,6 +168,19 @@ function openVault(vaultPath: string): { vaultPath: string } {
   })
   activeSync.startScheduler()
   sendToRenderer('sync:status-changed', activeSync.getStatus())
+
+  // Startup catch-up (B6): if unpushed commits or unsnapshotted changes exist 20s after opening, sync once
+  startupSyncTimer = setTimeout(() => {
+    startupSyncTimer = null
+    if (!activeSync || !activeDb) return
+    const cfg = configStore.getGitConfig(resolved)
+    if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
+    void activeSync.refreshAheadBehind().then(({ ahead }) => {
+      if (ahead > 0 || activeDb?.hasUnsnapshottedChanges()) {
+        void activeSync?.syncNow('startup')
+      }
+    })
+  }, 20_000)
 
   return { vaultPath: resolved }
 }
@@ -326,6 +347,10 @@ function createWindow(): void {
   mainWindow.once('ready-to-show', () => {
     mainWindow?.show()
     mainWindow?.focus()
+  })
+
+  mainWindow.on('focus', () => {
+    activeSync?.notifyWindowFocus()
   })
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
@@ -533,7 +558,7 @@ function registerIpcHandlers(): void {
     runDbWrite(() => {
       const note = requireDb().resolveConflictPair(copyId, resolution)
       activeSync?.notifyLocalChange()
-      return { note }
+      return note
     })
   )
 
@@ -874,7 +899,7 @@ function registerIpcHandlers(): void {
   ipcMain.handle('git:update-config', (_e, patch: GitConfigUpdate) => {
     const db = requireDb()
     const updated = configStore.updateGitConfig(db.paths.root, patch)
-    activeSync?.startScheduler()
+    activeSync?.onConfigUpdated()
     return updated
   })
 
@@ -906,6 +931,16 @@ function registerIpcHandlers(): void {
   ipcMain.handle('git:sync-now', async () => {
     if (!activeSync) throw new Error('尚未打开笔记仓库')
     return activeSync.syncNow('manual')
+  })
+
+  ipcMain.handle('git:pause', () => {
+    if (!activeSync) throw new Error('尚未打开笔记仓库')
+    return activeSync.pause()
+  })
+
+  ipcMain.handle('git:resume', () => {
+    if (!activeSync) throw new Error('尚未打开笔记仓库')
+    return activeSync.resume()
   })
 
   ipcMain.handle('git:status', () => {
@@ -988,6 +1023,26 @@ app.whenReady().then(() => {
 
   createWindow()
 
+  // System wake & unlock triggers (B2)
+  powerMonitor.on('resume', () => {
+    activeSync?.notifySystemResume()
+  })
+  powerMonitor.on('unlock-screen', () => {
+    activeSync?.notifySystemResume()
+  })
+
+  // Periodic online state monitor (30s): transition offline -> online triggers immediate sync
+  lastOnlineState = net.isOnline()
+  onlineWatcherTimer = setInterval(() => {
+    const nowOnline = net.isOnline()
+    if (nowOnline && !lastOnlineState) {
+      activeSync?.notifyNetworkOnline()
+    } else if (!nowOnline && lastOnlineState) {
+      activeSync?.notifyNetworkOffline()
+    }
+    lastOnlineState = nowOnline
+  }, 30_000)
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow()
@@ -1031,6 +1086,10 @@ app.on('before-quit', (event) => {
     }
   }
   isQuitting = true
+  if (onlineWatcherTimer) {
+    clearInterval(onlineWatcherTimer)
+    onlineWatcherTimer = null
+  }
   closeActiveVault()
 })
 

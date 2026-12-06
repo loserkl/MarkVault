@@ -1,8 +1,6 @@
 import type {
   GitConfig,
   MergeReport,
-  SyncErrorKind,
-  SyncPhase,
   SyncResult,
   SyncStatus,
   VaultReloadPayload
@@ -15,31 +13,20 @@ import {
   testRemoteGitConnection,
   type SyncPipelineHooks
 } from '../sync/pipeline'
+import { SyncScheduler, type SyncTrigger } from '../sync/scheduler'
+import { SyncWorkerClient } from '../sync/workerClient'
 
 export { cloneVaultFromGit, testRemoteGitConnection }
 
 export class GitSyncService {
   public readonly writeGate: WriteGate
   public readonly pipeline: SyncPipeline
+  public readonly scheduler: SyncScheduler
 
+  private readonly workerClient: SyncWorkerClient | null
   private readonly db: VaultDatabase
   private readonly getConfig: () => GitConfig
-  private readonly onStatusChange?: (status: SyncStatus) => void
-
-  private syncing = false
-  private currentPhase: SyncPhase | undefined = undefined
-  private intervalTimer: NodeJS.Timeout | null = null
-  private debounceTimer: NodeJS.Timeout | null = null
-  private lastSyncedAt: number | null = null
-  private lastAttemptAt: number | null = null
-  private nextSyncAt: number | null = null
-  private nextRetryAt: number | null = null
-  private retryAttempt = 0
-  private ahead = 0
-  private behind = 0
-  private lastError: string | null = null
-  private errorKind: SyncErrorKind | undefined = undefined
-  private paused = false
+  private readonly getToken: () => string
 
   constructor(params: {
     db: VaultDatabase
@@ -51,6 +38,8 @@ export class GitSyncService {
     requestRendererFlush?: () => Promise<void>
     isOnline?: () => boolean
     staleLockMs?: number
+    useWorker?: boolean
+    enableJitter?: boolean
     offloadSnapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
     offloadMerge?: (params: {
       localDbPath: string
@@ -63,7 +52,15 @@ export class GitSyncService {
     this.db = params.db
     this.writeGate = params.writeGate ?? new WriteGate()
     this.getConfig = params.getConfig
-    this.onStatusChange = params.onStatusChange
+    this.getToken = params.getToken
+
+    const wantsWorker = params.useWorker ?? true
+    const candidateWorker = wantsWorker ? new SyncWorkerClient() : null
+    this.workerClient = candidateWorker && candidateWorker.isAvailable() ? candidateWorker : null
+
+    const logs = this.db.listSyncLogs(1)
+    const initialLastSyncedAt =
+      logs.length > 0 && logs[0].status !== 'error' ? logs[0].syncedAt : null
 
     this.pipeline = new SyncPipeline({
       db: params.db,
@@ -71,191 +68,95 @@ export class GitSyncService {
       getConfig: params.getConfig,
       getToken: params.getToken,
       onProgress: (phase, detail) => {
-        this.currentPhase = phase
-        this.emitStatus(detail)
+        this.scheduler.setPhase(phase, detail)
       },
       onDatabaseReloaded: params.onDatabaseReloaded,
       requestRendererFlush: params.requestRendererFlush,
       isOnline: params.isOnline,
       staleLockMs: params.staleLockMs,
-      offloadSnapshot: params.offloadSnapshot,
-      offloadMerge: params.offloadMerge,
+      offloadSnapshot:
+        params.offloadSnapshot ??
+        (this.workerClient
+          ? (wPath, tPath) => this.workerClient!.snapshot(wPath, tPath)
+          : undefined),
+      offloadMerge:
+        params.offloadMerge ??
+        (this.workerClient ? (p) => this.workerClient!.merge(p) : undefined),
       hooks: params.hooks
     })
 
-    const logs = this.db.listSyncLogs(1)
-    if (logs.length > 0 && logs[0].status !== 'error') {
-      this.lastSyncedAt = logs[0].syncedAt
-    }
+    this.scheduler = new SyncScheduler({
+      getConfig: params.getConfig,
+      hasPendingLocalChanges: () => this.db.hasUnsnapshottedChanges(),
+      getConflictCount: () => this.db.getStats().conflictCount,
+      executeSync: (trigger) => this.pipeline.run(trigger),
+      onStatusChange: params.onStatusChange,
+      initialLastSyncedAt,
+      enableJitter: params.enableJitter
+    })
   }
 
   public startScheduler(): void {
-    this.stopScheduler()
-    const cfg = this.getConfig()
-    if (!cfg.autoSyncEnabled || this.paused) {
-      this.nextSyncAt = null
-      this.emitStatus()
-      return
-    }
-    const intervalMs = Math.max(1, cfg.syncIntervalMinutes) * 60 * 1000
-    this.nextSyncAt = Date.now() + intervalMs
-    this.intervalTimer = setInterval(() => {
-      this.nextSyncAt = Date.now() + intervalMs
-      void this.syncNow('scheduled')
-    }, intervalMs)
-    this.emitStatus()
+    this.scheduler.start()
+    void this.refreshAheadBehind()
+  }
+
+  public onConfigUpdated(): void {
+    this.scheduler.onConfigUpdated()
+    void this.refreshAheadBehind()
   }
 
   public stopScheduler(): void {
-    if (this.intervalTimer) {
-      clearInterval(this.intervalTimer)
-      this.intervalTimer = null
-    }
-    if (this.debounceTimer) {
-      clearTimeout(this.debounceTimer)
-      this.debounceTimer = null
-    }
-    this.nextSyncAt = null
+    this.scheduler.stop()
+    void this.workerClient?.dispose()
+  }
+
+  public pause(): SyncStatus {
+    return this.scheduler.pause()
+  }
+
+  public resume(): SyncStatus {
+    return this.scheduler.resume()
   }
 
   public notifyLocalChange(): void {
-    const cfg = this.getConfig()
-    this.emitStatus()
-    if (!cfg.autoSyncEnabled || this.paused || !cfg.remoteUrl.trim()) return
+    this.scheduler.notifyLocalChange()
+  }
 
-    if (this.debounceTimer) clearTimeout(this.debounceTimer)
-    const delayMs = Math.max(10, cfg.debounceSeconds) * 1000
-    this.debounceTimer = setTimeout(() => {
-      this.debounceTimer = null
-      void this.syncNow('debounced')
-    }, delayMs)
+  public notifySystemResume(): void {
+    this.scheduler.notifySystemResume()
+  }
+
+  public notifyWindowFocus(): void {
+    this.scheduler.notifyWindowFocus()
+  }
+
+  public notifyNetworkOnline(): void {
+    this.scheduler.notifyNetworkOnline()
+  }
+
+  public notifyNetworkOffline(): void {
+    this.scheduler.notifyNetworkOffline()
+  }
+
+  public async refreshAheadBehind(): Promise<{ ahead: number; behind: number }> {
+    const counts = await this.pipeline.getAheadBehind(this.getConfig(), this.getToken())
+    this.scheduler.setAheadBehind(counts.ahead, counts.behind)
+    return counts
   }
 
   public getStatus(): SyncStatus {
-    const cfg = this.getConfig()
-    const stats = this.db.getStats()
-    const pendingChanges = this.db.hasUnsnapshottedChanges() || this.ahead > 0
-
-    const base = {
-      lastSyncedAt: this.lastSyncedAt,
-      lastAttemptAt: this.lastAttemptAt,
-      nextSyncAt: this.nextSyncAt,
-      nextRetryAt: this.nextRetryAt,
-      retryAttempt: this.retryAttempt,
-      ahead: this.ahead,
-      behind: this.behind,
-      pendingChanges,
-      conflictCount: stats.conflictCount,
-      currentBranch: cfg.branch || 'main'
-    }
-
-    if (this.syncing) {
-      return {
-        ...base,
-        state: 'syncing',
-        phase: this.currentPhase,
-        lastError: null
-      }
-    }
-    if (!cfg.remoteUrl.trim()) {
-      return {
-        ...base,
-        state: 'unconfigured',
-        lastError: this.lastError,
-        errorKind: this.errorKind
-      }
-    }
-    if (this.paused) {
-      return {
-        ...base,
-        state: 'paused',
-        lastError: this.lastError,
-        errorKind: this.errorKind
-      }
-    }
-    if (this.lastError) {
-      return {
-        ...base,
-        state: this.errorKind === 'offline' ? 'offline' : 'error',
-        lastError: this.lastError,
-        errorKind: this.errorKind
-      }
-    }
-    if (pendingChanges) {
-      return {
-        ...base,
-        state: 'pending',
-        lastError: null
-      }
-    }
-    return {
-      ...base,
-      state: this.lastSyncedAt ? 'synced' : 'idle',
-      lastError: null
-    }
+    return this.scheduler.getStatus()
   }
 
-  private emitStatus(message?: string): void {
-    if (!this.onStatusChange) return
-    this.onStatusChange({ ...this.getStatus(), message })
-  }
-
-  public async syncNow(
-    trigger: 'manual' | 'scheduled' | 'debounced' | 'quit' = 'manual'
-  ): Promise<SyncResult> {
-    if (this.syncing) {
-      return { ok: false, status: 'noop', message: '正在同步中，请稍候…' }
-    }
-
-    this.syncing = true
-    this.currentPhase = 'preflight'
-    this.lastAttemptAt = Date.now()
-    this.lastError = null
-    this.errorKind = undefined
-    this.emitStatus('正在同步…')
-
-    try {
-      const res = await this.pipeline.run(trigger)
-      this.ahead = res.ahead
-      this.behind = res.behind
-
-      if (res.ok) {
-        this.lastSyncedAt = Date.now()
-        this.retryAttempt = 0
-        this.nextRetryAt = null
-        this.lastError = null
-        this.errorKind = undefined
-      } else {
-        this.lastError = res.message
-        this.errorKind = res.errorKind
-      }
-
-      return {
-        ok: res.ok,
-        status: res.status,
-        message: res.message,
-        commitHash: res.commitHash,
-        mergeReport: res.mergeReport
-      }
-    } finally {
-      this.syncing = false
-      this.currentPhase = undefined
-      this.emitStatus()
-    }
+  public syncNow(trigger: SyncTrigger = 'manual'): Promise<SyncResult> {
+    return this.scheduler.trigger(trigger)
   }
 
   public async compressGitHistory(): Promise<{ ok: boolean; message: string; savedBytes: number }> {
-    if (this.syncing) {
+    if (this.getStatus().state === 'syncing') {
       return { ok: false, message: '正在同步中，请稍后再试', savedBytes: 0 }
     }
-    this.syncing = true
-    this.emitStatus('正在压缩同步历史…')
-    try {
-      const res = await this.pipeline.compressGitHistory()
-      return res
-    } finally {
-      this.syncing = false
-      this.emitStatus()
-    }
+    return this.pipeline.compressGitHistory()
   }
 }

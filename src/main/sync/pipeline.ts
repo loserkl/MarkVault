@@ -830,13 +830,23 @@ export class SyncPipeline {
           const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync')
           changedNoteIds = swapRes.changedNoteIds
           swappedVersion = db.getDataVersion()
+          // Mark snapshot DIRTY until Git tree + data/notes.sqlite are finalized below.
+          // If any later Git step fails, the next sync will safely regenerate the snapshot from working.sqlite.
+          db.setMeta('last_snapshot_version', '0')
         }
       })
+
+      const markFinalized = (): void => {
+        if (chosenFinalPath) {
+          db.setMeta('last_snapshot_version', String(swappedVersion))
+        }
+      }
 
       // WriteGate is now open; apply Git tree update & commit
       if (ahead === 0 && !didSecondStageMerge && hasRemote) {
         await runGit(['merge', '--ff-only', `origin/${branch}`], opts)
         gitMutated = 'ff'
+        markFinalized()
         if (cfg.mirrorExportsMd) {
           db.exportMirrorMarkdown()
         }
@@ -860,6 +870,7 @@ export class SyncPipeline {
         }
         const stamp = new Date().toISOString().replace('T', ' ').slice(0, 19)
         await this.stageAndCommitLocal(cfg, token, `sync(${db.deviceName}): merged edits during pull ${stamp}`)
+        markFinalized()
         return {
           needsPush: true,
           changedNoteIds,
@@ -899,6 +910,7 @@ export class SyncPipeline {
         ],
         opts
       )
+      markFinalized()
 
       return {
         needsPush: true,

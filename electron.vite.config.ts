@@ -6,7 +6,13 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     build: {
-      minify: 'esbuild'
+      minify: 'esbuild',
+      rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          syncWorker: resolve('src/main/sync/syncWorker.ts')
+        }
+      }
     },
     resolve: {
       alias: {
