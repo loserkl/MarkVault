@@ -1,0 +1,1460 @@
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import Database from 'better-sqlite3'
+import { ulid } from 'ulid'
+import type {
+  Attachment,
+  Folder,
+  Note,
+  NoteQueryFilter,
+  NoteSummary,
+  OrphanCleanupResult,
+  SearchResult,
+  SyncLog,
+  SyncLogStatus,
+  Tag,
+  VaultStats
+} from '../../shared/types'
+import {
+  CURRENT_SCHEMA_VERSION,
+  MAIN_DB_SCHEMA_SQL,
+  SEARCH_DB_SCHEMA_SQL,
+  VAULT_GITIGNORE_CONTENT
+} from './schema'
+import {
+  extFromMimeType,
+  extractAssetRefsFromMarkdown,
+  extractSummaryAndWordCount,
+  mimeTypeFromExt,
+  resolveInsideVault,
+  sanitizeFileName,
+  sha256Buffer,
+  sha256String,
+  toPosixPath
+} from './pathUtils'
+
+export interface VaultPaths {
+  root: string
+  dataDir: string
+  snapshotDb: string
+  assetsDir: string
+  exportsDir: string
+  localDir: string
+  workingDb: string
+  searchDb: string
+  gitignore: string
+}
+
+export function getVaultPaths(vaultRoot: string): VaultPaths {
+  const root = path.resolve(vaultRoot)
+  const dataDir = path.join(root, 'data')
+  const localDir = path.join(root, '.local')
+  return {
+    root,
+    dataDir,
+    snapshotDb: path.join(dataDir, 'notes.sqlite'),
+    assetsDir: path.join(root, 'assets'),
+    exportsDir: path.join(root, 'exports'),
+    localDir,
+    workingDb: path.join(localDir, 'working.sqlite'),
+    searchDb: path.join(localDir, 'search_fts.sqlite'),
+    gitignore: path.join(root, '.gitignore')
+  }
+}
+
+interface NoteRow {
+  id: string
+  folder_id: string | null
+  title: string
+  content_md: string
+  summary: string
+  content_hash: string
+  revision: number
+  word_count: number
+  is_pinned: number
+  is_favorite: number
+  is_conflict_copy: number
+  conflict_source_id: string | null
+  is_deleted: number
+  deleted_at: number | null
+  created_at: number
+  updated_at: number
+  updated_by: string
+}
+
+interface FolderRow {
+  id: string
+  name: string
+  parent_id: string | null
+  sort_order: number
+  is_deleted: number
+  created_at: number
+  updated_at: number
+  updated_by: string
+  note_count?: number
+}
+
+interface TagRow {
+  id: string
+  name: string
+  color: string
+  is_deleted: number
+  updated_at: number
+  note_count?: number
+}
+
+export class VaultDatabase {
+  public readonly paths: VaultPaths
+  public readonly deviceName: string
+  private db!: Database.Database
+  private searchDb!: Database.Database
+  private closed = false
+
+  constructor(vaultRoot: string, deviceName?: string) {
+    this.paths = getVaultPaths(vaultRoot)
+    this.deviceName = deviceName || os.hostname() || 'Mac'
+    this.ensureVaultLayout()
+    this.openDatabases()
+  }
+
+  private ensureVaultLayout(): void {
+    fs.mkdirSync(this.paths.root, { recursive: true })
+    fs.mkdirSync(this.paths.dataDir, { recursive: true })
+    fs.mkdirSync(this.paths.assetsDir, { recursive: true })
+    fs.mkdirSync(this.paths.localDir, { recursive: true })
+
+    if (!fs.existsSync(this.paths.gitignore)) {
+      fs.writeFileSync(this.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
+    }
+
+    // If cloned from Git (snapshot exists, working DB doesn't exist yet), bootstrap working DB from snapshot
+    if (!fs.existsSync(this.paths.workingDb) && fs.existsSync(this.paths.snapshotDb)) {
+      fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
+    }
+  }
+
+  private openDatabases(): void {
+    this.db = new Database(this.paths.workingDb)
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('synchronous = NORMAL')
+    this.db.pragma('foreign_keys = OFF') // Allow flexible row-level merging without strict FK ordering failures
+    this.db.pragma('busy_timeout = 5000')
+    this.db.exec(MAIN_DB_SCHEMA_SQL)
+
+    const now = Date.now()
+    const initMeta = this.db.prepare(
+      `INSERT OR IGNORE INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)`
+    )
+    initMeta.run('schema_version', String(CURRENT_SCHEMA_VERSION), now)
+    initMeta.run('data_version', '1', now)
+    initMeta.run('last_snapshot_version', '0', now)
+
+    this.searchDb = new Database(this.paths.searchDb)
+    this.searchDb.pragma('journal_mode = WAL')
+    this.searchDb.pragma('synchronous = NORMAL')
+    this.searchDb.pragma('busy_timeout = 5000')
+    this.searchDb.exec(SEARCH_DB_SCHEMA_SQL)
+
+    // Ensure FTS5 index is populated if empty while working DB has notes
+    const noteCountRow = this.db
+      .prepare(`SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0`)
+      .get() as { cnt: number }
+    const ftsCountRow = this.searchDb
+      .prepare(`SELECT COUNT(*) AS cnt FROM notes_fts`)
+      .get() as { cnt: number }
+
+    if (noteCountRow.cnt > 0 && ftsCountRow.cnt === 0) {
+      this.rebuildFtsIndex()
+    }
+
+    // Seed a welcome note only for brand new empty vaults (no snapshot and no notes/folders at all)
+    const totalNotes = (this.db.prepare(`SELECT COUNT(*) AS cnt FROM notes`).get() as { cnt: number }).cnt
+    const totalFolders = (this.db.prepare(`SELECT COUNT(*) AS cnt FROM folders`).get() as { cnt: number }).cnt
+    if (totalNotes === 0 && totalFolders === 0 && !fs.existsSync(this.paths.snapshotDb)) {
+      this.seedWelcomeContent()
+    }
+  }
+
+  private seedWelcomeContent(): void {
+    const folder = this.createFolder('快速开始', null)
+    const tag = this.createOrGetTag('指南', '#3b82f6')
+    const welcomeMd = `# 欢迎使用 MarkVault
+
+MarkVault 是一款**本地优先、SQLite 随 Git 定时同步**的跨平台（macOS & Windows）Markdown 笔记软件。
+
+## 核心特性
+
+- **单一文件夹自包含**：所有数据（\`data/notes.sqlite\` 主库 + \`assets/\` 图片）都保存在当前仓库文件夹内。
+- **SQLite 同步到 Git**：定时使用 \`VACUUM INTO\` 生成事务一致性快照并推送到 Gitee / GitHub，内置**行级自动合并引擎**，多台电脑同时编辑不丢笔记。
+- **Word / Markdown 导入导出**：支持直接拖入 \`.docx\` / \`.doc\` / \`.md\` 文件，自动提取嵌入图片到本地 \`assets/\`；支持导出 Markdown、Word、PDF、HTML。
+- **毫秒级中文全文检索**：按 \`Cmd/Ctrl + K\` 随时模糊搜索全部笔记标题与正文。
+
+## 快捷操作提示
+
+1. 截图后在编辑器中直接按 \`Cmd/Ctrl + V\` 粘贴，图片将自动去重保存到 \`assets/\`。
+2. 点击右上角 **设置** 配置你的 Gitee 或 GitHub 仓库地址与 Token，开启定时自动同步。
+3. 换新电脑时，只需选择 **「从 Git 仓库恢复」**，所有笔记、目录、标签与图片即可一键还原。
+
+- [x] 初始化本地笔记仓库
+- [ ] 配置 Gitee / GitHub 定时自动同步
+- [ ] 导入现有的 Word 或 Markdown 文档
+`
+    const note = this.createNote({
+      folderId: folder.id,
+      title: '欢迎使用 MarkVault',
+      contentMd: welcomeMd
+    })
+    this.addTagToNote(note.id, tag.id)
+    // Generate initial snapshot right away so the vault folder is immediately Git-ready
+    this.createSnapshot(true)
+  }
+
+  public close(): void {
+    if (this.closed) return
+    this.closed = true
+    try {
+      this.db?.close()
+    } catch {
+      // ignore
+    }
+    try {
+      this.searchDb?.close()
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Atomically reload the working database from data/notes.sqlite after a Git pull or merge.
+   */
+  public reloadFromSnapshot(): void {
+    if (!fs.existsSync(this.paths.snapshotDb)) {
+      throw new Error('Snapshot database data/notes.sqlite not found')
+    }
+    try {
+      this.db.close()
+    } catch {
+      // ignore
+    }
+
+    // Remove stale WAL/SHM before copying fresh snapshot
+    for (const suffix of ['', '-wal', '-shm']) {
+      const target = this.paths.workingDb + suffix
+      if (fs.existsSync(target)) {
+        fs.unlinkSync(target)
+      }
+    }
+    fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
+
+    this.db = new Database(this.paths.workingDb)
+    this.db.pragma('journal_mode = WAL')
+    this.db.pragma('synchronous = NORMAL')
+    this.db.pragma('foreign_keys = OFF')
+    this.db.pragma('busy_timeout = 5000')
+    this.db.exec(MAIN_DB_SCHEMA_SQL)
+
+    const currentVer = this.getDataVersion()
+    this.setMeta('last_snapshot_version', String(currentVer))
+    this.rebuildFtsIndex()
+  }
+
+  // ==================== Meta & Version Tracking ====================
+
+  public getMeta(key: string): string | null {
+    const row = this.db.prepare(`SELECT value FROM app_meta WHERE key = ?`).get(key) as
+      | { value: string }
+      | undefined
+    return row ? row.value : null
+  }
+
+  public setMeta(key: string, value: string): void {
+    const now = Date.now()
+    this.db
+      .prepare(
+        `INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+      )
+      .run(key, value, now)
+  }
+
+  public getDataVersion(): number {
+    return parseInt(this.getMeta('data_version') || '1', 10)
+  }
+
+  public bumpDataVersion(): number {
+    const next = this.getDataVersion() + 1
+    this.setMeta('data_version', String(next))
+    return next
+  }
+
+  public hasUnsnapshottedChanges(): boolean {
+    if (!fs.existsSync(this.paths.snapshotDb)) return true
+    const dataVer = this.getDataVersion()
+    const snapVer = parseInt(this.getMeta('last_snapshot_version') || '0', 10)
+    return dataVer > snapVer
+  }
+
+  /**
+   * Generate a transactionally consistent, compacted, single-file SQLite snapshot at data/notes.sqlite
+   * using SQLite's native VACUUM INTO. Safe to run while UI is active and ideal for Git commits.
+   */
+  public createSnapshot(force = false): { created: boolean; path: string; sizeBytes: number } {
+    const dataVer = this.getDataVersion()
+    const snapVer = parseInt(this.getMeta('last_snapshot_version') || '0', 10)
+    if (!force && fs.existsSync(this.paths.snapshotDb) && dataVer <= snapVer) {
+      return {
+        created: false,
+        path: this.paths.snapshotDb,
+        sizeBytes: fs.statSync(this.paths.snapshotDb).size
+      }
+    }
+
+    fs.mkdirSync(this.paths.dataDir, { recursive: true })
+    const tmpPath = path.join(this.paths.dataDir, `notes.sqlite.${Date.now()}.tmp`)
+    if (fs.existsSync(tmpPath)) {
+      fs.unlinkSync(tmpPath)
+    }
+
+    // Update last_snapshot_version before VACUUM INTO so snapshot records its own version
+    this.setMeta('last_snapshot_version', String(dataVer))
+
+    // SQLite VACUUM INTO requires single-quoted path with escaped single quotes
+    const escapedTmp = tmpPath.replace(/'/g, "''")
+    try {
+      this.db.exec(`VACUUM INTO '${escapedTmp}'`)
+      // Atomic replace (works reliably on macOS & Windows)
+      if (fs.existsSync(this.paths.snapshotDb)) {
+        fs.unlinkSync(this.paths.snapshotDb)
+      }
+      fs.renameSync(tmpPath, this.paths.snapshotDb)
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath)
+        } catch {
+          // ignore
+        }
+      }
+      throw err
+    }
+
+    const sizeBytes = fs.statSync(this.paths.snapshotDb).size
+    return { created: true, path: this.paths.snapshotDb, sizeBytes }
+  }
+
+  /**
+   * Optional feature: mirror all non-deleted notes into Vault/exports/ as plain Markdown files
+   * with YAML frontmatter so users can also browse notes directly on Gitee/GitHub web UI.
+   */
+  public exportMirrorMarkdown(): number {
+    if (fs.existsSync(this.paths.exportsDir)) {
+      fs.rmSync(this.paths.exportsDir, { recursive: true, force: true })
+    }
+    fs.mkdirSync(this.paths.exportsDir, { recursive: true })
+
+    const folders = this.listFolders()
+    const folderMap = new Map<string, Folder>()
+    for (const f of folders) folderMap.set(f.id, f)
+
+    const getFolderSegments = (folderId: string | null): string[] => {
+      const segs: string[] = []
+      const visited = new Set<string>()
+      let curr = folderId
+      while (curr && !visited.has(curr)) {
+        visited.add(curr)
+        const f = folderMap.get(curr)
+        if (!f) break
+        segs.unshift(sanitizeFileName(f.name, 'folder'))
+        curr = f.parentId
+      }
+      return segs
+    }
+
+    const rows = this.db
+      .prepare(`SELECT * FROM notes WHERE is_deleted = 0 ORDER BY created_at ASC`)
+      .all() as NoteRow[]
+
+    const usedPaths = new Set<string>()
+    let count = 0
+
+    for (const row of rows) {
+      const segs = getFolderSegments(row.folder_id)
+      const targetDir = path.join(this.paths.exportsDir, ...segs)
+      fs.mkdirSync(targetDir, { recursive: true })
+
+      const baseName = sanitizeFileName(row.title || '无标题笔记', 'note')
+      let fileName = `${baseName}.md`
+      let fullPath = path.join(targetDir, fileName)
+      let suffix = 2
+      while (usedPaths.has(fullPath.toLowerCase())) {
+        fileName = `${baseName}-${suffix++}.md`
+        fullPath = path.join(targetDir, fileName)
+      }
+      usedPaths.add(fullPath.toLowerCase())
+
+      const tags = this.getTagsForNote(row.id)
+      const depth = segs.length + 1 // exports/ + folder segments
+      const relPrefix = '../'.repeat(depth)
+      const rewrittenContent = row.content_md.replace(
+        /(!\[[^\]]*\]\()(assets\/[^)\s]+)(\))/g,
+        `$1${relPrefix}$2$3`
+      )
+
+      const frontmatter = [
+        '---',
+        `id: "${row.id}"`,
+        `title: "${(row.title || '').replace(/"/g, '\\"')}"`,
+        `tags: [${tags.map((t) => `"${t.name.replace(/"/g, '\\"')}"`).join(', ')}]`,
+        `pinned: ${row.is_pinned ? 'true' : 'false'}`,
+        `favorite: ${row.is_favorite ? 'true' : 'false'}`,
+        `created_at: "${new Date(row.created_at).toISOString()}"`,
+        `updated_at: "${new Date(row.updated_at).toISOString()}"`,
+        '---',
+        ''
+      ].join('\n')
+
+      fs.writeFileSync(fullPath, `${frontmatter}\n${rewrittenContent}`, 'utf8')
+      count++
+    }
+    return count
+  }
+
+  // ==================== Folders ====================
+
+  public listFolders(): Folder[] {
+    const rows = this.db
+      .prepare(
+        `SELECT f.*,
+                (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.is_deleted = 0) AS note_count
+         FROM folders f
+         WHERE f.is_deleted = 0
+         ORDER BY f.sort_order ASC, f.created_at ASC`
+      )
+      .all() as FolderRow[]
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      parentId: r.parent_id,
+      sortOrder: r.sort_order,
+      isDeleted: Boolean(r.is_deleted),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+      updatedBy: r.updated_by,
+      noteCount: r.note_count ?? 0
+    }))
+  }
+
+  public createFolder(name: string, parentId: string | null = null): Folder {
+    const trimmed = name.trim() || '新建文件夹'
+    const id = ulid()
+    const now = Date.now()
+    const maxOrder = this.db
+      .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM folders WHERE parent_id IS ? AND is_deleted = 0`)
+      .get(parentId) as { m: number }
+
+    this.db
+      .prepare(
+        `INSERT INTO folders (id, name, parent_id, sort_order, is_deleted, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+      )
+      .run(id, trimmed, parentId, maxOrder.m + 1, now, now, this.deviceName)
+
+    this.bumpDataVersion()
+    return {
+      id,
+      name: trimmed,
+      parentId,
+      sortOrder: maxOrder.m + 1,
+      isDeleted: false,
+      createdAt: now,
+      updatedAt: now,
+      updatedBy: this.deviceName,
+      noteCount: 0
+    }
+  }
+
+  public findOrCreateFolderPath(segments: string[], rootParentId: string | null = null): string | null {
+    let parentId = rootParentId
+    for (const rawSeg of segments) {
+      const name = rawSeg.trim()
+      if (!name) continue
+      const existing = this.db
+        .prepare(
+          `SELECT id FROM folders WHERE name = ? AND parent_id IS ? AND is_deleted = 0 LIMIT 1`
+        )
+        .get(name, parentId) as { id: string } | undefined
+      if (existing) {
+        parentId = existing.id
+      } else {
+        const created = this.createFolder(name, parentId)
+        parentId = created.id
+      }
+    }
+    return parentId
+  }
+
+  public renameFolder(id: string, name: string): Folder {
+    const trimmed = name.trim() || '未命名文件夹'
+    const now = Date.now()
+    this.db
+      .prepare(`UPDATE folders SET name = ?, updated_at = ?, updated_by = ? WHERE id = ?`)
+      .run(trimmed, now, this.deviceName, id)
+    this.bumpDataVersion()
+    const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow
+    return {
+      id: row.id,
+      name: row.name,
+      parentId: row.parent_id,
+      sortOrder: row.sort_order,
+      isDeleted: Boolean(row.is_deleted),
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by
+    }
+  }
+
+  public deleteFolder(id: string): void {
+    const now = Date.now()
+    // Collect folder and all descendant folders
+    const allFolders = this.db
+      .prepare(`SELECT id, parent_id FROM folders WHERE is_deleted = 0`)
+      .all() as Array<{ id: string; parent_id: string | null }>
+
+    const toDelete = new Set<string>([id])
+    let added = true
+    while (added) {
+      added = false
+      for (const f of allFolders) {
+        if (f.parent_id && toDelete.has(f.parent_id) && !toDelete.has(f.id)) {
+          toDelete.add(f.id)
+          added = true
+        }
+      }
+    }
+
+    const tx = this.db.transaction(() => {
+      const delFolder = this.db.prepare(
+        `UPDATE folders SET is_deleted = 1, updated_at = ?, updated_by = ? WHERE id = ?`
+      )
+      const moveNotesToTrash = this.db.prepare(
+        `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ?
+         WHERE folder_id = ? AND is_deleted = 0`
+      )
+      const affectedNotes: string[] = []
+      for (const fid of toDelete) {
+        const rows = this.db
+          .prepare(`SELECT id FROM notes WHERE folder_id = ? AND is_deleted = 0`)
+          .all(fid) as Array<{ id: string }>
+        for (const r of rows) affectedNotes.push(r.id)
+        moveNotesToTrash.run(now, now, this.deviceName, fid)
+        delFolder.run(now, this.deviceName, fid)
+      }
+      for (const nid of affectedNotes) {
+        this.deleteNoteFromFts(nid)
+      }
+    })
+    tx()
+    this.bumpDataVersion()
+  }
+
+  // ==================== Notes ====================
+
+  private getTagsForNote(noteId: string): Tag[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.* FROM tags t
+         INNER JOIN note_tags nt ON nt.tag_id = t.id
+         WHERE nt.note_id = ? AND nt.is_deleted = 0 AND t.is_deleted = 0
+         ORDER BY t.name ASC`
+      )
+      .all(noteId) as TagRow[]
+    return rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      color: t.color,
+      isDeleted: Boolean(t.is_deleted),
+      updatedAt: t.updated_at
+    }))
+  }
+
+  private getTagsMapForNotes(noteIds: string[]): Map<string, Tag[]> {
+    const map = new Map<string, Tag[]>()
+    if (noteIds.length === 0) return map
+    const placeholders = noteIds.map(() => '?').join(',')
+    const rows = this.db
+      .prepare(
+        `SELECT nt.note_id, t.* FROM tags t
+         INNER JOIN note_tags nt ON nt.tag_id = t.id
+         WHERE nt.note_id IN (${placeholders}) AND nt.is_deleted = 0 AND t.is_deleted = 0
+         ORDER BY t.name ASC`
+      )
+      .all(...noteIds) as Array<TagRow & { note_id: string }>
+
+    for (const r of rows) {
+      const list = map.get(r.note_id) || []
+      list.push({
+        id: r.id,
+        name: r.name,
+        color: r.color,
+        isDeleted: Boolean(r.is_deleted),
+        updatedAt: r.updated_at
+      })
+      map.set(r.note_id, list)
+    }
+    return map
+  }
+
+  private mapNoteSummary(row: NoteRow, tags: Tag[]): NoteSummary {
+    return {
+      id: row.id,
+      folderId: row.folder_id,
+      title: row.title,
+      summary: row.summary,
+      wordCount: row.word_count,
+      isPinned: Boolean(row.is_pinned),
+      isFavorite: Boolean(row.is_favorite),
+      isConflictCopy: Boolean(row.is_conflict_copy),
+      conflictSourceId: row.conflict_source_id,
+      isDeleted: Boolean(row.is_deleted),
+      deletedAt: row.deleted_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      updatedBy: row.updated_by,
+      tags
+    }
+  }
+
+  private mapNote(row: NoteRow, tags: Tag[]): Note {
+    return {
+      ...this.mapNoteSummary(row, tags),
+      contentMd: row.content_md,
+      contentHash: row.content_hash,
+      revision: row.revision
+    }
+  }
+
+  public listNotes(filter: NoteQueryFilter = {}): NoteSummary[] {
+    const conditions: string[] = []
+    const params: unknown[] = []
+
+    if (filter.trashOnly) {
+      conditions.push(`n.is_deleted = 1`)
+    } else {
+      conditions.push(`n.is_deleted = 0`)
+    }
+
+    if (filter.folderId) {
+      // Include notes in this folder and all sub-folders
+      const descendantIds = this.getFolderDescendantIds(filter.folderId)
+      const ph = descendantIds.map(() => '?').join(',')
+      conditions.push(`n.folder_id IN (${ph})`)
+      params.push(...descendantIds)
+    }
+
+    if (filter.favoritesOnly) {
+      conditions.push(`n.is_favorite = 1`)
+    }
+
+    if (filter.conflictsOnly) {
+      conditions.push(`n.is_conflict_copy = 1`)
+    }
+
+    if (filter.tagId) {
+      conditions.push(
+        `EXISTS (SELECT 1 FROM note_tags nt WHERE nt.note_id = n.id AND nt.tag_id = ? AND nt.is_deleted = 0)`
+      )
+      params.push(filter.tagId)
+    }
+
+    if (filter.search && filter.search.trim()) {
+      const q = filter.search.trim()
+      const matchedIds = this.searchNoteIds(q)
+      if (matchedIds.length === 0) {
+        return []
+      }
+      const ph = matchedIds.map(() => '?').join(',')
+      conditions.push(`n.id IN (${ph})`)
+      params.push(...matchedIds)
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
+    const sortCol =
+      filter.sortBy === 'created_at'
+        ? 'n.created_at'
+        : filter.sortBy === 'title'
+          ? 'n.title COLLATE NOCASE'
+          : 'n.updated_at'
+    const sortDir = filter.sortDir === 'asc' ? 'ASC' : 'DESC'
+
+    const rows = this.db
+      .prepare(
+        `SELECT n.* FROM notes n
+         ${whereClause}
+         ORDER BY n.is_pinned DESC, ${sortCol} ${sortDir}`
+      )
+      .all(...params) as NoteRow[]
+
+    const tagsMap = this.getTagsMapForNotes(rows.map((r) => r.id))
+    return rows.map((r) => this.mapNoteSummary(r, tagsMap.get(r.id) || []))
+  }
+
+  private getFolderDescendantIds(folderId: string): string[] {
+    const all = this.db
+      .prepare(`SELECT id, parent_id FROM folders WHERE is_deleted = 0`)
+      .all() as Array<{ id: string; parent_id: string | null }>
+    const ids = new Set<string>([folderId])
+    let added = true
+    while (added) {
+      added = false
+      for (const f of all) {
+        if (f.parent_id && ids.has(f.parent_id) && !ids.has(f.id)) {
+          ids.add(f.id)
+          added = true
+        }
+      }
+    }
+    return Array.from(ids)
+  }
+
+  public getNote(id: string): Note | null {
+    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
+    if (!row) return null
+    return this.mapNote(row, this.getTagsForNote(id))
+  }
+
+  public createNote(input: {
+    folderId?: string | null
+    title?: string
+    contentMd?: string
+    isPinned?: boolean
+    isFavorite?: boolean
+    createdAt?: number
+  }): Note {
+    const id = ulid()
+    const now = Date.now()
+    const createdAt = input.createdAt ?? now
+    const title = (input.title ?? '无标题笔记').trim() || '无标题笔记'
+    const contentMd = input.contentMd ?? ''
+    const { summary, wordCount } = extractSummaryAndWordCount(contentMd)
+    const contentHash = sha256String(`${title}\n${contentMd}`)
+
+    this.db
+      .prepare(
+        `INSERT INTO notes (
+          id, folder_id, title, content_md, summary, content_hash, revision,
+          word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+          is_deleted, deleted_at, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
+      )
+      .run(
+        id,
+        input.folderId ?? null,
+        title,
+        contentMd,
+        summary,
+        contentHash,
+        wordCount,
+        input.isPinned ? 1 : 0,
+        input.isFavorite ? 1 : 0,
+        createdAt,
+        now,
+        this.deviceName
+      )
+
+    this.syncNoteAttachmentRefs(id, contentMd, now)
+    this.upsertNoteFts(id)
+    this.bumpDataVersion()
+
+    return this.getNote(id)!
+  }
+
+  public updateNote(
+    id: string,
+    patch: {
+      title?: string
+      contentMd?: string
+      folderId?: string | null
+      isPinned?: boolean
+      isFavorite?: boolean
+    }
+  ): Note {
+    const existing = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as
+      | NoteRow
+      | undefined
+    if (!existing) {
+      throw new Error(`Note not found: ${id}`)
+    }
+
+    const now = Date.now()
+    const title = patch.title !== undefined ? patch.title : existing.title
+    const contentMd = patch.contentMd !== undefined ? patch.contentMd : existing.content_md
+    const folderId = patch.folderId !== undefined ? patch.folderId : existing.folder_id
+    const isPinned = patch.isPinned !== undefined ? (patch.isPinned ? 1 : 0) : existing.is_pinned
+    const isFavorite =
+      patch.isFavorite !== undefined ? (patch.isFavorite ? 1 : 0) : existing.is_favorite
+
+    const { summary, wordCount } = extractSummaryAndWordCount(contentMd)
+    const contentHash = sha256String(`${title}\n${contentMd}`)
+    const contentChanged = contentHash !== existing.content_hash
+    const metaChanged =
+      folderId !== existing.folder_id ||
+      isPinned !== existing.is_pinned ||
+      isFavorite !== existing.is_favorite
+
+    if (!contentChanged && !metaChanged) {
+      return this.getNote(id)!
+    }
+
+    const nextRevision = contentChanged ? existing.revision + 1 : existing.revision
+
+    this.db
+      .prepare(
+        `UPDATE notes
+         SET folder_id = ?, title = ?, content_md = ?, summary = ?, content_hash = ?,
+             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?,
+             updated_at = ?, updated_by = ?
+         WHERE id = ?`
+      )
+      .run(
+        folderId,
+        title,
+        contentMd,
+        summary,
+        contentHash,
+        nextRevision,
+        wordCount,
+        isPinned,
+        isFavorite,
+        now,
+        this.deviceName,
+        id
+      )
+
+    if (contentChanged) {
+      this.syncNoteAttachmentRefs(id, contentMd, now)
+    }
+    this.upsertNoteFts(id)
+    this.bumpDataVersion()
+
+    return this.getNote(id)!
+  }
+
+  public softDeleteNote(id: string): void {
+    const now = Date.now()
+    this.db
+      .prepare(
+        `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+      )
+      .run(now, now, this.deviceName, id)
+    this.deleteNoteFromFts(id)
+    this.bumpDataVersion()
+  }
+
+  public restoreNote(id: string): Note | null {
+    const now = Date.now()
+    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
+    if (!row) return null
+
+    // If parent folder was deleted, restore note to root (folder_id = null)
+    let folderId = row.folder_id
+    if (folderId) {
+      const f = this.db
+        .prepare(`SELECT is_deleted FROM folders WHERE id = ?`)
+        .get(folderId) as { is_deleted: number } | undefined
+      if (!f || f.is_deleted) {
+        folderId = null
+      }
+    }
+
+    this.db
+      .prepare(
+        `UPDATE notes SET is_deleted = 0, deleted_at = NULL, folder_id = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+      )
+      .run(folderId, now, this.deviceName, id)
+    this.upsertNoteFts(id)
+    this.bumpDataVersion()
+    return this.getNote(id)
+  }
+
+  public emptyTrash(): number {
+    const now = Date.now()
+    // Keep soft-deleted tombstone row for Git merge safety, but wipe content to save space and hide from trash UI?
+    // Or mark deleted_at = -1? Actually permanent purge of trash notes older or user-confirmed:
+    // Mark content empty & deleted_at = 0 so tombstones stay lightweight for multi-device sync!
+    const res = this.db
+      .prepare(
+        `UPDATE notes
+         SET content_md = '', summary = '', word_count = 0, deleted_at = NULL, updated_at = ?, updated_by = ?
+         WHERE is_deleted = 1 AND deleted_at IS NOT NULL`
+      )
+      .run(now, this.deviceName)
+    this.bumpDataVersion()
+    return res.changes
+  }
+
+  public resolveConflictCopy(conflictNoteId: string, action: 'keep_as_normal' | 'delete'): void {
+    if (action === 'delete') {
+      this.softDeleteNote(conflictNoteId)
+      return
+    }
+    const now = Date.now()
+    this.db
+      .prepare(
+        `UPDATE notes
+         SET is_conflict_copy = 0, conflict_source_id = NULL, updated_at = ?, updated_by = ?
+         WHERE id = ?`
+      )
+      .run(now, this.deviceName, conflictNoteId)
+    this.bumpDataVersion()
+  }
+
+  // ==================== Tags ====================
+
+  public listTags(): Tag[] {
+    const rows = this.db
+      .prepare(
+        `SELECT t.*,
+                (SELECT COUNT(*)
+                 FROM note_tags nt
+                 INNER JOIN notes n ON n.id = nt.note_id
+                 WHERE nt.tag_id = t.id AND nt.is_deleted = 0 AND n.is_deleted = 0) AS note_count
+         FROM tags t
+         WHERE t.is_deleted = 0
+         ORDER BY note_count DESC, t.name ASC`
+      )
+      .all() as TagRow[]
+    return rows.map((t) => ({
+      id: t.id,
+      name: t.name,
+      color: t.color,
+      isDeleted: Boolean(t.is_deleted),
+      updatedAt: t.updated_at,
+      noteCount: t.note_count ?? 0
+    }))
+  }
+
+  public createOrGetTag(name: string, color = '#3b82f6'): Tag {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('Tag name cannot be empty')
+    const existing = this.db
+      .prepare(`SELECT * FROM tags WHERE LOWER(name) = LOWER(?) LIMIT 1`)
+      .get(trimmed) as TagRow | undefined
+
+    const now = Date.now()
+    if (existing) {
+      if (existing.is_deleted) {
+        this.db
+          .prepare(`UPDATE tags SET is_deleted = 0, name = ?, updated_at = ? WHERE id = ?`)
+          .run(trimmed, now, existing.id)
+        this.bumpDataVersion()
+      }
+      return {
+        id: existing.id,
+        name: trimmed,
+        color: existing.color,
+        isDeleted: false,
+        updatedAt: now
+      }
+    }
+
+    const id = ulid()
+    this.db
+      .prepare(`INSERT INTO tags (id, name, color, is_deleted, updated_at) VALUES (?, ?, ?, 0, ?)`)
+      .run(id, trimmed, color, now)
+    this.bumpDataVersion()
+    return { id, name: trimmed, color, isDeleted: false, updatedAt: now }
+  }
+
+  public addTagToNote(noteId: string, tagId: string): void {
+    const now = Date.now()
+    this.db
+      .prepare(
+        `INSERT INTO note_tags (note_id, tag_id, is_deleted, updated_at) VALUES (?, ?, 0, ?)
+         ON CONFLICT(note_id, tag_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
+      )
+      .run(noteId, tagId, now)
+    this.upsertNoteFts(noteId)
+    this.bumpDataVersion()
+  }
+
+  public removeTagFromNote(noteId: string, tagId: string): void {
+    const now = Date.now()
+    this.db
+      .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND tag_id = ?`)
+      .run(now, noteId, tagId)
+    this.upsertNoteFts(noteId)
+    this.bumpDataVersion()
+  }
+
+  public deleteTag(tagId: string): void {
+    const now = Date.now()
+    this.db.prepare(`UPDATE tags SET is_deleted = 1, updated_at = ? WHERE id = ?`).run(now, tagId)
+    this.db
+      .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE tag_id = ?`)
+      .run(now, tagId)
+    this.rebuildFtsIndex()
+    this.bumpDataVersion()
+  }
+
+  // ==================== Attachments ====================
+
+  /**
+   * Save an attachment buffer deduplicated by SHA-256 into Vault/assets/YYYY/MM/<sha256>.<ext>.
+   * Always returns a POSIX relative path (macOS & Windows compatible).
+   */
+  public saveAttachmentBuffer(
+    buffer: Buffer,
+    originalName: string,
+    mimeType?: string
+  ): Attachment {
+    const sha256 = sha256Buffer(buffer)
+    const now = Date.now()
+
+    const existing = this.db
+      .prepare(`SELECT * FROM attachments WHERE sha256 = ? LIMIT 1`)
+      .get(sha256) as
+      | {
+          id: string
+          rel_path: string
+          original_name: string
+          sha256: string
+          mime_type: string
+          size_bytes: number
+          is_deleted: number
+          created_at: number
+          updated_at: number
+        }
+      | undefined
+
+    if (existing) {
+      const fullPath = resolveInsideVault(this.paths.root, existing.rel_path)
+      if (!fs.existsSync(fullPath)) {
+        fs.mkdirSync(path.dirname(fullPath), { recursive: true })
+        fs.writeFileSync(fullPath, buffer)
+      }
+      if (existing.is_deleted) {
+        this.db
+          .prepare(`UPDATE attachments SET is_deleted = 0, updated_at = ? WHERE id = ?`)
+          .run(now, existing.id)
+        this.bumpDataVersion()
+      }
+      return {
+        id: existing.id,
+        relPath: existing.rel_path,
+        originalName: existing.original_name,
+        sha256: existing.sha256,
+        mimeType: existing.mime_type,
+        sizeBytes: existing.size_bytes,
+        isDeleted: false,
+        createdAt: existing.created_at,
+        updatedAt: now
+      }
+    }
+
+    const rawExt = path.extname(originalName).replace(/^\./, '').toLowerCase()
+    const resolvedMime = mimeType || (rawExt ? mimeTypeFromExt(rawExt) : 'application/octet-stream')
+    const ext = rawExt || extFromMimeType(resolvedMime)
+
+    const d = new Date(now)
+    const yyyy = String(d.getFullYear())
+    const mm = String(d.getMonth() + 1).padStart(2, '0')
+    const relPath = toPosixPath(`assets/${yyyy}/${mm}/${sha256.slice(0, 16)}.${ext}`)
+    const fullPath = resolveInsideVault(this.paths.root, relPath)
+
+    fs.mkdirSync(path.dirname(fullPath), { recursive: true })
+    fs.writeFileSync(fullPath, buffer)
+
+    const id = ulid()
+    this.db
+      .prepare(
+        `INSERT INTO attachments (id, rel_path, original_name, sha256, mime_type, size_bytes, is_deleted, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+      )
+      .run(id, relPath, originalName || `image.${ext}`, sha256, resolvedMime, buffer.length, now, now)
+
+    this.bumpDataVersion()
+    return {
+      id,
+      relPath,
+      originalName: originalName || `image.${ext}`,
+      sha256,
+      mimeType: resolvedMime,
+      sizeBytes: buffer.length,
+      isDeleted: false,
+      createdAt: now,
+      updatedAt: now
+    }
+  }
+
+  private syncNoteAttachmentRefs(noteId: string, contentMd: string, now: number): void {
+    const refs = extractAssetRefsFromMarkdown(contentMd)
+    const activeAttIds = new Set<string>()
+
+    const findAtt = this.db.prepare(`SELECT id FROM attachments WHERE rel_path = ? LIMIT 1`)
+    const upsertLink = this.db.prepare(
+      `INSERT INTO note_attachments (note_id, attachment_id, is_deleted, updated_at)
+       VALUES (?, ?, 0, ?)
+       ON CONFLICT(note_id, attachment_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
+    )
+
+    for (const relPath of refs) {
+      const att = findAtt.get(relPath) as { id: string } | undefined
+      if (att) {
+        activeAttIds.add(att.id)
+        upsertLink.run(noteId, att.id, now)
+      }
+    }
+
+    // Soft-unlink attachments removed from this note
+    const existingLinks = this.db
+      .prepare(`SELECT attachment_id FROM note_attachments WHERE note_id = ? AND is_deleted = 0`)
+      .all(noteId) as Array<{ attachment_id: string }>
+    const softUnlink = this.db.prepare(
+      `UPDATE note_attachments SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND attachment_id = ?`
+    )
+    for (const link of existingLinks) {
+      if (!activeAttIds.has(link.attachment_id)) {
+        softUnlink.run(now, noteId, link.attachment_id)
+      }
+    }
+  }
+
+  public findOrphanAttachments(): Attachment[] {
+    // Re-verify against all non-deleted notes' content so we never delete a referenced image
+    const activeNotes = this.db
+      .prepare(`SELECT content_md FROM notes WHERE is_deleted = 0`)
+      .all() as Array<{ content_md: string }>
+    const referencedPaths = new Set<string>()
+    for (const n of activeNotes) {
+      for (const ref of extractAssetRefsFromMarkdown(n.content_md)) {
+        referencedPaths.add(ref)
+      }
+    }
+
+    const allAtts = this.db
+      .prepare(`SELECT * FROM attachments WHERE is_deleted = 0`)
+      .all() as Array<{
+      id: string
+      rel_path: string
+      original_name: string
+      sha256: string
+      mime_type: string
+      size_bytes: number
+      is_deleted: number
+      created_at: number
+      updated_at: number
+    }>
+
+    return allAtts
+      .filter((a) => !referencedPaths.has(a.rel_path))
+      .map((a) => ({
+        id: a.id,
+        relPath: a.rel_path,
+        originalName: a.original_name,
+        sha256: a.sha256,
+        mimeType: a.mime_type,
+        sizeBytes: a.size_bytes,
+        isDeleted: false,
+        createdAt: a.created_at,
+        updatedAt: a.updated_at
+      }))
+  }
+
+  public cleanupOrphanAttachments(): OrphanCleanupResult {
+    const orphans = this.findOrphanAttachments()
+    const now = Date.now()
+    let removedFiles = 0
+    let freedBytes = 0
+
+    const markDeleted = this.db.prepare(
+      `UPDATE attachments SET is_deleted = 1, updated_at = ? WHERE id = ?`
+    )
+
+    for (const att of orphans) {
+      try {
+        const fullPath = resolveInsideVault(this.paths.root, att.relPath)
+        if (fs.existsSync(fullPath)) {
+          const stat = fs.statSync(fullPath)
+          fs.unlinkSync(fullPath)
+          freedBytes += stat.size
+          removedFiles++
+        }
+        markDeleted.run(now, att.id)
+      } catch {
+        // skip individual file failure
+      }
+    }
+
+    if (orphans.length > 0) {
+      this.bumpDataVersion()
+    }
+    return { removedFiles, freedBytes }
+  }
+
+  // ==================== FTS5 Full-Text Search (Chinese + English) ====================
+
+  public rebuildFtsIndex(): void {
+    const notes = this.db
+      .prepare(`SELECT id, title, content_md FROM notes WHERE is_deleted = 0`)
+      .all() as Array<{ id: string; title: string; content_md: string }>
+
+    const tagsMap = this.getTagsMapForNotes(notes.map((n) => n.id))
+    const tx = this.searchDb.transaction(() => {
+      this.searchDb.prepare(`DELETE FROM notes_fts`).run()
+      const ins = this.searchDb.prepare(
+        `INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`
+      )
+      for (const n of notes) {
+        const tagsText = (tagsMap.get(n.id) || []).map((t) => t.name).join(' ')
+        ins.run(n.id, n.title, n.content_md, tagsText)
+      }
+    })
+    tx()
+  }
+
+  public upsertNoteFts(noteId: string): void {
+    const row = this.db
+      .prepare(`SELECT id, title, content_md, is_deleted FROM notes WHERE id = ?`)
+      .get(noteId) as { id: string; title: string; content_md: string; is_deleted: number } | undefined
+
+    this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+    if (!row || row.is_deleted) return
+
+    const tagsText = this.getTagsForNote(noteId)
+      .map((t) => t.name)
+      .join(' ')
+    this.searchDb
+      .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
+      .run(row.id, row.title, row.content_md, tagsText)
+  }
+
+  private deleteNoteFromFts(noteId: string): void {
+    this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+  }
+
+  private searchNoteIds(query: string): string[] {
+    const trimmed = query.trim()
+    if (!trimmed) return []
+
+    // FTS5 trigram needs at least 3 chars; for 1-2 char Chinese/English queries, fallback to LIKE!
+    if (Array.from(trimmed).length < 3) {
+      const like = `%${trimmed}%`
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM notes
+           WHERE is_deleted = 0 AND (title LIKE ? OR content_md LIKE ?)
+           ORDER BY updated_at DESC LIMIT 100`
+        )
+        .all(like, like) as Array<{ id: string }>
+      return rows.map((r) => r.id)
+    }
+
+    const escaped = `"${trimmed.replace(/"/g, '""')}"`
+    try {
+      const rows = this.searchDb
+        .prepare(
+          `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts) LIMIT 100`
+        )
+        .all(escaped) as Array<{ note_id: string }>
+      return rows.map((r) => r.note_id)
+    } catch {
+      const like = `%${trimmed}%`
+      const rows = this.db
+        .prepare(
+          `SELECT id FROM notes WHERE is_deleted = 0 AND (title LIKE ? OR content_md LIKE ?) LIMIT 100`
+        )
+        .all(like, like) as Array<{ id: string }>
+      return rows.map((r) => r.id)
+    }
+  }
+
+  public searchNotes(query: string): SearchResult[] {
+    const trimmed = query.trim()
+    if (!trimmed) return []
+
+    const ids = this.searchNoteIds(trimmed)
+    if (ids.length === 0) return []
+
+    const placeholders = ids.map(() => '?').join(',')
+    const rows = this.db
+      .prepare(`SELECT * FROM notes WHERE id IN (${placeholders}) AND is_deleted = 0`)
+      .all(...ids) as NoteRow[]
+
+    const byId = new Map<string, NoteRow>()
+    for (const r of rows) byId.set(r.id, r)
+
+    const tagsMap = this.getTagsMapForNotes(ids)
+    const lowerQ = trimmed.toLowerCase()
+
+    const results: SearchResult[] = []
+    for (const id of ids) {
+      const row = byId.get(id)
+      if (!row) continue
+      const idx = row.content_md.toLowerCase().indexOf(lowerQ)
+      let snippet = row.summary
+      if (idx >= 0) {
+        const start = Math.max(0, idx - 40)
+        const end = Math.min(row.content_md.length, idx + trimmed.length + 80)
+        snippet =
+          (start > 0 ? '...' : '') +
+          row.content_md.slice(start, end).replace(/\s+/g, ' ') +
+          (end < row.content_md.length ? '...' : '')
+      }
+      results.push({
+        note: this.mapNoteSummary(row, tagsMap.get(id) || []),
+        snippet
+      })
+    }
+    return results
+  }
+
+  // ==================== Sync Logs (stored in local search_fts.sqlite) ====================
+
+  public addSyncLog(entry: {
+    status: SyncLogStatus
+    commitHash?: string | null
+    changedNotes?: number
+    conflictCount?: number
+    message: string
+    durationMs: number
+  }): SyncLog {
+    const now = Date.now()
+    const info = this.searchDb
+      .prepare(
+        `INSERT INTO sync_logs (status, commit_hash, changed_notes, conflict_count, message, duration_ms, synced_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        entry.status,
+        entry.commitHash ?? null,
+        entry.changedNotes ?? 0,
+        entry.conflictCount ?? 0,
+        entry.message,
+        entry.durationMs,
+        now
+      )
+    return {
+      id: Number(info.lastInsertRowid),
+      status: entry.status,
+      commitHash: entry.commitHash ?? null,
+      changedNotes: entry.changedNotes ?? 0,
+      conflictCount: entry.conflictCount ?? 0,
+      message: entry.message,
+      durationMs: entry.durationMs,
+      syncedAt: now
+    }
+  }
+
+  public listSyncLogs(limit = 50): SyncLog[] {
+    const rows = this.searchDb
+      .prepare(`SELECT * FROM sync_logs ORDER BY synced_at DESC LIMIT ?`)
+      .all(limit) as Array<{
+      id: number
+      status: SyncLogStatus
+      commit_hash: string | null
+      changed_notes: number
+      conflict_count: number
+      message: string
+      duration_ms: number
+      synced_at: number
+    }>
+    return rows.map((r) => ({
+      id: r.id,
+      status: r.status,
+      commitHash: r.commit_hash,
+      changedNotes: r.changed_notes,
+      conflictCount: r.conflict_count,
+      message: r.message,
+      durationMs: r.duration_ms,
+      syncedAt: r.synced_at
+    }))
+  }
+
+  // ==================== Vault Stats ====================
+
+  public getStats(): VaultStats {
+    const noteCount = (
+      this.db.prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0`).get() as { c: number }
+    ).c
+    const folderCount = (
+      this.db.prepare(`SELECT COUNT(*) AS c FROM folders WHERE is_deleted = 0`).get() as {
+        c: number
+      }
+    ).c
+    const tagCount = (
+      this.db.prepare(`SELECT COUNT(*) AS c FROM tags WHERE is_deleted = 0`).get() as { c: number }
+    ).c
+    const attachmentCount = (
+      this.db.prepare(`SELECT COUNT(*) AS c FROM attachments WHERE is_deleted = 0`).get() as {
+        c: number
+      }
+    ).c
+    const conflictCount = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0 AND is_conflict_copy = 1`)
+        .get() as { c: number }
+    ).c
+    const trashCount = (
+      this.db
+        .prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 1 AND deleted_at IS NOT NULL`)
+        .get() as { c: number }
+    ).c
+
+    const orphans = this.findOrphanAttachments()
+    const orphanAttachmentBytes = orphans.reduce((sum, a) => sum + a.sizeBytes, 0)
+
+    return {
+      vaultPath: this.paths.root,
+      noteCount,
+      folderCount,
+      tagCount,
+      attachmentCount,
+      conflictCount,
+      trashCount,
+      snapshotDbBytes: safeFileSize(this.paths.snapshotDb),
+      workingDbBytes: safeFileSize(this.paths.workingDb),
+      assetsBytes: dirSizeBytes(this.paths.assetsDir),
+      gitBytes: dirSizeBytes(path.join(this.paths.root, '.git')),
+      orphanAttachmentCount: orphans.length,
+      orphanAttachmentBytes
+    }
+  }
+}
+
+function safeFileSize(filePath: string): number {
+  try {
+    return fs.existsSync(filePath) ? fs.statSync(filePath).size : 0
+  } catch {
+    return 0
+  }
+}
+
+function dirSizeBytes(dirPath: string): number {
+  if (!fs.existsSync(dirPath)) return 0
+  let total = 0
+  const stack = [dirPath]
+  while (stack.length > 0) {
+    const current = stack.pop()!
+    let entries: fs.Dirent[]
+    try {
+      entries = fs.readdirSync(current, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      const full = path.join(current, entry.name)
+      if (entry.isDirectory()) {
+        stack.push(full)
+      } else if (entry.isFile()) {
+        try {
+          total += fs.statSync(full).size
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+  return total
+}

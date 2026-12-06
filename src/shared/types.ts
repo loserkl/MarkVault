@@ -1,0 +1,191 @@
+export interface Folder {
+  id: string
+  name: string
+  parentId: string | null
+  sortOrder: number
+  isDeleted: boolean
+  createdAt: number
+  updatedAt: number
+  updatedBy: string
+  noteCount?: number
+}
+
+export interface Tag {
+  id: string
+  name: string
+  color: string
+  isDeleted: boolean
+  updatedAt: number
+  noteCount?: number
+}
+
+export interface NoteSummary {
+  id: string
+  folderId: string | null
+  title: string
+  summary: string
+  wordCount: number
+  isPinned: boolean
+  isFavorite: boolean
+  isConflictCopy: boolean
+  conflictSourceId: string | null
+  isDeleted: boolean
+  deletedAt: number | null
+  createdAt: number
+  updatedAt: number
+  updatedBy: string
+  tags: Tag[]
+}
+
+export interface Note extends NoteSummary {
+  contentMd: string
+  contentHash: string
+  revision: number
+}
+
+export interface Attachment {
+  id: string
+  relPath: string // Always POSIX relative path e.g. assets/2026/12/<sha256>.png
+  originalName: string
+  sha256: string
+  mimeType: string
+  sizeBytes: number
+  isDeleted: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export type SyncLogStatus = 'success' | 'merged' | 'conflict_copies' | 'error' | 'noop'
+
+export interface SyncLog {
+  id: number
+  status: SyncLogStatus
+  commitHash: string | null
+  changedNotes: number
+  conflictCount: number
+  message: string
+  durationMs: number
+  syncedAt: number
+}
+
+export type GitAuthType = 'https_token' | 'ssh' | 'none'
+
+export interface GitConfig {
+  remoteUrl: string
+  branch: string
+  authType: GitAuthType
+  username: string
+  hasToken: boolean
+  autoSyncEnabled: boolean
+  syncIntervalMinutes: number
+  debounceSeconds: number
+  syncOnQuit: boolean
+  mirrorExportsMd: boolean
+  gitBinaryPath: string
+}
+
+export interface GitConfigUpdate extends Partial<Omit<GitConfig, 'hasToken'>> {
+  token?: string
+  clearToken?: boolean
+}
+
+export type SyncState = 'idle' | 'syncing' | 'synced' | 'pending' | 'error' | 'unconfigured'
+
+export interface SyncStatus {
+  state: SyncState
+  lastSyncedAt: number | null
+  lastError: string | null
+  pendingChanges: boolean
+  conflictCount: number
+  currentBranch: string
+  message?: string
+}
+
+export interface VaultStats {
+  vaultPath: string
+  noteCount: number
+  folderCount: number
+  tagCount: number
+  attachmentCount: number
+  conflictCount: number
+  trashCount: number
+  snapshotDbBytes: number
+  workingDbBytes: number
+  assetsBytes: number
+  gitBytes: number
+  orphanAttachmentCount: number
+  orphanAttachmentBytes: number
+}
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export interface AppConfig {
+  currentVaultPath: string | null
+  recentVaults: string[]
+  theme: ThemeMode
+  deviceName: string
+  platform: string
+}
+
+export interface NoteQueryFilter {
+  folderId?: string | null
+  tagId?: string | null
+  favoritesOnly?: boolean
+  conflictsOnly?: boolean
+  trashOnly?: boolean
+  search?: string
+  sortBy?: 'updated_at' | 'created_at' | 'title'
+  sortDir?: 'asc' | 'desc'
+}
+
+export interface SearchResult {
+  note: NoteSummary
+  snippet: string
+}
+
+export interface ImportResult {
+  importedNotes: NoteSummary[]
+  importedFolders: number
+  extractedImages: number
+  warnings: string[]
+}
+
+export interface CloneVaultParams {
+  remoteUrl: string
+  branch: string
+  authType: GitAuthType
+  username?: string
+  token?: string
+  targetDir: string
+  gitBinaryPath?: string
+}
+
+export interface MergeReport {
+  insertedNotes: number
+  updatedNotes: number
+  conflictCopiesCreated: number
+  mergedFolders: number
+  mergedTags: number
+  mergedAttachments: number
+  conflictNoteTitles: string[]
+}
+
+export interface SyncResult {
+  ok: boolean
+  status: SyncLogStatus
+  message: string
+  commitHash?: string
+  mergeReport?: MergeReport
+}
+
+export interface OrphanCleanupResult {
+  removedFiles: number
+  freedBytes: number
+}
+
+export interface ExportOptions {
+  format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf'
+  noteId?: string
+  folderId?: string | null
+  outputPath?: string
+}

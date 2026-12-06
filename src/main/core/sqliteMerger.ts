@@ -1,0 +1,527 @@
+import fs from 'fs'
+import path from 'path'
+import Database from 'better-sqlite3'
+import { ulid } from 'ulid'
+import type { MergeReport } from '../../shared/types'
+import { CURRENT_SCHEMA_VERSION, MAIN_DB_SCHEMA_SQL } from './schema'
+import { sha256String } from './pathUtils'
+
+interface RawFolder {
+  id: string
+  name: string
+  parent_id: string | null
+  sort_order: number
+  is_deleted: number
+  created_at: number
+  updated_at: number
+  updated_by: string
+}
+
+interface RawNote {
+  id: string
+  folder_id: string | null
+  title: string
+  content_md: string
+  summary: string
+  content_hash: string
+  revision: number
+  word_count: number
+  is_pinned: number
+  is_favorite: number
+  is_conflict_copy: number
+  conflict_source_id: string | null
+  is_deleted: number
+  deleted_at: number | null
+  created_at: number
+  updated_at: number
+  updated_by: string
+}
+
+interface RawTag {
+  id: string
+  name: string
+  color: string
+  is_deleted: number
+  updated_at: number
+}
+
+interface RawNoteTag {
+  note_id: string
+  tag_id: string
+  is_deleted: number
+  updated_at: number
+}
+
+interface RawAttachment {
+  id: string
+  rel_path: string
+  original_name: string
+  sha256: string
+  mime_type: string
+  size_bytes: number
+  is_deleted: number
+  created_at: number
+  updated_at: number
+}
+
+interface RawNoteAttachment {
+  note_id: string
+  attachment_id: string
+  is_deleted: number
+  updated_at: number
+}
+
+function formatConflictStamp(ts: number): string {
+  const d = new Date(ts)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function readAll<T>(db: Database.Database | null, sql: string): T[] {
+  if (!db) return []
+  try {
+    return db.prepare(sql).all() as T[]
+  } catch {
+    return []
+  }
+}
+
+function readDataVersion(db: Database.Database | null): number {
+  if (!db) return 1
+  try {
+    const row = db.prepare(`SELECT value FROM app_meta WHERE key = 'data_version'`).get() as
+      | { value: string }
+      | undefined
+    return row ? parseInt(row.value, 10) || 1 : 1
+  } catch {
+    return 1
+  }
+}
+
+/**
+ * Application-level 3-way row-level SQLite merger for MarkVault.
+ * Solves Git's binary merge conflict on data/notes.sqlite with ZERO data loss:
+ * - Edits to different notes across two computers merge cleanly and automatically.
+ * - Concurrent edits to the same note keep the newest version in-place and preserve
+ *   the competing edit as a conflict copy note tagged with device name & timestamp.
+ */
+export function mergeSqliteDatabases(params: {
+  localDbPath: string
+  remoteDbPath: string
+  baseDbPath?: string | null
+  outputDbPath: string
+}): MergeReport {
+  const { localDbPath, remoteDbPath, baseDbPath, outputDbPath } = params
+
+  const localDb = new Database(localDbPath, { readonly: true })
+  const remoteDb = new Database(remoteDbPath, { readonly: true })
+  const baseDb =
+    baseDbPath && fs.existsSync(baseDbPath)
+      ? new Database(baseDbPath, { readonly: true })
+      : null
+
+  fs.mkdirSync(path.dirname(outputDbPath), { recursive: true })
+  if (fs.existsSync(outputDbPath)) {
+    fs.unlinkSync(outputDbPath)
+  }
+  const outDb = new Database(outputDbPath)
+
+  const report: MergeReport = {
+    insertedNotes: 0,
+    updatedNotes: 0,
+    conflictCopiesCreated: 0,
+    mergedFolders: 0,
+    mergedTags: 0,
+    mergedAttachments: 0,
+    conflictNoteTitles: []
+  }
+
+  try {
+    outDb.pragma('journal_mode = DELETE') // Keep output file single-file clean for Git
+    outDb.pragma('foreign_keys = OFF')
+    outDb.exec(MAIN_DB_SCHEMA_SQL)
+
+    const now = Date.now()
+
+    // 1. Merge folders (LWW by updated_at)
+    const localFolders = new Map(
+      readAll<RawFolder>(localDb, `SELECT * FROM folders`).map((r) => [r.id, r])
+    )
+    const remoteFolders = new Map(
+      readAll<RawFolder>(remoteDb, `SELECT * FROM folders`).map((r) => [r.id, r])
+    )
+    const allFolderIds = new Set([...localFolders.keys(), ...remoteFolders.keys()])
+    const mergedFolders: RawFolder[] = []
+    for (const id of allFolderIds) {
+      const l = localFolders.get(id)
+      const r = remoteFolders.get(id)
+      if (l && !r) {
+        mergedFolders.push(l)
+      } else if (!l && r) {
+        mergedFolders.push(r)
+        report.mergedFolders++
+      } else if (l && r) {
+        mergedFolders.push(r.updated_at >= l.updated_at ? r : l)
+        if (r.updated_at > l.updated_at) report.mergedFolders++
+      }
+    }
+
+    // 2. Merge tags (by id + deduplicate identical case-insensitive names created offline)
+    const localTags = new Map(readAll<RawTag>(localDb, `SELECT * FROM tags`).map((r) => [r.id, r]))
+    const remoteTags = new Map(readAll<RawTag>(remoteDb, `SELECT * FROM tags`).map((r) => [r.id, r]))
+    const rawMergedTags = new Map<string, RawTag>()
+    for (const id of new Set([...localTags.keys(), ...remoteTags.keys()])) {
+      const l = localTags.get(id)
+      const r = remoteTags.get(id)
+      if (l && !r) rawMergedTags.set(id, l)
+      else if (!l && r) {
+        rawMergedTags.set(id, r)
+        report.mergedTags++
+      } else if (l && r) {
+        rawMergedTags.set(id, r.updated_at >= l.updated_at ? r : l)
+      }
+    }
+
+    // Deduplicate active tags with the same lowercase name
+    const tagIdRemap = new Map<string, string>()
+    const canonicalByName = new Map<string, RawTag>()
+    const finalTags: RawTag[] = []
+    const sortedTagList = Array.from(rawMergedTags.values()).sort((a, b) =>
+      a.id.localeCompare(b.id)
+    )
+    for (const tag of sortedTagList) {
+      if (tag.is_deleted) {
+        finalTags.push(tag)
+        continue
+      }
+      const key = tag.name.trim().toLowerCase()
+      const existing = canonicalByName.get(key)
+      if (!existing) {
+        canonicalByName.set(key, tag)
+        finalTags.push(tag)
+      } else {
+        tagIdRemap.set(tag.id, existing.id)
+      }
+    }
+
+    // 3. Merge attachments (deduplicate by sha256 & rel_path so UNIQUE never fails)
+    const localAtts = readAll<RawAttachment>(localDb, `SELECT * FROM attachments`)
+    const remoteAtts = readAll<RawAttachment>(remoteDb, `SELECT * FROM attachments`)
+    const attIdRemap = new Map<string, string>()
+    const attBySha = new Map<string, RawAttachment>()
+    const attByPath = new Map<string, RawAttachment>()
+
+    const considerAttachment = (att: RawAttachment, isRemote: boolean): void => {
+      const bySha = attBySha.get(att.sha256)
+      const byPath = attByPath.get(att.rel_path)
+      const existing = bySha || byPath
+      if (!existing) {
+        attBySha.set(att.sha256, att)
+        attByPath.set(att.rel_path, att)
+        if (isRemote) report.mergedAttachments++
+      } else {
+        // Keep the canonical id; prefer non-deleted if one side resurrected it
+        if (att.id !== existing.id) {
+          attIdRemap.set(att.id, existing.id)
+        }
+        if (att.updated_at > existing.updated_at) {
+          const updated: RawAttachment = {
+            ...existing,
+            is_deleted: att.is_deleted,
+            updated_at: att.updated_at
+          }
+          attBySha.set(existing.sha256, updated)
+          attByPath.set(existing.rel_path, updated)
+        }
+      }
+    }
+
+    for (const att of localAtts) considerAttachment(att, false)
+    for (const att of remoteAtts) considerAttachment(att, true)
+    const finalAttachments = Array.from(attBySha.values())
+
+    // 4. Merge notes (3-way conflict detection + conflict copy preservation!)
+    const localNotes = new Map(
+      readAll<RawNote>(localDb, `SELECT * FROM notes`).map((r) => [r.id, r])
+    )
+    const remoteNotes = new Map(
+      readAll<RawNote>(remoteDb, `SELECT * FROM notes`).map((r) => [r.id, r])
+    )
+    const baseNotes = new Map(readAll<RawNote>(baseDb, `SELECT * FROM notes`).map((r) => [r.id, r]))
+
+    const finalNotes: RawNote[] = []
+    // Track conflict copy cloning so we can copy note_tags & note_attachments too
+    const conflictCopySourceMap = new Map<string, string>() // newConflictId -> originalNoteId
+
+    for (const id of new Set([...localNotes.keys(), ...remoteNotes.keys()])) {
+      const l = localNotes.get(id)
+      const r = remoteNotes.get(id)
+      const b = baseNotes.get(id)
+
+      if (l && !r) {
+        finalNotes.push(l)
+        continue
+      }
+      if (!l && r) {
+        finalNotes.push(r)
+        if (!r.is_deleted) report.insertedNotes++
+        continue
+      }
+      if (!l || !r) continue
+
+      const sameContent = l.content_hash === r.content_hash
+      const sameDeleted = l.is_deleted === r.is_deleted
+
+      if (sameContent && sameDeleted) {
+        // Metadata-only or identical: LWW by updated_at
+        const winner = r.updated_at >= l.updated_at ? r : l
+        finalNotes.push(winner)
+        continue
+      }
+
+      if (b) {
+        const localChangedContent = l.content_hash !== b.content_hash || l.is_deleted !== b.is_deleted
+        const remoteChangedContent = r.content_hash !== b.content_hash || r.is_deleted !== b.is_deleted
+
+        if (!localChangedContent && remoteChangedContent) {
+          finalNotes.push(r)
+          report.updatedNotes++
+          continue
+        }
+        if (localChangedContent && !remoteChangedContent) {
+          finalNotes.push(l)
+          continue
+        }
+      }
+
+      // True concurrent conflict between local and remote!
+      // Special case: one side deleted while the other side edited -> preserve the live edited note!
+      if (l.is_deleted !== r.is_deleted) {
+        const liveNote = l.is_deleted ? r : l
+        finalNotes.push({
+          ...liveNote,
+          revision: Math.max(l.revision, r.revision) + 1,
+          updated_at: Math.max(l.updated_at, r.updated_at, now)
+        })
+        if (l.is_deleted) report.updatedNotes++
+        continue
+      }
+
+      // Both sides deleted -> keep newer tombstone
+      if (l.is_deleted && r.is_deleted) {
+        finalNotes.push(r.updated_at >= l.updated_at ? r : l)
+        continue
+      }
+
+      // Both sides actively edited content differently -> keep newest in-place + create conflict copy for the other!
+      const localWins = l.updated_at >= r.updated_at
+      const winner = localWins ? l : r
+      const loser = localWins ? r : l
+
+      finalNotes.push({
+        ...winner,
+        revision: Math.max(l.revision, r.revision) + 1
+      })
+
+      const conflictId = ulid()
+      const deviceTag = loser.updated_by ? loser.updated_by : localWins ? '远端' : '本机'
+      const conflictTitle = `${loser.title} [冲突副本 - ${deviceTag} ${formatConflictStamp(loser.updated_at)}]`
+      const conflictNote: RawNote = {
+        ...loser,
+        id: conflictId,
+        title: conflictTitle,
+        content_hash: sha256String(`${conflictTitle}\n${loser.content_md}`),
+        revision: 1,
+        is_pinned: 0,
+        is_conflict_copy: 1,
+        conflict_source_id: winner.id,
+        is_deleted: 0,
+        deleted_at: null,
+        updated_at: now
+      }
+      finalNotes.push(conflictNote)
+      conflictCopySourceMap.set(conflictId, winner.id)
+      report.conflictCopiesCreated++
+      report.conflictNoteTitles.push(conflictTitle)
+    }
+
+    // 5. Merge note_tags (remapped tag_id, LWW by updated_at)
+    const noteTagsMap = new Map<string, RawNoteTag>()
+    const upsertNoteTag = (nt: RawNoteTag): void => {
+      const mappedTagId = tagIdRemap.get(nt.tag_id) || nt.tag_id
+      const key = `${nt.note_id}::${mappedTagId}`
+      const existing = noteTagsMap.get(key)
+      if (!existing || nt.updated_at >= existing.updated_at) {
+        noteTagsMap.set(key, { ...nt, tag_id: mappedTagId })
+      }
+    }
+    for (const nt of readAll<RawNoteTag>(localDb, `SELECT * FROM note_tags`)) upsertNoteTag(nt)
+    for (const nt of readAll<RawNoteTag>(remoteDb, `SELECT * FROM note_tags`)) upsertNoteTag(nt)
+
+    // Clone active tags to conflict copies
+    for (const [conflictId, sourceId] of conflictCopySourceMap.entries()) {
+      for (const nt of Array.from(noteTagsMap.values())) {
+        if (nt.note_id === sourceId && !nt.is_deleted) {
+          noteTagsMap.set(`${conflictId}::${nt.tag_id}`, {
+            note_id: conflictId,
+            tag_id: nt.tag_id,
+            is_deleted: 0,
+            updated_at: now
+          })
+        }
+      }
+    }
+
+    // 6. Merge note_attachments (remapped attachment_id, LWW by updated_at)
+    const noteAttsMap = new Map<string, RawNoteAttachment>()
+    const upsertNoteAtt = (na: RawNoteAttachment): void => {
+      const mappedAttId = attIdRemap.get(na.attachment_id) || na.attachment_id
+      const key = `${na.note_id}::${mappedAttId}`
+      const existing = noteAttsMap.get(key)
+      if (!existing || na.updated_at >= existing.updated_at) {
+        noteAttsMap.set(key, { ...na, attachment_id: mappedAttId })
+      }
+    }
+    for (const na of readAll<RawNoteAttachment>(localDb, `SELECT * FROM note_attachments`)) {
+      upsertNoteAtt(na)
+    }
+    for (const na of readAll<RawNoteAttachment>(remoteDb, `SELECT * FROM note_attachments`)) {
+      upsertNoteAtt(na)
+    }
+
+    for (const [conflictId, sourceId] of conflictCopySourceMap.entries()) {
+      for (const na of Array.from(noteAttsMap.values())) {
+        if (na.note_id === sourceId && !na.is_deleted) {
+          noteAttsMap.set(`${conflictId}::${na.attachment_id}`, {
+            note_id: conflictId,
+            attachment_id: na.attachment_id,
+            is_deleted: 0,
+            updated_at: now
+          })
+        }
+      }
+    }
+
+    // 7. Write all merged rows in a single atomic transaction
+    const nextVersion = Math.max(readDataVersion(localDb), readDataVersion(remoteDb)) + 1
+
+    const writeTx = outDb.transaction(() => {
+      const insFolder = outDb.prepare(
+        `INSERT INTO folders (id, name, parent_id, sort_order, is_deleted, created_at, updated_at, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const f of mergedFolders) {
+        insFolder.run(
+          f.id,
+          f.name,
+          f.parent_id,
+          f.sort_order,
+          f.is_deleted,
+          f.created_at,
+          f.updated_at,
+          f.updated_by
+        )
+      }
+
+      const insTag = outDb.prepare(
+        `INSERT INTO tags (id, name, color, is_deleted, updated_at) VALUES (?, ?, ?, ?, ?)`
+      )
+      for (const t of finalTags) {
+        insTag.run(t.id, t.name, t.color, t.is_deleted, t.updated_at)
+      }
+
+      const insAtt = outDb.prepare(
+        `INSERT INTO attachments (id, rel_path, original_name, sha256, mime_type, size_bytes, is_deleted, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const a of finalAttachments) {
+        insAtt.run(
+          a.id,
+          a.rel_path,
+          a.original_name,
+          a.sha256,
+          a.mime_type,
+          a.size_bytes,
+          a.is_deleted,
+          a.created_at,
+          a.updated_at
+        )
+      }
+
+      const insNote = outDb.prepare(
+        `INSERT INTO notes (
+          id, folder_id, title, content_md, summary, content_hash, revision,
+          word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+          is_deleted, deleted_at, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      for (const n of finalNotes) {
+        insNote.run(
+          n.id,
+          n.folder_id,
+          n.title,
+          n.content_md,
+          n.summary,
+          n.content_hash,
+          n.revision,
+          n.word_count,
+          n.is_pinned,
+          n.is_favorite,
+          n.is_conflict_copy,
+          n.conflict_source_id,
+          n.is_deleted,
+          n.deleted_at,
+          n.created_at,
+          n.updated_at,
+          n.updated_by
+        )
+      }
+
+      const insNT = outDb.prepare(
+        `INSERT INTO note_tags (note_id, tag_id, is_deleted, updated_at) VALUES (?, ?, ?, ?)`
+      )
+      for (const nt of noteTagsMap.values()) {
+        insNT.run(nt.note_id, nt.tag_id, nt.is_deleted, nt.updated_at)
+      }
+
+      const insNA = outDb.prepare(
+        `INSERT INTO note_attachments (note_id, attachment_id, is_deleted, updated_at) VALUES (?, ?, ?, ?)`
+      )
+      for (const na of noteAttsMap.values()) {
+        insNA.run(na.note_id, na.attachment_id, na.is_deleted, na.updated_at)
+      }
+
+      const insMeta = outDb.prepare(
+        `INSERT INTO app_meta (key, value, updated_at) VALUES (?, ?, ?)`
+      )
+      insMeta.run('schema_version', String(CURRENT_SCHEMA_VERSION), now)
+      insMeta.run('data_version', String(nextVersion), now)
+      insMeta.run('last_snapshot_version', String(nextVersion), now)
+    })
+
+    writeTx()
+    outDb.exec('VACUUM')
+    return report
+  } finally {
+    try {
+      localDb.close()
+    } catch {
+      // ignore
+    }
+    try {
+      remoteDb.close()
+    } catch {
+      // ignore
+    }
+    try {
+      baseDb?.close()
+    } catch {
+      // ignore
+    }
+    try {
+      outDb.close()
+    } catch {
+      // ignore
+    }
+  }
+}

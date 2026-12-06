@@ -1,0 +1,165 @@
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import type {
+  AppConfig,
+  Attachment,
+  CloneVaultParams,
+  Folder,
+  GitAuthType,
+  GitConfig,
+  GitConfigUpdate,
+  ImportResult,
+  Note,
+  NoteQueryFilter,
+  NoteSummary,
+  OrphanCleanupResult,
+  SearchResult,
+  SyncLog,
+  SyncResult,
+  SyncStatus,
+  Tag,
+  ThemeMode,
+  VaultStats
+} from '../shared/types'
+
+export const api = {
+  // App & Vault
+  getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
+  setTheme: (theme: ThemeMode): Promise<AppConfig> => ipcRenderer.invoke('app:set-theme', theme),
+  setDeviceName: (name: string): Promise<AppConfig> =>
+    ipcRenderer.invoke('app:set-device-name', name),
+
+  openVault: (vaultPath: string): Promise<{ vaultPath: string }> =>
+    ipcRenderer.invoke('vault:open', vaultPath),
+  pickFolder: (title?: string): Promise<string | null> =>
+    ipcRenderer.invoke('vault:pick-folder', title),
+  closeVault: (): Promise<boolean> => ipcRenderer.invoke('vault:close'),
+  openVaultInOs: (): Promise<boolean> => ipcRenderer.invoke('vault:open-in-os'),
+  getVaultStats: (): Promise<VaultStats> => ipcRenderer.invoke('vault:stats'),
+  cleanupOrphanAttachments: (): Promise<OrphanCleanupResult> =>
+    ipcRenderer.invoke('vault:cleanup-orphans'),
+
+  // Folders
+  listFolders: (): Promise<Folder[]> => ipcRenderer.invoke('folders:list'),
+  createFolder: (name: string, parentId: string | null): Promise<Folder> =>
+    ipcRenderer.invoke('folders:create', name, parentId),
+  renameFolder: (id: string, name: string): Promise<Folder> =>
+    ipcRenderer.invoke('folders:rename', id, name),
+  deleteFolder: (id: string): Promise<boolean> => ipcRenderer.invoke('folders:delete', id),
+
+  // Notes
+  listNotes: (filter: NoteQueryFilter): Promise<NoteSummary[]> =>
+    ipcRenderer.invoke('notes:list', filter),
+  getNote: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:get', id),
+  createNote: (input: {
+    folderId?: string | null
+    title?: string
+    contentMd?: string
+  }): Promise<Note> => ipcRenderer.invoke('notes:create', input),
+  updateNote: (
+    id: string,
+    patch: {
+      title?: string
+      contentMd?: string
+      folderId?: string | null
+      isPinned?: boolean
+      isFavorite?: boolean
+    }
+  ): Promise<Note> => ipcRenderer.invoke('notes:update', id, patch),
+  deleteNote: (id: string): Promise<boolean> => ipcRenderer.invoke('notes:delete', id),
+  restoreNote: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:restore', id),
+  emptyTrash: (): Promise<number> => ipcRenderer.invoke('notes:empty-trash'),
+  resolveConflictCopy: (
+    conflictNoteId: string,
+    action: 'keep_as_normal' | 'delete'
+  ): Promise<boolean> => ipcRenderer.invoke('notes:resolve-conflict', conflictNoteId, action),
+  searchNotes: (query: string): Promise<SearchResult[]> =>
+    ipcRenderer.invoke('notes:search', query),
+
+  // Tags
+  listTags: (): Promise<Tag[]> => ipcRenderer.invoke('tags:list'),
+  createAndAttachTag: (noteId: string, tagName: string, color?: string): Promise<Tag> =>
+    ipcRenderer.invoke('tags:create-and-attach', noteId, tagName, color),
+  detachTag: (noteId: string, tagId: string): Promise<boolean> =>
+    ipcRenderer.invoke('tags:detach', noteId, tagId),
+  deleteTag: (tagId: string): Promise<boolean> => ipcRenderer.invoke('tags:delete', tagId),
+
+  // Attachments
+  saveAttachmentBuffer: (
+    dataBase64: string,
+    originalName: string,
+    mimeType?: string
+  ): Promise<Attachment> =>
+    ipcRenderer.invoke('attachments:save-buffer', dataBase64, originalName, mimeType),
+  pickAndSaveImages: (): Promise<Attachment[]> => ipcRenderer.invoke('attachments:pick-and-save'),
+
+  // Import & Export
+  importWordDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:word-dialog', targetFolderId),
+  importMdFilesDialog: (
+    targetFolderId: string | null,
+    localizeRemoteImages?: boolean
+  ): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:md-files-dialog', targetFolderId, localizeRemoteImages),
+  importMdFolderDialog: (
+    targetFolderId: string | null,
+    localizeRemoteImages?: boolean
+  ): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:md-folder-dialog', targetFolderId, localizeRemoteImages),
+  importDroppedPaths: (
+    filePaths: string[],
+    targetFolderId: string | null
+  ): Promise<ImportResult> =>
+    ipcRenderer.invoke('import:dropped-paths', filePaths, targetFolderId),
+  exportNote: (
+    noteId: string,
+    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf'
+  ): Promise<{ filePath: string } | null> => ipcRenderer.invoke('export:note', noteId, format),
+  exportVaultZip: (
+    folderId: string | null
+  ): Promise<{ filePath: string; noteCount: number; assetCount: number } | null> =>
+    ipcRenderer.invoke('export:vault-zip', folderId),
+
+  // Git Sync & Restore
+  getGitConfig: (): Promise<GitConfig> => ipcRenderer.invoke('git:get-config'),
+  updateGitConfig: (patch: GitConfigUpdate): Promise<GitConfig> =>
+    ipcRenderer.invoke('git:update-config', patch),
+  testGitConnection: (params: {
+    remoteUrl: string
+    authType: GitAuthType
+    username?: string
+    token?: string
+    gitBinaryPath?: string
+  }): Promise<{ ok: boolean; message: string; branches: string[] }> =>
+    ipcRenderer.invoke('git:test-connection', params),
+  syncNow: (): Promise<SyncResult> => ipcRenderer.invoke('git:sync-now'),
+  getSyncStatus: (): Promise<SyncStatus> => ipcRenderer.invoke('git:status'),
+  listSyncLogs: (): Promise<SyncLog[]> => ipcRenderer.invoke('git:logs'),
+  compressGitHistory: (): Promise<{ ok: boolean; message: string; savedBytes: number }> =>
+    ipcRenderer.invoke('git:compress-history'),
+  cloneVaultFromGit: (params: CloneVaultParams): Promise<{ vaultPath: string }> =>
+    ipcRenderer.invoke('git:clone-vault', params),
+
+  // File drop helper (Electron 32+ safe webUtils API)
+  getPathForFile: (file: File): string => webUtils.getPathForFile(file),
+
+  // Main -> Renderer subscriptions
+  onSyncStatusChanged: (callback: (status: SyncStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: SyncStatus) => callback(status)
+    ipcRenderer.on('sync:status-changed', handler)
+    return () => ipcRenderer.removeListener('sync:status-changed', handler)
+  },
+  onVaultReloaded: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('vault:reloaded', handler)
+    return () => ipcRenderer.removeListener('vault:reloaded', handler)
+  },
+  onMenuAction: (callback: (action: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, action: string) => callback(action)
+    ipcRenderer.on('menu:action', handler)
+    return () => ipcRenderer.removeListener('menu:action', handler)
+  }
+}
+
+export type MarkVaultApi = typeof api
+
+contextBridge.exposeInMainWorld('api', api)

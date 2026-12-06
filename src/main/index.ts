@@ -1,0 +1,780 @@
+import fs from 'fs'
+import path from 'path'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  net,
+  protocol,
+  safeStorage,
+  shell
+} from 'electron'
+import { pathToFileURL } from 'url'
+import type {
+  CloneVaultParams,
+  GitAuthType,
+  GitConfigUpdate,
+  NoteQueryFilter,
+  ThemeMode
+} from '../shared/types'
+import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { VaultDatabase } from './core/database'
+import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
+import {
+  exportNoteToDocxFile,
+  exportNoteToHtmlFile,
+  exportNoteToMarkdownFile,
+  exportToMarkdownZip,
+  importMarkdownFiles,
+  importMarkdownFolder,
+  importWordFiles,
+  renderNoteToStandaloneHtml
+} from './core/converter'
+import { resolveInsideVault, sanitizeFileName } from './core/pathUtils'
+
+// Register custom asset protocol before app is ready so Markdown preview can securely load local Vault images
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'vault-asset',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true
+    }
+  }
+])
+
+let mainWindow: BrowserWindow | null = null
+let configStore: ConfigStore
+let activeDb: VaultDatabase | null = null
+let activeSync: GitSyncService | null = null
+let isQuitting = false
+
+function createOsCryptoAdapter(): SecretCryptoAdapter {
+  return {
+    isAvailable: () => {
+      try {
+        return safeStorage.isEncryptionAvailable()
+      } catch {
+        return false
+      }
+    },
+    encrypt: (plainText: string) => safeStorage.encryptString(plainText).toString('base64'),
+    decrypt: (cipherBase64: string) =>
+      safeStorage.decryptString(Buffer.from(cipherBase64, 'base64'))
+  }
+}
+
+function sendToRenderer(channel: string, payload?: unknown): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(channel, payload)
+  }
+}
+
+function requireDb(): VaultDatabase {
+  if (!activeDb) {
+    throw new Error('尚未打开笔记仓库，请先创建、打开或从 Git 恢复一个仓库文件夹')
+  }
+  return activeDb
+}
+
+function closeActiveVault(): void {
+  if (activeSync) {
+    activeSync.stopScheduler()
+    activeSync = null
+  }
+  if (activeDb) {
+    activeDb.close()
+    activeDb = null
+  }
+}
+
+function openVault(vaultPath: string): { vaultPath: string } {
+  const resolved = path.resolve(vaultPath)
+  closeActiveVault()
+
+  const appCfg = configStore.getAppConfig()
+  activeDb = new VaultDatabase(resolved, appCfg.deviceName)
+  configStore.setCurrentVaultPath(resolved)
+
+  activeSync = new GitSyncService({
+    db: activeDb,
+    getConfig: () => configStore.getGitConfig(resolved),
+    getToken: () => configStore.getDecryptedGitToken(resolved),
+    onStatusChange: (status) => {
+      sendToRenderer('sync:status-changed', status)
+    },
+    onDatabaseReloaded: () => {
+      sendToRenderer('vault:reloaded')
+    }
+  })
+  activeSync.startScheduler()
+  sendToRenderer('sync:status-changed', activeSync.getStatus())
+
+  return { vaultPath: resolved }
+}
+
+async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> {
+  const pdfWin = new BrowserWindow({
+    show: false,
+    width: 900,
+    height: 1200,
+    webPreferences: {
+      sandbox: true,
+      javascript: false
+    }
+  })
+
+  try {
+    await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    const pdfBuffer = await pdfWin.webContents.printToPDF({
+      printBackground: true,
+      pageSize: 'A4',
+      margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
+    })
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+    fs.writeFileSync(outputPath, pdfBuffer)
+  } finally {
+    pdfWin.destroy()
+  }
+}
+
+function buildAppMenu(): void {
+  const isMac = process.platform === 'darwin'
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [
+          {
+            label: app.name,
+            submenu: [
+              { role: 'about' as const, label: '关于 MarkVault' },
+              { type: 'separator' as const },
+              {
+                label: '偏好设置...',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => sendToRenderer('menu:action', 'open-settings')
+              },
+              { type: 'separator' as const },
+              { role: 'hide' as const, label: '隐藏 MarkVault' },
+              { role: 'hideOthers' as const, label: '隐藏其他' },
+              { role: 'unhide' as const, label: '全部显示' },
+              { type: 'separator' as const },
+              { role: 'quit' as const, label: '退出 MarkVault' }
+            ]
+          }
+        ]
+      : []),
+    {
+      label: '文件',
+      submenu: [
+        {
+          label: '新建笔记',
+          accelerator: 'CmdOrCtrl+N',
+          click: () => sendToRenderer('menu:action', 'new-note')
+        },
+        {
+          label: '快速搜索',
+          accelerator: 'CmdOrCtrl+K',
+          click: () => sendToRenderer('menu:action', 'quick-search')
+        },
+        { type: 'separator' },
+        {
+          label: '导入 Word (.docx / .doc)...',
+          click: () => sendToRenderer('menu:action', 'import-word')
+        },
+        {
+          label: '导入 Markdown 文件...',
+          click: () => sendToRenderer('menu:action', 'import-md-files')
+        },
+        {
+          label: '导入 Markdown 文件夹...',
+          click: () => sendToRenderer('menu:action', 'import-md-folder')
+        },
+        { type: 'separator' },
+        {
+          label: '立即同步到 Git',
+          accelerator: 'CmdOrCtrl+Shift+S',
+          click: () => sendToRenderer('menu:action', 'sync-now')
+        },
+        ...(!isMac
+          ? [
+              { type: 'separator' as const },
+              {
+                label: '设置',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => sendToRenderer('menu:action', 'open-settings')
+              },
+              { role: 'quit' as const, label: '退出' }
+            ]
+          : [])
+      ]
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' }
+      ]
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '刷新' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '重置缩放' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' }
+      ]
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'close', label: '关闭窗口' }
+      ]
+    }
+  ]
+
+  const menu = Menu.buildFromTemplate(template)
+  Menu.setApplicationMenu(menu)
+}
+
+function createWindow(): void {
+  const isMac = process.platform === 'darwin'
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 960,
+    minHeight: 620,
+    show: false,
+    title: 'MarkVault',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0f172a' : '#ffffff',
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 14, y: 14 }
+        }
+      : {
+          autoHideMenuBar: false
+        }),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show()
+    mainWindow?.focus()
+  })
+
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
+    console.error('Renderer failed to load:', errorCode, errorDesc)
+    mainWindow?.show()
+  })
+
+  mainWindow.webContents.setWindowOpenHandler((details) => {
+    void shell.openExternal(details.url)
+    return { action: 'deny' }
+  })
+
+  if (process.env.ELECTRON_RENDERER_URL) {
+    void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL)
+  } else {
+    void mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function registerIpcHandlers(): void {
+  // ==================== App & Vault ====================
+  ipcMain.handle('app:get-config', () => configStore.getAppConfig())
+
+  ipcMain.handle('app:set-theme', (_e, theme: ThemeMode) => {
+    configStore.setTheme(theme)
+    nativeTheme.themeSource = theme
+    return configStore.getAppConfig()
+  })
+
+  ipcMain.handle('app:set-device-name', (_e, name: string) => {
+    configStore.setDeviceName(name)
+    return configStore.getAppConfig()
+  })
+
+  ipcMain.handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
+
+  ipcMain.handle('vault:pick-folder', async (_e, title = '选择笔记仓库文件夹') => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title,
+      properties: ['openDirectory', 'createDirectory']
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    return res.filePaths[0]
+  })
+
+  ipcMain.handle('vault:close', () => {
+    closeActiveVault()
+    configStore.setCurrentVaultPath(null)
+    return true
+  })
+
+  ipcMain.handle('vault:open-in-os', () => {
+    const db = requireDb()
+    void shell.openPath(db.paths.root)
+    return true
+  })
+
+  ipcMain.handle('vault:stats', () => requireDb().getStats())
+
+  ipcMain.handle('vault:cleanup-orphans', () => {
+    const db = requireDb()
+    const res = db.cleanupOrphanAttachments()
+    if (res.removedFiles > 0) activeSync?.notifyLocalChange()
+    return res
+  })
+
+  // ==================== Folders ====================
+  ipcMain.handle('folders:list', () => requireDb().listFolders())
+
+  ipcMain.handle('folders:create', (_e, name: string, parentId: string | null) => {
+    const folder = requireDb().createFolder(name, parentId)
+    activeSync?.notifyLocalChange()
+    return folder
+  })
+
+  ipcMain.handle('folders:rename', (_e, id: string, name: string) => {
+    const folder = requireDb().renameFolder(id, name)
+    activeSync?.notifyLocalChange()
+    return folder
+  })
+
+  ipcMain.handle('folders:delete', (_e, id: string) => {
+    requireDb().deleteFolder(id)
+    activeSync?.notifyLocalChange()
+    return true
+  })
+
+  // ==================== Notes ====================
+  ipcMain.handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
+
+  ipcMain.handle('notes:get', (_e, id: string) => requireDb().getNote(id))
+
+  ipcMain.handle(
+    'notes:create',
+    (_e, input: { folderId?: string | null; title?: string; contentMd?: string }) => {
+      const note = requireDb().createNote(input)
+      activeSync?.notifyLocalChange()
+      return note
+    }
+  )
+
+  ipcMain.handle(
+    'notes:update',
+    (
+      _e,
+      id: string,
+      patch: {
+        title?: string
+        contentMd?: string
+        folderId?: string | null
+        isPinned?: boolean
+        isFavorite?: boolean
+      }
+    ) => {
+      const note = requireDb().updateNote(id, patch)
+      activeSync?.notifyLocalChange()
+      return note
+    }
+  )
+
+  ipcMain.handle('notes:delete', (_e, id: string) => {
+    requireDb().softDeleteNote(id)
+    activeSync?.notifyLocalChange()
+    return true
+  })
+
+  ipcMain.handle('notes:restore', (_e, id: string) => {
+    const note = requireDb().restoreNote(id)
+    activeSync?.notifyLocalChange()
+    return note
+  })
+
+  ipcMain.handle('notes:empty-trash', () => {
+    const count = requireDb().emptyTrash()
+    activeSync?.notifyLocalChange()
+    return count
+  })
+
+  ipcMain.handle(
+    'notes:resolve-conflict',
+    (_e, conflictNoteId: string, action: 'keep_as_normal' | 'delete') => {
+      requireDb().resolveConflictCopy(conflictNoteId, action)
+      activeSync?.notifyLocalChange()
+      return true
+    }
+  )
+
+  ipcMain.handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
+
+  // ==================== Tags ====================
+  ipcMain.handle('tags:list', () => requireDb().listTags())
+
+  ipcMain.handle('tags:create-and-attach', (_e, noteId: string, tagName: string, color?: string) => {
+    const db = requireDb()
+    const tag = db.createOrGetTag(tagName, color)
+    db.addTagToNote(noteId, tag.id)
+    activeSync?.notifyLocalChange()
+    return tag
+  })
+
+  ipcMain.handle('tags:detach', (_e, noteId: string, tagId: string) => {
+    requireDb().removeTagFromNote(noteId, tagId)
+    activeSync?.notifyLocalChange()
+    return true
+  })
+
+  ipcMain.handle('tags:delete', (_e, tagId: string) => {
+    requireDb().deleteTag(tagId)
+    activeSync?.notifyLocalChange()
+    return true
+  })
+
+  // ==================== Attachments (Clipboard Paste / Image Insert) ====================
+  ipcMain.handle(
+    'attachments:save-buffer',
+    (_e, dataBase64: string, originalName: string, mimeType?: string) => {
+      const db = requireDb()
+      const buf = Buffer.from(dataBase64, 'base64')
+      const att = db.saveAttachmentBuffer(buf, originalName, mimeType)
+      activeSync?.notifyLocalChange()
+      return att
+    }
+  )
+
+  ipcMain.handle('attachments:pick-and-save', async () => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择要插入的图片',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return []
+    const saved = res.filePaths.map((fp) => {
+      const buf = fs.readFileSync(fp)
+      return db.saveAttachmentBuffer(buf, path.basename(fp))
+    })
+    activeSync?.notifyLocalChange()
+    return saved
+  })
+
+  // ==================== Import / Export ====================
+  ipcMain.handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 Word 文档导入为 Markdown',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Word 文档', extensions: ['docx', 'doc'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const out = await importWordFiles(db, res.filePaths, targetFolderId)
+    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+    return out
+  })
+
+  ipcMain.handle(
+    'import:md-files-dialog',
+    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
+      const db = requireDb()
+      const res = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择 Markdown 文件导入',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
+        localizeRemoteImages
+      })
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    }
+  )
+
+  ipcMain.handle(
+    'import:md-folder-dialog',
+    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
+      const db = requireDb()
+      const res = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择包含 Markdown 笔记的文件夹批量导入',
+        properties: ['openDirectory']
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      const out = await importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
+        localizeRemoteImages
+      })
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
+    }
+  )
+
+  ipcMain.handle(
+    'import:dropped-paths',
+    async (_e, filePaths: string[], targetFolderId: string | null) => {
+      const db = requireDb()
+      const wordFiles: string[] = []
+      const mdFiles: string[] = []
+      const dirs: string[] = []
+      const warnings: string[] = []
+
+      for (const fp of filePaths) {
+        if (!fs.existsSync(fp)) continue
+        const stat = fs.statSync(fp)
+        if (stat.isDirectory()) {
+          dirs.push(fp)
+        } else {
+          const ext = path.extname(fp).toLowerCase()
+          if (ext === '.docx' || ext === '.doc') wordFiles.push(fp)
+          else if (ext === '.md' || ext === '.markdown' || ext === '.txt') mdFiles.push(fp)
+          else warnings.push(`忽略不支持的拖入文件: ${path.basename(fp)}`)
+        }
+      }
+
+      const importedNotes = []
+      let importedFolders = 0
+      let extractedImages = 0
+
+      if (wordFiles.length > 0) {
+        const r = await importWordFiles(db, wordFiles, targetFolderId)
+        importedNotes.push(...r.importedNotes)
+        extractedImages += r.extractedImages
+        warnings.push(...r.warnings)
+      }
+      if (mdFiles.length > 0) {
+        const r = await importMarkdownFiles(db, mdFiles, targetFolderId)
+        importedNotes.push(...r.importedNotes)
+        extractedImages += r.extractedImages
+        warnings.push(...r.warnings)
+      }
+      for (const d of dirs) {
+        const r = await importMarkdownFolder(db, d, targetFolderId)
+        importedNotes.push(...r.importedNotes)
+        importedFolders += r.importedFolders
+        extractedImages += r.extractedImages
+        warnings.push(...r.warnings)
+      }
+
+      if (importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return { importedNotes, importedFolders, extractedImages, warnings }
+    }
+  )
+
+  ipcMain.handle(
+    'export:note',
+    async (_e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf') => {
+      const db = requireDb()
+      const note = db.getNote(noteId)
+      if (!note) throw new Error('笔记不存在')
+      const baseName = sanitizeFileName(note.title || 'untitled')
+
+      const extMap = {
+        md: { ext: 'md', label: 'Markdown 文件' },
+        md_zip: { ext: 'zip', label: 'Markdown 打包 (含图片)' },
+        docx: { ext: 'docx', label: 'Word 文档' },
+        html: { ext: 'html', label: '单文件 HTML' },
+        pdf: { ext: 'pdf', label: 'PDF 文档' }
+      }
+      const meta = extMap[format]
+
+      const res = await dialog.showSaveDialog(mainWindow!, {
+        title: `导出为 ${meta.label}`,
+        defaultPath: `${baseName}.${meta.ext}`,
+        filters: [{ name: meta.label, extensions: [meta.ext] }]
+      })
+      if (res.canceled || !res.filePath) return null
+
+      if (format === 'md') {
+        exportNoteToMarkdownFile(db, noteId, res.filePath, true)
+      } else if (format === 'md_zip') {
+        await exportToMarkdownZip(db, res.filePath, { noteId })
+      } else if (format === 'docx') {
+        await exportNoteToDocxFile(db, noteId, res.filePath)
+      } else if (format === 'html') {
+        exportNoteToHtmlFile(db, noteId, res.filePath)
+      } else if (format === 'pdf') {
+        const { html } = renderNoteToStandaloneHtml(db, noteId)
+        await exportHtmlToPdf(html, res.filePath)
+      }
+      return { filePath: res.filePath }
+    }
+  )
+
+  ipcMain.handle('export:vault-zip', async (_e, folderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: folderId ? '导出文件夹为 Markdown 压缩包' : '导出全部笔记为 Markdown 压缩包',
+      defaultPath: `markvault-export-${new Date().toISOString().slice(0, 10)}.zip`,
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    const stats = await exportToMarkdownZip(db, res.filePath, { folderId })
+    return { filePath: res.filePath, ...stats }
+  })
+
+  // ==================== Git Sync & New-Computer Restore ====================
+  ipcMain.handle('git:get-config', () => {
+    const db = requireDb()
+    return configStore.getGitConfig(db.paths.root)
+  })
+
+  ipcMain.handle('git:update-config', (_e, patch: GitConfigUpdate) => {
+    const db = requireDb()
+    const updated = configStore.updateGitConfig(db.paths.root, patch)
+    activeSync?.startScheduler()
+    return updated
+  })
+
+  ipcMain.handle(
+    'git:test-connection',
+    async (
+      _e,
+      params: {
+        remoteUrl: string
+        authType: GitAuthType
+        username?: string
+        token?: string
+        gitBinaryPath?: string
+      }
+    ) => {
+      let token = params.token
+      if (!token && activeDb) {
+        token = configStore.getDecryptedGitToken(activeDb.paths.root)
+      }
+      return testRemoteGitConnection({ ...params, token })
+    }
+  )
+
+  ipcMain.handle('git:sync-now', async () => {
+    if (!activeSync) throw new Error('尚未打开笔记仓库')
+    return activeSync.syncNow('manual')
+  })
+
+  ipcMain.handle('git:status', () => {
+    if (!activeSync) {
+      return {
+        state: 'unconfigured',
+        lastSyncedAt: null,
+        lastError: null,
+        pendingChanges: false,
+        conflictCount: 0,
+        currentBranch: 'main'
+      }
+    }
+    return activeSync.getStatus()
+  })
+
+  ipcMain.handle('git:logs', () => requireDb().listSyncLogs(50))
+
+  ipcMain.handle('git:compress-history', async () => {
+    if (!activeSync) throw new Error('尚未打开笔记仓库')
+    return activeSync.compressGitHistory()
+  })
+
+  ipcMain.handle('git:clone-vault', async (_e, params: CloneVaultParams) => {
+    const { vaultPath } = await cloneVaultFromGit(params)
+    // Persist the remote config + token right away so new machine is immediately sync-ready!
+    configStore.updateGitConfig(vaultPath, {
+      remoteUrl: params.remoteUrl,
+      branch: params.branch || 'main',
+      authType: params.authType,
+      username: params.username || '',
+      token: params.token,
+      gitBinaryPath: params.gitBinaryPath || '',
+      autoSyncEnabled: true
+    })
+    return openVault(vaultPath)
+  })
+}
+
+app.whenReady().then(() => {
+  configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
+  nativeTheme.themeSource = configStore.getAppConfig().theme
+
+  // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
+  protocol.handle('vault-asset', (request) => {
+    if (!activeDb) {
+      return new Response('No active vault', { status: 404 })
+    }
+    try {
+      const url = new URL(request.url)
+      const relPath = decodeURIComponent(url.pathname).replace(/^\/+/, '')
+      const fullPath = resolveInsideVault(activeDb.paths.root, relPath)
+      if (!fs.existsSync(fullPath)) {
+        return new Response('Asset not found', { status: 404 })
+      }
+      return net.fetch(pathToFileURL(fullPath).toString())
+    } catch {
+      return new Response('Forbidden', { status: 403 })
+    }
+  })
+
+  registerIpcHandlers()
+  buildAppMenu()
+
+  // Auto-open last used vault if it still exists on disk
+  const lastVault = configStore.getAppConfig().currentVaultPath
+  if (lastVault && fs.existsSync(lastVault)) {
+    try {
+      openVault(lastVault)
+    } catch {
+      // Let welcome screen handle recovery
+    }
+  }
+
+  createWindow()
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+    }
+  })
+})
+
+app.on('before-quit', (event) => {
+  if (isQuitting) return
+  if (activeDb && activeSync) {
+    const cfg = configStore.getGitConfig(activeDb.paths.root)
+    if (cfg.syncOnQuit && activeDb.hasUnsnapshottedChanges()) {
+      event.preventDefault()
+      isQuitting = true
+      // Quick quit-time sync with a 6s safety timeout so quitting never hangs
+      const timeout = new Promise<void>((resolve) => setTimeout(resolve, 6000))
+      Promise.race([activeSync.syncNow('quit').then(() => undefined), timeout])
+        .catch(() => undefined)
+        .finally(() => {
+          closeActiveVault()
+          app.quit()
+        })
+      return
+    }
+  }
+  isQuitting = true
+  closeActiveVault()
+})
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin') {
+    app.quit()
+  }
+})

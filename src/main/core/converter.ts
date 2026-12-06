@@ -1,0 +1,1015 @@
+import fs from 'fs'
+import path from 'path'
+import os from 'os'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import mammoth from 'mammoth'
+import TurndownService from 'turndown'
+// @ts-ignore turndown-plugin-gfm lacks bundled TS definitions
+import { gfm } from 'turndown-plugin-gfm'
+import JSZip from 'jszip'
+import MarkdownIt from 'markdown-it'
+// @ts-ignore markdown-it-task-lists lacks TS definitions
+import taskLists from 'markdown-it-task-lists'
+import hljs from 'highlight.js'
+import {
+  BorderStyle,
+  Document,
+  ExternalHyperlink,
+  HeadingLevel,
+  ImageRun,
+  Packer,
+  Paragraph,
+  ShadingType,
+  Table,
+  TableCell,
+  TableRow,
+  TextRun,
+  WidthType
+} from 'docx'
+import type { ImportResult, Note } from '../../shared/types'
+import { VaultDatabase } from './database'
+import {
+  extFromMimeType,
+  extractAssetRefsFromMarkdown,
+  findMarkdownImages,
+  mimeTypeFromExt,
+  resolveInsideVault,
+  sanitizeFileName
+} from './pathUtils'
+
+const execFileAsync = promisify(execFile)
+
+function createTurndown(): TurndownService {
+  const td = new TurndownService({
+    headingStyle: 'atx',
+    hr: '---',
+    bulletListMarker: '-',
+    codeBlockStyle: 'fenced',
+    emDelimiter: '*'
+  })
+  td.use(gfm)
+  // Keep line breaks clean
+  td.addRule('imgWithAlt', {
+    filter: 'img',
+    replacement: (_content, node) => {
+      const el = node as unknown as { getAttribute(name: string): string | null }
+      const alt = (el.getAttribute('alt') || '').replace(/[\r\n]+/g, ' ')
+      const src = el.getAttribute('src') || ''
+      return src ? `![${alt}](${src})` : ''
+    }
+  })
+  return td
+}
+
+function createMarkdownRenderer(): MarkdownIt {
+  const md: MarkdownIt = new MarkdownIt({
+    html: true,
+    linkify: true,
+    typographer: false,
+    highlight(str: string, lang: string): string {
+      if (lang && hljs.getLanguage(lang)) {
+        try {
+          return `<pre class="hljs"><code>${hljs.highlight(str, { language: lang, ignoreIllegals: true }).value}</code></pre>`
+        } catch {
+          // ignore
+        }
+      }
+      return `<pre class="hljs"><code>${md.utils.escapeHtml(str)}</code></pre>`
+    }
+  })
+  md.use(taskLists, { enabled: false, label: true })
+  return md
+}
+
+/**
+ * Convert legacy .doc binary file to temporary .docx using OS-native or installed tools.
+ * - macOS: built-in /usr/bin/textutil (zero extra setup!)
+ * - Windows: tries LibreOffice soffice, then Word COM via PowerShell
+ */
+async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: string; cleanup: () => void }> {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-doc-'))
+  const baseName = path.basename(docFilePath, path.extname(docFilePath))
+  const tmpDocx = path.join(tmpDir, `${baseName}.docx`)
+  const cleanup = () => {
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    } catch {
+      // ignore
+    }
+  }
+
+  try {
+    if (process.platform === 'darwin') {
+      await execFileAsync('/usr/bin/textutil', ['-convert', 'docx', docFilePath, '-output', tmpDocx], {
+        timeout: 30000
+      })
+      if (fs.existsSync(tmpDocx)) {
+        return { tmpDocx, cleanup }
+      }
+      throw new Error('textutil 转换 .doc 失败，未生成输出文件')
+    }
+
+    if (process.platform === 'win32') {
+      // 1. Try LibreOffice soffice
+      try {
+        await execFileAsync(
+          'soffice',
+          ['--headless', '--convert-to', 'docx', '--outdir', tmpDir, docFilePath],
+          { timeout: 45000 }
+        )
+        if (fs.existsSync(tmpDocx)) {
+          return { tmpDocx, cleanup }
+        }
+      } catch {
+        // Fallback to Word COM via PowerShell
+      }
+
+      try {
+        const psScript = [
+          `$word = New-Object -ComObject Word.Application`,
+          `$word.Visible = $false`,
+          `$doc = $word.Documents.Open('${docFilePath.replace(/'/g, "''")}')`,
+          `$doc.SaveAs([ref]'${tmpDocx.replace(/'/g, "''")}', [ref]16)`,
+          `$doc.Close()`,
+          `$word.Quit()`
+        ].join('; ')
+        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+          timeout: 45000
+        })
+        if (fs.existsSync(tmpDocx)) {
+          return { tmpDocx, cleanup }
+        }
+      } catch {
+        // fall through
+      }
+
+      throw new Error(
+        'Windows 下直接导入旧版 .doc 需要本机安装 Microsoft Word 或 LibreOffice，建议在 Word 中另存为 .docx 后再导入。'
+      )
+    }
+
+    // Linux fallback: LibreOffice
+    await execFileAsync(
+      'soffice',
+      ['--headless', '--convert-to', 'docx', '--outdir', tmpDir, docFilePath],
+      { timeout: 45000 }
+    )
+    if (fs.existsSync(tmpDocx)) {
+      return { tmpDocx, cleanup }
+    }
+    throw new Error('请安装 LibreOffice 或将 .doc 另存为 .docx 后导入。')
+  } catch (err) {
+    cleanup()
+    throw err
+  }
+}
+
+/**
+ * Import one or more Word documents (.docx / .doc) into the Vault as Markdown notes,
+ * extracting all embedded images into Vault/assets/ with POSIX relative paths.
+ */
+export async function importWordFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  let extractedImages = 0
+
+  const turndown = createTurndown()
+
+  for (const filePath of filePaths) {
+    const ext = path.extname(filePath).toLowerCase()
+    const rawTitle = path.basename(filePath, ext)
+    let docxPath = filePath
+    let cleanup: (() => void) | null = null
+
+    try {
+      if (ext === '.doc') {
+        const converted = await convertLegacyDocToDocx(filePath)
+        docxPath = converted.tmpDocx
+        cleanup = converted.cleanup
+      } else if (ext !== '.docx') {
+        warnings.push(`跳过不支持的文件格式: ${path.basename(filePath)}`)
+        continue
+      }
+
+      const fileBuffer = fs.readFileSync(docxPath)
+      let imageIndex = 0
+      const result = await mammoth.convertToHtml(
+        { buffer: fileBuffer },
+        {
+          convertImage: mammoth.images.imgElement(async (image) => {
+            imageIndex++
+            const imgBuf = await image.readAsBuffer()
+            const mime = image.contentType || 'image/png'
+            const imgExt = extFromMimeType(mime)
+            const att = db.saveAttachmentBuffer(
+              imgBuf,
+              `${sanitizeFileName(rawTitle)}-img-${imageIndex}.${imgExt}`,
+              mime
+            )
+            extractedImages++
+            return { src: att.relPath }
+          })
+        }
+      )
+
+      for (const msg of result.messages) {
+        if (msg.type === 'warning') {
+          warnings.push(`[${path.basename(filePath)}] ${msg.message}`)
+        }
+      }
+
+      let markdown = turndown.turndown(result.value || '')
+      markdown = markdown.replace(/\n{3,}/g, '\n\n').trim()
+
+      const note = db.createNote({
+        folderId: targetFolderId,
+        title: rawTitle || '导入的 Word 文档',
+        contentMd: markdown
+      })
+      importedNotes.push(note)
+    } catch (err) {
+      warnings.push(
+        `导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    } finally {
+      cleanup?.()
+    }
+  }
+
+  return {
+    importedNotes,
+    importedFolders: 0,
+    extractedImages,
+    warnings
+  }
+}
+
+interface ParsedFrontmatter {
+  title?: string
+  tags: string[]
+  pinned?: boolean
+  favorite?: boolean
+  createdAt?: number
+  body: string
+}
+
+export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
+  const normalized = rawMd.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  const match = /^---\n([\s\S]*?)\n---\n?/.exec(normalized)
+  if (!match) {
+    return { tags: [], body: normalized }
+  }
+
+  const yamlBlock = match[1]
+  const body = normalized.slice(match[0].length)
+  const result: ParsedFrontmatter = { tags: [], body }
+
+  const lines = yamlBlock.split('\n')
+  let inTagsList = false
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed || trimmed.startsWith('#')) continue
+
+    if (inTagsList && trimmed.startsWith('- ')) {
+      const val = trimmed.slice(2).trim().replace(/^["']|["']$/g, '')
+      if (val) result.tags.push(val)
+      continue
+    } else if (!trimmed.startsWith('- ')) {
+      inTagsList = false
+    }
+
+    const kv = /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.exec(trimmed)
+    if (!kv) continue
+    const key = kv[1].toLowerCase()
+    const rawVal = kv[2].trim()
+
+    if (key === 'title') {
+      result.title = rawVal.replace(/^["']|["']$/g, '')
+    } else if (key === 'pinned') {
+      result.pinned = rawVal.toLowerCase() === 'true'
+    } else if (key === 'favorite') {
+      result.favorite = rawVal.toLowerCase() === 'true'
+    } else if (key === 'created_at' || key === 'date' || key === 'created') {
+      const parsed = Date.parse(rawVal.replace(/^["']|["']$/g, ''))
+      if (!Number.isNaN(parsed)) result.createdAt = parsed
+    } else if (key === 'tags') {
+      if (!rawVal) {
+        inTagsList = true
+      } else if (rawVal.startsWith('[') && rawVal.endsWith(']')) {
+        const inner = rawVal.slice(1, -1)
+        const parts = inner
+          .split(',')
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean)
+        result.tags.push(...parts)
+      } else {
+        result.tags.push(rawVal.replace(/^["']|["']$/g, ''))
+      }
+    }
+  }
+  return result
+}
+
+async function importSingleMarkdownFile(
+  db: VaultDatabase,
+  filePath: string,
+  targetFolderId: string | null,
+  options: { localizeRemoteImages?: boolean },
+  warnings: string[]
+): Promise<{ note: Note; extractedImages: number }> {
+  const raw = fs.readFileSync(filePath, 'utf8')
+  const parsed = parseYamlFrontmatter(raw)
+  const fileBaseName = path.basename(filePath, path.extname(filePath))
+  const title = parsed.title || fileBaseName || '无标题笔记'
+  const sourceDir = path.dirname(filePath)
+
+  let content = parsed.body
+  let extractedImages = 0
+  const images = findMarkdownImages(content)
+
+  for (const img of images) {
+    const rawSrc = img.src.trim()
+    if (!rawSrc || rawSrc.startsWith('data:')) continue
+
+    // Remote image localization (optional)
+    if (/^https?:\/\//i.test(rawSrc)) {
+      if (!options.localizeRemoteImages) continue
+      try {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), 10000)
+        const resp = await fetch(rawSrc, { signal: controller.signal })
+        clearTimeout(timer)
+        if (!resp.ok) continue
+        const arrBuf = await resp.arrayBuffer()
+        const buf = Buffer.from(arrBuf)
+        const mime = resp.headers.get('content-type') || 'image/png'
+        const urlPath = new URL(rawSrc).pathname
+        const name = path.basename(urlPath) || `remote.${extFromMimeType(mime)}`
+        const att = db.saveAttachmentBuffer(buf, name, mime)
+        extractedImages++
+        const replacement = img.isHtml
+          ? img.fullMatch.replace(img.src, att.relPath)
+          : `![${img.alt}](${att.relPath})`
+        content = content.split(img.fullMatch).join(replacement)
+      } catch {
+        warnings.push(`下载网络图片失败，已保留原链接: ${rawSrc}`)
+      }
+      continue
+    }
+
+    // Local relative / absolute image path -> copy into Vault/assets/
+    let decodedSrc = rawSrc
+    try {
+      decodedSrc = decodeURIComponent(rawSrc)
+    } catch {
+      // keep raw
+    }
+    const candidatePath = path.isAbsolute(decodedSrc)
+      ? decodedSrc
+      : path.resolve(sourceDir, decodedSrc)
+
+    if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isFile()) {
+      try {
+        const buf = fs.readFileSync(candidatePath)
+        const ext = path.extname(candidatePath)
+        const att = db.saveAttachmentBuffer(buf, path.basename(candidatePath), mimeTypeFromExt(ext))
+        extractedImages++
+        const replacement = img.isHtml
+          ? img.fullMatch.replace(img.src, att.relPath)
+          : `![${img.alt}](${att.relPath})`
+        content = content.split(img.fullMatch).join(replacement)
+      } catch {
+        warnings.push(`读取本地图片失败: ${candidatePath}`)
+      }
+    }
+  }
+
+  const note = db.createNote({
+    folderId: targetFolderId,
+    title,
+    contentMd: content.trim(),
+    isPinned: parsed.pinned,
+    isFavorite: parsed.favorite,
+    createdAt: parsed.createdAt
+  })
+
+  for (const tagName of parsed.tags) {
+    try {
+      const tag = db.createOrGetTag(tagName)
+      db.addTagToNote(note.id, tag.id)
+    } catch {
+      // ignore empty tags
+    }
+  }
+
+  return { note: db.getNote(note.id)!, extractedImages }
+}
+
+/**
+ * Import one or more Markdown files into the Vault.
+ */
+export async function importMarkdownFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null,
+  options: { localizeRemoteImages?: boolean } = {}
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  let extractedImages = 0
+
+  for (const filePath of filePaths) {
+    try {
+      const res = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings)
+      importedNotes.push(res.note)
+      extractedImages += res.extractedImages
+    } catch (err) {
+      warnings.push(
+        `导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  return { importedNotes, importedFolders: 0, extractedImages, warnings }
+}
+
+/**
+ * Recursively import a directory of Markdown files, mirroring folder hierarchy and copying local images.
+ */
+export async function importMarkdownFolder(
+  db: VaultDatabase,
+  dirPath: string,
+  targetFolderId: string | null = null,
+  options: { localizeRemoteImages?: boolean } = {}
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  let extractedImages = 0
+  const createdFolderIds = new Set<string>()
+
+  const rootName = path.basename(dirPath)
+  const rootFolderId = db.findOrCreateFolderPath([rootName], targetFolderId)
+  if (rootFolderId) createdFolderIds.add(rootFolderId)
+
+  const walk = async (currentDir: string, parentFolderId: string | null): Promise<void> => {
+    const entries = fs.readdirSync(currentDir, { withFileTypes: true })
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      const fullPath = path.join(currentDir, entry.name)
+      if (entry.isDirectory()) {
+        // Only create subfolder if it contains markdown files somewhere inside
+        if (containsMarkdownFiles(fullPath)) {
+          const subId = db.findOrCreateFolderPath([entry.name], parentFolderId)
+          if (subId) createdFolderIds.add(subId)
+          await walk(fullPath, subId)
+        }
+      } else if (entry.isFile() && /\.(md|markdown|txt)$/i.test(entry.name)) {
+        try {
+          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings)
+          importedNotes.push(res.note)
+          extractedImages += res.extractedImages
+        } catch (err) {
+          warnings.push(
+            `导入 ${fullPath} 失败: ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
+    }
+  }
+
+  await walk(dirPath, rootFolderId)
+
+  return {
+    importedNotes,
+    importedFolders: createdFolderIds.size,
+    extractedImages,
+    warnings
+  }
+}
+
+function containsMarkdownFiles(dir: string): boolean {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const e of entries) {
+    if (e.name.startsWith('.') || e.name === 'node_modules') continue
+    if (e.isFile() && /\.(md|markdown|txt)$/i.test(e.name)) return true
+    if (e.isDirectory() && containsMarkdownFiles(path.join(dir, e.name))) return true
+  }
+  return false
+}
+
+// ==================== Export Engine ====================
+
+function buildNoteMarkdownWithFrontmatter(note: Note): string {
+  const fm = [
+    '---',
+    `title: "${note.title.replace(/"/g, '\\"')}"`,
+    `tags: [${note.tags.map((t) => `"${t.name.replace(/"/g, '\\"')}"`).join(', ')}]`,
+    `created_at: "${new Date(note.createdAt).toISOString()}"`,
+    `updated_at: "${new Date(note.updatedAt).toISOString()}"`,
+    '---',
+    ''
+  ].join('\n')
+  return `${fm}\n${note.contentMd}\n`
+}
+
+/**
+ * Export a single note to a .md file (optionally copying referenced assets beside it).
+ */
+export function exportNoteToMarkdownFile(
+  db: VaultDatabase,
+  noteId: string,
+  outputFilePath: string,
+  includeAssets = true
+): void {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  fs.mkdirSync(path.dirname(outputFilePath), { recursive: true })
+  fs.writeFileSync(outputFilePath, buildNoteMarkdownWithFrontmatter(note), 'utf8')
+
+  if (includeAssets) {
+    const outDir = path.dirname(outputFilePath)
+    const refs = extractAssetRefsFromMarkdown(note.contentMd)
+    for (const rel of refs) {
+      try {
+        const src = resolveInsideVault(db.paths.root, rel)
+        if (fs.existsSync(src)) {
+          const dest = path.join(outDir, ...rel.split('/'))
+          fs.mkdirSync(path.dirname(dest), { recursive: true })
+          fs.copyFileSync(src, dest)
+        }
+      } catch {
+        // skip broken asset ref
+      }
+    }
+  }
+}
+
+/**
+ * Export a single note, folder, or the whole vault as a portable .zip bundle containing .md files + assets/.
+ */
+export async function exportToMarkdownZip(
+  db: VaultDatabase,
+  outputZipPath: string,
+  scope: { noteId?: string; folderId?: string | null }
+): Promise<{ noteCount: number; assetCount: number }> {
+  const notes: Note[] = []
+  if (scope.noteId) {
+    const n = db.getNote(scope.noteId)
+    if (n) notes.push(n)
+  } else {
+    const summaries = db.listNotes({ folderId: scope.folderId ?? undefined })
+    for (const s of summaries) {
+      const full = db.getNote(s.id)
+      if (full) notes.push(full)
+    }
+  }
+
+  const folders = db.listFolders()
+  const folderMap = new Map(folders.map((f) => [f.id, f]))
+  const getFolderSegs = (folderId: string | null): string[] => {
+    const segs: string[] = []
+    const visited = new Set<string>()
+    let cur = folderId
+    while (cur && !visited.has(cur)) {
+      visited.add(cur)
+      const f = folderMap.get(cur)
+      if (!f) break
+      segs.unshift(sanitizeFileName(f.name, 'folder'))
+      cur = f.parentId
+    }
+    return segs
+  }
+
+  fs.mkdirSync(path.dirname(outputZipPath), { recursive: true })
+  const zip = new JSZip()
+
+  const usedNames = new Set<string>()
+  const addedAssets = new Set<string>()
+
+  for (const note of notes) {
+    const segs = scope.noteId ? [] : getFolderSegs(note.folderId)
+    const base = sanitizeFileName(note.title || '无标题笔记', 'note')
+    let relMd = [...segs, `${base}.md`].join('/')
+    let idx = 2
+    while (usedNames.has(relMd.toLowerCase())) {
+      relMd = [...segs, `${base}-${idx++}.md`].join('/')
+    }
+    usedNames.add(relMd.toLowerCase())
+
+    const relPrefix = '../'.repeat(segs.length)
+    const rewrittenNote: Note = {
+      ...note,
+      contentMd: note.contentMd.replace(
+        /(!\[[^\]]*\]\()(assets\/[^)\s]+)(\))/g,
+        `$1${relPrefix}$2$3`
+      )
+    }
+
+    zip.file(relMd, buildNoteMarkdownWithFrontmatter(rewrittenNote))
+
+    for (const assetRel of extractAssetRefsFromMarkdown(note.contentMd)) {
+      if (addedAssets.has(assetRel)) continue
+      try {
+        const fullAsset = resolveInsideVault(db.paths.root, assetRel)
+        if (fs.existsSync(fullAsset)) {
+          zip.file(assetRel, fs.readFileSync(fullAsset))
+          addedAssets.add(assetRel)
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
+  fs.writeFileSync(outputZipPath, zipBuf)
+  return { noteCount: notes.length, assetCount: addedAssets.size }
+}
+
+/**
+ * Render a note to a self-contained styled HTML string (with local images inlined as Base64).
+ * Used both for Export HTML and for Electron printToPDF!
+ */
+export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): { html: string; title: string } {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  const md = createMarkdownRenderer()
+  let renderedBody = md.render(note.contentMd)
+
+  // Inline local assets/... images as Base64 data URLs for portable HTML & PDF printing
+  renderedBody = renderedBody.replace(/src="(assets\/[^"]+)"/gi, (_match, relPath: string) => {
+    try {
+      const fullPath = resolveInsideVault(db.paths.root, relPath)
+      if (fs.existsSync(fullPath)) {
+        const buf = fs.readFileSync(fullPath)
+        const mime = mimeTypeFromExt(path.extname(fullPath))
+        return `src="data:${mime};base64,${buf.toString('base64')}"`
+      }
+    } catch {
+      // keep original
+    }
+    return `src="${relPath}"`
+  })
+
+  const escapedTitle = note.title
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+
+  const html = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapedTitle}</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+      color: #1f2937;
+      background: #ffffff;
+      line-height: 1.75;
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 36px 28px 64px;
+      font-size: 15px;
+    }
+    h1, h2, h3, h4, h5, h6 {
+      color: #111827;
+      font-weight: 600;
+      margin-top: 1.5em;
+      margin-bottom: 0.6em;
+      line-height: 1.35;
+    }
+    h1 { font-size: 1.9em; border-bottom: 1px solid #e5e7eb; padding-bottom: 0.3em; }
+    h2 { font-size: 1.45em; border-bottom: 1px solid #f3f4f6; padding-bottom: 0.25em; }
+    h3 { font-size: 1.2em; }
+    p { margin: 0.8em 0; }
+    a { color: #2563eb; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: "SF Mono", Menlo, Consolas, monospace;
+      font-size: 0.9em;
+      background: #f3f4f6;
+      padding: 0.15em 0.4em;
+      border-radius: 4px;
+      color: #be185d;
+    }
+    pre.hljs {
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 14px 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      line-height: 1.55;
+      margin: 1em 0;
+    }
+    pre.hljs code {
+      background: transparent;
+      color: inherit;
+      padding: 0;
+      font-size: 13px;
+    }
+    blockquote {
+      border-left: 4px solid #3b82f6;
+      background: #f8fafc;
+      margin: 1em 0;
+      padding: 0.6em 1em;
+      color: #475569;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.2em 0;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid #d1d5db;
+      padding: 8px 12px;
+      text-align: left;
+    }
+    th { background: #f9fafb; font-weight: 600; }
+    img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 6px;
+      margin: 0.8em 0;
+      display: block;
+    }
+    ul.contains-task-list { list-style: none; padding-left: 0.2em; }
+    hr { border: none; border-top: 1px solid #e5e7eb; margin: 1.5em 0; }
+    .doc-meta {
+      font-size: 12px;
+      color: #6b7280;
+      margin-bottom: 24px;
+      padding-bottom: 12px;
+      border-bottom: 1px dashed #e5e7eb;
+    }
+    @media print {
+      body { padding: 0; max-width: none; }
+      pre.hljs { white-space: pre-wrap; word-break: break-word; }
+    }
+  </style>
+</head>
+<body>
+  <div class="doc-meta">
+    <strong>${escapedTitle}</strong> · 更新于 ${new Date(note.updatedAt).toLocaleString('zh-CN')}
+  </div>
+  ${renderedBody}
+</body>
+</html>`
+
+  return { html, title: note.title }
+}
+
+export function exportNoteToHtmlFile(db: VaultDatabase, noteId: string, outputPath: string): void {
+  const { html } = renderNoteToStandaloneHtml(db, noteId)
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  fs.writeFileSync(outputPath, html, 'utf8')
+}
+
+/**
+ * Export a Markdown note to a native Word (.docx) document with headings, formatting,
+ * lists, code blocks, GFM tables, and embedded local images.
+ */
+export async function exportNoteToDocxFile(
+  db: VaultDatabase,
+  noteId: string,
+  outputPath: string
+): Promise<void> {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  const md = new MarkdownIt({ html: false, linkify: true })
+  const tokens = md.parse(note.contentMd, {})
+
+  const children: Array<Paragraph | Table> = []
+
+  // Helper to convert inline Markdown tokens to docx TextRun / ExternalHyperlink / ImageRun
+  const buildInlineRuns = (inlineToken: { children?: ReturnType<typeof md.parse> | null }) => {
+    const runs: Array<TextRun | ExternalHyperlink | ImageRun> = []
+    const inlineChildren = inlineToken.children || []
+    let bold = false
+    let italics = false
+    let strike = false
+    let linkHref: string | null = null
+
+    for (const t of inlineChildren) {
+      if (t.type === 'strong_open') bold = true
+      else if (t.type === 'strong_close') bold = false
+      else if (t.type === 'em_open') italics = true
+      else if (t.type === 'em_close') italics = false
+      else if (t.type === 's_open') strike = true
+      else if (t.type === 's_close') strike = false
+      else if (t.type === 'link_open') linkHref = t.attrGet('href')
+      else if (t.type === 'link_close') linkHref = null
+      else if (t.type === 'softbreak' || t.type === 'hardbreak') {
+        runs.push(new TextRun({ break: 1 }))
+      } else if (t.type === 'code_inline') {
+        runs.push(
+          new TextRun({
+            text: t.content,
+            font: 'Consolas',
+            shading: { type: ShadingType.CLEAR, fill: 'F3F4F6' }
+          })
+        )
+      } else if (t.type === 'image') {
+        const src = t.attrGet('src') || ''
+        if (src.startsWith('assets/')) {
+          try {
+            const fullPath = resolveInsideVault(db.paths.root, src)
+            if (fs.existsSync(fullPath)) {
+              const ext = path.extname(fullPath).toLowerCase().replace('.', '')
+              const imgType =
+                ext === 'png'
+                  ? 'png'
+                  : ext === 'jpg' || ext === 'jpeg'
+                    ? 'jpg'
+                    : ext === 'gif'
+                      ? 'gif'
+                      : ext === 'bmp'
+                        ? 'bmp'
+                        : null
+              if (imgType) {
+                const imgBuf = fs.readFileSync(fullPath)
+                runs.push(
+                  new ImageRun({
+                    data: imgBuf,
+                    type: imgType,
+                    transformation: { width: 480, height: 320 }
+                  })
+                )
+                continue
+              }
+            }
+          } catch {
+            // fallback to text placeholder
+          }
+        }
+        runs.push(new TextRun({ text: `[图片: ${t.content || src}]`, italics: true }))
+      } else if (t.type === 'text') {
+        if (linkHref) {
+          runs.push(
+            new ExternalHyperlink({
+              link: linkHref,
+              children: [
+                new TextRun({
+                  text: t.content,
+                  color: '2563EB',
+                  underline: {},
+                  bold,
+                  italics,
+                  strike
+                })
+              ]
+            })
+          )
+        } else {
+          runs.push(new TextRun({ text: t.content, bold, italics, strike }))
+        }
+      }
+    }
+    return runs
+  }
+
+  const headingLevels: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
+    h1: HeadingLevel.HEADING_1,
+    h2: HeadingLevel.HEADING_2,
+    h3: HeadingLevel.HEADING_3,
+    h4: HeadingLevel.HEADING_4,
+    h5: HeadingLevel.HEADING_5,
+    h6: HeadingLevel.HEADING_6
+  }
+
+  let listLevel = -1
+  let inBlockquote = false
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]
+
+    if (tok.type === 'heading_open') {
+      const level = headingLevels[tok.tag] || HeadingLevel.HEADING_2
+      const inline = tokens[i + 1]
+      children.push(
+        new Paragraph({
+          heading: level,
+          spacing: { before: 220, after: 120 },
+          children: inline ? buildInlineRuns(inline) : []
+        })
+      )
+      i += 2
+    } else if (tok.type === 'bullet_list_open' || tok.type === 'ordered_list_open') {
+      listLevel++
+    } else if (tok.type === 'bullet_list_close' || tok.type === 'ordered_list_close') {
+      listLevel = Math.max(-1, listLevel - 1)
+    } else if (tok.type === 'blockquote_open') {
+      inBlockquote = true
+    } else if (tok.type === 'blockquote_close') {
+      inBlockquote = false
+    } else if (tok.type === 'paragraph_open') {
+      const inline = tokens[i + 1]
+      const runs = inline ? buildInlineRuns(inline) : []
+      if (listLevel >= 0) {
+        children.push(
+          new Paragraph({
+            bullet: { level: Math.min(listLevel, 4) },
+            spacing: { after: 80 },
+            children: runs
+          })
+        )
+      } else if (inBlockquote) {
+        children.push(
+          new Paragraph({
+            indent: { left: 420 },
+            border: { left: { style: BorderStyle.SINGLE, size: 18, color: '3B82F6', space: 8 } },
+            shading: { type: ShadingType.CLEAR, fill: 'F8FAFC' },
+            spacing: { before: 80, after: 80 },
+            children: runs
+          })
+        )
+      } else {
+        children.push(new Paragraph({ spacing: { after: 120 }, children: runs }))
+      }
+      i += 2
+    } else if (tok.type === 'fence' || tok.type === 'code_block') {
+      const lines = tok.content.replace(/\n$/, '').split('\n')
+      children.push(
+        new Paragraph({
+          shading: { type: ShadingType.CLEAR, fill: 'F1F5F9' },
+          spacing: { before: 120, after: 120 },
+          children: lines.flatMap((line, idx) => [
+            new TextRun({ text: line, font: 'Consolas', size: 20 }),
+            ...(idx < lines.length - 1 ? [new TextRun({ break: 1 })] : [])
+          ])
+        })
+      )
+    } else if (tok.type === 'table_open') {
+      const tableRows: TableRow[] = []
+      let currentCells: TableCell[] = []
+      let isHeader = false
+      i++
+      while (i < tokens.length && tokens[i].type !== 'table_close') {
+        const cur = tokens[i]
+        if (cur.type === 'thead_open') isHeader = true
+        else if (cur.type === 'thead_close') isHeader = false
+        else if (cur.type === 'tr_open') currentCells = []
+        else if (cur.type === 'tr_close') {
+          if (currentCells.length > 0) {
+            tableRows.push(new TableRow({ children: currentCells, tableHeader: isHeader }))
+          }
+        } else if (cur.type === 'th_open' || cur.type === 'td_open') {
+          const inline = tokens[i + 1]
+          currentCells.push(
+            new TableCell({
+              shading: isHeader ? { type: ShadingType.CLEAR, fill: 'F3F4F6' } : undefined,
+              children: [new Paragraph({ children: inline ? buildInlineRuns(inline) : [] })]
+            })
+          )
+          i += 2
+        }
+        i++
+      }
+      if (tableRows.length > 0) {
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: tableRows
+          })
+        )
+      }
+    } else if (tok.type === 'hr') {
+      children.push(
+        new Paragraph({
+          border: { bottom: { style: BorderStyle.SINGLE, size: 6, color: 'D1D5DB', space: 4 } },
+          spacing: { before: 120, after: 120 }
+        })
+      )
+    }
+  }
+
+  // Ensure document always has at least one paragraph
+  if (children.length === 0) {
+    children.push(new Paragraph({ children: [new TextRun(note.title)] }))
+  }
+
+  const doc = new Document({
+    title: note.title,
+    sections: [{ children }]
+  })
+
+  const buffer = await Packer.toBuffer(doc)
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  fs.writeFileSync(outputPath, buffer)
+}

@@ -1,0 +1,8 @@
+node_modules/
+out/
+dist/
+test/
+.DS_Store
+*.log
+.vitest/
+coverage/
