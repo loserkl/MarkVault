@@ -302,6 +302,84 @@
   padding: 0 12px 4px;
 }
 
+.mv-list-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  margin: 0 12px 6px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.mv-list-filter {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  color: var(--mv-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.mv-list-filter:hover {
+  background: var(--mv-bg-subtle-hover);
+}
+
+.mv-list-filter[aria-pressed='true'] {
+  background: var(--mv-btn-ink);
+  color: var(--mv-text-on-ink);
+}
+
+.mv-note-group-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 12px 8px 4px;
+  background: var(--mv-bg-list);
+  color: var(--mv-text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.mv-note-card {
+  padding: 8px 12px;
+  border-radius: 10px;
+  margin-bottom: 2px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.mv-note-card-title {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 600;
+}
+
+.mv-note-card-summary {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--mv-text-secondary);
+}
+
+.mv-note-card-meta {
+  margin-top: 4px;
+}
+
+.mv-note-card-chip {
+  max-height: 18px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+}
+
 .mv-library-list {
   padding-top: 6px;
 }
@@ -549,9 +627,36 @@
   color: var(--mv-fill-accent);
 }
 
+.mv-note-card:hover {
+  background: var(--mv-bg-subtle-hover);
+}
+
+.mv-note-card[data-selected='true'] {
+  box-shadow: none;
+}
+
+.mv-note-card[data-selected='true']::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--mv-fill-accent);
+}
+
 .window-inactive .mv-sidebar-note[data-selected='true'] {
   color: var(--mv-text-primary);
   box-shadow: inset 2px 0 var(--mv-text-tertiary);
+}
+
+.window-inactive .mv-note-card[data-selected='true'] {
+  box-shadow: none;
+}
+
+.window-inactive .mv-note-card[data-selected='true']::before {
+  background: var(--mv-text-tertiary);
 }
 
 .mv-sidebar-section {

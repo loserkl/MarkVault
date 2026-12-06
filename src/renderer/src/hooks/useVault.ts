@@ -37,7 +37,7 @@ export function useVault(vaultPath: string | null) {
   const [tags, setTags] = useState<Tag[]>([])
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [stats, setStats] = useState<VaultStats | null>(null)
-  const [selection, setSelection] = useState<NavSelection>({ type: 'tree' })
+  const [selection, setSelection] = useState<NavSelection>({ type: 'all' })
   const [filterText, setFilterText] = useState('')
   const [debouncedFilter, setDebouncedFilter] = useState('')
   const [sortBy, setSortByState] = useState<NoteSortBy>(() => {

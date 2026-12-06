@@ -38,6 +38,7 @@ import type {
 } from '@shared/types'
 import type { NoteSortBy } from '../hooks/useVault'
 import { formatRelativeTime } from '../utils/format'
+import { groupNotesByDate } from '../utils/noteGroups'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import {
   Button,
@@ -152,6 +153,36 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const isTrashView = selection.type === 'trash'
     const isTreeView = selection.type === 'tree' && !filterText.trim()
 
+    const showQuickFilters = selection.type !== 'tree' && selection.type !== 'trash' && selection.type !== 'conflicts'
+    const [quickFilter, setQuickFilter] = useState('all')
+    const [groupDate, setGroupDate] = useState(() => new Date().setHours(0, 0, 0, 0))
+    useEffect(() => setQuickFilter('all'), [selection])
+    useEffect(() => {
+      if (!visible) return
+      const update = () => setGroupDate(new Date().setHours(0, 0, 0, 0))
+      update()
+      const timer = window.setInterval(update, 60_000)
+      window.addEventListener('focus', update)
+      return () => {
+        window.clearInterval(timer)
+        window.removeEventListener('focus', update)
+      }
+    }, [visible])
+
+    const quickTags = useMemo(() => tags
+      .filter(tag => (tag.noteCount ?? 0) > 0)
+      .sort((a, b) => (b.noteCount ?? 0) - (a.noteCount ?? 0) || a.name.localeCompare(b.name))
+      .slice(0, 3), [tags])
+    const effectiveQuickFilter = showQuickFilters && (quickFilter === 'pinned' || quickTags.some(tag => `tag:${tag.id}` === quickFilter)) ? quickFilter : 'all'
+    const displayedNotes = useMemo(() => {
+      if (effectiveQuickFilter === 'all') return notes
+      if (effectiveQuickFilter === 'pinned') return notes.filter(note => note.isPinned)
+      return notes.filter(note => note.tags.some(tag => `tag:${tag.id}` === effectiveQuickFilter))
+    }, [notes, effectiveQuickFilter])
+    const groupedNotes = useMemo(() => sortBy === 'title'
+      ? [{ id: 'all', label: '', notes: displayedNotes }]
+      : groupNotesByDate(displayedNotes, groupDate, sortBy), [displayedNotes, groupDate, sortBy])
+
     const folderHierarchy = useMemo(() => buildFolderHierarchy(folders), [folders])
 
     // O(N) indexed tree data structures (always consistent, zero extra IPC)
@@ -214,7 +245,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           ordered.push(n)
         }
       } else {
-        ordered.push(...notes)
+        for (const group of groupedNotes) ordered.push(...group.notes)
       }
 
       return {
@@ -224,7 +255,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         subtreeNoteCounts: counts,
         visibleOrderedNotes: ordered
       }
-    }, [folders, notes, expandedFolders, isTreeView])
+    }, [folders, notes, expandedFolders, isTreeView, groupedNotes])
 
 
     const toggleFolderExpand = (id: string) => {
@@ -597,7 +628,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
                 {selection.type === 'tree' ? '文件目录' : title}
-                <span className="mv-list-count"> · {notes.length}</span>
+                <span className="mv-list-count"> · {displayedNotes.length}</span>
               </h2>
               <IconButton label="收起侧边栏" shortcut="Mod+\\" className="titlebar-no-drag" onClick={onToggleList}>
                 <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
@@ -642,6 +673,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 </div>
               </div>
             </div>
+            {showQuickFilters && (
+              <div className="mv-list-filters mv-thin-scroll" role="group" aria-label="快速筛选">
+                {[{ id: 'all', label: '全部' }, { id: 'pinned', label: '已固定' }, ...quickTags.map(tag => ({ id: `tag:${tag.id}`, label: tag.name }))].map(filter => (
+                  <button key={filter.id} type="button" aria-pressed={effectiveQuickFilter === filter.id} className="mv-list-filter mv-keyboard-focus" onClick={() => setQuickFilter(filter.id)}>
+                    {filter.label}
+                  </button>
+                ))}
+              </div>
+            )}
             {isTreeView && (
               <div className="mv-list-tree-actions">
                 <span className="text-caption text-tertiary">文件夹 · {folders.length}</span>
@@ -769,12 +809,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
                 </div>
               )
-            ) : notes.length === 0 ? (
+            ) : displayedNotes.length === 0 ? (
               <EmptyState
                 compact
                 icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
                 title={
-                  filterText.trim()
+                  filterText.trim() || effectiveQuickFilter !== 'all'
                     ? '没有匹配的笔记'
                     : isTrashView
                       ? '废纸篓为空'
@@ -782,9 +822,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         ? '暂无收藏笔记'
                         : '暂无笔记'
                 }
-                description={filterText.trim() ? '换个关键词试试' : undefined}
+                description={filterText.trim() || effectiveQuickFilter !== 'all' ? '调整筛选条件试试' : undefined}
                 actions={
-                  !isTrashView && !filterText.trim() ? (
+                  !isTrashView && !filterText.trim() && effectiveQuickFilter === 'all' ? (
                     <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
                       新建笔记
                     </Button>
@@ -796,89 +836,90 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
                 className="pt-0.5 mv-view-enter"
               >
-                {notes.map((note, idx) => {
-                  const isSelected = note.id === selectedNoteId
-                  const nextSelected = notes[idx + 1]?.id === selectedNoteId
-                  const folderName = note.folderId ? folderNameById.get(note.folderId) : null
-                  const hasSummary = Boolean(note.summary && note.summary.trim())
+                {groupedNotes.map(group => (
+                  <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
+                    {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}
+                    {group.notes.map(note => {
+                      const isSelected = note.id === selectedNoteId
+                      const folderName = note.folderId ? folderNameById.get(note.folderId) : null
+                      const hasSummary = Boolean(note.summary && note.summary.trim())
 
-                  return (
-                    <div key={note.id} className="mv-note-item">
-                      <div
-                        data-note-id={note.id}
-                        data-selected={isSelected}
-                        draggable={!isTrashView}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData('application/x-markvault-note', note.id)
-                          e.dataTransfer.effectAllowed = 'move'
-                        }}
-                        onClick={() => onSelectNote(note.id)}
-                        onDoubleClick={() => onFocusEditor()}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          setCtxMenu({ note, x: e.clientX, y: e.clientY })
-                        }}
-                        className="mv-sidebar-note relative px-2.5 py-2 rounded-lg cursor-pointer transition-colors duration-150 select-none"
-                      >
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          {note.isPinned && (
-                            <Pin
-                              className="w-3 h-3 text-accent shrink-0 fill-current"
-                              strokeWidth={1.75}
-                            />
-                          )}
-                          {note.isConflictCopy && (
-                            <AlertTriangle
-                              className="w-3 h-3 text-warning shrink-0"
-                              strokeWidth={1.75}
-                            />
-                          )}
-                          <h3 className="text-footnote font-semibold truncate flex-1">
-                            {note.title || '无标题笔记'}
-                          </h3>
-                          {note.isFavorite && (
-                            <Star
-                              className="w-3 h-3 text-warning fill-current shrink-0"
-                              strokeWidth={1.75}
-                            />
-                          )}
-                          <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
-                            {formatRelativeTime(note.updatedAt)}
-                          </span>
-                        </div>
-
-                        {hasSummary && (
-                          <p className="mt-1 text-caption text-secondary truncate leading-relaxed">
-                            {note.summary}
-                          </p>
-                        )}
-
-                        {(folderName || note.tags.length > 0) && (
-                          <div className="mt-1.5 flex items-center gap-1.5 overflow-hidden text-caption">
-                            {folderName && (
-                              <span className="inline-flex items-center gap-1 text-tertiary truncate max-w-[96px]">
-                                <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
-                                <span className="truncate">{folderName}</span>
+                      return (
+                        <div key={note.id} className="mv-note-item">
+                          <div
+                            data-note-id={note.id}
+                            data-selected={isSelected}
+                            draggable={!isTrashView}
+                            onDragStart={(e) => {
+                              e.dataTransfer.setData('application/x-markvault-note', note.id)
+                              e.dataTransfer.effectAllowed = 'move'
+                            }}
+                            onClick={() => onSelectNote(note.id)}
+                            onDoubleClick={() => onFocusEditor()}
+                            onContextMenu={(e) => {
+                              e.preventDefault()
+                              setCtxMenu({ note, x: e.clientX, y: e.clientY })
+                            }}
+                            className="mv-sidebar-note mv-note-card relative cursor-pointer select-none"
+                          >
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {note.isPinned && (
+                                <Pin
+                                  className="w-3 h-3 text-accent shrink-0 fill-current"
+                                  strokeWidth={1.75}
+                                />
+                              )}
+                              {note.isConflictCopy && (
+                                <AlertTriangle
+                                  className="w-3 h-3 text-warning shrink-0"
+                                  strokeWidth={1.75}
+                                />
+                              )}
+                              <h3 className="mv-note-card-title truncate flex-1">
+                                {note.title || '无标题笔记'}
+                              </h3>
+                              {note.isFavorite && (
+                                <Star
+                                  className="w-3 h-3 text-warning fill-current shrink-0"
+                                  strokeWidth={1.75}
+                                />
+                              )}
+                              <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
+                                {formatRelativeTime(sortBy === 'created_at' ? note.createdAt : note.updatedAt)}
                               </span>
+                            </div>
+
+                            {hasSummary && (
+                              <p className="mv-note-card-summary truncate">
+                                {note.summary}
+                              </p>
                             )}
-                            {note.tags.slice(0, 2).map((t) => (
-                              <span
-                                key={t.id}
-                                className="px-1.5 py-[1px] rounded-sm truncate max-w-[76px] bg-subtle border border-separator/60 text-secondary"
-                              >
-                                #{t.name}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                      </div>
 
-                      {!isSelected && !nextSelected && idx < notes.length - 1 && (
-                        <div className="mx-2.5 h-px bg-separator/60" />
-                      )}
-                    </div>
-                  )
-                })}
+                            {hasSummary && (folderName || note.tags.length > 0) && (
+                              <div className="mv-note-card-meta flex items-center gap-1.5 overflow-hidden text-caption">
+                                {folderName && (
+                                  <span className="mv-note-card-chip inline-flex items-center gap-1 truncate max-w-[112px]">
+                                    <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
+                                    <span className="truncate">{folderName}</span>
+                                  </span>
+                                )}
+                                {note.tags.slice(0, 2).map((t) => (
+                                  <span
+                                    key={t.id}
+                                    className="mv-note-card-chip truncate max-w-[92px]"
+                                  >
+                                    #{t.name}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+
+                        </div>
+                      )
+                    })}
+                  </section>
+                ))}
               </div>
             )}
           </div>

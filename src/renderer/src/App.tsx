@@ -1849,7 +1849,7 @@ export default function App() {
             const fresh = await window.api.getAppConfig()
             setAppConfig(fresh)
             setActiveNote(null)
-            setSelection({ type: 'tree' })
+            setSelection({ type: 'all' })
           }}
         />
       </Suspense>
