@@ -29,11 +29,11 @@ import {
   Minimize2,
   Pin,
   Star,
-  Trash2
+  Trash2,
+  Minus
 } from 'lucide-react'
 import type { Note } from '@shared/types'
 import {
-  Button,
   IconButton,
   MenuItem,
   MenuSection,
@@ -48,22 +48,30 @@ export type EditorFontStyle = 'sans' | 'serif' | 'mono'
 interface EditorHeaderProps {
   note: Note
   isMac: boolean
-  zenMode: boolean
+  sidebarCollapsed: boolean
   viewMode: EditorViewMode
   showFormatBar: boolean
   showOutline: boolean
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
-  onToggleZenMode: () => void
+  onToggleSidebar: () => void
   onToggleFormatBar: () => void
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
+  onInsertCodeBlock: () => void
   onOpenTableModal: () => void
   onPickImage: () => void
-  onInsertSnippet: (before: string, after?: string, placeholder?: string) => void
+  onInsertCallout: () => void
+  onInsertMathBlock: () => void
+  onInsertMermaidBlock: () => void
+  onInsertDetailsBlock: () => void
+  onInsertHorizontalRule: () => void
+  onOpenLinkPrompt: () => void
+  onOpenWikiLinkPrompt: () => void
+  onInsertTimestamp: () => void
   onCopyRichText: () => void
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
@@ -79,22 +87,30 @@ interface EditorHeaderProps {
 export const EditorHeader: React.FC<EditorHeaderProps> = ({
   note,
   isMac,
-  zenMode,
+  sidebarCollapsed,
   viewMode,
   showFormatBar,
   showOutline,
   backlinksCount,
   fontStyle,
   fontSize,
-  onToggleZenMode,
+  onToggleSidebar,
   onToggleFormatBar,
   onViewModeChange,
   onToggleOutline,
   onFontStyleChange,
   onFontSizeChange,
+  onInsertCodeBlock,
   onOpenTableModal,
   onPickImage,
-  onInsertSnippet,
+  onInsertCallout,
+  onInsertMathBlock,
+  onInsertMermaidBlock,
+  onInsertDetailsBlock,
+  onInsertHorizontalRule,
+  onOpenLinkPrompt,
+  onOpenWikiLinkPrompt,
+  onInsertTimestamp,
   onCopyRichText,
   onExportNote,
   onExportVaultZip,
@@ -116,20 +132,15 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
   return (
     <header
       className={`h-[52px] shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window ${
-        zenMode && isMac ? 'pl-20 pr-4' : 'px-4'
+        sidebarCollapsed && isMac ? 'pl-20 pr-4' : 'px-4'
       }`}
     >
-      {/* Left: Format & Insert Controls */}
+      {/* Left: Expand Sidebar (when collapsed) + Format & Insert Controls */}
       <div className="flex items-center gap-1 titlebar-no-drag">
-        {zenMode && (
-          <Button
-            variant="plain"
-            size="sm"
-            icon={<PanelLeft className="w-4 h-4" strokeWidth={1.75} />}
-            onClick={onToggleZenMode}
-          >
-            返回
-          </Button>
+        {sidebarCollapsed && (
+          <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
+            <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
         )}
 
         {canEdit && (
@@ -142,6 +153,10 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
               <span className="text-body font-semibold tracking-tight">Aa</span>
             </IconButton>
 
+            <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
+              <FileCode className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+
             <IconButton label="插入表格" onClick={onOpenTableModal}>
               <TableIcon className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
@@ -152,7 +167,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
 
             <IconButton
               ref={insertBtnRef}
-              label="插入内容块"
+              label="插入更多内容块"
               active={openMenu === 'insert'}
               onClick={() => setOpenMenu((m) => (m === 'insert' ? null : 'insert'))}
             >
@@ -169,7 +184,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
           onChange={onViewModeChange}
           options={[
             { value: 'edit', label: '写作' },
-            { value: 'split', label: '双栏' },
+            { value: 'split', label: '源码' },
             { value: 'preview', label: '阅读' }
           ]}
         />
@@ -216,58 +231,49 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
         <MenuItem
           icon={<FileCode className="w-4 h-4" strokeWidth={1.75} />}
           label="代码块"
-          onSelect={() => onInsertSnippet('\n```ts\n', '\n```\n', '// code')}
+          shortcut="Mod+Shift+C"
+          onSelect={onInsertCodeBlock}
         />
         <MenuItem
           icon={<MessageSquareQuote className="w-4 h-4" strokeWidth={1.75} />}
           label="提示卡片"
-          onSelect={() => onInsertSnippet('\n> [!TIP]\n> ', '\n', '输入重点提示')}
+          onSelect={onInsertCallout}
         />
         <MenuItem
           icon={<Sigma className="w-4 h-4" strokeWidth={1.75} />}
           label="数学公式"
-          onSelect={() => onInsertSnippet('\n$$\n', '\n$$\n', 'E = mc^2')}
+          onSelect={onInsertMathBlock}
         />
         <MenuItem
           icon={<GitFork className="w-4 h-4" strokeWidth={1.75} />}
           label="Mermaid 流程图"
-          onSelect={() =>
-            onInsertSnippet('\n```mermaid\nflowchart LR\n    A["开始"] --> B["完成"]\n```\n')
-          }
+          onSelect={onInsertMermaidBlock}
         />
         <MenuItem
           icon={<ChevronsUpDown className="w-4 h-4" strokeWidth={1.75} />}
           label="折叠详情块"
-          onSelect={() =>
-            onInsertSnippet(
-              '\n<details>\n<summary>点击展开详情</summary>\n\n',
-              '\n\n</details>\n',
-              '输入折叠内容…'
-            )
-          }
+          onSelect={onInsertDetailsBlock}
+        />
+        <MenuItem
+          icon={<Minus className="w-4 h-4" strokeWidth={1.75} />}
+          label="分割线"
+          onSelect={onInsertHorizontalRule}
         />
         <MenuSeparator />
         <MenuItem
           icon={<LinkIcon className="w-4 h-4" strokeWidth={1.75} />}
           label="超链接"
-          onSelect={() => onInsertSnippet('[', '](https://)', '链接文字')}
+          onSelect={onOpenLinkPrompt}
         />
         <MenuItem
           icon={<FileSymlink className="w-4 h-4" strokeWidth={1.75} />}
           label="双链笔记"
-          shortcut="[[ ]]"
-          onSelect={() => onInsertSnippet('[[', ']]', '笔记标题')}
+          onSelect={onOpenWikiLinkPrompt}
         />
         <MenuItem
           icon={<Calendar className="w-4 h-4" strokeWidth={1.75} />}
           label="当前日期时间"
-          onSelect={() => {
-            const d = new Date()
-            const pad = (n: number) => String(n).padStart(2, '0')
-            onInsertSnippet(
-              `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
-            )
-          }}
+          onSelect={onInsertTimestamp}
         />
       </PortalMenu>
 
@@ -373,22 +379,22 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
         {canEdit && (
           <MenuItem
             icon={<Search className="w-4 h-4" strokeWidth={1.75} />}
-            label="查找与替换"
+            label="查找"
             shortcut="Mod+F"
             onSelect={onOpenFind}
           />
         )}
         <MenuItem
           icon={
-            zenMode ? (
+            sidebarCollapsed ? (
               <Minimize2 className="w-4 h-4" strokeWidth={1.75} />
             ) : (
               <Maximize2 className="w-4 h-4" strokeWidth={1.75} />
             )
           }
-          label={zenMode ? '退出专注模式' : '专注模式'}
+          label={sidebarCollapsed ? '显示侧边栏' : '专注模式'}
           shortcut="Mod+\\"
-          onSelect={onToggleZenMode}
+          onSelect={onToggleSidebar}
         />
         {!note.isDeleted && (
           <>

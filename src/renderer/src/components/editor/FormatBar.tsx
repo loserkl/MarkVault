@@ -17,19 +17,40 @@ import {
   CheckSquare
 } from 'lucide-react'
 import { IconButton } from '../../ui'
+import type { ActiveFormatState } from './RichMarkdownEditor'
 
 interface FormatBarProps {
+  active?: ActiveFormatState
   onUndo: () => void
   onRedo: () => void
-  onLinePrefix: (prefix: string) => void
-  onWrap: (before: string, after?: string, placeholder?: string) => void
+  onToggleHeading: (level: 1 | 2 | 3) => void
+  onToggleBold: () => void
+  onToggleItalic: () => void
+  onToggleUnderline: () => void
+  onToggleHighlight: () => void
+  onToggleStrike: () => void
+  onToggleCode: () => void
+  onToggleBlockquote: () => void
+  onToggleBulletList: () => void
+  onToggleOrderedList: () => void
+  onToggleTaskList: () => void
 }
 
 export const FormatBar: React.FC<FormatBarProps> = ({
+  active,
   onUndo,
   onRedo,
-  onLinePrefix,
-  onWrap
+  onToggleHeading,
+  onToggleBold,
+  onToggleItalic,
+  onToggleUnderline,
+  onToggleHighlight,
+  onToggleStrike,
+  onToggleCode,
+  onToggleBlockquote,
+  onToggleBulletList,
+  onToggleOrderedList,
+  onToggleTaskList
 }) => (
   <div className="h-9 shrink-0 px-4 border-b border-separator bg-list flex items-center gap-1 overflow-x-auto">
     <IconButton label="撤销" shortcut="Mod+Z" onClick={onUndo}>
@@ -41,49 +62,64 @@ export const FormatBar: React.FC<FormatBarProps> = ({
 
     <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
-    <IconButton label="一级标题" onClick={() => onLinePrefix('# ')}>
+    <IconButton label="一级标题" active={active?.h1} onClick={() => onToggleHeading(1)}>
       <Heading1 className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="二级标题" onClick={() => onLinePrefix('## ')}>
+    <IconButton label="二级标题" active={active?.h2} onClick={() => onToggleHeading(2)}>
       <Heading2 className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="三级标题" onClick={() => onLinePrefix('### ')}>
+    <IconButton label="三级标题" active={active?.h3} onClick={() => onToggleHeading(3)}>
       <Heading3 className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
 
     <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
-    <IconButton label="加粗" shortcut="Mod+B" onClick={() => onWrap('**', '**', '加粗')}>
+    <IconButton label="加粗" shortcut="Mod+B" active={active?.bold} onClick={onToggleBold}>
       <Bold className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="斜体" shortcut="Mod+I" onClick={() => onWrap('*', '*', '斜体')}>
+    <IconButton label="斜体" shortcut="Mod+I" active={active?.italic} onClick={onToggleItalic}>
       <Italic className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="下划线" onClick={() => onWrap('<u>', '</u>', '下划线')}>
+    <IconButton label="下划线" shortcut="Mod+U" active={active?.underline} onClick={onToggleUnderline}>
       <Underline className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="高亮" shortcut="Mod+Shift+H" onClick={() => onWrap('==', '==', '高亮')}>
+    <IconButton
+      label="高亮"
+      shortcut="Mod+Shift+H"
+      active={active?.highlight}
+      onClick={onToggleHighlight}
+    >
       <Highlighter className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="删除线" shortcut="Mod+Shift+X" onClick={() => onWrap('~~', '~~', '删除线')}>
+    <IconButton
+      label="删除线"
+      shortcut="Mod+Shift+X"
+      active={active?.strike}
+      onClick={onToggleStrike}
+    >
       <Strikethrough className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="行内代码" shortcut="Mod+E" onClick={() => onWrap('`', '`', 'code')}>
+    <IconButton label="行内代码" shortcut="Mod+E" active={active?.code} onClick={onToggleCode}>
       <Code className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
 
     <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
-    <IconButton label="引用" onClick={() => onLinePrefix('> ')}>
+    <IconButton label="引用" active={active?.blockquote} onClick={onToggleBlockquote}>
       <Quote className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="无序列表" onClick={() => onLinePrefix('- ')}>
+    <IconButton label="无序列表" active={active?.bulletList} onClick={onToggleBulletList}>
       <List className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="有序列表" onClick={() => onLinePrefix('1. ')}>
+    <IconButton label="有序列表" active={active?.orderedList} onClick={onToggleOrderedList}>
       <ListOrdered className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
-    <IconButton label="待办清单" shortcut="Mod+L" onClick={() => onLinePrefix('- [ ] ')}>
+    <IconButton
+      label="待办清单"
+      shortcut="Mod+L"
+      active={active?.taskList}
+      onClick={onToggleTaskList}
+    >
       <CheckSquare className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
   </div>

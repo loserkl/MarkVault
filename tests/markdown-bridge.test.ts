@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest'
+import { Node, getSchema } from '@tiptap/core'
+import StarterKit from '@tiptap/starter-kit'
+import Highlight from '@tiptap/extension-highlight'
+import Image from '@tiptap/extension-image'
+import TaskList from '@tiptap/extension-task-list'
+import TaskItem from '@tiptap/extension-task-item'
+import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
+import {
+  looksLikeMarkdown,
+  markdownToTiptapHtml,
+  serializeProseMirrorDocToMarkdown
+} from '../src/renderer/src/components/editor/markdownBridge'
+import { getNoteTemplates } from '../src/renderer/src/data/templates'
+
+const TestCallout = Node.create({
+  name: 'callout',
+  group: 'block',
+  content: 'block+',
+  addAttributes: () => ({ kind: { default: 'tip' } })
+})
+const TestMathBlock = Node.create({
+  name: 'mathBlock',
+  group: 'block',
+  atom: true,
+  addAttributes: () => ({ latex: { default: '' } })
+})
+const TestMathInline = Node.create({
+  name: 'mathInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes: () => ({ latex: { default: '' } })
+})
+const TestMermaidBlock = Node.create({
+  name: 'mermaidBlock',
+  group: 'block',
+  atom: true,
+  addAttributes: () => ({ code: { default: '' } })
+})
+const TestDetailsBlock = Node.create({
+  name: 'detailsBlock',
+  group: 'block',
+  content: 'block+',
+  addAttributes: () => ({ summary: { default: '点击展开详情' } })
+})
+const TestWikiLink = Node.create({
+  name: 'wikiLink',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  addAttributes: () => ({ title: { default: '' } })
+})
+const TestImage = Image.extend({
+  addAttributes() {
+    return { ...this.parent?.(), rawSrc: { default: null } }
+  }
+}).configure({ inline: true })
+const TestHeader = TableHeader.extend({
+  addAttributes() {
+    return { ...this.parent?.(), textAlign: { default: null } }
+  }
+})
+const TestCell = TableCell.extend({
+  addAttributes() {
+    return { ...this.parent?.(), textAlign: { default: null } }
+  }
+})
+
+const schema = getSchema([
+  StarterKit,
+  Highlight,
+  TestImage,
+  TaskList,
+  TaskItem,
+  Table,
+  TableRow,
+  TestHeader,
+  TestCell,
+  TestCallout,
+  TestMathBlock,
+  TestMathInline,
+  TestMermaidBlock,
+  TestDetailsBlock,
+  TestWikiLink
+])
+
+describe('Lossless Markdown <-> ProseMirror Bridge', () => {
+  it('parses all rich Markdown constructs into clean Tiptap semantic HTML without syntax leakage', () => {
+    const md = [
+      '# 一级标题',
+      '',
+      '正文包含 **加粗**、*斜体*、~~删除线~~、==高亮==、<u>下划线</u>、`inline`、$E=mc^2$ 和 [[关联笔记]]。',
+      '',
+      '> [!TIP]',
+      '> 这是提示内容',
+      '',
+      '- [x] 已完成任务',
+      '- [ ] 待办任务',
+      '',
+      '| 列1 | 列2 |',
+      '| :--- | :---: |',
+      '| A | B |',
+      '',
+      '```ts',
+      'const x = 1',
+      '```',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '$$',
+      'a^2 + b^2 = c^2',
+      '$$',
+      '',
+      '![示意图](assets/demo.png)',
+      '',
+      '<details>',
+      '<summary>展开查看</summary>',
+      '',
+      '内部细节',
+      '',
+      '</details>'
+    ].join('\n')
+
+    const html = markdownToTiptapHtml(md)
+    expect(html).toContain('<h1>一级标题</h1>')
+    expect(html).toContain('<strong>加粗</strong>')
+    expect(html).toContain('<em>斜体</em>')
+    expect(html).toContain('<mark>高亮</mark>')
+    expect(html).toContain('<u>下划线</u>')
+    expect(html).toContain('data-type="math-inline" data-latex="E=mc^2"')
+    expect(html).toContain('data-type="wiki-link" data-title="关联笔记"')
+    expect(html).toContain('data-type="callout" data-kind="tip"')
+    expect(html).toContain('data-type="taskList"')
+    expect(html).toContain('data-type="taskItem" data-checked="true"')
+    expect(html).toContain('data-type="taskItem" data-checked="false"')
+    expect(html).toContain('<table>')
+    expect(html).toContain('<code class="language-ts">const x = 1</code>')
+    expect(html).toContain('data-type="mermaid-block"')
+    expect(html).toContain('data-type="math-block" data-latex="a^2 + b^2 = c^2"')
+    expect(html).toContain('src="vault-asset://vault/assets/demo.png"')
+    expect(html).toContain('data-raw-src="assets/demo.png"')
+    expect(html).toContain('data-type="details-block" data-summary="展开查看"')
+  })
+
+  it('parses every built-in note template cleanly without throwing', () => {
+    for (const tpl of getNoteTemplates()) {
+      const html = markdownToTiptapHtml(tpl.contentMd)
+      expect(html.length).toBeGreaterThan(20)
+      expect(html).not.toContain('undefined')
+    }
+  })
+
+  it('serializes a full ProseMirror document with all custom nodes back to valid Markdown losslessly', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('heading', { level: 2 }, [schema.text('架构总览')]),
+      schema.node('paragraph', null, [
+        schema.text('支持 '),
+        schema.text('加粗', [schema.marks.bold.create()]),
+        schema.text('、'),
+        schema.text('高亮', [schema.marks.highlight.create()]),
+        schema.text('、'),
+        schema.text('下划线', [schema.marks.underline.create()]),
+        schema.text('、'),
+        schema.text('const a = 1', [schema.marks.code.create()]),
+        schema.text(' 与 '),
+        schema.node('wikiLink', { title: '目标笔记' }),
+        schema.text(' 和 '),
+        schema.node('mathInline', { latex: 'x^2' })
+      ]),
+      schema.node('callout', { kind: 'warning' }, [
+        schema.node('paragraph', null, [schema.text('注意检查边界条件')])
+      ]),
+      schema.node('taskList', null, [
+        schema.node('taskItem', { checked: true }, [
+          schema.node('paragraph', null, [schema.text('写单测')])
+        ]),
+        schema.node('taskItem', { checked: false }, [
+          schema.node('paragraph', null, [schema.text('打包发布')])
+        ])
+      ]),
+      schema.node('table', null, [
+        schema.node('tableRow', null, [
+          schema.node('tableHeader', { textAlign: 'left' }, [
+            schema.node('paragraph', null, [schema.text('字段')])
+          ]),
+          schema.node('tableHeader', { textAlign: 'center' }, [
+            schema.node('paragraph', null, [schema.text('说明')])
+          ])
+        ]),
+        schema.node('tableRow', null, [
+          schema.node('tableCell', { textAlign: 'left' }, [
+            schema.node('paragraph', null, [schema.text('a | b')])
+          ]),
+          schema.node('tableCell', { textAlign: 'center' }, [
+            schema.node('paragraph', null, [schema.text('正常值')])
+          ])
+        ])
+      ]),
+      schema.node('codeBlock', { language: 'ts' }, [
+        schema.text('const fence = "```"\nconsole.log(fence)')
+      ]),
+      schema.node('mermaidBlock', { code: 'flowchart LR\n  A --> B' }),
+      schema.node('mathBlock', { latex: '\\sum_{i=1}^n i' }),
+      schema.node('paragraph', null, [
+        schema.node('image', {
+          src: 'vault-asset://vault/assets/shot.png',
+          rawSrc: 'assets/shot.png',
+          alt: '截图'
+        })
+      ]),
+      schema.node('detailsBlock', { summary: '折叠标题' }, [
+        schema.node('paragraph', null, [schema.text('折叠正文')])
+      ]),
+      // Trailing empty paragraph (from TrailingNode) should be cleanly dropped
+      schema.node('paragraph', null, [])
+    ])
+
+    const md = serializeProseMirrorDocToMarkdown(doc)
+
+    expect(md).toContain('## 架构总览')
+    expect(md).toContain('支持 **加粗**、==高亮==、<u>下划线</u>、`const a = 1` 与 [[目标笔记]] 和 $x^2$')
+    expect(md).toContain('> [!WARNING]\n> 注意检查边界条件')
+    expect(md).toContain('- [x] 写单测\n- [ ] 打包发布')
+    expect(md).toContain('| 字段 | 说明 |\n| :--- | :---: |\n| a \\| b | 正常值 |')
+    expect(md).toContain('````ts\nconst fence = "```"\nconsole.log(fence)\n````')
+    expect(md).toContain('```mermaid\nflowchart LR\n  A --> B\n```')
+    expect(md).toContain('$$\n\\sum_{i=1}^n i\n$$')
+    // Must NEVER leak vault-asset://vault/ into saved Markdown
+    expect(md).toContain('![截图](assets/shot.png)')
+    expect(md).not.toContain('vault-asset://')
+    expect(md).toContain('<details>\n<summary>折叠标题</summary>\n\n折叠正文\n\n</details>')
+    expect(md.endsWith('\n\n')).toBe(false)
+  })
+
+  it('detects Markdown text accurately on clipboard paste', () => {
+    expect(looksLikeMarkdown('普通的一句中文')).toBe(false)
+    expect(looksLikeMarkdown('## 二级标题\n内容')).toBe(true)
+    expect(looksLikeMarkdown('```ts\nconst a = 1\n```')).toBe(true)
+    expect(looksLikeMarkdown('- [ ] 待办事项')).toBe(true)
+    expect(looksLikeMarkdown('| A | B |\n| --- | --- |\n| 1 | 2 |')).toBe(true)
+  })
+})

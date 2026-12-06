@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Plus, Trash2, AlignLeft, AlignCenter, AlignRight, Table as TableIcon } from 'lucide-react'
 import { Button, IconButton, Sheet } from '../ui'
 
@@ -6,12 +6,53 @@ type ColAlign = 'left' | 'center' | 'right'
 
 interface TableBuilderModalProps {
   open: boolean
+  initialMarkdown?: string
   onClose: () => void
   onInsert: (markdownTable: string) => void
 }
 
+function parseMarkdownTable(md: string): {
+  headers: string[]
+  aligns: ColAlign[]
+  rows: string[][]
+} | null {
+  const lines = md
+    .trim()
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (lines.length < 2) return null
+
+  const splitRow = (line: string): string[] => {
+    const stripped = line.replace(/^\|/, '').replace(/\|$/, '')
+    return stripped.split(/(?<!\\)\|/).map((c) => c.replace(/\\\|/g, '|').trim())
+  }
+
+  const headers = splitRow(lines[0])
+  if (headers.length === 0) return null
+  const sepCells = splitRow(lines[1])
+  const aligns: ColAlign[] = headers.map((_, i) => {
+    const s = (sepCells[i] || '').trim()
+    if (s.startsWith(':') && s.endsWith(':')) return 'center'
+    if (s.endsWith(':')) return 'right'
+    return 'left'
+  })
+
+  const bodyRows = lines.slice(2).map((l) => {
+    const cells = splitRow(l)
+    return headers.map((_, i) => cells[i] ?? '')
+  })
+
+  return {
+    headers,
+    aligns,
+    rows: bodyRows.length > 0 ? bodyRows : [headers.map(() => '')]
+  }
+}
+
 export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
   open,
+  initialMarkdown,
   onClose,
   onInsert
 }) => {
@@ -21,6 +62,25 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
     ['需求评审', '张三', '已完成'],
     ['客户端开发', '李四', '进行中']
   ])
+
+  useEffect(() => {
+    if (!open) return
+    if (initialMarkdown) {
+      const parsed = parseMarkdownTable(initialMarkdown)
+      if (parsed) {
+        setHeaders(parsed.headers)
+        setAligns(parsed.aligns)
+        setRows(parsed.rows)
+        return
+      }
+    }
+    setHeaders(['项目名称', '负责人', '状态'])
+    setAligns(['left', 'left', 'center'])
+    setRows([
+      ['需求评审', '张三', '已完成'],
+      ['客户端开发', '李四', '进行中']
+    ])
+  }, [open, initialMarkdown])
 
   const addColumn = () => {
     const idx = headers.length + 1
@@ -72,7 +132,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
   return (
     <Sheet
       open={open}
-      title="插入表格"
+      title={initialMarkdown ? '编辑表格' : '插入表格'}
       subtitle="填写单元格，生成标准 Markdown 表格"
       icon={<TableIcon className="w-4 h-4" strokeWidth={1.75} />}
       widthClass="max-w-2xl"
@@ -83,7 +143,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
             取消
           </Button>
           <Button variant="primary" size="sm" onClick={handleConfirm}>
-            插入表格
+            {initialMarkdown ? '保存表格' : '插入表格'}
           </Button>
         </>
       }

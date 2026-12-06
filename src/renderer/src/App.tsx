@@ -2,8 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { Upload } from 'lucide-react'
 import type { AppConfig, ImportResult, NoteSummary } from '@shared/types'
 import { WelcomeScreen } from './components/WelcomeScreen'
-import { Sidebar } from './components/Sidebar'
-import { NoteList } from './components/NoteList'
+import { UnifiedSidebar } from './components/UnifiedSidebar'
 import { MarkdownEditor, type EditorViewMode } from './components/MarkdownEditor'
 import { QuickSearchModal } from './components/QuickSearchModal'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
@@ -24,17 +23,13 @@ export default function App() {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
   const [isDark, setIsDark] = useState(false)
 
-  // Layout state
+  // Layout state (single unified Apple sidebar + spacious editor)
   const [sidebarOpen, setSidebarOpen] = useState(true)
-  const [zenMode, setZenMode] = useState(false)
-  const [viewMode, setViewMode] = useState<EditorViewMode>('split')
+  const [viewMode, setViewMode] = useState<EditorViewMode>('edit')
   const [sidebarWidth, setSidebarWidth] = useState<number>(
-    () => Number(localStorage.getItem('mv:sidebarW')) || 220
+    () => Number(localStorage.getItem('mv:unifiedSidebarW')) || 284
   )
-  const [noteListWidth, setNoteListWidth] = useState<number>(
-    () => Number(localStorage.getItem('mv:noteListW')) || 276
-  )
-  const [draggingPane, setDraggingPane] = useState<'sidebar' | 'list' | null>(null)
+  const [draggingSidebar, setDraggingSidebar] = useState(false)
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
 
   // Sheets & Overlays
@@ -122,22 +117,15 @@ export default function App() {
     }
   }, [])
 
-  // Resizable column dividers
+  // Resizable unified sidebar divider
   useEffect(() => {
-    if (!draggingPane) return
+    if (!draggingSidebar) return
     const onMove = (e: MouseEvent) => {
-      if (draggingPane === 'sidebar') {
-        const w = Math.max(180, Math.min(320, e.clientX))
-        setSidebarWidth(w)
-        localStorage.setItem('mv:sidebarW', String(w))
-      } else {
-        const offset = sidebarOpen ? sidebarWidth : 0
-        const w = Math.max(220, Math.min(400, e.clientX - offset))
-        setNoteListWidth(w)
-        localStorage.setItem('mv:noteListW', String(w))
-      }
+      const w = Math.max(240, Math.min(380, e.clientX))
+      setSidebarWidth(w)
+      localStorage.setItem('mv:unifiedSidebarW', String(w))
     }
-    const onUp = () => setDraggingPane(null)
+    const onUp = () => setDraggingSidebar(false)
     document.body.style.cursor = 'col-resize'
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
@@ -146,7 +134,7 @@ export default function App() {
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
-  }, [draggingPane, sidebarOpen, sidebarWidth])
+  }, [draggingSidebar])
 
   // System / Light / Dark theme sync
   useEffect(() => {
@@ -382,7 +370,7 @@ export default function App() {
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-theme') {
         void window.api.setTheme(isDark ? 'light' : 'dark').then(setAppConfig)
-      } else if (action === 'toggle-zen') setZenMode((v) => !v)
+      } else if (action === 'toggle-zen') setSidebarOpen((v) => !v)
       else if (action === 'view-edit') setViewMode('edit')
       else if (action === 'view-split') setViewMode('split')
       else if (action === 'view-preview') setViewMode('preview')
@@ -430,7 +418,7 @@ export default function App() {
         void handleSyncNow()
       } else if (e.key === '\\') {
         e.preventDefault()
-        setZenMode((v) => !v)
+        setSidebarOpen((v) => !v)
       } else if (e.key === '1') {
         e.preventDefault()
         setViewMode('edit')
@@ -511,21 +499,35 @@ export default function App() {
       onDrop={(e) => void handleGlobalDrop(e)}
       className="h-full w-full flex bg-window relative overflow-hidden"
     >
-      {!zenMode && sidebarOpen && (
+      {sidebarOpen && (
         <>
-          <Sidebar
+          <UnifiedSidebar
             width={sidebarWidth}
             isMac={isMac}
+            title={activeListTitle}
             folders={folders}
             tags={tags}
+            notes={notes}
             stats={stats}
             syncStatus={syncStatus}
             selection={selection}
-            onSelect={(sel) => {
+            selectedNoteId={activeNote?.id ?? null}
+            filterText={filterText}
+            sortBy={sortBy}
+            onSelectNav={(sel) => {
               setSelection(sel)
               setFilterText('')
             }}
             onCollapseSidebar={() => setSidebarOpen(false)}
+            onOpenGlobalSearch={() => setSearchOpen(true)}
+            onFilterTextChange={setFilterText}
+            onSortByChange={setSortBy}
+            onSelectNote={(id) => void selectNote(id)}
+            onFocusEditor={() => setEditorFocusTrigger((c) => c + 1)}
+            onCreateNote={() => void handleCreateNote()}
+            onOpenTemplates={() => setTemplatesOpen(true)}
+            onImportAny={() => void handleImportAny()}
+            onImportFolder={() => void handleImportMdFolder()}
             onCreateFolder={async (name, parentId) => {
               await window.api.createFolder(name, parentId)
               await refreshMetadata()
@@ -548,53 +550,6 @@ export default function App() {
               }
               await refreshVaultLists()
             }}
-            onMoveNoteToFolder={handleMoveNoteToFolder}
-            onDropFilesToFolder={async (paths, folderId) => {
-              const res = await window.api.importDroppedPaths(paths, folderId)
-              await handleImportResult(res)
-            }}
-            onSwitchVault={async () => {
-              await flushPendingSave()
-              await window.api.closeVault()
-              const fresh = await window.api.getAppConfig()
-              setAppConfig(fresh)
-              setActiveNote(null)
-            }}
-            onOpenVaultInOs={() => void window.api.openVaultInOs()}
-            onSyncNow={() => void handleSyncNow()}
-            onResumeSync={() => void window.api.resumeSync()}
-            onOpenSettings={openSettings}
-          />
-          <div
-            onMouseDown={() => setDraggingPane('sidebar')}
-            className={`pane-resizer ${draggingPane === 'sidebar' ? 'dragging' : ''}`}
-          />
-        </>
-      )}
-
-      {!zenMode && (
-        <>
-          <NoteList
-            width={noteListWidth}
-            isMac={isMac}
-            sidebarCollapsed={!sidebarOpen}
-            title={activeListTitle}
-            notes={notes}
-            folders={folders}
-            selectedNoteId={activeNote?.id ?? null}
-            isTrashView={selection.type === 'trash'}
-            filterText={filterText}
-            sortBy={sortBy}
-            onExpandSidebar={() => setSidebarOpen(true)}
-            onOpenGlobalSearch={() => setSearchOpen(true)}
-            onFilterTextChange={setFilterText}
-            onSortByChange={setSortBy}
-            onSelectNote={(id) => void selectNote(id)}
-            onFocusEditor={() => setEditorFocusTrigger((c) => c + 1)}
-            onCreateNote={() => void handleCreateNote()}
-            onOpenTemplates={() => setTemplatesOpen(true)}
-            onImportAny={() => void handleImportAny()}
-            onImportFolder={() => void handleImportMdFolder()}
             onTogglePin={async (note: NoteSummary) => {
               await window.api.updateNote(note.id, { isPinned: !note.isPinned })
               await refreshVaultLists()
@@ -610,7 +565,11 @@ export default function App() {
               await refreshVaultLists()
               toast({ kind: 'success', message: `已创建副本「${copy.title}」` })
             }}
-            onMoveNoteToFolder={(nid, fid) => void handleMoveNoteToFolder(nid, fid)}
+            onMoveNoteToFolder={handleMoveNoteToFolder}
+            onDropFilesToFolder={async (paths, folderId) => {
+              const res = await window.api.importDroppedPaths(paths, folderId)
+              await handleImportResult(res)
+            }}
             onDeleteNote={(note) => void handleDeleteNoteWithUndo(note.id)}
             onRestoreNote={async (id) => {
               const restored = await window.api.restoreNote(id)
@@ -631,10 +590,21 @@ export default function App() {
               await refreshVaultLists()
               toast({ kind: 'success', message: '废纸篓已清空' })
             }}
+            onSwitchVault={async () => {
+              await flushPendingSave()
+              await window.api.closeVault()
+              const fresh = await window.api.getAppConfig()
+              setAppConfig(fresh)
+              setActiveNote(null)
+            }}
+            onOpenVaultInOs={() => void window.api.openVaultInOs()}
+            onSyncNow={() => void handleSyncNow()}
+            onResumeSync={() => void window.api.resumeSync()}
+            onOpenSettings={openSettings}
           />
           <div
-            onMouseDown={() => setDraggingPane('list')}
-            className={`pane-resizer ${draggingPane === 'list' ? 'dragging' : ''}`}
+            onMouseDown={() => setDraggingSidebar(true)}
+            className={`pane-resizer ${draggingSidebar ? 'dragging' : ''}`}
           />
         </>
       )}
@@ -646,10 +616,10 @@ export default function App() {
         saving={saving}
         isMac={isMac}
         isDark={isDark}
-        zenMode={zenMode}
+        sidebarCollapsed={!sidebarOpen}
         viewMode={viewMode}
         onViewModeChange={setViewMode}
-        onToggleZenMode={() => setZenMode((v) => !v)}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onChangeTitle={handleChangeTitle}
         onChangeContent={handleChangeContent}
         onChangeFolder={async (fid) => {

@@ -1,0 +1,708 @@
+import MarkdownIt from 'markdown-it'
+import type { Node as PMNode, Mark } from '@tiptap/pm/model'
+
+export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
+
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+}
+
+export function resolveVaultAssetUrl(rawSrc: string): string {
+  const cleaned = rawSrc.trim().replace(/^\.\//, '')
+  if (cleaned.startsWith('assets/')) {
+    return `vault-asset://vault/${cleaned}`
+  }
+  return rawSrc.trim()
+}
+
+export function stripVaultAssetPrefix(src: string): string {
+  const cleaned = src.trim()
+  if (cleaned.startsWith('vault-asset://vault/')) {
+    return cleaned.slice('vault-asset://vault/'.length)
+  }
+  return cleaned
+}
+
+/**
+ * Detect whether a plain-text clipboard paste looks like Markdown so pasting from
+ * ChatGPT / GitHub / docs turns cleanly into rich blocks instead of raw syntax.
+ */
+export function looksLikeMarkdown(text: string): boolean {
+  if (!text || text.length < 3) return false
+  const lines = text.split(/\r?\n/)
+  let score = 0
+  for (const line of lines) {
+    if (/^#{1,6}\s+\S/.test(line)) score += 2
+    if (/^\s*```/.test(line)) score += 3
+    if (/^\s*[-*+]\s+\[[ xX]\]\s+/.test(line)) score += 2
+    if (/^\s*\|.*\|.*\|\s*$/.test(line)) score += 2
+    if (/^\s*>\s+\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i.test(line)) score += 3
+    if (/^\s*[-*+]\s+\S/.test(line) || /^\s*\d+\.\s+\S/.test(line)) score += 1
+    if (/\*\*[^*\n]+\*\*/.test(line) || /\[[^\]\n]+\]\(https?:\/\/[^)\n]+\)/.test(line)) {
+      score += 1
+    }
+    if (score >= 2) return true
+  }
+  return false
+}
+
+// ==================== Markdown -> Tiptap Semantic HTML ====================
+
+function createEditorMarkdownParser(): MarkdownIt {
+  const md = new MarkdownIt({
+    html: true,
+    linkify: true,
+    breaks: false,
+    typographer: false
+  })
+
+  // 1. Block math: $$ ... $$
+  md.block.ruler.after('fence', 'mv_math_block', (state, startLine, endLine, silent) => {
+    const startPos = state.bMarks[startLine] + state.tShift[startLine]
+    const maxPos = state.eMarks[startLine]
+    const firstLine = state.src.slice(startPos, maxPos).trim()
+    if (!firstLine.startsWith('$$')) return false
+    if (silent) return true
+
+    if (firstLine.length > 4 && firstLine.endsWith('$$')) {
+      const token = state.push('mv_math_block', 'div', 0)
+      token.content = firstLine.slice(2, -2).trim()
+      state.line = startLine + 1
+      return true
+    }
+
+    let nextLine = startLine + 1
+    let found = false
+    while (nextLine < endLine) {
+      const p = state.bMarks[nextLine] + state.tShift[nextLine]
+      const m = state.eMarks[nextLine]
+      if (state.src.slice(p, m).trim().endsWith('$$')) {
+        found = true
+        break
+      }
+      nextLine++
+    }
+    if (!found) return false
+
+    const parts: string[] = []
+    const restFirst = firstLine.slice(2).trim()
+    if (restFirst) parts.push(restFirst)
+    for (let i = startLine + 1; i < nextLine; i++) {
+      parts.push(state.src.slice(state.bMarks[i], state.eMarks[i]))
+    }
+    const lastLineText = state.src.slice(state.bMarks[nextLine], state.eMarks[nextLine]).trim()
+    const beforeEnd = lastLineText.slice(0, -2).trim()
+    if (beforeEnd) parts.push(beforeEnd)
+
+    const token = state.push('mv_math_block', 'div', 0)
+    token.content = parts.join('\n').trim()
+    state.line = nextLine + 1
+    return true
+  })
+
+  // 2. Collapsible <details><summary>...</summary> ... </details>
+  md.block.ruler.before('html_block', 'mv_details_block', (state, startLine, endLine, silent) => {
+    const startPos = state.bMarks[startLine] + state.tShift[startLine]
+    const maxPos = state.eMarks[startLine]
+    const firstLine = state.src.slice(startPos, maxPos).trim()
+    if (!/^<details(\s+open)?>/i.test(firstLine)) return false
+    if (silent) return true
+
+    let closeLine = startLine + 1
+    let foundClose = false
+    while (closeLine < endLine) {
+      const p = state.bMarks[closeLine] + state.tShift[closeLine]
+      const m = state.eMarks[closeLine]
+      if (/^<\/details>\s*$/i.test(state.src.slice(p, m).trim())) {
+        foundClose = true
+        break
+      }
+      closeLine++
+    }
+    if (!foundClose) return false
+
+    const innerLines: string[] = []
+    let summary = '点击展开详情'
+    let summaryCaptured = false
+
+    const restOnFirst = firstLine.replace(/^<details(?:\s+open)?>/i, '').trim()
+    if (restOnFirst) {
+      const sm = /^<summary>([\s\S]*?)<\/summary>(.*)$/i.exec(restOnFirst)
+      if (sm) {
+        summary = sm[1].trim() || summary
+        summaryCaptured = true
+        if (sm[2].trim()) innerLines.push(sm[2].trim())
+      } else {
+        innerLines.push(restOnFirst)
+      }
+    }
+
+    for (let i = startLine + 1; i < closeLine; i++) {
+      const lineText = state.src.slice(state.bMarks[i], state.eMarks[i])
+      if (!summaryCaptured) {
+        const sm = /^\s*<summary>([\s\S]*?)<\/summary>\s*$/i.exec(lineText)
+        if (sm) {
+          summary = sm[1].trim() || summary
+          summaryCaptured = true
+          continue
+        }
+      }
+      innerLines.push(lineText)
+    }
+
+    const token = state.push('mv_details_block', 'div', 0)
+    token.meta = { summary, bodyMd: innerLines.join('\n').trim() }
+    state.line = closeLine + 1
+    return true
+  })
+
+  // 3. Inline math: $ ... $
+  md.inline.ruler.after('escape', 'mv_math_inline', (state, silent) => {
+    const start = state.pos
+    if (state.src[start] !== '$') return false
+    if (state.src[start + 1] === '$' || state.src[start + 1] === ' ') return false
+
+    let end = start + 1
+    while (end < state.posMax) {
+      if (state.src[end] === '\\') {
+        end += 2
+        continue
+      }
+      if (state.src[end] === '$') break
+      if (state.src[end] === '\n') return false
+      end++
+    }
+    if (end >= state.posMax || end === start + 1) return false
+    if (state.src[end - 1] === ' ') return false
+    if (state.src[end + 1] && /\d/.test(state.src[end + 1])) return false
+
+    const latex = state.src.slice(start + 1, end)
+    if (!silent) {
+      const token = state.push('mv_math_inline', 'span', 0)
+      token.content = latex
+    }
+    state.pos = end + 1
+    return true
+  })
+
+  // 4. ==highlight==
+  md.inline.ruler.after('emphasis', 'mv_highlight', (state, silent) => {
+    const start = state.pos
+    if (state.src.slice(start, start + 2) !== '==') return false
+    const end = state.src.indexOf('==', start + 2)
+    if (end === -1 || end === start + 2) return false
+    const inner = state.src.slice(start + 2, end)
+    if (inner.includes('\n')) return false
+    if (!silent) {
+      const token = state.push('mv_highlight', 'mark', 0)
+      token.content = inner
+    }
+    state.pos = end + 2
+    return true
+  })
+
+  // 5. [[WikiLink]]
+  md.inline.ruler.after('mv_highlight', 'mv_wikilink', (state, silent) => {
+    const start = state.pos
+    if (state.src.slice(start, start + 2) !== '[[') return false
+    const end = state.src.indexOf(']]', start + 2)
+    if (end === -1 || end === start + 2) return false
+    const title = state.src.slice(start + 2, end).trim()
+    if (!title || title.includes('\n')) return false
+    if (!silent) {
+      const token = state.push('mv_wikilink', 'span', 0)
+      token.content = title
+    }
+    state.pos = end + 2
+    return true
+  })
+
+  // 6. Core rule: convert GFM task lists (- [ ] / - [x]) into native Tiptap taskList / taskItem
+  md.core.ruler.after('inline', 'mv_task_lists', (state) => {
+    const tokens = state.tokens
+    const ulStack: Array<{ openIdx: number; hasTasks: boolean }> = []
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]
+      if (tok.type === 'bullet_list_open') {
+        ulStack.push({ openIdx: i, hasTasks: false })
+      } else if (tok.type === 'bullet_list_close') {
+        const ctx = ulStack.pop()
+        if (ctx && ctx.hasTasks) {
+          tokens[ctx.openIdx].attrSet('data-type', 'taskList')
+        }
+      } else if (tok.type === 'list_item_open' && ulStack.length > 0) {
+        const pOpen = tokens[i + 1]
+        const inlineTok = tokens[i + 2]
+        if (
+          pOpen &&
+          pOpen.type === 'paragraph_open' &&
+          inlineTok &&
+          inlineTok.type === 'inline' &&
+          inlineTok.children &&
+          inlineTok.children.length > 0
+        ) {
+          const firstChild = inlineTok.children[0]
+          if (firstChild.type === 'text') {
+            const m = /^\[([ xX])\]\s+/.exec(firstChild.content)
+            if (m) {
+              const checked = m[1].toLowerCase() === 'x'
+              firstChild.content = firstChild.content.slice(m[0].length)
+              inlineTok.content = inlineTok.content.replace(/^\[([ xX])\]\s+/, '')
+              tok.attrSet('data-type', 'taskItem')
+              tok.attrSet('data-checked', checked ? 'true' : 'false')
+              ulStack[ulStack.length - 1].hasTasks = true
+            }
+          }
+        }
+      }
+    }
+  })
+
+  // 7. Core rule: convert GitHub Callouts (> [!TIP] ...) into <div data-type="callout" data-kind="...">
+  md.core.ruler.after('mv_task_lists', 'mv_callouts', (state) => {
+    const tokens = state.tokens
+    const bqStack: Array<{ openIdx: number; isCallout: boolean }> = []
+
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]
+      if (tok.type === 'blockquote_open') {
+        let isCallout = false
+        const pOpen = tokens[i + 1]
+        const inlineTok = tokens[i + 2]
+        if (
+          pOpen &&
+          pOpen.type === 'paragraph_open' &&
+          inlineTok &&
+          inlineTok.type === 'inline' &&
+          inlineTok.children &&
+          inlineTok.children.length > 0
+        ) {
+          const firstChild = inlineTok.children[0]
+          if (firstChild.type === 'text') {
+            const m = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*/i.exec(firstChild.content)
+            if (m) {
+              const kind = m[1].toLowerCase() as CalloutKind
+              isCallout = true
+              tok.tag = 'div'
+              tok.attrSet('data-type', 'callout')
+              tok.attrSet('data-kind', kind)
+
+              firstChild.content = firstChild.content.slice(m[0].length)
+              // If the marker was followed by a softbreak/hardbreak on its own line, drop that break
+              if (
+                firstChild.content === '' &&
+                inlineTok.children.length > 1 &&
+                (inlineTok.children[1].type === 'softbreak' ||
+                  inlineTok.children[1].type === 'hardbreak')
+              ) {
+                inlineTok.children.splice(0, 2)
+              } else if (firstChild.content === '' && inlineTok.children.length === 1) {
+                // Header-only first paragraph followed by another paragraph — keep clean empty or remove
+                const pClose = tokens[i + 3]
+                const nextBlock = tokens[i + 4]
+                if (pClose?.type === 'paragraph_close' && nextBlock && nextBlock.type !== 'blockquote_close') {
+                  pOpen.hidden = true
+                  inlineTok.children = []
+                  pClose.hidden = true
+                }
+              }
+            }
+          }
+        }
+        bqStack.push({ openIdx: i, isCallout })
+      } else if (tok.type === 'blockquote_close') {
+        const ctx = bqStack.pop()
+        if (ctx?.isCallout) {
+          tok.tag = 'div'
+        }
+      }
+    }
+  })
+
+  // Custom renderers
+  md.renderer.rules.mv_math_block = (tokens, idx) =>
+    `<div data-type="math-block" data-latex="${escapeHtml(tokens[idx].content)}"></div>\n`
+
+  md.renderer.rules.mv_math_inline = (tokens, idx) =>
+    `<span data-type="math-inline" data-latex="${escapeHtml(tokens[idx].content)}"></span>`
+
+  md.renderer.rules.mv_highlight = (tokens, idx) =>
+    `<mark>${escapeHtml(tokens[idx].content)}</mark>`
+
+  md.renderer.rules.mv_wikilink = (tokens, idx) => {
+    const title = tokens[idx].content
+    return `<span data-type="wiki-link" data-title="${escapeHtml(title)}">${escapeHtml(title)}</span>`
+  }
+
+  md.renderer.rules.mv_details_block = (tokens, idx) => {
+    const meta = tokens[idx].meta as { summary: string; bodyMd: string }
+    const innerHtml = meta.bodyMd ? md.render(meta.bodyMd) : '<p></p>'
+    return `<div data-type="details-block" data-summary="${escapeHtml(meta.summary)}">${innerHtml}</div>\n`
+  }
+
+  md.renderer.rules.fence = (tokens, idx) => {
+    const token = tokens[idx]
+    const info = token.info ? token.info.trim() : ''
+    const lang = info.split(/\s+/)[0].toLowerCase()
+    const code = token.content.replace(/\n$/, '')
+
+    if (lang === 'mermaid') {
+      return `<div data-type="mermaid-block" data-code="${escapeHtml(code)}"></div>\n`
+    }
+    const cls = lang ? ` class="language-${escapeHtml(lang)}"` : ''
+    return `<pre><code${cls}>${escapeHtml(code)}</code></pre>\n`
+  }
+
+  const defaultImage =
+    md.renderer.rules.image ||
+    ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
+
+  md.renderer.rules.image = (tokens, idx, options, env, self) => {
+    const token = tokens[idx]
+    const srcIdx = token.attrIndex('src')
+    if (srcIdx >= 0 && token.attrs) {
+      const rawSrc = token.attrs[srcIdx][1]
+      const cleaned = rawSrc.trim().replace(/^\.\//, '')
+      token.attrSet('data-raw-src', cleaned)
+      if (cleaned.startsWith('assets/')) {
+        token.attrs[srcIdx][1] = `vault-asset://vault/${cleaned}`
+      }
+    }
+    return defaultImage(tokens, idx, options, env, self)
+  }
+
+  return md
+}
+
+let cachedParser: MarkdownIt | null = null
+
+export function markdownToTiptapHtml(markdown: string): string {
+  if (!markdown || !markdown.trim()) {
+    return '<p></p>'
+  }
+  if (!cachedParser) {
+    cachedParser = createEditorMarkdownParser()
+  }
+  try {
+    const rendered = cachedParser.render(markdown)
+    return rendered || '<p></p>'
+  } catch (err) {
+    console.error('[markdownBridge] parse error:', err)
+    return `<pre><code>${escapeHtml(markdown)}</code></pre>`
+  }
+}
+
+// ==================== ProseMirror Doc -> Lossless Standard Markdown ====================
+
+function wrapInlineCode(text: string): string {
+  let maxRun = 0
+  const matches = text.match(/`+/g)
+  if (matches) {
+    for (const m of matches) {
+      if (m.length > maxRun) maxRun = m.length
+    }
+  }
+  const fence = '`'.repeat(maxRun + 1)
+  const needsPad = text.startsWith('`') || text.endsWith('`') || (maxRun > 0 && (text.startsWith(' ') || text.endsWith(' ')))
+  return needsPad ? `${fence} ${text} ${fence}` : `${fence}${text}${fence}`
+}
+
+function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
+  if (!text) return ''
+
+  // Code mark is innermost and literal
+  const hasCode = marks.some((m) => m.type.name === 'code')
+  let out = hasCode ? wrapInlineCode(text) : text
+
+  // Apply non-code marks in deterministic order
+  const orderedMarks = marks.filter((m) => m.type.name !== 'code')
+  for (const mark of orderedMarks) {
+    switch (mark.type.name) {
+      case 'bold':
+        out = `**${out}**`
+        break
+      case 'italic':
+        out = `*${out}*`
+        break
+      case 'strike':
+        out = `~~${out}~~`
+        break
+      case 'highlight':
+        out = `==${out}==`
+        break
+      case 'underline':
+        out = `<u>${out}</u>`
+        break
+      case 'link': {
+        const href = String(mark.attrs.href || '')
+        const title = mark.attrs.title ? ` "${String(mark.attrs.title)}"` : ''
+        out = `[${out}](${href}${title})`
+        break
+      }
+      default:
+        break
+    }
+  }
+  return out
+}
+
+function sameMarks(a: readonly Mark[], b: readonly Mark[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (!a[i].eq(b[i])) return false
+  }
+  return true
+}
+
+function serializeInline(parent: PMNode, inTableCell = false): string {
+  let out = ''
+  let textBuf = ''
+  let activeMarks: readonly Mark[] = []
+
+  const flushText = () => {
+    if (!textBuf) return
+    const safe = inTableCell ? textBuf.replace(/\|/g, '\\|') : textBuf
+    out += serializeTextWithMarks(safe, activeMarks)
+    textBuf = ''
+    activeMarks = []
+  }
+
+  parent.forEach((child) => {
+    if (child.isText) {
+      const content = child.text || ''
+      if (textBuf && sameMarks(activeMarks, child.marks)) {
+        textBuf += content
+      } else {
+        flushText()
+        textBuf = content
+        activeMarks = child.marks
+      }
+      return
+    }
+
+    flushText()
+
+    switch (child.type.name) {
+      case 'hardBreak':
+        out += inTableCell ? '<br>' : '  \n'
+        break
+      case 'image': {
+        const rawSrc = stripVaultAssetPrefix(String(child.attrs.rawSrc || child.attrs.src || ''))
+        const alt = String(child.attrs.alt || '').replace(/\]/g, '\\]')
+        const title = child.attrs.title ? ` "${String(child.attrs.title)}"` : ''
+        out += `![${alt}](${rawSrc}${title})`
+        break
+      }
+      case 'wikiLink': {
+        const title = String(child.attrs.title || '').trim()
+        if (title) out += `[[${title}]]`
+        break
+      }
+      case 'mathInline': {
+        const latex = String(child.attrs.latex || '').trim()
+        if (latex) out += `$${latex}$`
+        break
+      }
+      default:
+        out += child.textContent
+        break
+    }
+  })
+
+  flushText()
+  return out
+}
+
+function indentBlock(text: string, prefix: string): string {
+  return text
+    .split('\n')
+    .map((line) => (line.length > 0 ? `${prefix}${line}` : ''))
+    .join('\n')
+}
+
+function serializeListItemChildren(item: PMNode, firstPrefix: string, contIndent: string): string {
+  const blocks: string[] = []
+  item.forEach((child) => {
+    blocks.push(serializeBlock(child))
+  })
+  if (blocks.length === 0) return firstPrefix.trimEnd()
+
+  const firstLines = blocks[0].split('\n')
+  const head = `${firstPrefix}${firstLines[0]}`
+  const restFirst = firstLines.slice(1).map((l) => (l ? `${contIndent}${l}` : ''))
+
+  const otherBlocks = blocks.slice(1).map((b) => indentBlock(b, contIndent))
+  const parts = [head, ...restFirst]
+  if (otherBlocks.length > 0) {
+    // Nested lists sit right beneath with a single newline; multi-paragraphs get blank line
+    for (let i = 0; i < otherBlocks.length; i++) {
+      const childNode = item.child(i + 1)
+      const isNestedList =
+        childNode.type.name === 'bulletList' ||
+        childNode.type.name === 'orderedList' ||
+        childNode.type.name === 'taskList'
+      parts.push(isNestedList ? otherBlocks[i] : `\n${otherBlocks[i]}`)
+    }
+  }
+  return parts.join('\n')
+}
+
+function serializeTable(table: PMNode): string {
+  const rows: Array<Array<{ text: string; align: string | null }>> = []
+
+  table.forEach((row) => {
+    const cells: Array<{ text: string; align: string | null }> = []
+    row.forEach((cell) => {
+      const cellParts: string[] = []
+      cell.forEach((child) => {
+        if (child.type.name === 'paragraph') {
+          cellParts.push(serializeInline(child, true))
+        } else {
+          cellParts.push(serializeBlock(child).replace(/\n/g, '<br>').replace(/\|/g, '\\|'))
+        }
+      })
+      const align = (cell.attrs.textAlign as string | null) || null
+      cells.push({ text: cellParts.join('<br>').trim(), align })
+    })
+    if (cells.length > 0) rows.push(cells)
+  })
+
+  if (rows.length === 0) return ''
+  const colCount = Math.max(...rows.map((r) => r.length))
+  const padRow = (r: Array<{ text: string; align: string | null }>) => {
+    const padded = [...r]
+    while (padded.length < colCount) padded.push({ text: '', align: null })
+    return padded
+  }
+
+  const header = padRow(rows[0])
+  const headerLine = `| ${header.map((c) => c.text).join(' | ')} |`
+  const sepLine = `| ${header
+    .map((c) => {
+      if (c.align === 'center') return ':---:'
+      if (c.align === 'right') return '---:'
+      if (c.align === 'left') return ':---'
+      return '---'
+    })
+    .join(' | ')} |`
+
+  const bodyLines = rows.slice(1).map((r) => {
+    const padded = padRow(r)
+    return `| ${padded.map((c) => c.text).join(' | ')} |`
+  })
+
+  return [headerLine, sepLine, ...bodyLines].join('\n')
+}
+
+function serializeFencedCode(lang: string, code: string): string {
+  let maxBackticks = 2
+  const matches = code.match(/`{3,}/g)
+  if (matches) {
+    for (const m of matches) {
+      if (m.length > maxBackticks) maxBackticks = m.length
+    }
+  }
+  const fence = '`'.repeat(maxBackticks + 1)
+  const cleanLang = lang === 'text' || lang === 'plaintext' ? '' : lang.trim()
+  return `${fence}${cleanLang}\n${code}\n${fence}`
+}
+
+function serializeBlock(node: PMNode): string {
+  switch (node.type.name) {
+    case 'heading': {
+      const level = Math.max(1, Math.min(6, Number(node.attrs.level) || 1))
+      return `${'#'.repeat(level)} ${serializeInline(node)}`
+    }
+    case 'paragraph':
+      return serializeInline(node)
+    case 'horizontalRule':
+      return '---'
+    case 'codeBlock': {
+      const lang = String(node.attrs.language || '')
+      return serializeFencedCode(lang, node.textContent)
+    }
+    case 'mermaidBlock': {
+      const code = String(node.attrs.code || '')
+      return serializeFencedCode('mermaid', code)
+    }
+    case 'mathBlock': {
+      const latex = String(node.attrs.latex || '').trim()
+      return `$$\n${latex}\n$$`
+    }
+    case 'blockquote': {
+      const innerParts: string[] = []
+      node.forEach((child) => innerParts.push(serializeBlock(child)))
+      const inner = innerParts.join('\n\n')
+      return inner
+        .split('\n')
+        .map((line) => (line.length > 0 ? `> ${line}` : '>'))
+        .join('\n')
+    }
+    case 'callout': {
+      const kind = String(node.attrs.kind || 'note').toUpperCase()
+      const innerParts: string[] = []
+      node.forEach((child) => innerParts.push(serializeBlock(child)))
+      const inner = innerParts.join('\n\n')
+      const quoted = inner
+        .split('\n')
+        .map((line) => (line.length > 0 ? `> ${line}` : '>'))
+        .join('\n')
+      return `> [!${kind}]\n${quoted}`
+    }
+    case 'detailsBlock': {
+      const summary = String(node.attrs.summary || '点击展开详情')
+      const innerParts: string[] = []
+      node.forEach((child) => innerParts.push(serializeBlock(child)))
+      const body = innerParts.join('\n\n').trim()
+      return `<details>\n<summary>${summary}</summary>\n\n${body}\n\n</details>`
+    }
+    case 'bulletList': {
+      const items: string[] = []
+      node.forEach((item) => {
+        items.push(serializeListItemChildren(item, '- ', '  '))
+      })
+      return items.join('\n')
+    }
+    case 'orderedList': {
+      const start = Number(node.attrs.start) || 1
+      const items: string[] = []
+      node.forEach((item, _offset, idx) => {
+        const prefix = `${start + idx}. `
+        items.push(serializeListItemChildren(item, prefix, ' '.repeat(prefix.length)))
+      })
+      return items.join('\n')
+    }
+    case 'taskList': {
+      const items: string[] = []
+      node.forEach((item) => {
+        const checked = Boolean(item.attrs.checked)
+        items.push(serializeListItemChildren(item, checked ? '- [x] ' : '- [ ] ', '  '))
+      })
+      return items.join('\n')
+    }
+    case 'table':
+      return serializeTable(node)
+    default:
+      return node.textContent
+  }
+}
+
+export function serializeProseMirrorDocToMarkdown(doc: PMNode): string {
+  const blocks: string[] = []
+  doc.forEach((child) => {
+    blocks.push(serializeBlock(child))
+  })
+  // Drop trailing single empty paragraph added by TrailingNode when other blocks exist
+  while (blocks.length > 1 && blocks[blocks.length - 1] === '') {
+    blocks.pop()
+  }
+  if (blocks.length === 1 && blocks[0] === '') {
+    return ''
+  }
+  return blocks.join('\n\n')
+}

@@ -9,6 +9,7 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import type { SlashCommandItem } from './slashCommands'
+import { createLivePreviewExtension } from './livePreview'
 
 export interface SlashMenuState {
   from: number
@@ -30,7 +31,6 @@ const tokenHighlightStyle = HighlightStyle.define([
   { tag: lezerTags.strikethrough, textDecoration: 'line-through', color: 'var(--mv-cm-muted)' },
   { tag: lezerTags.link, color: 'var(--mv-fill-accent)' },
   { tag: lezerTags.url, color: 'var(--mv-fill-accent)' },
-  { tag: lezerTags.monospace, color: 'var(--mv-cm-code)', backgroundColor: 'var(--mv-cm-code-bg)' },
   { tag: lezerTags.quote, color: 'var(--mv-text-secondary)', fontStyle: 'italic' },
   { tag: lezerTags.processingInstruction, color: 'var(--mv-cm-punct)' },
   { tag: lezerTags.meta, color: 'var(--mv-cm-punct)' }
@@ -77,18 +77,53 @@ function readFileAsBase64(file: Blob): Promise<string> {
   })
 }
 
+export function insertCodeBlockAtCursor(view: EditorView, lang = 'ts'): boolean {
+  const { from, to } = view.state.selection.main
+  const selected = view.state.sliceDoc(from, to)
+  const line = view.state.doc.lineAt(from)
+  const needsLeadingNewline = from > line.from && line.text.slice(0, from - line.from).trim().length > 0
+  const prefix = `${needsLeadingNewline ? '\n\n' : ''}\`\`\`${lang}\n`
+  const suffix = `\n\`\`\`\n`
+  const insert = `${prefix}${selected}${suffix}`
+  view.dispatch({
+    changes: { from, to, insert },
+    selection: {
+      anchor: from + prefix.length,
+      head: from + prefix.length + selected.length
+    }
+  })
+  view.focus()
+  return true
+}
+
 export function useCodeMirror(params: {
   note: Note | null
   enabled: boolean
+  livePreview: boolean
   isDark: boolean
   containerRef: React.RefObject<HTMLDivElement | null>
   previewRef: React.RefObject<HTMLDivElement | null>
   slashCommands: SlashCommandItem[]
   onChangeContent: (content: string) => void
+  onOpenWikiLink?: (title: string) => void
+  onOpenImageLightbox?: (src: string) => void
+  onEditTable?: (rawMarkdown: string, from: number, to: number) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }) {
-  const { note, enabled, isDark, containerRef, previewRef, slashCommands, onChangeContent, onToast } =
-    params
+  const {
+    note,
+    enabled,
+    livePreview,
+    isDark,
+    containerRef,
+    previewRef,
+    slashCommands,
+    onChangeContent,
+    onOpenWikiLink,
+    onOpenImageLightbox,
+    onEditTable,
+    onToast
+  } = params
 
   const viewRef = useRef<EditorView | null>(null)
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
@@ -200,6 +235,7 @@ export function useCodeMirror(params: {
       { key: 'Mod-b', run: (v) => wrapSelection(v, '**', '**', '加粗文本') },
       { key: 'Mod-i', run: (v) => wrapSelection(v, '*', '*', '斜体文本') },
       { key: 'Mod-e', run: (v) => wrapSelection(v, '`', '`', 'code') },
+      { key: 'Mod-Shift-c', run: (v) => insertCodeBlockAtCursor(v, 'ts') },
       { key: 'Mod-Shift-h', run: (v) => wrapSelection(v, '==', '==', '高亮内容') },
       { key: 'Mod-Shift-x', run: (v) => wrapSelection(v, '~~', '~~', '删除线') },
       {
@@ -212,6 +248,16 @@ export function useCodeMirror(params: {
       }
     ])
 
+    const livePreviewExt = livePreview
+      ? createLivePreviewExtension({
+          onOpenWikiLink,
+          onOpenImageLightbox,
+          onEditTable,
+          onToast: (m, k) => onToastRef.current(m, k),
+          isDark
+        })
+      : []
+
     const state = EditorState.create({
       doc: note.contentMd,
       extensions: [
@@ -222,9 +268,10 @@ export function useCodeMirror(params: {
         markdownShortcuts,
         keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
         markdown({ base: markdownLanguage, extensions: [GFM] }),
-        cmPlaceholder('开始书写，输入 / 插入内容'),
+        cmPlaceholder('开始书写，输入 / 插入内容，或点击顶部代码块直接编写代码'),
         tokenEditorTheme,
         syntaxHighlighting(tokenHighlightStyle),
+        livePreviewExt,
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -368,7 +415,7 @@ export function useCodeMirror(params: {
       view.destroy()
       viewRef.current = null
     }
-  }, [note?.id, note?.isDeleted, enabled, isDark])
+  }, [note?.id, note?.isDeleted, enabled, livePreview, isDark])
 
   // Sync external updates (e.g. remote sync reload) while preserving approximate line position
   useEffect(() => {

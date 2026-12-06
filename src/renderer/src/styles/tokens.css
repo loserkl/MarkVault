@@ -42,16 +42,27 @@
   --mv-radius-lg: 12px;
   --mv-radius-xl: 16px;
 
-  /* CodeMirror & Preview Tokens */
+  /* CodeMirror & Live Preview Code Card Tokens */
   --mv-cm-text: #1d1d1f;
   --mv-cm-heading: #1d1d1f;
   --mv-cm-emphasis: #3a3a3c;
   --mv-cm-muted: #8e8e93;
   --mv-cm-code: #c41a68;
-  --mv-cm-code-bg: rgba(0, 0, 0, 0.04);
+  --mv-cm-code-bg: rgba(0, 0, 0, 0.05);
   --mv-cm-selection: rgba(0, 122, 255, 0.16);
-  --mv-cm-active-line: rgba(0, 122, 255, 0.04);
+  --mv-cm-active-line: rgba(0, 122, 255, 0.035);
   --mv-cm-punct: #aeaeb2;
+  --mv-code-card-bg: #f6f8fa;
+  --mv-code-card-header-bg: #eef1f5;
+  --mv-code-card-border: rgba(0, 0, 0, 0.09);
+  --mv-code-card-text: #24292f;
+  --mv-hljs-keyword: #cf222e;
+  --mv-hljs-string: #0a3069;
+  --mv-hljs-comment: #6e7781;
+  --mv-hljs-number: #0550ae;
+  --mv-hljs-title: #8250df;
+  --mv-hljs-attr: #116329;
+  --mv-hljs-built-in: #953800;
 }
 
 .dark {
@@ -95,8 +106,19 @@
   --mv-cm-code: #ff69b4;
   --mv-cm-code-bg: rgba(255, 255, 255, 0.08);
   --mv-cm-selection: rgba(10, 132, 255, 0.34);
-  --mv-cm-active-line: rgba(10, 132, 255, 0.08);
+  --mv-cm-active-line: rgba(10, 132, 255, 0.06);
   --mv-cm-punct: #48484a;
+  --mv-code-card-bg: #16181d;
+  --mv-code-card-header-bg: #1e2128;
+  --mv-code-card-border: rgba(255, 255, 255, 0.1);
+  --mv-code-card-text: #e6edf3;
+  --mv-hljs-keyword: #ff7b72;
+  --mv-hljs-string: #a5d6ff;
+  --mv-hljs-comment: #8b949e;
+  --mv-hljs-number: #79c0ff;
+  --mv-hljs-title: #d2a8ff;
+  --mv-hljs-attr: #7ee787;
+  --mv-hljs-built-in: #ffa657;
 }
 
 /* Native macOS inactive window state: dim active sidebar & list highlights to calm gray */
