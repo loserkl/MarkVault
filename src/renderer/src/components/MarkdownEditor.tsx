@@ -1,15 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { EditorState, Compartment } from '@codemirror/state'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from '@codemirror/commands'
 import { search, searchKeymap, openSearchPanel } from '@codemirror/search'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
+import { GFM } from '@lezer/markdown'
 import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import {
   Bold,
   Italic,
   Strikethrough,
+  Underline,
   Heading1,
   Heading2,
   Heading3,
@@ -17,6 +19,7 @@ import {
   FileCode,
   Quote,
   List,
+  ListOrdered,
   CheckSquare,
   Table as TableIcon,
   Link as LinkIcon,
@@ -47,7 +50,13 @@ import {
   Star,
   Pin,
   Clock,
-  BookOpen
+  BookOpen,
+  History,
+  Undo2,
+  Redo2,
+  ChevronsUpDown,
+  ChevronDown,
+  HelpCircle
 } from 'lucide-react'
 import type { Folder, Note, NoteSummary } from '@shared/types'
 import {
@@ -56,6 +65,7 @@ import {
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdown'
 import { formatRelativeTime } from '../utils/format'
+import { TableBuilderModal } from './TableBuilderModal'
 
 export type EditorViewMode = 'split' | 'edit' | 'preview'
 export type EditorFontStyle = 'sans' | 'serif' | 'mono'
@@ -78,6 +88,9 @@ interface MarkdownEditorProps {
   onResolveConflict: (noteId: string, action: 'keep_as_normal' | 'delete') => Promise<void>
   onRestoreNote: (noteId: string) => Promise<void>
   onOpenWikiLink: (title: string) => Promise<void>
+  onOpenHistory: () => void
+  onOpenTemplates: () => void
+  onOpenHelp: () => void
   onSelectNote: (noteId: string) => void
   onToast: (msg: string) => void
 }
@@ -163,6 +176,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onResolveConflict,
   onRestoreNote,
   onOpenWikiLink,
+  onOpenHistory,
+  onOpenTemplates,
+  onOpenHelp,
   onSelectNote,
   onToast
 }) => {
@@ -171,6 +187,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [addingTag, setAddingTag] = useState(false)
   const [tagInput, setTagInput] = useState('')
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
+  const [tableModalOpen, setTableModalOpen] = useState(false)
+  const [insertMenuOpen, setInsertMenuOpen] = useState(false)
   const [typoMenuOpen, setTypoMenuOpen] = useState(false)
   const [fontStyle, setFontStyle] = useState<EditorFontStyle>(
     () => (localStorage.getItem('mv:fontStyle') as EditorFontStyle) || 'sans'
@@ -217,6 +235,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     }, 80)
     return () => clearTimeout(timer)
   }, [previewHtml, hasMermaid, isDark, viewMode])
+
+  // Close popovers on global window click
+  useEffect(() => {
+    const close = () => {
+      setTypoMenuOpen(false)
+      setInsertMenuOpen(false)
+    }
+    window.addEventListener('click', close)
+    return () => window.removeEventListener('click', close)
+  }, [])
 
   // Close Lightbox on Escape
   useEffect(() => {
@@ -592,9 +620,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         EditorView.lineWrapping,
         markdownShortcuts,
         keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-        markdown({ base: markdownLanguage }),
+        markdown({ base: markdownLanguage, extensions: [GFM] }),
         cmPlaceholder(
-          '开始写作... 输入 / 呼出斜杠命令菜单 · Cmd/Ctrl+V 粘贴截图 · 支持公式、Mermaid 与 [[双链]]'
+          '开始写作... 输入 / 呼出斜杠命令菜单 · 点「表格」可视化生成表格 · Cmd/Ctrl+V 粘贴截图'
         ),
         themeCompRef.current.of(themeExt),
         EditorView.editable.of(!note.isDeleted),
@@ -925,6 +953,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 <Star className={`w-3.5 h-3.5 ${note.isFavorite ? 'fill-current' : ''}`} />
               </button>
               <button
+                title="查看与恢复此笔记的历史版本快照"
+                onClick={onOpenHistory}
+                className="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors flex items-center gap-1"
+              >
+                <History className="w-3.5 h-3.5" />
+                历史
+              </button>
+              <button
                 title="复制为富文本（可直接粘贴至飞书/微信/邮件）"
                 onClick={() => void handleCopyRichText()}
                 className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
@@ -1023,21 +1059,44 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </div>
       </div>
 
-      {/* Sleek Minimal Formatting & View Toolbar */}
-      <div className="px-4 py-1.5 border-b border-slate-100 dark:border-slate-800/70 flex items-center justify-between gap-2 bg-[#fafbfc] dark:bg-[#11151e]/80 backdrop-blur-sm">
-        <div className="flex items-center gap-0.5 flex-wrap">
+      {/* Sleek Single-Row Studio Toolbar — explicit relative z-30 so popovers NEVER clip behind panes! */}
+      <div className="relative z-30 h-10 shrink-0 px-3.5 border-b border-slate-200/70 dark:border-slate-800/80 flex items-center justify-between gap-2 bg-[#fafbfc] dark:bg-[#11151e]">
+        <div className="flex items-center gap-0.5 min-w-0">
           {viewMode !== 'preview' && !note.isDeleted && (
             <>
-              <ToolbarBtn title="一级标题" onClick={() => insertLinePrefix('# ')}>
+              <ToolbarBtn
+                title="撤销 (Cmd/Ctrl + Z)"
+                onClick={() => {
+                  if (cmViewRef.current) {
+                    undo(cmViewRef.current)
+                    cmViewRef.current.focus()
+                  }
+                }}
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+              </ToolbarBtn>
+              <ToolbarBtn
+                title="重做 (Cmd/Ctrl + Shift + Z)"
+                onClick={() => {
+                  if (cmViewRef.current) {
+                    redo(cmViewRef.current)
+                    cmViewRef.current.focus()
+                  }
+                }}
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+              </ToolbarBtn>
+              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1 shrink-0" />
+              <ToolbarBtn title="一级标题 (# )" onClick={() => insertLinePrefix('# ')}>
                 <Heading1 className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <ToolbarBtn title="二级标题" onClick={() => insertLinePrefix('## ')}>
+              <ToolbarBtn title="二级标题 (## )" onClick={() => insertLinePrefix('## ')}>
                 <Heading2 className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <ToolbarBtn title="三级标题" onClick={() => insertLinePrefix('### ')}>
+              <ToolbarBtn title="三级标题 (### )" onClick={() => insertLinePrefix('### ')}>
                 <Heading3 className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1" />
+              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1 shrink-0" />
               <ToolbarBtn
                 title="加粗 (Cmd/Ctrl + B)"
                 onClick={() => insertSnippet('**', '**', '加粗文本')}
@@ -1051,13 +1110,19 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 <Italic className="w-3.5 h-3.5" />
               </ToolbarBtn>
               <ToolbarBtn
+                title="下划线 (<u>文本</u>)"
+                onClick={() => insertSnippet('<u>', '</u>', '下划线文本')}
+              >
+                <Underline className="w-3.5 h-3.5" />
+              </ToolbarBtn>
+              <ToolbarBtn
                 title="高亮荧光 (Cmd/Ctrl + Shift + H)"
                 onClick={() => insertSnippet('==', '==', '高亮重点')}
               >
                 <Highlighter className="w-3.5 h-3.5" />
               </ToolbarBtn>
               <ToolbarBtn
-                title="删除线"
+                title="删除线 (Cmd/Ctrl + Shift + X)"
                 onClick={() => insertSnippet('~~', '~~', '删除线')}
               >
                 <Strikethrough className="w-3.5 h-3.5" />
@@ -1068,56 +1133,155 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               >
                 <Code className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1" />
-              <ToolbarBtn title="引用" onClick={() => insertLinePrefix('> ')}>
+              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1 shrink-0 hidden md:block" />
+              <ToolbarBtn title="引用块 (> )" onClick={() => insertLinePrefix('> ')}>
                 <Quote className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <ToolbarBtn title="无序列表" onClick={() => insertLinePrefix('- ')}>
+              <ToolbarBtn title="无序列表 (- )" onClick={() => insertLinePrefix('- ')}>
                 <List className="w-3.5 h-3.5" />
               </ToolbarBtn>
-              <ToolbarBtn title="任务清单 (Cmd/Ctrl + L)" onClick={() => insertLinePrefix('- [ ] ')}>
+              <ToolbarBtn title="有序列表 (1. )" onClick={() => insertLinePrefix('1. ')}>
+                <ListOrdered className="w-3.5 h-3.5" />
+              </ToolbarBtn>
+              <ToolbarBtn title="任务待办清单 (Cmd/Ctrl + L)" onClick={() => insertLinePrefix('- [ ] ')}>
                 <CheckSquare className="w-3.5 h-3.5" />
               </ToolbarBtn>
+              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1 shrink-0" />
               <ToolbarBtn
-                title="代码块"
-                onClick={() => insertSnippet('\n```ts\n', '\n```\n', '// code')}
+                title="可视化表格编辑器（像 Excel 一样填格生成表格）"
+                label="表格"
+                onClick={() => setTableModalOpen(true)}
               >
-                <FileCode className="w-3.5 h-3.5" />
-              </ToolbarBtn>
-              <ToolbarBtn
-                title="表格"
-                onClick={() =>
-                  insertSnippet(
-                    '\n| 列 1 | 列 2 | 列 3 |\n| :--- | :--- | :--- |\n| 内容 | 内容 | 内容 |\n'
-                  )
-                }
-              >
-                <TableIcon className="w-3.5 h-3.5" />
+                <TableIcon className="w-3.5 h-3.5 text-indigo-500" />
               </ToolbarBtn>
               <ToolbarBtn
-                title="数学公式 (LaTeX)"
-                onClick={() => insertSnippet('\n$$\n', '\n$$\n', 'E = mc^2')}
+                title="插入本地图片（也支持 Cmd/Ctrl + V 直接粘贴截图）"
+                label="图片"
+                onClick={() => void handlePickImageButton()}
               >
-                <Sigma className="w-3.5 h-3.5" />
+                <ImageIcon className="w-3.5 h-3.5 text-emerald-500" />
               </ToolbarBtn>
-              <ToolbarBtn
-                title="Mermaid 图表"
-                onClick={() =>
-                  insertSnippet('\n```mermaid\nflowchart LR\n    A["开始"] --> B["完成"]\n```\n')
-                }
-              >
-                <GitFork className="w-3.5 h-3.5" />
-              </ToolbarBtn>
-              <ToolbarBtn
-                title="插入链接"
-                onClick={() => insertSnippet('[', '](https://)', '链接文字')}
-              >
-                <LinkIcon className="w-3.5 h-3.5" />
-              </ToolbarBtn>
-              <ToolbarBtn title="插入本地图片" onClick={() => void handlePickImageButton()}>
-                <ImageIcon className="w-3.5 h-3.5" />
-              </ToolbarBtn>
-              <div className="w-px h-3.5 bg-slate-200 dark:bg-slate-700/80 mx-1" />
+
+              {/* Grouped "+ 插入" Popover so toolbar NEVER wraps or overflows! */}
+              <div className="relative">
+                <button
+                  type="button"
+                  title="插入高级块（代码块 / 提示框 / 数学公式 / Mermaid 流程图 / 折叠块 / 超链接）"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setInsertMenuOpen((v) => !v)
+                    setTypoMenuOpen(false)
+                  }}
+                  className={`px-2 py-1 rounded-lg text-[11.5px] font-medium flex items-center gap-1 transition-colors ${
+                    insertMenuOpen
+                      ? 'bg-indigo-100 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-300'
+                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5 text-violet-500" />
+                  <span className="hidden lg:inline">插入</span>
+                  <ChevronDown className="w-3 h-3 opacity-60" />
+                </button>
+                {insertMenuOpen && (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute left-0 top-full mt-2 w-60 max-h-[70vh] overflow-y-auto rounded-2xl bg-white dark:bg-[#161b26] shadow-[0_16px_40px_-8px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_44px_rgba(0,0,0,0.65)] ring-1 ring-slate-900/8 dark:ring-white/10 p-1.5 z-40 text-xs space-y-0.5"
+                  >
+                    <InsertMenuItem
+                      icon={FileCode}
+                      iconColor="text-sky-500"
+                      label="代码块"
+                      desc="语法高亮 + 一键复制"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet('\n```ts\n', '\n```\n', '// code')
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={MessageSquareQuote}
+                      iconColor="text-emerald-500"
+                      label="彩色提示框 (Callout)"
+                      desc="重点提示 / 警告卡片"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet('\n> [!TIP]\n> ', '\n', '在这里输入重点提示内容')
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={Sigma}
+                      iconColor="text-indigo-500"
+                      label="LaTeX 数学公式"
+                      desc="离线 KaTeX 高清公式"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet('\n$$\n', '\n$$\n', 'E = mc^2')
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={GitFork}
+                      iconColor="text-violet-500"
+                      label="Mermaid 流程图"
+                      desc="流程图 / 时序图 / 架构图"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet(
+                          '\n```mermaid\nflowchart LR\n    A["开始"] --> B["处理"] --> C["完成"]\n```\n'
+                        )
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={ChevronsUpDown}
+                      iconColor="text-amber-500"
+                      label="折叠详情块"
+                      desc="点击展开收纳长内容"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet(
+                          '\n<details>\n<summary>点击展开详情</summary>\n\n',
+                          '\n\n</details>\n',
+                          '在这里输入需要折叠的内容...'
+                        )
+                      }}
+                    />
+                    <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                    <InsertMenuItem
+                      icon={LinkIcon}
+                      iconColor="text-blue-500"
+                      label="超链接"
+                      desc="[文字](https://)"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet('[', '](https://)', '链接文字')
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={FileSymlink}
+                      iconColor="text-indigo-500"
+                      label="双链笔记"
+                      desc="[[关联笔记标题]]"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        insertSnippet('[[', ']]', '笔记标题')
+                      }}
+                    />
+                    <InsertMenuItem
+                      icon={Calendar}
+                      iconColor="text-slate-500"
+                      label="当前日期时间"
+                      desc="插入此刻时间戳"
+                      onClick={() => {
+                        setInsertMenuOpen(false)
+                        const d = new Date()
+                        const pad = (n: number) => String(n).padStart(2, '0')
+                        insertSnippet(
+                          `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+                        )
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+
               <ToolbarBtn
                 title="文内查找与替换 (Cmd/Ctrl + F)"
                 onClick={() => {
@@ -1130,15 +1294,15 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           )}
         </div>
 
-        {/* View Mode + Typography + Outline + Zen Mode */}
+        {/* Right Controls: Typography + View Mode Segmented Pill + Outline + Zen Mode */}
         <div className="flex items-center gap-1.5 shrink-0">
-          {/* Typography Settings Popover */}
           <div className="relative">
             <button
-              title="阅读与编辑排版设置"
+              title="阅读与编辑排版设置（字体风格 / 字号）"
               onClick={(e) => {
                 e.stopPropagation()
                 setTypoMenuOpen((v) => !v)
+                setInsertMenuOpen(false)
               }}
               className={`p-1.5 rounded-lg transition-colors ${
                 typoMenuOpen
@@ -1151,11 +1315,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             {typoMenuOpen && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="absolute right-0 mt-1.5 w-56 p-3.5 rounded-xl bg-white dark:bg-slate-900 shadow-xl border border-slate-200 dark:border-slate-700 z-40 space-y-3 text-xs"
+                className="absolute right-0 top-full mt-2 w-60 p-4 rounded-2xl bg-white dark:bg-[#161b26] shadow-[0_16px_40px_-8px_rgba(15,23,42,0.22)] dark:shadow-[0_18px_44px_rgba(0,0,0,0.65)] ring-1 ring-slate-900/8 dark:ring-white/10 z-40 space-y-3.5 text-xs"
               >
                 <div>
-                  <div className="text-[11px] font-medium text-slate-400 mb-1.5">字体风格</div>
-                  <div className="grid grid-cols-3 gap-1">
+                  <div className="text-[11px] font-medium text-slate-400 mb-2">字体风格</div>
+                  <div className="grid grid-cols-3 gap-1.5">
                     {(
                       [
                         ['sans', '无衬线'],
@@ -1166,9 +1330,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                       <button
                         key={id}
                         onClick={() => setFontStyle(id)}
-                        className={`py-1.5 rounded-lg font-medium transition-colors ${
+                        className={`py-1.5 rounded-lg font-medium transition-all ${
                           fontStyle === id
-                            ? 'bg-indigo-600 text-white'
+                            ? 'bg-indigo-600 text-white shadow-sm'
                             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                         }`}
                       >
@@ -1178,9 +1342,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   </div>
                 </div>
                 <div>
-                  <div className="flex justify-between text-[11px] text-slate-400 mb-1">
+                  <div className="flex justify-between text-[11px] text-slate-400 mb-1.5">
                     <span>正文大小</span>
-                    <span className="font-mono">{fontSize}px</span>
+                    <span className="font-mono font-medium text-slate-600 dark:text-slate-300">
+                      {fontSize}px
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -1195,7 +1361,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             )}
           </div>
 
-          <div className="inline-flex rounded-lg bg-slate-200/70 dark:bg-slate-800/90 p-0.5 text-xs">
+          <div className="inline-flex rounded-lg bg-slate-200/75 dark:bg-slate-800/90 p-0.5 text-xs">
             <button
               title="纯源码编辑"
               onClick={() => setViewMode('edit')}
@@ -1254,7 +1420,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             onClick={onToggleZenMode}
             className={`p-1.5 rounded-lg transition-colors ${
               zenMode
-                ? 'bg-indigo-600 text-white'
+                ? 'bg-indigo-600 text-white shadow-sm'
                 : 'text-slate-500 hover:bg-slate-200/70 dark:hover:bg-slate-800'
             }`}
           >
@@ -1263,10 +1429,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </div>
       </div>
 
-      {/* Main Editor + Preview + Outline/Backlinks Area */}
+      {/* Main Editor + Preview + Outline/Backlinks Area — strictly z-10 below toolbar (z-30) */}
       <div
-        onClick={() => setTypoMenuOpen(false)}
-        className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
+        className={`relative z-10 flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
         style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
       >
         {viewMode !== 'preview' && (
@@ -1274,7 +1439,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             ref={cmContainerRef}
             className={`h-full min-w-0 overflow-hidden select-text ${
               viewMode === 'split'
-                ? 'w-1/2 border-r border-slate-100 dark:border-slate-800/80'
+                ? 'flex-1 basis-1/2 border-r border-slate-200/70 dark:border-slate-800/80'
                 : zenMode
                   ? 'flex-1 max-w-3xl mx-auto w-full'
                   : 'flex-1'
@@ -1287,18 +1452,57 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             ref={previewRef}
             onClick={(e) => void handlePreviewClick(e)}
             className={`h-full min-w-0 overflow-y-auto px-8 py-6 pb-32 scroll-smooth ${
-              viewMode === 'split' ? 'w-1/2 bg-[#fcfcfd] dark:bg-[#0b0e14]' : 'flex-1'
+              viewMode === 'split' ? 'flex-1 basis-1/2 bg-[#fafbfc] dark:bg-[#0b0e14]' : 'flex-1'
             }`}
           >
-            <article
-              className="markdown-preview max-w-[740px] mx-auto"
-              dangerouslySetInnerHTML={{ __html: previewHtml }}
-            />
+            {!note.contentMd.trim() ? (
+              <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center max-w-sm mx-auto space-y-4 select-none">
+                <div className="w-12 h-12 rounded-2xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-500 flex items-center justify-center">
+                  <Sparkles className="w-6 h-6" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                    在左侧开始书写，右侧将实时优雅排版
+                  </div>
+                  <p className="mt-1 text-xs text-slate-400 leading-relaxed">
+                    输入 <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800">/</code> 呼出快捷命令，或直接点击下方按钮快速开始
+                  </p>
+                </div>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    onClick={onOpenTemplates}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-violet-500" />
+                    从模板开始
+                  </button>
+                  <button
+                    onClick={() => setTableModalOpen(true)}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <TableIcon className="w-3.5 h-3.5 text-indigo-500" />
+                    可视化表格
+                  </button>
+                  <button
+                    onClick={onOpenHelp}
+                    className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-medium text-slate-700 dark:text-slate-200 flex items-center gap-1.5 shadow-sm transition-colors"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-emerald-500" />
+                    语法速查
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <article
+                className="markdown-preview max-w-[740px] mx-auto"
+                dangerouslySetInnerHTML={{ __html: previewHtml }}
+              />
+            )}
           </div>
         )}
 
         {showOutline && (
-          <aside className="w-60 shrink-0 h-full overflow-y-auto border-l border-slate-100 dark:border-slate-800/80 bg-[#fafbfc] dark:bg-[#11151e] p-4 space-y-6">
+          <aside className="w-56 shrink-0 h-full overflow-y-auto border-l border-slate-200/70 dark:border-slate-800/80 bg-[#f8f9fb] dark:bg-[#11151e] p-4 space-y-6">
             <div>
               <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2.5">
                 文档大纲
@@ -1420,11 +1624,30 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </div>
       )}
 
+      {/* Visual Table Builder Modal */}
+      <TableBuilderModal
+        open={tableModalOpen}
+        onClose={() => setTableModalOpen(false)}
+        onInsert={(mdTable) => {
+          const view = cmViewRef.current
+          if (view) {
+            const { from, to } = view.state.selection.main
+            view.dispatch({
+              changes: { from, to, insert: mdTable },
+              selection: { anchor: from + mdTable.length }
+            })
+            view.focus()
+          } else if (note) {
+            onChangeContent(`${note.contentMd}${mdTable}`)
+          }
+        }}
+      />
+
       {/* Fullscreen Image Lightbox */}
       {lightboxSrc && (
         <div
           onClick={() => setLightboxSrc(null)}
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out"
+          className="fixed inset-0 z-[60] bg-slate-950/80 backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out"
         >
           <button
             onClick={() => setLightboxSrc(null)}
@@ -1446,15 +1669,41 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
 const ToolbarBtn: React.FC<{
   title: string
+  label?: string
   onClick: () => void
   children: React.ReactNode
-}> = ({ title, onClick, children }) => (
+}> = ({ title, label, onClick, children }) => (
   <button
     type="button"
     title={title}
     onClick={onClick}
-    className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors"
+    className={`shrink-0 rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white transition-colors flex items-center gap-1 ${
+      label ? 'px-2 py-1 text-[11.5px] font-medium' : 'p-1.5'
+    }`}
   >
     {children}
+    {label && <span className="hidden xl:inline">{label}</span>}
+  </button>
+)
+
+const InsertMenuItem: React.FC<{
+  icon: React.FC<{ className?: string }>
+  iconColor: string
+  label: string
+  desc: string
+  onClick: () => void
+}> = ({ icon: Icon, iconColor, label, desc, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className="w-full px-2.5 py-2 rounded-xl text-left hover:bg-slate-100 dark:hover:bg-slate-800/80 flex items-center gap-2.5 transition-colors"
+  >
+    <div className="w-7 h-7 rounded-lg bg-slate-100 dark:bg-slate-800 flex items-center justify-center shrink-0">
+      <Icon className={`w-3.5 h-3.5 ${iconColor}`} />
+    </div>
+    <div className="min-w-0 flex-1">
+      <div className="font-medium text-slate-800 dark:text-slate-100 truncate">{label}</div>
+      <div className="text-[10.5px] text-slate-400 truncate">{desc}</div>
+    </div>
   </button>
 )

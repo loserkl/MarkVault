@@ -196,6 +196,50 @@ function richInlinePlugin(md: MarkdownIt): void {
     const title = tokens[idx].content
     return `<a href="#" class="md-wikilink" data-wikilink="${escapeAttr(title)}">${md.utils.escapeHtml(title)}</a>`
   }
+
+  // ^superscript^
+  md.inline.ruler.after('wikilink', 'sup_inline', (state, silent) => {
+    const start = state.pos
+    if (state.src[start] !== '^' || state.src[start + 1] === '^' || state.src[start + 1] === ' ')
+      return false
+    const end = state.src.indexOf('^', start + 1)
+    if (end === -1 || end === start + 1) return false
+    const inner = state.src.slice(start + 1, end)
+    if (inner.includes('\n') || inner.includes(' ')) return false
+    if (!silent) {
+      const token = state.push('sup_inline', 'sup', 0)
+      token.content = inner
+    }
+    state.pos = end + 1
+    return true
+  })
+  md.renderer.rules.sup_inline = (tokens, idx) =>
+    `<sup>${md.utils.escapeHtml(tokens[idx].content)}</sup>`
+
+  // ~subscript~ (single tilde only, never clash with ~~strikethrough~~)
+  md.inline.ruler.after('sup_inline', 'sub_inline', (state, silent) => {
+    const start = state.pos
+    if (
+      state.src[start] !== '~' ||
+      state.src[start + 1] === '~' ||
+      state.src[start - 1] === '~' ||
+      state.src[start + 1] === ' '
+    ) {
+      return false
+    }
+    const end = state.src.indexOf('~', start + 1)
+    if (end === -1 || end === start + 1 || state.src[end + 1] === '~') return false
+    const inner = state.src.slice(start + 1, end)
+    if (inner.includes('\n') || inner.includes(' ')) return false
+    if (!silent) {
+      const token = state.push('sub_inline', 'sub', 0)
+      token.content = inner
+    }
+    state.pos = end + 1
+    return true
+  })
+  md.renderer.rules.sub_inline = (tokens, idx) =>
+    `<sub>${md.utils.escapeHtml(tokens[idx].content)}</sub>`
 }
 
 /**
@@ -322,8 +366,14 @@ export function renderMarkdownWithToc(markdown: string): {
     return defaultImage(tokens, idx, options, env, self)
   }
 
-  let html = md.render(markdown || '')
-  html = transformCallouts(html)
+  let html = ''
+  try {
+    html = md.render(markdown || '')
+    html = transformCallouts(html)
+  } catch (err) {
+    console.error('[MarkVault markdown render error]', err)
+    html = `<div class="md-callout md-callout-warning"><div class="md-callout-title">渲染已降级保护</div><div class="md-callout-body"><p>文档中包含特殊语法导致预览异常，原文完全无损，请在源码区检查。</p></div></div><pre>${md.utils.escapeHtml(markdown || '')}</pre>`
+  }
 
   // Also rewrite raw <img src="assets/..."> in HTML blocks
   html = html.replace(/src="(?:\.\/)?(assets\/[^"]+)"/gi, 'src="vault-asset://vault/$1"')

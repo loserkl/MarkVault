@@ -12,12 +12,18 @@ import {
   Trash2,
   Minimize2,
   RefreshCw,
-  ShieldCheck
+  ShieldCheck,
+  Download,
+  Upload,
+  RotateCcw,
+  Activity
 } from 'lucide-react'
 import type {
   AppConfig,
   GitAuthType,
   GitConfig,
+  HealthCheckReport,
+  LocalBackupInfo,
   SyncLog,
   ThemeMode,
   VaultStats
@@ -52,6 +58,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [tokenInput, setTokenInput] = useState('')
   const [stats, setStats] = useState<VaultStats | null>(null)
   const [logs, setLogs] = useState<SyncLog[]>([])
+  const [backups, setBackups] = useState<LocalBackupInfo[]>([])
+  const [health, setHealth] = useState<HealthCheckReport | null>(null)
+  const [checkingHealth, setCheckingHealth] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
   const [testing, setTesting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -69,16 +78,81 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const loadAll = async () => {
     try {
-      const [g, s, l] = await Promise.all([
+      const [g, s, l, b] = await Promise.all([
         window.api.getGitConfig(),
         window.api.getVaultStats(),
-        window.api.listSyncLogs()
+        window.api.listSyncLogs(),
+        window.api.listLocalBackups()
       ])
       setGitCfg(g)
       setStats(s)
       setLogs(l)
+      setBackups(b)
     } catch {
       // ignore
+    }
+  }
+
+  const handleRunHealthCheck = async () => {
+    setCheckingHealth(true)
+    try {
+      const rep = await window.api.runHealthCheck()
+      setHealth(rep)
+      onToast(rep.ok ? '体检完成：SQLite 数据库与附件 100% 健康' : '体检发现异常，请查看下方详情')
+    } catch (err) {
+      onToast(`体检失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setCheckingHealth(false)
+    }
+  }
+
+  const handleCreateBackup = async () => {
+    setMaintaining(true)
+    try {
+      const b = await window.api.createLocalBackup()
+      onToast(`已创建本地安全备份: ${b.fileName}`)
+      await loadAll()
+    } catch (err) {
+      onToast(`备份失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setMaintaining(false)
+    }
+  }
+
+  const handleExportSqliteBackup = async () => {
+    setMaintaining(true)
+    try {
+      const res = await window.api.exportSqliteBackup()
+      if (res) {
+        onToast(`已导出完整 SQLite 备份 (${formatBytes(res.sizeBytes)}): ${res.filePath}`)
+      }
+    } catch (err) {
+      onToast(`导出失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setMaintaining(false)
+    }
+  }
+
+  const handleRestoreBackup = async (specificPath?: string, label?: string) => {
+    if (
+      !window.confirm(
+        `确定要恢复${label ? `备份「${label}」` : '所选 SQLite 备份文件'}吗？\n\n系统会先校验备份文件完整性，并在覆盖前自动备份当前数据库，确保可随时回退。`
+      )
+    ) {
+      return
+    }
+    setMaintaining(true)
+    try {
+      const res = await window.api.restoreSqliteBackup(specificPath)
+      if (res) {
+        onToast('数据库已安全恢复并刷新索引！')
+        await loadAll()
+        await onStatsRefresh()
+      }
+    } catch (err) {
+      onToast(`恢复失败: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setMaintaining(false)
     }
   }
 
@@ -182,9 +256,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setTab(id)
         if (id === 'logs' || id === 'storage') void loadAll()
       }}
-      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors ${
+      className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-all ${
         tab === id
-          ? 'bg-blue-600 text-white'
+          ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-600/20'
           : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
       }`}
     >
@@ -196,7 +270,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] bg-slate-950/50 backdrop-blur-[3px] flex items-center justify-center p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -241,10 +315,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           <div className="flex-1 overflow-y-auto p-5">
             {tab === 'git' && (
               <form onSubmit={handleSaveGit} className="space-y-4 text-sm">
-                <div className="p-3 rounded-xl bg-blue-50/80 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900/60 text-xs text-blue-800 dark:text-blue-200 leading-relaxed">
-                  每次同步前会自动通过 SQLite <code>VACUUM INTO</code> 生成事务级一致快照{' '}
-                  <code>data/notes.sqlite</code> 并随 <code>assets/</code> 图片一起提交推送至
-                  Gitee / GitHub；多电脑并发修改时内置<strong>行级自动合并引擎</strong>防止丢笔记。
+                <div className="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 text-xs text-indigo-800 dark:text-indigo-200 leading-relaxed space-y-1.5">
+                  <div>
+                    每次同步前会自动通过 SQLite <code>VACUUM INTO</code> 生成并校验事务一致快照{' '}
+                    <code>data/notes.sqlite</code>，随 <code>assets/</code> 图片一起推送至 Gitee / GitHub。
+                  </div>
+                  <details className="text-[11px] text-indigo-700 dark:text-indigo-300">
+                    <summary className="cursor-pointer font-semibold select-none">
+                      新手指引：30 秒获取 Gitee / GitHub 私人令牌（点击展开）
+                    </summary>
+                    <ol className="list-decimal pl-4 mt-1.5 space-y-1">
+                      <li>在 Gitee 新建一个<strong>私有仓库</strong>（例如 <code>my-notes</code>），复制仓库 HTTPS 地址填到下方。</li>
+                      <li>打开 Gitee 右上角头像 → 设置 → 安全设置 → <strong>私人令牌</strong> → 生成新令牌（勾选 <code>projects</code> 权限）并复制。</li>
+                      <li>下方认证方式选「HTTPS + 私人令牌」，填你的 Gitee 账号名和刚才复制的令牌，点「测试连接」通过后保存即可！</li>
+                    </ol>
+                  </details>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -354,13 +439,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         后台按固定周期 + 停止编辑后自动提交并推送（无改动不产生空提交）
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={gitCfg.autoSyncEnabled}
-                      onChange={(e) =>
-                        setGitCfg({ ...gitCfg, autoSyncEnabled: e.target.checked })
-                      }
-                      className="w-4 h-4 accent-blue-600"
+                      onChange={(checked) => setGitCfg({ ...gitCfg, autoSyncEnabled: checked })}
                     />
                   </div>
 
@@ -415,11 +496,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         关闭客户端前若检测到新修改，快速提交并推送（6 秒超时保护）
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={gitCfg.syncOnQuit}
-                      onChange={(e) => setGitCfg({ ...gitCfg, syncOnQuit: e.target.checked })}
-                      className="w-4 h-4 accent-blue-600"
+                      onChange={(checked) => setGitCfg({ ...gitCfg, syncOnQuit: checked })}
                     />
                   </div>
 
@@ -432,13 +511,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         开启后除 data/notes.sqlite 外，还会同步纯文本 Markdown，方便在 Gitee/GitHub 网页直接阅读
                       </div>
                     </div>
-                    <input
-                      type="checkbox"
+                    <ToggleSwitch
                       checked={gitCfg.mirrorExportsMd}
-                      onChange={(e) =>
-                        setGitCfg({ ...gitCfg, mirrorExportsMd: e.target.checked })
-                      }
-                      className="w-4 h-4 accent-blue-600"
+                      onChange={(checked) => setGitCfg({ ...gitCfg, mirrorExportsMd: checked })}
                     />
                   </div>
 
@@ -517,7 +592,125 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <StatCard label=".git 历史体积" value={formatBytes(stats.gitBytes)} />
                 </div>
 
-                <div className="space-y-3 pt-2">
+                {/* Data Integrity & Backup Protection Panel */}
+                <div className="p-4 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/20 space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                        <ShieldCheck className="w-4 h-4" />
+                        数据安全与完整性体检（防损坏保障）
+                      </div>
+                      <div className="text-[11px] text-slate-500 mt-0.5">
+                        自动执行 SQLite <code>PRAGMA integrity_check</code> 校验工作库、同步快照、索引库及图片断链
+                      </div>
+                    </div>
+                    <button
+                      disabled={checkingHealth}
+                      onClick={() => void handleRunHealthCheck()}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white disabled:opacity-50 flex items-center gap-1.5 shrink-0 shadow-sm"
+                    >
+                      {checkingHealth ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Activity className="w-3.5 h-3.5" />
+                      )}
+                      立即体检
+                    </button>
+                  </div>
+
+                  {health && (
+                    <div className="p-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[11.5px] space-y-1.5">
+                      <div className="flex justify-between">
+                        <span>工作数据库 (working.sqlite)</span>
+                        <span className={health.workingDbOk ? 'text-emerald-600 font-medium' : 'text-rose-600 font-medium'}>
+                          {health.workingDbOk ? '✓ 健康 (ok)' : `✗ 异常: ${health.workingDbDetail}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Git 同步快照 (data/notes.sqlite)</span>
+                        <span className={health.snapshotDbOk ? 'text-emerald-600 font-medium' : 'text-rose-600 font-medium'}>
+                          {health.snapshotDbOk ? `✓ ${health.snapshotDbDetail}` : `✗ 异常: ${health.snapshotDbDetail}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>全文搜索库 (search_fts.sqlite)</span>
+                        <span className={health.searchDbOk ? 'text-emerald-600 font-medium' : 'text-rose-600 font-medium'}>
+                          {health.searchDbOk ? '✓ 健康 (ok)' : `✗ 异常: ${health.searchDbDetail}`}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>图片附件引用检查</span>
+                        <span className={health.missingAssetPaths.length === 0 ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
+                          {health.missingAssetPaths.length === 0
+                            ? '✓ 全部完整，无断链'
+                            : `发现 ${health.missingAssetPaths.length} 个缺失图片文件`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex items-center flex-wrap gap-2 pt-1">
+                    <button
+                      disabled={maintaining}
+                      onClick={() => void handleCreateBackup()}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                    >
+                      <Database className="w-3.5 h-3.5 text-indigo-500" />
+                      立即创建本地快照备份
+                    </button>
+                    <button
+                      disabled={maintaining}
+                      onClick={() => void handleExportSqliteBackup()}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5 text-emerald-500" />
+                      导出独立 .sqlite 备份
+                    </button>
+                    <button
+                      disabled={maintaining}
+                      onClick={() => void handleRestoreBackup()}
+                      className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-amber-50 dark:hover:bg-amber-950/40 flex items-center gap-1.5"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-amber-500" />
+                      从外部 .sqlite 恢复
+                    </button>
+                  </div>
+
+                  {backups.length > 0 && (
+                    <div className="pt-1 space-y-1.5">
+                      <div className="text-[11px] font-medium text-slate-500">
+                        本地自动滚动安全备份（保留最近 12 份，位于 .local/backups/）：
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1">
+                        {backups.map((b) => (
+                          <div
+                            key={b.fileName}
+                            className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-mono text-slate-600 dark:text-slate-300 truncate">
+                              {b.fileName}
+                            </span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-slate-400 tabular-nums">
+                                {formatBytes(b.sizeBytes)}
+                              </span>
+                              <button
+                                disabled={maintaining}
+                                onClick={() => void handleRestoreBackup(b.fullPath, b.fileName)}
+                                className="px-2 py-0.5 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300 hover:bg-indigo-100 flex items-center gap-1 font-medium"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                恢复
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-3 pt-1">
                   <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
                     <div>
                       <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
@@ -714,10 +907,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }
 
 const StatCard: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800">
+  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800">
     <div className="text-[11px] text-slate-400">{label}</div>
     <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
       {value}
     </div>
   </div>
+)
+
+const ToggleSwitch: React.FC<{ checked: boolean; onChange: (checked: boolean) => void }> = ({
+  checked,
+  onChange
+}) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    onClick={() => onChange(!checked)}
+    className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+      checked ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-700'
+    }`}
+  >
+    <span
+      className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+        checked ? 'translate-x-4' : 'translate-x-0'
+      }`}
+    />
+  </button>
 )

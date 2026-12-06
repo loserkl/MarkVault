@@ -7,10 +7,13 @@ import type {
   GitAuthType,
   GitConfig,
   GitConfigUpdate,
+  HealthCheckReport,
   ImportResult,
+  LocalBackupInfo,
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteVersion,
   OrphanCleanupResult,
   SearchResult,
   SyncLog,
@@ -37,6 +40,13 @@ export const api = {
   getVaultStats: (): Promise<VaultStats> => ipcRenderer.invoke('vault:stats'),
   cleanupOrphanAttachments: (): Promise<OrphanCleanupResult> =>
     ipcRenderer.invoke('vault:cleanup-orphans'),
+  runHealthCheck: (): Promise<HealthCheckReport> => ipcRenderer.invoke('vault:health-check'),
+  listLocalBackups: (): Promise<LocalBackupInfo[]> => ipcRenderer.invoke('vault:list-backups'),
+  createLocalBackup: (): Promise<LocalBackupInfo> => ipcRenderer.invoke('vault:create-backup'),
+  exportSqliteBackup: (): Promise<{ filePath: string; sizeBytes: number } | null> =>
+    ipcRenderer.invoke('vault:export-sqlite-backup'),
+  restoreSqliteBackup: (specificPath?: string): Promise<{ restoredFrom: string } | null> =>
+    ipcRenderer.invoke('vault:restore-sqlite-backup', specificPath),
 
   // Folders
   listFolders: (): Promise<Folder[]> => ipcRenderer.invoke('folders:list'),
@@ -46,7 +56,7 @@ export const api = {
     ipcRenderer.invoke('folders:rename', id, name),
   deleteFolder: (id: string): Promise<boolean> => ipcRenderer.invoke('folders:delete', id),
 
-  // Notes
+  // Notes & Version History
   listNotes: (filter: NoteQueryFilter): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:list', filter),
   getNote: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:get', id),
@@ -84,6 +94,12 @@ export const api = {
     ipcRenderer.invoke('notes:open-or-create-by-title', title, folderId),
   writeRichClipboard: (html: string, text: string): Promise<boolean> =>
     ipcRenderer.invoke('clipboard:write-rich', html, text),
+  listNoteVersions: (noteId: string): Promise<NoteVersion[]> =>
+    ipcRenderer.invoke('notes:list-versions', noteId),
+  saveNoteVersion: (noteId: string, reason?: string): Promise<NoteVersion> =>
+    ipcRenderer.invoke('notes:save-version', noteId, reason),
+  restoreNoteVersion: (noteId: string, versionId: number): Promise<Note> =>
+    ipcRenderer.invoke('notes:restore-version', noteId, versionId),
 
   // Tags
   listTags: (): Promise<Tag[]> => ipcRenderer.invoke('tags:list'),
@@ -91,6 +107,8 @@ export const api = {
     ipcRenderer.invoke('tags:create-and-attach', noteId, tagName, color),
   detachTag: (noteId: string, tagId: string): Promise<boolean> =>
     ipcRenderer.invoke('tags:detach', noteId, tagId),
+  renameTag: (tagId: string, newName: string, color?: string): Promise<Tag> =>
+    ipcRenderer.invoke('tags:rename', tagId, newName, color),
   deleteTag: (tagId: string): Promise<boolean> => ipcRenderer.invoke('tags:delete', tagId),
 
   // Attachments
@@ -102,9 +120,17 @@ export const api = {
     ipcRenderer.invoke('attachments:save-buffer', dataBase64, originalName, mimeType),
   pickAndSaveImages: (): Promise<Attachment[]> => ipcRenderer.invoke('attachments:pick-and-save'),
 
-  // Import & Export
+  // Multi-Format Import & Export
+  importAnyDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:any-dialog', targetFolderId),
   importWordDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
     ipcRenderer.invoke('import:word-dialog', targetFolderId),
+  importExcelDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:excel-dialog', targetFolderId),
+  importPdfDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:pdf-dialog', targetFolderId),
+  importHtmlRtfDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:html-rtf-dialog', targetFolderId),
   importMdFilesDialog: (
     targetFolderId: string | null,
     localizeRemoteImages?: boolean
@@ -122,7 +148,7 @@ export const api = {
     ipcRenderer.invoke('import:dropped-paths', filePaths, targetFolderId),
   exportNote: (
     noteId: string,
-    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf'
+    format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv'
   ): Promise<{ filePath: string } | null> => ipcRenderer.invoke('export:note', noteId, format),
   exportVaultZip: (
     folderId: string | null

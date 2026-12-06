@@ -3,12 +3,18 @@ import path from 'path'
 import os from 'os'
 import { execFileSync } from 'child_process'
 import { afterEach, describe, expect, it } from 'vitest'
+import * as XLSX from 'xlsx'
 import { VaultDatabase } from '../src/main/core/database'
 import {
+  exportNoteTablesToCsvFile,
   exportNoteToDocxFile,
   exportNoteToHtmlFile,
   exportNoteToMarkdownFile,
+  exportNoteToTxtFile,
   exportToMarkdownZip,
+  importAnySupportedPaths,
+  importExcelOrCsvFiles,
+  importHtmlFiles,
   importMarkdownFiles,
   importMarkdownFolder,
   importWordFiles
@@ -330,3 +336,128 @@ describe('GitSyncService: Real Git Sync, New-Machine Clone & Row-Level SQLite Au
     }
   })
 })
+
+describe('Multi-Format Import/Export & Zero-Corruption Disaster Recovery', () => {
+  it('imports Excel (.xlsx), HTML with local image, exports TXT/CSV, and isolates corrupted import files safely', async () => {
+    const vaultDir = makeTempDir('multi-fmt-vault')
+    const srcDir = makeTempDir('multi-fmt-src')
+    const outDir = makeTempDir('multi-fmt-out')
+    const db = new VaultDatabase(vaultDir, 'MacBook')
+
+    try {
+      // 1. Create a real multi-sheet .xlsx file and import it
+      const wb = XLSX.utils.book_new()
+      const ws = XLSX.utils.aoa_to_sheet([
+        ['任务', '负责人', '进度'],
+        ['需求梳理', '张三', '100%'],
+        ['上线发布', '李四', '进行中']
+      ])
+      XLSX.utils.book_append_sheet(wb, ws, '排期表')
+      const xlsxPath = path.join(srcDir, '项目排期.xlsx')
+      XLSX.writeFile(wb, xlsxPath)
+
+      const excelRes = await importExcelOrCsvFiles(db, [xlsxPath], null)
+      expect(excelRes.importedNotes.length).toBe(1)
+      const excelNote = db.getNote(excelRes.importedNotes[0].id)!
+      expect(excelNote.contentMd).toContain('| 任务 | 负责人 | 进度 |')
+      expect(excelNote.contentMd).toContain('| 需求梳理 | 张三 | 100% |')
+
+      // 2. Export tables from that note back to CSV (Excel UTF-8 BOM) & plain TXT
+      const csvPath = path.join(outDir, 'tables.csv')
+      const csvStats = exportNoteTablesToCsvFile(db, excelNote.id, csvPath)
+      expect(csvStats.tableCount).toBe(1)
+      expect(csvStats.rowCount).toBe(3)
+      const csvText = fs.readFileSync(csvPath, 'utf8')
+      expect(csvText.charCodeAt(0)).toBe(0xfeff) // UTF-8 BOM for Chinese Excel
+      expect(csvText).toContain('需求梳理,张三,100%')
+
+      const txtPath = path.join(outDir, 'plain.txt')
+      exportNoteToTxtFile(db, excelNote.id, txtPath)
+      expect(fs.readFileSync(txtPath, 'utf8')).toContain('项目排期')
+
+      // 3. Import HTML with local relative image
+      fs.writeFileSync(path.join(srcDir, 'banner.png'), TINY_PNG_BUFFER)
+      const htmlPath = path.join(srcDir, 'article.html')
+      fs.writeFileSync(
+        htmlPath,
+        `<html><head><title>网页摘录</title></head><body><h1>重点内容</h1><p>正文段落</p><img src="./banner.png" alt="配图"/></body></html>`,
+        'utf8'
+      )
+      const htmlRes = await importHtmlFiles(db, [htmlPath], null)
+      expect(htmlRes.importedNotes.length).toBe(1)
+      expect(htmlRes.extractedImages).toBe(1)
+      const htmlNote = db.getNote(htmlRes.importedNotes[0].id)!
+      expect(htmlNote.title).toBe('网页摘录')
+      expect(htmlNote.contentMd).toMatch(/!\[配图\]\(assets\//)
+
+      // 4. Corrupted input files must NEVER crash or corrupt database
+      const badDocx = path.join(srcDir, 'broken.docx')
+      const badPdf = path.join(srcDir, 'broken.pdf')
+      fs.writeFileSync(badDocx, 'not-a-valid-zip-docx')
+      fs.writeFileSync(badPdf, 'not-a-valid-pdf')
+      const badRes = await importAnySupportedPaths(db, [badDocx, badPdf], null)
+      expect(badRes.importedNotes.length).toBe(0)
+      expect(badRes.warnings.length).toBeGreaterThanOrEqual(2)
+      expect(db.runHealthCheck().ok).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('auto-recovers cleanly when working.sqlite is corrupted, supports note version rollback, and blocks bad backups', () => {
+    const vaultDir = makeTempDir('disaster-vault')
+    const backupOutDir = makeTempDir('disaster-backup')
+
+    let db = new VaultDatabase(vaultDir, 'MacBook')
+    const note = db.createNote({
+      title: '核心机密文档',
+      contentMd: '第一版重要内容'
+    })
+    const v1 = db.saveManualNoteVersion(note.id, '初始定稿')
+    db.updateNote(note.id, { contentMd: '第二版被误改的内容' })
+
+    // Verify note revision history rollback (and automatic pre-restore snapshot protection)
+    const restoredNote = db.restoreNoteVersion(note.id, v1.id)
+    expect(restoredNote.contentMd).toBe('第一版重要内容')
+    const versions = db.listNoteVersions(note.id)
+    expect(versions.some((v) => v.reason === '恢复前自动保护')).toBe(true)
+
+    // Verify health check & manual backup export
+    const health = db.runHealthCheck()
+    expect(health.ok).toBe(true)
+    expect(health.backupCount).toBeGreaterThanOrEqual(1)
+
+    const exportedBackup = path.join(backupOutDir, 'safe-backup.sqlite')
+    db.exportDatabaseBackup(exportedBackup)
+    expect(fs.existsSync(exportedBackup)).toBe(true)
+
+    // Verify restoring a corrupted external backup file is safely rejected!
+    const fakeBadBackup = path.join(backupOutDir, 'corrupted.sqlite')
+    fs.writeFileSync(fakeBadBackup, 'CORRUPTED GARBAGE BYTES')
+    expect(() => db.restoreFromSqliteBackup(fakeBadBackup)).toThrow(/拒绝恢复/)
+
+    // Generate verified snapshot and close DB
+    db.createSnapshot(true)
+    db.close()
+
+    // Simulate catastrophic disk corruption on .local/working.sqlite!
+    fs.writeFileSync(path.join(vaultDir, '.local', 'working.sqlite'), 'BROKEN_POWER_LOSS_DATA')
+
+    // Re-opening VaultDatabase MUST auto-quarantine and auto-recover 100% intact!
+    db = new VaultDatabase(vaultDir, 'MacBook')
+    try {
+      const recovered = db.getNote(note.id)
+      expect(recovered).not.toBeNull()
+      expect(recovered?.title).toBe('核心机密文档')
+      expect(recovered?.contentMd).toBe('第一版重要内容')
+      expect(db.runHealthCheck().ok).toBe(true)
+
+      // Confirm corrupted file was safely quarantined (not silently wiped)
+      const localFiles = fs.readdirSync(path.join(vaultDir, '.local'))
+      expect(localFiles.some((f) => f.startsWith('working.corrupted-'))).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+})
+

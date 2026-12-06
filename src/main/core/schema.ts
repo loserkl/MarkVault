@@ -108,6 +108,18 @@ CREATE TABLE IF NOT EXISTS sync_logs (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sync_logs_time ON sync_logs(synced_at DESC);
+
+CREATE TABLE IF NOT EXISTS note_versions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  note_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  content_md TEXT NOT NULL,
+  word_count INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT 'auto',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, created_at DESC);
 `
 
 export const VAULT_GITIGNORE_CONTENT = `# MarkVault local runtime files (never commit to Git)

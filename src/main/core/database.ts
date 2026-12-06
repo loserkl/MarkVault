@@ -6,9 +6,12 @@ import { ulid } from 'ulid'
 import type {
   Attachment,
   Folder,
+  HealthCheckReport,
+  LocalBackupInfo,
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteVersion,
   OrphanCleanupResult,
   SearchResult,
   SyncLog,
@@ -41,6 +44,7 @@ export interface VaultPaths {
   assetsDir: string
   exportsDir: string
   localDir: string
+  backupsDir: string
   workingDb: string
   searchDb: string
   gitignore: string
@@ -57,9 +61,52 @@ export function getVaultPaths(vaultRoot: string): VaultPaths {
     assetsDir: path.join(root, 'assets'),
     exportsDir: path.join(root, 'exports'),
     localDir,
+    backupsDir: path.join(localDir, 'backups'),
     workingDb: path.join(localDir, 'working.sqlite'),
     searchDb: path.join(localDir, 'search_fts.sqlite'),
     gitignore: path.join(root, '.gitignore')
+  }
+}
+
+/**
+ * Safely verify a SQLite file's structural integrity without mutating it.
+ */
+export function verifySqliteFile(
+  dbPath: string,
+  fullCheck = false,
+  requireCoreTables = false
+): { ok: boolean; detail: string } {
+  if (!fs.existsSync(dbPath)) {
+    return { ok: false, detail: '文件不存在' }
+  }
+  let testDb: Database.Database | null = null
+  try {
+    testDb = new Database(dbPath, { readonly: true, fileMustExist: true })
+    const rows = testDb.pragma(fullCheck ? 'integrity_check' : 'quick_check') as Array<
+      Record<string, string>
+    >
+    const values = rows.map((r) => Object.values(r)[0])
+    if (values.length === 0 || values.some((v) => v !== 'ok')) {
+      return { ok: false, detail: values.join('; ') || '完整性校验失败' }
+    }
+    if (requireCoreTables) {
+      const tables = testDb
+        .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
+        .all() as Array<{ name: string }>
+      const names = new Set(tables.map((t) => t.name))
+      if (!names.has('notes') || !names.has('folders')) {
+        return { ok: false, detail: '缺少核心业务表 (notes/folders)，不是有效的 MarkVault 数据库' }
+      }
+    }
+    return { ok: true, detail: 'ok' }
+  } catch (err) {
+    return { ok: false, detail: err instanceof Error ? err.message : String(err) }
+  } finally {
+    try {
+      testDb?.close()
+    } catch {
+      // ignore
+    }
   }
 }
 
@@ -123,14 +170,52 @@ export class VaultDatabase {
     fs.mkdirSync(this.paths.dataDir, { recursive: true })
     fs.mkdirSync(this.paths.assetsDir, { recursive: true })
     fs.mkdirSync(this.paths.localDir, { recursive: true })
+    fs.mkdirSync(this.paths.backupsDir, { recursive: true })
 
     if (!fs.existsSync(this.paths.gitignore)) {
       fs.writeFileSync(this.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
     }
 
-    // If cloned from Git (snapshot exists, working DB doesn't exist yet), bootstrap working DB from snapshot
-    if (!fs.existsSync(this.paths.workingDb) && fs.existsSync(this.paths.snapshotDb)) {
-      fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
+    // Self-healing guard: if working.sqlite exists but fails SQLite quick_check (e.g. sudden power loss),
+    // quarantine it safely (never delete!) and auto-recover from verified snapshot or rolling backups.
+    if (fs.existsSync(this.paths.workingDb)) {
+      const check = verifySqliteFile(this.paths.workingDb, false)
+      if (!check.ok) {
+        const quarantine = path.join(
+          this.paths.localDir,
+          `working.corrupted-${Date.now()}.sqlite`
+        )
+        try {
+          fs.renameSync(this.paths.workingDb, quarantine)
+        } catch {
+          // ignore
+        }
+        for (const suffix of ['-wal', '-shm']) {
+          const p = this.paths.workingDb + suffix
+          if (fs.existsSync(p)) {
+            try {
+              fs.unlinkSync(p)
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    }
+
+    // Bootstrap working DB from verified snapshot or newest healthy local backup
+    if (!fs.existsSync(this.paths.workingDb)) {
+      if (fs.existsSync(this.paths.snapshotDb) && verifySqliteFile(this.paths.snapshotDb, false).ok) {
+        fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
+      } else {
+        const backups = this.scanBackupFiles()
+        for (const b of backups) {
+          if (verifySqliteFile(b.fullPath, false, true).ok) {
+            fs.copyFileSync(b.fullPath, this.paths.workingDb)
+            break
+          }
+        }
+      }
     }
   }
 
@@ -149,6 +234,20 @@ export class VaultDatabase {
     initMeta.run('schema_version', String(CURRENT_SCHEMA_VERSION), now)
     initMeta.run('data_version', '1', now)
     initMeta.run('last_snapshot_version', '0', now)
+
+    // Self-heal search_fts.sqlite if ever corrupted (since FTS index is 100% rebuildable)
+    if (fs.existsSync(this.paths.searchDb) && !verifySqliteFile(this.paths.searchDb, false).ok) {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const p = this.paths.searchDb + suffix
+        if (fs.existsSync(p)) {
+          try {
+            fs.unlinkSync(p)
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
 
     this.searchDb = new Database(this.paths.searchDb)
     this.searchDb.pragma('journal_mode = WAL')
@@ -174,6 +273,9 @@ export class VaultDatabase {
     if (totalNotes === 0 && totalFolders === 0 && !fs.existsSync(this.paths.snapshotDb)) {
       this.seedWelcomeContent()
     }
+
+    // Maintain automatic rolling verified backups (at most once per hour on open)
+    this.ensurePeriodicLocalBackup()
   }
 
   private seedWelcomeContent(): void {
@@ -339,6 +441,11 @@ flowchart LR
     const escapedTmp = tmpPath.replace(/'/g, "''")
     try {
       this.db.exec(`VACUUM INTO '${escapedTmp}'`)
+      // CRITICAL SAFETY GUARD: verify full SQLite integrity BEFORE replacing data/notes.sqlite!
+      const integrity = verifySqliteFile(tmpPath, true, true)
+      if (!integrity.ok) {
+        throw new Error(`快照完整性校验未通过，已中止覆盖以保护原数据: ${integrity.detail}`)
+      }
       // Atomic replace (works reliably on macOS & Windows)
       if (fs.existsSync(this.paths.snapshotDb)) {
         fs.unlinkSync(this.paths.snapshotDb)
@@ -782,6 +889,7 @@ flowchart LR
     this.syncNoteAttachmentRefs(id, contentMd, now)
     this.upsertNoteFts(id)
     this.bumpDataVersion()
+    this.recordNoteVersion(id, title, contentMd, wordCount, '创建笔记', true)
 
     return this.getNote(id)!
   }
@@ -850,6 +958,7 @@ flowchart LR
 
     if (contentChanged) {
       this.syncNoteAttachmentRefs(id, contentMd, now)
+      this.recordNoteVersion(id, title, contentMd, wordCount, '自动快照', false)
     }
     this.upsertNoteFts(id)
     this.bumpDataVersion()
@@ -1057,6 +1166,31 @@ flowchart LR
       .run(now, tagId)
     this.rebuildFtsIndex()
     this.bumpDataVersion()
+  }
+
+  public renameTag(tagId: string, newName: string, color?: string): Tag {
+    const trimmed = newName.trim()
+    if (!trimmed) throw new Error('标签名不能为空')
+    const now = Date.now()
+    if (color) {
+      this.db
+        .prepare(`UPDATE tags SET name = ?, color = ?, updated_at = ? WHERE id = ?`)
+        .run(trimmed, color, now, tagId)
+    } else {
+      this.db
+        .prepare(`UPDATE tags SET name = ?, updated_at = ? WHERE id = ?`)
+        .run(trimmed, now, tagId)
+    }
+    this.rebuildFtsIndex()
+    this.bumpDataVersion()
+    const row = this.db.prepare(`SELECT * FROM tags WHERE id = ?`).get(tagId) as TagRow
+    return {
+      id: row.id,
+      name: row.name,
+      color: row.color,
+      isDeleted: Boolean(row.is_deleted),
+      updatedAt: row.updated_at
+    }
   }
 
   // ==================== Attachments ====================
@@ -1431,6 +1565,297 @@ flowchart LR
       durationMs: r.duration_ms,
       syncedAt: r.synced_at
     }))
+  }
+
+  // ==================== Note Revision History (Time Machine) ====================
+
+  private recordNoteVersion(
+    noteId: string,
+    title: string,
+    contentMd: string,
+    wordCount: number,
+    reason: string,
+    force: boolean
+  ): void {
+    try {
+      const now = Date.now()
+      if (!force) {
+        const latest = this.searchDb
+          .prepare(
+            `SELECT content_md, title, created_at FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
+          )
+          .get(noteId) as { content_md: string; title: string; created_at: number } | undefined
+
+        if (latest) {
+          if (latest.content_md === contentMd && latest.title === title) return
+          const elapsedMs = now - latest.created_at
+          const charDelta = Math.abs(contentMd.length - latest.content_md.length)
+          // Throttle automatic versions: save every 90s OR when substantial edit (>= 80 chars)
+          if (elapsedMs < 90_000 && charDelta < 80) return
+        }
+      }
+
+      this.searchDb
+        .prepare(
+          `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        )
+        .run(noteId, title, contentMd, wordCount, reason, now)
+
+      // Keep latest 50 versions per note to stay lightweight
+      this.searchDb
+        .prepare(
+          `DELETE FROM note_versions
+           WHERE note_id = ? AND id NOT IN (
+             SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 50
+           )`
+        )
+        .run(noteId, noteId)
+    } catch {
+      // Never block note editing if local history logging fails
+    }
+  }
+
+  public listNoteVersions(noteId: string, limit = 30): NoteVersion[] {
+    const rows = this.searchDb
+      .prepare(
+        `SELECT * FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ?`
+      )
+      .all(noteId, limit) as Array<{
+      id: number
+      note_id: string
+      title: string
+      content_md: string
+      word_count: number
+      reason: string
+      created_at: number
+    }>
+    return rows.map((r) => ({
+      id: r.id,
+      noteId: r.note_id,
+      title: r.title,
+      contentMd: r.content_md,
+      wordCount: r.word_count,
+      reason: r.reason,
+      createdAt: r.created_at
+    }))
+  }
+
+  public saveManualNoteVersion(noteId: string, reason = '手动保存快照'): NoteVersion {
+    const note = this.getNote(noteId)
+    if (!note) throw new Error('笔记不存在')
+    this.recordNoteVersion(note.id, note.title, note.contentMd, note.wordCount, reason, true)
+    return this.listNoteVersions(noteId, 1)[0]
+  }
+
+  public restoreNoteVersion(noteId: string, versionId: number): Note {
+    const current = this.getNote(noteId)
+    if (!current) throw new Error('笔记不存在')
+    const ver = this.searchDb
+      .prepare(`SELECT * FROM note_versions WHERE id = ? AND note_id = ?`)
+      .get(versionId, noteId) as
+      | { id: number; title: string; content_md: string; word_count: number }
+      | undefined
+    if (!ver) throw new Error('历史版本不存在')
+
+    // Always snapshot current version right before restoring so restore is 100% reversible!
+    this.recordNoteVersion(
+      current.id,
+      current.title,
+      current.contentMd,
+      current.wordCount,
+      '恢复前自动保护',
+      true
+    )
+    const updated = this.updateNote(noteId, {
+      title: ver.title,
+      contentMd: ver.content_md
+    })
+    this.recordNoteVersion(
+      updated.id,
+      updated.title,
+      updated.contentMd,
+      updated.wordCount,
+      '已恢复历史版本',
+      true
+    )
+    return updated
+  }
+
+  // ==================== Rolling Local Backups & Data Safety Health Check ====================
+
+  private scanBackupFiles(): LocalBackupInfo[] {
+    if (!fs.existsSync(this.paths.backupsDir)) return []
+    const files = fs
+      .readdirSync(this.paths.backupsDir)
+      .filter((f) => f.endsWith('.sqlite'))
+      .map((fileName) => {
+        const fullPath = path.join(this.paths.backupsDir, fileName)
+        const stat = fs.statSync(fullPath)
+        return {
+          fileName,
+          fullPath,
+          sizeBytes: stat.size,
+          createdAt: stat.mtimeMs
+        }
+      })
+      .sort((a, b) => b.createdAt - a.createdAt)
+    return files
+  }
+
+  public listLocalBackups(): LocalBackupInfo[] {
+    return this.scanBackupFiles()
+  }
+
+  private ensurePeriodicLocalBackup(): void {
+    try {
+      const existing = this.scanBackupFiles()
+      const oneHourMs = 60 * 60 * 1000
+      if (existing.length > 0 && Date.now() - existing[0].createdAt < oneHourMs) {
+        return
+      }
+      this.createLocalBackup('auto')
+    } catch {
+      // ignore startup backup failure
+    }
+  }
+
+  public createLocalBackup(tag = 'manual'): LocalBackupInfo {
+    fs.mkdirSync(this.paths.backupsDir, { recursive: true })
+    const d = new Date()
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
+    const fileName = `backup-${stamp}-${tag}.sqlite`
+    const targetPath = path.join(this.paths.backupsDir, fileName)
+    const tmpPath = `${targetPath}.tmp`
+
+    const escaped = tmpPath.replace(/'/g, "''")
+    try {
+      this.db.exec(`VACUUM INTO '${escaped}'`)
+      const check = verifySqliteFile(tmpPath, true, true)
+      if (!check.ok) {
+        throw new Error(`备份完整性校验失败: ${check.detail}`)
+      }
+      fs.renameSync(tmpPath, targetPath)
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath)
+        } catch {
+          // ignore
+        }
+      }
+      throw err
+    }
+
+    // Retain the latest 12 rolling backups so disk stays clean & lightweight
+    const all = this.scanBackupFiles()
+    for (const stale of all.slice(12)) {
+      try {
+        fs.unlinkSync(stale.fullPath)
+      } catch {
+        // ignore
+      }
+    }
+
+    const stat = fs.statSync(targetPath)
+    return {
+      fileName,
+      fullPath: targetPath,
+      sizeBytes: stat.size,
+      createdAt: stat.mtimeMs
+    }
+  }
+
+  public exportDatabaseBackup(outputPath: string): { filePath: string; sizeBytes: number } {
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+    const tmpPath = `${outputPath}.${Date.now()}.tmp`
+    const escaped = tmpPath.replace(/'/g, "''")
+    try {
+      this.db.exec(`VACUUM INTO '${escaped}'`)
+      const check = verifySqliteFile(tmpPath, true, true)
+      if (!check.ok) {
+        throw new Error(`导出的备份完整性校验未通过: ${check.detail}`)
+      }
+      if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath)
+      fs.renameSync(tmpPath, outputPath)
+      return { filePath: outputPath, sizeBytes: fs.statSync(outputPath).size }
+    } catch (err) {
+      if (fs.existsSync(tmpPath)) {
+        try {
+          fs.unlinkSync(tmpPath)
+        } catch {
+          // ignore
+        }
+      }
+      throw err
+    }
+  }
+
+  public restoreFromSqliteBackup(backupFilePath: string): void {
+    const check = verifySqliteFile(backupFilePath, true, true)
+    if (!check.ok) {
+      throw new Error(`拒绝恢复：该备份文件未通过 SQLite 完整性校验 (${check.detail})`)
+    }
+
+    // Protect current database first before overwriting!
+    try {
+      this.createLocalBackup('pre-restore')
+    } catch {
+      // ignore if current db was already empty
+    }
+
+    fs.mkdirSync(this.paths.dataDir, { recursive: true })
+    fs.copyFileSync(backupFilePath, this.paths.snapshotDb)
+    this.reloadFromSnapshot()
+    this.bumpDataVersion()
+    this.createSnapshot(true)
+  }
+
+  public runHealthCheck(): HealthCheckReport {
+    const checkedAt = Date.now()
+    // Flush WAL into main pages before verifying working DB
+    try {
+      this.db.pragma('wal_checkpoint(PASSIVE)')
+    } catch {
+      // ignore
+    }
+
+    const workingCheck = verifySqliteFile(this.paths.workingDb, true, true)
+    const snapshotCheck = fs.existsSync(this.paths.snapshotDb)
+      ? verifySqliteFile(this.paths.snapshotDb, true, true)
+      : { ok: true, detail: '尚未生成快照（下次同步时自动生成）' }
+    const searchCheck = verifySqliteFile(this.paths.searchDb, true, false)
+
+    // Verify every asset referenced by active notes actually exists on disk
+    const activeNotes = this.db
+      .prepare(`SELECT content_md FROM notes WHERE is_deleted = 0`)
+      .all() as Array<{ content_md: string }>
+    const missingSet = new Set<string>()
+    for (const n of activeNotes) {
+      for (const rel of extractAssetRefsFromMarkdown(n.content_md)) {
+        try {
+          const full = resolveInsideVault(this.paths.root, rel)
+          if (!fs.existsSync(full)) missingSet.add(rel)
+        } catch {
+          missingSet.add(rel)
+        }
+      }
+    }
+
+    const backups = this.scanBackupFiles()
+    return {
+      ok: workingCheck.ok && snapshotCheck.ok && searchCheck.ok && missingSet.size === 0,
+      checkedAt,
+      workingDbOk: workingCheck.ok,
+      workingDbDetail: workingCheck.detail,
+      snapshotDbOk: snapshotCheck.ok,
+      snapshotDbDetail: snapshotCheck.detail,
+      searchDbOk: searchCheck.ok,
+      searchDbDetail: searchCheck.detail,
+      missingAssetPaths: Array.from(missingSet),
+      backupCount: backups.length
+    }
   }
 
   // ==================== Vault Stats ====================

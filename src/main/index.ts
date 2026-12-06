@@ -25,16 +25,31 @@ import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import {
+  exportNoteTablesToCsvFile,
   exportNoteToDocxFile,
   exportNoteToHtmlFile,
   exportNoteToMarkdownFile,
+  exportNoteToTxtFile,
   exportToMarkdownZip,
+  importAnySupportedPaths,
+  importExcelOrCsvFiles,
+  importHtmlFiles,
   importMarkdownFiles,
   importMarkdownFolder,
+  importPdfFiles,
+  importRtfFiles,
   importWordFiles,
   renderNoteToStandaloneHtml
 } from './core/converter'
 import { resolveInsideVault, sanitizeFileName } from './core/pathUtils'
+
+// Process-level resilience: never crash mid-write on unexpected transient errors
+process.on('uncaughtException', (err) => {
+  console.error('[MarkVault uncaughtException]', err)
+})
+process.on('unhandledRejection', (reason) => {
+  console.error('[MarkVault unhandledRejection]', reason)
+})
 
 // Register custom asset protocol before app is ready so Markdown preview can securely load local Vault images
 protocol.registerSchemesAsPrivileged([
@@ -265,7 +280,7 @@ function createWindow(): void {
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 14, y: 14 }
+          trafficLightPosition: { x: 16, y: 16 }
         }
       : {
           autoHideMenuBar: false
@@ -345,6 +360,41 @@ function registerIpcHandlers(): void {
     const res = db.cleanupOrphanAttachments()
     if (res.removedFiles > 0) activeSync?.notifyLocalChange()
     return res
+  })
+
+  ipcMain.handle('vault:health-check', () => requireDb().runHealthCheck())
+
+  ipcMain.handle('vault:list-backups', () => requireDb().listLocalBackups())
+
+  ipcMain.handle('vault:create-backup', () => requireDb().createLocalBackup('manual'))
+
+  ipcMain.handle('vault:export-sqlite-backup', async () => {
+    const db = requireDb()
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: '导出 SQLite 完整安全备份',
+      defaultPath: `markvault-backup-${new Date().toISOString().slice(0, 10)}.sqlite`,
+      filters: [{ name: 'SQLite 数据库备份', extensions: ['sqlite', 'db'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    return db.exportDatabaseBackup(res.filePath)
+  })
+
+  ipcMain.handle('vault:restore-sqlite-backup', async (_e, specificPath?: string) => {
+    const db = requireDb()
+    let targetPath = specificPath
+    if (!targetPath) {
+      const res = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择要恢复的 SQLite 备份文件',
+        properties: ['openFile'],
+        filters: [{ name: 'SQLite 备份文件', extensions: ['sqlite', 'db'] }]
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      targetPath = res.filePaths[0]
+    }
+    db.restoreFromSqliteBackup(targetPath)
+    activeSync?.notifyLocalChange()
+    sendToRenderer('vault:reloaded')
+    return { restoredFrom: targetPath }
   })
 
   // ==================== Folders ====================
@@ -456,6 +506,18 @@ function registerIpcHandlers(): void {
     return true
   })
 
+  ipcMain.handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
+
+  ipcMain.handle('notes:save-version', (_e, noteId: string, reason?: string) =>
+    requireDb().saveManualNoteVersion(noteId, reason)
+  )
+
+  ipcMain.handle('notes:restore-version', (_e, noteId: string, versionId: number) => {
+    const note = requireDb().restoreNoteVersion(noteId, versionId)
+    activeSync?.notifyLocalChange()
+    return note
+  })
+
   // ==================== Tags ====================
   ipcMain.handle('tags:list', () => requireDb().listTags())
 
@@ -471,6 +533,12 @@ function registerIpcHandlers(): void {
     requireDb().removeTagFromNote(noteId, tagId)
     activeSync?.notifyLocalChange()
     return true
+  })
+
+  ipcMain.handle('tags:rename', (_e, tagId: string, newName: string, color?: string) => {
+    const tag = requireDb().renameTag(tagId, newName, color)
+    activeSync?.notifyLocalChange()
+    return tag
   })
 
   ipcMain.handle('tags:delete', (_e, tagId: string) => {
@@ -508,6 +576,29 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Import / Export ====================
+  ipcMain.handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '万能导入：选择 Word / Excel / PDF / HTML / RTF / Markdown / TXT',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        {
+          name: '所有支持的文档格式',
+          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt']
+        },
+        { name: 'Word 文档', extensions: ['docx', 'doc'] },
+        { name: 'Excel / CSV 表格', extensions: ['xlsx', 'xls', 'csv', 'tsv'] },
+        { name: 'PDF 文档', extensions: ['pdf'] },
+        { name: 'HTML / RTF 文档', extensions: ['html', 'htm', 'rtf'] },
+        { name: 'Markdown / 纯文本', extensions: ['md', 'markdown', 'txt'] }
+      ]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const out = await importAnySupportedPaths(db, res.filePaths, targetFolderId)
+    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+    return out
+  })
+
   ipcMain.handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
@@ -521,14 +612,68 @@ function registerIpcHandlers(): void {
     return out
   })
 
+  ipcMain.handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 Excel / CSV 表格导入为 Markdown 表格',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xls', 'csv', 'tsv'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const out = await importExcelOrCsvFiles(db, res.filePaths, targetFolderId)
+    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+    return out
+  })
+
+  ipcMain.handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 PDF 文档提取文本导入为 Markdown',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const out = await importPdfFiles(db, res.filePaths, targetFolderId)
+    if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+    return out
+  })
+
+  ipcMain.handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
+    const db = requireDb()
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '选择 HTML 网页或 RTF 富文本导入',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'HTML / RTF', extensions: ['html', 'htm', 'rtf'] }]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const htmlPaths = res.filePaths.filter((p) => /\.html?$/i.test(p))
+    const rtfPaths = res.filePaths.filter((p) => /\.rtf$/i.test(p))
+    const importedNotes = []
+    let extractedImages = 0
+    const warnings: string[] = []
+    if (htmlPaths.length > 0) {
+      const r = await importHtmlFiles(db, htmlPaths, targetFolderId)
+      importedNotes.push(...r.importedNotes)
+      extractedImages += r.extractedImages
+      warnings.push(...r.warnings)
+    }
+    if (rtfPaths.length > 0) {
+      const r = await importRtfFiles(db, rtfPaths, targetFolderId)
+      importedNotes.push(...r.importedNotes)
+      warnings.push(...r.warnings)
+    }
+    if (importedNotes.length > 0) activeSync?.notifyLocalChange()
+    return { importedNotes, importedFolders: 0, extractedImages, warnings }
+  })
+
   ipcMain.handle(
     'import:md-files-dialog',
     async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const db = requireDb()
       const res = await dialog.showOpenDialog(mainWindow!, {
-        title: '选择 Markdown 文件导入',
+        title: '选择 Markdown / 纯文本文件导入',
         properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Markdown', extensions: ['md', 'markdown', 'txt'] }]
+        filters: [{ name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
       const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
@@ -560,56 +705,15 @@ function registerIpcHandlers(): void {
     'import:dropped-paths',
     async (_e, filePaths: string[], targetFolderId: string | null) => {
       const db = requireDb()
-      const wordFiles: string[] = []
-      const mdFiles: string[] = []
-      const dirs: string[] = []
-      const warnings: string[] = []
-
-      for (const fp of filePaths) {
-        if (!fs.existsSync(fp)) continue
-        const stat = fs.statSync(fp)
-        if (stat.isDirectory()) {
-          dirs.push(fp)
-        } else {
-          const ext = path.extname(fp).toLowerCase()
-          if (ext === '.docx' || ext === '.doc') wordFiles.push(fp)
-          else if (ext === '.md' || ext === '.markdown' || ext === '.txt') mdFiles.push(fp)
-          else warnings.push(`忽略不支持的拖入文件: ${path.basename(fp)}`)
-        }
-      }
-
-      const importedNotes = []
-      let importedFolders = 0
-      let extractedImages = 0
-
-      if (wordFiles.length > 0) {
-        const r = await importWordFiles(db, wordFiles, targetFolderId)
-        importedNotes.push(...r.importedNotes)
-        extractedImages += r.extractedImages
-        warnings.push(...r.warnings)
-      }
-      if (mdFiles.length > 0) {
-        const r = await importMarkdownFiles(db, mdFiles, targetFolderId)
-        importedNotes.push(...r.importedNotes)
-        extractedImages += r.extractedImages
-        warnings.push(...r.warnings)
-      }
-      for (const d of dirs) {
-        const r = await importMarkdownFolder(db, d, targetFolderId)
-        importedNotes.push(...r.importedNotes)
-        importedFolders += r.importedFolders
-        extractedImages += r.extractedImages
-        warnings.push(...r.warnings)
-      }
-
-      if (importedNotes.length > 0) activeSync?.notifyLocalChange()
-      return { importedNotes, importedFolders, extractedImages, warnings }
+      const out = await importAnySupportedPaths(db, filePaths, targetFolderId)
+      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      return out
     }
   )
 
   ipcMain.handle(
     'export:note',
-    async (_e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf') => {
+    async (_e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
       const db = requireDb()
       const note = db.getNote(noteId)
       if (!note) throw new Error('笔记不存在')
@@ -620,7 +724,9 @@ function registerIpcHandlers(): void {
         md_zip: { ext: 'zip', label: 'Markdown 打包 (含图片)' },
         docx: { ext: 'docx', label: 'Word 文档' },
         html: { ext: 'html', label: '单文件 HTML' },
-        pdf: { ext: 'pdf', label: 'PDF 文档' }
+        pdf: { ext: 'pdf', label: 'PDF 文档' },
+        txt: { ext: 'txt', label: '纯文本文件' },
+        csv: { ext: 'csv', label: 'Excel 表格 (CSV)' }
       }
       const meta = extMap[format]
 
@@ -642,6 +748,10 @@ function registerIpcHandlers(): void {
       } else if (format === 'pdf') {
         const { html } = renderNoteToStandaloneHtml(db, noteId)
         await exportHtmlToPdf(html, res.filePath)
+      } else if (format === 'txt') {
+        exportNoteToTxtFile(db, noteId, res.filePath)
+      } else if (format === 'csv') {
+        exportNoteTablesToCsvFile(db, noteId, res.filePath)
       }
       return { filePath: res.filePath }
     }

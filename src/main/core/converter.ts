@@ -8,6 +8,7 @@ import TurndownService from 'turndown'
 // @ts-ignore turndown-plugin-gfm lacks bundled TS definitions
 import { gfm } from 'turndown-plugin-gfm'
 import JSZip from 'jszip'
+import * as XLSX from 'xlsx'
 import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks TS definitions
 import taskLists from 'markdown-it-task-lists'
@@ -1013,3 +1014,436 @@ export async function exportNoteToDocxFile(
   fs.mkdirSync(path.dirname(outputPath), { recursive: true })
   fs.writeFileSync(outputPath, buffer)
 }
+
+// ==================== Extended Multi-Format Importers (Excel/CSV, PDF, HTML, RTF) ====================
+
+function escapeMdTableCell(val: unknown): string {
+  if (val === null || val === undefined) return ''
+  return String(val)
+    .replace(/\r?\n/g, '<br>')
+    .replace(/\|/g, '\\|')
+    .trim()
+}
+
+/**
+ * Import Excel (.xlsx / .xls) or CSV / TSV spreadsheets as clean GFM Markdown tables.
+ */
+export async function importExcelOrCsvFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  const MAX_ROWS_PER_SHEET = 2000
+
+  for (const filePath of filePaths) {
+    try {
+      const ext = path.extname(filePath).toLowerCase()
+      const title = path.basename(filePath, ext) || '导入表格'
+      const buf = fs.readFileSync(filePath)
+      const workbook = XLSX.read(buf, { type: 'buffer' })
+
+      const sections: string[] = [`# ${title}`, '']
+      let nonEmptySheets = 0
+
+      for (const sheetName of workbook.SheetNames) {
+        const sheet = workbook.Sheets[sheetName]
+        if (!sheet) continue
+        const rawRows = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+          header: 1,
+          defval: '',
+          blankrows: false
+        })
+        if (rawRows.length === 0) continue
+
+        nonEmptySheets++
+        if (workbook.SheetNames.length > 1) {
+          sections.push(`## ${sheetName}`, '')
+        }
+
+        const truncated = rawRows.length > MAX_ROWS_PER_SHEET
+        const rows = rawRows.slice(0, MAX_ROWS_PER_SHEET)
+        const colCount = Math.max(
+          1,
+          ...rows.map((r) => (Array.isArray(r) ? r.length : 0))
+        )
+
+        const formatRow = (row: unknown[]) => {
+          const cells: string[] = []
+          for (let c = 0; c < colCount; c++) {
+            cells.push(escapeMdTableCell(row[c]))
+          }
+          return `| ${cells.join(' | ')} |`
+        }
+
+        sections.push(formatRow(rows[0] || []))
+        sections.push(`| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`)
+        for (let r = 1; r < rows.length; r++) {
+          sections.push(formatRow(rows[r] || []))
+        }
+        if (truncated) {
+          sections.push(
+            '',
+            `> [!NOTE]`,
+            `> 原工作表共 ${rawRows.length} 行，为保障轻量流畅体验已截取前 ${MAX_ROWS_PER_SHEET} 行。`
+          )
+          warnings.push(`${path.basename(filePath)} (${sheetName}) 超过 ${MAX_ROWS_PER_SHEET} 行已自动截取`)
+        }
+        sections.push('')
+      }
+
+      if (nonEmptySheets === 0) {
+        warnings.push(`${path.basename(filePath)} 为空表格，已跳过`)
+        continue
+      }
+
+      const note = db.createNote({
+        folderId: targetFolderId,
+        title,
+        contentMd: sections.join('\n').trim()
+      })
+      importedNotes.push(note)
+    } catch (err) {
+      warnings.push(
+        `导入表格 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+}
+
+/**
+ * Import PDF (.pdf) documents by extracting structured page text into Markdown.
+ */
+export async function importPdfFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+
+  const { extractText, getDocumentProxy } = await import('unpdf')
+
+  for (const filePath of filePaths) {
+    try {
+      const title = path.basename(filePath, path.extname(filePath)) || 'PDF 笔记'
+      const buf = fs.readFileSync(filePath)
+      const pdf = await getDocumentProxy(new Uint8Array(buf))
+      const { text: pages } = await extractText(pdf, { mergePages: false })
+
+      const pageArray = Array.isArray(pages) ? pages : [String(pages || '')]
+      const cleanedPages = pageArray
+        .map((p) =>
+          p
+            .replace(/\r\n/g, '\n')
+            .replace(/[ \t]+\n/g, '\n')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim()
+        )
+        .filter(Boolean)
+
+      if (cleanedPages.length === 0) {
+        warnings.push(
+          `${path.basename(filePath)} 未检测到可提取文本（可能是纯图片扫描件 PDF）`
+        )
+        continue
+      }
+
+      const mdParts: string[] = [`# ${title}`, '']
+      if (cleanedPages.length === 1) {
+        mdParts.push(cleanedPages[0])
+      } else {
+        cleanedPages.forEach((pageText, idx) => {
+          mdParts.push(`## 第 ${idx + 1} 页`, '', pageText, '')
+        })
+      }
+
+      const note = db.createNote({
+        folderId: targetFolderId,
+        title,
+        contentMd: mdParts.join('\n').trim()
+      })
+      importedNotes.push(note)
+    } catch (err) {
+      warnings.push(
+        `导入 PDF ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+}
+
+/**
+ * Import HTML (.html / .htm) files cleanly to GFM Markdown while migrating local images into Vault/assets/.
+ */
+export async function importHtmlFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  let extractedImages = 0
+  const turndown = createTurndown()
+
+  for (const filePath of filePaths) {
+    try {
+      const rawHtml = fs.readFileSync(filePath, 'utf8')
+      const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml)
+      const fileBase = path.basename(filePath, path.extname(filePath))
+      const title = (titleMatch ? titleMatch[1].trim() : '') || fileBase || '导入网页'
+
+      const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(rawHtml)
+      let cleanHtml = (bodyMatch ? bodyMatch[1] : rawHtml)
+        .replace(/<script[\s\S]*?<\/script>/gi, '')
+        .replace(/<style[\s\S]*?<\/style>/gi, '')
+        .replace(/<noscript[\s\S]*?<\/noscript>/gi, '')
+
+      let markdown = turndown.turndown(cleanHtml).replace(/\n{3,}/g, '\n\n').trim()
+
+      // Migrate local relative images referenced inside the HTML
+      const sourceDir = path.dirname(filePath)
+      const imgs = findMarkdownImages(markdown)
+      for (const img of imgs) {
+        const src = img.src.trim()
+        if (!src || /^https?:\/\//i.test(src) || src.startsWith('data:')) continue
+        let decoded = src
+        try {
+          decoded = decodeURIComponent(src)
+        } catch {
+          // keep raw
+        }
+        const candidate = path.isAbsolute(decoded) ? decoded : path.resolve(sourceDir, decoded)
+        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+          try {
+            const imgBuf = fs.readFileSync(candidate)
+            const att = db.saveAttachmentBuffer(
+              imgBuf,
+              path.basename(candidate),
+              mimeTypeFromExt(path.extname(candidate))
+            )
+            extractedImages++
+            markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      const note = db.createNote({
+        folderId: targetFolderId,
+        title,
+        contentMd: markdown
+      })
+      importedNotes.push(note)
+    } catch (err) {
+      warnings.push(
+        `导入 HTML ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  return { importedNotes, importedFolders: 0, extractedImages, warnings }
+}
+
+/**
+ * Import RTF (.rtf) rich text documents.
+ * macOS uses native textutil -> HTML -> Markdown; Windows/Linux falls back to clean RTF text extraction.
+ */
+export async function importRtfFiles(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  const turndown = createTurndown()
+
+  for (const filePath of filePaths) {
+    try {
+      const title = path.basename(filePath, path.extname(filePath)) || 'RTF 笔记'
+      let markdown = ''
+
+      if (process.platform === 'darwin') {
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-rtf-'))
+        const tmpHtml = path.join(tmpDir, 'out.html')
+        try {
+          await execFileAsync('/usr/bin/textutil', ['-convert', 'html', filePath, '-output', tmpHtml], {
+            timeout: 30000
+          })
+          const html = fs.readFileSync(tmpHtml, 'utf8')
+          const bodyMatch = /<body[^>]*>([\s\S]*?)<\/body>/i.exec(html)
+          markdown = turndown.turndown(bodyMatch ? bodyMatch[1] : html).trim()
+        } finally {
+          try {
+            fs.rmSync(tmpDir, { recursive: true, force: true })
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const raw = fs.readFileSync(filePath, 'utf8')
+        markdown = raw
+          .replace(/\\par[d]?/g, '\n')
+          .replace(/\\tab/g, '\t')
+          .replace(/\\'([0-9a-fA-F]{2})/g, (_m, hex) => String.fromCharCode(parseInt(hex, 16)))
+          .replace(/\\[a-z]+-?\d* ?/gi, '')
+          .replace(/[{}]/g, '')
+          .replace(/\n{3,}/g, '\n\n')
+          .trim()
+      }
+
+      const note = db.createNote({
+        folderId: targetFolderId,
+        title,
+        contentMd: markdown
+      })
+      importedNotes.push(note)
+    } catch (err) {
+      warnings.push(
+        `导入 RTF ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`
+      )
+    }
+  }
+
+  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+}
+
+/**
+ * Unified smart importer supporting Word, Excel/CSV, PDF, HTML, RTF, Markdown/TXT and folders.
+ */
+export async function importAnySupportedPaths(
+  db: VaultDatabase,
+  filePaths: string[],
+  targetFolderId: string | null = null
+): Promise<ImportResult> {
+  const wordFiles: string[] = []
+  const excelFiles: string[] = []
+  const pdfFiles: string[] = []
+  const htmlFiles: string[] = []
+  const rtfFiles: string[] = []
+  const mdFiles: string[] = []
+  const dirs: string[] = []
+  const warnings: string[] = []
+
+  for (const fp of filePaths) {
+    if (!fs.existsSync(fp)) continue
+    const stat = fs.statSync(fp)
+    if (stat.isDirectory()) {
+      dirs.push(fp)
+      continue
+    }
+    const ext = path.extname(fp).toLowerCase()
+    if (ext === '.docx' || ext === '.doc') wordFiles.push(fp)
+    else if (ext === '.xlsx' || ext === '.xls' || ext === '.csv' || ext === '.tsv')
+      excelFiles.push(fp)
+    else if (ext === '.pdf') pdfFiles.push(fp)
+    else if (ext === '.html' || ext === '.htm') htmlFiles.push(fp)
+    else if (ext === '.rtf') rtfFiles.push(fp)
+    else if (ext === '.md' || ext === '.markdown' || ext === '.txt' || ext === '.json')
+      mdFiles.push(fp)
+    else warnings.push(`暂不支持该文件格式: ${path.basename(fp)}`)
+  }
+
+  const importedNotes: ImportResult['importedNotes'] = []
+  let importedFolders = 0
+  let extractedImages = 0
+
+  const absorb = (r: ImportResult) => {
+    importedNotes.push(...r.importedNotes)
+    importedFolders += r.importedFolders
+    extractedImages += r.extractedImages
+    warnings.push(...r.warnings)
+  }
+
+  if (wordFiles.length > 0) absorb(await importWordFiles(db, wordFiles, targetFolderId))
+  if (excelFiles.length > 0) absorb(await importExcelOrCsvFiles(db, excelFiles, targetFolderId))
+  if (pdfFiles.length > 0) absorb(await importPdfFiles(db, pdfFiles, targetFolderId))
+  if (htmlFiles.length > 0) absorb(await importHtmlFiles(db, htmlFiles, targetFolderId))
+  if (rtfFiles.length > 0) absorb(await importRtfFiles(db, rtfFiles, targetFolderId))
+  if (mdFiles.length > 0) absorb(await importMarkdownFiles(db, mdFiles, targetFolderId))
+  for (const d of dirs) absorb(await importMarkdownFolder(db, d, targetFolderId))
+
+  return { importedNotes, importedFolders, extractedImages, warnings }
+}
+
+// ==================== Extended Exporters (Plain TXT & CSV Tables) ====================
+
+export function exportNoteToTxtFile(db: VaultDatabase, noteId: string, outputPath: string): void {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  const plain = note.contentMd
+    .replace(/!\[([^\]]*)\]\([^)]+\)/g, '[图片: $1]')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/==([^=]+)==/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  fs.writeFileSync(outputPath, `${note.title}\n${'='.repeat(Math.min(40, note.title.length * 2))}\n\n${plain}\n`, 'utf8')
+}
+
+export function exportNoteTablesToCsvFile(
+  db: VaultDatabase,
+  noteId: string,
+  outputPath: string
+): { tableCount: number; rowCount: number } {
+  const note = db.getNote(noteId)
+  if (!note) throw new Error('笔记不存在')
+
+  const md = new MarkdownIt({ html: false })
+  const tokens = md.parse(note.contentMd, {})
+  const csvLines: string[] = []
+  let tableCount = 0
+  let rowCount = 0
+
+  const csvEscape = (cell: string) => {
+    const cleaned = cell.replace(/<br\s*\/?>/gi, ' ').trim()
+    if (/[",\n\r]/.test(cleaned)) {
+      return `"${cleaned.replace(/"/g, '""')}"`
+    }
+    return cleaned
+  }
+
+  for (let i = 0; i < tokens.length; i++) {
+    if (tokens[i].type === 'table_open') {
+      if (tableCount > 0) csvLines.push('')
+      tableCount++
+      let rowCells: string[] = []
+      i++
+      while (i < tokens.length && tokens[i].type !== 'table_close') {
+        const cur = tokens[i]
+        if (cur.type === 'tr_open') rowCells = []
+        else if (cur.type === 'tr_close') {
+          if (rowCells.length > 0) {
+            csvLines.push(rowCells.map(csvEscape).join(','))
+            rowCount++
+          }
+        } else if (cur.type === 'th_open' || cur.type === 'td_open') {
+          const inline = tokens[i + 1]
+          rowCells.push(inline ? inline.content : '')
+          i += 2
+        }
+        i++
+      }
+    }
+  }
+
+  if (tableCount === 0) {
+    throw new Error('当前笔记中没有检测到 Markdown 表格，无法导出 CSV')
+  }
+
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  // Prefix UTF-8 BOM so Microsoft Excel on Windows & macOS displays Chinese characters cleanly!
+  fs.writeFileSync(outputPath, '\uFEFF' + csvLines.join('\r\n') + '\r\n', 'utf8')
+  return { tableCount, rowCount }
+}
+

@@ -184,8 +184,39 @@ export interface OrphanCleanupResult {
 }
 
 export interface ExportOptions {
-  format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf'
+  format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv'
   noteId?: string
   folderId?: string | null
   outputPath?: string
 }
+
+export interface NoteVersion {
+  id: number
+  noteId: string
+  title: string
+  contentMd: string
+  wordCount: number
+  reason: string
+  createdAt: number
+}
+
+export interface LocalBackupInfo {
+  fileName: string
+  fullPath: string
+  sizeBytes: number
+  createdAt: number
+}
+
+export interface HealthCheckReport {
+  ok: boolean
+  checkedAt: number
+  workingDbOk: boolean
+  workingDbDetail: string
+  snapshotDbOk: boolean
+  snapshotDbDetail: string
+  searchDbOk: boolean
+  searchDbDetail: string
+  missingAssetPaths: string[]
+  backupCount: number
+}
+

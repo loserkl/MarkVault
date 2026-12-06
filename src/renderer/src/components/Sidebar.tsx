@@ -35,6 +35,8 @@ interface SidebarProps {
   onCreateFolder: (name: string, parentId: string | null) => Promise<void>
   onRenameFolder: (id: string, name: string) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
+  onDeleteTag: (tagId: string) => Promise<void>
+  onMoveNoteToFolder: (noteId: string, folderId: string | null) => Promise<void>
   onDropFilesToFolder: (paths: string[], folderId: string | null) => Promise<void>
   onSwitchVault: () => void
   onOpenVaultInOs: () => void
@@ -50,6 +52,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onCreateFolder,
   onRenameFolder,
   onDeleteFolder,
+  onDeleteTag,
+  onMoveNoteToFolder,
   onDropFilesToFolder,
   onSwitchVault,
   onOpenVaultInOs
@@ -92,6 +96,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
     e.preventDefault()
     e.stopPropagation()
     setDragOverFolderId(null)
+    // Support moving a note into this folder via drag-and-drop!
+    const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
+    if (draggedNoteId) {
+      await onMoveNoteToFolder(draggedNoteId, folderId)
+      return
+    }
     const files = Array.from(e.dataTransfer.files)
     const paths = files.map((f) => window.api.getPathForFile(f)).filter(Boolean)
     if (paths.length > 0) {
@@ -407,14 +417,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div
                   key={tag.id}
                   onClick={() => onSelect({ type: 'tag', tagId: tag.id })}
-                  className={navItemClass(isSelected)}
+                  className={`group ${navItemClass(isSelected)}`}
                 >
                   <Hash
                     className="w-3.5 h-3.5 shrink-0"
                     style={{ color: isSelected ? undefined : tag.color || '#6366f1' }}
                   />
                   <span className="flex-1 truncate">{tag.name}</span>
-                  <span className="text-[11px] tabular-nums opacity-70">{tag.noteCount ?? 0}</span>
+                  <button
+                    title="删除标签"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (window.confirm(`确定删除标签「#${tag.name}」吗？（不会删除笔记本身）`)) {
+                        void onDeleteTag(tag.id)
+                      }
+                    }}
+                    className="hidden group-hover:block p-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-900/50 text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                  <span className="group-hover:hidden text-[11px] tabular-nums opacity-70">
+                    {tag.noteCount ?? 0}
+                  </span>
                 </div>
               )
             })}
