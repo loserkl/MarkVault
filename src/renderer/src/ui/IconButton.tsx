@@ -6,7 +6,7 @@ interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLButtonElem
   shortcut?: string
   active?: boolean
   danger?: boolean
-  tooltipSide?: 'top' | 'bottom'
+  tooltipSide?: 'top' | 'bottom' | 'right'
 }
 
 export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(

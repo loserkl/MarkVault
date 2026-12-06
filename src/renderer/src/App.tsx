@@ -15,11 +15,6 @@ import {
   FolderOpen,
   History,
   Maximize2,
-  NotebookPen,
-  PanelLeft,
-  PanelLeftClose,
-  Search,
-  SquarePen,
   Moon,
   PenLine,
   PictureInPicture2,
@@ -55,7 +50,7 @@ import { clearMermaidCache } from './utils/mermaidRenderer'
 import { clearCodeHighlightCache } from './components/editor/codeHighlightPlugin'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { buildFolderHierarchy } from './utils/folders'
-import { formatShortcut, IconButton, Kbd, LazyPresence, useConfirm, useToast } from './ui'
+import { formatShortcut, LazyPresence, useConfirm, useToast } from './ui'
 
 // Lazy-load secondary screens & modals so initial startup bundle stays lean
 const WelcomeScreen = lazy(() =>
@@ -114,18 +109,20 @@ export default function App() {
   const [isDark, setIsDark] = useState(false)
 
   // Workspace layout
-  const [sidebarOpen, setSidebarOpen] = useState(true)
+  const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
+  const toggleSidebar = useCallback(() => setSidebarOpen(v => !v), [])
   const [viewMode, setViewModeState] = useState<EditorViewMode>('edit')
   const setViewMode = useCallback((mode: EditorViewMode) => {
     commitFocusedNodeViewDraft()
     setViewModeState(mode)
   }, [])
   const [sidebarWidth, setSidebarWidth] = useState<number>(
-    () => Math.max(360, Math.min(530, Number(localStorage.getItem('mv:workspaceSidebarW')) || 410))
+    () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListW')) || 300))
   )
   const sidebarWidthRef = useRef(sidebarWidth)
   sidebarWidthRef.current = sidebarWidth
   const [draggingSidebar, setDraggingSidebar] = useState(false)
+  const beginSidebarResize = useCallback(() => setDraggingSidebar(true), [])
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
 
   // Sheets & Overlays
@@ -315,13 +312,22 @@ export default function App() {
     }
   }, [])
 
-  // Resizable unified sidebar divider (rAF-coalesced + single localStorage write on mouseup)
+  useEffect(() => {
+    const narrow = window.matchMedia('(max-width: 859px)')
+    const onChange = (event: MediaQueryListEvent) => {
+      setSidebarOpen(!event.matches)
+    }
+    narrow.addEventListener('change', onChange)
+    return () => narrow.removeEventListener('change', onChange)
+  }, [])
+
+  // Resizable note list divider (rAF-coalesced + single localStorage write on mouseup)
   useEffect(() => {
     if (!draggingSidebar) return
     let rafId: number | null = null
     let pendingWidth = sidebarWidthRef.current
     const onMove = (e: MouseEvent) => {
-      pendingWidth = Math.max(360, Math.min(530, Math.floor(window.innerWidth * 0.43), e.clientX))
+      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - 56 - 480, e.clientX - 56))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -335,7 +341,7 @@ export default function App() {
         rafId = null
       }
       setSidebarWidth(pendingWidth)
-      localStorage.setItem('mv:workspaceSidebarW', String(pendingWidth))
+      localStorage.setItem('mv:noteListW', String(pendingWidth))
       setDraggingSidebar(false)
     }
     document.body.style.cursor = 'col-resize'
@@ -690,11 +696,17 @@ export default function App() {
     (sel: NavSelection) => {
       setSelection(sel)
       setFilterText('')
+      setSidebarOpen(true)
     },
     [setSelection, setFilterText]
   )
   const handleOpenGlobalSearch = useCallback(() => setSearchOpen(true), [])
   const handleSelectNoteCb = useCallback((id: string) => void selectNote(id), [selectNote])
+  const handleSelectListNote = useCallback((id: string) => {
+    void selectNote(id).then((selected) => {
+      if (selected && window.innerWidth < 860) setSidebarOpen(false)
+    })
+  }, [selectNote])
   const handleFocusEditor = useCallback(() => setEditorFocusTrigger((c) => c + 1), [])
   const handleCreateNoteCb = useCallback(
     (folderId?: string | null) => void handleCreateNote(folderId),
@@ -1891,111 +1903,70 @@ export default function App() {
       onDrop={(e) => void handleGlobalDrop(e)}
       className="mv-workspace h-full w-full flex flex-col relative overflow-hidden"
     >
-      <header className={`mv-app-header titlebar-drag flex items-center shrink-0 gap-4 ${isMac ? 'pl-[78px] pr-4' : 'px-4'}`}>
-        <div className="flex items-center gap-2 shrink-0 select-none">
-          <span className="mv-brand-mark w-7 h-7 rounded-lg flex items-center justify-center" aria-hidden="true">
-            <NotebookPen className="w-4 h-4" strokeWidth={1.75} />
-          </span>
-          <span className="mv-app-name font-semibold text-primary tracking-tight">MarkVault</span>
-          <IconButton
-            label={sidebarOpen ? '收起侧边栏' : '展开侧边栏'}
-            shortcut="Mod+\\"
-            className="titlebar-no-drag"
-            onClick={() => setSidebarOpen((v) => !v)}
-          >
-            {sidebarOpen ? <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} /> : <PanelLeft className="w-4 h-4" strokeWidth={1.75} />}
-          </IconButton>
-        </div>
-        <div className="flex-1 min-w-0 flex justify-center">
-          <button type="button" aria-label="打开全库搜索" onClick={handleOpenGlobalSearch} className="mv-app-search mv-keyboard-focus titlebar-no-drag">
-            <Search className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span className="flex-1 truncate text-left">搜索笔记、标签或命令</span>
-            <Kbd keys="Mod+K" isMac={isMac} />
-          </button>
-        </div>
-        <button type="button" aria-label="新建笔记" title={`新建笔记 (${formatShortcut('Mod+N', isMac)})`} className="mv-app-create mv-keyboard-focus titlebar-no-drag" onClick={() => handleCreateNoteCb()}>
-          <SquarePen className="w-4 h-4" strokeWidth={1.75} />
-          <span>新建笔记</span>
-        </button>
-      </header>
-      <div className="flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
-        <div
-          data-dragging={draggingSidebar}
-          aria-hidden={!sidebarOpen}
-          inert={!sidebarOpen}
-          style={{
-            width: sidebarOpen ? `min(${sidebarWidth}px, 43vw)` : '0px',
-            opacity: sidebarOpen ? 1 : 0,
-            pointerEvents: sidebarOpen ? 'auto' : 'none'
-          }}
-          className="mv-sidebar-shell shrink-0 h-full overflow-hidden"
-        >
-          <UnifiedSidebar
-            width={sidebarWidth}
-            visible={sidebarOpen}
-            isMac={isMac}
-            title={activeListTitle}
-            folders={folders}
-            tags={tags}
-            notes={notes}
-            stats={stats}
-            syncStatus={syncStatus}
-            selection={selection}
-            selectedNoteId={activeNote?.id ?? null}
-            filterText={filterText}
-            sortBy={sortBy}
-            sortDir={sortDir}
-            emptyingTrash={emptyingTrash}
-            onSelectNav={handleSelectNav}
-            onFilterTextChange={setFilterText}
-            onSortByChange={setSortBy}
-            onSelectNote={handleSelectNoteCb}
-            onFocusEditor={handleFocusEditor}
-            onCreateNote={handleCreateNoteCb}
-            onOpenTemplates={handleOpenTemplates}
-            onImportAny={handleImportAnyCb}
-            onImportFolder={handleImportFolderCb}
-            onImportZipFolder={handleImportZipFolderCb}
-            onCreateFolder={handleCreateFolder}
-            onRenameFolder={handleRenameFolder}
-            onDeleteFolder={handleDeleteFolder}
-            onRenameTag={handleRenameTag}
-            onDeleteTag={handleDeleteTag}
-            onTogglePin={handleTogglePin}
-            onToggleFavorite={handleToggleFavorite}
-            onDuplicateNote={handleDuplicateNote}
-            onCopyWikiLink={handleCopyWikiLinkFromSidebar}
-            onSaveAsTemplate={handleSaveAsTemplate}
-            onMoveNoteToFolder={handleMoveNoteToFolder}
-            onDropFilesToFolder={handleDropFilesToFolder}
-            onDeleteNote={handleDeleteNoteFromSidebar}
-            onRestoreNote={handleRestoreNote}
-            onEmptyTrash={handleEmptyTrash}
-            onSwitchVault={handleSwitchVault}
-            onOpenVaultInOs={handleOpenVaultInOs}
-            onSyncNow={handleSyncNowCb}
-            onResumeSync={handleResumeSync}
-            dueReminderCount={reminderBadge.dueCount}
-            pendingReminderCount={reminderBadge.pendingCount}
-            onOpenDailyNote={handleOpenDailyNoteCb}
-            onOpenDailyHub={handleOpenDailyHub}
-            onOpenInsights={handleOpenInsightsDefault}
-            onOpenTasks={handleOpenTasks}
-            pinnedPlugins={pinnedPlugins}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onOpenPlugin={handleOpenPlugin}
-            onToggleWidget={handleToggleWidget}
-            onOpenSettings={openSettings}
-            onOpenSyncLogs={handleOpenSyncLogs}
-            onOpenHelp={handleOpenHelp}
-          />
-        </div>
-        {sidebarOpen && (
-          <div
-            onMouseDown={() => setDraggingSidebar(true)}
-            className={`pane-resizer ${draggingSidebar ? 'dragging' : ''}`}
-          />
-        )}
+      <div className="mv-workspace-body flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
+        <UnifiedSidebar
+          width={sidebarWidth}
+          visible={sidebarOpen}
+          dragging={draggingSidebar}
+          onToggleList={toggleSidebar}
+          onOpenGlobalSearch={handleOpenGlobalSearch}
+          onResizeStart={beginSidebarResize}
+          isMac={isMac}
+          title={activeListTitle}
+          folders={folders}
+          tags={tags}
+          notes={notes}
+          stats={stats}
+          syncStatus={syncStatus}
+          selection={selection}
+          selectedNoteId={activeNote?.id ?? null}
+          filterText={filterText}
+          sortBy={sortBy}
+          sortDir={sortDir}
+          emptyingTrash={emptyingTrash}
+          onSelectNav={handleSelectNav}
+          onFilterTextChange={setFilterText}
+          onSortByChange={setSortBy}
+          onSelectNote={handleSelectListNote}
+          onFocusEditor={handleFocusEditor}
+          onCreateNote={handleCreateNoteCb}
+          onOpenTemplates={handleOpenTemplates}
+          onImportAny={handleImportAnyCb}
+          onImportFolder={handleImportFolderCb}
+          onImportZipFolder={handleImportZipFolderCb}
+          onCreateFolder={handleCreateFolder}
+          onRenameFolder={handleRenameFolder}
+          onDeleteFolder={handleDeleteFolder}
+          onRenameTag={handleRenameTag}
+          onDeleteTag={handleDeleteTag}
+          onTogglePin={handleTogglePin}
+          onToggleFavorite={handleToggleFavorite}
+          onDuplicateNote={handleDuplicateNote}
+          onCopyWikiLink={handleCopyWikiLinkFromSidebar}
+          onSaveAsTemplate={handleSaveAsTemplate}
+          onMoveNoteToFolder={handleMoveNoteToFolder}
+          onDropFilesToFolder={handleDropFilesToFolder}
+          onDeleteNote={handleDeleteNoteFromSidebar}
+          onRestoreNote={handleRestoreNote}
+          onEmptyTrash={handleEmptyTrash}
+          onSwitchVault={handleSwitchVault}
+          onOpenVaultInOs={handleOpenVaultInOs}
+          onSyncNow={handleSyncNowCb}
+          onResumeSync={handleResumeSync}
+          dueReminderCount={reminderBadge.dueCount}
+          pendingReminderCount={reminderBadge.pendingCount}
+          onOpenDailyNote={handleOpenDailyNoteCb}
+          onOpenDailyHub={handleOpenDailyHub}
+          onOpenInsights={handleOpenInsightsDefault}
+          onOpenTasks={handleOpenTasks}
+          pinnedPlugins={pinnedPlugins}
+          onOpenPluginCenter={handleOpenPluginCenter}
+          onOpenPlugin={handleOpenPlugin}
+          onToggleWidget={handleToggleWidget}
+          onOpenSettings={openSettings}
+          onOpenSyncLogs={handleOpenSyncLogs}
+          onOpenHelp={handleOpenHelp}
+        />
 
         <MarkdownEditor
           note={activeNote}
@@ -2009,7 +1980,7 @@ export default function App() {
           sidebarCollapsed={!sidebarOpen}
           viewMode={viewMode}
           onViewModeChange={setViewMode}
-          onToggleSidebar={() => setSidebarOpen((v) => !v)}
+          onToggleSidebar={toggleSidebar}
           onDirty={markDirty}
           onChangeTitle={handleChangeTitle}
           onChangeContent={handleChangeContent}
@@ -2033,6 +2004,9 @@ export default function App() {
               tabs={openTabs}
               activeNoteId={activeNote?.id ?? null}
               isMac={isMac}
+              listVisible={sidebarOpen}
+              onToggleList={toggleSidebar}
+              onOpenGlobalSearch={handleOpenGlobalSearch}
               canGoBack={navHistory.index > 0}
               canGoForward={navHistory.index >= 0 && navHistory.index < navHistory.stack.length - 1}
               onSelectTab={handleSelectNoteCb}

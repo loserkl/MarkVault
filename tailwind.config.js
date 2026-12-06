@@ -4,6 +4,19 @@ module.exports = {
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
+      width: {
+        rail: 'var(--mv-rail-width)',
+        'rail-item': 'var(--mv-rail-item-size)',
+        'note-list': 'var(--mv-list-width-default)'
+      },
+      maxWidth: {
+        document: 'var(--mv-doc-max-width)'
+      },
+      height: {
+        'note-tabs': 'var(--mv-tab-height)',
+        'editor-header': 'var(--mv-editor-header-height)',
+        statusbar: 'var(--mv-statusbar-height)'
+      },
       fontFamily: {
         sans: [
           '-apple-system',

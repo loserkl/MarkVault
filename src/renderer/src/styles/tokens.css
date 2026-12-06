@@ -1,5 +1,15 @@
 :root {
   color-scheme: light;
+  --mv-rail-width: 56px;
+  --mv-rail-item-size: 40px;
+  --mv-rail-indicator: var(--mv-fill-accent);
+  --mv-rail-active-bg: var(--mv-fill-accent-soft);
+  --mv-list-width-default: 300px;
+  --mv-doc-max-width: 720px;
+  --mv-format-bar-radius: 12px;
+  --mv-tab-height: 36px;
+  --mv-editor-header-height: 40px;
+  --mv-statusbar-height: 28px;
   /* Workspace surfaces */
   --mv-bg-shell: #eeece6;
   --mv-bg-window: #fdfcf9;
@@ -101,6 +111,8 @@
 
 .dark {
   color-scheme: dark;
+  --mv-rail-active-bg: rgba(140, 136, 230, 0.16);
+  --mv-rail-indicator: #b9b6ff;
   --mv-bg-shell: #161820;
   --mv-bg-window: #20222a;
   --mv-bg-sidebar: #191b24;
@@ -606,8 +618,8 @@
 /* Smooth Sidebar Collapse/Expand (disabled during manual drag resize for 120fps tracking) */
 .mv-sidebar-shell {
   transition:
-    width 230ms var(--mv-ease-apple),
-    opacity 180ms ease;
+    width 220ms var(--mv-ease-apple),
+    opacity 220ms var(--mv-ease-apple);
 }
 
 .mv-sidebar-shell[data-dragging='true'] {

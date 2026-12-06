@@ -6,6 +6,7 @@ import { formatDateTime, formatRelativeTime } from '../utils/format'
 
 interface SyncStatusPillProps {
   status: SyncStatus
+  compact?: boolean
   onSyncNow: () => void
   onResumeSync: () => void
   onOpenSyncSettings: (highlightIssue?: boolean) => void
@@ -39,13 +40,16 @@ function formatCountdown(targetMs: number | null, nowMs: number): string {
 
 export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
   status,
+  compact = false,
   onSyncNow,
   onResumeSync,
   onOpenSyncSettings,
   onOpenSyncLogs
 }) => {
   const btnRef = useRef<HTMLButtonElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement | null>(null)
   const [hoverOpen, setHoverOpen] = useState(false)
+  const [pinnedOpen, setPinnedOpen] = useState(false)
   const [popoverPos, setPopoverPos] = useState<{ left: number; bottom: number } | null>(null)
   const [nowMs, setNowMs] = useState(() => Date.now())
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -71,8 +75,8 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
     const rect = btnRef.current?.getBoundingClientRect()
     if (rect) {
       setPopoverPos({
-        left: Math.max(12, Math.min(window.innerWidth - 272, rect.left)),
-        bottom: window.innerHeight - rect.top + 8
+        left: Math.max(12, Math.min(window.innerWidth - 272, compact ? rect.right + 8 : rect.left)),
+        bottom: compact ? Math.max(8, window.innerHeight - rect.bottom) : window.innerHeight - rect.top + 8
       })
     }
     setHoverOpen(true)
@@ -82,6 +86,27 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
     hideTimerRef.current = setTimeout(() => setHoverOpen(false), 180)
   }
+
+  useEffect(() => {
+    if (!pinnedOpen) return
+    const close = () => {
+      setPinnedOpen(false)
+      setHoverOpen(false)
+    }
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as Node
+      if (!btnRef.current?.contains(target) && !popoverRef.current?.contains(target)) close()
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    window.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [pinnedOpen])
 
   // Map 8 sync states per B7 spec
   const view = (() => {
@@ -148,25 +173,44 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
     }
   })()
 
+  const compactDot = status.state === 'syncing'
+    ? 'bg-accent mv-pulse-dot'
+    : ['blocked', 'error', 'paused'].includes(status.state)
+      ? 'bg-danger'
+      : ['pending', 'backoff'].includes(status.state)
+        ? 'bg-warning'
+        : ['synced', 'idle'].includes(status.state) ? 'bg-success' : 'bg-tertiary'
+
   return (
     <>
       <button
         ref={btnRef}
         type="button"
-        disabled={view.disabled}
-        onClick={view.onClick}
+        disabled={!compact && view.disabled}
+        aria-label={compact ? `同步状态：${view.label}` : undefined}
+        aria-expanded={compact ? hoverOpen || pinnedOpen : undefined}
+        title={compact ? view.label : undefined}
+        onClick={compact ? () => {
+          if (pinnedOpen) {
+            setPinnedOpen(false)
+            setHoverOpen(false)
+          } else {
+            openPopover()
+            setPinnedOpen(true)
+          }
+        } : view.onClick}
         onMouseEnter={openPopover}
         onMouseLeave={scheduleHidePopover}
-        className="flex-1 min-w-0 h-7 px-2 rounded-md flex items-center gap-2 text-caption text-secondary hover:bg-subtle hover:text-primary transition-colors disabled:opacity-75 select-none"
+        className={compact ? 'mv-rail-sync mv-keyboard-focus titlebar-no-drag' : 'flex-1 min-w-0 h-7 px-2 rounded-md flex items-center gap-2 text-caption text-secondary hover:bg-subtle hover:text-primary transition-colors disabled:opacity-75 select-none'}
       >
-        {view.dot}
-        <span className="truncate">{view.label}</span>
+        {compact ? <span className={`w-2 h-2 rounded-full ${compactDot}`} /> : <>{view.dot}<span className="truncate">{view.label}</span></>}
       </button>
 
-      {hoverOpen &&
+      {(hoverOpen || pinnedOpen) &&
         popoverPos &&
         createPortal(
           <div
+            ref={popoverRef}
             style={{ left: `${popoverPos.left}px`, bottom: `${popoverPos.bottom}px` }}
             onMouseEnter={() => {
               if (hideTimerRef.current) clearTimeout(hideTimerRef.current)
@@ -223,6 +267,7 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
                 type="button"
                 onClick={() => {
                   setHoverOpen(false)
+                  setPinnedOpen(false)
                   onOpenSyncLogs()
                 }}
                 className="text-caption text-accent hover:underline"
@@ -233,6 +278,7 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
                 type="button"
                 onClick={() => {
                   setHoverOpen(false)
+                  setPinnedOpen(false)
                   if (
                     status.state === 'unconfigured' ||
                     status.state === 'blocked' ||
