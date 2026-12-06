@@ -70,7 +70,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
         transform: 'translateX(-50%)'
       }}
       onMouseDown={(e) => e.preventDefault()}
-      className="fixed z-[50] px-1.5 py-1 rounded-xl bg-hud text-hud-text backdrop-blur-md shadow-popover ring-1 ring-white/10 dark:ring-black/10 flex items-center gap-0.5 mv-animate-in"
+      className="fixed z-[50] px-1.5 py-1 rounded-lg bg-hud text-hud-text backdrop-blur-md shadow-popover ring-1 ring-white/10 dark:ring-black/10 flex items-center gap-0.5 mv-animate-in"
     >
       <BubbleBtn
         label="二级标题"

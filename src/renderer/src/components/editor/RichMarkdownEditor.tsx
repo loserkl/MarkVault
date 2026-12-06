@@ -35,9 +35,13 @@ import {
   X,
   Search,
   Plus,
-  Trash2
+  Trash2,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  FileSymlink
 } from 'lucide-react'
-import type { Note } from '@shared/types'
+import type { Note, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import {
   type CalloutKind,
@@ -51,7 +55,13 @@ import {
   EditorThemeContext,
   findHighlightPluginKey
 } from './richExtensions'
-import { focusOrAppendTrailingParagraph, handleContainerModEnter, insertContainerCard } from './blockKeymap'
+import {
+  focusOrAppendTrailingParagraph,
+  getActiveTableColumnAlignment,
+  handleContainerModEnter,
+  insertContainerCard,
+  setTableColumnAlignment
+} from './blockKeymap'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { SelectionBubble } from './SelectionBubble'
 
@@ -116,12 +126,16 @@ export interface RichEditorHandle {
   openWikiLinkPrompt: () => void
   openFind: () => void
   jumpToHeadingIndex: (index: number) => void
+  getMarkdown: () => string
+  replaceFullMarkdown: (md: string) => void
 }
 
 interface RichMarkdownEditorProps {
   note: Note
   isDark: boolean
   showFormatBar?: boolean
+  typewriterMode?: boolean
+  paragraphFocus?: boolean
   onDirty?: () => void
   onChangeContent: (contentMd: string) => void
   onOpenWikiLink: (title: string) => void
@@ -186,6 +200,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       note,
       isDark,
       showFormatBar = false,
+      typewriterMode = false,
+      paragraphFocus = false,
       onDirty,
       onChangeContent,
       onOpenWikiLink,
@@ -204,6 +220,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const onToastRef = useRef(onToast)
     const onFormatChangeRef = useRef(onActiveFormatChange)
     const showFormatBarRef = useRef(showFormatBar)
+    const typewriterModeRef = useRef(typewriterMode)
 
     onChangeRef.current = onChangeContent
     onDirtyRef.current = onDirty
@@ -212,6 +229,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     onToastRef.current = onToast
     onFormatChangeRef.current = onActiveFormatChange
     showFormatBarRef.current = showFormatBar
+    typewriterModeRef.current = typewriterMode
 
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
@@ -223,6 +241,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const editorWrapRef = useRef<HTMLDivElement | null>(null)
     const canvasRef = useRef<HTMLDivElement | null>(null)
     const slashMenuElRef = useRef<HTMLDivElement | null>(null)
+    const wikiMenuElRef = useRef<HTMLDivElement | null>(null)
     const linkPopoverElRef = useRef<HTMLDivElement | null>(null)
 
     const [bubblePos, setBubblePos] = useState<{ x: number; y: number } | null>(null)
@@ -243,9 +262,27 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const slashMenuRef = useRef(slashMenu)
     slashMenuRef.current = slashMenu
 
+    const [wikiMenu, setWikiMenu] = useState<{
+      from: number
+      to: number
+      query: string
+      x: number
+      y: number
+      activeIdx: number
+    } | null>(null)
+    const wikiMenuRef = useRef(wikiMenu)
+    wikiMenuRef.current = wikiMenu
+
+    const [wikiCandidates, setWikiCandidates] = useState<NoteSummary[]>([])
+    const wikiCandidatesLoadedAtRef = useRef<number>(0)
+
     const [tableToolbarPos, setTableToolbarPos] = useState<{ x: number; y: number } | null>(null)
     const tableToolbarPosRef = useRef(tableToolbarPos)
     tableToolbarPosRef.current = tableToolbarPos
+
+    const [tableAlign, setTableAlign] = useState<'left' | 'center' | 'right' | null>(null)
+    const tableAlignRef = useRef(tableAlign)
+    tableAlignRef.current = tableAlign
 
     const [linkPopover, setLinkPopover] = useState<{
       x: number
@@ -260,6 +297,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const [linkInput, setLinkInput] = useState('')
     const [wikiPromptOpen, setWikiPromptOpen] = useState(false)
     const [wikiInput, setWikiInput] = useState('')
+    const [wikiPromptIdx, setWikiPromptIdx] = useState(0)
+
+    const ensureWikiCandidates = useCallback(() => {
+      // Refresh vault note list at most once every 5s when [[ menu or prompt opens
+      if (Date.now() - wikiCandidatesLoadedAtRef.current < 5000) return
+      wikiCandidatesLoadedAtRef.current = Date.now()
+      void window.api
+        ?.listNotes?.({ sortBy: 'updated_at', sortDir: 'desc' })
+        .then((list) => {
+          if (Array.isArray(list)) setWikiCandidates(list)
+        })
+        .catch(() => undefined)
+    }, [])
 
     // Scoped ProseMirror Find state (never touches sidebar or deletes text)
     const [findOpen, setFindOpen] = useState(false)
@@ -506,19 +556,29 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       if (!focused) {
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         return
       }
 
-      // Table floating toolbar
+      // Table floating toolbar + active column alignment
       const nextTablePos = computeTableToolbarPos()
       if (!samePoint(tableToolbarPosRef.current, nextTablePos)) {
         setTableToolbarPos(nextTablePos)
+      }
+      if (nextTablePos) {
+        const nextAlign = getActiveTableColumnAlignment(editor)
+        if (tableAlignRef.current !== nextAlign) {
+          setTableAlign(nextAlign)
+        }
+      } else if (tableAlignRef.current !== null) {
+        setTableAlign(null)
       }
 
       const inCodeBlock = $from.parent.type.name === 'codeBlock'
       if (hasRangeSelection && !inCodeBlock) {
         if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
         try {
           const startCoords = view.coordsAtPos(from)
           const endCoords = view.coordsAtPos(to)
@@ -536,8 +596,74 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
       if (bubblePosRef.current !== null) setBubblePos(null)
 
+      // Typewriter scrolling: smoothly keep the active caret comfortably near 42% viewport height
+      if (typewriterModeRef.current && empty && editor.isEditable) {
+        const wrap = editorWrapRef.current
+        if (wrap) {
+          try {
+            const coords = view.coordsAtPos(from)
+            const wrapRect = wrap.getBoundingClientRect()
+            const desiredY = wrapRect.top + wrapRect.height * 0.42
+            const delta = coords.top - desiredY
+            if (Math.abs(delta) > 22) {
+              const reduceMotion =
+                typeof window !== 'undefined' &&
+                window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+              wrap.scrollTo({
+                top: Math.max(0, wrap.scrollTop + delta),
+                behavior: reduceMotion ? 'auto' : 'smooth'
+              })
+            }
+          } catch {
+            // ignore coords errors on unmounted/hidden nodes
+          }
+        }
+      }
+
       if (empty && editor.isEditable && !inCodeBlock && $from.parent.isTextblock) {
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc')
+
+        // 1. Floating `[[` WikiLink autocomplete detector
+        const wikiMatch = /\[\[([^\[\]\n]{0,40})$/.exec(textBefore)
+        if (wikiMatch) {
+          const triggerStr = wikiMatch[0]
+          const wikiFrom = from - triggerStr.length
+          if (slashMenuRef.current !== null) setSlashMenu(null)
+          ensureWikiCandidates()
+          try {
+            const coords = view.coordsAtPos(from)
+            const clampedX = Math.min(coords.left, window.innerWidth - 300)
+            const clampedY =
+              coords.bottom + 290 > window.innerHeight ? coords.top - 280 : coords.bottom + 6
+            const nextQuery = wikiMatch[1]
+            const nextX = Math.max(12, clampedX)
+            const nextY = Math.max(56, clampedY)
+            const prev = wikiMenuRef.current
+            if (
+              !prev ||
+              prev.from !== wikiFrom ||
+              prev.to !== from ||
+              prev.query !== nextQuery ||
+              Math.abs(prev.x - nextX) >= 1 ||
+              Math.abs(prev.y - nextY) >= 1
+            ) {
+              setWikiMenu({
+                from: wikiFrom,
+                to: from,
+                query: nextQuery,
+                x: nextX,
+                y: nextY,
+                activeIdx: prev && prev.from === wikiFrom && prev.query === nextQuery ? prev.activeIdx : 0
+              })
+            }
+            return
+          } catch {
+            // ignore coords error
+          }
+        }
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
+
+        // 2. Floating `/` Slash command detector
         const match = /(?:^|\s)(\/[^\s/]{0,20})$/.exec(textBefore)
         if (match) {
           const slashStr = match[1]
@@ -575,7 +701,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         }
       }
       if (slashMenuRef.current !== null) setSlashMenu(null)
-    }, [editor, computeTableToolbarPos])
+      if (wikiMenuRef.current !== null) setWikiMenu(null)
+    }, [editor, computeTableToolbarPos, ensureWikiCandidates])
 
     // Refresh format state immediately when user opens the FormatBar
     useEffect(() => {
@@ -643,6 +770,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           syncingExternalRef.current = false
         }
         if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (linkPopoverRef.current !== null) setLinkPopover(null)
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
@@ -670,6 +798,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       const onScroll = () => {
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (wikiMenuRef.current !== null) setWikiMenu(null)
         if (linkPopoverRef.current !== null) setLinkPopover(null)
         if (tableToolbarPosRef.current !== null && tableRaf === null) {
           tableRaf = requestAnimationFrame(() => {
@@ -688,13 +817,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     }, [computeTableToolbarPos])
 
-    // Dismiss SlashMenu & LinkPopover on outside click / Escape
+    // Dismiss SlashMenu, WikiMenu & LinkPopover on outside click / Escape
     useEffect(() => {
-      if (!slashMenu && !linkPopover) return
+      if (!slashMenu && !wikiMenu && !linkPopover) return
       const onMouseDown = (e: MouseEvent) => {
         const target = e.target as Node | null
         if (slashMenu && slashMenuElRef.current && !slashMenuElRef.current.contains(target)) {
           setSlashMenu(null)
+        }
+        if (wikiMenu && wikiMenuElRef.current && !wikiMenuElRef.current.contains(target)) {
+          setWikiMenu(null)
         }
         if (linkPopover && linkPopoverElRef.current && !linkPopoverElRef.current.contains(target)) {
           setLinkPopover(null)
@@ -715,7 +847,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         window.removeEventListener('mousedown', onMouseDown, true)
         window.removeEventListener('keydown', onKeyDown, true)
       }
-    }, [Boolean(slashMenu), Boolean(linkPopover), editor])
+    }, [Boolean(slashMenu), Boolean(wikiMenu), Boolean(linkPopover), editor])
 
     // Window Escape handler for WikiLink prompt modal
     useEffect(() => {
@@ -1042,6 +1174,128 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       return () => window.removeEventListener('keydown', onKey, true)
     }, [Boolean(slashMenu), executeSlashItem])
 
+    // Ranked WikiLink autocomplete suggestions for both `[[` inline popup and modal prompt
+    const computeWikiSuggestions = useCallback(
+      (rawQuery: string): Array<{ title: string; summary: string; isNew?: boolean; id?: string }> => {
+        const q = rawQuery.trim().toLowerCase()
+        const others = wikiCandidates.filter((n) => n.id !== note.id && !n.isDeleted)
+        const ranked = q
+          ? others
+              .map((n) => {
+                const tl = n.title.toLowerCase()
+                let score = 0
+                if (tl === q) score = 100
+                else if (tl.startsWith(q)) score = 70
+                else if (tl.includes(q)) score = 45
+                else if (n.tags.some((t) => t.name.toLowerCase().includes(q))) score = 25
+                else if (n.summary.toLowerCase().includes(q)) score = 15
+                return { note: n, score }
+              })
+              .filter((item) => item.score > 0)
+              .sort((a, b) => b.score - a.score || b.note.updatedAt - a.note.updatedAt)
+              .map((item) => item.note)
+          : others
+
+        const items: Array<{ title: string; summary: string; isNew?: boolean; id?: string }> =
+          ranked.slice(0, 7).map((n) => ({
+            id: n.id,
+            title: n.title,
+            summary: n.summary || '（空白笔记）'
+          }))
+
+        const exactExists = ranked.some((n) => n.title.trim().toLowerCase() === q)
+        if (rawQuery.trim() && !exactExists) {
+          items.push({
+            title: rawQuery.trim(),
+            summary: '新建并链接这篇双链笔记',
+            isNew: true
+          })
+        }
+        return items
+      },
+      [wikiCandidates, note.id]
+    )
+
+    const filteredWikiItems = useMemo(
+      () => (wikiMenu ? computeWikiSuggestions(wikiMenu.query) : []),
+      [wikiMenu, computeWikiSuggestions]
+    )
+    const filteredWikiRef = useRef(filteredWikiItems)
+    filteredWikiRef.current = filteredWikiItems
+
+    const promptWikiItems = useMemo(
+      () => (wikiPromptOpen ? computeWikiSuggestions(wikiInput) : []),
+      [wikiPromptOpen, wikiInput, computeWikiSuggestions]
+    )
+
+    const executeWikiItem = useCallback(
+      (title: string) => {
+        const menu = wikiMenuRef.current
+        if (!editor || !menu) return
+        const cleanTitle = title.trim()
+        if (!cleanTitle) return
+        // Consume optional trailing `]]` immediately after cursor if already typed
+        let deleteTo = menu.to
+        try {
+          const afterText = editor.state.doc.textBetween(
+            menu.to,
+            Math.min(editor.state.doc.content.size, menu.to + 2),
+            '',
+            ''
+          )
+          if (afterText === ']]') deleteTo += 2
+        } catch {
+          // ignore
+        }
+        editor
+          .chain()
+          .focus()
+          .deleteRange({ from: menu.from, to: deleteTo })
+          .insertContent({ type: 'wikiLink', attrs: { title: cleanTitle } })
+          .run()
+        setWikiMenu(null)
+      },
+      [editor]
+    )
+
+    // Keyboard navigation for `[[` WikiLink Autocomplete (with CJK IME composition guard!)
+    useEffect(() => {
+      if (!wikiMenu) return
+      const onKey = (e: KeyboardEvent) => {
+        if (e.isComposing || e.keyCode === 229) return
+        const list = filteredWikiRef.current
+        if (list.length === 0) {
+          if (e.key === 'Escape') setWikiMenu(null)
+          return
+        }
+        if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          e.stopPropagation()
+          setWikiMenu((prev) =>
+            prev ? { ...prev, activeIdx: (prev.activeIdx + 1) % list.length } : null
+          )
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          e.stopPropagation()
+          setWikiMenu((prev) =>
+            prev
+              ? { ...prev, activeIdx: (prev.activeIdx - 1 + list.length) % list.length }
+              : null
+          )
+        } else if (e.key === 'Enter' || e.key === 'Tab') {
+          e.preventDefault()
+          e.stopPropagation()
+          const chosen = list[Math.min(wikiMenuRef.current?.activeIdx ?? 0, list.length - 1)]
+          if (chosen) executeWikiItem(chosen.title)
+        } else if (e.key === 'Escape') {
+          e.preventDefault()
+          setWikiMenu(null)
+        }
+      }
+      window.addEventListener('keydown', onKey, true)
+      return () => window.removeEventListener('keydown', onKey, true)
+    }, [Boolean(wikiMenu), executeWikiItem])
+
     const openLinkEditor = useCallback(() => {
       if (!editor || !editor.isEditable) return
       const existingHref = String(editor.getAttributes('link').href || '')
@@ -1155,6 +1409,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         openLinkPrompt: openLinkEditor,
         openWikiLinkPrompt: () => {
           setWikiInput('')
+          setWikiPromptIdx(0)
+          ensureWikiCandidates()
           setWikiPromptOpen(true)
         },
         openFind: openFindBar,
@@ -1168,9 +1424,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           if (target) {
             target.scrollIntoView({ behavior: 'smooth', block: 'start' })
           }
+        },
+        getMarkdown: () => {
+          if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
+          return serializeProseMirrorDocToMarkdown(editor.state.doc)
+        },
+        replaceFullMarkdown: (md) => {
+          if (!editor || editor.isDestroyed || !editor.isEditable) return
+          // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
+          editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
+          flushSerializedMarkdown()
         }
       }),
-      [editor, openFindBar, openLinkEditor]
+      [editor, openFindBar, openLinkEditor, ensureWikiCandidates, flushSerializedMarkdown]
     )
 
     const applyLink = () => {
@@ -1206,6 +1472,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         ? Math.min(slashMenu.activeIdx, filteredSlashItems.length - 1)
         : 0
 
+    const clampedWikiIdx =
+      wikiMenu && filteredWikiItems.length > 0
+        ? Math.min(wikiMenu.activeIdx, filteredWikiItems.length - 1)
+        : 0
+
     return (
       <EditorThemeContext.Provider value={isDark}>
         <div
@@ -1226,7 +1497,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               }
             }
           }}
-          className="mv-rich-scroll mv-thin-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text"
+          className={`mv-rich-scroll mv-thin-scroll flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
+            paragraphFocus ? 'mv-focus-paragraph' : ''
+          }`}
         >
           {/* Scoped ProseMirror Find Bar (Cmd+F — never leaves focus, never edits text) */}
           {findOpen && (
@@ -1294,13 +1567,18 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           )}
 
           {/* Centered Apple Reading/Writing Canvas */}
-          <div ref={canvasRef} className="max-w-[760px] w-full mx-auto px-8 pt-5 pb-44 mv-note-enter">
+          <div
+            ref={canvasRef}
+            className={`max-w-[760px] w-full mx-auto px-8 pt-5 mv-note-enter ${
+              typewriterMode ? 'pb-[48vh]' : 'pb-44'
+            }`}
+          >
             <EditorContent editor={editor} />
           </div>
 
           {/* Floating Selection Formatting Bubble (z-50: safely below modals z-70) */}
           <SelectionBubble
-            position={slashMenu || linkPopover ? null : bubblePos}
+            position={slashMenu || wikiMenu || linkPopover ? null : bubblePos}
             active={activeFormat}
             onToggleHeading={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
             onToggleBold={() => editor?.chain().focus().toggleBold().run()}
@@ -1357,6 +1635,58 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 >
                   <Plus className="w-3 h-3" strokeWidth={2} />
                   <span>右列</span>
+                </button>
+                <div className="w-px h-3.5 bg-separator mx-0.5" />
+                <button
+                  type="button"
+                  title="当前列左对齐"
+                  aria-label="当前列左对齐"
+                  onClick={() => {
+                    const next = tableAlign === 'left' ? null : 'left'
+                    setTableColumnAlignment(editor, next)
+                    setTableAlign(next)
+                  }}
+                  className={`p-1 rounded-sm transition-colors ${
+                    tableAlign === 'left'
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                  }`}
+                >
+                  <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.85} />
+                </button>
+                <button
+                  type="button"
+                  title="当前列居中对齐"
+                  aria-label="当前列居中对齐"
+                  onClick={() => {
+                    const next = tableAlign === 'center' ? null : 'center'
+                    setTableColumnAlignment(editor, next)
+                    setTableAlign(next)
+                  }}
+                  className={`p-1 rounded-sm transition-colors ${
+                    tableAlign === 'center'
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                  }`}
+                >
+                  <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.85} />
+                </button>
+                <button
+                  type="button"
+                  title="当前列右对齐"
+                  aria-label="当前列右对齐"
+                  onClick={() => {
+                    const next = tableAlign === 'right' ? null : 'right'
+                    setTableColumnAlignment(editor, next)
+                    setTableAlign(next)
+                  }}
+                  className={`p-1 rounded-sm transition-colors ${
+                    tableAlign === 'right'
+                      ? 'bg-accent-soft text-accent'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                  }`}
+                >
+                  <AlignRight className="w-3.5 h-3.5" strokeWidth={1.85} />
                 </button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
                 <button
@@ -1446,6 +1776,71 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                           }`}
                         >
                           {cmd.desc}
+                        </span>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>,
+              document.body
+            )}
+
+          {/* Floating `[[` WikiLink Autocomplete Menu Portal (z-51) */}
+          {wikiMenu &&
+            filteredWikiItems.length > 0 &&
+            createPortal(
+              <div
+                ref={wikiMenuElRef}
+                style={{ left: `${wikiMenu.x}px`, top: `${wikiMenu.y}px` }}
+                onMouseDown={(e) => e.preventDefault()}
+                className="fixed z-[51] w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
+              >
+                <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1">
+                    <FileSymlink className="w-3 h-3 text-accent" strokeWidth={1.85} />
+                    <span>双链引用笔记</span>
+                  </span>
+                  <span className="font-mono text-tertiary">↑↓ · ↵</span>
+                </div>
+                {filteredWikiItems.map((item, idx) => {
+                  const isActive = idx === clampedWikiIdx
+                  return (
+                    <button
+                      key={item.id ?? `new-${item.title}`}
+                      type="button"
+                      onMouseEnter={() =>
+                        setWikiMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
+                      }
+                      onClick={() => executeWikiItem(item.title)}
+                      className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
+                        isActive ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                      }`}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-sm flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? 'bg-on-accent/15 text-on-accent'
+                            : item.isNew
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-subtle text-secondary'
+                        }`}
+                      >
+                        {item.isNew ? (
+                          <Plus className="w-3.5 h-3.5" strokeWidth={2} />
+                        ) : (
+                          <FileSymlink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-body font-medium truncate">
+                          {item.isNew ? `创建「${item.title}」` : item.title}
+                        </span>
+                        <span
+                          className={`block text-caption truncate ${
+                            isActive ? 'text-on-accent/80' : 'text-secondary'
+                          }`}
+                        >
+                          {item.summary}
                         </span>
                       </span>
                     </button>
@@ -1557,7 +1952,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               document.body
             )}
 
-          {/* Inline WikiLink Prompt (z-70) */}
+          {/* Inline WikiLink Prompt with Live Suggestions (z-70) */}
           {wikiPromptOpen &&
             createPortal(
               <div
@@ -1566,31 +1961,85 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               >
                 <div
                   onClick={(e) => e.stopPropagation()}
-                  className="w-80 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
+                  className="w-96 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
                 >
-                  <div className="text-headline text-primary">插入双链笔记</div>
+                  <div className="flex items-center justify-between">
+                    <div className="text-headline text-primary">插入双链笔记</div>
+                    <span className="text-caption text-tertiary">支持正文输入 [[ 自动联想</span>
+                  </div>
                   <input
                     autoFocus
                     value={wikiInput}
-                    onChange={(e) => setWikiInput(e.target.value)}
+                    onChange={(e) => {
+                      setWikiInput(e.target.value)
+                      setWikiPromptIdx(0)
+                    }}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Enter' && wikiInput.trim()) {
+                      if (e.key === 'ArrowDown' && promptWikiItems.length > 0) {
                         e.preventDefault()
-                        editor
-                          ?.chain()
-                          .focus()
-                          .insertContent({ type: 'wikiLink', attrs: { title: wikiInput.trim() } })
-                          .run()
-                        setWikiPromptOpen(false)
+                        setWikiPromptIdx((i) => (i + 1) % promptWikiItems.length)
+                      } else if (e.key === 'ArrowUp' && promptWikiItems.length > 0) {
+                        e.preventDefault()
+                        setWikiPromptIdx((i) => (i - 1 + promptWikiItems.length) % promptWikiItems.length)
+                      } else if (e.key === 'Enter') {
+                        const chosen = promptWikiItems[wikiPromptIdx]?.title || wikiInput.trim()
+                        if (chosen) {
+                          e.preventDefault()
+                          editor
+                            ?.chain()
+                            .focus()
+                            .insertContent({ type: 'wikiLink', attrs: { title: chosen } })
+                            .run()
+                          setWikiPromptOpen(false)
+                        }
                       } else if (e.key === 'Escape') {
                         e.preventDefault()
                         setWikiPromptOpen(false)
                       }
                     }}
-                    placeholder="输入目标笔记标题…"
-                    className="w-full h-8 px-2.5 rounded-md border border-separator-strong bg-window text-body text-primary focus:outline-none focus:border-accent select-text"
+                    placeholder="搜索已有笔记或输入新标题…"
+                    className="w-full h-9 px-2.5 rounded-md border border-separator-strong bg-window text-body text-primary focus:outline-none focus:border-accent select-text"
                   />
+                  {promptWikiItems.length > 0 && (
+                    <div className="max-h-52 overflow-y-auto space-y-0.5 rounded-lg border border-separator bg-window/70 p-1">
+                      {promptWikiItems.map((item, idx) => {
+                        const active = idx === Math.min(wikiPromptIdx, promptWikiItems.length - 1)
+                        return (
+                          <button
+                            key={item.id ?? `prompt-new-${item.title}`}
+                            type="button"
+                            onMouseEnter={() => setWikiPromptIdx(idx)}
+                            onClick={() => {
+                              editor
+                                ?.chain()
+                                .focus()
+                                .insertContent({ type: 'wikiLink', attrs: { title: item.title } })
+                                .run()
+                              setWikiPromptOpen(false)
+                            }}
+                            className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
+                              active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                            }`}
+                          >
+                            <FileSymlink className="w-3.5 h-3.5 shrink-0 opacity-85" strokeWidth={1.75} />
+                            <span className="min-w-0 flex-1">
+                              <span className="block text-footnote font-medium truncate">
+                                {item.isNew ? `新建双链「${item.title}」` : item.title}
+                              </span>
+                              <span
+                                className={`block text-caption truncate ${
+                                  active ? 'text-on-accent/80' : 'text-tertiary'
+                                }`}
+                              >
+                                {item.summary}
+                              </span>
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"

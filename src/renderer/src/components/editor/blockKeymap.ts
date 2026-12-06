@@ -489,6 +489,121 @@ export function handleBlockBoundaryArrow(editor: Editor, dir: 'up' | 'down'): bo
 }
 
 /**
+ * Move the active block (or active list/task item when inside a list) up or down by one sibling
+ * in a single atomic, undoable ProseMirror transaction while preserving the caret's relative offset.
+ */
+export function moveCurrentBlock(editor: Editor, dir: 'up' | 'down'): boolean {
+  if (isComposing(editor) || editor.isDestroyed || !editor.isEditable) return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+  const { $from } = state.selection
+  if ($from.depth < 1) return false
+
+  // Prefer moving the enclosing listItem/taskItem if inside a list; otherwise move top-level block (depth 1)
+  const listItemDepth = findAncestorDepth(state, ['listItem', 'taskItem'])
+  const targetDepth = listItemDepth > 0 ? listItemDepth : 1
+  const parentDepth = targetDepth - 1
+  const parentNode = $from.node(parentDepth)
+  const index = $from.index(parentDepth)
+
+  if (dir === 'up' && index <= 0) return false
+  if (dir === 'down' && index >= parentNode.childCount - 1) return false
+
+  const currentNode = parentNode.child(index)
+  const currentStart = $from.before(targetDepth)
+  const currentEnd = $from.after(targetDepth)
+  const relOffset = Math.max(1, Math.min(currentNode.nodeSize - 1, state.selection.from - currentStart))
+
+  const tr = state.tr
+  let nextBlockStart: number
+
+  if (dir === 'up') {
+    const prevNode = parentNode.child(index - 1)
+    const prevStart = currentStart - prevNode.nodeSize
+    tr.delete(currentStart, currentEnd)
+    tr.insert(prevStart, currentNode)
+    nextBlockStart = prevStart
+  } else {
+    const nextNode = parentNode.child(index + 1)
+    const nextEnd = currentEnd + nextNode.nodeSize
+    tr.delete(currentStart, currentEnd)
+    // After deleting currentNode, nextNode shifts left by currentNode.nodeSize
+    const insertPos = nextEnd - currentNode.nodeSize
+    tr.insert(insertPos, currentNode)
+    nextBlockStart = insertPos
+  }
+
+  const targetPos = Math.max(0, Math.min(tr.doc.content.size, nextBlockStart + relOffset))
+  const nextSel = Selection.near(tr.doc.resolve(targetPos))
+  view.dispatch(tr.setSelection(nextSel).scrollIntoView())
+  view.focus()
+  return true
+}
+
+/**
+ * Set GFM column text alignment across every header & body cell in the active table column
+ * in one atomic undoable ProseMirror transaction.
+ */
+export function setTableColumnAlignment(
+  editor: Editor,
+  align: 'left' | 'center' | 'right' | null
+): boolean {
+  if (editor.isDestroyed || !editor.isEditable) return false
+  const { state, view } = editor
+  if (view.isDestroyed) return false
+
+  const tableDepth = findAncestorDepth(state, ['table'])
+  const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+  if (tableDepth < 0 || cellDepth < 0) return false
+
+  const { $from } = state.selection
+  const rowDepth = tableDepth + 1
+  if (cellDepth <= rowDepth) return false
+  const colIdx = $from.index(rowDepth)
+
+  const tableNode = $from.node(tableDepth)
+  const tableStart = $from.start(tableDepth)
+
+  const tr = state.tr
+  let changed = false
+  let rowOffset = 0
+
+  for (let r = 0; r < tableNode.childCount; r++) {
+    const rowNode = tableNode.child(r)
+    let cellOffset = 1 // inside row node
+    for (let c = 0; c < rowNode.childCount; c++) {
+      const cellNode = rowNode.child(c)
+      if (c === colIdx) {
+        const cellPos = tableStart + rowOffset + cellOffset
+        if ((cellNode.attrs.textAlign || null) !== align) {
+          tr.setNodeMarkup(cellPos, undefined, { ...cellNode.attrs, textAlign: align })
+          changed = true
+        }
+        break
+      }
+      cellOffset += cellNode.nodeSize
+    }
+    rowOffset += rowNode.nodeSize
+  }
+
+  if (changed) {
+    view.dispatch(tr)
+  }
+  view.focus()
+  return true
+}
+
+export function getActiveTableColumnAlignment(editor: Editor): 'left' | 'center' | 'right' | null {
+  if (editor.isDestroyed) return null
+  const { state } = editor
+  const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
+  if (cellDepth < 0) return null
+  const align = state.selection.$from.node(cellDepth).attrs.textAlign
+  if (align === 'left' || align === 'center' || align === 'right') return align
+  return null
+}
+
+/**
  * High-priority unified block keyboard extension (priority 200) so it runs cleanly BEFORE
  * Tiptap's default Keymap (`liftEmptyBlock`), HardBreak (`Mod-Enter`), Blockquote (`Backspace`),
  * and CodeBlock (`Backspace` pos===1 / `exitOnTripleEnter`).
@@ -515,6 +630,8 @@ export const UnifiedBlockKeymapExtension = Extension.create({
         return false
       },
       'Mod-Enter': () => handleContainerModEnter(this.editor),
+      'Alt-ArrowUp': () => moveCurrentBlock(this.editor, 'up'),
+      'Alt-ArrowDown': () => moveCurrentBlock(this.editor, 'down'),
       Backspace: () => {
         if (handleCodeBlockBackspace(this.editor)) return true
         if (handleCardBackspace(this.editor)) return true

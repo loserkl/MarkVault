@@ -12,11 +12,11 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
       {label && <label className="block text-footnote font-medium text-secondary">{label}</label>}
       <input
         ref={ref}
-        className={`w-full h-8 px-3 rounded-md text-body bg-window text-primary placeholder:text-tertiary border mv-sheen ${
+        className={`w-full h-[34px] px-3 py-1.5 rounded-lg text-body bg-window text-primary placeholder:text-tertiary border mv-sheen ${
           error
-            ? 'border-danger focus:ring-danger/30'
-            : 'border-separator-strong focus:border-accent focus:ring-accent/25'
-        } focus:outline-none focus:ring-2 transition-all select-text disabled:opacity-50 ${className}`}
+            ? 'border-danger focus:ring-danger/25'
+            : 'border-separator-strong hover:border-separator-strong focus:border-accent focus:ring-accent/20'
+        } focus:outline-none focus:ring-[3px] transition-all duration-150 select-text disabled:opacity-50 ${className}`}
         {...rest}
       />
       {error && <p className="text-caption text-danger">{error}</p>}

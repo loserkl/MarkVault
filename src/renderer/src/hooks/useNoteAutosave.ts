@@ -120,6 +120,13 @@ export function useNoteAutosave({
           }
 
           const saved = res.note
+          if (res.updatedWikiLinkNoteIds && res.updatedWikiLinkNoteIds.length > 0) {
+            toast({
+              kind: 'info',
+              message: `已同步更新 ${res.updatedWikiLinkNoteIds.length} 篇笔记中的双链引用`
+            })
+            void refreshBacklinks(saved.id)
+          }
           // Critical concurrency fix: if user kept typing while IPC was in flight,
           // advance queued patch's baseRevision so the follow-up save never triggers a false conflict!
           const queuedAfterSave = readPending()

@@ -1618,6 +1618,23 @@
   margin: 0;
 }
 
+/* ==================== Paragraph Focus Mode (Zero-React-Rerender Active Block Dimming) ==================== */
+.mv-focus-paragraph .mv-rich-prosemirror > * {
+  opacity: 0.34;
+  transition: opacity 200ms ease;
+}
+
+.mv-focus-paragraph .mv-rich-prosemirror > .mv-active-block,
+.mv-focus-paragraph .mv-rich-prosemirror > *:hover {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-focus-paragraph .mv-rich-prosemirror > * {
+    transition: none;
+  }
+}
+
 .mv-rich-prosemirror .selectedCell::after {
   content: '';
   position: absolute;

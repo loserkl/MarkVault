@@ -30,9 +30,17 @@ import {
   Pin,
   Star,
   Trash2,
-  Minus
+  Minus,
+  BookmarkPlus,
+  BellPlus,
+  ListOrdered,
+  Sparkles,
+  Focus,
+  AlignVerticalJustifyCenter,
+  BookOpen,
+  MessageCircle
 } from 'lucide-react'
-import type { Note } from '@shared/types'
+import type { Note, PublishTheme } from '@shared/types'
 import {
   IconButton,
   MenuItem,
@@ -55,12 +63,17 @@ interface EditorHeaderProps {
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
+  typewriterMode?: boolean
+  paragraphFocus?: boolean
   onToggleSidebar: () => void
   onToggleFormatBar: () => void
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
+  onToggleTypewriter?: () => void
+  onToggleParagraphFocus?: () => void
+  onPolishTypography?: () => void
   onInsertCodeBlock: () => void
   onOpenTableModal: () => void
   onPickImage: () => void
@@ -72,7 +85,8 @@ interface EditorHeaderProps {
   onOpenLinkPrompt: () => void
   onOpenWikiLinkPrompt: () => void
   onInsertTimestamp: () => void
-  onCopyRichText: () => void
+  onInsertToc?: () => void
+  onCopyRichText: (theme?: PublishTheme) => void
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
@@ -81,6 +95,8 @@ interface EditorHeaderProps {
   onTogglePin: () => void
   onToggleFavorite: () => void
   onDuplicateNote: () => void
+  onSaveAsTemplate?: () => void
+  onOpenNoteReminder?: () => void
   onDeleteNote: () => void
 }
 
@@ -94,12 +110,17 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   backlinksCount,
   fontStyle,
   fontSize,
+  typewriterMode = false,
+  paragraphFocus = false,
   onToggleSidebar,
   onToggleFormatBar,
   onViewModeChange,
   onToggleOutline,
   onFontStyleChange,
   onFontSizeChange,
+  onToggleTypewriter,
+  onToggleParagraphFocus,
+  onPolishTypography,
   onInsertCodeBlock,
   onOpenTableModal,
   onPickImage,
@@ -111,6 +132,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onOpenLinkPrompt,
   onOpenWikiLinkPrompt,
   onInsertTimestamp,
+  onInsertToc,
   onCopyRichText,
   onExportNote,
   onExportVaultZip,
@@ -120,6 +142,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onTogglePin,
   onToggleFavorite,
   onDuplicateNote,
+  onSaveAsTemplate,
+  onOpenNoteReminder,
   onDeleteNote
 }) => {
   const [openMenu, setOpenMenu] = useState<'insert' | 'share' | 'more' | null>(null)
@@ -131,7 +155,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
   return (
     <header
-      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window ${
+      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window/92 backdrop-blur-md ${
         sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
       }`}
     >
@@ -202,7 +226,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
               <ListTree className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
             {backlinksCount > 0 && !showOutline && (
-              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent" />
+              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
             )}
           </div>
 
@@ -282,6 +306,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           label="当前日期时间"
           onSelect={onInsertTimestamp}
         />
+        {onInsertToc && (
+          <MenuItem
+            icon={<ListOrdered className="w-4 h-4" strokeWidth={1.75} />}
+            label="一键生成文档目录 (TOC)"
+            onSelect={onInsertToc}
+          />
+        )}
       </PortalMenu>
 
       {/* Portal: Share & Export Menu */}
@@ -292,13 +323,24 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         widthClass="w-60"
         onClose={() => setOpenMenu(null)}
       >
-        <MenuSection title="复制与导出" />
+        <MenuSection title="一键富文本复制" />
         <MenuItem
           icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
-          label="复制为富文本"
-          onSelect={onCopyRichText}
+          label="复制为富文本（Apple 极简）"
+          onSelect={() => onCopyRichText('apple')}
+        />
+        <MenuItem
+          icon={<MessageCircle className="w-4 h-4" strokeWidth={1.75} />}
+          label="复制到公众号 / 飞书"
+          onSelect={() => onCopyRichText('wechat')}
+        />
+        <MenuItem
+          icon={<BookOpen className="w-4 h-4" strokeWidth={1.75} />}
+          label="复制为纸墨杂志风"
+          onSelect={() => onCopyRichText('editorial')}
         />
         <MenuSeparator />
+        <MenuSection title="导出文件" />
         <MenuItem
           icon={<FileText className="w-4 h-4" strokeWidth={1.75} />}
           label="导出 Markdown (.md)"
@@ -378,6 +420,35 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           </div>
         </div>
         <MenuSeparator />
+        {canEdit && (
+          <>
+            <MenuSection title="写作辅助" />
+            {onPolishTypography && (
+              <MenuItem
+                icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
+                label="一键中英智能排版"
+                onSelect={onPolishTypography}
+              />
+            )}
+            {viewMode === 'edit' && onToggleTypewriter && (
+              <MenuItem
+                icon={<AlignVerticalJustifyCenter className="w-4 h-4" strokeWidth={1.75} />}
+                label="打字机滚动"
+                checked={typewriterMode}
+                onSelect={onToggleTypewriter}
+              />
+            )}
+            {viewMode === 'edit' && onToggleParagraphFocus && (
+              <MenuItem
+                icon={<Focus className="w-4 h-4" strokeWidth={1.75} />}
+                label="段落聚焦"
+                checked={paragraphFocus}
+                onSelect={onToggleParagraphFocus}
+              />
+            )}
+            <MenuSeparator />
+          </>
+        )}
         <MenuItem
           icon={<History className="w-4 h-4" strokeWidth={1.75} />}
           label="历史版本"
@@ -421,6 +492,20 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
               label="创建副本"
               onSelect={onDuplicateNote}
             />
+            {onSaveAsTemplate && (
+              <MenuItem
+                icon={<BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />}
+                label="存为我的模板"
+                onSelect={onSaveAsTemplate}
+              />
+            )}
+            {onOpenNoteReminder && (
+              <MenuItem
+                icon={<BellPlus className="w-4 h-4" strokeWidth={1.75} />}
+                label="为此笔记设提醒"
+                onSelect={onOpenNoteReminder}
+              />
+            )}
             <MenuSeparator />
             <MenuItem
               icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}

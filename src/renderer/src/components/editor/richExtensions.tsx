@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
 import { Plugin, PluginKey, Selection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
@@ -35,6 +36,8 @@ import {
   WrapText,
   CornerDownLeft
 } from 'lucide-react'
+import type { NoteSummary } from '@shared/types'
+import { formatRelativeTime } from '../../utils/format'
 import { renderMermaidSvg } from '../../utils/mermaidRenderer'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, type DropdownOption } from '../../ui'
@@ -1329,24 +1332,150 @@ export const DetailsBlockExtension = Node.create({
   }
 })
 
-// ==================== 6. WikiLink Chip ====================
+// ==================== 6. WikiLink Chip + Hover Preview Card ====================
+
+const wikiPreviewCache = new Map<string, { data: NoteSummary | null; fetchedAt: number }>()
+const WIKI_PREVIEW_TTL_MS = 15_000
+
+async function fetchWikiPreview(title: string): Promise<NoteSummary | null> {
+  const key = title.trim().toLowerCase()
+  if (!key) return null
+  const cached = wikiPreviewCache.get(key)
+  if (cached && Date.now() - cached.fetchedAt < WIKI_PREVIEW_TTL_MS) {
+    return cached.data
+  }
+  try {
+    const res = await window.api?.previewNoteByTitle?.(title)
+    const data = res ?? null
+    wikiPreviewCache.set(key, { data, fetchedAt: Date.now() })
+    return data
+  } catch {
+    return null
+  }
+}
 
 const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<NodeViewProps> => {
   const WikiLinkView: React.FC<NodeViewProps> = ({ node }) => {
     const title = String(node.attrs.title || '')
+    const chipRef = useRef<HTMLSpanElement | null>(null)
+    const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const mountedRef = useRef(true)
+    const [hoverCard, setHoverCard] = useState<{
+      x: number
+      y: number
+      above: boolean
+      loading: boolean
+      preview: NoteSummary | null
+    } | null>(null)
+
+    useEffect(() => {
+      mountedRef.current = true
+      return () => {
+        mountedRef.current = false
+        if (timerRef.current) clearTimeout(timerRef.current)
+      }
+    }, [])
+
+    const clearHover = () => {
+      if (timerRef.current) {
+        clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      setHoverCard(null)
+    }
+
+    const handleMouseEnter = () => {
+      if (!title.trim()) return
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = setTimeout(() => {
+        const el = chipRef.current
+        if (!el || !mountedRef.current) return
+        const rect = el.getBoundingClientRect()
+        const x = Math.max(156, Math.min(window.innerWidth - 156, rect.left + rect.width / 2))
+        const above = rect.bottom + 150 > window.innerHeight && rect.top > 150
+        const y = above ? rect.top - 8 : rect.bottom + 8
+        setHoverCard({ x, y, above, loading: true, preview: null })
+        void fetchWikiPreview(title).then((preview) => {
+          if (!mountedRef.current) return
+          setHoverCard((prev) => (prev ? { ...prev, loading: false, preview } : null))
+        })
+      }, 240)
+    }
+
     return (
       <NodeViewWrapper
         as="span"
         contentEditable={false}
-        onClick={(e: React.MouseEvent) => {
-          e.preventDefault()
-          e.stopPropagation()
-          if (title) onOpenWikiLink(title)
-        }}
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-sm bg-accent-soft text-accent text-footnote font-medium cursor-pointer hover:opacity-85 align-baseline select-none"
+        className="inline align-baseline"
       >
-        <FileSymlink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-        <span>{title}</span>
+        <span
+          ref={chipRef}
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={clearHover}
+          onClick={(e: React.MouseEvent) => {
+            e.preventDefault()
+            e.stopPropagation()
+            clearHover()
+            if (title) onOpenWikiLink(title)
+          }}
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-sm bg-accent-soft text-accent text-footnote font-medium cursor-pointer hover:opacity-85 align-baseline select-none transition-opacity"
+        >
+          <FileSymlink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+          <span>{title}</span>
+        </span>
+        {hoverCard &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div
+              style={{
+                left: `${hoverCard.x}px`,
+                top: `${hoverCard.y}px`,
+                transform: hoverCard.above ? 'translate(-50%, -100%)' : 'translateX(-50%)'
+              }}
+              className="fixed z-[55] w-72 p-3 rounded-xl mv-glass border border-separator-strong pointer-events-none mv-animate-in"
+            >
+              {hoverCard.loading ? (
+                <div className="text-caption text-tertiary">正在加载笔记预览…</div>
+              ) : hoverCard.preview ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-footnote font-semibold text-primary line-clamp-1">
+                      {hoverCard.preview.title}
+                    </span>
+                    <span className="text-caption text-tertiary tabular-nums shrink-0">
+                      {hoverCard.preview.wordCount} 字
+                    </span>
+                  </div>
+                  <p className="text-caption text-secondary leading-relaxed line-clamp-3">
+                    {hoverCard.preview.summary || '（空白笔记）'}
+                  </p>
+                  <div className="pt-1 flex items-center justify-between gap-2 text-caption text-tertiary">
+                    <span className="truncate">
+                      {formatRelativeTime(hoverCard.preview.updatedAt)}编辑
+                    </span>
+                    {hoverCard.preview.tags.length > 0 && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {hoverCard.preview.tags.slice(0, 2).map((t) => (
+                          <span
+                            key={t.id}
+                            className="px-1.5 py-0.25 rounded-sm bg-subtle text-secondary text-[10.5px]"
+                          >
+                            #{t.name}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  <div className="text-footnote font-semibold text-primary truncate">{title}</div>
+                  <div className="text-caption text-accent">尚未创建 · 点击将自动新建该笔记</div>
+                </div>
+              )}
+            </div>,
+            document.body
+          )}
       </NodeViewWrapper>
     )
   }
@@ -1400,35 +1529,119 @@ export function createWikiLinkExtension(onOpenWikiLink: (title: string) => void)
   })
 }
 
-// ==================== 7. Vault Image Card (Zero Raw Syntax) ====================
+// ==================== 7. Vault Image Card (Width Presets + Editable Caption) ====================
+
+const IMAGE_WIDTH_PRESETS = ['50%', '75%', '100%'] as const
+
+function isAutoImageFilename(alt: string): boolean {
+  const trimmed = alt.trim()
+  if (!trimmed || trimmed === '图片' || trimmed === 'image') return true
+  return /\.(?:png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(trimmed)
+}
+
+function sanitizeImageWidthAttr(raw: string | null): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (/^\d{1,4}(?:%|px)$/.test(trimmed)) return trimmed
+  return null
+}
 
 const createVaultImageView = (
   onOpenImageLightbox: (src: string) => void
 ): React.FC<NodeViewProps> => {
-  const VaultImageView: React.FC<NodeViewProps> = ({ node, deleteNode, editor, selected }) => {
+  const VaultImageView: React.FC<NodeViewProps> = ({
+    node,
+    updateAttributes,
+    deleteNode,
+    editor,
+    selected
+  }) => {
     const rawSrc = String(node.attrs.rawSrc || node.attrs.src || '')
     const resolvedSrc = resolveVaultAssetUrl(rawSrc)
-    const alt = String(node.attrs.alt || '图片')
+    const rawAlt = String(node.attrs.alt || '')
+    const widthAttr = sanitizeImageWidthAttr(
+      typeof node.attrs.width === 'string' ? node.attrs.width : null
+    )
+    const activeWidth = widthAttr || '100%'
     const isEditable = editor.isEditable
+
+    const [editingCaption, setEditingCaption] = useState(false)
+    const [captionDraft, setCaptionDraft] = useState(rawAlt)
+
+    useEffect(() => {
+      if (!editingCaption) setCaptionDraft(rawAlt)
+    }, [rawAlt, editingCaption])
+
+    const commitCaption = () => {
+      const next = captionDraft.trim()
+      updateAttributes({ alt: next })
+      setEditingCaption(false)
+    }
+
+    const showCaption = editingCaption || (rawAlt.trim().length > 0 && !isAutoImageFilename(rawAlt))
 
     return (
       <NodeViewWrapper
         as="span"
         contentEditable={false}
+        style={widthAttr && widthAttr !== '100%' ? { width: widthAttr } : undefined}
         className={`mv-rich-image-wrap group relative inline-block max-w-full my-2 align-middle ${
           selected ? 'ring-2 ring-accent rounded-xl' : ''
         }`}
       >
         <img
           src={resolvedSrc}
-          alt={alt}
+          alt={rawAlt || '图片'}
           onClick={(e) => {
             e.preventDefault()
             onOpenImageLightbox(resolvedSrc)
           }}
-          className="max-w-full max-h-[480px] rounded-xl border border-separator object-contain cursor-zoom-in block shadow-sm transition-transform duration-200 hover:scale-[1.006]"
+          className={`${
+            widthAttr && widthAttr !== '100%' ? 'w-full' : 'max-w-full'
+          } max-h-[520px] rounded-xl border border-separator object-contain cursor-zoom-in block shadow-sm transition-transform duration-200 hover:scale-[1.004]`}
         />
-        <span className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
+        <span
+          className={`${
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          } absolute top-2 right-2 flex items-center gap-1 transition-opacity`}
+        >
+          {isEditable && (
+            <span className="inline-flex items-center p-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md shadow-sm">
+              {IMAGE_WIDTH_PRESETS.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  title={`图片宽度 ${preset}`}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    updateAttributes({ width: preset === '100%' ? null : preset })
+                  }}
+                  className={`px-1.5 py-0.5 rounded text-[11px] tabular-nums transition-colors ${
+                    activeWidth === preset
+                      ? 'bg-white/25 text-white font-semibold'
+                      : 'text-hud-text/80 hover:text-white'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </span>
+          )}
+          {isEditable && (
+            <button
+              type="button"
+              aria-label="编辑图注"
+              onClick={(e) => {
+                e.stopPropagation()
+                setCaptionDraft(isAutoImageFilename(rawAlt) ? '' : rawAlt)
+                setEditingCaption(true)
+              }}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm hover:text-white"
+            >
+              <Pencil className="w-3 h-3" strokeWidth={1.75} />
+              <span>图注</span>
+            </button>
+          )}
           <button
             type="button"
             aria-label="放大图片"
@@ -1456,6 +1669,47 @@ const createVaultImageView = (
             </button>
           )}
         </span>
+
+        {showCaption && (
+          <span className="block mt-1.5 text-center">
+            {editingCaption && isEditable ? (
+              <input
+                autoFocus
+                value={captionDraft}
+                onChange={(e) => setCaptionDraft(e.target.value)}
+                onBlur={commitCaption}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    commitCaption()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    setCaptionDraft(rawAlt)
+                    setEditingCaption(false)
+                  }
+                }}
+                placeholder="输入图片说明文字…"
+                className="w-full max-w-sm px-2.5 py-1 text-center text-caption rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+              />
+            ) : (
+              <span
+                onClick={(e) => {
+                  if (!isEditable) return
+                  e.stopPropagation()
+                  setCaptionDraft(rawAlt)
+                  setEditingCaption(true)
+                }}
+                title={isEditable ? '点击编辑图注' : undefined}
+                className={`inline-block text-caption text-tertiary leading-snug ${
+                  isEditable ? 'cursor-text hover:text-secondary transition-colors' : ''
+                }`}
+              >
+                {rawAlt}
+              </span>
+            )}
+          </span>
+        )}
       </NodeViewWrapper>
     )
   }
@@ -1474,6 +1728,12 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
             stripVaultAssetPrefix(el.getAttribute('src') || ''),
           renderHTML: (attrs) =>
             attrs.rawSrc ? { 'data-raw-src': attrs.rawSrc } : {}
+        },
+        width: {
+          default: null,
+          parseHTML: (el) =>
+            sanitizeImageWidthAttr(el.getAttribute('width') || el.style?.width || null),
+          renderHTML: (attrs) => (attrs.width ? { width: attrs.width } : {})
         }
       }
     },
@@ -1544,6 +1804,47 @@ export const ShiftOnlyHardBreakExtension = HardBreak.extend({
   }
 })
 
+// ==================== 10. Active Top-Level Block Decoration (Paragraph Focus Mode) ====================
+
+const activeBlockFocusPluginKey = new PluginKey<DecorationSet>('mvActiveBlockFocus')
+
+function buildActiveBlockDeco(state: import('@tiptap/pm/state').EditorState): DecorationSet {
+  const { $from } = state.selection
+  if ($from.depth < 1) return DecorationSet.empty
+  const start = $from.before(1)
+  const end = $from.after(1)
+  if (end <= start) return DecorationSet.empty
+  return DecorationSet.create(state.doc, [
+    Decoration.node(start, end, { class: 'mv-active-block' })
+  ])
+}
+
+export const ActiveBlockFocusExtension = Extension.create({
+  name: 'mvActiveBlockFocus',
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<DecorationSet>({
+        key: activeBlockFocusPluginKey,
+        state: {
+          init(_config, state) {
+            return buildActiveBlockDeco(state)
+          },
+          apply(tr, prev, _oldState, newState) {
+            if (!tr.docChanged && !tr.selectionSet) return prev
+            return buildActiveBlockDeco(newState)
+          }
+        },
+        props: {
+          decorations(state) {
+            return activeBlockFocusPluginKey.getState(state) ?? DecorationSet.empty
+          }
+        }
+      })
+    ]
+  }
+})
+
 // ==================== Extension Assembler ====================
 
 export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
@@ -1563,6 +1864,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     SafeBlockquoteExtension,
     ShiftOnlyHardBreakExtension,
     UnifiedBlockKeymapExtension,
+    ActiveBlockFocusExtension,
     Highlight.configure({ multicolor: false }),
     FindHighlightExtension,
     createCodeBlockCardExtension(callbacks.onToast),

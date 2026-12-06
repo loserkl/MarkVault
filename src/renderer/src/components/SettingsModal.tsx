@@ -4,6 +4,7 @@ import {
   Database,
   Palette,
   SlidersHorizontal,
+  Sparkles,
   Info,
   CheckCircle2,
   AlertCircle,
@@ -13,14 +14,17 @@ import {
   ShieldCheck,
   RotateCcw,
   Copy,
-  ChevronDown,
   ChevronRight,
   Pause,
   Play,
   Download,
-  Upload
+  Upload,
+  KeyRound,
+  PlugZap
 } from 'lucide-react'
 import type {
+  AiConfig,
+  AiProviderPreset,
   AppConfig,
   GitAuthType,
   GitConfig,
@@ -31,9 +35,11 @@ import type {
   ThemeMode,
   VaultStats
 } from '@shared/types'
+import { AI_PROVIDER_PRESETS, getAiProviderPreset } from '@shared/aiPresets'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
+  SatinCollapse,
   SegmentedControl,
   Select,
   Sheet,
@@ -42,7 +48,7 @@ import {
   useConfirm
 } from '../ui'
 
-export type SettingsTab = 'general' | 'appearance' | 'sync' | 'storage' | 'about'
+export type SettingsTab = 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about'
 
 interface SettingsModalProps {
   open: boolean
@@ -92,25 +98,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [maintaining, setMaintaining] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
 
+  // AI Assistant Configuration State
+  const [aiCfg, setAiCfg] = useState<AiConfig | null>(null)
+  const [aiKeyInput, setAiKeyInput] = useState('')
+  const [clearAiKey, setClearAiKey] = useState(false)
+  const [testingAi, setTestingAi] = useState(false)
+  const [savingAi, setSavingAi] = useState(false)
+  const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
+
   const loadAll = async () => {
-    const [g, s, l, b] = await Promise.all([
+    const [g, s, l, b, ai] = await Promise.all([
       window.api.getGitConfig(),
       window.api.getVaultStats(),
       window.api.listSyncLogs(),
-      window.api.listLocalBackups()
+      window.api.listLocalBackups(),
+      window.api.getAiConfig()
     ])
     setGitCfg(g)
     setStats(s)
     setLogs(l)
     setBackups(b)
+    setAiCfg(ai)
     setTokenInput('')
     setClearToken(false)
+    setAiKeyInput('')
+    setClearAiKey(false)
   }
 
   useEffect(() => {
     if (open) {
       setTab(initialTab)
       setTestResult(null)
+      setAiTestResult(null)
       void loadAll()
     }
   }, [open, initialTab])
@@ -301,6 +320,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     onToast('设备名称已更新', 'success')
   }
 
+  const handleSelectAiProvider = (provider: AiProviderPreset) => {
+    if (!aiCfg) return
+    const meta = getAiProviderPreset(provider)
+    setAiTestResult(null)
+    setAiCfg({
+      ...aiCfg,
+      provider,
+      baseUrl: provider === 'custom' ? aiCfg.baseUrl : meta.baseUrl,
+      model: provider === 'custom' ? aiCfg.model : meta.defaultModel
+    })
+  }
+
+  const handleTestAi = async () => {
+    if (!aiCfg) return
+    setTestingAi(true)
+    setAiTestResult(null)
+    try {
+      const res = await window.api.testAiConnection({
+        baseUrl: aiCfg.baseUrl,
+        apiKey: clearAiKey ? '' : aiKeyInput.trim() || undefined,
+        model: aiCfg.model
+      })
+      setAiTestResult({
+        ok: res.ok,
+        msg: res.ok ? `${res.message}（${res.latencyMs}ms）` : res.message
+      })
+    } catch (err) {
+      setAiTestResult({ ok: false, msg: err instanceof Error ? err.message : String(err) })
+    } finally {
+      setTestingAi(false)
+    }
+  }
+
+  const handleSaveAiConfig = async (e?: React.FormEvent) => {
+    e?.preventDefault()
+    if (!aiCfg) return
+    setSavingAi(true)
+    try {
+      const updated = await window.api.updateAiConfig({
+        provider: aiCfg.provider,
+        baseUrl: aiCfg.baseUrl.trim(),
+        model: aiCfg.model.trim(),
+        apiKey: aiKeyInput.trim() || undefined,
+        clearApiKey: clearAiKey && !aiKeyInput.trim(),
+        temperature: aiCfg.temperature,
+        systemPrompt: aiCfg.systemPrompt.trim()
+      })
+      setAiCfg(updated)
+      setAiKeyInput('')
+      setClearAiKey(false)
+      onToast('AI 模型配置已安全保存', 'success')
+    } catch (err) {
+      onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setSavingAi(false)
+    }
+  }
+
   const navItems: Array<{
     id: SettingsTab
     label: string
@@ -308,6 +385,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }> = [
     { id: 'general', label: '通用', icon: SlidersHorizontal },
     { id: 'appearance', label: '外观', icon: Palette },
+    { id: 'ai', label: 'AI 模型', icon: Sparkles },
     { id: 'sync', label: '同步', icon: GitBranch },
     { id: 'storage', label: '数据与备份', icon: Database },
     { id: 'about', label: '关于', icon: Info }
@@ -340,9 +418,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Apple Settings Sidebar */}
-        <div className="w-44 shrink-0 bg-sidebar border-r border-separator p-3 flex flex-col justify-between">
+        <div className="w-48 shrink-0 bg-sidebar border-r border-separator p-3 flex flex-col justify-between">
           <div className="space-y-1">
-            <div className="px-2 py-2 text-headline text-primary">设置</div>
+            <div className="px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">偏好设置</div>
             {navItems.map((item) => {
               const Icon = item.icon
               const active = tab === item.id
@@ -352,16 +430,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="button"
                   onClick={() => {
                     setTab(item.id)
-                    if (item.id === 'sync' || item.id === 'storage') void loadAll()
+                    if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
+                      void loadAll()
+                    }
                   }}
-                  className={`w-full h-8 px-2.5 rounded-md flex items-center gap-2 text-body transition-colors select-none ${
+                  className={`w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-all duration-150 active:scale-[0.98] select-none ${
                     active
-                      ? 'bg-accent text-white font-medium'
-                      : 'text-primary hover:bg-subtle'
+                      ? 'bg-elevated text-primary font-medium shadow-xs ring-1 ring-separator'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
                   }`}
                 >
                   <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-white' : 'text-secondary'}`}
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-tertiary'}`}
                     strokeWidth={1.75}
                   />
                   <span>{item.label}</span>
@@ -370,23 +450,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             })}
           </div>
 
-          <div className="px-2 py-1 text-caption text-secondary">
-            MarkVault 0.2
+          <div className="px-2.5 py-1.5 rounded-lg bg-subtle/60 border border-separator/70 flex items-center justify-between text-caption text-secondary">
+            <span className="font-medium">MarkVault</span>
+            <span className="font-mono text-caption text-tertiary">v0.2.0</span>
           </div>
         </div>
 
         {/* Right Panel */}
         <div className="flex-1 min-w-0 flex flex-col bg-window">
-          <div className="h-12 shrink-0 px-5 border-b border-separator flex items-center justify-between">
+          <div className="h-[52px] shrink-0 px-5 border-b border-separator bg-window/90 backdrop-blur-sm flex items-center justify-between">
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
-            <Button variant="plain" size="sm" onClick={onClose}>
+            <Button variant="secondary" size="sm" onClick={onClose}>
               完成
             </Button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-5 bg-list">
+          <div className="flex-1 overflow-y-auto mv-thin-scroll p-5 bg-list">
+            <div key={tab} className="space-y-5 mv-view-enter">
             {/* 1. General */}
             {tab === 'general' && (
               <SettingsGroup title="本机标识">
@@ -426,10 +508,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* 2. Appearance */}
             {tab === 'appearance' && (
               <SettingsGroup title="界面主题">
-                <SettingsRow
-                  label="外观"
-                  description="切换浅色、深色或跟随系统自动切换"
-                  control={
+                <div className="p-4 space-y-3.5">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-body font-medium text-primary">外观风格</div>
+                      <div className="text-caption text-secondary mt-0.5">
+                        切换浅色、深色或跟随系统自动切换
+                      </div>
+                    </div>
                     <SegmentedControl<ThemeMode>
                       value={appConfig.theme}
                       onChange={(m) => void handleThemeChange(m)}
@@ -439,8 +525,87 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         { value: 'dark', label: '深色' }
                       ]}
                     />
-                  }
-                />
+                  </div>
+
+                  {/* Interactive macOS Theme Preview Swatches */}
+                  <div className="grid grid-cols-3 gap-3 pt-1">
+                    {(
+                      [
+                        { id: 'system' as ThemeMode, label: '跟随系统', desc: '自动日夜切换' },
+                        { id: 'light' as ThemeMode, label: '浅色纸感', desc: '清爽护眼白' },
+                        { id: 'dark' as ThemeMode, label: '深色石墨', desc: '低眩光暗色' }
+                      ]
+                    ).map((opt) => {
+                      const active = appConfig.theme === opt.id
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => void handleThemeChange(opt.id)}
+                          className={`group text-left p-2.5 rounded-xl border transition-all duration-150 active:scale-[0.98] ${
+                            active
+                              ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20 shadow-card'
+                              : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
+                          }`}
+                        >
+                          <div className="h-14 rounded-lg overflow-hidden border border-separator-strong/80 flex mb-2 shadow-sm">
+                            {opt.id === 'system' ? (
+                              <>
+                                <div className="w-1/2 h-full bg-[#f6f7f9] p-1.5 flex flex-col gap-1">
+                                  <div className="flex gap-0.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                  </div>
+                                  <div className="h-1.5 w-3/4 rounded-[2px] bg-[#1c1d21]/20" />
+                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#007aff]/60" />
+                                </div>
+                                <div className="w-1/2 h-full bg-[#16171b] p-1.5 flex flex-col gap-1">
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/25 mt-2" />
+                                  <div className="h-1.5 w-2/3 rounded-[2px] bg-[#1a8cff]/70" />
+                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-white/15" />
+                                </div>
+                              </>
+                            ) : opt.id === 'light' ? (
+                              <>
+                                <div className="w-1/3 h-full bg-[#f3f4f7] border-r border-black/[0.06] p-1.5 space-y-1">
+                                  <div className="flex gap-0.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                  </div>
+                                  <div className="h-1.5 w-full rounded-[2px] bg-[#007aff]/65" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-black/15" />
+                                </div>
+                                <div className="flex-1 h-full bg-white p-2 space-y-1.5">
+                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#1c1d21]/75" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-black/12" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-black/10" />
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="w-1/3 h-full bg-[#1c1e24] border-r border-white/[0.08] p-1.5 space-y-1">
+                                  <div className="flex gap-0.5">
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                  </div>
+                                  <div className="h-1.5 w-full rounded-[2px] bg-[#1a8cff]/75" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/18" />
+                                </div>
+                                <div className="flex-1 h-full bg-[#16171b] p-2 space-y-1.5">
+                                  <div className="h-2 w-2/3 rounded-[2px] bg-white/80" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-white/16" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/12" />
+                                </div>
+                              </>
+                            )}
+                          </div>
+                          <div className="text-footnote font-medium text-primary">{opt.label}</div>
+                          <div className="text-caption text-tertiary">{opt.desc}</div>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
               </SettingsGroup>
             )}
 
@@ -694,21 +859,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </SettingsGroup>
 
                 {/* Card 4: Collapsible Advanced + Sync Logs */}
-                <div className="rounded-lg bg-elevated border border-separator overflow-hidden">
+                <div className="rounded-xl mv-surface-card overflow-hidden">
                   <button
                     type="button"
                     onClick={() => setAdvancedOpen((v) => !v)}
                     className="w-full h-11 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
                   >
                     <span>高级与同步日志</span>
-                    {advancedOpen ? (
-                      <ChevronDown className="w-4 h-4 text-secondary" strokeWidth={1.75} />
-                    ) : (
-                      <ChevronRight className="w-4 h-4 text-secondary" strokeWidth={1.75} />
-                    )}
+                    <ChevronRight
+                      className="w-4 h-4 text-secondary mv-chevron"
+                      data-open={advancedOpen}
+                      strokeWidth={1.75}
+                    />
                   </button>
 
-                  {advancedOpen && (
+                  <SatinCollapse open={advancedOpen}>
                     <div className="border-t border-separator divide-y divide-separator">
                       <SettingsRow
                         label="同步可读 Markdown 镜像"
@@ -824,7 +989,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         )}
                       </div>
                     </div>
-                  )}
+                  </SatinCollapse>
                 </div>
               </form>
             )}
@@ -948,6 +1113,179 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             )}
 
+            {/* 2.5 AI Assistant */}
+            {tab === 'ai' && aiCfg && (
+              <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
+                <SettingsGroup title="选择 AI 服务商（OpenAI 协议通用）">
+                  <div className="p-3.5 space-y-2.5">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {AI_PROVIDER_PRESETS.map((preset) => {
+                        const selected = aiCfg.provider === preset.id
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleSelectAiProvider(preset.id)}
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-all duration-150 active:scale-[0.98] ${
+                              selected
+                                ? 'bg-ink text-on-ink border-ink shadow-xs'
+                                : 'bg-window hover:bg-subtle border-separator text-primary'
+                            }`}
+                          >
+                            <div className="text-footnote font-semibold truncate">
+                              {preset.label}
+                            </div>
+                            <div
+                              className={`text-caption truncate mt-0.5 ${
+                                selected ? 'opacity-75' : 'text-tertiary'
+                              }`}
+                            >
+                              {preset.defaultModel || '自定义模型'}
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <p className="text-caption text-secondary px-0.5">
+                      {getAiProviderPreset(aiCfg.provider).hint}
+                    </p>
+                  </div>
+                </SettingsGroup>
+
+                <SettingsGroup title="接口与密钥（本机直连 · 零中转）">
+                  <div className="p-4 space-y-3.5">
+                    <TextField
+                      label="接口地址 (Base URL)"
+                      value={aiCfg.baseUrl}
+                      onChange={(e) => setAiCfg({ ...aiCfg, baseUrl: e.target.value })}
+                      placeholder="https://api.deepseek.com/v1"
+                      hint="远程接口强制 HTTPS；本机 Ollama 可使用 http://127.0.0.1:11434/v1"
+                    />
+
+                    <TextField
+                      label="模型名称 (Model)"
+                      value={aiCfg.model}
+                      onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                      placeholder="deepseek-chat / qwen-plus / gpt-4o-mini"
+                    />
+
+                    <div className="space-y-1.5">
+                      <TextField
+                        label="API Key"
+                        type="password"
+                        value={aiKeyInput}
+                        onChange={(e) => {
+                          setAiKeyInput(e.target.value)
+                          if (e.target.value) setClearAiKey(false)
+                        }}
+                        placeholder={
+                          aiCfg.provider === 'ollama'
+                            ? '本地 Ollama 通常无需填写 API Key'
+                            : aiCfg.hasApiKey && !clearAiKey
+                              ? '••••••••••••••••（已通过系统钥匙串加密保存，留空保持不变）'
+                              : '粘贴你的 API Key（sk-...）'
+                        }
+                      />
+
+                      {aiCfg.hasApiKey && (
+                        <div className="flex items-center justify-between text-caption px-0.5">
+                          <span
+                            className={`inline-flex items-center gap-1 ${
+                              clearAiKey ? 'text-warning' : 'text-success'
+                            }`}
+                          >
+                            <KeyRound className="w-3 h-3" strokeWidth={1.85} />
+                            <span>
+                              {clearAiKey
+                                ? '将在保存后清除已存 API Key'
+                                : 'API Key 已通过系统钥匙串安全加密保存'}
+                            </span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setClearAiKey((v) => !v)
+                              setAiKeyInput('')
+                            }}
+                            className="text-tertiary hover:text-danger transition-colors"
+                          >
+                            {clearAiKey ? '取消清除' : '清除密钥'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="pt-1 flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        loading={testingAi}
+                        icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                        onClick={() => void handleTestAi()}
+                      >
+                        测试连接
+                      </Button>
+                      <Button type="submit" variant="primary" size="sm" loading={savingAi}>
+                        保存配置
+                      </Button>
+                    </div>
+
+                    {aiTestResult && (
+                      <div
+                        className={`px-3 py-2 rounded-lg text-caption flex items-center gap-2 ${
+                          aiTestResult.ok
+                            ? 'bg-success-soft text-success'
+                            : 'bg-danger-soft text-danger'
+                        }`}
+                      >
+                        {aiTestResult.ok ? (
+                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                        ) : (
+                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                        )}
+                        <span className="break-all select-text">{aiTestResult.msg}</span>
+                      </div>
+                    )}
+                  </div>
+                </SettingsGroup>
+
+                <SettingsGroup title="写作风格与人格">
+                  <SettingsRow
+                    label="创造力温度"
+                    description="严谨适合校对与总结，灵动适合续写与构思"
+                    control={
+                      <SegmentedControl<string>
+                        value={
+                          aiCfg.temperature <= 0.45
+                            ? '0.3'
+                            : aiCfg.temperature >= 0.9
+                              ? '1.0'
+                              : '0.7'
+                        }
+                        onChange={(v) => setAiCfg({ ...aiCfg, temperature: Number(v) })}
+                        options={[
+                          { value: '0.3', label: '严谨 0.3' },
+                          { value: '0.7', label: '均衡 0.7' },
+                          { value: '1.0', label: '灵动 1.0' }
+                        ]}
+                      />
+                    }
+                  />
+                  <div className="px-4 py-3 space-y-1.5">
+                    <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
+                    <textarea
+                      rows={3}
+                      value={aiCfg.systemPrompt}
+                      onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
+                      placeholder="设定 AI 写作助手的语言风格与回答准则…"
+                      className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
+                    />
+                  </div>
+                </SettingsGroup>
+              </form>
+            )}
+
             {/* 5. About */}
             {tab === 'about' && (
               <SettingsGroup title="关于 MarkVault">
@@ -966,6 +1304,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
               </SettingsGroup>
             )}
+            </div>
           </div>
         </div>
       </div>
@@ -977,9 +1316,9 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
   title,
   children
 }) => (
-  <div className="space-y-1.5">
-    <div className="px-1 text-caption font-semibold text-secondary">{title}</div>
-    <div className="rounded-lg bg-elevated border border-separator divide-y divide-separator overflow-hidden">
+  <div className="space-y-2">
+    <div className="px-1.5 text-caption font-semibold text-secondary tracking-wide">{title}</div>
+    <div className="rounded-xl mv-surface-card divide-y divide-separator overflow-hidden">
       {children}
     </div>
   </div>
@@ -990,9 +1329,9 @@ const SettingsRow: React.FC<{
   description?: string
   control: React.ReactNode
 }> = ({ label, description, control }) => (
-  <div className="min-h-[44px] px-4 py-2.5 flex items-center justify-between gap-4">
+  <div className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-4">
     <div className="min-w-0">
-      <div className="text-body text-primary">{label}</div>
+      <div className="text-body font-medium text-primary">{label}</div>
       {description && <div className="text-caption text-secondary mt-0.5">{description}</div>}
     </div>
     <div className="shrink-0">{control}</div>
@@ -1000,7 +1339,7 @@ const SettingsRow: React.FC<{
 )
 
 const StatTile: React.FC<{ label: string; value: string }> = ({ label, value }) => (
-  <div className="p-3 rounded-lg bg-elevated border border-separator">
+  <div className="p-3.5 rounded-xl mv-surface-card">
     <div className="text-caption text-secondary">{label}</div>
     <div className="mt-1 text-headline text-primary tabular-nums">{value}</div>
   </div>

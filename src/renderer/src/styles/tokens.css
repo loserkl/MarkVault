@@ -1,43 +1,51 @@
 :root {
-  /* Semantic Surfaces (Light — Apple Sequoia / Bear / Linear Tactile Craft) */
+  /* Semantic Surfaces (Light — Swiss Gallery / Vercel / Linear Minimalist Craft) */
   --mv-bg-window: #ffffff;
-  --mv-bg-sidebar: #f6f7f9;
-  --mv-bg-list: #fafbfc;
+  --mv-bg-sidebar: #fafafa;
+  --mv-bg-list: #f6f6f7;
   --mv-bg-elevated: #ffffff;
-  --mv-bg-popover: rgba(255, 255, 255, 0.92);
-  --mv-bg-subtle: rgba(15, 23, 42, 0.042);
-  --mv-bg-subtle-hover: rgba(15, 23, 42, 0.075);
-  --mv-bg-selected: rgba(0, 122, 255, 0.1);
-  --mv-bg-active-nav: #007aff;
-  --mv-bg-overlay: rgba(15, 23, 42, 0.32);
-  --mv-bg-hud: rgba(24, 25, 30, 0.92);
-  --mv-text-hud: #ffffff;
+  --mv-bg-popover: rgba(255, 255, 255, 0.94);
+  --mv-bg-subtle: rgba(9, 9, 11, 0.036);
+  --mv-bg-subtle-hover: rgba(9, 9, 11, 0.066);
+  --mv-bg-selected: rgba(91, 91, 214, 0.075);
+  --mv-bg-active-nav: #18181b;
+  --mv-bg-overlay: rgba(9, 9, 11, 0.42);
+  --mv-bg-hud: rgba(17, 17, 19, 0.94);
+  --mv-text-hud: #fafafa;
 
-  /* Semantic Accents & Status */
-  --mv-fill-accent: #007aff;
-  --mv-fill-accent-hover: #0066d6;
-  --mv-fill-accent-soft: rgba(0, 122, 255, 0.095);
-  --mv-fill-danger: #ff3b30;
-  --mv-fill-danger-hover: #d72f25;
-  --mv-fill-danger-soft: rgba(255, 59, 48, 0.1);
-  --mv-fill-warning: #ff9f0a;
-  --mv-fill-warning-soft: rgba(255, 159, 10, 0.13);
-  --mv-fill-success: #2eb854;
-  --mv-fill-success-soft: rgba(46, 184, 84, 0.11);
+  /* High-Contrast Monochrome Primary Actions (Geist / Linear restraint) */
+  --mv-btn-ink: #18181b;
+  --mv-btn-ink-hover: #27272a;
+  --mv-text-on-ink: #ffffff;
+
+  /* Restrained Editorial Indigo Accent & Status */
+  --mv-fill-accent: #5b5bd6;
+  --mv-fill-accent-hover: #4e4ec8;
+  --mv-fill-accent-soft: rgba(91, 91, 214, 0.085);
+  --mv-fill-danger: #e5484d;
+  --mv-fill-danger-hover: #dc3b42;
+  --mv-fill-danger-soft: rgba(229, 72, 77, 0.09);
+  --mv-fill-warning: #e5930c;
+  --mv-fill-warning-soft: rgba(229, 147, 12, 0.11);
+  --mv-fill-success: #2a9d5c;
+  --mv-fill-success-soft: rgba(42, 157, 92, 0.1);
 
   /* Semantic Typography */
-  --mv-text-primary: #1c1d21;
-  --mv-text-secondary: #5f6370;
-  --mv-text-tertiary: #969ba8;
+  --mv-text-primary: #111113;
+  --mv-text-secondary: #62646e;
+  --mv-text-tertiary: #9699a3;
   --mv-text-on-accent: #ffffff;
 
-  /* Separators, Sheen & Elevation */
-  --mv-separator: rgba(15, 23, 42, 0.068);
-  --mv-separator-strong: rgba(15, 23, 42, 0.12);
-  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
-  --mv-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -2px rgba(15, 23, 42, 0.05);
-  --mv-shadow-popover: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 3px 10px -2px rgba(15, 23, 42, 0.07), 0 0 0 1px rgba(15, 23, 42, 0.04);
-  --mv-shadow-modal: 0 28px 72px -12px rgba(15, 23, 42, 0.22), 0 8px 24px -6px rgba(15, 23, 42, 0.09);
+  /* Hairline Separators, Sheen & Elevation */
+  --mv-separator: rgba(9, 9, 11, 0.068);
+  --mv-separator-strong: rgba(9, 9, 11, 0.125);
+  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --mv-shadow-card: 0 1px 2px rgba(9, 9, 11, 0.04), 0 4px 12px -4px rgba(9, 9, 11, 0.05);
+  --mv-shadow-card-hover: 0 10px 26px -8px rgba(9, 9, 11, 0.11), 0 2px 6px -1px rgba(9, 9, 11, 0.05);
+  --mv-shadow-btn-primary: 0 1px 2px rgba(9, 9, 11, 0.18), 0 4px 10px -3px rgba(9, 9, 11, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --mv-shadow-popover: 0 16px 40px -8px rgba(9, 9, 11, 0.14), 0 4px 12px -2px rgba(9, 9, 11, 0.06), 0 0 0 1px rgba(9, 9, 11, 0.045);
+  --mv-shadow-modal: 0 32px 84px -16px rgba(9, 9, 11, 0.24), 0 10px 28px -8px rgba(9, 9, 11, 0.1);
+  --mv-ambient-hero: radial-gradient(52% 44% at 50% 42%, rgba(9, 9, 11, 0.032) 0%, rgba(91, 91, 214, 0.022) 48%, transparent 100%);
 
   /* Corner Radii */
   --mv-radius-sm: 6px;
@@ -47,7 +55,9 @@
 
   /* Apple Sequoia / Linear Motion Curves (GPU-Composited, Zero-Overhead) */
   --mv-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --mv-ease-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --mv-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mv-ease-tactile: cubic-bezier(0.2, 0.8, 0.2, 1);
   --mv-ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
   /* CodeMirror & IDE Code Card Tokens (Light — Xcode / GitHub Light Crisp) */
@@ -85,42 +95,51 @@
 }
 
 .dark {
-  /* Calibrated Deep Apple Graphite / Linear Obsidian Dark Mode */
-  --mv-bg-window: #16171b;
-  --mv-bg-sidebar: #1c1e24;
-  --mv-bg-list: #191b21;
-  --mv-bg-elevated: #232630;
-  --mv-bg-popover: rgba(34, 37, 46, 0.93);
-  --mv-bg-subtle: rgba(255, 255, 255, 0.052);
-  --mv-bg-subtle-hover: rgba(255, 255, 255, 0.09);
-  --mv-bg-selected: rgba(26, 140, 255, 0.18);
-  --mv-bg-active-nav: #0a84ff;
-  --mv-bg-overlay: rgba(0, 0, 0, 0.56);
-  --mv-bg-hud: rgba(245, 246, 250, 0.95);
-  --mv-text-hud: #16171b;
+  /* True Obsidian / Vercel Geist / Linear Matte Dark Mode */
+  --mv-bg-window: #09090b;
+  --mv-bg-sidebar: #0c0c0f;
+  --mv-bg-list: #111114;
+  --mv-bg-elevated: #141418;
+  --mv-bg-popover: rgba(18, 18, 22, 0.95);
+  --mv-bg-subtle: rgba(255, 255, 255, 0.045);
+  --mv-bg-subtle-hover: rgba(255, 255, 255, 0.08);
+  --mv-bg-selected: rgba(124, 130, 255, 0.115);
+  --mv-bg-active-nav: #f4f4f6;
+  --mv-bg-overlay: rgba(0, 0, 0, 0.68);
+  --mv-bg-hud: rgba(244, 244, 246, 0.96);
+  --mv-text-hud: #09090b;
 
-  --mv-fill-accent: #1a8cff;
-  --mv-fill-accent-hover: #409cff;
-  --mv-fill-accent-soft: rgba(26, 140, 255, 0.15);
-  --mv-fill-danger: #ff4f45;
-  --mv-fill-danger-hover: #ff6b63;
-  --mv-fill-danger-soft: rgba(255, 79, 69, 0.15);
-  --mv-fill-warning: #ffab1a;
-  --mv-fill-warning-soft: rgba(255, 171, 26, 0.15);
-  --mv-fill-success: #32d75b;
-  --mv-fill-success-soft: rgba(50, 215, 91, 0.15);
+  /* Crisp Alabaster Monochrome Primary Actions on Obsidian */
+  --mv-btn-ink: #f4f4f6;
+  --mv-btn-ink-hover: #ffffff;
+  --mv-text-on-ink: #09090b;
 
-  --mv-text-primary: #eaedf3;
-  --mv-text-secondary: #989fae;
-  --mv-text-tertiary: #666d7e;
+  /* Whisper-Luminous Soft Indigo Accent (Zero Garish Neon) */
+  --mv-fill-accent: #7c82ff;
+  --mv-fill-accent-hover: #9096ff;
+  --mv-fill-accent-soft: rgba(124, 130, 255, 0.125);
+  --mv-fill-danger: #f2555a;
+  --mv-fill-danger-hover: #ff6b70;
+  --mv-fill-danger-soft: rgba(242, 85, 90, 0.14);
+  --mv-fill-warning: #f0a832;
+  --mv-fill-warning-soft: rgba(240, 168, 50, 0.14);
+  --mv-fill-success: #3bc977;
+  --mv-fill-success-soft: rgba(59, 201, 119, 0.13);
+
+  --mv-text-primary: #ededef;
+  --mv-text-secondary: #8a8f98;
+  --mv-text-tertiary: #525660;
   --mv-text-on-accent: #ffffff;
 
-  --mv-separator: rgba(255, 255, 255, 0.068);
-  --mv-separator-strong: rgba(255, 255, 255, 0.125);
-  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.07);
-  --mv-shadow-card: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --mv-shadow-popover: 0 18px 44px -8px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --mv-shadow-modal: 0 32px 84px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --mv-separator: rgba(255, 255, 255, 0.062);
+  --mv-separator-strong: rgba(255, 255, 255, 0.115);
+  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --mv-shadow-card: 0 4px 16px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.045);
+  --mv-shadow-card-hover: 0 12px 34px -6px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.085);
+  --mv-shadow-btn-primary: 0 1px 2px rgba(0, 0, 0, 0.5), 0 4px 14px -4px rgba(255, 255, 255, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  --mv-shadow-popover: 0 24px 56px -10px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.065), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --mv-shadow-modal: 0 40px 96px -16px rgba(0, 0, 0, 0.86), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --mv-ambient-hero: radial-gradient(50% 42% at 50% 44%, rgba(255, 255, 255, 0.048) 0%, rgba(124, 130, 255, 0.028) 46%, transparent 100%);
 
   --mv-cm-text: #e6e9f0;
   --mv-cm-heading: #f5f7fb;
@@ -163,16 +182,52 @@
   --mv-text-on-accent: var(--mv-text-primary);
 }
 
-/* Tactile Apple Glass & Surface Helpers */
+/* Tactile Apple Glass & Elevated Surface Helpers */
 .mv-glass {
   background: var(--mv-bg-popover);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(190%);
+  -webkit-backdrop-filter: blur(26px) saturate(190%);
   box-shadow: var(--mv-shadow-popover);
 }
 
 .mv-sheen {
   box-shadow: var(--mv-surface-sheen);
+}
+
+.mv-surface-card {
+  background: var(--mv-bg-elevated);
+  border: 1px solid var(--mv-separator);
+  box-shadow: var(--mv-shadow-card);
+}
+
+.mv-card-interactive {
+  transition:
+    transform 200ms var(--mv-ease-tactile),
+    box-shadow 220ms var(--mv-ease-tactile),
+    border-color 180ms ease,
+    background-color 180ms ease;
+}
+
+.mv-card-interactive:hover {
+  transform: translateY(-1.5px);
+  box-shadow: var(--mv-shadow-card-hover);
+}
+
+.mv-card-interactive:active {
+  transform: translateY(0) scale(0.992);
+}
+
+.mv-btn-primary {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 100%);
+  box-shadow: var(--mv-shadow-btn-primary);
+}
+
+.mv-btn-primary:hover {
+  filter: brightness(1.03);
+}
+
+.mv-ambient-hero {
+  background-image: var(--mv-ambient-hero);
 }
 
 /* ==================== Apple Sequoia Motion Primitives (100% GPU-Composited) ==================== */
@@ -182,8 +237,8 @@
 @keyframes mv-pop-in {
   from {
     opacity: 0;
-    scale: 0.97;
-    translate: 0 -3px;
+    scale: 0.96;
+    translate: 0 -4px;
   }
   to {
     opacity: 1;
@@ -204,8 +259,8 @@
 @keyframes mv-sheet-enter {
   from {
     opacity: 0;
-    scale: 0.96;
-    translate: 0 8px;
+    scale: 0.962;
+    translate: 0 12px;
   }
   to {
     opacity: 1;
@@ -217,8 +272,8 @@
 @keyframes mv-toast-enter {
   from {
     opacity: 0;
-    scale: 0.94;
-    translate: 0 12px;
+    scale: 0.93;
+    translate: 0 14px;
   }
   to {
     opacity: 1;
@@ -230,7 +285,7 @@
 @keyframes mv-slide-down-enter {
   from {
     opacity: 0;
-    translate: 0 -6px;
+    translate: 0 -7px;
   }
   to {
     opacity: 1;
@@ -241,7 +296,7 @@
 @keyframes mv-slide-left-enter {
   from {
     opacity: 0;
-    translate: 12px 0;
+    translate: 14px 0;
   }
   to {
     opacity: 1;
@@ -252,7 +307,7 @@
 @keyframes mv-note-fade {
   from {
     opacity: 0;
-    translate: 0 4px;
+    translate: 0 5px;
   }
   to {
     opacity: 1;
@@ -260,15 +315,51 @@
   }
 }
 
+@keyframes mv-view-fade {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-tab-enter {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: -4px 0;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
 @keyframes mv-check-pop {
   0% {
-    scale: 0.82;
+    scale: 0.76;
   }
-  60% {
-    scale: 1.14;
+  55% {
+    scale: 1.18;
   }
   100% {
     scale: 1;
+  }
+}
+
+@keyframes mv-soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+  50% {
+    opacity: 0.5;
+    scale: 0.85;
   }
 }
 
@@ -286,37 +377,167 @@
   animation: mv-progress-slide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+@keyframes mv-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mv-sheet-exit {
+  from {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    scale: 0.966;
+    translate: 0 10px;
+  }
+}
+
+@keyframes mv-pop-out {
+  from {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -4px;
+  }
+}
+
 .mv-animate-in {
-  animation: mv-pop-in 150ms var(--mv-ease-out) both;
+  animation: mv-pop-in 180ms var(--mv-ease-expo) both;
+}
+
+.mv-animate-out {
+  animation: mv-pop-out 135ms var(--mv-ease-apple) both;
 }
 
 .mv-backdrop-in {
-  animation: mv-fade-in 160ms var(--mv-ease-out) both;
+  animation: mv-fade-in 200ms var(--mv-ease-out) both;
+}
+
+.mv-backdrop-out {
+  animation: mv-fade-out 175ms var(--mv-ease-apple) both;
 }
 
 .mv-sheet-in {
-  animation: mv-sheet-enter 210ms var(--mv-ease-apple) both;
+  animation: mv-sheet-enter 250ms var(--mv-ease-expo) both;
+}
+
+.mv-sheet-out {
+  animation: mv-sheet-exit 180ms var(--mv-ease-apple) both;
+}
+
+.mv-widget-exit {
+  animation: mv-sheet-exit 160ms var(--mv-ease-apple) both;
+}
+
+/* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift) */
+.mv-satin-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition:
+    grid-template-rows 240ms var(--mv-ease-apple),
+    opacity 190ms var(--mv-ease-out),
+    transform 240ms var(--mv-ease-apple);
+}
+
+.mv-satin-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.mv-satin-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Satin Horizontal Drawer (Outline & AI Assistant Panel) */
+.mv-satin-drawer {
+  transition:
+    width 250ms var(--mv-ease-apple),
+    opacity 200ms var(--mv-ease-out);
+}
+
+.mv-satin-drawer-inner {
+  transition: transform 250ms var(--mv-ease-apple);
+}
+
+/* Satin Recipe Showcase Card */
+.mv-satin-card {
+  background: var(--mv-bg-elevated);
+  border: 1px solid var(--mv-separator);
+  box-shadow: var(--mv-shadow-card);
+  transition:
+    transform 220ms var(--mv-ease-tactile),
+    border-color 200ms ease,
+    box-shadow 240ms var(--mv-ease-tactile);
+}
+
+.mv-satin-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--mv-separator-strong);
+  box-shadow: var(--mv-shadow-card-hover);
+}
+
+.mv-satin-card:active {
+  transform: translateY(0) scale(0.992);
 }
 
 .mv-toast-in {
-  animation: mv-toast-enter 230ms var(--mv-ease-spring) both;
+  animation: mv-toast-enter 260ms var(--mv-ease-spring) both;
 }
 
 .mv-slide-down {
-  animation: mv-slide-down-enter 180ms var(--mv-ease-apple) both;
+  animation: mv-slide-down-enter 210ms var(--mv-ease-expo) both;
 }
 
 .mv-slide-left {
-  animation: mv-slide-left-enter 200ms var(--mv-ease-apple) both;
+  animation: mv-slide-left-enter 230ms var(--mv-ease-expo) both;
 }
 
 .mv-note-enter {
-  animation: mv-note-fade 170ms var(--mv-ease-out) both;
+  animation: mv-note-fade 195ms var(--mv-ease-expo) both;
+}
+
+.mv-view-enter {
+  animation: mv-view-fade 210ms var(--mv-ease-expo) both;
+}
+
+.mv-tab-in {
+  animation: mv-tab-enter 190ms var(--mv-ease-expo) both;
 }
 
 .mv-check-pop {
-  animation: mv-check-pop 240ms var(--mv-ease-spring);
+  animation: mv-check-pop 260ms var(--mv-ease-spring);
 }
+
+.mv-pulse-dot {
+  animation: mv-soft-pulse 2s ease-in-out infinite;
+}
+
+/* Cascading Stagger for Showcase Grids (capped at first 8 items, pure CSS, zero JS) */
+.mv-stagger > * {
+  animation: mv-view-fade 240ms var(--mv-ease-expo) both;
+}
+.mv-stagger > *:nth-child(2) { animation-delay: 24ms; }
+.mv-stagger > *:nth-child(3) { animation-delay: 48ms; }
+.mv-stagger > *:nth-child(4) { animation-delay: 72ms; }
+.mv-stagger > *:nth-child(5) { animation-delay: 96ms; }
+.mv-stagger > *:nth-child(6) { animation-delay: 120ms; }
+.mv-stagger > *:nth-child(7) { animation-delay: 144ms; }
+.mv-stagger > *:nth-child(8) { animation-delay: 168ms; }
 
 /* Smooth CSS Grid Accordion (zero JS height measurement, zero ResizeObserver) */
 .mv-accordion {
@@ -324,8 +545,8 @@
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows 190ms var(--mv-ease-apple),
-    opacity 150ms ease;
+    grid-template-rows 210ms var(--mv-ease-apple),
+    opacity 160ms ease;
 }
 
 .mv-accordion[data-open='true'] {
@@ -336,7 +557,7 @@
 .mv-accordion-inner {
   overflow: hidden;
   min-height: 0;
-  transition: visibility 0s linear 190ms;
+  transition: visibility 0s linear 210ms;
   visibility: hidden;
 }
 
@@ -347,7 +568,7 @@
 
 /* Smooth rotating disclosure chevron (0deg -> 90deg) */
 .mv-chevron {
-  transition: transform 190ms var(--mv-ease-apple);
+  transition: transform 200ms var(--mv-ease-apple);
 }
 
 .mv-chevron[data-open='true'] {
@@ -357,8 +578,8 @@
 /* Smooth Sidebar Collapse/Expand (disabled during manual drag resize for 120fps tracking) */
 .mv-sidebar-shell {
   transition:
-    width 210ms var(--mv-ease-apple),
-    opacity 170ms ease;
+    width 230ms var(--mv-ease-apple),
+    opacity 180ms ease;
 }
 
 .mv-sidebar-shell[data-dragging='true'] {
@@ -368,29 +589,49 @@
 /* Fluid macOS SegmentedControl Sliding Thumb */
 .mv-seg-thumb {
   transition:
-    transform 220ms var(--mv-ease-apple),
-    width 220ms var(--mv-ease-apple),
+    transform 240ms var(--mv-ease-apple),
+    width 240ms var(--mv-ease-apple),
     opacity 150ms ease;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .mv-animate-in,
+  .mv-animate-out,
   .mv-backdrop-in,
+  .mv-backdrop-out,
   .mv-sheet-in,
+  .mv-sheet-out,
+  .mv-widget-exit,
   .mv-toast-in,
   .mv-slide-down,
   .mv-slide-left,
   .mv-note-enter,
+  .mv-view-enter,
+  .mv-tab-in,
   .mv-check-pop,
-  .mv-progress-indeterminate {
+  .mv-pulse-dot,
+  .mv-progress-indeterminate,
+  .mv-stagger > * {
     animation: none !important;
   }
 
   .mv-accordion,
   .mv-accordion-inner,
+  .mv-satin-collapse,
+  .mv-satin-drawer,
+  .mv-satin-drawer-inner,
+  .mv-satin-card,
   .mv-chevron,
   .mv-sidebar-shell,
-  .mv-seg-thumb {
+  .mv-seg-thumb,
+  .mv-card-interactive {
     transition: none !important;
+  }
+
+  .mv-card-interactive:hover,
+  .mv-card-interactive:active,
+  .mv-satin-card:hover,
+  .mv-satin-card:active {
+    transform: none !important;
   }
 }

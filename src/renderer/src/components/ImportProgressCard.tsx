@@ -72,7 +72,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
       >
         <div
           key={progress.jobId}
-          className="mv-glass rounded-xl border border-separator-strong p-3.5 mv-toast-in"
+          className="mv-glass rounded-2xl border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.08] p-4 mv-toast-in"
         >
           {/* Header: Status Icon · Stage Label · Percentage / Close */}
           <div className="flex items-center gap-2 min-w-0">

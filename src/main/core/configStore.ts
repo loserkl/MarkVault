@@ -1,7 +1,17 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import type { AppConfig, GitConfig, GitConfigUpdate, ThemeMode, WidgetState } from '../../shared/types'
+import type {
+  AiConfig,
+  AiConfigUpdate,
+  AiProviderPreset,
+  AppConfig,
+  GitConfig,
+  GitConfigUpdate,
+  NotificationPreferences,
+  ThemeMode,
+  WidgetState
+} from '../../shared/types'
 
 export interface SecretCryptoAdapter {
   isAvailable(): boolean
@@ -44,6 +54,16 @@ interface PersistedAppConfig {
     alwaysOnTop: boolean
     compact?: boolean
     anchoredToTray?: boolean
+  }
+  notificationPrefs?: NotificationPreferences
+  aiConfig?: {
+    provider: AiProviderPreset
+    baseUrl: string
+    model: string
+    encryptedApiKey?: string
+    keyEncryptedWithOs?: boolean
+    temperature: number
+    systemPrompt: string
   }
 }
 
@@ -190,6 +210,81 @@ export class ConfigStore {
     }
     this.save()
     return this.getWidgetBounds()
+  }
+
+  public getNotificationPreferences(): NotificationPreferences {
+    return {
+      systemNotification: this.data.notificationPrefs?.systemNotification ?? true,
+      floatingPopup: this.data.notificationPrefs?.floatingPopup ?? true,
+      soundEnabled: this.data.notificationPrefs?.soundEnabled ?? true
+    }
+  }
+
+  public updateNotificationPreferences(
+    patch: Partial<NotificationPreferences>
+  ): NotificationPreferences {
+    const prev = this.getNotificationPreferences()
+    this.data.notificationPrefs = {
+      ...prev,
+      ...patch
+    }
+    this.save()
+    return this.getNotificationPreferences()
+  }
+
+  public getAiConfig(): AiConfig {
+    const raw = this.data.aiConfig
+    return {
+      provider: raw?.provider ?? 'deepseek',
+      baseUrl: raw?.baseUrl ?? 'https://api.deepseek.com/v1',
+      model: raw?.model ?? 'deepseek-chat',
+      hasApiKey: Boolean(raw?.encryptedApiKey && raw.keyEncryptedWithOs),
+      temperature: raw?.temperature ?? 0.7,
+      systemPrompt:
+        raw?.systemPrompt ??
+        '你是 MarkVault 的写作与知识助理。请用凝练、富有文采与逻辑美感的中文回应，默认使用优雅的 Markdown 排版。'
+    }
+  }
+
+  public getDecryptedAiApiKey(): string {
+    const raw = this.data.aiConfig
+    if (!raw?.encryptedApiKey || !raw.keyEncryptedWithOs) return ''
+    try {
+      return this.crypto.isAvailable() ? this.crypto.decrypt(raw.encryptedApiKey) : ''
+    } catch {
+      return ''
+    }
+  }
+
+  public updateAiConfig(patch: AiConfigUpdate): AiConfig {
+    const prev = this.getAiConfig()
+    const rawPrev = this.data.aiConfig
+    const next = {
+      provider: patch.provider ?? prev.provider,
+      baseUrl: patch.baseUrl !== undefined ? patch.baseUrl.trim() : prev.baseUrl,
+      model: patch.model !== undefined ? patch.model.trim() : prev.model,
+      encryptedApiKey: rawPrev?.encryptedApiKey,
+      keyEncryptedWithOs: rawPrev?.keyEncryptedWithOs,
+      temperature:
+        patch.temperature !== undefined
+          ? Math.max(0, Math.min(2, patch.temperature))
+          : prev.temperature,
+      systemPrompt:
+        patch.systemPrompt !== undefined ? patch.systemPrompt.trim() : prev.systemPrompt
+    }
+
+    if (patch.clearApiKey) {
+      next.encryptedApiKey = undefined
+      next.keyEncryptedWithOs = false
+    } else if (patch.apiKey !== undefined && patch.apiKey.trim().length > 0) {
+      if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
+      next.encryptedApiKey = this.crypto.encrypt(patch.apiKey.trim())
+      next.keyEncryptedWithOs = true
+    }
+
+    this.data.aiConfig = next
+    this.save()
+    return this.getAiConfig()
   }
 
   public getGitConfig(vaultPath: string): GitConfig {

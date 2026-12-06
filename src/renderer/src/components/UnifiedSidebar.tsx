@@ -30,7 +30,8 @@ import {
   FilePlus2,
   CalendarDays,
   Bell,
-  PictureInPicture2
+  PictureInPicture2,
+  Activity
 } from 'lucide-react'
 import type { Folder, NoteSummary, SyncStatus, Tag, VaultStats } from '@shared/types'
 import type { NavSelection, NoteSortBy } from '../hooks/useVault'
@@ -94,6 +95,7 @@ interface UnifiedSidebarProps {
   pendingReminderCount?: number
   onOpenDailyNote?: () => void
   onOpenDailyHub?: () => void
+  onOpenInsights?: () => void
   onToggleWidget?: () => void
   onOpenSettings: (
     tab?: 'general' | 'appearance' | 'sync' | 'storage' | 'about',
@@ -154,6 +156,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     pendingReminderCount = 0,
     onOpenDailyNote,
     onOpenDailyHub,
+    onOpenInsights,
     onToggleWidget,
     onOpenSettings
   }) => {
@@ -731,6 +734,83 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             </IconButton>
           </div>
 
+          {/* Quiet Architectural Quick Workspace Row (flat, borderless, zero pill noise) */}
+          {(onOpenDailyNote || onOpenDailyHub || onOpenInsights) && (
+            <div className="grid grid-cols-3 gap-0.5 py-0.5 border-y border-separator/75">
+              {onOpenDailyNote && (
+                <button
+                  type="button"
+                  title="打开今日日记 (⌘⇧D)"
+                  onClick={onOpenDailyNote}
+                  className="group h-7 px-1.5 rounded-md hover:bg-subtle flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-colors duration-150 active:scale-[0.98]"
+                >
+                  <CalendarDays
+                    className="w-3.5 h-3.5 text-tertiary group-hover:text-accent shrink-0 transition-colors"
+                    strokeWidth={1.8}
+                  />
+                  <span className="truncate">日记</span>
+                </button>
+              )}
+
+              {onOpenDailyHub && (
+                <button
+                  type="button"
+                  title={
+                    dueReminderCount > 0
+                      ? `日程与提醒（${dueReminderCount} 条到期 · ⌘⇧T）`
+                      : pendingReminderCount > 0
+                        ? `日程与提醒（${pendingReminderCount} 条待办 · ⌘⇧T）`
+                        : '日程与提醒 (⌘⇧T)'
+                  }
+                  onClick={onOpenDailyHub}
+                  className={`group h-7 px-1.5 rounded-md flex items-center justify-center gap-1 text-caption font-medium transition-colors duration-150 active:scale-[0.98] ${
+                    dueReminderCount > 0
+                      ? 'text-danger hover:bg-danger-soft/70'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                  }`}
+                >
+                  <Bell
+                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                      dueReminderCount > 0 ? 'text-danger' : 'text-tertiary group-hover:text-warning'
+                    }`}
+                    strokeWidth={1.8}
+                  />
+                  <span className="truncate">提醒</span>
+                  {(dueReminderCount > 0 || pendingReminderCount > 0) && (
+                    <span
+                      className={`text-[11px] font-semibold tabular-nums shrink-0 ${
+                        dueReminderCount > 0 ? 'text-danger' : 'text-accent'
+                      }`}
+                    >
+                      {dueReminderCount > 0
+                        ? dueReminderCount > 99
+                          ? '99+'
+                          : dueReminderCount
+                        : pendingReminderCount > 99
+                          ? '99+'
+                          : pendingReminderCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onOpenInsights && (
+                <button
+                  type="button"
+                  title="知识库看板与任务汇总"
+                  onClick={onOpenInsights}
+                  className="group h-7 px-1.5 rounded-md hover:bg-subtle flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-colors duration-150 active:scale-[0.98]"
+                >
+                  <Activity
+                    className="w-3.5 h-3.5 text-tertiary group-hover:text-success shrink-0 transition-colors"
+                    strokeWidth={1.8}
+                  />
+                  <span className="truncate">看板</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* 4-Tab GPU Sliding Switcher: 目录 · 全部 · 收藏 · 废纸篓 */}
           <div className="relative grid grid-cols-4 p-0.5 rounded-lg bg-subtle border border-separator/80">
             <span
@@ -880,7 +960,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 }
               />
             ) : (
-              <div className="space-y-0.5 pt-0.5">
+              <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
                 {creatingParentId === null && (
                   <div className="flex items-center gap-1 py-0.5 px-1">
                     <input
@@ -999,7 +1079,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
               }
             />
           ) : (
-            <div className="pt-0.5">
+            <div
+              key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
+              className="pt-0.5 mv-view-enter"
+            >
               {notes.map((note, idx) => {
                 const isSelected = note.id === selectedNoteId
                 const nextSelected = notes[idx + 1]?.id === selectedNoteId
@@ -1094,8 +1177,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           )}
         </div>
 
-        {/* Zone 4: Sleek Single-Row Minimal Footer (36px, aligned flush with EditorFooter) */}
-        <div className="h-9 px-2 border-t border-separator flex items-center gap-0.5 shrink-0">
+        {/* Zone 4: Airy Single-Row Minimal Footer (36px, aligned flush with EditorFooter) */}
+        <div className="h-9 px-2 border-t border-separator bg-sidebar/80 flex items-center gap-1 shrink-0">
           <SyncStatusPill
             status={syncStatus}
             onSyncNow={onSyncNow}
@@ -1103,43 +1186,6 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             onOpenSyncSettings={(highlightIssue) => onOpenSettings('sync', highlightIssue)}
             onOpenSyncLogs={() => onOpenSettings('sync', false)}
           />
-
-          {onOpenDailyNote && (
-            <IconButton
-              label="今日日记"
-              shortcut="Mod+Shift+D"
-              tooltipSide="top"
-              onClick={onOpenDailyNote}
-            >
-              <CalendarDays className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          )}
-
-          {onOpenDailyHub && (
-            <IconButton
-              label={
-                dueReminderCount > 0
-                  ? `日程与提醒（${dueReminderCount} 条到期）`
-                  : pendingReminderCount > 0
-                    ? `日程与提醒（${pendingReminderCount} 条待办）`
-                    : '日程与提醒'
-              }
-              shortcut="Mod+Shift+T"
-              tooltipSide="top"
-              onClick={onOpenDailyHub}
-              className="relative"
-            >
-              <Bell className="w-4 h-4" strokeWidth={1.75} />
-              {(dueReminderCount > 0 || pendingReminderCount > 0) && (
-                <span
-                  aria-hidden="true"
-                  className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                    dueReminderCount > 0 ? 'bg-danger' : 'bg-accent'
-                  }`}
-                />
-              )}
-            </IconButton>
-          )}
 
           {onToggleWidget && (
             <IconButton

@@ -108,18 +108,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-sidebar">
+    <div className="h-full w-full flex flex-col bg-sidebar mv-ambient-hero">
       <div
         className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[78px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto flex items-center justify-center p-6">
-        <div className="w-full max-w-2xl">
+      <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
+        <div className="w-full max-w-2xl mv-view-enter">
           <div className="text-center mb-9">
-            <div className="relative inline-flex flex-col items-center justify-start w-16 h-16 rounded-2xl bg-elevated shadow-popover mb-4 overflow-hidden border border-separator-strong mv-sheen">
-              <div className="w-full h-4 bg-accent" />
+            <div className="relative inline-flex flex-col items-center justify-start w-16 h-16 rounded-2xl bg-elevated shadow-popover ring-1 ring-black/[0.04] dark:ring-white/[0.08] mb-4 overflow-hidden border border-separator-strong mv-sheen">
+              <div className="w-full h-4 bg-accent mv-btn-primary" />
               <div className="flex-1 flex items-center justify-center">
                 <span className="text-title text-primary leading-none tracking-tight">M</span>
               </div>
@@ -149,13 +149,13 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
           {mode === 'choice' ? (
             <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mv-stagger">
                 <button
                   type="button"
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="group text-left p-5 rounded-2xl bg-elevated border border-separator-strong shadow-card hover:border-accent/60 hover:-translate-y-0.5 hover:shadow-popover transition-all duration-200 mv-sheen"
+                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent flex items-center justify-center mb-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent border border-accent/15 flex items-center justify-center mb-3.5 transition-transform duration-200 group-hover:scale-105">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
@@ -176,9 +176,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-2xl bg-elevated border border-separator-strong shadow-card hover:border-accent/60 hover:-translate-y-0.5 hover:shadow-popover transition-all duration-200 mv-sheen"
+                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-success-soft text-success flex items-center justify-center mb-3.5">
+                  <div className="w-10 h-10 rounded-xl bg-success-soft text-success border border-success/15 flex items-center justify-center mb-3.5 transition-transform duration-200 group-hover:scale-105">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">

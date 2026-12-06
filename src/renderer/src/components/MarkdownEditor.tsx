@@ -10,13 +10,14 @@ import {
   PanelLeft,
   GitCompare
 } from 'lucide-react'
-import type { Folder, Note, NoteSummary } from '@shared/types'
+import type { Folder, Note, NoteSummary, PublishTheme } from '@shared/types'
+import { polishMarkdownTypography } from '@shared/textPolish'
 import {
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdownLight'
 import { formatRelativeTime } from '../utils/format'
-import { Button, DropdownSelect, EmptyState, IconButton } from '../ui'
+import { Button, DropdownSelect, IconButton } from '../ui'
 import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
 import { FormatBar } from './editor/FormatBar'
 import { OutlinePanel, type TocHeading } from './editor/OutlinePanel'
@@ -56,6 +57,8 @@ interface MarkdownEditorProps {
   onTogglePin: (note: Note) => void
   onToggleFavorite: (note: Note) => void
   onDuplicateNote: (noteId: string) => Promise<void>
+  onSaveAsTemplate?: (noteId: string) => Promise<void>
+  onOpenNoteReminder?: () => void
   onDeleteNote: (noteId: string) => Promise<void>
   onAddTag: (noteId: string, tagName: string) => Promise<void>
   onRemoveTag: (noteId: string, tagId: string) => Promise<void>
@@ -71,6 +74,7 @@ interface MarkdownEditorProps {
   onExportSqliteBackup: () => void
   onSelectNote: (noteId: string) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+  tabsBar?: React.ReactNode
   focusTrigger?: number
 }
 
@@ -92,6 +96,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onTogglePin,
   onToggleFavorite,
   onDuplicateNote,
+  onSaveAsTemplate,
+  onOpenNoteReminder,
   onDeleteNote,
   onAddTag,
   onRemoveTag,
@@ -107,6 +113,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onExportSqliteBackup,
   onSelectNote,
   onToast,
+  tabsBar,
   focusTrigger
 }) => {
   // Format bar defaults to COLLAPSED per Apple HIG A3
@@ -125,6 +132,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
   const [fontSize, setFontSize] = useState<number>(
     () => Number(localStorage.getItem('mv:fontSize')) || 15
+  )
+  const [typewriterMode, setTypewriterMode] = useState<boolean>(
+    () => localStorage.getItem('mv:typewriterMode') === '1'
+  )
+  const [paragraphFocus, setParagraphFocus] = useState<boolean>(
+    () => localStorage.getItem('mv:paragraphFocus') === '1'
   )
 
   const richRef = useRef<RichEditorHandle | null>(null)
@@ -178,7 +191,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     localStorage.setItem('mv:fontStyle', fontStyle)
     localStorage.setItem('mv:fontSize', String(fontSize))
     localStorage.setItem('mv:formatBar', showFormatBar ? '1' : '0')
-  }, [fontStyle, fontSize, showFormatBar])
+    localStorage.setItem('mv:typewriterMode', typewriterMode ? '1' : '0')
+    localStorage.setItem('mv:paragraphFocus', paragraphFocus ? '1' : '0')
+  }, [fontStyle, fontSize, showFormatBar, typewriterMode, paragraphFocus])
 
   useEffect(() => {
     if (!lightboxSrc) return
@@ -267,13 +282,36 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [note, onChangeContent, onOpenWikiLink]
   )
 
-  const handleCopyRichText = async () => {
+  const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
     if (!note) return
     commitFocusedNodeViewDraft()
+    const liveMd = isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
     const { renderMarkdownWithToc } = await import('../utils/markdown')
-    const html = renderMarkdownWithToc(note.contentMd).html
-    await window.api.writeRichClipboard(html, note.contentMd)
-    onToast('已复制为富文本', 'success')
+    const html = renderMarkdownWithToc(liveMd).html
+    await window.api.writeStyledClipboard(html, liveMd, theme, note.title)
+    const labelMap: Record<PublishTheme, string> = {
+      apple: '已复制为富文本（Apple 极简排版）',
+      wechat: '已复制到剪贴板（可直接粘贴到公众号 / 飞书）',
+      editorial: '已复制为富文本（纸墨杂志排版）'
+    }
+    onToast(labelMap[theme], 'success')
+  }
+
+  const handlePolishTypography = () => {
+    if (!note || note.isDeleted) return
+    commitFocusedNodeViewDraft()
+    const liveMd = isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
+    const res = polishMarkdownTypography(liveMd)
+    if (res.changeCount === 0 || res.content === liveMd) {
+      onToast('当前文档排版已很整洁，无需调整', 'info')
+      return
+    }
+    if (isRichMode && richRef.current) {
+      richRef.current.replaceFullMarkdown(res.content)
+    } else {
+      onChangeContent(res.content)
+    }
+    onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ⌘Z 撤销）`, 'success')
   }
 
   const handleSubmitTag = async () => {
@@ -299,7 +337,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   if (!note) {
     return (
-      <main className="flex-1 h-full flex flex-col bg-window">
+      <main className="flex-1 h-full flex flex-col bg-window mv-ambient-hero">
         <div
           className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center ${
             sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
@@ -313,21 +351,65 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             </div>
           )}
         </div>
-        <EmptyState
-          icon={<FileText className="w-10 h-10" strokeWidth={1.5} />}
-          title="选择一篇笔记开始写作"
-          description="也可直接拖入 Word、Excel、PDF 或 Markdown 文件"
-          actions={
-            <>
-              <Button variant="primary" size="sm" onClick={onCreateNote}>
+        {/* Luxury Minimalist Matte Card Centerpiece (Vercel / Linear / Editorial Craft) */}
+        <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
+          <div className="flex flex-col items-center space-y-6 mv-sheet-in">
+            {/* Tilted Matte Floating Card Emblem */}
+            <div className="relative">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-8 rounded-full bg-accent/10 blur-3xl opacity-60"
+              />
+              <div className="relative w-44 h-28 rounded-2xl bg-elevated border border-separator-strong/90 shadow-modal mv-sheen p-4 flex flex-col justify-between -rotate-1 hover:rotate-0 transition-transform duration-300">
+                <div className="flex items-start justify-between">
+                  <div className="w-8 h-5 rounded-md bg-subtle border border-separator-strong/60 flex items-center justify-center">
+                    <FileText className="w-3 h-3 text-secondary" strokeWidth={1.8} />
+                  </div>
+                  <div className="flex flex-col gap-0.5 pt-0.5 opacity-45">
+                    <span className="w-1 h-1 rounded-full bg-primary" />
+                    <span className="w-1 h-1 rounded-full bg-primary" />
+                    <span className="w-1 h-1 rounded-full bg-primary" />
+                  </div>
+                </div>
+                <div className="flex items-end justify-between">
+                  <div className="space-y-1.5 w-16">
+                    <div className="h-1.5 rounded-full bg-subtle-hover w-12" />
+                    <div className="h-1.5 rounded-full bg-subtle w-16" />
+                  </div>
+                  <span className="font-serif italic text-callout font-semibold tracking-tight text-primary/90">
+                    Vault
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Editorial Title + Hairline Tag */}
+            <div className="text-center space-y-2">
+              <div className="flex items-center justify-center gap-2">
+                <span className="text-title font-bold tracking-tight text-primary">
+                  MARKVAULT{' '}
+                  <span className="font-serif italic font-semibold tracking-normal">Notes</span>
+                </span>
+                <span className="px-2 py-0.5 rounded-full border border-separator-strong text-caption text-tertiary">
+                  本地优先
+                </span>
+              </div>
+              <p className="text-footnote text-tertiary">
+                选择一篇笔记继续写作，或直接拖入 Markdown / Word / PDF 文件
+              </p>
+            </div>
+
+            {/* Restrained Monochrome Actions */}
+            <div className="flex items-center gap-2.5 pt-1">
+              <Button variant="primary" size="md" onClick={onCreateNote}>
                 新建笔记
               </Button>
-              <Button variant="secondary" size="sm" onClick={onOpenTemplates}>
+              <Button variant="secondary" size="md" onClick={onOpenTemplates}>
                 从模板新建
               </Button>
-            </>
-          }
-        />
+            </div>
+          </div>
+        </div>
       </main>
     )
   }
@@ -344,12 +426,29 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         backlinksCount={backlinks.length}
         fontStyle={fontStyle}
         fontSize={fontSize}
+        typewriterMode={typewriterMode}
+        paragraphFocus={paragraphFocus}
         onToggleSidebar={onToggleSidebar}
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
         onViewModeChange={onViewModeChange}
         onToggleOutline={() => setShowOutline((v) => !v)}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
+        onToggleTypewriter={() => {
+          setTypewriterMode((v) => {
+            const next = !v
+            onToast(next ? '已开启打字机滚动（输入行保持视野居中）' : '已关闭打字机滚动', 'info')
+            return next
+          })
+        }}
+        onToggleParagraphFocus={() => {
+          setParagraphFocus((v) => {
+            const next = !v
+            onToast(next ? '已开启段落聚焦（柔化非当前段落）' : '已关闭段落聚焦', 'info')
+            return next
+          })
+        }}
+        onPolishTypography={handlePolishTypography}
         onInsertCodeBlock={() => {
           if (isRichMode) richRef.current?.insertCodeBlock()
           else splitRef.current?.insertCodeBlock('ts')
@@ -397,7 +496,30 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           if (isRichMode) richRef.current?.insertText(ts)
           else splitRef.current?.wrap(ts)
         }}
-        onCopyRichText={() => void handleCopyRichText()}
+        onInsertToc={() => {
+          commitFocusedNodeViewDraft()
+          const items = extractHeadingsFromMarkdown(note.contentMd || '').filter(
+            (h) => h.level >= 1 && h.level <= 4
+          )
+          if (items.length === 0) {
+            onToast('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
+            return
+          }
+          const minLvl = Math.min(...items.map((h) => h.level))
+          const tocLines = items.map(
+            (h) => `${'  '.repeat(Math.max(0, h.level - minLvl))}- ${h.text}`
+          )
+          const tocBlock = `\n## 目录\n\n${tocLines.join('\n')}\n\n`
+          if (isRichMode && richRef.current) {
+            richRef.current.insertMarkdownBlock(tocBlock)
+          } else if (splitRef.current) {
+            splitRef.current.insertTextAtCursor(tocBlock)
+          } else {
+            onChangeContent(`${tocBlock}${note.contentMd}`)
+          }
+          onToast(`已生成 ${items.length} 项文档目录`, 'success')
+        }}
+        onCopyRichText={(theme) => void handleCopyRichText(theme)}
         onExportNote={onExportNote}
         onExportVaultZip={onExportVaultZip}
         onExportSqliteBackup={onExportSqliteBackup}
@@ -409,8 +531,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onTogglePin={() => onTogglePin(note)}
         onToggleFavorite={() => onToggleFavorite(note)}
         onDuplicateNote={() => void onDuplicateNote(note.id)}
+        onSaveAsTemplate={onSaveAsTemplate ? () => void onSaveAsTemplate(note.id) : undefined}
+        onOpenNoteReminder={onOpenNoteReminder}
         onDeleteNote={() => void onDeleteNote(note.id)}
       />
+
+      {tabsBar}
 
       {showFormatBar && viewMode !== 'preview' && !note.isDeleted && (
         <FormatBar
@@ -558,9 +684,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             {note.tags.map((tag) => (
               <span
                 key={tag.id}
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle border border-separator/80 text-secondary text-caption hover:border-separator-strong transition-colors"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-subtle/80 border border-separator/75 text-secondary text-caption hover:border-separator-strong transition-colors"
               >
-                <span>#{tag.name}</span>
+                <span className="text-tertiary">#</span>
+                <span>{tag.name}</span>
                 {!note.isDeleted && (
                   <button
                     type="button"
@@ -590,13 +717,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                     }
                   }}
                   placeholder="输入标签"
-                  className="w-24 px-2.5 py-0.5 text-caption rounded-full border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                  className="w-24 px-2 py-0.5 text-caption rounded-[5px] border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
                 />
               ) : (
                 <button
                   type="button"
                   onClick={() => setAddingTag(true)}
-                  className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-caption text-tertiary hover:text-accent hover:bg-accent-soft transition-colors"
+                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-caption text-tertiary hover:text-accent hover:bg-subtle transition-colors"
                 >
                   <Plus className="w-3 h-3" strokeWidth={1.85} />
                   <span>标签</span>
@@ -617,6 +744,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             note={note}
             isDark={isDark}
             showFormatBar={showFormatBar}
+            typewriterMode={typewriterMode}
+            paragraphFocus={paragraphFocus}
             onDirty={onDirty}
             onChangeContent={onChangeContent}
             onOpenWikiLink={(title) => void onOpenWikiLink(title)}
@@ -675,7 +804,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         )}
       </div>
 
-      <EditorFooter wordCount={note.wordCount} saving={saving} />
+      <EditorFooter
+        wordCount={note.wordCount}
+        contentMd={note.contentMd}
+        saving={saving}
+        sidebarCollapsed={sidebarCollapsed}
+        typewriterMode={viewMode === 'edit' && typewriterMode}
+        paragraphFocus={viewMode === 'edit' && paragraphFocus}
+        onToggleSidebar={onToggleSidebar}
+        onToggleTypewriter={() => setTypewriterMode((v) => !v)}
+        onToggleParagraphFocus={() => setParagraphFocus((v) => !v)}
+        onOpenNoteReminder={!note.isDeleted ? onOpenNoteReminder : undefined}
+      />
 
       {tableModalOpen && (
         <Suspense fallback={null}>
@@ -712,7 +852,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
               src={lightboxSrc}
               alt="图片预览"
               onClick={(e) => e.stopPropagation()}
-              className="max-w-[92vw] max-h-[88vh] rounded-lg shadow-modal object-contain cursor-default mv-sheet-in"
+              className="max-w-[92vw] max-h-[88vh] rounded-2xl shadow-modal ring-1 ring-white/15 object-contain cursor-default mv-sheet-in"
             />
           </div>,
           document.body

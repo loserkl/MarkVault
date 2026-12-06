@@ -29,13 +29,13 @@ interface DropdownSelectProps {
 
 const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
   xs: 'h-6 px-2 text-caption gap-1.5 rounded-md',
-  sm: 'h-7 px-2.5 text-footnote gap-1.5 rounded-md',
-  md: 'h-8 px-3 text-body gap-2 rounded-md'
+  sm: 'h-7 px-2.5 text-footnote gap-1.5 rounded-lg',
+  md: 'h-8 px-3 text-body gap-2 rounded-lg'
 }
 
 const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', string> = {
   field:
-    'w-full bg-window text-primary border border-separator-strong hover:border-accent/50 mv-sheen justify-between',
+    'w-full bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card mv-sheen justify-between',
   pill:
     'bg-subtle hover:bg-subtle-hover text-primary border border-separator hover:border-separator-strong',
   ghost: 'bg-transparent hover:bg-subtle text-secondary hover:text-primary'

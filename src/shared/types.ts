@@ -147,8 +147,10 @@ export interface NoteUpdatePatch {
   isFavorite?: boolean
 }
 
+export type PublishTheme = 'apple' | 'wechat' | 'editorial'
+
 export type UpdateNoteResult =
-  | { status: 'ok'; note: Note }
+  | { status: 'ok'; note: Note; updatedWikiLinkNoteIds?: string[] }
   | { status: 'conflict'; note: Note; conflictCopyId: string; conflictCopy: Note }
 
 export interface ConflictPair {
@@ -364,5 +366,107 @@ export interface WidgetState {
   y?: number
   width?: number
   height?: number
+}
+
+export interface NotificationPreferences {
+  systemNotification: boolean
+  floatingPopup: boolean
+  soundEnabled: boolean
+}
+
+export interface FloatingAlertPayload {
+  id: string
+  kind: 'reminder' | 'focus' | 'test'
+  title: string
+  body: string
+  timeLabel?: string
+  reminderId?: string | null
+  noteId?: string | null
+}
+
+export interface FocusTimerState {
+  running: boolean
+  presetMinutes: number
+  remainingSeconds: number
+  endAt: number | null
+  label: string
+  logToDaily: boolean
+}
+
+export interface HeatmapDayNoteRef {
+  id: string
+  title: string
+  wordCount: number
+}
+
+export interface HeatmapDay {
+  dateKey: string
+  count: number
+  words: number
+  notes: HeatmapDayNoteRef[]
+}
+
+export interface VaultInsights {
+  totalNotes: number
+  totalWords: number
+  activeDays: number
+  currentStreak: number
+  longestStreak: number
+  wordsThisWeek: number
+  notesThisWeek: number
+  uncategorizedCount: number
+  heatmap: HeatmapDay[]
+  topTags: Array<{ id: string; name: string; count: number }>
+}
+
+export interface NoteTaskItem {
+  noteId: string
+  noteTitle: string
+  folderId: string | null
+  lineIndex: number
+  text: string
+  checked: boolean
+  updatedAt: number
+}
+
+export type AiProviderPreset =
+  | 'deepseek'
+  | 'openai'
+  | 'qwen'
+  | 'zhipu'
+  | 'moonshot'
+  | 'ollama'
+  | 'custom'
+
+export interface AiConfig {
+  provider: AiProviderPreset
+  baseUrl: string
+  model: string
+  hasApiKey: boolean
+  temperature: number
+  systemPrompt: string
+}
+
+export interface AiConfigUpdate {
+  provider?: AiProviderPreset
+  baseUrl?: string
+  model?: string
+  apiKey?: string
+  clearApiKey?: boolean
+  temperature?: number
+  systemPrompt?: string
+}
+
+export interface AiChatMessage {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export interface AiStreamEvent {
+  requestId: string
+  type: 'delta' | 'done' | 'error'
+  delta?: string
+  fullText?: string
+  error?: string
 }
 

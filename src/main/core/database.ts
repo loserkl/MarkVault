@@ -11,10 +11,13 @@ import type {
   DailySummary,
   Folder,
   HealthCheckReport,
+  HeatmapDay,
+  HeatmapDayNoteRef,
   LocalBackupInfo,
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteTaskItem,
   NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
@@ -27,6 +30,7 @@ import type {
   SyncLogStatus,
   Tag,
   UpdateNoteResult,
+  VaultInsights,
   VaultStats
 } from '../../shared/types'
 import {
@@ -48,6 +52,7 @@ import {
   sha256String,
   toPosixPath
 } from './pathUtils'
+import { rewriteWikiLinksInMarkdown } from '../../shared/wikiLinks'
 
 export interface VaultPaths {
   root: string
@@ -1194,6 +1199,7 @@ flowchart LR
     }
 
     const nextRevision = contentChanged ? existing.revision + 1 : existing.revision
+    let updatedWikiLinkNoteIds: string[] = []
 
     const writeTx = this.db.transaction(() => {
       this.db
@@ -1222,6 +1228,11 @@ flowchart LR
       if (contentChanged) {
         this.syncNoteAttachmentRefs(id, contentMd, now)
       }
+
+      if (!existing.is_deleted && patch.title !== undefined) {
+        updatedWikiLinkNoteIds = this.propagateWikiLinkRenameInTx(id, existing.title, title, now)
+      }
+
       this.bumpDataVersion()
     })
     writeTx()
@@ -1235,6 +1246,10 @@ flowchart LR
         isDeleted: Boolean(existing.is_deleted),
         tagsText: tags.map((t) => t.name).join(' ')
       })
+    }
+
+    for (const linkedNoteId of updatedWikiLinkNoteIds) {
+      this.upsertNoteFts(linkedNoteId)
     }
 
     const updated: Note = {
@@ -1257,7 +1272,12 @@ flowchart LR
       contentHash,
       revision: nextRevision
     }
-    return baseRevision !== undefined ? { status: 'ok', note: updated } : updated
+    if (baseRevision !== undefined) {
+      return updatedWikiLinkNoteIds.length > 0
+        ? { status: 'ok', note: updated, updatedWikiLinkNoteIds }
+        : { status: 'ok', note: updated }
+    }
+    return updated
   }
 
   public softDeleteNote(id: string): void {
@@ -1500,6 +1520,98 @@ flowchart LR
       .get(trimmed) as NoteRow | undefined
     if (!row) return null
     return this.mapNote(row, this.getTagsForNote(row.id))
+  }
+
+  /**
+   * Lightweight hover-preview lookup for WikiLink chips (avoids loading full content_md blobs).
+   */
+  public previewNoteByTitle(title: string): NoteSummary | null {
+    const trimmed = title.trim()
+    if (!trimmed) return null
+    const row = this.db
+      .prepare(
+        `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
+         WHERE n.is_deleted = 0 AND LOWER(n.title) = LOWER(?)
+         ORDER BY n.updated_at DESC LIMIT 1`
+      )
+      .get(trimmed) as NoteSummaryRow | undefined
+    if (!row) return null
+    return this.mapNoteSummary(row, this.getTagsForNote(row.id))
+  }
+
+  /**
+   * Automatically propagate `[[Old Title]]` -> `[[New Title]]` across active notes
+   * when a note is renamed, skipping duplicate title owners, fenced code blocks, and inline code.
+   * Must be called inside a write transaction; caller updates FTS5 for returned IDs.
+   */
+  private propagateWikiLinkRenameInTx(
+    renamedNoteId: string,
+    oldTitle: string,
+    newTitle: string,
+    now: number
+  ): string[] {
+    const cleanOld = oldTitle.trim()
+    const cleanNew = newTitle.trim()
+    if (
+      !cleanOld ||
+      !cleanNew ||
+      cleanOld === '无标题笔记' ||
+      cleanOld.toLowerCase() === cleanNew.toLowerCase()
+    ) {
+      return []
+    }
+
+    // If another active note still owns the exact old title, leave existing [[oldTitle]] links pointing to it
+    const duplicateOwner = this.db
+      .prepare(
+        `SELECT 1 FROM notes WHERE is_deleted = 0 AND id != ? AND LOWER(title) = LOWER(?) LIMIT 1`
+      )
+      .get(renamedNoteId, cleanOld)
+    if (duplicateOwner) return []
+
+    const escapedOld = cleanOld.replace(/[\\%_]/g, '\\$&')
+    const pattern = `%[[%${escapedOld}%]]%`
+    const candidates = this.db
+      .prepare(
+        `SELECT id, title, content_md, revision FROM notes
+         WHERE is_deleted = 0 AND id != ? AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
+      )
+      .all(renamedNoteId, pattern) as Array<{
+      id: string
+      title: string
+      content_md: string
+      revision: number
+    }>
+
+    if (candidates.length === 0) return []
+
+    const updateStmt = this.db.prepare(
+      `UPDATE notes
+       SET content_md = ?, summary = ?, content_hash = ?, word_count = ?,
+           revision = ?, updated_at = ?, updated_by = ?
+       WHERE id = ?`
+    )
+
+    const updatedIds: string[] = []
+    for (const row of candidates) {
+      const rewritten = rewriteWikiLinksInMarkdown(row.content_md, cleanOld, cleanNew)
+      if (rewritten.replacements === 0) continue
+      const { summary, wordCount } = extractSummaryAndWordCount(rewritten.content)
+      const contentHash = sha256String(`${row.title}\n${rewritten.content}`)
+      updateStmt.run(
+        rewritten.content,
+        summary,
+        contentHash,
+        wordCount,
+        row.revision + 1,
+        now,
+        this.deviceName,
+        row.id
+      )
+      updatedIds.push(row.id)
+    }
+
+    return updatedIds
   }
 
   // ==================== Tags ====================
@@ -2809,6 +2921,271 @@ flowchart LR
       memos,
       ...counts
     }
+  }
+
+  // ==================== Writing Insights, Cross-Note Tasks & Custom Templates ====================
+
+  public getWritingInsights(days = 112): VaultInsights {
+    const clampedDays = Math.max(28, Math.min(365, Math.round(days)))
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const windowStart = todayStart - (clampedDays - 1) * 86_400_000
+    const weekStart = todayStart - 6 * 86_400_000
+
+    const noteRows = this.db
+      .prepare(
+        `SELECT id, title, word_count, created_at, updated_at, folder_id
+         FROM notes
+         WHERE is_deleted = 0`
+      )
+      .all() as Array<{
+      id: string
+      title: string
+      word_count: number
+      created_at: number
+      updated_at: number
+      folder_id: string | null
+    }>
+
+    const dayBuckets = new Map<
+      string,
+      { count: number; words: number; noteMap: Map<string, HeatmapDayNoteRef> }
+    >()
+    const ensureBucket = (key: string) => {
+      let b = dayBuckets.get(key)
+      if (!b) {
+        b = { count: 0, words: 0, noteMap: new Map() }
+        dayBuckets.set(key, b)
+      }
+      return b
+    }
+
+    let totalWords = 0
+    let wordsThisWeek = 0
+    let notesThisWeek = 0
+    let uncategorizedCount = 0
+    const noteLookup = new Map<string, { title: string; wordCount: number }>()
+
+    for (const r of noteRows) {
+      totalWords += r.word_count || 0
+      if (!r.folder_id) uncategorizedCount++
+      noteLookup.set(r.id, { title: r.title, wordCount: r.word_count || 0 })
+
+      if (r.updated_at >= weekStart) {
+        notesThisWeek++
+        wordsThisWeek += r.word_count || 0
+      }
+
+      if (r.updated_at >= windowStart) {
+        const key = formatLocalDateKey(r.updated_at)
+        const b = ensureBucket(key)
+        b.count++
+        b.words += r.word_count || 0
+        if (!b.noteMap.has(r.id) && b.noteMap.size < 8) {
+          b.noteMap.set(r.id, { id: r.id, title: r.title, wordCount: r.word_count || 0 })
+        }
+      }
+      if (r.created_at >= windowStart) {
+        const createdKey = formatLocalDateKey(r.created_at)
+        const updatedKey = formatLocalDateKey(r.updated_at)
+        if (createdKey !== updatedKey) {
+          const b = ensureBucket(createdKey)
+          b.count++
+          if (!b.noteMap.has(r.id) && b.noteMap.size < 8) {
+            b.noteMap.set(r.id, { id: r.id, title: r.title, wordCount: r.word_count || 0 })
+          }
+        }
+      }
+    }
+
+    // Also include historical version snapshots within window (stored in local searchDb)
+    const versionRows = this.searchDb
+      .prepare(
+        `SELECT note_id, created_at FROM note_versions WHERE created_at >= ? ORDER BY created_at DESC LIMIT 2000`
+      )
+      .all(windowStart) as Array<{ note_id: string; created_at: number }>
+
+    for (const v of versionRows) {
+      const info = noteLookup.get(v.note_id)
+      if (!info) continue
+      const key = formatLocalDateKey(v.created_at)
+      const b = ensureBucket(key)
+      if (!b.noteMap.has(v.note_id)) {
+        b.count++
+        if (b.noteMap.size < 8) {
+          b.noteMap.set(v.note_id, {
+            id: v.note_id,
+            title: info.title,
+            wordCount: info.wordCount
+          })
+        }
+      }
+    }
+
+    const heatmap: HeatmapDay[] = []
+    let activeDays = 0
+    let longestStreak = 0
+    let runningStreak = 0
+
+    for (let i = 0; i < clampedDays; i++) {
+      const ts = windowStart + i * 86_400_000
+      const dateKey = formatLocalDateKey(ts)
+      const b = dayBuckets.get(dateKey)
+      const count = b?.count ?? 0
+      if (count > 0) {
+        activeDays++
+        runningStreak++
+        if (runningStreak > longestStreak) longestStreak = runningStreak
+      } else {
+        runningStreak = 0
+      }
+      heatmap.push({
+        dateKey,
+        count,
+        words: b?.words ?? 0,
+        notes: b ? Array.from(b.noteMap.values()) : []
+      })
+    }
+
+    // Current streak counts backward from today (or yesterday if user hasn't written yet today)
+    let currentStreak = 0
+    let idx = heatmap.length - 1
+    if (idx >= 0 && heatmap[idx].count === 0) {
+      idx--
+    }
+    while (idx >= 0 && heatmap[idx].count > 0) {
+      currentStreak++
+      idx--
+    }
+
+    const topTags = this.listTags()
+      .filter((t) => (t.noteCount ?? 0) > 0)
+      .sort((a, b) => (b.noteCount ?? 0) - (a.noteCount ?? 0))
+      .slice(0, 12)
+      .map((t) => ({ id: t.id, name: t.name, count: t.noteCount ?? 0 }))
+
+    return {
+      totalNotes: noteRows.length,
+      totalWords,
+      activeDays,
+      currentStreak,
+      longestStreak,
+      wordsThisWeek,
+      notesThisWeek,
+      uncategorizedCount,
+      heatmap,
+      topTags
+    }
+  }
+
+  public listNoteTasks(options?: { includeDone?: boolean; limit?: number }): NoteTaskItem[] {
+    const includeDone = options?.includeDone ?? false
+    const limit = Math.max(10, Math.min(500, options?.limit ?? 300))
+
+    const sql = includeDone
+      ? `SELECT id, title, folder_id, content_md, updated_at FROM notes
+         WHERE is_deleted = 0
+           AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%- [x] %' OR content_md LIKE '%- [X] %' OR content_md LIKE '%* [ ] %' OR content_md LIKE '%* [x] %')
+         ORDER BY updated_at DESC LIMIT 200`
+      : `SELECT id, title, folder_id, content_md, updated_at FROM notes
+         WHERE is_deleted = 0
+           AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%* [ ] %')
+         ORDER BY updated_at DESC LIMIT 200`
+
+    const rows = this.db.prepare(sql).all() as Array<{
+      id: string
+      title: string
+      folder_id: string | null
+      content_md: string
+      updated_at: number
+    }>
+
+    const tasks: NoteTaskItem[] = []
+    for (const row of rows) {
+      const lines = (row.content_md || '').split('\n')
+      let inFence = false
+      for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].trim()
+        if (/^(`{3,}|~{3,})/.test(trimmed)) {
+          inFence = !inFence
+          continue
+        }
+        if (inFence) continue
+        const m = /^[-*]\s+\[([ xX])\]\s+(.+)$/.exec(trimmed)
+        if (!m) continue
+        const checked = m[1].toLowerCase() === 'x'
+        if (!includeDone && checked) continue
+        tasks.push({
+          noteId: row.id,
+          noteTitle: row.title,
+          folderId: row.folder_id,
+          lineIndex: i,
+          text: m[2].trim(),
+          checked,
+          updatedAt: row.updated_at
+        })
+        if (tasks.length >= limit) return tasks
+      }
+    }
+    return tasks
+  }
+
+  public toggleNoteTaskLine(noteId: string, lineIndex: number): Note | null {
+    const note = this.getNote(noteId)
+    if (!note || note.isDeleted) return null
+    const lines = note.contentMd.split('\n')
+    if (lineIndex < 0 || lineIndex >= lines.length) return null
+    const target = lines[lineIndex]
+    const replaced = target.replace(/^(\s*[-*]\s+\[)([ xX])(\]\s+)/, (_m, p1, box, p3) => {
+      const nextBox = box.toLowerCase() === 'x' ? ' ' : 'x'
+      return `${p1}${nextBox}${p3}`
+    })
+    if (replaced === target) return null
+    lines[lineIndex] = replaced
+    return this.updateNote(noteId, { contentMd: lines.join('\n') })
+  }
+
+  public listCustomTemplates(): Note[] {
+    const rows = this.db
+      .prepare(
+        `SELECT DISTINCT n.id
+         FROM notes n
+         LEFT JOIN note_tags nt ON nt.note_id = n.id
+         LEFT JOIN tags t ON t.id = nt.tag_id
+         LEFT JOIN folders f ON f.id = n.folder_id
+         WHERE n.is_deleted = 0
+           AND (t.name = '模板' OR f.name = '我的模板')
+         ORDER BY n.updated_at DESC
+         LIMIT 30`
+      )
+      .all() as Array<{ id: string }>
+
+    const results: Note[] = []
+    for (const r of rows) {
+      const note = this.getNote(r.id)
+      if (note) results.push(note)
+    }
+    return results
+  }
+
+  public saveNoteAsTemplate(noteId: string): Note {
+    const source = this.getNote(noteId)
+    if (!source) {
+      throw new Error('源笔记不存在，无法保存为模板')
+    }
+    let folder = this.listFolders().find((f) => f.name === '我的模板' && f.parentId === null)
+    if (!folder) {
+      folder = this.createFolder('我的模板', null)
+    }
+    const cleanTitle = source.title.replace(/^\[模板\]\s*/, '').trim() || '自定义模板'
+    const created = this.createNote({
+      title: cleanTitle,
+      contentMd: source.contentMd,
+      folderId: folder.id
+    })
+    const tplTag = this.createOrGetTag('模板')
+    this.addTagToNote(created.id, tplTag.id)
+    return this.getNote(created.id) || created
   }
 }
 

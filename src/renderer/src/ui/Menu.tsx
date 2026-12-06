@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
+import { usePresence } from '../hooks/usePresence'
 import { formatShortcut } from './Kbd'
 
 let openPortalMenuCount = 0
@@ -40,10 +41,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   onCloseRef.current = onClose
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPos(null)
-      return
-    }
+    if (!open) return
     const compute = () => {
       const el = menuRef.current
       const mw = el?.offsetWidth || 224
@@ -130,7 +128,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
   }, [open, anchorEl])
 
-  if (!open) return null
+  const { present, phase } = usePresence(open, 145)
+
+  if (!present) return null
+
+  const closing = phase === 'closing'
 
   return createPortal(
     <MenuCtx.Provider value={{ close: onClose }}>
@@ -143,7 +145,9 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-body text-primary mv-animate-in`}
+        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-body text-primary ${
+          closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
+        }`}
       >
         {children}
       </div>

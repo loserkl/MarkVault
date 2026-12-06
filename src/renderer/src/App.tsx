@@ -1,9 +1,26 @@
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
-import { Upload } from 'lucide-react'
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Activity,
+  Bell,
+  BookmarkPlus,
+  CalendarDays,
+  CheckSquare,
+  FilePlus2,
+  Maximize2,
+  Moon,
+  PictureInPicture2,
+  RefreshCw,
+  Settings,
+  Sparkles,
+  Upload
+} from 'lucide-react'
 import type { AppConfig, ImportProgress, ImportResult, Note, NoteSummary } from '@shared/types'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
 import { MarkdownEditor, type EditorViewMode } from './components/MarkdownEditor'
+import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
+import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
+import type { InsightsTab } from './components/VaultInsightsModal'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { NoteTemplate } from './data/templates'
@@ -40,6 +57,9 @@ const ConflictResolveSheet = lazy(() =>
 const DailyHubModal = lazy(() =>
   import('./components/DailyHubModal').then((m) => ({ default: m.DailyHubModal }))
 )
+const VaultInsightsModal = lazy(() =>
+  import('./components/VaultInsightsModal').then((m) => ({ default: m.VaultInsightsModal }))
+)
 
 export default function App() {
   const toast = useToast()
@@ -67,6 +87,16 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [dailyHubOpen, setDailyHubOpen] = useState(false)
+  const [dailyHubLinkCurrent, setDailyHubLinkCurrent] = useState(false)
+  const [insightsOpen, setInsightsOpen] = useState(false)
+  const [insightsTab, setInsightsTab] = useState<InsightsTab>('heatmap')
+  const [openTabs, setOpenTabs] = useState<OpenNoteTab[]>([])
+  const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
+    stack: [],
+    index: -1
+  })
+  const [recentNotes, setRecentNotes] = useState<RecentNoteRef[]>([])
+  const navigatingHistoryRef = useRef(false)
   const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
     pendingCount: 0,
     dueCount: 0
@@ -655,12 +685,42 @@ export default function App() {
     const fresh = await window.api.getAppConfig()
     setAppConfig(fresh)
     setActiveNote(null)
+    setOpenTabs([])
+    setNavHistory({ stack: [], index: -1 })
+    setRecentNotes([])
   }, [flushPendingSave, setActiveNote])
   const handleOpenVaultInOs = useCallback(() => void window.api.openVaultInOs(), [])
   const handleSyncNowCb = useCallback(() => void handleSyncNow(), [handleSyncNow])
   const handleResumeSync = useCallback(() => void window.api.resumeSync(), [])
-  const handleOpenDailyHub = useCallback(() => setDailyHubOpen(true), [])
+  const handleOpenDailyHub = useCallback(() => {
+    setDailyHubLinkCurrent(false)
+    setDailyHubOpen(true)
+  }, [])
+  const handleOpenNoteReminder = useCallback(() => {
+    setDailyHubLinkCurrent(true)
+    setDailyHubOpen(true)
+  }, [])
+  const handleOpenInsights = useCallback((initial: InsightsTab = 'heatmap') => {
+    setInsightsTab(initial)
+    setInsightsOpen(true)
+  }, [])
+  const handleOpenInsightsDefault = useCallback(() => {
+    setInsightsTab('heatmap')
+    setInsightsOpen(true)
+  }, [])
   const handleToggleWidget = useCallback(() => void window.api.toggleWidget(), [])
+  const handleSaveAsTemplate = useCallback(
+    async (noteId: string) => {
+      await flushPendingSave()
+      const created = await window.api.saveNoteAsTemplate(noteId)
+      await refreshVaultLists()
+      toast({
+        kind: 'success',
+        message: `已保存为个人模板「${created.title}」（支持 Git 多端同步）`
+      })
+    },
+    [flushPendingSave, refreshVaultLists, toast]
+  )
   const handleOpenDailyNote = useCallback(async () => {
     await flushPendingSave()
     const res = await window.api.openOrCreateDailyNote()
@@ -672,6 +732,241 @@ export default function App() {
     setEditorFocusTrigger((c) => c + 1)
   }, [flushPendingSave, setActiveNote, refreshVaultLists, toast])
   const handleOpenDailyNoteCb = useCallback(() => void handleOpenDailyNote(), [handleOpenDailyNote])
+
+  // Sync lightweight Tabs, History Stack & Recent Notes whenever activeNote changes (0 extra editors!)
+  useEffect(() => {
+    if (!activeNote) return
+    if (activeNote.isDeleted) {
+      setOpenTabs((prev) => prev.filter((t) => t.id !== activeNote.id))
+      return
+    }
+    setOpenTabs((prev) => {
+      const idx = prev.findIndex((t) => t.id === activeNote.id)
+      if (idx >= 0) {
+        if (prev[idx].title === activeNote.title) return prev
+        const next = [...prev]
+        next[idx] = { id: activeNote.id, title: activeNote.title }
+        return next
+      }
+      const next = [...prev, { id: activeNote.id, title: activeNote.title }]
+      return next.length > 8 ? next.slice(next.length - 8) : next
+    })
+    setRecentNotes((prev) => {
+      const rest = prev.filter((r) => r.id !== activeNote.id)
+      return [
+        { id: activeNote.id, title: activeNote.title, updatedAt: activeNote.updatedAt },
+        ...rest
+      ].slice(0, 8)
+    })
+    if (navigatingHistoryRef.current) {
+      navigatingHistoryRef.current = false
+    } else {
+      setNavHistory((prev) => {
+        if (prev.stack[prev.index] === activeNote.id) return prev
+        const trimmed = prev.stack.slice(0, prev.index + 1)
+        const nextStack = [...trimmed, activeNote.id].slice(-40)
+        return { stack: nextStack, index: nextStack.length - 1 }
+      })
+    }
+  }, [activeNote?.id, activeNote?.title, activeNote?.isDeleted, activeNote?.updatedAt])
+
+  const handleCloseTab = useCallback(
+    (noteId: string) => {
+      setOpenTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === noteId)
+        if (idx === -1) return prev
+        const next = prev.filter((t) => t.id !== noteId)
+        if (activeNoteRef.current?.id === noteId) {
+          const fallback = next[Math.min(idx, next.length - 1)]
+          if (fallback) {
+            void selectNote(fallback.id)
+          } else {
+            setActiveNote(null)
+          }
+        }
+        return next
+      })
+    },
+    [selectNote, setActiveNote]
+  )
+
+  const handleNavBack = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.index <= 0) return prev
+      const nextIdx = prev.index - 1
+      const targetId = prev.stack[nextIdx]
+      if (targetId) {
+        navigatingHistoryRef.current = true
+        void selectNote(targetId)
+      }
+      return { ...prev, index: nextIdx }
+    })
+  }, [selectNote])
+
+  const handleNavForward = useCallback(() => {
+    setNavHistory((prev) => {
+      if (prev.index < 0 || prev.index >= prev.stack.length - 1) return prev
+      const nextIdx = prev.index + 1
+      const targetId = prev.stack[nextIdx]
+      if (targetId) {
+        navigatingHistoryRef.current = true
+        void selectNote(targetId)
+      }
+      return { ...prev, index: nextIdx }
+    })
+  }, [selectNote])
+
+  // Global cross-platform Back/Forward (⌘[/⌘]) & Tab Close (⌘W when multiple tabs open)
+  useEffect(() => {
+    if (!vaultPath) return
+    const onKey = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey
+      if (!mod || e.altKey || e.shiftKey) return
+      if (e.key === '[') {
+        e.preventDefault()
+        handleNavBack()
+      } else if (e.key === ']') {
+        e.preventDefault()
+        handleNavForward()
+      } else if (e.key.toLowerCase() === 'w' && openTabs.length >= 2 && activeNoteRef.current) {
+        e.preventDefault()
+        handleCloseTab(activeNoteRef.current.id)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [vaultPath, openTabs.length, handleNavBack, handleNavForward, handleCloseTab])
+
+  // Rich Command Palette Actions (⌘K)
+  const paletteCommands = useMemo<PaletteCommandItem[]>(() => {
+    const mod = appConfig?.platform === 'darwin' ? '⌘' : 'Ctrl+'
+    const items: PaletteCommandItem[] = [
+      {
+        id: 'new-note',
+        label: '新建笔记',
+        description: '在当前目录创建空白 Markdown 笔记',
+        keywords: 'new note create 新建 笔记 写作',
+        shortcut: `${mod}N`,
+        icon: <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => void handleCreateNote()
+      },
+      {
+        id: 'daily-note',
+        label: '打开今日日记',
+        description: '快速记录今天的工作日常与闪念',
+        keywords: 'daily journal diary 今日 日记 每天',
+        shortcut: `${mod}⇧D`,
+        icon: <CalendarDays className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => void handleOpenDailyNote()
+      },
+      {
+        id: 'insights-heatmap',
+        label: '知识库看板 · 写作热力图',
+        description: '查看连续写作天数、字数统计与近 16 周热力图',
+        keywords: 'heatmap stats insights 统计 热力图 看板 数据',
+        icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => handleOpenInsights('heatmap')
+      },
+      {
+        id: 'insights-tasks',
+        label: '跨笔记待办汇总中心',
+        description: '集中查看并一键勾选全库 Markdown 中的所有未完成任务',
+        keywords: 'todo tasks checklist 任务 待办 汇总 清单',
+        icon: <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => handleOpenInsights('tasks')
+      },
+      {
+        id: 'daily-hub',
+        label: '日程与定时提醒',
+        description: '管理桌面提醒、重复习惯与关联笔记提醒',
+        keywords: 'reminder alarm notification 提醒 日程 通知',
+        shortcut: `${mod}⇧T`,
+        icon: <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: handleOpenDailyHub
+      },
+      {
+        id: 'desktop-widget',
+        label: '呼出 / 收起桌面悬浮小工具',
+        description: '随时悬浮记事、查看待办与专注计时',
+        keywords: 'widget floating mini 小工具 悬浮 番茄 专注',
+        shortcut: '⌥⇧Space',
+        icon: <PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: handleToggleWidget
+      },
+      {
+        id: 'templates',
+        label: '从模板新建笔记',
+        description: '使用内置专业模板或你的自定义同步模板',
+        keywords: 'template 模板 会议 周报 OKR 复盘',
+        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: handleOpenTemplates
+      },
+      {
+        id: 'toggle-focus',
+        label: sidebarOpen ? '进入沉浸专注写作模式' : '显示左侧边栏',
+        description: '收起侧边栏，享受纯粹的写作视野',
+        keywords: 'zen focus sidebar 专注 全屏 侧边栏',
+        shortcut: `${mod}\\`,
+        icon: <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => setSidebarOpen((v) => !v)
+      },
+      {
+        id: 'toggle-theme',
+        label: isDark ? '切换为浅色外观' : '切换为深色外观',
+        description: '立即切换护眼浅色 / 深色主题',
+        keywords: 'theme dark light 主题 深色 浅色 外观',
+        icon: <Moon className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => {
+          const next = isDark ? 'light' : 'dark'
+          void window.api.setTheme(next).then(setAppConfig)
+        }
+      },
+      {
+        id: 'sync-now',
+        label: '立即同步到远程 Git',
+        description: '拉取远端变更并推送本地快照',
+        keywords: 'git sync push pull 同步 推送 备份',
+        shortcut: `${mod}⇧S`,
+        icon: <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => void handleSyncNow()
+      },
+      {
+        id: 'settings',
+        label: '打开偏好设置',
+        description: '管理仓库、外观、Git 同步与存储健康检查',
+        keywords: 'settings preferences config 设置 偏好 配置',
+        shortcut: `${mod},`,
+        icon: <Settings className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => openSettings('general')
+      }
+    ]
+
+    if (activeNote && !activeNote.isDeleted) {
+      items.splice(7, 0, {
+        id: 'save-as-template',
+        label: '将当前笔记存为我的模板',
+        description: `保存《${activeNote.title}》到「我的模板」并随 Git 同步`,
+        keywords: 'save template custom 存为 模板 自定义',
+        icon: <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        run: () => void handleSaveAsTemplate(activeNote.id)
+      })
+    }
+    return items
+  }, [
+    appConfig?.platform,
+    activeNote,
+    sidebarOpen,
+    isDark,
+    handleCreateNote,
+    handleOpenDailyNote,
+    handleOpenInsights,
+    handleOpenDailyHub,
+    handleToggleWidget,
+    handleOpenTemplates,
+    handleSyncNow,
+    openSettings,
+    handleSaveAsTemplate
+  ])
 
   // Event-driven reminder badge sync (zero polling!)
   useEffect(() => {
@@ -953,6 +1248,7 @@ export default function App() {
           pendingReminderCount={reminderBadge.pendingCount}
           onOpenDailyNote={handleOpenDailyNoteCb}
           onOpenDailyHub={handleOpenDailyHub}
+          onOpenInsights={handleOpenInsightsDefault}
           onToggleWidget={handleToggleWidget}
           onOpenSettings={openSettings}
         />
@@ -988,7 +1284,21 @@ export default function App() {
         onTogglePin={handleTogglePin}
         onToggleFavorite={handleToggleFavorite}
         onDuplicateNote={handleDuplicateNote}
+        onSaveAsTemplate={handleSaveAsTemplate}
+        onOpenNoteReminder={handleOpenNoteReminder}
         onDeleteNote={handleDeleteNoteWithUndo}
+        tabsBar={
+          <NoteTabsBar
+            tabs={openTabs}
+            activeNoteId={activeNote?.id ?? null}
+            canGoBack={navHistory.index > 0}
+            canGoForward={navHistory.index >= 0 && navHistory.index < navHistory.stack.length - 1}
+            onSelectTab={handleSelectNoteCb}
+            onCloseTab={handleCloseTab}
+            onGoBack={handleNavBack}
+            onGoForward={handleNavForward}
+          />
+        }
         onAddTag={async (noteId, tagName) => {
           await flushPendingSave()
           await window.api.createAndAttachTag(noteId, tagName)
@@ -1056,6 +1366,8 @@ export default function App() {
           <QuickSearchModal
             open={searchOpen}
             onClose={() => setSearchOpen(false)}
+            recentNotes={recentNotes}
+            commands={paletteCommands}
             onSelectNote={(id) => {
               if (
                 selectionRef.current.type === 'trash' ||
@@ -1105,6 +1417,7 @@ export default function App() {
             open={historyOpen}
             noteId={activeNote?.id ?? null}
             noteTitle={activeNote?.title ?? ''}
+            currentContentMd={activeNote?.contentMd ?? ''}
             onBeforeSnapshot={flushPendingSave}
             onClose={() => setHistoryOpen(false)}
             onRestored={async (nid) => {
@@ -1144,9 +1457,34 @@ export default function App() {
             open={dailyHubOpen}
             activeNoteId={activeNote?.id ?? null}
             activeNoteTitle={activeNote?.title ?? ''}
-            onClose={() => setDailyHubOpen(false)}
+            defaultLinkNote={dailyHubLinkCurrent}
+            onClose={() => {
+              setDailyHubOpen(false)
+              setDailyHubLinkCurrent(false)
+            }}
             onOpenNote={handleSelectNoteCb}
             onOpenDailyNote={handleOpenDailyNoteCb}
+            onToast={(message, kind = 'info') => toast({ message, kind })}
+          />
+        </Suspense>
+      )}
+
+      {insightsOpen && (
+        <Suspense fallback={null}>
+          <VaultInsightsModal
+            open={insightsOpen}
+            initialTab={insightsTab}
+            onClose={() => setInsightsOpen(false)}
+            onOpenNote={(id) => {
+              if (
+                selectionRef.current.type === 'trash' ||
+                selectionRef.current.type === 'conflicts'
+              ) {
+                setSelection({ type: 'tree' })
+              }
+              void selectNote(id)
+            }}
+            onSelectTag={(tagId) => setSelection({ type: 'tag', tagId })}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
@@ -1186,11 +1524,18 @@ export default function App() {
       />
 
       {globalDragOver && (
-        <div className="fixed inset-0 z-[80] bg-accent-soft backdrop-blur-sm border-4 border-dashed border-accent flex items-center justify-center pointer-events-none mv-backdrop-in">
-          <div className="px-6 py-4 rounded-xl bg-elevated shadow-modal text-center border border-separator-strong mv-sheet-in">
-            <Upload className="w-8 h-8 text-accent mx-auto mb-2" strokeWidth={1.75} />
-            <div className="text-callout font-semibold text-primary">
-              松开以导入文件、文件夹或 ZIP 压缩包
+        <div className="fixed inset-0 z-[80] bg-overlay/70 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
+          <div className="w-full max-w-sm p-1.5 rounded-2xl mv-glass border border-accent/40 shadow-modal mv-sheet-in">
+            <div className="px-8 py-7 rounded-xl border-2 border-dashed border-accent/45 bg-accent-soft/40 text-center space-y-2.5">
+              <div className="w-12 h-12 rounded-2xl bg-accent/15 text-accent border border-accent/25 mx-auto flex items-center justify-center shadow-card">
+                <Upload className="w-6 h-6" strokeWidth={1.85} />
+              </div>
+              <div className="text-callout font-semibold text-primary">
+                松开以导入到当前目录
+              </div>
+              <p className="text-caption text-secondary">
+                支持 Markdown、Word (.docx)、TXT、文件夹或 ZIP 压缩包
+              </p>
             </div>
           </div>
         </div>

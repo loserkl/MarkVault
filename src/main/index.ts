@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { execFile } from 'child_process'
 import {
   app,
   BrowserWindow,
@@ -21,14 +22,21 @@ import {
 } from 'electron'
 import { pathToFileURL } from 'url'
 import type {
+  AiChatMessage,
+  AiConfigUpdate,
+  AiStreamEvent,
   CloneVaultParams,
   ConflictResolution,
+  FloatingAlertPayload,
+  FocusTimerState,
   GitAuthType,
   GitConfigUpdate,
   ImportProgress,
   ImportResult,
   NoteQueryFilter,
   NoteUpdatePatch,
+  NotificationPreferences,
+  PublishTheme,
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
@@ -39,10 +47,12 @@ import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
+import { streamAiChatCompletion, testAiConnection } from './core/aiService'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
 import { sanitizeNoteHtml } from '../shared/noteHtml'
+import { buildStyledPublishHtml } from '../shared/publishHtml'
 
 // Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) on demand
 // so Electron main process startup stays instant when only browsing or editing notes.
@@ -75,6 +85,7 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let widgetWindow: BrowserWindow | null = null
+let alertWindow: BrowserWindow | null = null
 let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
@@ -89,11 +100,24 @@ let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let widgetCompact = false
 let widgetAnchoredToTray = false
 let widgetTransitioning = false
+let widgetOpenedFromMainWindow = false
 let trayFocusBadgeText = ''
+let floatingAlertQueue: FloatingAlertPayload[] = []
+let focusState: FocusTimerState = {
+  running: false,
+  presetMinutes: 25,
+  remainingSeconds: 25 * 60,
+  endAt: null,
+  label: '',
+  logToDaily: true
+}
+let focusCompleteTimer: ReturnType<typeof setTimeout> | null = null
+let focusTrayTickTimer: ReturnType<typeof setInterval> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let lastOnlineState = true
 let isQuitting = false
 const pendingFlushResolvers = new Map<string, () => void>()
+const activeAiStreams = new Map<string, AbortController>()
 
 function runDbWrite<T>(fn: () => Promise<T> | T): Promise<T> {
   return activeWriteGate.runWrite(fn)
@@ -145,6 +169,9 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     widgetWindow.webContents.send(channel, payload)
   }
+  if (alertWindow && !alertWindow.isDestroyed()) {
+    alertWindow.webContents.send(channel, payload)
+  }
 }
 
 function ensureMainWindow(focus = true): BrowserWindow {
@@ -159,13 +186,33 @@ function ensureMainWindow(focus = true): BrowserWindow {
   return mainWindow!
 }
 
-function showOsNotification(title: string, body: string, onClick?: () => void): void {
+function playGentleNotificationSound(): void {
+  try {
+    if (process.platform === 'darwin') {
+      const soundPath = '/System/Library/Sounds/Glass.aiff'
+      if (fs.existsSync(soundPath)) {
+        execFile('/usr/bin/afplay', [soundPath], () => undefined)
+        return
+      }
+    }
+    shell.beep()
+  } catch {
+    // ignore audio fallback failures
+  }
+}
+
+function showOsNotification(
+  title: string,
+  body: string,
+  onClick?: () => void,
+  silent = false
+): void {
   if (!Notification.isSupported()) return
   try {
     const notif = new Notification({
       title,
       body,
-      silent: false
+      silent
     })
     if (onClick) {
       notif.on('click', () => {
@@ -182,20 +229,337 @@ function showOsNotification(title: string, body: string, onClick?: () => void): 
   }
 }
 
+function closeFloatingAlertWindow(): void {
+  if (alertWindow && !alertWindow.isDestroyed()) {
+    alertWindow.close()
+  }
+  alertWindow = null
+}
+
+function openOrUpdateFloatingAlertWindow(): void {
+  if (floatingAlertQueue.length === 0) {
+    closeFloatingAlertWindow()
+    return
+  }
+
+  if (alertWindow && !alertWindow.isDestroyed()) {
+    alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
+    if (!alertWindow.isVisible()) {
+      alertWindow.showInactive()
+    }
+    return
+  }
+
+  const isMac = process.platform === 'darwin'
+  const width = 368
+  const height = 148
+  const cursorDisplay =
+    screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay()
+  const wa = cursorDisplay.workArea
+  const x = Math.round(wa.x + wa.width - width - 16)
+  const y = Math.round(wa.y + 14)
+
+  alertWindow = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    focusable: false,
+    skipTaskbar: true,
+    hasShadow: true,
+    alwaysOnTop: true,
+    title: 'MarkVault 提醒通知',
+    backgroundColor: isMac
+      ? '#00000000'
+      : nativeTheme.shouldUseDarkColors
+        ? '#111114'
+        : '#ffffff',
+    ...(isMac
+      ? {
+          vibrancy: 'under-window' as const,
+          visualEffectState: 'active' as const,
+          roundedCorners: true
+        }
+      : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  alertWindow.setAlwaysOnTop(true, 'floating')
+  if (isMac) {
+    alertWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  }
+
+  alertWindow.once('ready-to-show', () => {
+    if (!alertWindow || alertWindow.isDestroyed()) return
+    alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
+    alertWindow.showInactive()
+  })
+  alertWindow.on('closed', () => {
+    alertWindow = null
+    floatingAlertQueue = []
+  })
+
+  alertWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  alertWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  alertWindow.webContents.on('will-redirect', (event) => event.preventDefault())
+  alertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+
+  const baseEntry = rendererEntryUrl.split('#', 1)[0]
+  void alertWindow.loadURL(`${baseEntry}#alert`)
+}
+
+function dismissFloatingAlert(alertId?: string): FloatingAlertPayload[] {
+  if (!alertId) {
+    floatingAlertQueue = []
+  } else {
+    floatingAlertQueue = floatingAlertQueue.filter((a) => a.id !== alertId)
+  }
+  if (floatingAlertQueue.length === 0) {
+    closeFloatingAlertWindow()
+  } else if (alertWindow && !alertWindow.isDestroyed()) {
+    alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
+  }
+  return floatingAlertQueue
+}
+
+function deliverNotification(alert: FloatingAlertPayload, onOsClick?: () => void): void {
+  const prefs = configStore.getNotificationPreferences()
+
+  // Play at most ONE crisp gentle sound (avoid double-chime when both OS + floating popup are enabled)
+  if (prefs.soundEnabled && prefs.floatingPopup) {
+    playGentleNotificationSound()
+  }
+
+  // Channel 1: Apple macOS Notification Center / Windows Toast
+  if (prefs.systemNotification) {
+    const osSilent = prefs.floatingPopup ? true : !prefs.soundEnabled
+    showOsNotification(alert.title, alert.body, onOsClick, osSilent)
+  }
+
+  // Channel 2: MarkVault Non-Focus-Stealing Floating Alert Card (works even if macOS DND or unsigned app hides OS banners)
+  if (prefs.floatingPopup) {
+    floatingAlertQueue = [alert, ...floatingAlertQueue.filter((a) => a.id !== alert.id)].slice(0, 6)
+    openOrUpdateFloatingAlertWindow()
+  }
+}
+
+// ==================== Main-Process Backed Focus Timer (0 idle timers, survives widget close) ====================
+function formatFocusClock(secs: number): string {
+  const clamped = Math.max(0, Math.floor(secs))
+  const mm = String(Math.floor(clamped / 60)).padStart(2, '0')
+  const ss = String(clamped % 60).padStart(2, '0')
+  return `${mm}:${ss}`
+}
+
+function getFocusTimerState(): FocusTimerState {
+  if (focusState.running && focusState.endAt) {
+    const left = Math.max(0, Math.ceil((focusState.endAt - Date.now()) / 1000))
+    return {
+      ...focusState,
+      remainingSeconds: left
+    }
+  }
+  return { ...focusState }
+}
+
+function broadcastFocusState(): FocusTimerState {
+  const snapshot = getFocusTimerState()
+  sendToAllWindows('focus:state-changed', snapshot)
+  return snapshot
+}
+
+function clearFocusTimers(): void {
+  if (focusCompleteTimer) {
+    clearTimeout(focusCompleteTimer)
+    focusCompleteTimer = null
+  }
+  if (focusTrayTickTimer) {
+    clearInterval(focusTrayTickTimer)
+    focusTrayTickTimer = null
+  }
+}
+
+function completeFocusSession(): void {
+  clearFocusTimers()
+  const finishedMins = focusState.presetMinutes
+  const topic = focusState.label.trim()
+  const shouldLog = focusState.logToDaily
+
+  focusState = {
+    ...focusState,
+    running: false,
+    endAt: null,
+    remainingSeconds: finishedMins * 60
+  }
+  trayFocusBadgeText = ''
+  refreshTrayMenu()
+  broadcastFocusState()
+
+  const summaryMsg =
+    finishedMins === 5
+      ? '短暂休息结束，准备好开启下一轮专注吧'
+      : `已完成 ${finishedMins} 分钟专注${topic ? `：${topic}` : ''}！`
+
+  deliverNotification(
+    {
+      id: `focus-${Date.now()}`,
+      kind: 'focus',
+      title: 'MarkVault 专注计时完成',
+      body: summaryMsg,
+      timeLabel: formatTimeNowHm()
+    },
+    () => openWidgetWindow({ forceCompact: false })
+  )
+
+  if (shouldLog && finishedMins >= 5 && activeDb) {
+    const memoLine = `完成 ${finishedMins} 分钟专注${topic ? `：${topic}` : ''}`
+    void runDbWrite(() => requireDb().appendDailyMemo(memoLine))
+      .then((res) => {
+        activeSync?.notifyLocalChange()
+        sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
+        sendToAllWindows('reminders:changed')
+      })
+      .catch(() => undefined)
+  }
+}
+
+function formatTimeNowHm(): string {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+function startFocusTimer(options?: {
+  presetMinutes?: number
+  label?: string
+  logToDaily?: boolean
+}): FocusTimerState {
+  clearFocusTimers()
+  const preset =
+    options?.presetMinutes !== undefined
+      ? Math.max(1, Math.min(180, Math.round(options.presetMinutes)))
+      : focusState.presetMinutes
+  const label = options?.label !== undefined ? options.label.slice(0, 60) : focusState.label
+  const logToDaily = options?.logToDaily !== undefined ? options.logToDaily : focusState.logToDaily
+  const secs =
+    options?.presetMinutes !== undefined
+      ? preset * 60
+      : focusState.remainingSeconds > 0
+        ? focusState.remainingSeconds
+        : preset * 60
+
+  const endAt = Date.now() + secs * 1000
+  focusState = {
+    running: true,
+    presetMinutes: preset,
+    remainingSeconds: secs,
+    endAt,
+    label,
+    logToDaily
+  }
+
+  trayFocusBadgeText = formatFocusClock(secs)
+  refreshTrayMenu()
+
+  focusCompleteTimer = setTimeout(() => {
+    completeFocusSession()
+  }, secs * 1000)
+
+  focusTrayTickTimer = setInterval(() => {
+    if (!focusState.running || !focusState.endAt) {
+      clearFocusTimers()
+      return
+    }
+    const left = Math.max(0, Math.ceil((focusState.endAt - Date.now()) / 1000))
+    if (left <= 0) {
+      completeFocusSession()
+      return
+    }
+    trayFocusBadgeText = formatFocusClock(left)
+    refreshTrayMenu()
+  }, 1000)
+
+  return broadcastFocusState()
+}
+
+function pauseFocusTimer(): FocusTimerState {
+  const cur = getFocusTimerState()
+  clearFocusTimers()
+  focusState = {
+    ...cur,
+    running: false,
+    endAt: null
+  }
+  trayFocusBadgeText = ''
+  refreshTrayMenu()
+  return broadcastFocusState()
+}
+
+function resetFocusTimer(presetMinutes?: number): FocusTimerState {
+  clearFocusTimers()
+  const nextPreset =
+    presetMinutes !== undefined
+      ? Math.max(1, Math.min(180, Math.round(presetMinutes)))
+      : focusState.presetMinutes
+  focusState = {
+    ...focusState,
+    running: false,
+    presetMinutes: nextPreset,
+    remainingSeconds: nextPreset * 60,
+    endAt: null
+  }
+  trayFocusBadgeText = ''
+  refreshTrayMenu()
+  return broadcastFocusState()
+}
+
+function updateFocusConfig(patch: {
+  presetMinutes?: number
+  label?: string
+  logToDaily?: boolean
+}): FocusTimerState {
+  const nextPreset =
+    patch.presetMinutes !== undefined && !focusState.running
+      ? Math.max(1, Math.min(180, Math.round(patch.presetMinutes)))
+      : focusState.presetMinutes
+  focusState = {
+    ...focusState,
+    presetMinutes: nextPreset,
+    remainingSeconds:
+      patch.presetMinutes !== undefined && !focusState.running
+        ? nextPreset * 60
+        : focusState.remainingSeconds,
+    label: patch.label !== undefined ? patch.label.slice(0, 60) : focusState.label,
+    logToDaily: patch.logToDaily !== undefined ? patch.logToDaily : focusState.logToDaily
+  }
+  return broadcastFocusState()
+}
+
 function formatReminderClock(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-const WIDGET_DEFAULT_WIDTH = 360
-const WIDGET_DEFAULT_HEIGHT = 500
-const WIDGET_MIN_WIDTH = 320
-const WIDGET_MIN_HEIGHT = 380
-const WIDGET_MAX_WIDTH = 480
-const WIDGET_MAX_HEIGHT = 760
-const WIDGET_COMPACT_WIDTH = 276
-const WIDGET_COMPACT_HEIGHT = 44
+const WIDGET_DEFAULT_WIDTH = 384
+const WIDGET_DEFAULT_HEIGHT = 560
+const WIDGET_MIN_WIDTH = 344
+const WIDGET_MIN_HEIGHT = 440
+const WIDGET_MAX_WIDTH = 500
+const WIDGET_MAX_HEIGHT = 780
+const WIDGET_COMPACT_WIDTH = 284
+const WIDGET_COMPACT_HEIGHT = 46
 
 function buildTrayContextMenu(): Menu {
   const counts = activeDb
@@ -338,14 +702,26 @@ function notifyRemindersMutated(notifySync = true): void {
 function fireDueReminderNotifications(items: ReminderItem[]): void {
   for (const item of items) {
     const body = item.detail ? `${item.title}\n${item.detail}` : item.title
-    showOsNotification('MarkVault 提醒', body, () => {
-      if (item.noteId) {
-        ensureMainWindow(true)
-        sendToRenderer('app:open-note', item.noteId)
-      } else {
-        openWidgetWindow({ forceCompact: false })
+    const timeLabel = item.remindAt ? formatReminderClock(item.remindAt) : formatTimeNowHm()
+    deliverNotification(
+      {
+        id: `rem-${item.id}-${item.remindAt ?? Date.now()}`,
+        kind: 'reminder',
+        title: 'MarkVault 定时提醒',
+        body,
+        timeLabel,
+        reminderId: item.id,
+        noteId: item.noteId
+      },
+      () => {
+        if (item.noteId) {
+          ensureMainWindow(true)
+          sendToRenderer('app:open-note', item.noteId)
+        } else {
+          openWidgetWindow({ forceCompact: false })
+        }
       }
-    })
+    )
   }
   refreshTrayMenu()
   sendToAllWindows('reminders:changed')
@@ -454,6 +830,9 @@ interface OpenWidgetOptions {
 }
 
 function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
+  widgetOpenedFromMainWindow = Boolean(
+    mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
+  )
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
       setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
@@ -514,8 +893,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     backgroundColor: isMac
       ? '#00000000'
       : nativeTheme.shouldUseDarkColors
-        ? '#1b1d23'
-        : '#f4f5f8',
+        ? '#0c0c0f'
+        : '#fafafa',
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
@@ -581,7 +960,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     widgetTransitioning = false
     widgetCompact = false
     widgetWindow = null
-    if (trayFocusBadgeText) {
+    if (!focusState.running && trayFocusBadgeText) {
       trayFocusBadgeText = ''
     }
     refreshTrayMenu()
@@ -623,6 +1002,16 @@ function closeWidgetWindow(): WidgetState {
         compact: false,
         anchoredToTray: widgetAnchoredToTray
       })
+    }
+    const shouldSuppressMainWindowPopup =
+      process.platform === 'darwin' && !widgetOpenedFromMainWindow
+    widgetWindow.hide()
+    if (shouldSuppressMainWindowPopup) {
+      // Prevent macOS from promoting mainWindow to the foreground when closing the floating widget
+      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
+        mainWindow.hide()
+      }
+      app.hide()
     }
     widgetWindow.close()
   }
@@ -1040,6 +1429,11 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu:action', 'toggle-zen')
         },
         {
+          label: 'AI 写作助手',
+          accelerator: 'CmdOrCtrl+J',
+          click: () => sendToRenderer('menu:action', 'toggle-ai')
+        },
+        {
           label: '切换浅色 / 深色外观',
           click: () => sendToRenderer('menu:action', 'toggle-theme')
         },
@@ -1109,7 +1503,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     title: 'MarkVault',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#15161a' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#ffffff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
@@ -1188,6 +1582,14 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
     !widgetWindow.isDestroyed() &&
     event.sender === widgetWindow.webContents &&
     frame === widgetWindow.webContents.mainFrame
+  ) {
+    return true
+  }
+  if (
+    alertWindow &&
+    !alertWindow.isDestroyed() &&
+    event.sender === alertWindow.webContents &&
+    frame === alertWindow.webContents.mainFrame
   ) {
     return true
   }
@@ -1346,6 +1748,12 @@ function registerIpcHandlers(): void {
       runDbWrite(() => {
         const res = requireDb().updateNoteChecked(id, patch, baseRevision)
         activeSync?.notifyLocalChange()
+        if (res.status === 'ok' && res.updatedWikiLinkNoteIds && res.updatedWikiLinkNoteIds.length > 0) {
+          sendToAllWindows('vault:reloaded', {
+            changedNoteIds: res.updatedWikiLinkNoteIds,
+            localSource: true
+          })
+        }
         return res
       })
   )
@@ -1413,6 +1821,8 @@ function registerIpcHandlers(): void {
 
   handle('notes:backlinks', (_e, noteId: string) => requireDb().getBacklinks(noteId))
 
+  handle('notes:preview-by-title', (_e, title: string) => requireDb().previewNoteByTitle(title))
+
   handle('notes:open-or-create-by-title', (_e, title: string, folderId: string | null) =>
     runDbWrite(() => {
       const db = requireDb()
@@ -1435,6 +1845,49 @@ function registerIpcHandlers(): void {
     })])
     return true
   })
+
+  handle(
+    'clipboard:write-styled',
+    async (_e, html: string, text: string, theme: PublishTheme = 'apple', title?: string) => {
+      const db = activeDb
+      const resolvePublishImg = (rawSrc: string): string | null => {
+        const cleaned = rawSrc
+          .trim()
+          .replace(/^vault-asset:\/\/vault\//i, '')
+          .replace(/^\.\//, '')
+        if (/^https?:\/\//i.test(cleaned) || /^data:image\//i.test(cleaned)) {
+          return cleaned
+        }
+        if (db && cleaned.startsWith('assets/')) {
+          try {
+            const absPath = resolveVaultAssetPath(db.paths.root, cleaned)
+            if (absPath && fs.existsSync(absPath)) {
+              const stat = fs.statSync(absPath)
+              if (stat.size <= 4 * 1024 * 1024) {
+                const ext = path.extname(absPath).slice(1).toLowerCase()
+                const mime = mimeTypeFromExt(ext)
+                const b64 = fs.readFileSync(absPath).toString('base64')
+                return `data:${mime};base64,${b64}`
+              }
+            }
+          } catch {
+            // Fall back to removing broken local reference
+          }
+          return null
+        }
+        return null
+      }
+      const safeHtml = sanitizeNoteHtml(html, { resolveImageSrc: resolvePublishImg })
+      const styledHtml = buildStyledPublishHtml(safeHtml, theme, title)
+      await clipboard.write([
+        new ClipboardItem({
+          'text/html': styledHtml,
+          'text/plain': text
+        })
+      ])
+      return true
+    }
+  )
 
   handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
 
@@ -1996,9 +2449,198 @@ function registerIpcHandlers(): void {
   handle('widget:notify', (_e, title: string, body: string) => {
     const safeTitle = String(title || 'MarkVault').slice(0, 80)
     const safeBody = String(body || '').slice(0, 240)
-    showOsNotification(safeTitle, safeBody, () => {
-      openWidgetWindow()
-    })
+    deliverNotification(
+      {
+        id: `custom-${Date.now()}`,
+        kind: 'reminder',
+        title: safeTitle,
+        body: safeBody,
+        timeLabel: formatTimeNowHm()
+      },
+      () => openWidgetWindow({ forceCompact: false })
+    )
+    return true
+  })
+
+  // Notification preferences, test alert, floating alert queue & OS settings
+  handle('notifications:get-prefs', () => configStore.getNotificationPreferences())
+  handle('notifications:set-prefs', (_e, patch: Partial<NotificationPreferences>) => {
+    const next = configStore.updateNotificationPreferences(patch)
+    sendToAllWindows('notifications:prefs-changed', next)
+    return next
+  })
+  handle('notifications:test', () => {
+    const prefs = configStore.getNotificationPreferences()
+    const channelHint =
+      prefs.systemNotification && prefs.floatingPopup
+        ? '苹果系统通知中心 + 桌面强提醒浮窗均已开启'
+        : prefs.floatingPopup
+          ? '当前已开启桌面强提醒浮窗（不抢焦点）'
+          : prefs.systemNotification
+            ? '当前仅开启系统通知中心（若未看到请检查系统通知权限）'
+            : '提醒通道均已关闭，请在设置中打开至少一项'
+    deliverNotification(
+      {
+        id: `test-${Date.now()}`,
+        kind: 'test',
+        title: 'MarkVault 提醒测试成功',
+        body: `提醒通道运行正常！${channelHint}`,
+        timeLabel: formatTimeNowHm()
+      },
+      () => openWidgetWindow({ forceCompact: false })
+    )
+    return true
+  })
+  handle('notifications:open-os-settings', async () => {
+    try {
+      if (process.platform === 'darwin') {
+        await shell.openExternal('x-apple.systempreferences:com.apple.preference.notifications')
+      } else if (process.platform === 'win32') {
+        await shell.openExternal('ms-settings:notifications')
+      }
+      return true
+    } catch {
+      return false
+    }
+  })
+
+  handle('alerts:list', () => floatingAlertQueue)
+  handle('alerts:dismiss', (_e, alertId?: string) => dismissFloatingAlert(alertId))
+
+  // Main-process backed Focus Timer (survives closing widget window!)
+  handle('focus:get-state', () => getFocusTimerState())
+  handle(
+    'focus:start',
+    (_e, options?: { presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
+      startFocusTimer(options)
+  )
+  handle('focus:pause', () => pauseFocusTimer())
+  handle('focus:reset', (_e, presetMinutes?: number) => resetFocusTimer(presetMinutes))
+  handle('focus:update-config', (_e, patch: { presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
+    updateFocusConfig(patch)
+  )
+
+  // ==================== Vault Insights, Cross-Note Tasks & Custom Templates ====================
+  handle('insights:get', (_e, days?: number) => {
+    if (!activeDb) return null
+    return activeDb.getWritingInsights(days)
+  })
+
+  handle('tasks:list', (_e, options?: { includeDone?: boolean; limit?: number }) => {
+    if (!activeDb) return []
+    return activeDb.listNoteTasks(options)
+  })
+
+  handle('tasks:toggle', async (_e, noteId: string, lineIndex: number) => {
+    const updated = await runDbWrite(() => requireDb().toggleNoteTaskLine(noteId, lineIndex))
+    if (updated) {
+      activeSync?.notifyLocalChange()
+      sendToAllWindows('vault:reloaded', { changedNoteIds: [updated.id], localSource: true })
+    }
+    return updated
+  })
+
+  handle('templates:list-custom', () => {
+    if (!activeDb) return []
+    return activeDb.listCustomTemplates()
+  })
+
+  handle('templates:save-from-note', async (_e, noteId: string) => {
+    const created = await runDbWrite(() => requireDb().saveNoteAsTemplate(noteId))
+    activeSync?.notifyLocalChange()
+    sendToAllWindows('vault:reloaded', { changedNoteIds: [created.id], localSource: true })
+    return created
+  })
+
+  // ==================== Universal OpenAI-Compatible AI Assistant ====================
+  handle('ai:get-config', () => configStore.getAiConfig())
+  handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
+    const updated = configStore.updateAiConfig(patch)
+    sendToAllWindows('ai:config-changed', updated)
+    return updated
+  })
+  handle(
+    'ai:test-connection',
+    async (_e, params?: { baseUrl?: string; apiKey?: string; model?: string }) => {
+      const cfg = configStore.getAiConfig()
+      const baseUrl = params?.baseUrl?.trim() || cfg.baseUrl
+      const model = params?.model?.trim() || cfg.model
+      const apiKey = params?.apiKey?.trim() || configStore.getDecryptedAiApiKey()
+      return testAiConnection({ baseUrl, apiKey, model })
+    }
+  )
+  handle(
+    'ai:stream-chat',
+    (event, params: { requestId: string; messages: AiChatMessage[]; temperature?: number }) => {
+      const cfg = configStore.getAiConfig()
+      const apiKey = configStore.getDecryptedAiApiKey()
+      const isLocal = cfg.baseUrl.includes('127.0.0.1') || cfg.baseUrl.includes('localhost')
+      if (!isLocal && !apiKey) {
+        const errEvt: AiStreamEvent = {
+          requestId: params.requestId,
+          type: 'error',
+          error: '尚未配置 AI API Key，请先在「设置 → AI 模型」中填写'
+        }
+        event.sender.send('ai:stream-event', errEvt)
+        return { started: false }
+      }
+
+      const prev = activeAiStreams.get(params.requestId)
+      if (prev) prev.abort()
+
+      const controller = new AbortController()
+      activeAiStreams.set(params.requestId, controller)
+
+      const messages: AiChatMessage[] =
+        params.messages[0]?.role === 'system'
+          ? params.messages
+          : [{ role: 'system', content: cfg.systemPrompt }, ...params.messages]
+
+      void streamAiChatCompletion({
+        baseUrl: cfg.baseUrl,
+        apiKey,
+        model: cfg.model,
+        temperature: params.temperature ?? cfg.temperature,
+        messages,
+        signal: controller.signal,
+        onDelta: (delta) => {
+          if (!event.sender.isDestroyed()) {
+            const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta }
+            event.sender.send('ai:stream-event', evt)
+          }
+        }
+      })
+        .then((fullText) => {
+          if (!event.sender.isDestroyed()) {
+            const evt: AiStreamEvent = { requestId: params.requestId, type: 'done', fullText }
+            event.sender.send('ai:stream-event', evt)
+          }
+        })
+        .catch((err) => {
+          if (!event.sender.isDestroyed()) {
+            const evt: AiStreamEvent = {
+              requestId: params.requestId,
+              type: 'error',
+              error: err instanceof Error ? err.message : String(err)
+            }
+            event.sender.send('ai:stream-event', evt)
+          }
+        })
+        .finally(() => {
+          if (activeAiStreams.get(params.requestId) === controller) {
+            activeAiStreams.delete(params.requestId)
+          }
+        })
+
+      return { started: true }
+    }
+  )
+  handle('ai:abort', (_e, requestId: string) => {
+    const controller = activeAiStreams.get(requestId)
+    if (controller) {
+      controller.abort()
+      activeAiStreams.delete(requestId)
+    }
     return true
   })
 }
@@ -2096,6 +2738,14 @@ app.whenReady().then(() => {
 
 app.on('before-quit', (event) => {
   if (isQuitting) return
+  for (const controller of activeAiStreams.values()) {
+    try {
+      controller.abort()
+    } catch {
+      // ignore
+    }
+  }
+  activeAiStreams.clear()
   if (activeDb && activeSync) {
     const cfg = configStore.getGitConfig(activeDb.paths.root)
     if (cfg.syncOnQuit && (activeDb.hasUnsnapshottedChanges() || activeSync.getStatus().ahead > 0)) {
@@ -2130,6 +2780,8 @@ app.on('before-quit', (event) => {
     }
   }
   isQuitting = true
+  clearFocusTimers()
+  closeFloatingAlertWindow()
   if (onlineWatcherTimer) {
     clearInterval(onlineWatcherTimer)
     onlineWatcherTimer = null

@@ -39,6 +39,9 @@ module.exports = {
         accent: 'var(--mv-fill-accent)',
         'accent-hover': 'var(--mv-fill-accent-hover)',
         'accent-soft': 'var(--mv-fill-accent-soft)',
+        ink: 'var(--mv-btn-ink)',
+        'ink-hover': 'var(--mv-btn-ink-hover)',
+        'on-ink': 'var(--mv-text-on-ink)',
         danger: 'var(--mv-fill-danger)',
         'danger-hover': 'var(--mv-fill-danger-hover)',
         'danger-soft': 'var(--mv-fill-danger-soft)',
@@ -70,6 +73,7 @@ module.exports = {
       },
       boxShadow: {
         card: 'var(--mv-shadow-card)',
+        'card-hover': 'var(--mv-shadow-card-hover)',
         popover: 'var(--mv-shadow-popover)',
         modal: 'var(--mv-shadow-modal)'
       }

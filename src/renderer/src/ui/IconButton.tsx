@@ -25,7 +25,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
     ref
   ) => {
     const stateCls = active
-      ? 'bg-accent-soft text-accent'
+      ? 'bg-accent-soft text-accent ring-1 ring-accent/20'
       : danger
         ? 'text-secondary hover:bg-danger-soft hover:text-danger'
         : 'text-secondary hover:bg-subtle hover:text-primary'
@@ -36,7 +36,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
           ref={ref}
           type={type}
           aria-label={label}
-          className={`w-7 h-7 inline-flex items-center justify-center rounded-md transition-all duration-150 active:scale-[0.92] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none shrink-0 ${stateCls} ${className}`}
+          className={`w-7 h-7 inline-flex items-center justify-center rounded-lg transition-all duration-150 active:scale-[0.91] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none shrink-0 ${stateCls} ${className}`}
           {...rest}
         >
           {children}

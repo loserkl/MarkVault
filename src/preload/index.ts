@@ -1,5 +1,9 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
+  AiChatMessage,
+  AiConfig,
+  AiConfigUpdate,
+  AiStreamEvent,
   AppConfig,
   Attachment,
   CloneVaultParams,
@@ -7,6 +11,8 @@ import type {
   ConflictResolution,
   DailyMemoEntry,
   DailySummary,
+  FloatingAlertPayload,
+  FocusTimerState,
   Folder,
   GitAuthType,
   GitConfig,
@@ -18,9 +24,12 @@ import type {
   Note,
   NoteQueryFilter,
   NoteSummary,
+  NoteTaskItem,
   NoteUpdatePatch,
   NoteVersion,
+  NotificationPreferences,
   OrphanCleanupResult,
+  PublishTheme,
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
@@ -31,6 +40,7 @@ import type {
   Tag,
   ThemeMode,
   UpdateNoteResult,
+  VaultInsights,
   VaultReloadPayload,
   VaultStats,
   WidgetState
@@ -104,6 +114,8 @@ export const api = {
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
   getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:backlinks', noteId),
+  previewNoteByTitle: (title: string): Promise<NoteSummary | null> =>
+    ipcRenderer.invoke('notes:preview-by-title', title),
   openOrCreateNoteByTitle: (
     title: string,
     folderId: string | null
@@ -111,6 +123,12 @@ export const api = {
     ipcRenderer.invoke('notes:open-or-create-by-title', title, folderId),
   writeRichClipboard: (html: string, text: string): Promise<boolean> =>
     ipcRenderer.invoke('clipboard:write-rich', html, text),
+  writeStyledClipboard: (
+    html: string,
+    text: string,
+    theme: PublishTheme,
+    title?: string
+  ): Promise<boolean> => ipcRenderer.invoke('clipboard:write-styled', html, text, theme, title),
   listNoteVersions: (noteId: string): Promise<NoteVersion[]> =>
     ipcRenderer.invoke('notes:list-versions', noteId),
   saveNoteVersion: (noteId: string, reason?: string): Promise<NoteVersion> =>
@@ -239,6 +257,62 @@ export const api = {
   sendOsNotification: (title: string, body: string): Promise<boolean> =>
     ipcRenderer.invoke('widget:notify', title, body),
 
+  // Notification Preferences, Floating Alert Banner & Main-Process Focus Timer
+  getNotificationPrefs: (): Promise<NotificationPreferences> =>
+    ipcRenderer.invoke('notifications:get-prefs'),
+  updateNotificationPrefs: (
+    patch: Partial<NotificationPreferences>
+  ): Promise<NotificationPreferences> => ipcRenderer.invoke('notifications:set-prefs', patch),
+  testNotification: (): Promise<boolean> => ipcRenderer.invoke('notifications:test'),
+  openOsNotificationSettings: (): Promise<boolean> =>
+    ipcRenderer.invoke('notifications:open-os-settings'),
+  listActiveAlerts: (): Promise<FloatingAlertPayload[]> => ipcRenderer.invoke('alerts:list'),
+  dismissAlert: (alertId?: string): Promise<FloatingAlertPayload[]> =>
+    ipcRenderer.invoke('alerts:dismiss', alertId),
+
+  getFocusState: (): Promise<FocusTimerState> => ipcRenderer.invoke('focus:get-state'),
+  startFocusTimer: (options?: {
+    presetMinutes?: number
+    label?: string
+    logToDaily?: boolean
+  }): Promise<FocusTimerState> => ipcRenderer.invoke('focus:start', options),
+  pauseFocusTimer: (): Promise<FocusTimerState> => ipcRenderer.invoke('focus:pause'),
+  resetFocusTimer: (presetMinutes?: number): Promise<FocusTimerState> =>
+    ipcRenderer.invoke('focus:reset', presetMinutes),
+  updateFocusConfig: (patch: {
+    presetMinutes?: number
+    label?: string
+    logToDaily?: boolean
+  }): Promise<FocusTimerState> => ipcRenderer.invoke('focus:update-config', patch),
+
+  // Vault Insights, Cross-Note Task Aggregator & Custom Templates
+  getVaultInsights: (days?: number): Promise<VaultInsights | null> =>
+    ipcRenderer.invoke('insights:get', days),
+  listNoteTasks: (options?: { includeDone?: boolean; limit?: number }): Promise<NoteTaskItem[]> =>
+    ipcRenderer.invoke('tasks:list', options),
+  toggleNoteTaskLine: (noteId: string, lineIndex: number): Promise<Note | null> =>
+    ipcRenderer.invoke('tasks:toggle', noteId, lineIndex),
+  listCustomTemplates: (): Promise<Note[]> => ipcRenderer.invoke('templates:list-custom'),
+  saveNoteAsTemplate: (noteId: string): Promise<Note> =>
+    ipcRenderer.invoke('templates:save-from-note', noteId),
+
+  // Universal OpenAI-Compatible AI Assistant
+  getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),
+  updateAiConfig: (patch: AiConfigUpdate): Promise<AiConfig> =>
+    ipcRenderer.invoke('ai:update-config', patch),
+  testAiConnection: (params?: {
+    baseUrl?: string
+    apiKey?: string
+    model?: string
+  }): Promise<{ ok: boolean; message: string; latencyMs: number }> =>
+    ipcRenderer.invoke('ai:test-connection', params),
+  streamAiChat: (params: {
+    requestId: string
+    messages: AiChatMessage[]
+    temperature?: number
+  }): Promise<{ started: boolean }> => ipcRenderer.invoke('ai:stream-chat', params),
+  abortAiChat: (requestId: string): Promise<boolean> => ipcRenderer.invoke('ai:abort', requestId),
+
   // File drop helper (Electron 32+ safe webUtils API)
   getPathForFile: (file: File): string => webUtils.getPathForFile(file),
 
@@ -288,6 +362,35 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, state: WidgetState) => callback(state)
     ipcRenderer.on('widget:state-changed', handler)
     return () => ipcRenderer.removeListener('widget:state-changed', handler)
+  },
+  onAlertsChanged: (callback: (alerts: FloatingAlertPayload[]) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, alerts: FloatingAlertPayload[]) =>
+      callback(alerts)
+    ipcRenderer.on('alerts:changed', handler)
+    return () => ipcRenderer.removeListener('alerts:changed', handler)
+  },
+  onFocusStateChanged: (callback: (state: FocusTimerState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: FocusTimerState) => callback(state)
+    ipcRenderer.on('focus:state-changed', handler)
+    return () => ipcRenderer.removeListener('focus:state-changed', handler)
+  },
+  onNotificationPrefsChanged: (
+    callback: (prefs: NotificationPreferences) => void
+  ): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, prefs: NotificationPreferences) =>
+      callback(prefs)
+    ipcRenderer.on('notifications:prefs-changed', handler)
+    return () => ipcRenderer.removeListener('notifications:prefs-changed', handler)
+  },
+  onAiStreamEvent: (callback: (event: AiStreamEvent) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, event: AiStreamEvent) => callback(event)
+    ipcRenderer.on('ai:stream-event', handler)
+    return () => ipcRenderer.removeListener('ai:stream-event', handler)
+  },
+  onAiConfigChanged: (callback: (config: AiConfig) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, config: AiConfig) => callback(config)
+    ipcRenderer.on('ai:config-changed', handler)
+    return () => ipcRenderer.removeListener('ai:config-changed', handler)
   }
 }
 

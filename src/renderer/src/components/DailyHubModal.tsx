@@ -1,31 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bell,
+  BellRing,
   CalendarDays,
   Check,
   Clock,
   Flag,
-  Link2,
+  Pencil,
   PictureInPicture2,
   Plus,
   Repeat,
+  Sparkles,
   Trash2
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderRepeatRule } from '@shared/types'
-import { Button, Sheet } from '../ui'
+import { parseNaturalReminderInput } from '@shared/naturalTime'
+import { Button, SegmentedControl, Sheet } from '../ui'
+import { formatFriendlyRemindTime } from './SmartTimePicker'
+import { ReminderEditorSheet, type ReminderDraftSavePayload } from './ReminderEditorSheet'
 
 interface DailyHubModalProps {
   open: boolean
   activeNoteId: string | null
   activeNoteTitle: string
+  defaultLinkNote?: boolean
   onClose: () => void
   onOpenNote: (noteId: string) => void
   onOpenDailyNote: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
-type PresetKey = 'none' | '10m' | '1h' | 'today18' | 'tomorrow9' | 'custom'
-const REPEAT_LIST: ReminderRepeatRule[] = ['none', 'daily', 'weekdays', 'weekly']
 const REPEAT_LABELS: Record<ReminderRepeatRule, string> = {
   none: '不重复',
   daily: '每天',
@@ -33,46 +37,11 @@ const REPEAT_LABELS: Record<ReminderRepeatRule, string> = {
   weekly: '每周'
 }
 
-function buildPresetTs(preset: PresetKey, customVal: string): number | null {
-  const now = new Date()
-  if (preset === 'none') return null
-  if (preset === '10m') return now.getTime() + 10 * 60_000
-  if (preset === '1h') return now.getTime() + 60 * 60_000
-  if (preset === 'today18') {
-    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 18, 0, 0)
-    if (t.getTime() <= now.getTime()) t.setDate(t.getDate() + 1)
-    return t.getTime()
-  }
-  if (preset === 'tomorrow9') {
-    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0)
-    return t.getTime()
-  }
-  if (preset === 'custom' && customVal) {
-    const parsed = new Date(customVal).getTime()
-    return Number.isFinite(parsed) ? parsed : null
-  }
-  return null
-}
-
-function formatClock(ts: number): string {
-  const d = new Date(ts)
-  const now = new Date()
-  const pad = (n: number) => String(n).padStart(2, '0')
-  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`
-  if (
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate()
-  ) {
-    return `今天 ${hm}`
-  }
-  return `${d.getMonth() + 1}/${d.getDate()} ${hm}`
-}
-
 export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   open,
   activeNoteId,
   activeNoteTitle,
+  defaultLinkNote = false,
   onClose,
   onOpenNote,
   onOpenDailyNote,
@@ -81,17 +50,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [summary, setSummary] = useState<DailySummary | null>(null)
   const [filter, setFilter] = useState<'pending' | 'done'>('pending')
-
-  const [title, setTitle] = useState('')
-  const [preset, setPreset] = useState<PresetKey>('none')
-  const [customDt, setCustomDt] = useState(() => {
-    const d = new Date(Date.now() + 30 * 60_000)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-  })
-  const [repeatRule, setRepeatRule] = useState<ReminderRepeatRule>('none')
-  const [highPriority, setHighPriority] = useState(false)
-  const [linkCurrentNote, setLinkCurrentNote] = useState(false)
+  const [quickInput, setQuickInput] = useState('')
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingItem, setEditingItem] = useState<ReminderItem | null>(null)
+  const [prefillTitle, setPrefillTitle] = useState('')
 
   const refresh = useCallback(async () => {
     const [list, sum] = await Promise.all([
@@ -103,324 +65,370 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   }, [])
 
   useEffect(() => {
-    if (!open) return
+    if (!open) {
+      setEditorOpen(false)
+      setEditingItem(null)
+      return
+    }
+    if (defaultLinkNote && activeNoteId) {
+      setEditingItem(null)
+      setPrefillTitle(`跟进《${activeNoteTitle || '当前笔记'}》`)
+      setEditorOpen(true)
+    }
     void refresh()
     return window.api.onRemindersChanged(() => void refresh())
-  }, [open, refresh])
+  }, [open, defaultLinkNote, activeNoteId, activeNoteTitle, refresh])
 
   const filtered = useMemo(() => {
     return reminders.filter((r) => (filter === 'done' ? r.isDone : !r.isDone))
   }, [reminders, filter])
 
-  const handleAdd = async () => {
-    const trimmed = title.trim()
-    if (!trimmed) return
-    const remindAt = buildPresetTs(preset, customDt)
+  const naturalParsed = useMemo(() => {
+    if (!quickInput.trim()) return null
+    const parsed = parseNaturalReminderInput(quickInput)
+    return parsed.remindAt ? parsed : null
+  }, [quickInput])
+
+  const handleQuickAdd = async () => {
+    const raw = quickInput.trim()
+    if (!raw) return
+    const parsed = parseNaturalReminderInput(raw)
     await window.api.createReminder({
-      title: trimmed,
-      remindAt,
-      repeatRule: remindAt ? repeatRule : 'none',
-      priority: highPriority ? 1 : 0,
-      noteId: linkCurrentNote && activeNoteId ? activeNoteId : null
+      title: parsed.remindAt ? parsed.cleanTitle : raw,
+      remindAt: parsed.remindAt,
+      repeatRule: parsed.remindAt ? parsed.repeatRule : 'none',
+      priority: 0,
+      noteId: null
     })
-    setTitle('')
-    setPreset('none')
-    setRepeatRule('none')
-    setHighPriority(false)
-    setLinkCurrentNote(false)
-    onToast(remindAt ? '已创建定时提醒（到期将发送系统通知）' : '已添加到日常待办', 'success')
+    setQuickInput('')
+    onToast(
+      parsed.remindAt
+        ? `已设提醒 · ${formatFriendlyRemindTime(parsed.remindAt)}`
+        : '已添加到日常待办',
+      'success'
+    )
   }
 
+  const handleSaveFromEditor = async (payload: ReminderDraftSavePayload) => {
+    if (editingItem) {
+      await window.api.updateReminder(editingItem.id, {
+        title: payload.title,
+        detail: payload.detail,
+        remindAt: payload.remindAt,
+        repeatRule: payload.repeatRule,
+        priority: payload.priority
+      })
+      onToast('提醒已更新', 'success')
+    } else {
+      await window.api.createReminder({
+        title: payload.title,
+        detail: payload.detail || undefined,
+        remindAt: payload.remindAt,
+        repeatRule: payload.repeatRule,
+        priority: payload.priority,
+        noteId: payload.noteId ?? null
+      })
+      setQuickInput('')
+      onToast(
+        payload.remindAt
+          ? `已设提醒 · ${formatFriendlyRemindTime(payload.remindAt)}`
+          : '已添加到日常待办',
+        'success'
+      )
+    }
+  }
+
+  const now = Date.now()
+
   return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title="日常待办与定时提醒"
-      subtitle={summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined}
-      icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-xl"
-      headerExtra={
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="secondary"
-            size="sm"
-            icon={<CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => {
-              onClose()
-              onOpenDailyNote()
-            }}
-          >
-            今日日记
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            icon={<PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => {
-              void window.api.openWidget()
-              onClose()
-            }}
-          >
-            桌面小工具
-          </Button>
-        </div>
-      }
-    >
-      <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1">
-        {/* Composer Card */}
-        <div className="p-3.5 rounded-xl bg-list border border-separator space-y-2.5">
-          <div className="flex items-center gap-2">
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                if (e.key === 'Enter') void handleAdd()
+    <>
+      <Sheet
+        open={open}
+        onClose={onClose}
+        title="日常待办与定时提醒"
+        subtitle={
+          summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined
+        }
+        icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
+        widthClass="max-w-xl"
+        headerExtra={
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                void window.api.testNotification()
+                onToast('已发送测试提醒（系统通知 + 桌面浮窗）', 'success')
               }}
-              placeholder="输入待办事项或需要定时通知的内容…"
-              className="flex-1 h-8 px-3 rounded-lg bg-window border border-separator-strong text-body text-primary placeholder:text-tertiary focus:outline-none focus:border-accent select-text"
-            />
+            >
+              测试提醒
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                onClose()
+                onOpenDailyNote()
+              }}
+            >
+              今日日记
+            </Button>
             <Button
               variant="primary"
               size="sm"
-              disabled={!title.trim()}
-              icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
-              onClick={() => void handleAdd()}
+              icon={<PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => {
+                void window.api.openWidget()
+                onClose()
+              }}
             >
-              添加
+              桌面小工具
             </Button>
           </div>
-
-          <div className="flex items-center flex-wrap gap-1.5">
-            {(
-              [
-                ['none', '无定时'],
-                ['10m', '10 分钟后'],
-                ['1h', '1 小时后'],
-                ['today18', '今天 18:00'],
-                ['tomorrow9', '明天 09:00'],
-                ['custom', '自定义时间']
-              ] as Array<[PresetKey, string]>
-            ).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setPreset(k)}
-                className={`px-2 py-0.5 rounded-md text-caption transition-colors ${
-                  preset === k
-                    ? 'bg-accent text-on-accent font-medium'
-                    : 'bg-subtle text-secondary hover:text-primary'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-
-            {preset !== 'none' && (
-              <button
-                type="button"
-                onClick={() =>
-                  setRepeatRule((r) => REPEAT_LIST[(REPEAT_LIST.indexOf(r) + 1) % REPEAT_LIST.length])
-                }
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption transition-colors ${
-                  repeatRule !== 'none'
-                    ? 'bg-accent-soft text-accent font-medium'
-                    : 'bg-subtle text-secondary hover:text-primary'
-                }`}
-              >
-                <Repeat className="w-3 h-3" strokeWidth={1.75} />
-                <span>{REPEAT_LABELS[repeatRule]}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setHighPriority((v) => !v)}
-              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption transition-colors ${
-                highPriority
-                  ? 'bg-warning-soft text-warning font-medium'
-                  : 'bg-subtle text-secondary hover:text-primary'
-              }`}
-            >
-              <Flag className="w-3 h-3" strokeWidth={1.75} />
-              <span>重要</span>
-            </button>
-
-            {activeNoteId && (
-              <button
-                type="button"
-                onClick={() => setLinkCurrentNote((v) => !v)}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption max-w-[180px] transition-colors ${
-                  linkCurrentNote
-                    ? 'bg-accent-soft text-accent font-medium'
-                    : 'bg-subtle text-secondary hover:text-primary'
-                }`}
-              >
-                <Link2 className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                <span className="truncate">关联「{activeNoteTitle || '当前笔记'}」</span>
-              </button>
-            )}
-          </div>
-
-          {preset === 'custom' && (
+        }
+      >
+        <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1">
+          {/* Elevated Apple Capture Card */}
+          <div className="rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-all">
             <input
-              type="datetime-local"
-              value={customDt}
-              onChange={(e) => setCustomDt(e.target.value)}
-              className="h-8 px-2.5 rounded-lg bg-window border border-separator-strong text-footnote text-primary focus:outline-none focus:border-accent mv-slide-down select-text"
+              value={quickInput}
+              onChange={(e) => setQuickInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                  e.preventDefault()
+                  setEditingItem(null)
+                  setPrefillTitle(quickInput.trim())
+                  setEditorOpen(true)
+                } else if (e.key === 'Enter') {
+                  e.preventDefault()
+                  void handleQuickAdd()
+                }
+              }}
+              placeholder="输入待办，支持「5分钟后 检查代码」「明早9点 开会」，回车直接创建…"
+              className="w-full px-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
             />
-          )}
-        </div>
 
-        {/* Filter Tabs */}
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1 p-0.5 rounded-lg bg-subtle border border-separator">
-            <button
-              type="button"
-              onClick={() => setFilter('pending')}
-              className={`px-3 py-1 rounded-md text-caption font-medium transition-colors ${
-                filter === 'pending'
-                  ? 'bg-elevated text-primary shadow-sm'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              待办 ({reminders.filter((r) => !r.isDone).length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setFilter('done')}
-              className={`px-3 py-1 rounded-md text-caption font-medium transition-colors ${
-                filter === 'done'
-                  ? 'bg-elevated text-primary shadow-sm'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              已完成 ({reminders.filter((r) => r.isDone).length})
-            </button>
-          </div>
-          <span className="text-caption text-tertiary">全局呼出桌面浮窗：⌥⇧Space</span>
-        </div>
+            {naturalParsed && naturalParsed.remindAt && (
+              <div className="px-2.5 py-1 rounded-xl bg-accent-soft text-accent text-caption font-medium inline-flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
+                <span>自动识别：{formatFriendlyRemindTime(naturalParsed.remindAt)}</span>
+                {naturalParsed.repeatRule !== 'none' && (
+                  <span>· {REPEAT_LABELS[naturalParsed.repeatRule]}</span>
+                )}
+                <span className="text-secondary font-normal">（{naturalParsed.cleanTitle}）</span>
+              </div>
+            )}
 
-        {/* Reminder List */}
-        {filtered.length === 0 ? (
-          <div className="py-10 text-center text-footnote text-tertiary">
-            {filter === 'pending' ? '当前没有待办或提醒，享受专注时光' : '暂无已完成事项'}
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {filtered.map((item) => {
-              const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= Date.now()
-              return (
-                <div
-                  key={item.id}
-                  className={`group flex items-start gap-2.5 px-3 py-2.5 rounded-xl border transition-colors ${
-                    overdue
-                      ? 'bg-danger-soft/50 border-danger/30'
-                      : 'bg-elevated border-separator hover:border-separator-strong'
-                  }`}
+            <div className="pt-2 border-t border-separator/60 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingItem(null)
+                  setPrefillTitle(quickInput.trim())
+                  setEditorOpen(true)
+                }}
+                className="inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+              >
+                <Clock className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <span>弹窗设置时间、重复与关联笔记</span>
+              </button>
+
+              {quickInput.trim() ? (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                  onClick={() => void handleQuickAdd()}
                 >
-                  <button
-                    type="button"
-                    aria-label={item.isDone ? '取消完成' : '完成'}
-                    onClick={() => void window.api.toggleReminderDone(item.id)}
-                    className={`mt-0.5 w-4 h-4 rounded-full border flex items-center justify-center shrink-0 transition-all active:scale-90 ${
-                      item.isDone
-                        ? 'bg-accent border-accent text-on-accent'
-                        : overdue
-                          ? 'border-danger hover:bg-danger-soft'
-                          : 'border-separator-strong hover:border-accent'
+                  {naturalParsed ? '定时保存' : '添加'}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                  onClick={() => {
+                    setEditingItem(null)
+                    setPrefillTitle('')
+                    setEditorOpen(true)
+                  }}
+                >
+                  新建提醒
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {/* Filter Switcher */}
+          <div className="flex items-center justify-between">
+            <SegmentedControl<'pending' | 'done'>
+              value={filter}
+              onChange={setFilter}
+              options={[
+                { value: 'pending', label: `待办 (${reminders.filter((r) => !r.isDone).length})` },
+                { value: 'done', label: `已完成 (${reminders.filter((r) => r.isDone).length})` }
+              ]}
+            />
+            <span className="text-caption text-tertiary">点击任意项可弹窗修改时间与详情</span>
+          </div>
+
+          {/* Reminders List */}
+          <div className="space-y-2">
+            {filtered.length === 0 ? (
+              <div className="py-10 text-center text-footnote text-tertiary">
+                {filter === 'pending'
+                  ? '暂无待办提醒，输入内容回车或点「新建提醒」即可设定'
+                  : '暂无已完成记录'}
+              </div>
+            ) : (
+              filtered.map((item) => {
+                const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= now
+                return (
+                  <div
+                    key={item.id}
+                    className={`group px-3.5 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
+                      overdue
+                        ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
+                        : 'bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] hover:ring-accent/35'
                     }`}
                   >
-                    {item.isDone && <Check className="w-2.5 h-2.5 mv-check-pop" strokeWidth={3} />}
-                  </button>
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      {item.priority === 1 && !item.isDone && (
-                        <Flag className="w-3.5 h-3.5 text-warning fill-current shrink-0" strokeWidth={1.75} />
-                      )}
-                      <span
-                        className={`text-body ${
-                          item.isDone ? 'line-through text-tertiary' : 'text-primary font-medium'
-                        }`}
-                      >
-                        {item.title}
-                      </span>
-                    </div>
-                    <div className="mt-1 flex items-center flex-wrap gap-2 text-caption text-secondary">
-                      {item.remindAt && (
-                        <span
-                          className={`inline-flex items-center gap-1 tabular-nums ${
-                            overdue ? 'text-danger font-medium' : ''
-                          }`}
-                        >
-                          <Clock className="w-3 h-3" strokeWidth={1.75} />
-                          <span>{formatClock(item.remindAt)}</span>
-                        </span>
-                      )}
-                      {item.repeatRule !== 'none' && (
-                        <span className="inline-flex items-center gap-0.5 px-1.5 rounded-sm bg-subtle">
-                          <Repeat className="w-3 h-3" strokeWidth={1.75} />
-                          <span>{REPEAT_LABELS[item.repeatRule]}</span>
-                        </span>
-                      )}
-                      {item.noteId && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose()
-                            onOpenNote(item.noteId!)
-                          }}
-                          className="text-accent hover:underline"
-                        >
-                          打开关联笔记
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {overdue && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void window.api.snoozeReminder(item.id, 10)
-                            onToast('已延后 10 分钟提醒', 'info')
-                          }}
-                          className="px-2 py-0.5 rounded-md bg-window border border-separator-strong text-caption text-secondary hover:text-primary"
-                        >
-                          +10分
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void window.api.snoozeReminder(item.id, 60)
-                            onToast('已延后 1 小时提醒', 'info')
-                          }}
-                          className="px-2 py-0.5 rounded-md bg-window border border-separator-strong text-caption text-secondary hover:text-primary"
-                        >
-                          +1时
-                        </button>
-                      </>
-                    )}
                     <button
                       type="button"
-                      aria-label="删除"
-                      onClick={() => void window.api.deleteReminder(item.id)}
-                      className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+                      onClick={() => void window.api.toggleReminderDone(item.id)}
+                      className={`mt-0.5 w-[18px] h-[18px] rounded-full border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+                        item.isDone
+                          ? 'bg-accent border-accent text-on-accent'
+                          : overdue
+                            ? 'border-danger hover:bg-danger-soft'
+                            : 'border-separator-strong hover:border-accent'
+                      }`}
                     >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      {item.isDone && <Check className="w-3 h-3 mv-check-pop" strokeWidth={3} />}
                     </button>
+
+                    <div
+                      onClick={() => {
+                        if (!item.isDone) {
+                          setEditingItem(item)
+                          setEditorOpen(true)
+                        }
+                      }}
+                      className={`min-w-0 flex-1 space-y-1 ${item.isDone ? '' : 'cursor-pointer'}`}
+                    >
+                      <div className="flex items-start gap-1.5">
+                        {item.priority === 1 && !item.isDone && (
+                          <Flag
+                            className="w-3.5 h-3.5 mt-0.5 text-warning fill-current shrink-0"
+                            strokeWidth={2}
+                          />
+                        )}
+                        <span
+                          className={`text-body leading-snug ${
+                            item.isDone ? 'line-through text-tertiary' : 'text-primary font-medium'
+                          }`}
+                        >
+                          {item.title}
+                        </span>
+                      </div>
+                      {item.detail && (
+                        <div className="text-caption text-secondary leading-snug">
+                          {item.detail}
+                        </div>
+                      )}
+                      <div className="flex items-center flex-wrap gap-2 text-caption">
+                        {item.remindAt && (
+                          <span
+                            className={`inline-flex items-center gap-1 tabular-nums ${
+                              overdue ? 'text-danger font-medium' : 'text-tertiary'
+                            }`}
+                          >
+                            <Clock className="w-3 h-3" strokeWidth={1.8} />
+                            <span>{formatFriendlyRemindTime(item.remindAt)}</span>
+                          </span>
+                        )}
+                        {item.repeatRule !== 'none' && (
+                          <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-subtle text-secondary">
+                            <Repeat className="w-2.5 h-2.5" strokeWidth={1.8} />
+                            <span>{REPEAT_LABELS[item.repeatRule]}</span>
+                          </span>
+                        )}
+                        {item.noteId && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              onOpenNote(item.noteId!)
+                              onClose()
+                            }}
+                            className="text-accent font-medium hover:underline"
+                          >
+                            打开关联笔记 →
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1 shrink-0">
+                      {overdue && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void window.api.snoozeReminder(item.id, 15)
+                            onToast('已延后 15 分钟再提醒', 'info')
+                          }}
+                          className="h-6 px-2.5 rounded-full bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
+                        >
+                          +15分
+                        </button>
+                      )}
+                      {!item.isDone && (
+                        <button
+                          type="button"
+                          aria-label="编辑提醒"
+                          onClick={() => {
+                            setEditingItem(item)
+                            setEditorOpen(true)
+                          }}
+                          className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
+                        >
+                          <Pencil className="w-3.5 h-3.5" strokeWidth={1.8} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="删除提醒"
+                        onClick={() => void window.api.deleteReminder(item.id)}
+                        className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-full flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )
-            })}
+                )
+              })
+            )}
           </div>
-        )}
-      </div>
-    </Sheet>
+        </div>
+      </Sheet>
+
+      <ReminderEditorSheet
+        open={editorOpen}
+        mode={editingItem ? 'edit' : 'create'}
+        initialTitle={prefillTitle}
+        initialRemindAt={defaultLinkNote && !editingItem ? Date.now() + 60 * 60_000 : null}
+        editingItem={editingItem}
+        activeNoteId={activeNoteId}
+        activeNoteTitle={activeNoteTitle}
+        defaultLinkNote={defaultLinkNote}
+        onSave={handleSaveFromEditor}
+        onClose={() => {
+          setEditorOpen(false)
+          setEditingItem(null)
+        }}
+      />
+    </>
   )
 }
-
-export default DailyHubModal

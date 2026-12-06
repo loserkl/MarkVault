@@ -1,13 +1,15 @@
-import React, { useEffect, useState } from 'react'
-import { History, RotateCcw, Save, Clock, FileText } from 'lucide-react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-react'
 import type { NoteVersion } from '@shared/types'
+import { computeVersionDiff } from '@shared/versionDiff'
 import { formatDateTime } from '../utils/format'
-import { Button, EmptyState, Sheet, useConfirm } from '../ui'
+import { Button, EmptyState, SegmentedControl, Sheet, useConfirm } from '../ui'
 
 interface VersionHistoryModalProps {
   open: boolean
   noteId: string | null
   noteTitle: string
+  currentContentMd?: string
   onBeforeSnapshot?: () => Promise<void>
   onClose: () => void
   onRestored: (noteId: string) => Promise<void>
@@ -18,6 +20,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   open,
   noteId,
   noteTitle,
+  currentContentMd,
   onBeforeSnapshot,
   onClose,
   onRestored,
@@ -26,6 +29,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const confirm = useConfirm()
   const [versions, setVersions] = useState<NoteVersion[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
   const [loading, setLoading] = useState(false)
   const [restoring, setRestoring] = useState(false)
 
@@ -48,6 +52,13 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   }, [open, noteId])
 
   const selected = versions.find((v) => v.id === selectedId) || versions[0] || null
+  const canDiff = currentContentMd !== undefined
+  const activeMode: 'diff' | 'snapshot' = canDiff ? viewMode : 'snapshot'
+
+  const diffResult = useMemo(() => {
+    if (!selected || !canDiff || activeMode !== 'diff') return null
+    return computeVersionDiff(selected.contentMd, currentContentMd || '')
+  }, [selected, canDiff, activeMode, currentContentMd])
 
   const handleSaveManual = async () => {
     if (!noteId) return
@@ -145,24 +156,114 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   <div className="text-body font-semibold text-primary truncate">
                     {selected.title}
                   </div>
-                  <div className="text-caption text-secondary">
-                    保存于 {formatDateTime(selected.createdAt)} · {selected.wordCount} 字
+                  <div className="mt-0.5 flex items-center gap-2 text-caption text-secondary flex-wrap">
+                    <span className="tabular-nums">
+                      保存于 {formatDateTime(selected.createdAt)} · {selected.wordCount} 字
+                    </span>
+                    {diffResult && (
+                      diffResult.hasChanges ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                          <span className="px-1.5 py-0.25 rounded-sm bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium">
+                            +{diffResult.addedLines}
+                          </span>
+                          <span className="px-1.5 py-0.25 rounded-sm bg-rose-500/12 text-rose-700 dark:text-rose-300 font-medium">
+                            -{diffResult.removedLines}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-success font-medium">
+                          <CheckCircle2 className="w-3 h-3" strokeWidth={2} />
+                          <span>与当前一致</span>
+                        </span>
+                      )
+                    )}
                   </div>
                 </div>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  loading={restoring}
-                  icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => void handleRestore(selected)}
-                >
-                  恢复此版本
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {canDiff && (
+                    <SegmentedControl<'diff' | 'snapshot'>
+                      value={activeMode}
+                      onChange={setViewMode}
+                      options={[
+                        { value: 'diff', label: '与当前对比' },
+                        { value: 'snapshot', label: '快照原文' }
+                      ]}
+                    />
+                  )}
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    loading={restoring}
+                    icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void handleRestore(selected)}
+                  >
+                    恢复此版本
+                  </Button>
+                </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-5">
-                <pre className="text-footnote font-mono leading-relaxed text-primary whitespace-pre-wrap break-words select-text">
-                  {selected.contentMd || '（空白内容）'}
-                </pre>
+
+              {activeMode === 'diff' && selected.title !== noteTitle && (
+                <div className="px-5 py-2 border-b border-separator bg-subtle/60 text-caption flex items-center gap-2 flex-wrap">
+                  <span className="text-tertiary font-medium">标题变化</span>
+                  <span className="px-1.5 py-0.5 rounded-sm bg-rose-500/12 text-rose-700 dark:text-rose-300 line-through">
+                    {selected.title}
+                  </span>
+                  <span className="text-tertiary">→</span>
+                  <span className="px-1.5 py-0.5 rounded-sm bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium">
+                    {noteTitle}
+                  </span>
+                </div>
+              )}
+
+              <div className="flex-1 overflow-y-auto mv-thin-scroll">
+                {activeMode === 'diff' && diffResult ? (
+                  diffResult.rows.length === 0 ? (
+                    <div className="p-8 text-center text-footnote text-tertiary">（空白内容）</div>
+                  ) : (
+                    <div className="py-2 font-mono text-[12.5px] leading-[1.68] select-text">
+                      {diffResult.rows.map((row, idx) => {
+                        const rowCls =
+                          row.kind === 'added'
+                            ? 'bg-emerald-500/12 text-emerald-900 dark:text-emerald-200'
+                            : row.kind === 'removed'
+                              ? 'bg-rose-500/12 text-rose-900 dark:text-rose-200'
+                              : 'text-secondary'
+                        const signCls =
+                          row.kind === 'added'
+                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            : row.kind === 'removed'
+                              ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                              : 'text-tertiary/40'
+                        const sign = row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '
+                        return (
+                          <div
+                            key={idx}
+                            className={`flex items-start px-3 py-0.5 ${rowCls}`}
+                          >
+                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/65 tabular-nums select-none">
+                              {row.oldLineNo ?? ''}
+                            </span>
+                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/65 tabular-nums select-none">
+                              {row.newLineNo ?? ''}
+                            </span>
+                            <span className={`w-4 shrink-0 text-center select-none ${signCls}`}>
+                              {sign}
+                            </span>
+                            <span className="flex-1 min-w-0 whitespace-pre-wrap break-words">
+                              {row.text || ' '}
+                            </span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                ) : (
+                  <div className="p-5">
+                    <pre className="text-footnote font-mono leading-relaxed text-primary whitespace-pre-wrap break-words select-text">
+                      {selected.contentMd || '（空白内容）'}
+                    </pre>
+                  </div>
+                )}
               </div>
             </>
           ) : (

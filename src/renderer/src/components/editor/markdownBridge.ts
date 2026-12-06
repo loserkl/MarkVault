@@ -527,9 +527,18 @@ function serializeInline(parent: PMNode, inTableCell = false): string {
         break
       case 'image': {
         const rawSrc = stripVaultAssetPrefix(String(child.attrs.rawSrc || child.attrs.src || ''))
-        const alt = String(child.attrs.alt || '').replace(/\]/g, '\\]')
-        const title = child.attrs.title ? ` "${String(child.attrs.title)}"` : ''
-        out += `![${alt}](${rawSrc}${title})`
+        const rawAlt = String(child.attrs.alt || '')
+        const rawWidth = typeof child.attrs.width === 'string' ? child.attrs.width.trim() : ''
+        const hasCustomWidth =
+          Boolean(rawWidth) && rawWidth !== '100%' && /^\d{1,4}(?:%|px)$/.test(rawWidth)
+        if (hasCustomWidth) {
+          const titleAttr = child.attrs.title ? ` title="${escapeHtml(String(child.attrs.title))}"` : ''
+          out += `<img src="${escapeHtml(rawSrc)}" alt="${escapeHtml(rawAlt)}" width="${escapeHtml(rawWidth)}"${titleAttr} />`
+        } else {
+          const alt = rawAlt.replace(/\]/g, '\\]')
+          const title = child.attrs.title ? ` "${String(child.attrs.title)}"` : ''
+          out += `![${alt}](${rawSrc}${title})`
+        }
         break
       }
       case 'wikiLink': {
