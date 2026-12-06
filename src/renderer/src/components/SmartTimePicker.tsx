@@ -313,244 +313,264 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
 
   return (
     <div
-      className={`rounded-2xl bg-elevated border border-separator-strong/80 shadow-card mv-sheen ${
-        compactLayout ? 'p-2.5 space-y-2.5' : 'p-3.5 space-y-3'
-      }`}
+      className={
+        embedded
+          ? `rounded-lg bg-elevated border border-separator shadow-card mv-sheen ${
+              compactLayout ? 'p-2.5 space-y-2.5' : 'p-3.5 space-y-3'
+            }`
+          : compactLayout
+            ? 'p-3 space-y-3 bg-elevated'
+            : 'p-3.5 space-y-3.5 bg-elevated'
+      }
     >
-      {/* 1. One-Tap Quick Jump Tiles */}
-      <div className="grid grid-cols-2 gap-1.5">
-        {quickTiles.map((tile) => (
-          <button
-            key={tile.label}
-            type="button"
-            onClick={() => {
-              const dt = new Date(tile.ts)
-              setSelectedDay(startOfDay(dt))
-              setHour(dt.getHours())
-              setMinute(dt.getMinutes())
-              setCalMonth(new Date(dt.getFullYear(), dt.getMonth(), 1))
-              onApply(tile.ts, repeat)
-              if (!embedded) onClose?.()
-            }}
-            className="group flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-list hover:bg-accent-soft border border-separator hover:border-accent/35 transition-all active:scale-[0.98] text-left"
-          >
-            <div className="flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0">{tile.icon}</span>
-              <span className="text-caption font-medium text-primary group-hover:text-accent truncate">
-                {tile.label}
+      {/* 1. Quick Presets (1-click instant apply) */}
+      <div className="space-y-1.5">
+        <div className="text-[11px] font-medium text-tertiary px-0.5">快捷预设（点击即选）</div>
+        <div className="grid grid-cols-2 gap-1.5">
+          {quickTiles.map((tile) => (
+            <button
+              key={tile.label}
+              type="button"
+              onClick={() => {
+                const dt = new Date(tile.ts)
+                setSelectedDay(startOfDay(dt))
+                setHour(dt.getHours())
+                setMinute(dt.getMinutes())
+                setCalMonth(new Date(dt.getFullYear(), dt.getMonth(), 1))
+                onApply(tile.ts, repeat)
+                if (!embedded) onClose?.()
+              }}
+              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/35 transition-all active:scale-[0.98] text-left"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="shrink-0">{tile.icon}</span>
+                <span className="text-caption font-medium text-primary group-hover:text-accent truncate">
+                  {tile.label}
+                </span>
+              </div>
+              <span className="text-caption font-mono tabular-nums text-tertiary group-hover:text-accent shrink-0">
+                {tile.sub}
               </span>
-            </div>
-            <span className="text-caption font-mono tabular-nums text-tertiary group-hover:text-accent shrink-0">
-              {tile.sub}
-            </span>
-          </button>
-        ))}
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* 2. Date Selector Strip + Expandable Mini Calendar */}
+      {/* 2. Custom Date & Time Block */}
       <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1 flex-1 min-w-0">
-            {upcomingDays.map((item) => {
-              const active = sameCalendarDay(item.date, selectedDay)
+        <div className="flex items-center justify-between px-0.5">
+          <span className="text-[11px] font-medium text-tertiary">自定义日期与时间</span>
+          <span className="text-[11px] font-mono tabular-nums text-secondary">
+            {formatFriendlyRemindTime(computedTarget.ts)}
+          </span>
+        </div>
+
+        <div className="p-2.5 rounded-lg bg-list/80 border border-separator space-y-2.5">
+          {/* Date Row + Calendar Toggle */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-1">
+              <div className="grid grid-cols-5 gap-1 flex-1 min-w-0">
+                {upcomingDays.map((item) => {
+                  const active = sameCalendarDay(item.date, selectedDay)
+                  return (
+                    <button
+                      key={item.date.getTime()}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDay(item.date)
+                        setCalMonth(new Date(item.date.getFullYear(), item.date.getMonth(), 1))
+                        emitSelection(item.date, hour, minute, repeat)
+                      }}
+                      className={`h-7 rounded-md text-caption font-medium transition-all active:scale-95 ${
+                        active
+                          ? 'bg-ink text-on-ink shadow-sm'
+                          : 'bg-elevated hover:bg-subtle border border-separator/80 text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {item.top}
+                    </button>
+                  )
+                })}
+              </div>
+              <button
+                type="button"
+                title="展开月历选择任意日期"
+                onClick={() => setShowCalendar((v) => !v)}
+                className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors ${
+                  showCalendar
+                    ? 'bg-accent-soft text-accent ring-1 ring-accent/30'
+                    : 'bg-elevated border border-separator/80 text-secondary hover:text-primary'
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5" strokeWidth={1.85} />
+              </button>
+            </div>
+
+            <SatinCollapse open={showCalendar} unmountOnExit>
+              <div className="p-2.5 rounded-md bg-elevated border border-separator space-y-2">
+                <div className="flex items-center justify-between">
+                  <button
+                    type="button"
+                    aria-label="上个月"
+                    onClick={() =>
+                      setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))
+                    }
+                    className="w-6 h-6 rounded-sm hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                  <span className="text-caption font-semibold text-primary tabular-nums">
+                    {calMonth.getFullYear()} 年 {calMonth.getMonth() + 1} 月
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="下个月"
+                    onClick={() =>
+                      setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))
+                    }
+                    className="w-6 h-6 rounded-sm hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-7 gap-0.5 text-center">
+                  {WEEKDAYS_SHORT.map((w) => (
+                    <div key={w} className="text-caption text-tertiary py-0.5">
+                      {w}
+                    </div>
+                  ))}
+                  {calendarCells.map((cell, i) => {
+                    if (!cell) return <div key={`empty-${i}`} />
+                    const isPast = cell.getTime() < today.getTime()
+                    const isSel = sameCalendarDay(cell, selectedDay)
+                    const isToday = sameCalendarDay(cell, today)
+                    return (
+                      <button
+                        key={cell.getTime()}
+                        type="button"
+                        disabled={isPast}
+                        onClick={() => {
+                          setSelectedDay(cell)
+                          setShowCalendar(false)
+                          emitSelection(cell, hour, minute, repeat)
+                        }}
+                        className={`h-6 rounded-sm text-caption tabular-nums transition-colors ${
+                          isSel
+                            ? 'bg-ink text-on-ink font-semibold'
+                            : isToday
+                              ? 'bg-accent-soft text-accent font-semibold'
+                              : isPast
+                                ? 'text-tertiary/35 pointer-events-none'
+                                : 'text-primary hover:bg-subtle'
+                        }`}
+                      >
+                        {cell.getDate()}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            </SatinCollapse>
+          </div>
+
+          {/* Stepper Clock Dial (supports trackpad/wheel scroll!) */}
+          <div className="flex items-center justify-center gap-2.5 py-2 px-3 rounded-md bg-elevated border border-separator/80">
+            <div
+              onWheel={(e) => {
+                e.preventDefault()
+                stepHour(e.deltaY < 0 ? 1 : -1)
+              }}
+              title="点击 ± 或滚轮调节小时"
+              className="flex items-center gap-1.5 select-none"
+            >
+              <button
+                type="button"
+                aria-label="减少一小时"
+                onClick={() => stepHour(-1)}
+                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
+              >
+                <Minus className="w-3 h-3" strokeWidth={2.2} />
+              </button>
+              <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
+                {pad2(hour)}
+              </span>
+              <button
+                type="button"
+                aria-label="增加一小时"
+                onClick={() => stepHour(1)}
+                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
+              >
+                <Plus className="w-3 h-3" strokeWidth={2.2} />
+              </button>
+            </div>
+
+            <span className="text-headline text-[18px] font-mono font-semibold text-tertiary">:</span>
+
+            <div
+              onWheel={(e) => {
+                e.preventDefault()
+                stepMinute(e.deltaY < 0 ? 5 : -5)
+              }}
+              title="点击 ± 或滚轮调节分钟（按住 Shift 精确调 1 分钟）"
+              className="flex items-center gap-1.5 select-none"
+            >
+              <button
+                type="button"
+                aria-label="减少分钟"
+                onClick={(e) => stepMinute(e.shiftKey ? -1 : -5)}
+                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
+              >
+                <Minus className="w-3 h-3" strokeWidth={2.2} />
+              </button>
+              <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
+                {pad2(minute)}
+              </span>
+              <button
+                type="button"
+                aria-label="增加分钟"
+                onClick={(e) => stepMinute(e.shiftKey ? 1 : 5)}
+                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
+              >
+                <Plus className="w-3 h-3" strokeWidth={2.2} />
+              </button>
+            </div>
+          </div>
+
+          {/* 1-Click Popular Clock Slots */}
+          <div className="grid grid-cols-6 gap-1">
+            {QUICK_CLOCKS.map((slot) => {
+              const active = hour === slot.h && minute === slot.m
               return (
                 <button
-                  key={item.date.getTime()}
+                  key={slot.label}
                   type="button"
                   onClick={() => {
-                    setSelectedDay(item.date)
-                    setCalMonth(new Date(item.date.getFullYear(), item.date.getMonth(), 1))
-                    emitSelection(item.date, hour, minute, repeat)
+                    setHour(slot.h)
+                    setMinute(slot.m)
+                    emitSelection(selectedDay, slot.h, slot.m, repeat)
                   }}
-                  className={`flex-1 py-1 px-1 rounded-lg text-center transition-all active:scale-95 ${
+                  className={`h-6 rounded-sm text-caption font-mono tabular-nums transition-all ${
                     active
-                      ? 'bg-ink text-on-ink shadow-sm'
-                      : 'bg-list hover:bg-subtle border border-separator/70 text-secondary hover:text-primary'
+                      ? 'bg-accent-soft text-accent font-semibold ring-1 ring-accent/40'
+                      : 'bg-elevated hover:bg-subtle text-secondary hover:text-primary border border-separator/70'
                   }`}
                 >
-                  <div className="text-caption font-medium leading-tight">{item.top}</div>
+                  {slot.label}
                 </button>
               )
             })}
           </div>
-          <button
-            type="button"
-            title="展开月历选择任意日期"
-            onClick={() => setShowCalendar((v) => !v)}
-            className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-              showCalendar
-                ? 'bg-accent-soft text-accent'
-                : 'bg-list border border-separator/70 text-secondary hover:text-primary'
-            }`}
-          >
-            <Calendar className="w-3.5 h-3.5" strokeWidth={1.85} />
-          </button>
-        </div>
-
-        <SatinCollapse open={showCalendar} unmountOnExit>
-          <div className="mt-1.5 p-2.5 rounded-xl bg-list border border-separator space-y-2">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                aria-label="上个月"
-                onClick={() =>
-                  setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))
-                }
-                className="w-6 h-6 rounded-md hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
-              >
-                <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
-              <span className="text-caption font-semibold text-primary tabular-nums">
-                {calMonth.getFullYear()} 年 {calMonth.getMonth() + 1} 月
-              </span>
-              <button
-                type="button"
-                aria-label="下个月"
-                onClick={() =>
-                  setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))
-                }
-                className="w-6 h-6 rounded-md hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
-              >
-                <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-7 gap-0.5 text-center">
-              {WEEKDAYS_SHORT.map((w) => (
-                <div key={w} className="text-caption text-tertiary py-0.5">
-                  {w}
-                </div>
-              ))}
-              {calendarCells.map((cell, i) => {
-                if (!cell) return <div key={`empty-${i}`} />
-                const isPast = cell.getTime() < today.getTime()
-                const isSel = sameCalendarDay(cell, selectedDay)
-                const isToday = sameCalendarDay(cell, today)
-                return (
-                  <button
-                    key={cell.getTime()}
-                    type="button"
-                    disabled={isPast}
-                    onClick={() => {
-                      setSelectedDay(cell)
-                      setShowCalendar(false)
-                      emitSelection(cell, hour, minute, repeat)
-                    }}
-                    className={`h-6 rounded-md text-caption tabular-nums transition-colors ${
-                      isSel
-                        ? 'bg-ink text-on-ink font-semibold'
-                        : isToday
-                          ? 'bg-accent-soft text-accent font-semibold'
-                          : isPast
-                            ? 'text-tertiary/35 pointer-events-none'
-                            : 'text-primary hover:bg-subtle'
-                    }`}
-                  >
-                    {cell.getDate()}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-        </SatinCollapse>
-      </div>
-
-      {/* 3. Effortless Visual Clock Picker (1-Click Slots + Trackpad/Button Stepper Dial) */}
-      <div className="space-y-2">
-        <div className="grid grid-cols-6 gap-1">
-          {QUICK_CLOCKS.map((slot) => {
-            const active = hour === slot.h && minute === slot.m
-            return (
-              <button
-                key={slot.label}
-                type="button"
-                onClick={() => {
-                  setHour(slot.h)
-                  setMinute(slot.m)
-                  emitSelection(selectedDay, slot.h, slot.m, repeat)
-                }}
-                className={`h-6 rounded-md text-caption font-mono tabular-nums transition-all ${
-                  active
-                    ? 'bg-accent-soft text-accent font-semibold ring-1 ring-accent/40'
-                    : 'bg-list hover:bg-subtle text-secondary hover:text-primary border border-separator/60'
-                }`}
-              >
-                {slot.label}
-              </button>
-            )
-          })}
-        </div>
-
-        {/* Tactile Apple Stepper & Scroll Dial (scroll mouse/trackpad over numbers!) */}
-        <div className="flex items-center justify-center gap-2.5 px-3 py-2 rounded-xl bg-list border border-separator">
-          {/* Hour Dial */}
-          <div
-            onWheel={(e) => {
-              e.preventDefault()
-              stepHour(e.deltaY < 0 ? 1 : -1)
-            }}
-            title="点击 ± 或滚轮调节小时"
-            className="flex items-center gap-1.5 select-none"
-          >
-            <button
-              type="button"
-              aria-label="减少一小时"
-              onClick={() => stepHour(-1)}
-              className="w-6 h-6 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
-            >
-              <Minus className="w-3 h-3" strokeWidth={2.2} />
-            </button>
-            <span className="w-9 text-center text-title font-mono font-semibold tabular-nums text-primary">
-              {pad2(hour)}
-            </span>
-            <button
-              type="button"
-              aria-label="增加一小时"
-              onClick={() => stepHour(1)}
-              className="w-6 h-6 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
-            >
-              <Plus className="w-3 h-3" strokeWidth={2.2} />
-            </button>
-          </div>
-
-          <span className="text-title font-mono font-bold text-tertiary">:</span>
-
-          {/* Minute Dial */}
-          <div
-            onWheel={(e) => {
-              e.preventDefault()
-              stepMinute(e.deltaY < 0 ? 5 : -5)
-            }}
-            title="点击 ± 或滚轮调节分钟（按住 Shift 精确调 1 分钟）"
-            className="flex items-center gap-1.5 select-none"
-          >
-            <button
-              type="button"
-              aria-label="减少分钟"
-              onClick={(e) => stepMinute(e.shiftKey ? -1 : -5)}
-              className="w-6 h-6 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
-            >
-              <Minus className="w-3 h-3" strokeWidth={2.2} />
-            </button>
-            <span className="w-9 text-center text-title font-mono font-semibold tabular-nums text-primary">
-              {pad2(minute)}
-            </span>
-            <button
-              type="button"
-              aria-label="增加分钟"
-              onClick={(e) => stepMinute(e.shiftKey ? 1 : 5)}
-              className="w-6 h-6 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
-            >
-              <Plus className="w-3 h-3" strokeWidth={2.2} />
-            </button>
-          </div>
         </div>
       </div>
 
-      {/* 4. Clean Repeat Cycle Row */}
-      <div className="flex items-center gap-1.5">
-        <Repeat className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.85} />
-        <div className="flex-1 grid grid-cols-4 gap-1 p-0.5 rounded-lg bg-subtle">
+      {/* 3. Repeat Cycle Strip */}
+      <div className="flex items-center gap-2">
+        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-tertiary shrink-0">
+          <Repeat className="w-3 h-3" strokeWidth={1.9} />
+          <span>重复</span>
+        </span>
+        <div className="flex-1 grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle">
           {REPEAT_OPTIONS.map((opt) => (
             <button
               key={opt.value}
@@ -559,9 +579,9 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 setRepeat(opt.value)
                 emitSelection(selectedDay, hour, minute, opt.value)
               }}
-              className={`h-6 rounded-md text-caption transition-all ${
+              className={`h-6 rounded-sm text-caption transition-all ${
                 repeat === opt.value
-                  ? 'bg-elevated text-primary font-medium shadow-xs mv-sheen'
+                  ? 'bg-elevated text-primary font-medium shadow-card mv-sheen'
                   : 'text-secondary hover:text-primary'
               }`}
             >
@@ -571,18 +591,18 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
         </div>
       </div>
 
-      {/* 5. Footer (hidden when embedded so ReminderEditorSheet has ONE unified Save button) */}
+      {/* 4. Clean Popup Action Footer */}
       {!embedded && (
-        <div className="pt-1.5 border-t border-separator/80 flex items-center justify-between gap-2">
+        <div className="pt-2.5 border-t border-separator/80 flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => {
               onApply(null, 'none')
               onClose?.()
             }}
-            className="px-2.5 h-7 rounded-lg text-caption text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
+            className="px-2.5 h-7 rounded-md text-caption font-medium text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
           >
-            清除提醒
+            清除定时
           </button>
 
           <button
@@ -591,7 +611,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               onApply(computedTarget.ts, repeat)
               onClose?.()
             }}
-            className="h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all tabular-nums"
+            className="h-7 px-3.5 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all tabular-nums"
           >
             确定 · {formatFriendlyRemindTime(computedTarget.ts)}
           </button>
