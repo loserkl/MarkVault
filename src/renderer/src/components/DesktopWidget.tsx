@@ -38,7 +38,7 @@ import type {
   ReminderRepeatRule
 } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { SatinCollapse } from '../ui'
+import { formatShortcut, SatinCollapse } from '../ui'
 import {
   formatFriendlyRemindTime,
   formatReminderCountdown,
@@ -90,6 +90,8 @@ export const DesktopWidget: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [closingWidget, setClosingWidget] = useState(false)
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const focusLabelTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const isMac = useMemo(() => navigator.platform.toLowerCase().includes('mac'), [])
   const [hasVault, setHasVault] = useState(true)
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [summary, setSummary] = useState<DailySummary | null>(null)
@@ -256,20 +258,48 @@ export const DesktopWidget: React.FC = () => {
   useEffect(() => {
     return () => {
       if (closeTimerRef.current) clearTimeout(closeTimerRef.current)
+      if (focusLabelTimerRef.current) clearTimeout(focusLabelTimerRef.current)
     }
   }, [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.isComposing || e.keyCode === 229) return
+      const mod = isMac ? e.metaKey : e.ctrlKey
+      if (mod && !e.shiftKey && !e.altKey) {
+        if (e.key === '1') {
+          e.preventDefault()
+          setTab('tasks')
+          return
+        }
+        if (e.key === '2') {
+          e.preventDefault()
+          setTab('memo')
+          return
+        }
+        if (e.key === '3') {
+          e.preventDefault()
+          setTab('focus')
+          return
+        }
+      }
+      if (e.key === 'Escape') {
         if (sheet.open) return
-        if (settingsOpen) setSettingsOpen(false)
-        else if (!pinned) handleCloseWidget()
+        if (settingsOpen) {
+          setSettingsOpen(false)
+          return
+        }
+        const activeEl = document.activeElement as HTMLElement | null
+        if (activeEl && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA')) {
+          activeEl.blur()
+          return
+        }
+        handleCloseWidget()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pinned, settingsOpen, sheet.open, handleCloseWidget])
+  }, [isMac, settingsOpen, sheet.open, handleCloseWidget])
 
   useEffect(() => {
     if (!compact && tab === 'tasks' && hasVault && !settingsOpen && !sheet.open) {
@@ -1265,7 +1295,18 @@ export const DesktopWidget: React.FC = () => {
               onChange={(e) => {
                 const val = e.target.value
                 setFocusState((prev) => ({ ...prev, label: val }))
-                void window.api.updateFocusConfig({ label: val })
+                if (focusLabelTimerRef.current) clearTimeout(focusLabelTimerRef.current)
+                focusLabelTimerRef.current = setTimeout(() => {
+                  focusLabelTimerRef.current = null
+                  void window.api.updateFocusConfig({ label: val })
+                }, 300)
+              }}
+              onBlur={(e) => {
+                if (focusLabelTimerRef.current) {
+                  clearTimeout(focusLabelTimerRef.current)
+                  focusLabelTimerRef.current = null
+                  void window.api.updateFocusConfig({ label: e.target.value })
+                }
               }}
               placeholder="本次专注做什么？（选填，结束后记入日记）"
               className="w-full h-9 px-3 rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-caption text-primary placeholder:text-tertiary focus:outline-none focus:ring-2 focus:ring-accent/40 select-text text-center"
@@ -1391,8 +1432,8 @@ export const DesktopWidget: React.FC = () => {
 
       {/* Clean Bottom Shortcut Strip */}
       <div className="px-4 py-1.5 border-t border-separator/60 flex items-center justify-between text-caption text-tertiary shrink-0">
-        <span>顶部栏左键随时呼出 · 右键菜单</span>
-        <span className="font-mono opacity-80">⌥⇧Space</span>
+        <span>顶部栏左键随时呼出 · {formatShortcut('Mod+1', isMac)}/2/3 切页</span>
+        <span className="font-mono opacity-80">{formatShortcut('Alt+Shift+Space', isMac)}</span>
       </div>
 
       {/* Focused Apple Popup Dialog for Creating / Editing Reminders */}

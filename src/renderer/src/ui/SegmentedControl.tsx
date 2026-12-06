@@ -39,7 +39,7 @@ export function SegmentedControl<T extends string>({
     <div
       ref={containerRef}
       role="tablist"
-      className={`relative inline-flex items-center p-0.5 rounded-lg bg-subtle border border-separator/80 ${
+      className={`relative inline-flex items-center p-[3px] rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06] ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -50,7 +50,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`
           }}
-          className="mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.08] mv-sheen"
+          className="mv-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-0 rounded-[7px] bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08]"
         />
       )}
       {options.map((opt, idx) => {
@@ -65,7 +65,7 @@ export function SegmentedControl<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(opt.value)}
-            className={`relative z-[1] px-3 h-[26px] rounded-md text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
+            className={`relative z-[1] px-2.5 h-[22px] rounded-[7px] text-caption transition-colors duration-150 select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active

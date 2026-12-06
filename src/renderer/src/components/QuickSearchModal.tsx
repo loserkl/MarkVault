@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import {
   Search,
   FileText,
+  FilePlus2,
+  Folder as FolderIcon,
   X,
   CornerDownLeft,
   Clock,
@@ -34,6 +36,8 @@ interface QuickSearchModalProps {
   open: boolean
   onClose: () => void
   onSelectNote: (noteId: string) => void
+  onCreateNoteWithTitle?: (title: string) => void
+  folderNameById?: Record<string, string>
   recentNotes?: RecentNoteRef[]
   commands?: PaletteCommandItem[]
 }
@@ -42,48 +46,78 @@ type UnifiedRow =
   | { kind: 'command'; key: string; cmd: PaletteCommandItem }
   | { kind: 'recent'; key: string; note: RecentNoteRef }
   | { kind: 'search'; key: string; result: SearchResult }
+  | { kind: 'create'; key: string; title: string }
+
+function highlightTokens(text: string, query: string): React.ReactNode {
+  const tokens = query
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t.length > 0)
+  if (tokens.length === 0) return text
+  const escaped = tokens
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length)
+  const re = new RegExp(`(${escaped.join('|')})`, 'gi')
+  const parts = text.split(re)
+  if (parts.length <= 1) return text
+  return parts.map((part, idx) =>
+    idx % 2 === 1 ? (
+      <mark key={idx} className="bg-accent-soft text-accent rounded-xs px-0.5 font-semibold">
+        {part}
+      </mark>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    )
+  )
+}
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open,
   onClose,
   onSelectNote,
+  onCreateNoteWithTitle,
+  folderNameById = {},
   recentNotes = [],
   commands = []
 }) => {
   const [query, setQuery] = useState('')
-  const [results, setResults] = useState<SearchResult[]>([])
+  const [search, setSearch] = useState<{ query: string; results: SearchResult[]; failed: boolean } | null>(null)
+  const [retry, setRetry] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
   const listRef = useRef<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLInputElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useEffect(() => {
     if (!open) {
       setQuery('')
-      setResults([])
+      setSearch(null)
       setActiveIndex(0)
       return
     }
-    const onWinKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        e.preventDefault()
-        e.stopPropagation()
-        onCloseRef.current()
+    const previous = document.activeElement as HTMLElement | null
+    const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
+    return () => {
+      cancelAnimationFrame(frame)
+      if (previous?.isConnected && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) {
+        previous.focus({ preventScroll: true })
       }
     }
-    window.addEventListener('keydown', onWinKey, true)
-    return () => window.removeEventListener('keydown', onWinKey, true)
   }, [open])
 
   const trimmed = query.trim()
   const commandOnly = trimmed.startsWith('>')
   const effectiveQuery = commandOnly ? trimmed.slice(1).trim() : trimmed
+  const currentSearch = !commandOnly && search?.query === effectiveQuery ? search : null
+  const searching = Boolean(effectiveQuery && !commandOnly && !currentSearch)
+  const searchFailed = currentSearch?.failed ?? false
 
   useEffect(() => {
     if (!open) return
     if (!effectiveQuery || commandOnly) {
-      setResults([])
-      setActiveIndex(0)
+      setSearch(null)
       return
     }
     let cancelled = false
@@ -91,21 +125,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       try {
         const res = await window.api.searchNotes(effectiveQuery)
         if (!cancelled) {
-          setResults(res)
-          setActiveIndex(0)
+          setSearch({ query: effectiveQuery, results: res, failed: false })
         }
       } catch {
-        // ignore
+        if (!cancelled) setSearch({ query: effectiveQuery, results: [], failed: true })
       }
     }, 90)
     return () => {
       cancelled = true
       clearTimeout(timer)
     }
-  }, [effectiveQuery, commandOnly, open])
+  }, [effectiveQuery, commandOnly, open, retry])
 
   const matchingCommands = useMemo(() => {
-    if (!effectiveQuery) return commands.slice(0, 8)
+    if (!effectiveQuery) return commandOnly ? commands : commands.slice(0, 12)
     const lower = effectiveQuery.toLowerCase()
     return commands.filter(
       (c) =>
@@ -113,7 +146,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         c.keywords.toLowerCase().includes(lower) ||
         (c.description && c.description.toLowerCase().includes(lower))
     )
-  }, [commands, effectiveQuery])
+  }, [commands, commandOnly, effectiveQuery])
 
   const rows = useMemo<UnifiedRow[]>(() => {
     const out: UnifiedRow[] = []
@@ -136,11 +169,28 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     for (const c of matchingCommands.slice(0, 3)) {
       out.push({ kind: 'command', key: `cmd-${c.id}`, cmd: c })
     }
-    for (const r of results) {
+    for (const r of currentSearch?.results ?? []) {
       out.push({ kind: 'search', key: `res-${r.note.id}`, result: r })
     }
+    // Offer quick "Create Note" when no exact title match exists
+    if (
+      onCreateNoteWithTitle &&
+      effectiveQuery.length > 0 &&
+      currentSearch && !currentSearch.failed &&
+      !currentSearch.results.some((r) => r.note.title.trim().toLowerCase() === effectiveQuery.toLowerCase())
+    ) {
+      out.push({ kind: 'create', key: `create-${effectiveQuery}`, title: effectiveQuery })
+    }
     return out
-  }, [trimmed, commandOnly, recentNotes, matchingCommands, results])
+  }, [
+    trimmed,
+    commandOnly,
+    recentNotes,
+    matchingCommands,
+    currentSearch,
+    onCreateNoteWithTitle,
+    effectiveQuery
+  ])
 
   useEffect(() => {
     setActiveIndex((prev) => (rows.length === 0 ? 0 : Math.min(prev, rows.length - 1)))
@@ -154,11 +204,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     item?.scrollIntoView({ block: 'nearest' })
   }, [open, activeIndex, rows.length])
 
-  const { present, phase } = usePresence(open, 190)
+  const { present } = usePresence(open, 190)
 
   if (!present) return null
 
-  const closing = phase === 'closing'
+  const closing = !open
 
   const executeRow = (row: UnifiedRow) => {
     onClose()
@@ -166,6 +216,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       row.cmd.run()
     } else if (row.kind === 'recent') {
       onSelectNote(row.note.id)
+    } else if (row.kind === 'create') {
+      onCreateNoteWithTitle?.(row.title)
     } else {
       onSelectNote(row.result.note.id)
     }
@@ -175,14 +227,23 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (e.nativeEvent.isComposing || e.keyCode === 229) return
     if (e.key === 'Escape') {
       e.preventDefault()
-      onClose()
+      e.stopPropagation()
+      onCloseRef.current()
+    } else if (e.key === 'Tab') {
+      const controls = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('input, button:not(:disabled)') ?? [])
+      const edge = e.shiftKey ? controls[0] : controls.at(-1)
+      if (e.target === edge) {
+        e.preventDefault()
+        const next = e.shiftKey ? controls.at(-1) : controls[0]
+        next?.focus({ preventScroll: true })
+      }
     } else if (e.key === 'ArrowDown' && rows.length > 0) {
       e.preventDefault()
       setActiveIndex((prev) => (prev + 1) % rows.length)
     } else if (e.key === 'ArrowUp' && rows.length > 0) {
       e.preventDefault()
       setActiveIndex((prev) => (prev - 1 + rows.length) % rows.length)
-    } else if (e.key === 'Enter' && rows[activeIndex]) {
+    } else if (e.key === 'Enter' && e.target === inputRef.current && rows[activeIndex]) {
       e.preventDefault()
       executeRow(rows[activeIndex])
     }
@@ -197,12 +258,15 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="命令面板与全库搜索"
+      inert={closing}
+      aria-hidden={closing || undefined}
       onClick={onClose}
       className={`fixed inset-0 z-[75] bg-overlay backdrop-blur-md flex items-start justify-center pt-[12vh] px-4 ${
         closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
       }`}
     >
       <div
+        ref={panelRef}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
         className={`w-full max-w-xl bg-elevated rounded-2xl shadow-modal border border-separator-strong overflow-hidden ${
@@ -216,18 +280,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             <Search className="w-4 h-4 text-accent shrink-0" strokeWidth={2} />
           )}
           <input
-            autoFocus
+            ref={inputRef}
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索笔记、标签或输入命令（如「日记」「热力图」「>」仅看命令）…"
+            onChange={(e) => {
+              setQuery(e.target.value)
+              setActiveIndex(0)
+            }}
+            placeholder="搜索笔记、标签或输入命令（支持多词空格搜索，「>」仅看命令）…"
             className="flex-1 bg-transparent text-callout text-primary placeholder:text-tertiary focus:outline-none select-text"
           />
           {query && (
             <button
               type="button"
               aria-label="清空输入"
-              onClick={() => setQuery('')}
+              onClick={() => {
+                setQuery('')
+                setActiveIndex(0)
+                inputRef.current?.focus()
+              }}
               className="px-1.5 py-0.5 rounded-md text-caption text-tertiary hover:text-primary hover:bg-subtle transition-colors"
             >
               清空
@@ -238,8 +309,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           </IconButton>
         </div>
 
-        <div ref={listRef} className="mv-thin-scroll max-h-[400px] overflow-y-auto p-1.5 space-y-0.5">
-          {rows.length === 0 ? (
+        <div ref={listRef} className="mv-thin-scroll max-h-[420px] overflow-y-auto p-1.5 space-y-0.5">
+          {searchFailed && (
+            <div className="px-3 py-2 text-footnote text-danger" role="status">
+              笔记搜索失败。{' '}
+              <button type="button" className="underline" onClick={() => {
+                setSearch(null)
+                setRetry((value) => value + 1)
+                inputRef.current?.focus()
+              }}>重试</button>
+            </div>
+          )}
+          {searching && rows.length === 0 ? (
+            <div className="py-10 text-center text-footnote text-tertiary" role="status">正在检索全库笔记…</div>
+          ) : rows.length === 0 && !searchFailed ? (
             <EmptyState
               compact
               icon={<FileText className="w-6 h-6" strokeWidth={1.6} />}
@@ -263,7 +346,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                 ) : idx === firstSearchIdx ? (
                   <div className="px-3 pt-2 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
                     <Search className="w-3 h-3" strokeWidth={1.75} />
-                    <span>匹配笔记 ({results.length})</span>
+                    <span>匹配笔记 ({currentSearch?.results.length ?? 0})</span>
                   </div>
                 ) : null
 
@@ -282,9 +365,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
                             active
-                              ? 'bg-accent text-on-accent'
+                              ? 'bg-accent-soft text-accent'
                               : 'bg-subtle text-secondary'
                           }`}
                         >
@@ -349,7 +432,37 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                 )
               }
 
+              if (row.kind === 'create') {
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    data-row-idx={idx}
+                    onClick={() => executeRow(row)}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl flex items-center justify-between gap-3 transition-colors mt-1 border-t border-separator/60 ${
+                      active ? 'bg-selected' : 'hover:bg-subtle'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
+                          active ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'
+                        }`}
+                      >
+                        <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                      </span>
+                      <span className="text-body font-medium text-primary truncate">
+                        新建笔记「{row.title}」
+                      </span>
+                    </div>
+                    <span className="text-caption text-tertiary shrink-0">回车创建</span>
+                  </button>
+                )
+              }
+
               const item = row.result
+              const folderLabel = item.note.folderId ? folderNameById[item.note.folderId] : undefined
               return (
                 <React.Fragment key={row.key}>
                   {sectionHeader}
@@ -371,7 +484,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-body font-semibold text-primary truncate">
-                          {item.note.title}
+                          {highlightTokens(item.note.title, effectiveQuery)}
                         </span>
                         <span className="text-caption text-tertiary shrink-0 tabular-nums">
                           {formatRelativeTime(item.note.updatedAt)}
@@ -380,6 +493,24 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
                       <p className="mt-0.5 text-footnote text-secondary line-clamp-2 leading-relaxed">
                         {item.snippet || '暂无预览'}
                       </p>
+                      {(folderLabel || item.note.tags.length > 0) && (
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          {folderLabel && (
+                            <span className="inline-flex items-center gap-1 text-[11px] text-tertiary">
+                              <FolderIcon className="w-3 h-3" strokeWidth={1.75} />
+                              <span className="truncate max-w-[140px]">{folderLabel}</span>
+                            </span>
+                          )}
+                          {item.note.tags.slice(0, 3).map((tag) => (
+                            <span
+                              key={tag.id}
+                              className="px-1.5 py-0 rounded-sm bg-subtle border border-separator/60 text-[11px] text-secondary"
+                            >
+                              #{tag.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </button>
                 </React.Fragment>

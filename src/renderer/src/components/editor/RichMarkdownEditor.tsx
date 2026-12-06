@@ -39,7 +39,9 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
-  FileSymlink
+  FileSymlink,
+  ChevronRight,
+  Replace
 } from 'lucide-react'
 import type { Note, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
@@ -57,6 +59,7 @@ import {
   findHighlightPluginKey
 } from './richExtensions'
 import {
+  applyScopedBlockFormat,
   focusOrAppendTrailingParagraph,
   focusViewWithoutScroll,
   getActiveTableColumnAlignment,
@@ -64,9 +67,17 @@ import {
   insertContainerCard,
   setTableColumnAlignment
 } from './blockKeymap'
+import type { TocHeading } from '../../utils/markdownLight'
 import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
-import { SelectionBubble } from './SelectionBubble'
+import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
+
+export interface SelectionAiPayload {
+  action: SelectionAiAction
+  text: string
+  from: number
+  to: number
+}
 
 export interface ActiveFormatState {
   h1: boolean
@@ -127,10 +138,11 @@ export interface RichEditorHandle {
   insertText: (text: string) => void
   openLinkPrompt: () => void
   openWikiLinkPrompt: () => void
-  openFind: () => void
+  openFind: (withReplace?: boolean) => void
   jumpToHeadingIndex: (index: number) => void
   getMarkdown: () => string
   replaceFullMarkdown: (md: string) => void
+  replaceRangeWithMarkdown: (from: number, to: number, md: string) => boolean
 }
 
 interface RichMarkdownEditorProps {
@@ -139,6 +151,7 @@ interface RichMarkdownEditorProps {
   showFormatBar?: boolean
   typewriterMode?: boolean
   paragraphFocus?: boolean
+  trackActiveHeading?: boolean
   onDirty?: () => void
   onChangeContent: (contentMd: string) => void
   onOpenWikiLink: (title: string) => void
@@ -146,7 +159,58 @@ interface RichMarkdownEditorProps {
   onPickImage: () => void
   onOpenTableModal: () => void
   onActiveFormatChange?: (state: ActiveFormatState) => void
+  onActiveHeadingChange?: (index: number) => void
+  onHeadingsChange?: (noteId: string, headings: TocHeading[]) => void
+  onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+function collectLiveDocHeadings(doc: import('@tiptap/pm/model').Node): {
+  headings: TocHeading[]
+  positions: number[]
+} {
+  const headings: TocHeading[] = []
+  const positions: number[] = []
+  let idx = 0
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      const text = node.textContent.replace(/\s+/g, ' ').trim()
+      if (text) {
+        const level = Math.max(1, Math.min(6, Number(node.attrs.level) || 1))
+        headings.push({
+          id: `heading-${idx}`,
+          level,
+          text,
+          line: idx
+        })
+        positions.push(pos)
+        idx++
+      }
+      return false
+    }
+    return true
+  })
+  return { headings, positions }
+}
+
+function sameTocHeadings(a: TocHeading[], b: TocHeading[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].level !== b[i].level || a[i].text !== b[i].text || a[i].id !== b[i].id) {
+      return false
+    }
+  }
+  return true
+}
+
+function flashHeadingElement(el: HTMLElement): void {
+  el.classList.remove('mv-heading-flash')
+  // Trigger reflow so rapid repeated jumps replay the subtle arrival highlight cleanly
+  void el.offsetWidth
+  el.classList.add('mv-heading-flash')
+  window.setTimeout(() => {
+    el.classList.remove('mv-heading-flash')
+  }, 850)
 }
 
 function sameActiveFormat(a: ActiveFormatState, b: ActiveFormatState): boolean {
@@ -205,6 +269,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       showFormatBar = false,
       typewriterMode = false,
       paragraphFocus = false,
+      trackActiveHeading = false,
       onDirty,
       onChangeContent,
       onOpenWikiLink,
@@ -212,6 +277,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       onPickImage,
       onOpenTableModal,
       onActiveFormatChange,
+      onActiveHeadingChange,
+      onHeadingsChange,
+      onAskAiWithSelection,
       onToast
     },
     ref
@@ -222,8 +290,18 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const onLightboxRef = useRef(onOpenImageLightbox)
     const onToastRef = useRef(onToast)
     const onFormatChangeRef = useRef(onActiveFormatChange)
+    const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
+    const onHeadingsChangeRef = useRef(onHeadingsChange)
+    const onAskAiWithSelectionRef = useRef(onAskAiWithSelection)
     const showFormatBarRef = useRef(showFormatBar)
     const typewriterModeRef = useRef(typewriterMode)
+    const trackActiveHeadingRef = useRef(trackActiveHeading)
+    const lastActiveHeadingIdxRef = useRef<number>(-1)
+    const lastEmittedHeadingsRef = useRef<{ noteId: string; items: TocHeading[] }>({
+      noteId: '',
+      items: []
+    })
+    const scrollSpyLockUntilRef = useRef<number>(0)
 
     onChangeRef.current = onChangeContent
     onDirtyRef.current = onDirty
@@ -231,8 +309,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     onLightboxRef.current = onOpenImageLightbox
     onToastRef.current = onToast
     onFormatChangeRef.current = onActiveFormatChange
+    onActiveHeadingChangeRef.current = onActiveHeadingChange
+    onHeadingsChangeRef.current = onHeadingsChange
+    onAskAiWithSelectionRef.current = onAskAiWithSelection
     showFormatBarRef.current = showFormatBar
     typewriterModeRef.current = typewriterMode
+    trackActiveHeadingRef.current = trackActiveHeading
 
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
@@ -333,14 +415,23 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         .catch(() => undefined)
     }, [])
 
-    // Scoped ProseMirror Find state (never touches sidebar or deletes text)
+    // Scoped ProseMirror Find & Replace state (never touches sidebar or steals focus unexpectedly)
     const [findOpen, setFindOpen] = useState(false)
+    const [replaceOpen, setReplaceOpen] = useState(false)
     const [findQuery, setFindQuery] = useState('')
+    const [replaceQuery, setReplaceQuery] = useState('')
+    const [findCaseSensitive, setFindCaseSensitive] = useState(false)
     const [findMatchInfo, setFindMatchInfo] = useState<{ current: number; total: number }>({
       current: 0,
       total: 0
     })
     const findInputRef = useRef<HTMLInputElement | null>(null)
+    const replaceInputRef = useRef<HTMLInputElement | null>(null)
+    const findQueryRef = useRef(findQuery)
+    findQueryRef.current = findQuery
+    const findCaseRef = useRef(findCaseSensitive)
+    findCaseRef.current = findCaseSensitive
+    const openLinkEditorRef = useRef<() => void>(() => {})
     const findPresence = usePresence(findOpen, 145)
 
     useEffect(() => {
@@ -352,10 +443,38 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       return () => cancelAnimationFrame(raf)
     }, [findOpen])
 
-    const openFindBar = useCallback(() => {
+    const dispatchFindRef = useRef<
+      (query: string, activeIndex: number, scrollToMatch?: boolean, caseSensitive?: boolean) => void
+    >(() => {})
+
+    const openFindBar = useCallback((withReplace = false) => {
+      const ed = editorRef.current
+      let prefill = ''
+      if (ed && !ed.isDestroyed && !ed.state.selection.empty) {
+        const selected = ed.state.doc.textBetween(
+          ed.state.selection.from,
+          ed.state.selection.to,
+          ' ',
+          ' '
+        )
+        if (selected.length > 0 && selected.length <= 80 && !selected.includes('\n')) {
+          prefill = selected
+        }
+      }
       setFindOpen(true)
-      findInputRef.current?.focus({ preventScroll: true })
-      findInputRef.current?.select()
+      if (withReplace && ed?.isEditable) {
+        setReplaceOpen(true)
+      }
+      if (prefill) {
+        setFindQuery(prefill)
+        dispatchFindRef.current(prefill, 0, true, findCaseRef.current)
+      } else if (findQueryRef.current) {
+        dispatchFindRef.current(findQueryRef.current, 0, false, findCaseRef.current)
+      }
+      requestAnimationFrame(() => {
+        findInputRef.current?.focus({ preventScroll: true })
+        findInputRef.current?.select()
+      })
     }, [])
 
     const extensions = useMemo(
@@ -552,10 +671,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       editable: !note.isDeleted,
       shouldRerenderOnTransaction: false,
       editorProps,
-      onUpdate: () => {
+      onUpdate: ({ editor: ed }) => {
         if (syncingExternalRef.current) return
         hasPendingSerializeRef.current = true
         onDirtyRef.current?.()
+        if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
+          const { headings } = collectLiveDocHeadings(ed.state.doc)
+          const noteId = loadedNoteIdRef.current
+          const prev = lastEmittedHeadingsRef.current
+          if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
+            lastEmittedHeadingsRef.current = { noteId, items: headings }
+            onHeadingsChangeRef.current(noteId, headings)
+          }
+        }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
         serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 220)
       }
@@ -892,9 +1020,17 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         if (noteChanged) {
           setFindOpen(false)
+          setReplaceOpen(false)
           setFindQuery('')
+          setReplaceQuery('')
           setFindMatchInfo({ current: 0, total: 0 })
           setWikiPromptOpen(false)
+          lastActiveHeadingIdxRef.current = -1
+        }
+        if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
+          const { headings } = collectLiveDocHeadings(editor.state.doc)
+          lastEmittedHeadingsRef.current = { noteId: note.id, items: headings }
+          onHeadingsChangeRef.current(note.id, headings)
         }
       } else if (editor.isEditable !== !note.isDeleted) {
         syncingExternalRef.current = true
@@ -906,11 +1042,85 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     }, [editor, note.id, note.contentMd, note.isDeleted])
 
-    // Zero-overhead scroll handler: never runs editor.isActive() or React renders during normal scrolling!
+    const resolveHeadingDomElements = useCallback((): HTMLElement[] => {
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed || ed.view.isDestroyed) return []
+      const { positions } = collectLiveDocHeadings(ed.state.doc)
+      const els: HTMLElement[] = []
+      for (const pos of positions) {
+        const dom = ed.view.nodeDOM(pos)
+        if (dom instanceof HTMLElement) {
+          els.push(dom)
+        }
+      }
+      if (els.length === positions.length && els.length > 0) return els
+      return Array.from(
+        editorWrapRef.current?.querySelectorAll<HTMLElement>(
+          '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
+        ) || []
+      ).filter((el) => Boolean(el.textContent?.trim()))
+    }, [])
+
+    const syncLiveOutlineAndActiveHeading = useCallback(
+      (forceActiveSync = false) => {
+        const ed = editorRef.current
+        const wrapEl = editorWrapRef.current
+        if (!ed || ed.isDestroyed || !wrapEl) return
+        if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
+          const { headings } = collectLiveDocHeadings(ed.state.doc)
+          const noteId = loadedNoteIdRef.current
+          const prev = lastEmittedHeadingsRef.current
+          if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
+            lastEmittedHeadingsRef.current = { noteId, items: headings }
+            onHeadingsChangeRef.current(noteId, headings)
+          }
+        }
+        if (!trackActiveHeadingRef.current || !onActiveHeadingChangeRef.current) return
+        if (!forceActiveSync && performance.now() < scrollSpyLockUntilRef.current) return
+
+        const allHeadings = resolveHeadingDomElements()
+        if (allHeadings.length === 0) {
+          if (forceActiveSync || lastActiveHeadingIdxRef.current !== -1) {
+            lastActiveHeadingIdxRef.current = -1
+            onActiveHeadingChangeRef.current(-1)
+          }
+          return
+        }
+        const wrapTop = wrapEl.getBoundingClientRect().top + 84
+        let activeIdx = 0
+        for (let i = 0; i < allHeadings.length; i++) {
+          if (allHeadings[i].getBoundingClientRect().top <= wrapTop) {
+            activeIdx = i
+          } else {
+            break
+          }
+        }
+        if (forceActiveSync || lastActiveHeadingIdxRef.current !== activeIdx) {
+          lastActiveHeadingIdxRef.current = activeIdx
+          onActiveHeadingChangeRef.current(activeIdx)
+        }
+      },
+      [resolveHeadingDomElements]
+    )
+
+    // Immediately sync live headings & active section when Outline opens or note switches
+    useEffect(() => {
+      if (!trackActiveHeading || !editor || editor.isDestroyed) return
+      const raf = requestAnimationFrame(() => {
+        syncLiveOutlineAndActiveHeading(true)
+      })
+      return () => cancelAnimationFrame(raf)
+    }, [trackActiveHeading, editor, note.id, syncLiveOutlineAndActiveHeading])
+
+    // Zero-overhead scroll handler: only runs heading/table tracking via rAF when actually visible!
     useEffect(() => {
       const wrap = editorWrapRef.current
       if (!wrap) return
       let tableRaf: number | null = null
+      let headingRaf: number | null = null
+      const unlockScrollSpy = () => {
+        scrollSpyLockUntilRef.current = 0
+      }
       const onScroll = () => {
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (slashMenuRef.current !== null) setSlashMenu(null)
@@ -925,13 +1135,26 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             }
           })
         }
+        if (trackActiveHeadingRef.current && onActiveHeadingChangeRef.current && headingRaf === null) {
+          headingRaf = requestAnimationFrame(() => {
+            headingRaf = null
+            syncLiveOutlineAndActiveHeading(false)
+          })
+        }
       }
       wrap.addEventListener('scroll', onScroll, { passive: true })
+      wrap.addEventListener('wheel', unlockScrollSpy, { passive: true })
+      wrap.addEventListener('touchstart', unlockScrollSpy, { passive: true })
+      wrap.addEventListener('pointerdown', unlockScrollSpy, { passive: true })
       return () => {
         if (tableRaf !== null) cancelAnimationFrame(tableRaf)
+        if (headingRaf !== null) cancelAnimationFrame(headingRaf)
         wrap.removeEventListener('scroll', onScroll)
+        wrap.removeEventListener('wheel', unlockScrollSpy)
+        wrap.removeEventListener('touchstart', unlockScrollSpy)
+        wrap.removeEventListener('pointerdown', unlockScrollSpy)
       }
-    }, [computeTableToolbarPos])
+    }, [computeTableToolbarPos, syncLiveOutlineAndActiveHeading])
 
     // Dismiss SlashMenu, WikiMenu & LinkPopover on outside click / Escape
     useEffect(() => {
@@ -979,30 +1202,43 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       return () => window.removeEventListener('keydown', onKey, true)
     }, [wikiPromptOpen])
 
-    // Window Cmd+F + scoped editor shortcuts (ignoring inputs/textareas inside NodeViews/FindBar!)
+    // Window Cmd+F / Replace + scoped editor shortcuts (ignoring inputs/textareas inside NodeViews/FindBar!)
     useEffect(() => {
       if (!editor) return
       const onWindowKeyDown = (e: KeyboardEvent) => {
+        if (e.isComposing || e.keyCode === 229) return
         const mod = e.metaKey || e.ctrlKey
-        if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        const key = e.key.toLowerCase()
+        if (mod && !e.shiftKey && !e.altKey && key === 'f') {
           e.preventDefault()
-          openFindBar()
+          openFindBar(false)
+        } else if (
+          (mod && e.altKey && !e.shiftKey && key === 'f') ||
+          (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === 'h')
+        ) {
+          e.preventDefault()
+          openFindBar(true)
         }
       }
       const onWrapKeyDown = (e: KeyboardEvent) => {
+        if (e.isComposing || e.keyCode === 229) return
         const target = e.target as HTMLElement | null
         if (target?.closest('input, textarea, select')) return
         const mod = e.metaKey || e.ctrlKey
         if (!mod || !editor.isEditable) return
-        if (e.shiftKey && e.key.toLowerCase() === 'c') {
+        const key = e.key.toLowerCase()
+        if (e.shiftKey && key === 'c') {
           e.preventDefault()
           editor.chain().focus().setCodeBlock().run()
-        } else if (e.shiftKey && e.key.toLowerCase() === 'h') {
+        } else if (e.shiftKey && key === 'h') {
           e.preventDefault()
           editor.chain().focus().toggleHighlight().run()
-        } else if (!e.shiftKey && e.key.toLowerCase() === 'l') {
+        } else if (e.shiftKey && key === 'k') {
           e.preventDefault()
-          editor.chain().focus().toggleTaskList().run()
+          openLinkEditorRef.current()
+        } else if (!e.shiftKey && key === 'l') {
+          e.preventDefault()
+          applyScopedBlockFormat(editor, 'taskList')
         }
       }
       window.addEventListener('keydown', onWindowKeyDown)
@@ -1014,11 +1250,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     }, [editor, openFindBar])
 
-    // ProseMirror Scoped Find controller (zero focus theft, zero deleted text)
+    // ProseMirror Scoped Find & Replace controller (zero focus theft, atomic undoable replacement)
     const dispatchFind = useCallback(
-      (query: string, activeIndex: number, scrollToMatch = true) => {
+      (
+        query: string,
+        activeIndex: number,
+        scrollToMatch = true,
+        caseSensitive = findCaseRef.current
+      ) => {
         if (!editor || editor.isDestroyed) return
-        const tr = editor.state.tr.setMeta(findHighlightPluginKey, { query, activeIndex })
+        const tr = editor.state.tr.setMeta(findHighlightPluginKey, {
+          query,
+          activeIndex,
+          caseSensitive
+        })
         editor.view.dispatch(tr)
         const state = findHighlightPluginKey.getState(editor.state)
         const total = state?.matches.length ?? 0
@@ -1044,9 +1289,39 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       },
       [editor]
     )
+    dispatchFindRef.current = dispatchFind
+
+    const handleReplaceCurrent = useCallback(() => {
+      if (!editor || editor.isDestroyed || !editor.isEditable) return
+      const state = findHighlightPluginKey.getState(editor.state)
+      if (!state || state.matches.length === 0) return
+      const active = state.matches[state.activeIndex]
+      if (!active) return
+      const nextIdx = state.activeIndex
+      const tr = editor.state.tr.insertText(replaceQuery, active.from, active.to)
+      editor.view.dispatch(tr)
+      dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current)
+    }, [editor, replaceQuery, dispatchFind])
+
+    const handleReplaceAll = useCallback(() => {
+      if (!editor || editor.isDestroyed || !editor.isEditable) return
+      const state = findHighlightPluginKey.getState(editor.state)
+      if (!state || state.matches.length === 0) return
+      const count = state.matches.length
+      const tr = editor.state.tr
+      // Apply back-to-front in a single atomic undoable transaction!
+      for (let i = state.matches.length - 1; i >= 0; i--) {
+        const m = state.matches[i]
+        tr.insertText(replaceQuery, m.from, m.to)
+      }
+      editor.view.dispatch(tr)
+      dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
+      onToastRef.current(`已替换 ${count} 处匹配（支持 ⌘Z 一键撤销）`, 'success')
+    }, [editor, replaceQuery, dispatchFind])
 
     const closeFind = useCallback(() => {
       setFindOpen(false)
+      setReplaceOpen(false)
       setFindQuery('')
       setFindMatchInfo({ current: 0, total: 0 })
       dispatchFind('', 0, false)
@@ -1435,6 +1710,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         })
       }
     }, [editor])
+    openLinkEditorRef.current = openLinkEditor
 
     useImperativeHandle(
       ref,
@@ -1448,17 +1724,18 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           focus: () => focusViewWithoutScroll(editor?.view),
           undo: () => focusChain()?.undo().run(),
           redo: () => focusChain()?.redo().run(),
-          toggleHeading: (level) => focusChain()?.toggleHeading({ level }).run(),
+          toggleHeading: (level) =>
+            applyScopedBlockFormat(editor, level === 1 ? 'h1' : level === 2 ? 'h2' : 'h3'),
           toggleBold: () => focusChain()?.toggleBold().run(),
           toggleItalic: () => focusChain()?.toggleItalic().run(),
           toggleUnderline: () => focusChain()?.toggleUnderline().run(),
           toggleHighlight: () => focusChain()?.toggleHighlight().run(),
           toggleStrike: () => focusChain()?.toggleStrike().run(),
           toggleCode: () => focusChain()?.toggleCode().run(),
-          toggleBlockquote: () => focusChain()?.toggleBlockquote().run(),
-          toggleBulletList: () => focusChain()?.toggleBulletList().run(),
-          toggleOrderedList: () => focusChain()?.toggleOrderedList().run(),
-          toggleTaskList: () => focusChain()?.toggleTaskList().run(),
+          toggleBlockquote: () => applyScopedBlockFormat(editor, 'blockquote'),
+          toggleBulletList: () => applyScopedBlockFormat(editor, 'bulletList'),
+          toggleOrderedList: () => applyScopedBlockFormat(editor, 'orderedList'),
+          toggleTaskList: () => applyScopedBlockFormat(editor, 'taskList'),
           insertCodeBlock: (lang) =>
             lang
               ? focusChain()?.setCodeBlock({ language: lang }).run()
@@ -1527,15 +1804,21 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           },
           openFind: openFindBar,
           jumpToHeadingIndex: (index) => {
-            const allHeadings = Array.from(
-              editorWrapRef.current?.querySelectorAll<HTMLElement>(
-                '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
-              ) || []
-            ).filter((el) => Boolean(el.textContent?.trim()))
+            const wrap = editorWrapRef.current
+            if (!wrap) return
+            const allHeadings = resolveHeadingDomElements()
             const target = allHeadings[index]
-            if (target) {
-              target.scrollIntoView({ behavior: 'smooth', block: 'start' })
-            }
+            if (!target) return
+            // Lock scroll-spy briefly so smooth scroll frames (and bottom-of-doc clamping) never snap highlight back!
+            scrollSpyLockUntilRef.current = performance.now() + 1150
+            lastActiveHeadingIdxRef.current = index
+            onActiveHeadingChangeRef.current?.(index)
+            const targetTop = Math.max(
+              0,
+              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24
+            )
+            wrap.scrollTo({ top: targetTop, behavior: 'smooth' })
+            flashHeadingElement(target)
           },
           getMarkdown: () => {
             if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
@@ -1546,6 +1829,28 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
             editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
             flushSerializedMarkdown()
+          },
+          replaceRangeWithMarkdown: (from, to, md) => {
+            if (!editor || editor.isDestroyed || !editor.isEditable) return false
+            const docSize = editor.state.doc.content.size
+            if (from < 0 || to > docSize || from >= to) return false
+            const trimmed = md.trim()
+            if (!trimmed) return false
+            // If replacement is single-paragraph plain/inline markdown, avoid wrapping unnecessary extra block breaks
+            const html = markdownToTiptapHtml(trimmed)
+            const singleParagraphMatch = /^<p>([\s\S]*?)<\/p>$/.exec(html.trim())
+            const isInsideSingleBlock =
+              editor.state.doc.resolve(from).sameParent(editor.state.doc.resolve(to))
+            const contentToInsert =
+              isInsideSingleBlock && singleParagraphMatch ? singleParagraphMatch[1] : html
+            focusViewWithoutScroll(editor.view)
+            editor
+              .chain()
+              .focus(null, { scrollIntoView: false })
+              .insertContentAt({ from, to }, contentToInsert)
+              .run()
+            flushSerializedMarkdown()
+            return true
           }
         }
       },
@@ -1595,6 +1900,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         <div
           ref={editorWrapRef}
           onMouseDown={(e) => {
+            // Ignore synthetic events bubbling from React portals (SelectionBubble, TableToolbar, SlashMenu, etc.)
+            const targetNode = e.target as Node | null
+            if (!targetNode || !editorWrapRef.current?.contains(targetNode)) return
             if (e.button === 0) {
               isPointerDraggingRef.current = true
               if (bubblePosRef.current !== null) setBubblePos(null)
@@ -1625,6 +1933,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             }
           }}
           onClick={(e) => {
+            const targetNode = e.target as Node | null
+            if (!targetNode || !editorWrapRef.current?.contains(targetNode)) return
             const down = pointerDownInfoRef.current
             pointerDownInfoRef.current = null
             if (!editor || note.isDeleted) return
@@ -1655,70 +1965,154 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
         >
-          {/* Scoped ProseMirror Find Bar (0px flow height overlay — zero document layout jump!) */}
+          {/* Scoped ProseMirror Find & Replace Bar (0px flow height overlay — zero document layout jump!) */}
           {findPresence.present && (
             <div className="sticky top-3 h-0 overflow-visible z-[45] flex justify-end px-6 pointer-events-none">
               <div
-                className={`pointer-events-auto self-start flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                className={`pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
                   findPresence.phase === 'closing' ? 'mv-animate-out' : 'mv-slide-down'
                 }`}
               >
-                <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                <input
-                  ref={findInputRef}
-                  value={findQuery}
-                  onChange={(e) => {
-                    const next = e.target.value
-                    setFindQuery(next)
-                    dispatchFind(next, 0, true)
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      if (findMatchInfo.total > 0) {
-                        const delta = e.shiftKey ? -1 : 1
-                        dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
+                <div className="flex items-center gap-1.5">
+                  {editor?.isEditable && (
+                    <button
+                      type="button"
+                      title={replaceOpen ? '收起替换栏' : '展开替换栏'}
+                      aria-label={replaceOpen ? '收起替换栏' : '展开替换栏'}
+                      onClick={() => {
+                        setReplaceOpen((v) => {
+                          const next = !v
+                          if (next) {
+                            requestAnimationFrame(() => replaceInputRef.current?.focus())
+                          }
+                          return next
+                        })
+                      }}
+                      className="w-5 h-5 rounded-sm flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors shrink-0"
+                    >
+                      <ChevronRight
+                        className="w-3.5 h-3.5 mv-chevron"
+                        data-open={replaceOpen}
+                        strokeWidth={2}
+                      />
+                    </button>
+                  )}
+                  <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                  <input
+                    ref={findInputRef}
+                    value={findQuery}
+                    onChange={(e) => {
+                      const next = e.target.value
+                      setFindQuery(next)
+                      dispatchFind(next, 0, true)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        if (findMatchInfo.total > 0) {
+                          const delta = e.shiftKey ? -1 : 1
+                          dispatchFind(findQuery, findMatchInfo.current - 1 + delta, true)
+                        }
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault()
+                        closeFind()
                       }
-                    } else if (e.key === 'Escape') {
-                      e.preventDefault()
-                      closeFind()
-                    }
-                  }}
-                  placeholder="在当前笔记中查找…"
-                  className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
-                />
-                {findQuery.trim() && (
-                  <span className="text-caption font-mono text-tertiary tabular-nums px-1">
-                    {findMatchInfo.total > 0
-                      ? `${findMatchInfo.current}/${findMatchInfo.total}`
-                      : '0/0'}
-                  </span>
+                    }}
+                    placeholder="在当前笔记中查找…"
+                    className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  />
+                  <button
+                    type="button"
+                    title={findCaseSensitive ? '区分大小写：已开启' : '区分大小写：已关闭'}
+                    aria-label="区分大小写"
+                    onClick={() => {
+                      const next = !findCaseSensitive
+                      setFindCaseSensitive(next)
+                      dispatchFind(findQuery, 0, true, next)
+                    }}
+                    className={`px-1.5 py-0.5 rounded-sm text-[11px] font-mono font-semibold transition-colors ${
+                      findCaseSensitive
+                        ? 'bg-accent-soft text-accent'
+                        : 'text-tertiary hover:bg-subtle hover:text-primary'
+                    }`}
+                  >
+                    Aa
+                  </button>
+                  {findQuery.trim() && (
+                    <span className="text-caption font-mono text-tertiary tabular-nums px-1">
+                      {findMatchInfo.total > 0
+                        ? `${findMatchInfo.current}/${findMatchInfo.total}`
+                        : '0/0'}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={findMatchInfo.total === 0}
+                    onClick={() => dispatchFind(findQuery, findMatchInfo.current - 2, true)}
+                    className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
+                  >
+                    上一个
+                  </button>
+                  <button
+                    type="button"
+                    disabled={findMatchInfo.total === 0}
+                    onClick={() => dispatchFind(findQuery, findMatchInfo.current, true)}
+                    className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
+                  >
+                    下一个
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="关闭查找"
+                    onClick={closeFind}
+                    className="p-0.5 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+
+                {replaceOpen && editor?.isEditable && (
+                  <div className="flex items-center gap-1.5 pl-6 pt-1 border-t border-separator/70 mv-slide-down">
+                    <Replace className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+                    <input
+                      ref={replaceInputRef}
+                      value={replaceQuery}
+                      onChange={(e) => setReplaceQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          if (e.metaKey || e.ctrlKey) handleReplaceAll()
+                          else handleReplaceCurrent()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          closeFind()
+                        }
+                      }}
+                      placeholder="替换为…"
+                      className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
+                    />
+                    <button
+                      type="button"
+                      disabled={findMatchInfo.total === 0}
+                      onClick={handleReplaceCurrent}
+                      className="px-2 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
+                    >
+                      替换
+                    </button>
+                    <button
+                      type="button"
+                      disabled={findMatchInfo.total === 0}
+                      onClick={handleReplaceAll}
+                      className="px-2 py-0.5 rounded-sm text-caption font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
+                    >
+                      全部替换
+                    </button>
+                  </div>
                 )}
-                <button
-                  type="button"
-                  disabled={findMatchInfo.total === 0}
-                  onClick={() => dispatchFind(findQuery, findMatchInfo.current - 2, true)}
-                  className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
-                >
-                  上一个
-                </button>
-                <button
-                  type="button"
-                  disabled={findMatchInfo.total === 0}
-                  onClick={() => dispatchFind(findQuery, findMatchInfo.current, true)}
-                  className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
-                >
-                  下一个
-                </button>
-                <button
-                  type="button"
-                  aria-label="关闭查找"
-                  onClick={closeFind}
-                  className="p-0.5 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
               </div>
             </div>
           )}
@@ -1737,7 +2131,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           <SelectionBubble
             position={slashMenu || wikiMenu || linkPopover ? null : bubblePos}
             active={activeFormat}
-            onToggleHeading={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+            onToggleHeading={() => applyScopedBlockFormat(editor, 'h2')}
             onToggleBold={() => editor?.chain().focus().toggleBold().run()}
             onToggleItalic={() => editor?.chain().focus().toggleItalic().run()}
             onToggleUnderline={() => editor?.chain().focus().toggleUnderline().run()}
@@ -1745,6 +2139,24 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             onToggleHighlight={() => editor?.chain().focus().toggleHighlight().run()}
             onToggleCode={() => editor?.chain().focus().toggleCode().run()}
             onOpenLink={openLinkEditor}
+            onAiAction={
+              onAskAiWithSelection
+                ? (action) => {
+                    if (!editor || editor.isDestroyed) return
+                    const { from, to, empty } = editor.state.selection
+                    if (empty) return
+                    const selectedText = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
+                    if (!selectedText) return
+                    setBubblePos(null)
+                    onAskAiWithSelectionRef.current?.({
+                      action,
+                      text: selectedText,
+                      from,
+                      to
+                    })
+                  }
+                : undefined
+            }
           />
 
           {/* Floating Visual Table Controls (z-45: below modals z-70) */}
@@ -1757,7 +2169,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   top: `${tableToolbarPos.y}px`,
                   transform: 'translateX(-50%)'
                 }}
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+                onClick={(e) => e.stopPropagation()}
                 className="fixed z-[45] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
               >
                 <button
@@ -1897,7 +2313,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               <div
                 ref={slashMenuElRef}
                 style={{ left: `${slashMenu.x}px`, top: `${slashMenu.y}px` }}
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+                onClick={(e) => e.stopPropagation()}
                 className="fixed z-[50] w-64 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
               >
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
@@ -1915,23 +2335,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       }
                       onClick={() => executeSlashItem(cmd)}
                       className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
-                        isActive ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                        isActive ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
                       }`}
                     >
                       <span
-                        className={`w-7 h-7 rounded-sm flex items-center justify-center shrink-0 ${
-                          isActive ? 'bg-on-accent/15 text-on-accent' : 'bg-subtle text-secondary'
+                        className={`w-7 h-7 rounded-sm flex items-center justify-center shrink-0 transition-colors ${
+                          isActive ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'
                         }`}
                       >
                         {cmd.icon}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-body font-medium truncate">{cmd.label}</span>
-                        <span
-                          className={`block text-caption truncate ${
-                            isActive ? 'text-on-accent/80' : 'text-secondary'
-                          }`}
-                        >
+                        <span className="block text-caption text-secondary truncate">
                           {cmd.desc}
                         </span>
                       </span>
@@ -1949,7 +2365,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               <div
                 ref={wikiMenuElRef}
                 style={{ left: `${wikiMenu.x}px`, top: `${wikiMenu.y}px` }}
-                onMouseDown={(e) => e.preventDefault()}
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+                onClick={(e) => e.stopPropagation()}
                 className="fixed z-[51] w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
               >
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
@@ -1970,16 +2390,14 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       }
                       onClick={() => executeWikiItem(item.title)}
                       className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
-                        isActive ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                        isActive ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
                       }`}
                     >
                       <span
-                        className={`w-6 h-6 rounded-sm flex items-center justify-center shrink-0 ${
-                          isActive
-                            ? 'bg-on-accent/15 text-on-accent'
-                            : item.isNew
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-subtle text-secondary'
+                        className={`w-6 h-6 rounded-sm flex items-center justify-center shrink-0 transition-colors ${
+                          isActive || item.isNew
+                            ? 'bg-accent-soft text-accent'
+                            : 'bg-subtle text-secondary'
                         }`}
                       >
                         {item.isNew ? (
@@ -1992,11 +2410,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                         <span className="block text-body font-medium truncate">
                           {item.isNew ? `创建「${item.title}」` : item.title}
                         </span>
-                        <span
-                          className={`block text-caption truncate ${
-                            isActive ? 'text-on-accent/80' : 'text-secondary'
-                          }`}
-                        >
+                        <span className="block text-caption text-secondary truncate">
                           {item.summary}
                         </span>
                       </span>
@@ -2176,19 +2590,18 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                               setWikiPromptOpen(false)
                             }}
                             className={`w-full flex items-center gap-2 px-2 py-1.5 rounded-md text-left transition-colors ${
-                              active ? 'bg-accent text-on-accent' : 'text-primary hover:bg-subtle'
+                              active ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
                             }`}
                           >
-                            <FileSymlink className="w-3.5 h-3.5 shrink-0 opacity-85" strokeWidth={1.75} />
+                            <FileSymlink
+                              className={`w-3.5 h-3.5 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
+                              strokeWidth={1.75}
+                            />
                             <span className="min-w-0 flex-1">
                               <span className="block text-footnote font-medium truncate">
                                 {item.isNew ? `新建双链「${item.title}」` : item.title}
                               </span>
-                              <span
-                                className={`block text-caption truncate ${
-                                  active ? 'text-on-accent/80' : 'text-tertiary'
-                                }`}
-                              >
+                              <span className="block text-caption text-tertiary truncate">
                                 {item.summary}
                               </span>
                             </span>

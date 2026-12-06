@@ -6,6 +6,8 @@ interface EditorFooterProps {
   wordCount: number
   contentMd?: string
   saving: boolean
+  saveFailed: boolean
+  onRetrySave: () => void
   sidebarCollapsed?: boolean
   typewriterMode?: boolean
   paragraphFocus?: boolean
@@ -22,6 +24,8 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     wordCount,
     contentMd = '',
     saving,
+    saveFailed,
+    onRetrySave,
     sidebarCollapsed,
     typewriterMode = false,
     paragraphFocus = false,
@@ -80,7 +84,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     }
 
     return (
-      <footer className="relative h-9 shrink-0 px-4 border-t border-separator bg-window/95 flex items-center justify-between text-caption text-tertiary select-none">
+      <footer className="relative h-8 shrink-0 px-4 border-t border-separator/45 bg-transparent flex items-center justify-between text-caption text-tertiary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
         <div ref={popRef} className="relative flex items-center gap-2">
           <button
@@ -249,12 +253,18 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             <span
               aria-hidden="true"
               className={`w-1.5 h-1.5 rounded-full transition-colors duration-200 ${
-                saving ? 'bg-warning mv-pulse-dot' : 'bg-success/85'
+                saving ? 'bg-warning mv-pulse-dot' : saveFailed ? 'bg-danger' : 'bg-success/85'
               }`}
             />
-            <span className={saving ? 'text-secondary font-medium' : ''}>
-              {saving ? '正在保存…' : '已保存'}
-            </span>
+            {saveFailed && !saving ? (
+              <button type="button" onClick={onRetrySave} className="text-danger hover:underline">
+                保存失败，重试
+              </button>
+            ) : (
+              <span className={saving ? 'text-secondary font-medium' : ''}>
+                {saving ? '正在保存…' : '已保存'}
+              </span>
+            )}
           </div>
         </div>
       </footer>

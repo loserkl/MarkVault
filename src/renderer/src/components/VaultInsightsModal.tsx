@@ -172,22 +172,22 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               {/* 4 Metric Stat Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mv-stagger">
                 <StatCard
-                  icon={<Flame className="w-4 h-4 text-warning" strokeWidth={1.85} />}
-                  iconBg="bg-warning-soft"
+                  icon={<Flame className="w-4 h-4 text-accent" strokeWidth={1.85} />}
+                  iconBg="bg-accent-soft"
                   label="连续写作"
                   value={`${insights.currentStreak} 天`}
                   sub={`最长 ${insights.longestStreak} 天`}
                 />
                 <StatCard
-                  icon={<TrendingUp className="w-4 h-4 text-accent" strokeWidth={1.85} />}
-                  iconBg="bg-accent-soft"
+                  icon={<TrendingUp className="w-4 h-4 text-secondary" strokeWidth={1.85} />}
+                  iconBg="bg-subtle"
                   label="近 7 天活跃"
                   value={`${insights.notesThisWeek} 篇`}
                   sub={`${insights.wordsThisWeek.toLocaleString()} 字`}
                 />
                 <StatCard
-                  icon={<FileText className="w-4 h-4 text-success" strokeWidth={1.85} />}
-                  iconBg="bg-success-soft"
+                  icon={<FileText className="w-4 h-4 text-secondary" strokeWidth={1.85} />}
+                  iconBg="bg-subtle"
                   label="知识库规模"
                   value={`${insights.totalNotes} 篇`}
                   sub={`${insights.totalWords.toLocaleString()} 总字数`}

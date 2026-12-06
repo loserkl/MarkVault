@@ -11,7 +11,8 @@ import {
   Plus,
   Repeat,
   Sparkles,
-  Trash2
+  Trash2,
+  X
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
@@ -55,6 +56,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   const [summary, setSummary] = useState<DailySummary | null>(null)
   const [filter, setFilter] = useState<'pending' | 'done'>('pending')
   const [quickInput, setQuickInput] = useState('')
+  const [ignoreNaturalTime, setIgnoreNaturalTime] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editingItem, setEditingItem] = useState<ReminderItem | null>(null)
   const [prefillTitle, setPrefillTitle] = useState('')
@@ -88,25 +90,26 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
   }, [reminders, filter])
 
   const naturalParsed = useMemo(() => {
-    if (!quickInput.trim()) return null
+    if (ignoreNaturalTime || !quickInput.trim()) return null
     const parsed = parseNaturalReminderInput(quickInput)
     return parsed.remindAt ? parsed : null
-  }, [quickInput])
+  }, [quickInput, ignoreNaturalTime])
 
   const handleQuickAdd = async () => {
     const raw = quickInput.trim()
     if (!raw) return
-    const parsed = parseNaturalReminderInput(raw)
+    const parsed = ignoreNaturalTime ? null : parseNaturalReminderInput(raw)
     await window.api.createReminder({
-      title: parsed.remindAt ? parsed.cleanTitle : raw,
-      remindAt: parsed.remindAt,
-      repeatRule: parsed.remindAt ? parsed.repeatRule : 'none',
+      title: parsed?.remindAt ? parsed.cleanTitle : raw,
+      remindAt: parsed?.remindAt ?? null,
+      repeatRule: parsed?.remindAt ? parsed.repeatRule : 'none',
       priority: 0,
       noteId: null
     })
     setQuickInput('')
+    setIgnoreNaturalTime(false)
     onToast(
-      parsed.remindAt
+      parsed?.remindAt
         ? `已设提醒 · ${formatFriendlyRemindTime(parsed.remindAt)}`
         : '已添加到日常待办',
       'success'
@@ -211,7 +214,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           <div className="rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-all">
             <input
               value={quickInput}
-              onChange={(e) => setQuickInput(e.target.value)}
+              onChange={(e) => {
+                setQuickInput(e.target.value)
+                if (ignoreNaturalTime) setIgnoreNaturalTime(false)
+              }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229) return
                 if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
@@ -236,6 +242,15 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   <span>· {REPEAT_LABELS[naturalParsed.repeatRule]}</span>
                 )}
                 <span className="text-secondary font-normal">（{naturalParsed.cleanTitle}）</span>
+                <button
+                  type="button"
+                  aria-label="忽略自动识别的时间"
+                  title="作为普通文本保存，不设置定时"
+                  onClick={() => setIgnoreNaturalTime(true)}
+                  className="ml-0.5 w-4 h-4 rounded-full hover:bg-accent/15 inline-flex items-center justify-center text-accent/80 hover:text-accent transition-colors"
+                >
+                  <X className="w-3 h-3" strokeWidth={2.2} />
+                </button>
               </div>
             )}
 
@@ -409,16 +424,28 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
 
                     <div className="flex items-center gap-1 shrink-0">
                       {overdue && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void window.api.snoozeReminder(item.id, 15)
-                            onToast('已延后 15 分钟再提醒', 'info')
-                          }}
-                          className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
-                        >
-                          +15分
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void window.api.snoozeReminder(item.id, 5)
+                              onToast('已延后 5 分钟再提醒', 'info')
+                            }}
+                            className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
+                          >
+                            +5分
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void window.api.snoozeReminder(item.id, 15)
+                              onToast('已延后 15 分钟再提醒', 'info')
+                            }}
+                            className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
+                          >
+                            +15分
+                          </button>
+                        </>
                       )}
                       {!item.isDone && (
                         <button

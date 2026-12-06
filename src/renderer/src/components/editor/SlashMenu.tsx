@@ -37,13 +37,13 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({ menu, commands, onSelect, 
             }}
             onMouseEnter={() => onHoverIdx(idx)}
             className={`w-full text-left px-2 py-1.5 rounded-lg flex items-center gap-2.5 transition-colors ${
-              active ? 'bg-accent text-white shadow-sm' : 'text-primary hover:bg-subtle'
+              active ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
             }`}
           >
             <span
               className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors ${
                 active
-                  ? 'bg-white/20 text-white'
+                  ? 'bg-accent-soft text-accent border border-accent/20'
                   : 'bg-subtle text-secondary border border-separator/80'
               }`}
             >
@@ -51,11 +51,7 @@ export const SlashMenu: React.FC<SlashMenuProps> = ({ menu, commands, onSelect, 
             </span>
             <div className="min-w-0 flex-1">
               <div className="text-body font-medium truncate leading-snug">{cmd.label}</div>
-              <div
-                className={`text-caption truncate leading-snug ${
-                  active ? 'text-white/80' : 'text-secondary'
-                }`}
-              >
+              <div className="text-caption truncate leading-snug text-secondary">
                 {cmd.desc}
               </div>
             </div>

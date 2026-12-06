@@ -55,5 +55,5 @@ export function usePresence(
     return () => clearTimeout(timer)
   }, [open, exitDurationMs])
 
-  return { present, phase }
+  return { present: open || present, phase }
 }

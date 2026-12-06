@@ -493,7 +493,7 @@ function sameMarks(a: readonly Mark[], b: readonly Mark[]): boolean {
   return true
 }
 
-function serializeInline(parent: PMNode, inTableCell = false): string {
+function serializeInline(parent: PMNode, inTableCell = false, singleLine = false): string {
   let out = ''
   let textBuf = ''
   let activeMarks: readonly Mark[] = []
@@ -523,7 +523,7 @@ function serializeInline(parent: PMNode, inTableCell = false): string {
 
     switch (child.type.name) {
       case 'hardBreak':
-        out += inTableCell ? '<br>' : '  \n'
+        out += singleLine ? ' ' : inTableCell ? '<br>' : '  \n'
         break
       case 'image': {
         const rawSrc = stripVaultAssetPrefix(String(child.attrs.rawSrc || child.attrs.src || ''))
@@ -659,7 +659,7 @@ function serializeBlock(node: PMNode): string {
   switch (node.type.name) {
     case 'heading': {
       const level = Math.max(1, Math.min(6, Number(node.attrs.level) || 1))
-      return `${'#'.repeat(level)} ${serializeInline(node)}`
+      return `${'#'.repeat(level)} ${serializeInline(node, false, true)}`
     }
     case 'paragraph':
       return serializeInline(node)

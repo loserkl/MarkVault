@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useState } from 'react'
+import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { Button } from './Button'
@@ -16,21 +16,24 @@ type ConfirmFn = (opts: ConfirmOptions) => Promise<boolean>
 const ConfirmContext = createContext<ConfirmFn>(async () => false)
 
 export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [state, setState] = useState<{
-    opts: ConfirmOptions
-    resolve: (ok: boolean) => void
-  } | null>(null)
+  const [options, setOptions] = useState<ConfirmOptions | null>(null)
+  const [open, setOpen] = useState(false)
+  const pending = useRef<((ok: boolean) => void) | null>(null)
 
   const confirm = useCallback<ConfirmFn>((opts) => {
+    if (pending.current) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
-      setState({ opts, resolve })
+      pending.current = resolve
+      setOptions(opts)
+      setOpen(true)
     })
   }, [])
 
   const finish = (ok: boolean) => {
-    if (!state) return
-    const { resolve } = state
-    setState(null)
+    const resolve = pending.current
+    if (!resolve) return
+    pending.current = null
+    setOpen(false)
     resolve(ok)
   }
 
@@ -38,8 +41,8 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     <ConfirmContext.Provider value={confirm}>
       {children}
       <Sheet
-        open={Boolean(state)}
-        title={state?.opts.title}
+        open={open}
+        title={options?.title}
         widthClass="max-w-sm"
         zIndexClass="z-[80]"
         hideHeader
@@ -47,29 +50,29 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
         footer={
           <>
             <Button variant="secondary" size="sm" onClick={() => finish(false)}>
-              {state?.opts.cancelText || '取消'}
+              {options?.cancelText || '取消'}
             </Button>
             <Button
-              variant={state?.opts.destructive ? 'destructive' : 'primary'}
+              variant={options?.destructive ? 'destructive' : 'primary'}
               size="sm"
               onClick={() => finish(true)}
             >
-              {state?.opts.confirmText || '确认'}
+              {options?.confirmText || '确认'}
             </Button>
           </>
         }
       >
-        {state && (
+        {options && (
           <div className="p-5 flex items-start gap-3">
-            {state.opts.destructive && (
+            {options.destructive && (
               <div className="w-8 h-8 rounded-lg bg-danger-soft text-danger flex items-center justify-center shrink-0">
                 <AlertTriangle className="w-4 h-4" strokeWidth={1.75} />
               </div>
             )}
             <div className="space-y-1 min-w-0">
-              <div className="text-headline text-primary">{state.opts.title}</div>
+              <div className="text-headline text-primary">{options.title}</div>
               <p className="text-footnote text-secondary leading-relaxed whitespace-pre-line">
-                {state.opts.message}
+                {options.message}
               </p>
             </div>
           </div>

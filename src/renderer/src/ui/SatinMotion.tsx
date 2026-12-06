@@ -38,6 +38,7 @@ interface SatinDrawerProps {
   open: boolean
   widthPx: number
   side?: 'left' | 'right'
+  dragging?: boolean
   unmountOnExit?: boolean
   className?: string
   children: React.ReactNode
@@ -50,6 +51,7 @@ export const SatinDrawer: React.FC<SatinDrawerProps> = ({
   open,
   widthPx,
   side = 'right',
+  dragging = false,
   unmountOnExit = true,
   className = '',
   children
@@ -61,6 +63,7 @@ export const SatinDrawer: React.FC<SatinDrawerProps> = ({
 
   return (
     <div
+      data-dragging={dragging}
       aria-hidden={!open}
       style={{
         width: visible ? `${widthPx}px` : '0px',

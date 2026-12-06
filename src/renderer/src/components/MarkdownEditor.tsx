@@ -11,8 +11,9 @@ import {
   GitCompare,
   Sparkles
 } from 'lucide-react'
-import type { Folder, Note, NoteSummary, PublishTheme } from '@shared/types'
+import type { Folder, Note, NoteSummary, PublishTheme, Tag } from '@shared/types'
 import { polishMarkdownTypography } from '@shared/textPolish'
+import { buildFolderHierarchy } from '../utils/folders'
 import {
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown
@@ -36,9 +37,12 @@ import {
   EMPTY_FORMAT_STATE,
   RichMarkdownEditor,
   type ActiveFormatState,
-  type RichEditorHandle
+  type RichEditorHandle,
+  type SelectionAiPayload
 } from './editor/RichMarkdownEditor'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
+import type { PreviewPaneHandle } from './editor/PreviewPane'
+import type { AiSelectionContext } from './AiAssistantPanel'
 
 const SplitCodeEditor = lazy(() => import('./editor/SplitCodeEditor'))
 const PreviewPane = lazy(() => import('./editor/PreviewPane'))
@@ -52,8 +56,11 @@ export type { EditorViewMode, EditorFontStyle }
 interface MarkdownEditorProps {
   note: Note | null
   folders: Folder[]
+  allTags?: Tag[]
   backlinks: NoteSummary[]
   saving: boolean
+  saveFailed: boolean
+  onRetrySave: () => void
   isMac: boolean
   isDark: boolean
   sidebarCollapsed: boolean
@@ -72,6 +79,8 @@ interface MarkdownEditorProps {
   onDeleteNote: (noteId: string) => Promise<void>
   onAddTag: (noteId: string, tagName: string) => Promise<void>
   onRemoveTag: (noteId: string, tagId: string) => Promise<void>
+  onSelectTag?: (tagId: string) => void
+  onCopyWikiLink?: (title: string) => void
   onOpenConflictCompare: (copyId: string) => void
   onResolveConflict: (noteId: string, action: 'keep_as_normal' | 'delete') => Promise<void>
   onRestoreNote: (noteId: string) => Promise<void>
@@ -86,6 +95,7 @@ interface MarkdownEditorProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
   showAiPanel?: boolean
   onToggleAiPanel?: () => void
+  onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
   tabsBar?: React.ReactNode
@@ -95,8 +105,11 @@ interface MarkdownEditorProps {
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   note,
   folders,
+  allTags = [],
   backlinks,
   saving,
+  saveFailed,
+  onRetrySave,
   isMac,
   isDark,
   sidebarCollapsed,
@@ -115,6 +128,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onDeleteNote,
   onAddTag,
   onRemoveTag,
+  onSelectTag,
+  onCopyWikiLink,
   onOpenConflictCompare,
   onResolveConflict,
   onRestoreNote,
@@ -129,6 +144,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onToast,
   showAiPanel = false,
   onToggleAiPanel,
+  onOpenAiPanel,
   onOpenAiSettings,
   onCreateNoteFromAi,
   tabsBar,
@@ -138,16 +154,42 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [showFormatBar, setShowFormatBar] = useState<boolean>(
     () => localStorage.getItem('mv:formatBar') === '1'
   )
-  const [showOutline, setShowOutline] = useState(false)
+  const [showOutline, setShowOutline] = useState<boolean>(
+    () => localStorage.getItem('mv:showOutline') === '1'
+  )
+  const [outlineEverOpened, setOutlineEverOpened] = useState<boolean>(
+    () => localStorage.getItem('mv:showOutline') === '1'
+  )
+  const [outlineWidth, setOutlineWidth] = useState<number>(() => {
+    const saved = Number(localStorage.getItem('mv:outlineW'))
+    return Number.isFinite(saved) && saved >= 200 && saved <= 420 ? saved : 272
+  })
+  const [draggingOutline, setDraggingOutline] = useState(false)
+  const outlineDragRef = useRef<{ startX: number; startWidth: number }>({
+    startX: 0,
+    startWidth: 272
+  })
+  const [activeHeadingIdx, setActiveHeadingIdx] = useState(-1)
   const [addingTag, setAddingTag] = useState(false)
   const [tagInput, setTagInput] = useState('')
+  const [tagHighlightIdx, setTagHighlightIdx] = useState(0)
+  const [aiEverOpened, setAiEverOpened] = useState(Boolean(showAiPanel))
+  const [aiSelectionRequest, setAiSelectionRequest] = useState<AiSelectionContext | null>(null)
+  const aiSelectionSeqRef = useRef(0)
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
   if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
   const lightboxPresence = usePresence(Boolean(lightboxSrc), 185)
   const [tableModalOpen, setTableModalOpen] = useState(false)
   const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
-  const [previewHeadings, setPreviewHeadings] = useState<TocHeading[]>([])
+  const [richHeadingsState, setRichHeadingsState] = useState<{
+    noteId: string
+    items: TocHeading[]
+  }>({ noteId: '', items: [] })
+  const [previewHeadingsState, setPreviewHeadingsState] = useState<{
+    noteId: string
+    items: TocHeading[]
+  }>({ noteId: '', items: [] })
   const [fontStyle, setFontStyle] = useState<EditorFontStyle>(
     () => (localStorage.getItem('mv:fontStyle') as EditorFontStyle) || 'sans'
   )
@@ -164,8 +206,40 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const richRef = useRef<RichEditorHandle | null>(null)
   const splitRef = useRef<SplitCodeEditorHandle | null>(null)
   const previewRef = useRef<HTMLDivElement | null>(null)
+  const previewPaneRef = useRef<PreviewPaneHandle | null>(null)
 
   const isRichMode = viewMode === 'edit'
+
+  useEffect(() => {
+    if (showAiPanel) setAiEverOpened(true)
+  }, [showAiPanel])
+
+  useEffect(() => {
+    if (showOutline) setOutlineEverOpened(true)
+  }, [showOutline])
+
+  const handleRichHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
+    setRichHeadingsState({ noteId, items })
+  }, [])
+
+  const handlePreviewHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
+    setPreviewHeadingsState({ noteId, items })
+  }, [])
+
+  useEffect(() => {
+    setActiveHeadingIdx(-1)
+    setAddingTag(false)
+    setTagInput('')
+  }, [note?.id])
+
+  useEffect(() => {
+    setActiveHeadingIdx(-1)
+    if (viewMode === 'edit') {
+      setPreviewHeadingsState({ noteId: '', items: [] })
+    } else {
+      setRichHeadingsState({ noteId: '', items: [] })
+    }
+  }, [viewMode])
 
   const handlePickImage = useCallback(
     async (replaceFrom?: number, replaceTo?: number) => {
@@ -199,22 +273,64 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }, [focusTrigger, isRichMode])
 
   const headings = useMemo<TocHeading[]>(() => {
-    if (viewMode !== 'edit') return previewHeadings
-    return showOutline ? extractHeadingsFromMarkdown(note?.contentMd || '') : []
-  }, [viewMode, previewHeadings, showOutline, note?.contentMd])
+    if (!note || !outlineEverOpened) return []
+    if (viewMode === 'edit') {
+      if (richHeadingsState.noteId === note.id) return richHeadingsState.items
+      return extractHeadingsFromMarkdown(note.contentMd || '')
+    }
+    if (previewHeadingsState.noteId === note.id) return previewHeadingsState.items
+    return extractHeadingsFromMarkdown(note.contentMd || '')
+  }, [
+    note,
+    outlineEverOpened,
+    viewMode,
+    richHeadingsState,
+    previewHeadingsState
+  ])
 
-  const folderOptions = useMemo(
-    () => [{ value: '', label: '根目录' }, ...folders.map((f) => ({ value: f.id, label: f.name }))],
-    [folders]
-  )
+  const folderOptions = useMemo(() => {
+    const hierarchy = buildFolderHierarchy(folders)
+    return [
+      { value: '', label: '根目录' },
+      ...hierarchy.map((item) => ({
+        value: item.folder.id,
+        label: item.pathLabel
+      }))
+    ]
+  }, [folders])
+
+  const tagPickerOptions = useMemo(() => {
+    if (!addingTag || !note) return [] as Array<{ kind: 'existing' | 'create'; name: string; count?: number }>
+    const attachedLower = new Set(note.tags.map((t) => t.name.toLowerCase()))
+    const q = tagInput.trim()
+    const qLower = q.toLowerCase()
+    const matches = allTags
+      .filter((t) => !attachedLower.has(t.name.toLowerCase()) && (!qLower || t.name.toLowerCase().includes(qLower)))
+      .slice(0, 8)
+      .map((t) => ({ kind: 'existing' as const, name: t.name, count: t.noteCount }))
+
+    const exactExists =
+      qLower.length > 0 &&
+      (attachedLower.has(qLower) || matches.some((m) => m.name.toLowerCase() === qLower))
+
+    if (q.length > 0 && !exactExists) {
+      return [{ kind: 'create' as const, name: q }, ...matches]
+    }
+    return matches
+  }, [addingTag, allTags, note, tagInput])
+
+  useEffect(() => {
+    setTagHighlightIdx(0)
+  }, [tagInput, addingTag])
 
   useEffect(() => {
     localStorage.setItem('mv:fontStyle', fontStyle)
     localStorage.setItem('mv:fontSize', String(fontSize))
     localStorage.setItem('mv:formatBar', showFormatBar ? '1' : '0')
+    localStorage.setItem('mv:showOutline', showOutline ? '1' : '0')
     localStorage.setItem('mv:typewriterMode', typewriterMode ? '1' : '0')
     localStorage.setItem('mv:paragraphFocus', paragraphFocus ? '1' : '0')
-  }, [fontStyle, fontSize, showFormatBar, typewriterMode, paragraphFocus])
+  }, [fontStyle, fontSize, showFormatBar, showOutline, typewriterMode, paragraphFocus])
 
   useEffect(() => {
     if (!lightboxSrc) return
@@ -225,18 +341,59 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     return () => window.removeEventListener('keydown', onKey)
   }, [lightboxSrc])
 
+  useEffect(() => {
+    if (!draggingOutline) return
+    let rafId: number | null = null
+    let pendingWidth = outlineDragRef.current.startWidth
+    const onMove = (e: MouseEvent) => {
+      const delta = e.clientX - outlineDragRef.current.startX
+      pendingWidth = Math.max(200, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          setOutlineWidth(pendingWidth)
+        })
+      }
+    }
+    const onUp = () => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
+      setOutlineWidth(pendingWidth)
+      localStorage.setItem('mv:outlineW', String(pendingWidth))
+      setDraggingOutline(false)
+    }
+    document.body.style.cursor = 'col-resize'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
+      document.body.style.cursor = ''
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingOutline])
+
   const handleJumpHeading = useCallback(
-    (h: TocHeading) => {
-      const idx = headings.findIndex((item) => item.id === h.id)
+    (h: TocHeading, idxOverride?: number) => {
+      const idx = idxOverride ?? headings.findIndex((item) => item.id === h.id)
+      if (idx >= 0) setActiveHeadingIdx(idx)
       if (isRichMode && idx >= 0) {
         richRef.current?.jumpToHeadingIndex(idx)
         return
       }
-      const el = previewRef.current?.querySelector(`#${h.id}`)
-      el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      splitRef.current?.jumpToLine(h.line)
+      if (idx >= 0 && previewPaneRef.current) {
+        previewPaneRef.current.jumpToHeadingIndex(idx)
+      } else {
+        const el = previewRef.current?.querySelector(`#${h.id}`)
+        el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      if (viewMode === 'split') {
+        splitRef.current?.jumpToLine(h.line)
+      }
     },
-    [headings, isRichMode]
+    [headings, isRichMode, viewMode]
   )
 
   const handlePreviewClick = useCallback(
@@ -341,9 +498,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ⌘Z 撤销）`, 'success')
   }
 
-  const handleSubmitTag = async () => {
+  const handleSubmitTag = async (overrideName?: string) => {
     if (!note) return
-    const trimmed = tagInput.trim()
+    const trimmed = (overrideName ?? tagInput).trim()
     if (trimmed) await onAddTag(note.id, trimmed)
     setTagInput('')
     setAddingTag(false)
@@ -378,31 +535,91 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [isRichMode, note, onChangeContent, onToast]
   )
 
+  const handleAskAiWithSelection = useCallback(
+    (source: 'rich' | 'split', payload: SelectionAiPayload) => {
+      if (!note) return
+      aiSelectionSeqRef.current += 1
+      setAiSelectionRequest({
+        id: aiSelectionSeqRef.current,
+        noteId: note.id,
+        source,
+        action: payload.action,
+        text: payload.text,
+        from: payload.from,
+        to: payload.to
+      })
+      setAiEverOpened(true)
+      if (onOpenAiPanel) {
+        onOpenAiPanel()
+      } else if (!showAiPanel) {
+        onToggleAiPanel?.()
+      }
+    },
+    [note, onOpenAiPanel, onToggleAiPanel, showAiPanel]
+  )
+
+  const handleReplaceSelectionFromAi = useCallback(
+    (
+      markdown: string,
+      range: { noteId: string; source: 'rich' | 'split'; from: number; to: number }
+    ) => {
+      if (!note || note.isDeleted || note.id !== range.noteId) {
+        handleInsertMarkdownFromAi(markdown)
+        return
+      }
+      const trimmed = markdown.trim()
+      if (range.source === 'rich' && isRichMode && richRef.current) {
+        const ok = richRef.current.replaceRangeWithMarkdown(range.from, range.to, trimmed)
+        if (ok) {
+          setAiSelectionRequest(null)
+          onToast('已替换选中段落（支持 ⌘Z 撤销）', 'success')
+          return
+        }
+      } else if (range.source === 'split' && viewMode === 'split' && splitRef.current) {
+        splitRef.current.insertTextAtCursor(trimmed, range.from, range.to)
+        setAiSelectionRequest(null)
+        onToast('已替换选中内容（支持 ⌘Z 撤销）', 'success')
+        return
+      }
+      handleInsertMarkdownFromAi(markdown)
+    },
+    [handleInsertMarkdownFromAi, isRichMode, note, onToast, viewMode]
+  )
+
   const renderAiDrawer = () => (
-    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right">
-      <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
-        <AiAssistantPanel
-          note={note}
-          onClose={() => onToggleAiPanel?.()}
-          onOpenSettings={() => onOpenAiSettings?.()}
-          onInsertToNote={handleInsertMarkdownFromAi}
-          onCreateNoteFromAi={async (title, md) => {
-            if (onCreateNoteFromAi) {
-              await onCreateNoteFromAi(title, md)
-            }
-          }}
-          onToast={onToast}
-        />
-      </Suspense>
+    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false}>
+      {aiEverOpened && (
+        <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
+          <AiAssistantPanel
+            note={note}
+            selectionRequest={aiSelectionRequest}
+            onClearSelectionRequest={() => setAiSelectionRequest(null)}
+            onClose={() => onToggleAiPanel?.()}
+            onOpenSettings={() => onOpenAiSettings?.()}
+            onInsertToNote={handleInsertMarkdownFromAi}
+            onReplaceSelection={handleReplaceSelectionFromAi}
+            onCreateNoteFromAi={async (title, md) => {
+              if (onCreateNoteFromAi) {
+                await onCreateNoteFromAi(title, md)
+              }
+            }}
+            onToast={onToast}
+          />
+        </Suspense>
+      )}
     </SatinDrawer>
   )
 
+  const islandShellClass = sidebarCollapsed
+    ? 'flex-1 min-w-0 h-full bg-window relative overflow-hidden'
+    : 'flex-1 min-w-0 h-[calc(100%-16px)] my-2 mr-2 ml-0.5 rounded-[14px] border border-separator/85 mv-workspace-island relative overflow-hidden'
+
   if (!note) {
     return (
-      <main className="flex-1 h-full flex bg-window mv-ambient-hero overflow-hidden">
+      <main className={`${islandShellClass} flex mv-ambient-hero`}>
         <div className="flex-1 min-w-0 h-full flex flex-col">
           <div
-            className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between ${
+            className={`${sidebarCollapsed ? 'h-12' : 'h-10'} shrink-0 titlebar-drag border-b border-separator/50 flex items-center justify-between ${
               sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
             }`}
           >
@@ -504,7 +721,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }
 
   return (
-    <main className="flex-1 min-w-0 h-full flex flex-col bg-window relative">
+    <main className={`${islandShellClass} flex flex-col`}>
       <EditorHeader
         note={note}
         isMac={isMac}
@@ -521,7 +738,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleSidebar={onToggleSidebar}
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
         onViewModeChange={onViewModeChange}
-        onToggleOutline={() => setShowOutline((v) => !v)}
+        onToggleOutline={() => {
+          setShowOutline((v) => {
+            const next = !v
+            if (next) setOutlineEverOpened(true)
+            return next
+          })
+        }}
         onToggleAiPanel={onToggleAiPanel}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
@@ -629,274 +852,399 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
       {tabsBar}
 
-      <SatinCollapse
-        open={showFormatBar && viewMode !== 'preview' && !note.isDeleted}
-        unmountOnExit
-        className="shrink-0"
-      >
-        <FormatBar
-          active={isRichMode ? activeFormat : undefined}
-          onUndo={() => {
-            if (isRichMode) richRef.current?.undo()
-            else splitRef.current?.undo()
-          }}
-          onRedo={() => {
-            if (isRichMode) richRef.current?.redo()
-            else splitRef.current?.redo()
-          }}
-          onToggleHeading={(lvl) => {
-            if (isRichMode) richRef.current?.toggleHeading(lvl)
-            else splitRef.current?.linePrefix(`${'#'.repeat(lvl)} `)
-          }}
-          onToggleBold={() => {
-            if (isRichMode) richRef.current?.toggleBold()
-            else splitRef.current?.wrap('**', '**', '加粗')
-          }}
-          onToggleItalic={() => {
-            if (isRichMode) richRef.current?.toggleItalic()
-            else splitRef.current?.wrap('*', '*', '斜体')
-          }}
-          onToggleUnderline={() => {
-            if (isRichMode) richRef.current?.toggleUnderline()
-            else splitRef.current?.wrap('<u>', '</u>', '下划线')
-          }}
-          onToggleHighlight={() => {
-            if (isRichMode) richRef.current?.toggleHighlight()
-            else splitRef.current?.wrap('==', '==', '高亮')
-          }}
-          onToggleStrike={() => {
-            if (isRichMode) richRef.current?.toggleStrike()
-            else splitRef.current?.wrap('~~', '~~', '删除线')
-          }}
-          onToggleCode={() => {
-            if (isRichMode) richRef.current?.toggleCode()
-            else splitRef.current?.wrap('`', '`', 'code')
-          }}
-          onToggleBlockquote={() => {
-            if (isRichMode) richRef.current?.toggleBlockquote()
-            else splitRef.current?.linePrefix('> ')
-          }}
-          onToggleBulletList={() => {
-            if (isRichMode) richRef.current?.toggleBulletList()
-            else splitRef.current?.linePrefix('- ')
-          }}
-          onToggleOrderedList={() => {
-            if (isRichMode) richRef.current?.toggleOrderedList()
-            else splitRef.current?.linePrefix('1. ')
-          }}
-          onToggleTaskList={() => {
-            if (isRichMode) richRef.current?.toggleTaskList()
-            else splitRef.current?.linePrefix('- [ ] ')
-          }}
-        />
-      </SatinCollapse>
-
-      {note.isDeleted && (
-        <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
-          <span>此笔记位于废纸篓中（只读）</span>
-          <Button
-            variant="destructive"
-            size="sm"
-            icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            onClick={() => void onRestoreNote(note.id)}
-          >
-            放回原处
-          </Button>
-        </div>
-      )}
-
-      {note.isConflictCopy && !note.isDeleted && (
-        <div className="px-6 py-2 bg-warning-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-primary mv-slide-down">
-          <div className="flex items-center gap-2 min-w-0">
-            <AlertTriangle className="w-4 h-4 text-warning shrink-0" strokeWidth={1.75} />
-            <span className="truncate">多端同时编辑产生的冲突副本，可与原笔记对比处理</span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Button
-              variant="primary"
-              size="sm"
-              icon={<GitCompare className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => onOpenConflictCompare(note.id)}
-            >
-              对比
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => void onResolveConflict(note.id, 'keep_as_normal')}
-            >
-              保留为独立笔记
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Editorial Title & Single-Line Metadata (soft document-width divider instead of hard full-bleed bar) */}
-      <div className="shrink-0">
-        <div
-          className={
-            viewMode === 'split'
-              ? 'px-8 pt-6 pb-3.5 border-b border-separator/80'
-              : 'max-w-[760px] w-full mx-auto px-8 pt-7 pb-4 border-b border-separator/75'
-          }
+      {/* Main Workspace: Left Outline Drawer | Center Document Column | Right AI Drawer */}
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <SatinDrawer
+          open={showOutline}
+          widthPx={outlineWidth}
+          side="left"
+          dragging={draggingOutline}
+          unmountOnExit={false}
         >
-          <input
-            type="text"
-            disabled={note.isDeleted}
-            value={note.title}
-            onChange={(e) => onChangeTitle(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                if (isRichMode) richRef.current?.focus()
-                else splitRef.current?.focus()
+          {outlineEverOpened && (
+            <OutlinePanel
+              noteId={note.id}
+              noteTitle={note.title}
+              headings={headings}
+              activeHeadingIndex={activeHeadingIdx}
+              backlinks={backlinks}
+              onJumpHeading={handleJumpHeading}
+              onSelectNote={onSelectNote}
+              onClose={() => setShowOutline(false)}
+              onCopyWikiLink={
+                onCopyWikiLink
+                  ? () => onCopyWikiLink(note.title || '无标题笔记')
+                  : undefined
               }
-            }}
-            placeholder="无标题笔记"
-            className="w-full text-doc-title leading-[1.28] tracking-[-0.024em] bg-transparent text-primary placeholder:text-tertiary/70 focus:outline-none select-text"
-          />
-
-          <div className="mt-2.5 flex items-center flex-wrap gap-1.5 text-caption text-secondary">
-            <DropdownSelect
-              ariaLabel="选择所属文件夹"
-              disabled={note.isDeleted}
-              value={note.folderId || ''}
-              options={folderOptions}
-              leadingIcon={<FolderIcon className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              size="xs"
-              variant="ghost"
-              menuWidthClass="w-48"
-              className="-ml-2"
-              onChange={(val) => onChangeFolder(val || null)}
             />
+          )}
+        </SatinDrawer>
 
-            <span className="text-tertiary/60">·</span>
-            <span className="text-tertiary tabular-nums">{formatRelativeTime(note.updatedAt)}编辑</span>
+        {showOutline && (
+          <div
+            title="拖拽调整大纲宽度"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              outlineDragRef.current = { startX: e.clientX, startWidth: outlineWidth }
+              setDraggingOutline(true)
+            }}
+            className={`pane-resizer ${draggingOutline ? 'dragging' : ''}`}
+          />
+        )}
 
-            {note.tags.length > 0 && <span className="text-tertiary/60">·</span>}
-
-            {note.tags.map((tag) => (
-              <span
-                key={tag.id}
-                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[5px] bg-subtle/80 border border-separator/75 text-secondary text-caption hover:border-separator-strong transition-colors"
+        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+          <SatinCollapse
+            open={showFormatBar && viewMode !== 'preview' && !note.isDeleted}
+            unmountOnExit
+            className="shrink-0"
+          >
+            <FormatBar
+              active={isRichMode ? activeFormat : undefined}
+              onUndo={() => {
+                if (isRichMode) richRef.current?.undo()
+                else splitRef.current?.undo()
+              }}
+              onRedo={() => {
+                if (isRichMode) richRef.current?.redo()
+                else splitRef.current?.redo()
+              }}
+              onToggleHeading={(lvl) => {
+                if (isRichMode) richRef.current?.toggleHeading(lvl)
+                else splitRef.current?.linePrefix(`${'#'.repeat(lvl)} `)
+              }}
+              onToggleBold={() => {
+                if (isRichMode) richRef.current?.toggleBold()
+                else splitRef.current?.wrap('**', '**', '加粗')
+              }}
+              onToggleItalic={() => {
+                if (isRichMode) richRef.current?.toggleItalic()
+                else splitRef.current?.wrap('*', '*', '斜体')
+              }}
+              onToggleUnderline={() => {
+                if (isRichMode) richRef.current?.toggleUnderline()
+                else splitRef.current?.wrap('<u>', '</u>', '下划线')
+              }}
+              onToggleHighlight={() => {
+                if (isRichMode) richRef.current?.toggleHighlight()
+                else splitRef.current?.wrap('==', '==', '高亮')
+              }}
+              onToggleStrike={() => {
+                if (isRichMode) richRef.current?.toggleStrike()
+                else splitRef.current?.wrap('~~', '~~', '删除线')
+              }}
+              onToggleCode={() => {
+                if (isRichMode) richRef.current?.toggleCode()
+                else splitRef.current?.wrap('`', '`', 'code')
+              }}
+              onToggleBlockquote={() => {
+                if (isRichMode) richRef.current?.toggleBlockquote()
+                else splitRef.current?.linePrefix('> ')
+              }}
+              onToggleBulletList={() => {
+                if (isRichMode) richRef.current?.toggleBulletList()
+                else splitRef.current?.linePrefix('- ')
+              }}
+              onToggleOrderedList={() => {
+                if (isRichMode) richRef.current?.toggleOrderedList()
+                else splitRef.current?.linePrefix('1. ')
+              }}
+              onToggleTaskList={() => {
+                if (isRichMode) richRef.current?.toggleTaskList()
+                else splitRef.current?.linePrefix('- [ ] ')
+              }}
+            />
+          </SatinCollapse>
+          {note.isDeleted && (
+            <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
+              <span>此笔记位于废纸篓中（只读）</span>
+              <Button
+                variant="destructive"
+                size="sm"
+                icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => void onRestoreNote(note.id)}
               >
-                <span className="text-tertiary">#</span>
-                <span>{tag.name}</span>
-                {!note.isDeleted && (
-                  <button
-                    type="button"
-                    aria-label={`移除标签 ${tag.name}`}
-                    onClick={() => void onRemoveTag(note.id, tag.id)}
-                    className="text-tertiary hover:text-danger transition-colors"
-                  >
-                    <X className="w-3 h-3" strokeWidth={1.75} />
-                  </button>
-                )}
-              </span>
-            ))}
+                放回原处
+              </Button>
+            </div>
+          )}
 
-            {!note.isDeleted &&
-              (addingTag ? (
-                <input
-                  autoFocus
-                  value={tagInput}
-                  onChange={(e) => setTagInput(e.target.value)}
-                  onBlur={() => void handleSubmitTag()}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    if (e.key === 'Enter') void handleSubmitTag()
-                    if (e.key === 'Escape') {
-                      setAddingTag(false)
-                      setTagInput('')
-                    }
-                  }}
-                  placeholder="输入标签"
-                  className="w-24 px-2 py-0.5 text-caption rounded-[5px] border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
-                />
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setAddingTag(true)}
-                  className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-[5px] text-caption text-tertiary hover:text-accent hover:bg-subtle transition-colors"
+          {note.isConflictCopy && !note.isDeleted && (
+            <div className="px-6 py-2 bg-warning-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-primary mv-slide-down">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-warning shrink-0" strokeWidth={1.75} />
+                <span className="truncate">多端同时编辑产生的冲突副本，可与原笔记对比处理</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<GitCompare className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => onOpenConflictCompare(note.id)}
                 >
-                  <Plus className="w-3 h-3" strokeWidth={1.85} />
-                  <span>标签</span>
-                </button>
-              ))}
+                  对比
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void onResolveConflict(note.id, 'keep_as_normal')}
+                >
+                  保留为独立笔记
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* Clean Borderless Editorial Title & Pill Metadata Strip */}
+          <div className="shrink-0">
+            <div
+              className={
+                viewMode === 'split'
+                  ? 'px-8 pt-6 pb-2.5'
+                  : 'max-w-[760px] w-full mx-auto px-8 pt-7 pb-2.5'
+              }
+            >
+              <input
+                type="text"
+                disabled={note.isDeleted}
+                value={note.title}
+                onChange={(e) => onChangeTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Enter') {
+                    e.preventDefault()
+                    if (isRichMode) richRef.current?.focus()
+                    else splitRef.current?.focus()
+                  }
+                }}
+                placeholder="无标题笔记"
+                className="w-full text-[28px] font-bold leading-[1.24] tracking-[-0.028em] bg-transparent text-primary placeholder:text-tertiary/65 focus:outline-none select-text"
+              />
+
+              <div className="mt-2.5 flex items-center flex-wrap gap-1.5 text-caption text-secondary">
+                <DropdownSelect
+                  ariaLabel="选择所属文件夹"
+                  disabled={note.isDeleted}
+                  value={note.folderId || ''}
+                  options={folderOptions}
+                  searchable={folders.length >= 6}
+                  searchPlaceholder="搜索文件夹…"
+                  leadingIcon={<FolderIcon className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  size="xs"
+                  variant="ghost"
+                  menuWidthClass="w-60"
+                  className="-ml-1.5 rounded-full bg-subtle/60 hover:bg-subtle px-2"
+                  onChange={(val) => onChangeFolder(val || null)}
+                />
+
+                <span className="px-2 py-0.5 rounded-full bg-subtle/50 text-tertiary tabular-nums">
+                  {formatRelativeTime(note.updatedAt)}编辑
+                </span>
+
+                {note.tags.map((tag) => (
+                  <span
+                    key={tag.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle/75 border border-separator/60 text-secondary text-caption hover:border-separator-strong transition-colors"
+                  >
+                    {onSelectTag ? (
+                      <button
+                        type="button"
+                        title={`按标签 #${tag.name} 筛选侧边栏`}
+                        onClick={() => onSelectTag(tag.id)}
+                        className="inline-flex items-center gap-0.5 hover:text-accent transition-colors"
+                      >
+                        <span className="text-tertiary">#</span>
+                        <span>{tag.name}</span>
+                      </button>
+                    ) : (
+                      <>
+                        <span className="text-tertiary">#</span>
+                        <span>{tag.name}</span>
+                      </>
+                    )}
+                    {!note.isDeleted && (
+                      <button
+                        type="button"
+                        aria-label={`移除标签 ${tag.name}`}
+                        onClick={() => void onRemoveTag(note.id, tag.id)}
+                        className="text-tertiary hover:text-danger transition-colors"
+                      >
+                        <X className="w-3 h-3" strokeWidth={1.75} />
+                      </button>
+                    )}
+                  </span>
+                ))}
+
+                {!note.isDeleted &&
+                  (addingTag ? (
+                    <div className="relative inline-flex items-center">
+                      <input
+                        autoFocus
+                        value={tagInput}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        onBlur={() => void handleSubmitTag()}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (e.key === 'ArrowDown' && tagPickerOptions.length > 0) {
+                            e.preventDefault()
+                            setTagHighlightIdx((i) => (i + 1) % tagPickerOptions.length)
+                            return
+                          }
+                          if (e.key === 'ArrowUp' && tagPickerOptions.length > 0) {
+                            e.preventDefault()
+                            setTagHighlightIdx(
+                              (i) => (i - 1 + tagPickerOptions.length) % tagPickerOptions.length
+                            )
+                            return
+                          }
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            const chosen = tagPickerOptions[tagHighlightIdx]
+                            if (chosen) {
+                              void handleSubmitTag(chosen.name)
+                            } else {
+                              void handleSubmitTag()
+                            }
+                            return
+                          }
+                          if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setAddingTag(false)
+                            setTagInput('')
+                          }
+                        }}
+                        placeholder="选择或新建标签"
+                        className="w-28 px-2 py-0.5 text-caption rounded-[5px] border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                      />
+                      {tagPickerOptions.length > 0 && (
+                        <div
+                          role="listbox"
+                          aria-label="已有标签建议"
+                          className="absolute left-0 top-full mt-1.5 z-40 w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/98 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
+                        >
+                          {tagPickerOptions.map((opt, idx) => {
+                            const active = idx === tagHighlightIdx
+                            return (
+                              <button
+                                key={`${opt.kind}:${opt.name}`}
+                                type="button"
+                                role="option"
+                                aria-selected={active}
+                                onMouseDown={(e) => e.preventDefault()}
+                                onMouseEnter={() => setTagHighlightIdx(idx)}
+                                onClick={() => void handleSubmitTag(opt.name)}
+                                className={`w-full h-7 px-2 rounded-lg text-left text-caption flex items-center justify-between gap-2 transition-colors ${
+                                  active
+                                    ? 'bg-accent-soft text-accent font-medium'
+                                    : 'text-primary hover:bg-subtle'
+                                }`}
+                              >
+                                <span className="truncate flex items-center gap-1 min-w-0">
+                                  {opt.kind === 'create' ? (
+                                    <>
+                                      <Plus className="w-3 h-3 shrink-0" strokeWidth={2} />
+                                      <span className="truncate">创建 #{opt.name}</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="text-tertiary">#</span>
+                                      <span className="truncate">{opt.name}</span>
+                                    </>
+                                  )}
+                                </span>
+                                {typeof opt.count === 'number' && opt.count > 0 && (
+                                  <span className="text-caption font-mono text-tertiary tabular-nums shrink-0">
+                                    {opt.count}
+                                  </span>
+                                )}
+                              </button>
+                            )
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAddingTag(true)}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-caption text-tertiary hover:text-accent hover:bg-subtle/80 transition-colors"
+                    >
+                      <Plus className="w-3 h-3" strokeWidth={1.85} />
+                      <span>标签</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Editor Canvas */}
+          <div
+            className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
+            style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
+          >
+            {viewMode === 'edit' && (
+              <RichMarkdownEditor
+                ref={richRef}
+                note={note}
+                isDark={isDark}
+                showFormatBar={showFormatBar}
+                typewriterMode={typewriterMode}
+                paragraphFocus={paragraphFocus}
+                trackActiveHeading={showOutline}
+                onActiveHeadingChange={setActiveHeadingIdx}
+                onHeadingsChange={handleRichHeadingsChange}
+                onDirty={onDirty}
+                onChangeContent={onChangeContent}
+                onOpenWikiLink={(title) => void onOpenWikiLink(title)}
+                onOpenImageLightbox={(src) => setLightboxSrc(src)}
+                onPickImage={() => void handlePickImage()}
+                onOpenTableModal={() => setTableModalOpen(true)}
+                onActiveFormatChange={setActiveFormat}
+                onAskAiWithSelection={(payload) => handleAskAiWithSelection('rich', payload)}
+                onToast={onToast}
+              />
+            )}
+
+            {viewMode === 'split' && (
+              <Suspense fallback={<div className="flex-1 basis-1/2 bg-window border-r border-separator" />}>
+                <SplitCodeEditor
+                  ref={splitRef}
+                  note={note}
+                  isDark={isDark}
+                  previewRef={previewRef}
+                  onOpenTableModal={() => setTableModalOpen(true)}
+                  onPickImage={(f, t) => void handlePickImage(f, t)}
+                  onChangeContent={onChangeContent}
+                  onAskAiWithSelection={(payload) => handleAskAiWithSelection('split', payload)}
+                  onToast={onToast}
+                />
+              </Suspense>
+            )}
+
+            {viewMode !== 'edit' && (
+              <Suspense
+                fallback={
+                  <div
+                    className={`h-full flex-1 ${viewMode === 'split' ? 'basis-1/2 bg-list' : 'bg-window'}`}
+                  />
+                }
+              >
+                <PreviewPane
+                  ref={previewPaneRef}
+                  note={note}
+                  isDark={isDark}
+                  isSplit={viewMode === 'split'}
+                  previewRef={previewRef}
+                  trackActiveHeading={showOutline}
+                  onActiveHeadingChange={setActiveHeadingIdx}
+                  onClick={(e) => void handlePreviewClick(e)}
+                  onOpenTemplates={onOpenTemplates}
+                  onOpenTableModal={() => setTableModalOpen(true)}
+                  onHeadingsChange={handlePreviewHeadingsChange}
+                />
+              </Suspense>
+            )}
           </div>
         </div>
-      </div>
-
-      {/* Main Workspace */}
-      <div
-        className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
-        style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
-      >
-        {viewMode === 'edit' && (
-          <RichMarkdownEditor
-            ref={richRef}
-            note={note}
-            isDark={isDark}
-            showFormatBar={showFormatBar}
-            typewriterMode={typewriterMode}
-            paragraphFocus={paragraphFocus}
-            onDirty={onDirty}
-            onChangeContent={onChangeContent}
-            onOpenWikiLink={(title) => void onOpenWikiLink(title)}
-            onOpenImageLightbox={(src) => setLightboxSrc(src)}
-            onPickImage={() => void handlePickImage()}
-            onOpenTableModal={() => setTableModalOpen(true)}
-            onActiveFormatChange={setActiveFormat}
-            onToast={onToast}
-          />
-        )}
-
-        {viewMode === 'split' && (
-          <Suspense fallback={<div className="flex-1 basis-1/2 bg-window border-r border-separator" />}>
-            <SplitCodeEditor
-              ref={splitRef}
-              note={note}
-              isDark={isDark}
-              previewRef={previewRef}
-              onOpenTableModal={() => setTableModalOpen(true)}
-              onPickImage={(f, t) => void handlePickImage(f, t)}
-              onChangeContent={onChangeContent}
-              onToast={onToast}
-            />
-          </Suspense>
-        )}
-
-        {viewMode !== 'edit' && (
-          <Suspense
-            fallback={
-              <div
-                className={`h-full flex-1 ${viewMode === 'split' ? 'basis-1/2 bg-list' : 'bg-window'}`}
-              />
-            }
-          >
-            <PreviewPane
-              note={note}
-              isDark={isDark}
-              isSplit={viewMode === 'split'}
-              previewRef={previewRef}
-              onClick={(e) => void handlePreviewClick(e)}
-              onOpenTemplates={onOpenTemplates}
-              onOpenTableModal={() => setTableModalOpen(true)}
-              onHeadingsChange={setPreviewHeadings}
-            />
-          </Suspense>
-        )}
-
-        <SatinDrawer open={showOutline} widthPx={240} side="right">
-          <OutlinePanel
-            noteTitle={note.title}
-            headings={headings}
-            backlinks={backlinks}
-            onJumpHeading={handleJumpHeading}
-            onSelectNote={onSelectNote}
-          />
-        </SatinDrawer>
 
         {renderAiDrawer()}
       </div>
@@ -905,6 +1253,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         wordCount={note.wordCount}
         contentMd={note.contentMd}
         saving={saving}
+        saveFailed={saveFailed}
+        onRetrySave={onRetrySave}
         sidebarCollapsed={sidebarCollapsed}
         typewriterMode={viewMode === 'edit' && typewriterMode}
         paragraphFocus={viewMode === 'edit' && paragraphFocus}

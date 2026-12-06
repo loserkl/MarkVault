@@ -1,13 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import { Sparkles, Bookmark } from 'lucide-react'
+import { Sparkles, Bookmark, Search, FilePlus2, CornerDownLeft, X } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { getNoteTemplates, type NoteTemplate } from '../data/templates'
-import { Sheet } from '../ui'
+import { Button, Sheet } from '../ui'
 
 interface TemplateModalProps {
   open: boolean
   onClose: () => void
   onSelectTemplate: (tpl: NoteTemplate) => void
+  canInsertToCurrent?: boolean
+  onInsertTemplate?: (tpl: NoteTemplate) => void
 }
 
 /**
@@ -321,15 +323,20 @@ TemplatePreviewCanvas.displayName = 'TemplatePreviewCanvas'
 export const TemplateModal: React.FC<TemplateModalProps> = ({
   open,
   onClose,
-  onSelectTemplate
+  onSelectTemplate,
+  canInsertToCurrent = false,
+  onInsertTemplate
 }) => {
   const builtinTemplates = useMemo(() => getNoteTemplates(), [])
   const [customNotes, setCustomNotes] = useState<Note[]>([])
   const [activeCategory, setActiveCategory] = useState<string>('全部')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [selectedId, setSelectedId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!open) return
     setActiveCategory('全部')
+    setSearchQuery('')
     void window.api
       .listCustomTemplates()
       .then(setCustomNotes)
@@ -364,83 +371,224 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
   }, [customTemplates.length, builtinTemplates])
 
   const visibleTemplates = useMemo(() => {
-    if (activeCategory === '全部') return allTemplates
-    return allTemplates.filter((t) => t.category === activeCategory)
-  }, [allTemplates, activeCategory])
+    const q = searchQuery.trim().toLowerCase()
+    return allTemplates.filter((t) => {
+      if (activeCategory !== '全部' && t.category !== activeCategory) return false
+      if (!q) return true
+      return (
+        t.name.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q) ||
+        t.category.toLowerCase().includes(q) ||
+        t.tags.some((tag) => tag.toLowerCase().includes(q))
+      )
+    })
+  }, [allTemplates, activeCategory, searchQuery])
+
+  const selectedTemplate = useMemo(() => {
+    if (visibleTemplates.length === 0) return null
+    return visibleTemplates.find((t) => t.id === selectedId) || visibleTemplates[0]
+  }, [visibleTemplates, selectedId])
+
+  const handleUseNew = (tpl: NoteTemplate) => {
+    onSelectTemplate(tpl)
+    onClose()
+  }
+
+  const handleInsert = (tpl: NoteTemplate) => {
+    if (!onInsertTemplate) return
+    onInsertTemplate(tpl)
+    onClose()
+  }
 
   return (
     <Sheet
       open={open}
       title="模板配方库"
-      subtitle="精研内置写作结构 + 个人同步模板（任意笔记右上角「更多操作」可一键存为模板）"
+      subtitle="单击预览模板结构，双击或点击右侧按钮立即创建 / 插入到当前笔记"
       icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-4xl"
+      widthClass="max-w-5xl"
       onClose={onClose}
     >
-      {/* Editorial Underline Category Tabs */}
-      <div className="px-5 border-b border-separator bg-window flex items-center gap-5 overflow-x-auto mv-thin-scroll shrink-0">
-        {categories.map((cat) => {
-          const active = activeCategory === cat
-          return (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setActiveCategory(cat)}
-              className={`relative py-2.5 text-footnote transition-colors duration-150 shrink-0 select-none ${
-                active ? 'text-primary font-semibold' : 'text-secondary hover:text-primary'
-              }`}
-            >
-              <span>{cat}</span>
-              {cat === '我的模板' && customTemplates.length > 0 && (
-                <span className="ml-1 text-caption text-tertiary tabular-nums">
-                  {customTemplates.length}
-                </span>
-              )}
-              <span
-                aria-hidden="true"
-                className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-all duration-200 ${
-                  active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+      {/* Editorial Underline Category Tabs + Quick Search */}
+      <div className="px-5 border-b border-separator bg-window flex items-center justify-between gap-4 shrink-0">
+        <div className="flex items-center gap-5 overflow-x-auto mv-thin-scroll min-w-0">
+          {categories.map((cat) => {
+            const active = activeCategory === cat
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setActiveCategory(cat)}
+                className={`relative py-2.5 text-footnote transition-colors duration-150 shrink-0 select-none ${
+                  active ? 'text-primary font-semibold' : 'text-secondary hover:text-primary'
                 }`}
-              />
+              >
+                <span>{cat}</span>
+                {cat === '我的模板' && customTemplates.length > 0 && (
+                  <span className="ml-1 text-caption text-tertiary tabular-nums">
+                    {customTemplates.length}
+                  </span>
+                )}
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-all duration-200 ${
+                    active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
+                  }`}
+                />
+              </button>
+            )
+          })}
+        </div>
+
+        <div className="relative w-44 sm:w-52 shrink-0 my-1.5">
+          <Search
+            className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            strokeWidth={1.8}
+          />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="筛选模板…"
+            className="w-full h-7 pl-8 pr-7 rounded-lg bg-subtle/80 border border-separator focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              aria-label="清空模板搜索"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-tertiary hover:text-primary"
+            >
+              <X className="w-3 h-3" strokeWidth={2} />
             </button>
-          )
-        })}
+          )}
+        </div>
       </div>
 
-      {/* Satin 3-Column Visual Preview Recipe Showcase */}
-      <div
-        key={activeCategory}
-        className="p-5 overflow-y-auto mv-thin-scroll max-h-[68vh] bg-list grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 mv-stagger"
-      >
-        {visibleTemplates.map((tpl) => {
-          const isCustom = tpl.category === '我的模板'
-          return (
-            <button
-              key={tpl.id}
-              type="button"
-              onClick={() => {
-                onSelectTemplate(tpl)
-                onClose()
-              }}
-              className="group text-left p-3 rounded-2xl mv-satin-card flex flex-col gap-3"
-            >
-              <TemplatePreviewCanvas
-                templateId={tpl.id}
-                isCustom={isCustom}
-                category={tpl.category}
-              />
+      {/* 2-Pane Showcase: Template Cards Grid + Live Markdown Preview */}
+      <div className="flex flex-col lg:flex-row max-h-[68vh] min-h-[420px] bg-list overflow-hidden">
+        <div
+          key={`${activeCategory}:${searchQuery}`}
+          className="flex-1 min-w-0 p-4 overflow-y-auto mv-thin-scroll"
+        >
+          {visibleTemplates.length === 0 ? (
+            <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-footnote text-tertiary gap-1.5">
+              <span>未找到匹配「{searchQuery}」的模板</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('')
+                  setActiveCategory('全部')
+                }}
+                className="text-caption text-accent hover:underline"
+              >
+                查看全部模板
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mv-stagger">
+              {visibleTemplates.map((tpl) => {
+                const isCustom = tpl.category === '我的模板'
+                const isSelected = selectedTemplate?.id === tpl.id
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => setSelectedId(tpl.id)}
+                    onDoubleClick={() => handleUseNew(tpl)}
+                    className={`group text-left p-3 rounded-2xl mv-satin-card flex flex-col gap-2.5 transition-all ${
+                      isSelected ? 'ring-2 ring-accent/45 border-accent/70 bg-window' : ''
+                    }`}
+                  >
+                    <TemplatePreviewCanvas
+                      templateId={tpl.id}
+                      isCustom={isCustom}
+                      category={tpl.category}
+                    />
 
-              <div className="px-1 pb-0.5 space-y-1">
-                <div className="text-body font-semibold text-primary tracking-tight truncate">
-                  {tpl.name}
-                </div>
-                <p className="text-caption text-secondary leading-relaxed line-clamp-2">
-                  {tpl.description}
-                </p>
+                    <div className="px-1 pb-0.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-body font-semibold text-primary tracking-tight truncate">
+                          {tpl.name}
+                        </span>
+                        {isSelected && (
+                          <span className="text-[11px] text-accent font-medium shrink-0">
+                            双击创建
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-caption text-secondary leading-relaxed line-clamp-2">
+                        {tpl.description}
+                      </p>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right Preview & Action Pane */}
+        {selectedTemplate && (
+          <aside className="w-full lg:w-[320px] shrink-0 border-t lg:border-t-0 lg:border-l border-separator bg-window flex flex-col">
+            <div className="px-4 py-3 border-b border-separator/80 space-y-1.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="text-body font-semibold text-primary truncate">
+                  {selectedTemplate.name}
+                </h4>
+                <span className="px-1.5 py-0.5 rounded-sm bg-subtle text-caption text-tertiary shrink-0">
+                  {selectedTemplate.category}
+                </span>
               </div>
-            </button>
-          )
-        })}
+              <p className="text-caption text-secondary leading-relaxed">
+                {selectedTemplate.description}
+              </p>
+              {selectedTemplate.tags.length > 0 && (
+                <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                  {selectedTemplate.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-1.5 py-0.5 rounded-sm bg-subtle border border-separator/70 text-[11px] text-secondary"
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar/40">
+              <div className="text-[11px] font-medium text-tertiary uppercase tracking-wider mb-2">
+                Markdown 结构预览
+              </div>
+              <pre className="font-mono text-caption text-secondary whitespace-pre-wrap break-words leading-relaxed select-text">
+                {selectedTemplate.contentMd.trim()}
+              </pre>
+            </div>
+
+            <div className="p-3.5 border-t border-separator bg-window flex items-center gap-2 shrink-0">
+              <Button
+                variant="primary"
+                size="md"
+                className="flex-1 justify-center"
+                icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                onClick={() => handleUseNew(selectedTemplate)}
+              >
+                新建笔记
+              </Button>
+              {canInsertToCurrent && onInsertTemplate && (
+                <Button
+                  variant="secondary"
+                  size="md"
+                  icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  onClick={() => handleInsert(selectedTemplate)}
+                >
+                  插入当前
+                </Button>
+              )}
+            </div>
+          </aside>
+        )}
       </div>
     </Sheet>
   )

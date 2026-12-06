@@ -7,6 +7,7 @@ files:
   - '!**/.vscode/*'
   - '!src/*'
   - '!tests/*'
+  - '!test/**'
   - '!scripts/*'
   - '!build/*'
   - '!electron.vite.config.{js,ts,mjs,cjs}'

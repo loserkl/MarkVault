@@ -20,8 +20,10 @@ import {
   handleContainerEnter,
   handleContainerModEnter,
   insertContainerCard,
+  isolateSelectionForBlockFormat,
   selectAncestorContentFirst
 } from '../src/renderer/src/components/editor/blockKeymap'
+import { serializeProseMirrorDocToMarkdown } from '../src/renderer/src/components/editor/markdownBridge'
 
 const TestCallout = Node.create({
   name: 'callout',
@@ -348,5 +350,137 @@ describe('Rich Editor Block Keymap & Cursor Stability', () => {
     expect(continueAfterNode(h.editor, 0)).toBe(true)
     expect(h.getState().doc.childCount).toBe(4)
     expect(h.getState().doc.child(1).type.name).toBe('paragraph')
+  })
+
+  it('isolateSelectionForBlockFormat: selecting line 1 of a <br>-joined paragraph only formats line 1 (exact H2 bug repro)', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('paragraph', null, [
+        schema.text('1231321313'),
+        schema.node('hardBreak'),
+        schema.text('12312313')
+      ])
+    ])
+    // Select ONLY "1231321313" (positions 1..11)
+    let state = EditorState.create({
+      schema,
+      doc,
+      selection: TextSelection.create(doc, 1, 11)
+    })
+
+    const tr = state.tr
+    expect(isolateSelectionForBlockFormat(tr, state)).toBe(true)
+    // Apply H2 to the isolated selection in the same atomic transaction
+    tr.setBlockType(tr.selection.from, tr.selection.to, schema.nodes.heading, { level: 2 })
+    state = state.apply(tr)
+
+    expect(state.doc.childCount).toBe(2)
+    expect(state.doc.child(0).type.name).toBe('heading')
+    expect(state.doc.child(0).attrs.level).toBe(2)
+    expect(state.doc.child(0).textContent).toBe('1231321313')
+    expect(state.doc.child(1).type.name).toBe('paragraph')
+    expect(state.doc.child(1).textContent).toBe('12312313')
+    expect(serializeProseMirrorDocToMarkdown(state.doc)).toBe('## 1231321313\n\n12312313')
+  })
+
+  it('isolateSelectionForBlockFormat: collapsed cursor inside <br>-joined paragraph only isolates the current visual line', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('paragraph', null, [
+        schema.text('line1'),
+        schema.node('hardBreak'),
+        schema.text('line2')
+      ])
+    ])
+    // Cursor inside "line2" (1 + 5 + 1 + 2 = 9)
+    let state = EditorState.create({
+      schema,
+      doc,
+      selection: TextSelection.create(doc, 9)
+    })
+
+    const tr = state.tr
+    expect(isolateSelectionForBlockFormat(tr, state)).toBe(true)
+    tr.setBlockType(tr.selection.from, tr.selection.to, schema.nodes.heading, { level: 2 })
+    state = state.apply(tr)
+
+    expect(state.doc.childCount).toBe(2)
+    expect(state.doc.child(0).type.name).toBe('paragraph')
+    expect(state.doc.child(0).textContent).toBe('line1')
+    expect(state.doc.child(1).type.name).toBe('heading')
+    expect(state.doc.child(1).textContent).toBe('line2')
+  })
+
+  it('isolateSelectionForBlockFormat: partial substring selection inside a single paragraph splits cleanly before & after', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('paragraph', null, [schema.text('hello world again')])
+    ])
+    // Select only "world" (positions 7..12)
+    let state = EditorState.create({
+      schema,
+      doc,
+      selection: TextSelection.create(doc, 7, 12)
+    })
+
+    const tr = state.tr
+    expect(isolateSelectionForBlockFormat(tr, state)).toBe(true)
+    tr.setBlockType(tr.selection.from, tr.selection.to, schema.nodes.heading, { level: 2 })
+    state = state.apply(tr)
+
+    expect(state.doc.childCount).toBe(3)
+    expect(state.doc.child(0).type.name).toBe('paragraph')
+    expect(state.doc.child(0).textContent).toBe('hello ')
+    expect(state.doc.child(1).type.name).toBe('heading')
+    expect(state.doc.child(1).textContent).toBe('world')
+    expect(state.doc.child(2).type.name).toBe('paragraph')
+    expect(state.doc.child(2).textContent).toBe(' again')
+  })
+
+  it('isolateSelectionForBlockFormat: multi-block selection landing mid-block splits only unselected outer halves, and full-block selection is a no-op', () => {
+    // 1. Multi-block mid-sentence selection
+    const multiDoc = schema.node('doc', null, [
+      schema.node('paragraph', null, [schema.text('aaa bbb')]),
+      schema.node('paragraph', null, [schema.text('ccc ddd')])
+    ])
+    // Select "bbb" through "ccc": pos 5 (before 'b') .. pos 13 (after 'ccc')
+    let multiState = EditorState.create({
+      schema,
+      doc: multiDoc,
+      selection: TextSelection.create(multiDoc, 5, 13)
+    })
+    const tr = multiState.tr
+    expect(isolateSelectionForBlockFormat(tr, multiState)).toBe(true)
+    tr.setBlockType(tr.selection.from, tr.selection.to, schema.nodes.heading, { level: 3 })
+    multiState = multiState.apply(tr)
+
+    expect(multiState.doc.childCount).toBe(4)
+    expect(multiState.doc.child(0).type.name).toBe('paragraph')
+    expect(multiState.doc.child(0).textContent).toBe('aaa ')
+    expect(multiState.doc.child(1).type.name).toBe('heading')
+    expect(multiState.doc.child(1).textContent).toBe('bbb')
+    expect(multiState.doc.child(2).type.name).toBe('heading')
+    expect(multiState.doc.child(2).textContent).toBe('ccc')
+    expect(multiState.doc.child(3).type.name).toBe('paragraph')
+    expect(multiState.doc.child(3).textContent).toBe(' ddd')
+
+    // 2. Full block selected -> returns false (does not create empty sibling nodes)
+    const fullDoc = schema.node('doc', null, [
+      schema.node('paragraph', null, [schema.text('whole line')])
+    ])
+    const fullState = EditorState.create({
+      schema,
+      doc: fullDoc,
+      selection: TextSelection.create(fullDoc, 1, 11)
+    })
+    expect(isolateSelectionForBlockFormat(fullState.tr, fullState)).toBe(false)
+  })
+
+  it('serializeProseMirrorDocToMarkdown flattens any stray hardBreak inside heading into single-line ATX markdown', () => {
+    const doc = schema.node('doc', null, [
+      schema.node('heading', { level: 2 }, [
+        schema.text('Part A'),
+        schema.node('hardBreak'),
+        schema.text('Part B')
+      ])
+    ])
+    expect(serializeProseMirrorDocToMarkdown(doc)).toBe('## Part A Part B')
   })
 })

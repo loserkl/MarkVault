@@ -27,7 +27,7 @@ const SYNTAX_EXAMPLES = [
   {
     name: '各级标题',
     syntax: '# 一级标题\n## 二级标题\n### 三级标题',
-    desc: '右侧大纲会自动生成可点击目录',
+    desc: '左侧文档目录面板会自动生成可点击大纲',
     snippet: '\n## 新章节标题\n\n在这里书写内容…\n'
   },
   {
@@ -80,26 +80,51 @@ const SYNTAX_EXAMPLES = [
   }
 ]
 
-const SHORTCUT_ITEMS = [
-  ['新建笔记', 'Mod+N'],
-  ['全库搜索 / 命令面板', 'Mod+K'],
-  ['AI 写作助手', 'Mod+J'],
-  ['查找与替换', 'Mod+F'],
-  ['切换写作视图', 'Mod+1'],
-  ['切换双栏视图', 'Mod+2'],
-  ['切换阅读视图', 'Mod+3'],
-  ['专注模式', 'Mod+\\'],
-  ['上移当前段落 / 列表项', 'Alt+↑'],
-  ['下移当前段落 / 列表项', 'Alt+↓'],
-  ['立即同步', 'Mod+Shift+S'],
-  ['偏好设置', 'Mod+,'],
-  ['快捷键说明', 'Mod+/'],
-  ['加粗', 'Mod+B'],
-  ['斜体', 'Mod+I'],
-  ['行内代码', 'Mod+E'],
-  ['高亮', 'Mod+Shift+H'],
-  ['删除线', 'Mod+Shift+X'],
-  ['插入待办', 'Mod+L']
+const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
+  {
+    title: '全局与效率',
+    items: [
+      ['新建笔记', 'Mod+N'],
+      ['全库搜索 / 命令面板', 'Mod+K'],
+      ['AI 写作助手', 'Mod+J'],
+      ['打开今日日记', 'Mod+Shift+D'],
+      ['日程与定时提醒', 'Mod+Shift+T'],
+      ['呼出 / 收起桌面小工具', 'Alt+Shift+Space'],
+      ['立即同步到 Git', 'Mod+Shift+S'],
+      ['偏好设置', 'Mod+,'],
+      ['快捷键与使用指南', 'Mod+/']
+    ]
+  },
+  {
+    title: '视图、标签与导航',
+    items: [
+      ['写作视图（所见即所得）', 'Mod+1'],
+      ['源码分栏视图', 'Mod+2'],
+      ['纯净阅读视图', 'Mod+3'],
+      ['专注模式（隐藏 / 显示侧边栏）', 'Mod+\\'],
+      ['后退到上一篇笔记', 'Mod+['],
+      ['前进到下一篇笔记', 'Mod+]'],
+      ['切换上一个 / 下一个标签', 'Ctrl+Tab'],
+      ['关闭当前标签', 'Mod+W']
+    ]
+  },
+  {
+    title: '写作与编辑',
+    items: [
+      ['页内查找', 'Mod+F'],
+      ['页内查找并替换', 'Mod+Alt+F'],
+      ['加粗', 'Mod+B'],
+      ['斜体', 'Mod+I'],
+      ['行内代码', 'Mod+E'],
+      ['插入代码块', 'Mod+Shift+C'],
+      ['插入 / 编辑超链接', 'Mod+Shift+K'],
+      ['高亮文字', 'Mod+Shift+H'],
+      ['删除线', 'Mod+Shift+X'],
+      ['插入待办清单', 'Mod+L'],
+      ['上移当前段落 / 列表项', 'Alt+↑'],
+      ['下移当前段落 / 列表项', 'Alt+↓']
+    ]
+  }
 ]
 
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
@@ -149,27 +174,28 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               />
               <GuideCard
                 icon={<Sparkles className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="直观写作"
-                desc="选中文字弹出格式气泡，点击顶部 Aa 展开格式栏，输入 / 插入内容块，截图直接粘贴。"
+                title="所见即所得 + 选中 AI 辅助"
+                desc="选中正文弹出格式与 AI 气泡，可一键润色、精简、翻译并直接替换选中段落；输入 / 插入块，截图直接粘贴。"
               />
               <GuideCard
                 icon={<Upload className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="导入与导出"
-                desc="将 Word、Excel、PDF、HTML、Markdown 或整个文件夹 / ZIP 压缩包拖入窗口即可导入；右上角分享菜单支持多种格式导出。"
+                title="全格式导入与排版导出"
+                desc="将 Word、Excel、PDF、HTML、Markdown 或整个文件夹 / ZIP 拖入窗口即可导入；支持导出 PDF、Word、HTML 与公众号富文本。"
               />
               <GuideCard
                 icon={<GitBranch className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="多端同步"
-                desc="点击左下角同步状态或偏好设置绑定 Gitee / GitHub，后台定时备份并在多台电脑间合并更新。"
+                title="多端同步与日常助手"
+                desc="支持绑定 Gitee / GitHub 自动同步，内置今日日记、跨笔记待办汇总、写作热力图与桌面悬浮小工具。"
               />
             </div>
 
             <div className="p-4 rounded-lg bg-sidebar border border-separator space-y-2 text-primary">
-              <div className="text-body font-semibold">常用操作</div>
+              <div className="text-body font-semibold">高频提效技巧</div>
               <ul className="list-disc pl-5 space-y-1 text-secondary">
-                <li>将笔记列表中的项目拖拽到左侧文件夹即可移动分类，右键卡片可置顶、收藏或创建副本。</li>
-                <li>笔记列表支持方向键切换、回车进入编辑、Delete 移到废纸篓（支持一键撤销）。</li>
-                <li>点击编辑器右上角「⋯ → 历史版本」可随时查看并恢复之前的编辑快照。</li>
+                <li>按命令面板（⌘K / Ctrl+K）可直接多词搜笔记、搜标签、执行命令，或直接回车新建同名笔记。</li>
+                <li>侧边栏支持目录树一键定位当前笔记、右键文件夹管理、拖拽移动笔记，以及标签下拉联想与重命名。</li>
+                <li>写作视图按查找快捷键可展开「替换」栏并支持大小写匹配与原子撤销（⌘Z）；点击右上角星标可一键收藏。</li>
+                <li>点击右上角「⋯ → 历史版本」可随时对比并恢复最近 50 份本地编辑快照。</li>
               </ul>
             </div>
           </div>
@@ -210,22 +236,29 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         )}
 
         {tab === 'shortcuts' && (
-          <div className="space-y-3">
+          <div className="space-y-4">
             <div className="flex items-center gap-1.5 text-secondary text-caption">
               <Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>全局与编辑器常用快捷键</span>
+              <span>全局、导航与编辑器常用快捷键</span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {SHORTCUT_ITEMS.map(([label, keys]) => (
-                <div
-                  key={label}
-                  className="px-3 py-2 rounded-md bg-list border border-separator flex items-center justify-between gap-2"
-                >
-                  <span className="text-body text-primary">{label}</span>
-                  <Kbd keys={keys} isMac={isMac} />
+            {SHORTCUT_GROUPS.map((group) => (
+              <div key={group.title} className="space-y-2">
+                <div className="text-caption font-semibold text-tertiary uppercase tracking-wider">
+                  {group.title}
                 </div>
-              ))}
-            </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {group.items.map(([label, keys]) => (
+                    <div
+                      key={`${group.title}:${label}`}
+                      className="px-3 py-2 rounded-md bg-list border border-separator flex items-center justify-between gap-2"
+                    >
+                      <span className="text-body text-primary truncate">{label}</span>
+                      <Kbd keys={keys} isMac={isMac} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
           </div>
         )}
 

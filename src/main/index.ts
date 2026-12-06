@@ -283,7 +283,7 @@ function openOrUpdateFloatingAlertWindow(): void {
     backgroundColor: isMac
       ? '#00000000'
       : nativeTheme.shouldUseDarkColors
-        ? '#111114'
+        ? '#2c3240'
         : '#ffffff',
     ...(isMac
       ? {
@@ -898,7 +898,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     backgroundColor: isMac
       ? '#00000000'
       : nativeTheme.shouldUseDarkColors
-        ? '#0c0c0f'
+        ? '#20252e'
         : '#fafafa',
     ...(isMac
       ? {
@@ -1508,7 +1508,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     title: 'MarkVault',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#09090b' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#242933' : '#ffffff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
@@ -2435,7 +2435,7 @@ function registerIpcHandlers(): void {
   })
 
   handle('widget:get-state', () => getWidgetState())
-  handle('widget:open', () => openWidgetWindow())
+  handle('widget:open', () => openWidgetWindow({ forceCompact: false }))
   handle('widget:close', () => closeWidgetWindow())
   handle('widget:toggle', () => toggleWidgetWindow())
   handle('widget:set-pinned', (_e, pinned: boolean) => setWidgetAlwaysOnTop(Boolean(pinned)))
@@ -2558,6 +2558,10 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Universal OpenAI-Compatible AI Assistant ====================
+  // Use Chromium's net.fetch so AI requests honor macOS/Windows system proxies (e.g. Clash/Mihomo) & OS certs
+  const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
+    net.fetch(input, init)
+
   handle('ai:get-config', () => configStore.getAiConfig())
   handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
     const updated = configStore.updateAiConfig(patch)
@@ -2579,7 +2583,7 @@ function registerIpcHandlers(): void {
           apiKey = configStore.getDecryptedAiApiKey()
         }
       }
-      return fetchAiModels({ baseUrl, apiKey })
+      return fetchAiModels({ baseUrl, apiKey, fetchFn: aiNetFetch })
     }
   )
   handle(
@@ -2601,7 +2605,7 @@ function registerIpcHandlers(): void {
           apiKey = configStore.getDecryptedAiApiKey()
         }
       }
-      return testAiConnection({ baseUrl, apiKey, model })
+      return testAiConnection({ baseUrl, apiKey, model, fetchFn: aiNetFetch })
     }
   )
   handle(
@@ -2642,6 +2646,7 @@ function registerIpcHandlers(): void {
         temperature: params.temperature ?? cfg.temperature,
         messages,
         signal: controller.signal,
+        fetchFn: aiNetFetch,
         onDelta: (delta) => {
           if (!event.sender.isDestroyed()) {
             const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta }

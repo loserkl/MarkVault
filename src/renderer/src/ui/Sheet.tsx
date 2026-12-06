@@ -5,9 +5,24 @@ import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { hasOpenPortalMenu } from './Menu'
 
-// Module-level stack so Escape ONLY closes the topmost open Sheet (never parent + ConfirmDialog together)
+// Module-level stack so Escape ONLY closes the topmost open Sheet or child modal (never parent + child together)
 const openSheetStack: string[] = []
 const sheetFocusSelector = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex], [contenteditable="true"]'
+
+export function pushSheetLayer(id: string): void {
+  const existing = openSheetStack.lastIndexOf(id)
+  if (existing !== -1) openSheetStack.splice(existing, 1)
+  openSheetStack.push(id)
+}
+
+export function popSheetLayer(id: string): void {
+  const idx = openSheetStack.lastIndexOf(id)
+  if (idx !== -1) openSheetStack.splice(idx, 1)
+}
+
+export function isTopSheetLayer(id: string): boolean {
+  return openSheetStack[openSheetStack.length - 1] === id
+}
 
 interface SheetProps {
   open: boolean
@@ -47,15 +62,15 @@ export const Sheet: React.FC<SheetProps> = ({
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
-    openSheetStack.push(sheetId)
+    pushSheetLayer(sheetId)
     const prevActive = document.activeElement as HTMLElement | null
 
     const focusable = () => Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector))
       .filter((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0 &&
-        getComputedStyle(el).visibility === 'visible')
+        !el.closest('[inert]') && getComputedStyle(el).visibility === 'visible')
 
     const raf = requestAnimationFrame(() => {
-      if (panel.contains(document.activeElement)) return
+      if (!isTopSheetLayer(sheetId) || panel.contains(document.activeElement)) return
       const candidates = focusable()
       const field = candidates.find((el) => el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select'))
       const target = field ?? candidates[0] ?? panel
@@ -65,7 +80,7 @@ export const Sheet: React.FC<SheetProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
       if (hasOpenPortalMenu()) return
-      if (openSheetStack[openSheetStack.length - 1] !== sheetId) return
+      if (!isTopSheetLayer(sheetId)) return
       if (e.key === 'Escape') {
         e.preventDefault()
         e.stopPropagation()
@@ -85,8 +100,7 @@ export const Sheet: React.FC<SheetProps> = ({
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKeyDown, true)
-      const idx = openSheetStack.lastIndexOf(sheetId)
-      if (idx !== -1) openSheetStack.splice(idx, 1)
+      popSheetLayer(sheetId)
       if (prevActive?.isConnected && !panel.contains(prevActive) &&
           (document.activeElement === document.body || panel.contains(document.activeElement))) {
         prevActive.focus()
@@ -94,17 +108,19 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [open, sheetId])
 
-  const { present, phase } = usePresence(open, 190)
+  const { present } = usePresence(open, 190)
 
   if (!present) return null
 
-  const closing = phase === 'closing'
+  const closing = !open
 
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title}
+      inert={closing}
+      aria-hidden={closing || undefined}
       onClick={onClose}
       className={`fixed inset-0 ${zIndexClass} bg-overlay backdrop-blur-md flex items-center justify-center p-4 ${
         closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'

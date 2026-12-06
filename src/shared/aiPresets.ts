@@ -71,3 +71,21 @@ export const AI_PROVIDER_PRESETS: AiProviderPresetMeta[] = [
 export function getAiProviderPreset(id: AiProviderPreset): AiProviderPresetMeta {
   return AI_PROVIDER_PRESETS.find((p) => p.id === id) ?? AI_PROVIDER_PRESETS[0]
 }
+
+/**
+ * Extracts URL and optional API key when a user pastes them together in one string
+ * (e.g. "https://relay.example.com/v1 sk-xxxxx" or multi-line "Base URL: ...\nKey: sk-...").
+ */
+export function parseAiPasteInput(raw: string): { url?: string; apiKey?: string } {
+  const text = raw.trim()
+  if (!text) return {}
+  const urlMatch = text.match(/https?:\/\/[^\s"'<>，,;；]+/i)
+  const url = urlMatch ? urlMatch[0].replace(/[.,;，；]+$/, '') : undefined
+
+  const remainder = urlMatch ? text.replace(urlMatch[0], ' ') : text
+  const keyMatch = remainder.match(
+    /\b(?:sk-[a-zA-Z0-9_-]{8,}|AIza[0-9A-Za-z_-]{20,}|gsk_[a-zA-Z0-9_-]{12,}|xai-[a-zA-Z0-9_-]{12,}|csk-[a-zA-Z0-9_-]{12,}|sess-[a-zA-Z0-9_-]{12,})\b/
+  )
+  const apiKey = keyMatch ? keyMatch[0] : undefined
+  return { url, apiKey }
+}

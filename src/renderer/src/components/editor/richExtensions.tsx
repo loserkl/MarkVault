@@ -115,6 +115,7 @@ function stopInteractiveNodeViewEvent({ event }: { event: Event }): boolean {
 
 export interface FindPluginState {
   query: string
+  caseSensitive: boolean
   activeIndex: number
   matches: Array<{ from: number; to: number }>
   decorations: DecorationSet
@@ -125,18 +126,25 @@ export const findHighlightPluginKey = new PluginKey<FindPluginState>('mvFindHigh
 function computeFindState(
   doc: import('@tiptap/pm/model').Node,
   query: string,
-  requestedIndex: number
+  requestedIndex: number,
+  caseSensitive = false
 ): FindPluginState {
   const q = query.trim()
   if (!q) {
-    return { query: '', activeIndex: 0, matches: [], decorations: DecorationSet.empty }
+    return {
+      query: '',
+      caseSensitive,
+      activeIndex: 0,
+      matches: [],
+      decorations: DecorationSet.empty
+    }
   }
-  const needle = q.toLowerCase()
+  const needle = caseSensitive ? q : q.toLowerCase()
   const matches: Array<{ from: number; to: number }> = []
 
   doc.descendants((node, pos) => {
     if (!node.isText || !node.text) return true
-    const hay = node.text.toLowerCase()
+    const hay = caseSensitive ? node.text : node.text.toLowerCase()
     let idx = hay.indexOf(needle)
     while (idx !== -1) {
       matches.push({ from: pos + idx, to: pos + idx + needle.length })
@@ -156,6 +164,7 @@ function computeFindState(
 
   return {
     query: q,
+    caseSensitive,
     activeIndex,
     matches,
     decorations: DecorationSet.create(doc, decos)
@@ -171,21 +180,24 @@ export const FindHighlightExtension = Extension.create({
         state: {
           init: () => ({
             query: '',
+            caseSensitive: false,
             activeIndex: 0,
             matches: [],
             decorations: DecorationSet.empty
           }),
           apply: (tr, prev, _oldState, newState) => {
             const meta = tr.getMeta(findHighlightPluginKey) as
-              | { query?: string; activeIndex?: number }
+              | { query?: string; activeIndex?: number; caseSensitive?: boolean }
               | undefined
             if (meta) {
               const nextQuery = meta.query !== undefined ? meta.query : prev.query
               const nextIndex = meta.activeIndex !== undefined ? meta.activeIndex : prev.activeIndex
-              return computeFindState(newState.doc, nextQuery, nextIndex)
+              const nextCase =
+                meta.caseSensitive !== undefined ? meta.caseSensitive : prev.caseSensitive
+              return computeFindState(newState.doc, nextQuery, nextIndex, nextCase)
             }
             if (tr.docChanged && prev.query) {
-              return computeFindState(newState.doc, prev.query, prev.activeIndex)
+              return computeFindState(newState.doc, prev.query, prev.activeIndex, prev.caseSensitive)
             }
             return prev
           }
@@ -329,20 +341,14 @@ const createCodeBlockCardView = (
     }
 
     return (
-      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-xl border overflow-hidden">
-        {/* IDE / Raycast Header Bar */}
+      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-[12px] border overflow-hidden">
+        {/* Clean Modern IDE Header Bar */}
         <div
           contentEditable={false}
           onMouseDown={(e) => e.preventDefault()}
           className="mv-rich-code-header h-9 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="mv-code-dots flex items-center gap-1.5 shrink-0" aria-hidden="true">
-              <span className="mv-code-dot mv-code-dot-red" />
-              <span className="mv-code-dot mv-code-dot-yellow" />
-              <span className="mv-code-dot mv-code-dot-green" />
-            </div>
-
+          <div className="flex items-center gap-2 min-w-0">
             <DropdownSelect
               ariaLabel="选择代码语言"
               disabled={!isEditable}
@@ -358,7 +364,7 @@ const createCodeBlockCardView = (
               }}
             />
 
-            <span className="text-caption font-mono text-tertiary tabular-nums hidden sm:inline">
+            <span className="px-1.5 py-[1px] rounded-full bg-subtle/80 text-[10.5px] font-mono text-tertiary tabular-nums hidden sm:inline">
               {lineCount} 行
             </span>
           </div>

@@ -20,7 +20,10 @@ import {
   Download,
   Upload,
   KeyRound,
-  PlugZap
+  PlugZap,
+  Bell,
+  BellRing,
+  FolderOpen
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -31,12 +34,13 @@ import type {
   GitConfig,
   HealthCheckReport,
   LocalBackupInfo,
+  NotificationPreferences,
   SyncLog,
   SyncStatus,
   ThemeMode,
   VaultStats
 } from '@shared/types'
-import { AI_PROVIDER_PRESETS, getAiProviderPreset } from '@shared/aiPresets'
+import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
@@ -56,6 +60,7 @@ interface SettingsModalProps {
   open: boolean
   initialTab?: SettingsTab
   highlightSyncIssue?: boolean
+  expandSyncLogs?: boolean
   appConfig: AppConfig
   syncStatus: SyncStatus
   onClose: () => void
@@ -73,6 +78,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   initialTab = 'sync',
   highlightSyncIssue = false,
+  expandSyncLogs = false,
   appConfig,
   syncStatus,
   onClose,
@@ -86,6 +92,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const confirm = useConfirm()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [gitCfg, setGitCfg] = useState<GitConfig | null>(null)
+  const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null)
   const [tokenInput, setTokenInput] = useState('')
   const [clearToken, setClearToken] = useState(false)
   const [testing, setTesting] = useState(false)
@@ -112,18 +119,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const loadAll = async () => {
-    const [g, s, l, b, ai] = await Promise.all([
+    const [g, s, l, b, ai, np] = await Promise.all([
       window.api.getGitConfig(),
       window.api.getVaultStats(),
       window.api.listSyncLogs(),
       window.api.listLocalBackups(),
-      window.api.getAiConfig()
+      window.api.getAiConfig(),
+      window.api.getNotificationPrefs().catch(() => null)
     ])
     setGitCfg(g)
     setStats(s)
     setLogs(l)
     setBackups(b)
     setAiCfg(ai)
+    if (np) setNotifPrefs(np)
     setTokenInput('')
     setClearToken(false)
     setAiKeyInput('')
@@ -133,13 +142,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab)
+      if (expandSyncLogs) setAdvancedOpen(true)
       setTestResult(null)
       setAiTestResult(null)
       setAiModels([])
       setAiModelsNote(null)
       void loadAll()
     }
-  }, [open, initialTab])
+  }, [open, initialTab, expandSyncLogs])
+
+  const patchNotifPrefs = async (patch: Partial<NotificationPreferences>) => {
+    if (!notifPrefs) return
+    const next = { ...notifPrefs, ...patch }
+    setNotifPrefs(next)
+    try {
+      const saved = await window.api.updateNotificationPrefs(patch)
+      setNotifPrefs(saved)
+    } catch (err) {
+      onToast(`保存通知设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
 
   useEffect(() => {
     setDeviceName(appConfig.deviceName)
@@ -212,6 +234,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTokenInput('')
       setClearToken(false)
       onToast('同步设置已保存', 'success')
+    } catch (err) {
+      onToast(`保存同步设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
       setSavingGit(false)
     }
@@ -341,19 +365,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     })
   }
 
-  const handleFetchAiModels = async (opts?: { urlOverride?: string; silent?: boolean }) => {
+  const handleFetchAiModels = async (opts?: {
+    urlOverride?: string
+    apiKeyOverride?: string
+    silent?: boolean
+  }) => {
     const targetUrl = (opts?.urlOverride ?? aiCfg?.baseUrl ?? '').trim()
     if (!targetUrl) {
       if (!opts?.silent) setAiModelsNote({ ok: false, msg: '请先填写接口地址 (Base URL)' })
       return
     }
+    const effectiveKey =
+      opts?.apiKeyOverride !== undefined
+        ? opts.apiKeyOverride.trim()
+        : clearAiKey
+          ? ''
+          : aiKeyInput.trim() || undefined
+    const effectiveClearKey = opts?.apiKeyOverride !== undefined ? false : clearAiKey
     setFetchingAiModels(true)
     if (!opts?.silent) setAiModelsNote(null)
     try {
       const res = await window.api.fetchAiModels({
         baseUrl: targetUrl,
-        apiKey: clearAiKey ? '' : aiKeyInput.trim() || undefined,
-        clearApiKey: clearAiKey
+        apiKey: effectiveKey,
+        clearApiKey: effectiveClearKey
       })
       if (res.ok && res.models.length > 0) {
         setAiModels(res.models)
@@ -414,7 +449,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       })
       setAiTestResult({
         ok: res.ok,
-        msg: res.ok ? `${res.message}（${res.latencyMs}ms）` : res.message
+        msg: res.message
       })
     } catch (err) {
       setAiTestResult({ ok: false, msg: err instanceof Error ? err.message : String(err) })
@@ -481,6 +516,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <Sheet
       open={open}
+      title="偏好设置"
       hideHeader
       widthClass="max-w-3xl"
       heightClass="h-[620px] max-h-[86vh]"
@@ -541,38 +577,105 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <div key={tab} className="space-y-5 mv-view-enter">
             {/* 1. General */}
             {tab === 'general' && (
-              <SettingsGroup title="本机标识">
-                <SettingsRow
-                  label="设备名称"
-                  description="用于同步提交记录与冲突副本标记"
-                  control={
-                    <div className="flex items-center gap-2 w-60">
-                      <div className="flex-1">
-                        <TextField
-                          value={deviceName}
-                          onChange={(e) => setDeviceName(e.target.value)}
-                          placeholder="MacBook Pro"
-                        />
+              <>
+                <SettingsGroup title="本机标识">
+                  <SettingsRow
+                    label="设备名称"
+                    description="用于同步提交记录与冲突副本标记"
+                    control={
+                      <div className="flex items-center gap-2 w-60">
+                        <div className="flex-1">
+                          <TextField
+                            value={deviceName}
+                            onChange={(e) => setDeviceName(e.target.value)}
+                            placeholder="MacBook Pro"
+                          />
+                        </div>
+                        <Button variant="secondary" size="sm" onClick={() => void handleSaveDeviceName()}>
+                          保存
+                        </Button>
                       </div>
-                      <Button variant="secondary" size="sm" onClick={() => void handleSaveDeviceName()}>
-                        保存
-                      </Button>
-                    </div>
-                  }
-                />
-                <SettingsRow
-                  label="运行平台"
-                  control={
-                    <span className="text-body text-secondary">
-                      {appConfig.platform === 'darwin'
-                        ? 'macOS'
-                        : appConfig.platform === 'win32'
-                          ? 'Windows'
-                          : appConfig.platform}
-                    </span>
-                  }
-                />
-              </SettingsGroup>
+                    }
+                  />
+                  <SettingsRow
+                    label="运行平台"
+                    control={
+                      <span className="text-body text-secondary">
+                        {appConfig.platform === 'darwin'
+                          ? 'macOS'
+                          : appConfig.platform === 'win32'
+                            ? 'Windows'
+                            : appConfig.platform}
+                      </span>
+                    }
+                  />
+                </SettingsGroup>
+
+                {notifPrefs && (
+                  <SettingsGroup title="提醒与通知">
+                    <SettingsRow
+                      label="系统级通知"
+                      description="待办到期或专注结束时通过操作系统发送推送"
+                      control={
+                        <Switch
+                          checked={notifPrefs.systemNotification}
+                          onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
+                          ariaLabel="系统级通知"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="窗口顶部浮动提醒"
+                      description="在应用与桌面浮窗顶部弹出免打扰横幅"
+                      control={
+                        <Switch
+                          checked={notifPrefs.floatingPopup}
+                          onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
+                          ariaLabel="窗口顶部浮动提醒"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="提示音效"
+                      description="到期提醒时播放轻柔提示音"
+                      control={
+                        <Switch
+                          checked={notifPrefs.soundEnabled}
+                          onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
+                          ariaLabel="提示音效"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="测试与系统权限"
+                      description="验证通知通道是否正常"
+                      control={
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => {
+                              void window.api.testNotification()
+                              onToast('已发送测试提醒', 'success')
+                            }}
+                          >
+                            测试通知
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Bell className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void window.api.openOsNotificationSettings()}
+                          >
+                            系统通知设置
+                          </Button>
+                        </div>
+                      }
+                    />
+                  </SettingsGroup>
+                )}
+              </>
             )}
 
             {/* 2. Appearance */}
@@ -603,7 +706,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       [
                         { id: 'system' as ThemeMode, label: '跟随系统', desc: '自动日夜切换' },
                         { id: 'light' as ThemeMode, label: '浅色纸感', desc: '清爽护眼白' },
-                        { id: 'dark' as ThemeMode, label: '深色石墨', desc: '低眩光暗色' }
+                        { id: 'dark' as ThemeMode, label: '深空灰雅', desc: '柔和护眼深灰' }
                       ]
                     ).map((opt) => {
                       const active = appConfig.theme === opt.id
@@ -621,50 +724,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="h-14 rounded-lg overflow-hidden border border-separator-strong/80 flex mb-2 shadow-sm">
                             {opt.id === 'system' ? (
                               <>
-                                <div className="w-1/2 h-full bg-[#f6f7f9] p-1.5 flex flex-col gap-1">
+                                <div className="w-1/2 h-full bg-[#f7f7f8] p-1.5 flex flex-col gap-1">
                                   <div className="flex gap-0.5">
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
                                   </div>
-                                  <div className="h-1.5 w-3/4 rounded-[2px] bg-[#1c1d21]/20" />
-                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#007aff]/60" />
+                                  <div className="h-1.5 w-3/4 rounded-[2px] bg-[#18181b]/20" />
+                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#2563eb]/65" />
                                 </div>
-                                <div className="w-1/2 h-full bg-[#16171b] p-1.5 flex flex-col gap-1">
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/25 mt-2" />
-                                  <div className="h-1.5 w-2/3 rounded-[2px] bg-[#1a8cff]/70" />
-                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-white/15" />
+                                <div className="w-1/2 h-full bg-[#242933] p-1.5 flex flex-col gap-1">
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/35 mt-2" />
+                                  <div className="h-1.5 w-2/3 rounded-[2px] bg-[#60a5fa]/85" />
+                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#eaf0f8]/20" />
                                 </div>
                               </>
                             ) : opt.id === 'light' ? (
                               <>
-                                <div className="w-1/3 h-full bg-[#f3f4f7] border-r border-black/[0.06] p-1.5 space-y-1">
+                                <div className="w-1/3 h-full bg-[#f7f7f8] border-r border-black/[0.06] p-1.5 space-y-1">
                                   <div className="flex gap-0.5">
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
                                   </div>
-                                  <div className="h-1.5 w-full rounded-[2px] bg-[#007aff]/65" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-[#2563eb]/70" />
                                   <div className="h-1.5 w-4/5 rounded-[2px] bg-black/15" />
                                 </div>
                                 <div className="flex-1 h-full bg-white p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#1c1d21]/75" />
+                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#18181b]/75" />
                                   <div className="h-1.5 w-full rounded-[2px] bg-black/12" />
                                   <div className="h-1.5 w-4/5 rounded-[2px] bg-black/10" />
                                 </div>
                               </>
                             ) : (
                               <>
-                                <div className="w-1/3 h-full bg-[#1c1e24] border-r border-white/[0.08] p-1.5 space-y-1">
+                                <div className="w-1/3 h-full bg-[#1c2028] border-r border-white/[0.1] p-1.5 space-y-1">
                                   <div className="flex gap-0.5">
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
                                     <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
                                   </div>
-                                  <div className="h-1.5 w-full rounded-[2px] bg-[#1a8cff]/75" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/18" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-[#60a5fa]/85" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/25" />
                                 </div>
-                                <div className="flex-1 h-full bg-[#16171b] p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-[2px] bg-white/80" />
-                                  <div className="h-1.5 w-full rounded-[2px] bg-white/16" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-white/12" />
+                                <div className="flex-1 h-full bg-[#242933] p-2 space-y-1.5">
+                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#eaf0f8]/85" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-[#eaf0f8]/24" />
+                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/16" />
                                 </div>
                               </>
                             )}
@@ -1047,7 +1150,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                                 : '成功'}
                                       </span>
                                     </td>
-                                    <td className="py-1.5 px-2 truncate max-w-[240px]">{log.message}</td>
+                                    <td
+                                      title={log.message}
+                                      className="py-1.5 px-2 truncate max-w-[240px]"
+                                    >
+                                      {log.message}
+                                    </td>
                                     <td className="py-1.5 px-2 text-right text-secondary tabular-nums whitespace-nowrap">
                                       {log.durationMs}ms
                                     </td>
@@ -1235,14 +1343,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             onChange={(e) => handleAiBaseUrlChange(e.target.value)}
                             onPaste={(e) => {
                               const pasted = e.clipboardData.getData('text').trim()
-                              if (/^https?:\/\//i.test(pasted)) {
+                              const { url, apiKey } = parseAiPasteInput(pasted)
+                              if (url && apiKey) {
+                                e.preventDefault()
+                                handleAiBaseUrlChange(url)
+                                setAiKeyInput(apiKey)
+                                setClearAiKey(false)
+                                setTimeout(() => {
+                                  void handleFetchAiModels({
+                                    urlOverride: url,
+                                    apiKeyOverride: apiKey,
+                                    silent: true
+                                  })
+                                }, 30)
+                              } else if (url) {
                                 // Let React apply the pasted value, then auto-discover available models
                                 setTimeout(() => {
-                                  void handleFetchAiModels({ urlOverride: pasted, silent: true })
+                                  void handleFetchAiModels({ urlOverride: url, silent: true })
                                 }, 50)
                               }
                             }}
-                            placeholder="粘贴任意地址，如 https://proxy.example.com/v1"
+                            placeholder="粘贴任意地址（支持同时粘贴「地址 密钥」自动拆分）"
                           />
                         </div>
                         <Button
@@ -1330,6 +1451,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) => {
                           setAiKeyInput(e.target.value)
                           if (e.target.value) setClearAiKey(false)
+                        }}
+                        onPaste={(e) => {
+                          const pasted = e.clipboardData.getData('text').trim()
+                          const { url, apiKey } = parseAiPasteInput(pasted)
+                          if (url && apiKey) {
+                            e.preventDefault()
+                            handleAiBaseUrlChange(url)
+                            setAiKeyInput(apiKey)
+                            setClearAiKey(false)
+                            setTimeout(() => {
+                              void handleFetchAiModels({
+                                urlOverride: url,
+                                apiKeyOverride: apiKey,
+                                silent: true
+                              })
+                            }, 30)
+                          } else if (pasted && aiCfg.baseUrl.trim() && aiModels.length === 0) {
+                            setTimeout(() => {
+                              void handleFetchAiModels({
+                                apiKeyOverride: pasted,
+                                silent: true
+                              })
+                            }, 50)
+                          }
                         }}
                         placeholder={
                           aiCfg.provider === 'ollama'
@@ -1429,7 +1574,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       />
                     }
                   />
-                  <div className="px-4 py-3 space-y-1.5">
+                  <div className="px-4 py-3 space-y-2.5">
                     <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
                     <textarea
                       rows={3}
@@ -1438,6 +1583,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       placeholder="设定 AI 写作助手的语言风格与回答准则…"
                       className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
                     />
+                    <div className="flex items-center justify-end">
+                      <Button type="submit" variant="primary" size="sm" loading={savingAi}>
+                        保存全部 AI 配置
+                      </Button>
+                    </div>
                   </div>
                 </SettingsGroup>
               </form>
@@ -1453,10 +1603,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 />
                 <SettingsRow
                   label="当前仓库路径"
+                  description={appConfig.currentVaultPath || '未打开'}
                   control={
-                    <span className="text-caption font-mono text-secondary truncate max-w-[300px] select-text">
-                      {appConfig.currentVaultPath || '未打开'}
-                    </span>
+                    appConfig.currentVaultPath ? (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={async () => {
+                            await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
+                            onToast('仓库路径已复制', 'success')
+                          }}
+                        >
+                          复制
+                        </Button>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void window.api.openVaultInOs()}
+                        >
+                          {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
+                        </Button>
+                      </div>
+                    ) : (
+                      <span className="text-caption text-tertiary">未打开</span>
+                    )
                   }
                 />
               </SettingsGroup>

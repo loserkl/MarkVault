@@ -3,7 +3,8 @@ import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
-import { SelectionBubble } from './SelectionBubble'
+import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
+import type { SelectionAiPayload } from './RichMarkdownEditor'
 import { SlashMenu } from './SlashMenu'
 import { createSlashCommands, type SlashCommandItem } from './slashCommands'
 import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
@@ -27,6 +28,7 @@ interface SplitCodeEditorProps {
   onOpenTableModal: () => void
   onPickImage: (replaceFrom?: number, replaceTo?: number) => void
   onChangeContent: (contentMd: string) => void
+  onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -39,6 +41,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onOpenTableModal,
       onPickImage,
       onChangeContent,
+      onAskAiWithSelection,
       onToast
     },
     ref
@@ -164,6 +167,19 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           position={slashMenu ? null : selectionBubble}
           onLinePrefix={cmLinePrefix}
           onWrap={cmWrap}
+          onAiAction={
+            onAskAiWithSelection
+              ? (action: SelectionAiAction) => {
+                  const view = viewRef.current
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  const text = view.state.sliceDoc(from, to).trim()
+                  if (!text) return
+                  setSelectionBubble(null)
+                  onAskAiWithSelection({ action, text, from, to })
+                }
+              : undefined
+          }
         />
         <SlashMenu
           menu={slashMenu}

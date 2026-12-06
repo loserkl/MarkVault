@@ -83,11 +83,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
               top: `${coords.y}px`,
               transform: coords.actualSide === 'bottom' ? 'translateX(-50%)' : 'translate(-50%, -100%)'
             }}
-            className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-lg bg-hud text-hud-text text-caption font-medium shadow-popover ring-1 ring-white/10 dark:ring-black/10 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
+            className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-lg bg-hud text-hud-text text-caption font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
           >
             <span>{label}</span>
             {shortcut && (
-              <span className="px-1 py-0.5 rounded bg-white/10 dark:bg-black/10 text-[10px] opacity-85 font-mono leading-none">
+              <span className="px-1 py-0.5 rounded bg-white/10 dark:bg-white/12 text-[10px] opacity-85 font-mono leading-none">
                 {formatShortcut(shortcut)}
               </span>
             )}

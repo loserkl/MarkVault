@@ -97,11 +97,12 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         e.stopPropagation()
         e.stopImmediatePropagation()
         onCloseRef.current()
+        anchorEl?.focus({ preventScroll: true })
         return
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         const activeEl = document.activeElement
-        if (activeEl?.tagName === 'INPUT') return
+        if (activeEl?.matches('input, textarea, select, [contenteditable="true"]')) return
         e.preventDefault()
         const items = Array.from(
           menuRef.current?.querySelectorAll<HTMLButtonElement>(
@@ -113,7 +114,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         const next =
           e.key === 'ArrowDown'
             ? (idx + 1) % items.length
-            : (idx - 1 + items.length) % items.length
+            : idx <= 0 ? items.length - 1 : idx - 1
         items[next]?.focus()
       }
     }
@@ -137,11 +138,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
   }, [open, anchorEl])
 
-  const { present, phase } = usePresence(open, 145)
+  const { present } = usePresence(open, 145)
 
   if (!present) return null
 
-  const closing = phase === 'closing'
+  const closing = !open
   const effectivePos = pos ?? computeMenuCoords(anchorEl, point, align, menuRef.current)
 
   return createPortal(
@@ -149,6 +150,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
       <div
         ref={menuRef}
         role="menu"
+        inert={closing}
+        aria-hidden={closing || undefined}
         style={{
           left: `${effectivePos.left}px`,
           top: `${effectivePos.top}px`
@@ -197,10 +200,10 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       }}
       className={`w-full h-[30px] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
         danger
-          ? 'text-danger hover:bg-danger hover:text-white focus:bg-danger focus:text-white'
+          ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft'
           : checked
-            ? 'bg-accent-soft text-accent font-medium hover:bg-accent hover:text-white focus:bg-accent focus:text-white'
-            : 'text-primary hover:bg-accent hover:text-white focus:bg-accent focus:text-white'
+            ? 'bg-accent-soft text-accent font-medium hover:bg-accent-soft focus:bg-accent-soft'
+            : 'text-primary hover:bg-subtle focus:bg-subtle'
       }`}
     >
       {icon && <span className="shrink-0 opacity-85">{icon}</span>}

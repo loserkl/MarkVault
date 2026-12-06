@@ -2010,36 +2010,46 @@ flowchart LR
     const trimmed = query.trim()
     if (!trimmed) return []
 
-    // FTS5 trigram needs at least 3 chars; for 1-2 char Chinese/English queries, fallback to LIKE!
-    if (Array.from(trimmed).length < 3) {
-      const like = `%${trimmed}%`
-      const rows = this.db
-        .prepare(
-          `SELECT id FROM notes
-           WHERE is_deleted = 0 AND (title LIKE ? OR content_md LIKE ?)
-           ORDER BY updated_at DESC LIMIT 100`
-        )
-        .all(like, like) as Array<{ id: string }>
-      return rows.map((r) => r.id)
+    const tokens = trimmed.split(/\s+/).filter(Boolean).slice(0, 6)
+    const canUseFts = tokens.every((tok) => Array.from(tok).length >= 3)
+
+    if (canUseFts) {
+      const ftsQuery = tokens.map((tok) => `"${tok.replace(/"/g, '""')}"`).join(' AND ')
+      try {
+        const rows = this.searchDb
+          .prepare(
+            `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts) LIMIT 100`
+          )
+          .all(ftsQuery) as Array<{ note_id: string }>
+        return rows.map((r) => r.note_id)
+      } catch {
+        // Fall through to safe LIKE/instr search across title, content, and tags
+      }
     }
 
-    const escaped = `"${trimmed.replace(/"/g, '""')}"`
-    try {
-      const rows = this.searchDb
-        .prepare(
-          `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts) LIMIT 100`
-        )
-        .all(escaped) as Array<{ note_id: string }>
-      return rows.map((r) => r.note_id)
-    } catch {
-      const like = `%${trimmed}%`
-      const rows = this.db
-        .prepare(
-          `SELECT id FROM notes WHERE is_deleted = 0 AND (title LIKE ? OR content_md LIKE ?) LIMIT 100`
-        )
-        .all(like, like) as Array<{ id: string }>
-      return rows.map((r) => r.id)
+    // FTS5 trigram needs at least 3 chars per token; support 1-2 char CJK/English tokens AND tags!
+    const whereParts: string[] = ['n.is_deleted = 0']
+    const params: string[] = []
+    for (const tok of tokens) {
+      whereParts.push(
+        `(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content_md), lower(?)) > 0 OR EXISTS (
+            SELECT 1 FROM note_tags nt
+            INNER JOIN tags t ON t.id = nt.tag_id
+            WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.is_deleted = 0
+              AND instr(lower(t.name), lower(?)) > 0
+          ))`
+      )
+      params.push(tok, tok, tok)
     }
+
+    const rows = this.db
+      .prepare(
+        `SELECT n.id FROM notes n
+         WHERE ${whereParts.join(' AND ')}
+         ORDER BY n.updated_at DESC LIMIT 100`
+      )
+      .all(...params) as Array<{ id: string }>
+    return rows.map((r) => r.id)
   }
 
   public searchNotes(query: string): SearchResult[] {
@@ -2059,16 +2069,32 @@ flowchart LR
 
     const tagsMap = this.getTagsMapForNotes(ids)
     const lowerQ = trimmed.toLowerCase()
+    const tokens = trimmed
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((t) => t.toLowerCase())
 
     const results: SearchResult[] = []
     for (const id of ids) {
       const row = byId.get(id)
       if (!row) continue
-      const idx = row.content_md.toLowerCase().indexOf(lowerQ)
+      const lowerContent = row.content_md.toLowerCase()
+      let idx = lowerContent.indexOf(lowerQ)
+      let matchLen = trimmed.length
+      if (idx < 0 && tokens.length > 1) {
+        for (const tok of tokens) {
+          const tIdx = lowerContent.indexOf(tok)
+          if (tIdx >= 0) {
+            idx = tIdx
+            matchLen = tok.length
+            break
+          }
+        }
+      }
       let snippet = row.summary
       if (idx >= 0) {
         const start = Math.max(0, idx - 40)
-        const end = Math.min(row.content_md.length, idx + trimmed.length + 80)
+        const end = Math.min(row.content_md.length, idx + matchLen + 80)
         snippet =
           (start > 0 ? '...' : '') +
           row.content_md.slice(start, end).replace(/\s+/g, ' ') +
@@ -2202,7 +2228,7 @@ flowchart LR
     }
   }
 
-  public listNoteVersions(noteId: string, limit = 30): NoteVersion[] {
+  public listNoteVersions(noteId: string, limit = 50): NoteVersion[] {
     if (!this.getNote(noteId)) return []
     const rows = this.searchDb
       .prepare(

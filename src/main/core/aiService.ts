@@ -1,5 +1,42 @@
 import type { AiChatMessage, AiFetchModelsResult, AiModelOption } from '../../shared/types'
-export { AI_PROVIDER_PRESETS, getAiProviderPreset, type AiProviderPresetMeta } from '../../shared/aiPresets'
+export {
+  AI_PROVIDER_PRESETS,
+  getAiProviderPreset,
+  parseAiPasteInput,
+  type AiProviderPresetMeta
+} from '../../shared/aiPresets'
+
+export type AiFetchFn = (input: string, init?: RequestInit) => Promise<Response>
+
+function resolveFetch(fetchFn?: AiFetchFn): AiFetchFn {
+  return fetchFn ?? ((input, init) => globalThis.fetch(input, init))
+}
+
+export function extractAiErrorDetail(bodyText: string): string {
+  const trimmed = bodyText.trim()
+  if (!trimmed) return ''
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const errObj = parsed.error
+    if (typeof errObj === 'string' && errObj.trim()) {
+      return errObj.trim().slice(0, 180)
+    }
+    if (errObj && typeof errObj === 'object') {
+      const msg = (errObj as Record<string, unknown>).message
+      if (typeof msg === 'string' && msg.trim()) return msg.trim().slice(0, 180)
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim().slice(0, 180)
+    }
+    if (typeof parsed.detail === 'string' && parsed.detail.trim()) {
+      return parsed.detail.trim().slice(0, 180)
+    }
+  } catch {
+    // Plain text or HTML body
+  }
+  const plain = trimmed.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  return plain.slice(0, 160)
+}
 
 export function isLocalOrLanHostname(hostname: string): boolean {
   const h = hostname.toLowerCase().replace(/^\[|\]$/g, '')
@@ -70,6 +107,85 @@ export function buildChatCompletionsUrl(baseUrl: string): string {
   }
   const normalizedBase = normalizeAiBaseUrl(clean)
   return appendPathPreservingQuery(normalizedBase, '/chat/completions')
+}
+
+export function buildResponsesUrl(baseUrl: string): string {
+  const clean = validateAiBaseUrl(baseUrl)
+  const parsed = new URL(clean)
+  const trimmedPath = parsed.pathname.replace(/\/+$/, '')
+  if (/\/responses$/i.test(trimmedPath)) {
+    parsed.pathname = trimmedPath
+    return parsed.toString()
+  }
+  const normalizedBase = normalizeAiBaseUrl(clean)
+  return appendPathPreservingQuery(normalizedBase, '/responses')
+}
+
+function shouldPreferResponsesApi(baseUrl: string): boolean {
+  const parsed = URL.parse(baseUrl.trim())
+  if (!parsed) return false
+  return /\/responses$/i.test(parsed.pathname.replace(/\/+$/, ''))
+}
+
+function shouldFallbackToResponses(status: number, bodyText: string): boolean {
+  if (status === 404 || status === 405 || status === 501) return true
+  if (status === 400) {
+    return /\bresponses\b|chat\/completions.*not\s+supported|unsupported\s+endpoint|unknown\s+url/i.test(
+      bodyText
+    )
+  }
+  return false
+}
+
+function buildResponsesBody(params: {
+  model: string
+  messages: AiChatMessage[]
+  stream: boolean
+}): Record<string, unknown> {
+  const systemParts: string[] = []
+  const inputItems: Array<{ role: string; content: string }> = []
+  for (const m of params.messages) {
+    if (m.role === 'system') {
+      if (m.content.trim()) systemParts.push(m.content)
+    } else {
+      inputItems.push({ role: m.role, content: m.content })
+    }
+  }
+  const body: Record<string, unknown> = {
+    model: params.model,
+    input: inputItems.length > 0 ? inputItems : [{ role: 'user', content: '' }],
+    stream: params.stream
+  }
+  if (systemParts.length > 0) {
+    body.instructions = systemParts.join('\n\n')
+  }
+  return body
+}
+
+function extractJsonResponseText(payload: unknown): string {
+  if (!payload || typeof payload !== 'object') return ''
+  const data = payload as Record<string, unknown>
+  const choices = data.choices
+  if (Array.isArray(choices) && choices.length > 0) {
+    const first = choices[0] as { message?: { content?: unknown } }
+    if (typeof first?.message?.content === 'string') return first.message.content
+  }
+  if (typeof data.output_text === 'string') return data.output_text
+  if (Array.isArray(data.output)) {
+    const parts: string[] = []
+    for (const item of data.output) {
+      if (!item || typeof item !== 'object') continue
+      const content = (item as { content?: unknown }).content
+      if (!Array.isArray(content)) continue
+      for (const block of content) {
+        if (!block || typeof block !== 'object') continue
+        const text = (block as { text?: unknown }).text
+        if (typeof text === 'string' && text) parts.push(text)
+      }
+    }
+    return parts.join('')
+  }
+  return ''
 }
 
 export interface ModelDiscoveryCandidate {
@@ -192,8 +308,10 @@ export function parseModelsResponse(payload: unknown): AiModelOption[] {
 export async function fetchAiModels(params: {
   baseUrl: string
   apiKey?: string
+  fetchFn?: AiFetchFn
 }): Promise<AiFetchModelsResult> {
   const started = Date.now()
+  const doFetch = resolveFetch(params.fetchFn)
   let candidates: ModelDiscoveryCandidate[]
   try {
     candidates = buildModelsDiscoveryCandidates(params.baseUrl)
@@ -212,28 +330,31 @@ export async function fetchAiModels(params: {
     headers.Authorization = `Bearer ${cleanKey}`
   }
 
-  let authFailed = false
+  let authError = ''
   let lastError = ''
 
   for (const cand of candidates) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 10_000)
     try {
-      const res = await fetch(cand.modelsUrl, {
+      const res = await doFetch(cand.modelsUrl, {
         method: 'GET',
         headers,
         signal: controller.signal
       })
 
       if (res.status === 401 || res.status === 403) {
-        authFailed = true
-        lastError = cleanKey
-          ? 'API Key 无效或无权获取模型列表，请检查密钥'
+        const errBody = await res.text().catch(() => '')
+        const detail = extractAiErrorDetail(errBody)
+        authError = cleanKey
+          ? `API Key 无效或无权获取模型列表${detail ? `（${detail}）` : ''}，请核对密钥是否复制完整`
           : '该接口需要鉴权，请先填写 API Key 再点「获取模型」'
         continue
       }
       if (!res.ok) {
-        lastError = `接口返回状态 ${res.status}`
+        const errBody = await res.text().catch(() => '')
+        const detail = extractAiErrorDetail(errBody)
+        lastError = detail ? `接口返回 ${res.status}：${detail}` : `接口返回状态 ${res.status}`
         continue
       }
 
@@ -272,16 +393,15 @@ export async function fetchAiModels(params: {
   return {
     ok: false,
     models: [],
-    message: authFailed
-      ? lastError
-      : lastError || '未能从该地址自动获取模型列表，可手动填写模型名称',
+    message: authError || lastError || '未能从该地址自动获取模型列表，可手动填写模型名称',
     latencyMs: Date.now() - started
   }
 }
 
 /**
- * Parses an incremental chunk of OpenAI-compatible SSE lines (`data: {...}\n\n`).
- * Returns extracted text deltas, updated leftover buffer, and whether [DONE] arrived.
+ * Parses an incremental chunk of OpenAI-compatible SSE lines (`data: {...}\n\n`),
+ * supporting both Chat Completions and OpenAI Responses API events.
+ * Returns extracted text deltas, updated leftover buffer, and whether completion arrived.
  */
 export function parseSseBuffer(
   buffer: string
@@ -304,10 +424,22 @@ export function parseSseBuffer(
     }
     try {
       const json = JSON.parse(payload) as {
+        type?: string
+        delta?: string
         choices?: Array<{
           delta?: { content?: string | null; reasoning_content?: string | null }
           message?: { content?: string | null }
         }>
+      }
+      if (json.type === 'response.output_text.delta') {
+        if (typeof json.delta === 'string' && json.delta.length > 0) {
+          deltas.push(json.delta)
+        }
+        continue
+      }
+      if (json.type === 'response.completed') {
+        done = true
+        continue
       }
       const choice = json.choices?.[0]
       const content = choice?.delta?.content ?? choice?.message?.content
@@ -323,12 +455,23 @@ export function parseSseBuffer(
 }
 
 function humanizeAiHttpError(status: number, bodyText: string, baseUrl: string): string {
-  if (status === 401 || status === 403) return 'API Key 无效或无权访问该模型，请检查密钥设置'
-  if (status === 404) return '模型名称不存在或接口路径有误，请核对 Base URL 与模型名'
-  if (status === 429) return '请求过于频繁或账号余额不足，请稍后重试'
-  if (status >= 500) return `AI 服务端暂时不可用 (${status})，请稍后重试`
-  const snippet = bodyText.trim().slice(0, 140)
-  return snippet ? `请求失败 (${status})：${snippet}` : `无法调用 ${baseUrl} (${status})`
+  const detail = extractAiErrorDetail(bodyText)
+  if (status === 401 || status === 403) {
+    return `API Key 无效或无权访问该模型${detail ? `（${detail}）` : ''}，请检查密钥是否复制完整`
+  }
+  if (status === 402) {
+    return `额度不足或上游欠费 (402)${detail ? `：${detail}` : '，可尝试切换其他模型'}`
+  }
+  if (status === 404) {
+    return `模型名称不存在或接口路径有误 (404)${detail ? `：${detail}` : '，请核对 Base URL 与模型名'}`
+  }
+  if (status === 429) {
+    return `请求过于频繁或账号余额不足 (429)${detail ? `：${detail}` : '，请稍后重试'}`
+  }
+  if (status >= 500) {
+    return `服务端或该模型暂不可用 (${status})${detail ? `：${detail}` : '，可切换其他模型或稍后重试'}`
+  }
+  return detail ? `请求失败 (${status})：${detail}` : `无法调用 ${baseUrl} (${status})`
 }
 
 export interface StreamAiParams {
@@ -339,13 +482,18 @@ export interface StreamAiParams {
   messages: AiChatMessage[]
   signal?: AbortSignal
   onDelta: (delta: string) => void
+  fetchFn?: AiFetchFn
 }
 
 /**
- * Zero-dependency OpenAI-compatible SSE streaming client using Electron/Node native fetch.
+ * Zero-dependency OpenAI-compatible SSE streaming client (Chat Completions + Responses API fallback).
  */
 export async function streamAiChatCompletion(params: StreamAiParams): Promise<string> {
-  const endpoint = buildChatCompletionsUrl(params.baseUrl)
+  const doFetch = resolveFetch(params.fetchFn)
+  const preferResponses = shouldPreferResponsesApi(params.baseUrl)
+  let endpoint = preferResponses
+    ? buildResponsesUrl(params.baseUrl)
+    : buildChatCompletionsUrl(params.baseUrl)
   const model = params.model.trim()
   if (!model) throw new Error('请先在设置中填写 AI 模型名称')
 
@@ -357,28 +505,62 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
     headers.Authorization = `Bearer ${params.apiKey.trim()}`
   }
 
-  let res: Response
-  try {
-    res = await fetch(endpoint, {
-      method: 'POST',
-      headers,
-      signal: params.signal,
-      body: JSON.stringify({
-        model,
-        messages: params.messages,
-        temperature: Math.max(0, Math.min(2, params.temperature)),
-        stream: true
+  const sendPost = async (url: string, body: Record<string, unknown>): Promise<Response> => {
+    try {
+      return await doFetch(url, {
+        method: 'POST',
+        headers,
+        signal: params.signal,
+        body: JSON.stringify(body)
       })
-    })
-  } catch (err) {
-    if (params.signal?.aborted) {
-      throw new Error('已停止生成')
+    } catch (err) {
+      if (params.signal?.aborted) {
+        throw new Error('已停止生成')
+      }
+      const isLocal = url.includes('127.0.0.1') || url.includes('localhost')
+      if (isLocal) {
+        throw new Error('无法连接到本机 AI 服务，请确认本地服务已启动')
+      }
+      throw new Error(`网络连接失败：${err instanceof Error ? err.message : String(err)}`)
     }
-    const isLocal = endpoint.includes('127.0.0.1') || endpoint.includes('localhost')
-    if (isLocal) {
-      throw new Error('无法连接到本机 Ollama 服务，请确认 Ollama 已启动')
+  }
+
+  let res: Response
+  if (preferResponses) {
+    res = await sendPost(endpoint, buildResponsesBody({ model, messages: params.messages, stream: true }))
+  } else {
+    const chatBody: Record<string, unknown> = {
+      model,
+      messages: params.messages,
+      temperature: Math.max(0, Math.min(2, params.temperature)),
+      stream: true
     }
-    throw new Error(`网络连接失败：${err instanceof Error ? err.message : String(err)}`)
+    res = await sendPost(endpoint, chatBody)
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '')
+      // Reasoning models (o1/o3/gpt-5+) may reject custom temperature on chat/completions
+      if (res.status === 400 && /temperature/i.test(errText)) {
+        const retryBody = { model, messages: params.messages, stream: true }
+        res = await sendPost(endpoint, retryBody)
+      } else if (shouldFallbackToResponses(res.status, errText)) {
+        // Codex / Responses-only relays do not expose /chat/completions
+        const responsesEndpoint = buildResponsesUrl(params.baseUrl)
+        const fallbackRes = await sendPost(
+          responsesEndpoint,
+          buildResponsesBody({ model, messages: params.messages, stream: true })
+        )
+        if (fallbackRes.ok) {
+          endpoint = responsesEndpoint
+          res = fallbackRes
+        } else {
+          const fallbackErr = await fallbackRes.text().catch(() => '')
+          throw new Error(humanizeAiHttpError(fallbackRes.status, fallbackErr || errText, responsesEndpoint))
+        }
+      } else {
+        throw new Error(humanizeAiHttpError(res.status, errText, endpoint))
+      }
+    }
   }
 
   if (!res.ok) {
@@ -389,10 +571,8 @@ export async function streamAiChatCompletion(params: StreamAiParams): Promise<st
   // Fallback if provider ignores stream:true and returns plain JSON
   const contentType = res.headers.get('content-type') || ''
   if (contentType.includes('application/json')) {
-    const data = (await res.json()) as {
-      choices?: Array<{ message?: { content?: string } }>
-    }
-    const text = data.choices?.[0]?.message?.content || ''
+    const data = (await res.json()) as unknown
+    const text = extractJsonResponseText(data)
     if (text) params.onDelta(text)
     return text
   }
@@ -437,29 +617,89 @@ export async function testAiConnection(params: {
   baseUrl: string
   apiKey: string
   model: string
+  fetchFn?: AiFetchFn
 }): Promise<{ ok: boolean; message: string; latencyMs: number }> {
   const started = Date.now()
+  const doFetch = resolveFetch(params.fetchFn)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 14_000)
   try {
-    const endpoint = buildChatCompletionsUrl(params.baseUrl)
+    const preferResponses = shouldPreferResponsesApi(params.baseUrl)
     const model = params.model.trim()
     if (!model) return { ok: false, message: '请填写模型名称', latencyMs: 0 }
 
     const headers: Record<string, string> = { 'Content-Type': 'application/json' }
     if (params.apiKey.trim()) headers.Authorization = `Bearer ${params.apiKey.trim()}`
 
-    const res = await fetch(endpoint, {
+    const probeMessages: AiChatMessage[] = [{ role: 'user', content: '回复OK' }]
+
+    if (preferResponses) {
+      const responsesEndpoint = buildResponsesUrl(params.baseUrl)
+      const res = await doFetch(responsesEndpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: JSON.stringify(buildResponsesBody({ model, messages: probeMessages, stream: false }))
+      })
+      const latencyMs = Date.now() - started
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '')
+        return { ok: false, message: humanizeAiHttpError(res.status, txt, responsesEndpoint), latencyMs }
+      }
+      return { ok: true, message: `连接成功 · ${model} (${latencyMs}ms)`, latencyMs }
+    }
+
+    const endpoint = buildChatCompletionsUrl(params.baseUrl)
+    let res = await doFetch(endpoint, {
       method: 'POST',
       headers,
       signal: controller.signal,
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: '回复OK' }],
-        max_tokens: 8,
+        messages: probeMessages,
+        max_tokens: 16,
         stream: false
       })
     })
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => '')
+      // Retry without max_tokens for models requiring max_completion_tokens
+      if (res.status === 400 && /max_tokens|max_completion_tokens/i.test(txt)) {
+        res = await doFetch(endpoint, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify({
+            model,
+            messages: probeMessages,
+            stream: false
+          })
+        })
+      } else if (shouldFallbackToResponses(res.status, txt)) {
+        const responsesEndpoint = buildResponsesUrl(params.baseUrl)
+        const fallbackRes = await doFetch(responsesEndpoint, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: JSON.stringify(buildResponsesBody({ model, messages: probeMessages, stream: false }))
+        })
+        const latencyMs = Date.now() - started
+        if (fallbackRes.ok) {
+          return { ok: true, message: `连接成功 (Responses) · ${model} (${latencyMs}ms)`, latencyMs }
+        }
+        const fallbackTxt = await fallbackRes.text().catch(() => '')
+        return {
+          ok: false,
+          message: humanizeAiHttpError(fallbackRes.status, fallbackTxt || txt, responsesEndpoint),
+          latencyMs
+        }
+      } else {
+        const latencyMs = Date.now() - started
+        return { ok: false, message: humanizeAiHttpError(res.status, txt, endpoint), latencyMs }
+      }
+    }
+
     const latencyMs = Date.now() - started
     if (!res.ok) {
       const txt = await res.text().catch(() => '')

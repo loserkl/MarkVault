@@ -273,6 +273,10 @@ export class ConfigStore {
         patch.systemPrompt !== undefined ? patch.systemPrompt.trim() : prev.systemPrompt
     }
 
+    const prevOrigin = URL.parse(prev.baseUrl)?.origin
+    const nextOrigin = URL.parse(next.baseUrl)?.origin
+    const originChanged = Boolean(prevOrigin && nextOrigin && prevOrigin !== nextOrigin)
+
     if (patch.clearApiKey) {
       next.encryptedApiKey = undefined
       next.keyEncryptedWithOs = false
@@ -280,6 +284,9 @@ export class ConfigStore {
       if (!this.crypto.isAvailable()) throw new Error('系统安全存储不可用，无法安全保存 AI API Key')
       next.encryptedApiKey = this.crypto.encrypt(patch.apiKey.trim())
       next.keyEncryptedWithOs = true
+    } else if (originChanged) {
+      next.encryptedApiKey = undefined
+      next.keyEncryptedWithOs = false
     }
 
     this.data.aiConfig = next

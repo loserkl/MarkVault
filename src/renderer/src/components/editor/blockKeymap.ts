@@ -1,5 +1,6 @@
 import { Extension, type Editor } from '@tiptap/core'
-import { type EditorState, Selection, TextSelection } from '@tiptap/pm/state'
+import { Fragment, type Node as PMNode } from '@tiptap/pm/model'
+import { type EditorState, Selection, TextSelection, type Transaction } from '@tiptap/pm/state'
 
 const CARD_CONTAINERS = ['callout', 'detailsBlock'] as const
 const ENTER_CONTAINED_BLOCKS = [
@@ -622,6 +623,269 @@ export function getActiveTableColumnAlignment(editor: Editor): 'left' | 'center'
   const align = state.selection.$from.node(cellDepth).attrs.textAlign
   if (align === 'left' || align === 'center' || align === 'right') return align
   return null
+}
+
+// ==================== Scoped Partial-Selection Block Formatting ====================
+
+const SPLITTABLE_TEXTBLOCKS = new Set(['paragraph', 'heading'])
+
+function trimFragmentHardBreaks(
+  fragment: Fragment,
+  side: 'start' | 'end' | 'both'
+): Fragment {
+  let start = 0
+  let end = fragment.childCount
+  if (side === 'start' || side === 'both') {
+    while (start < end && fragment.child(start).type.name === 'hardBreak') {
+      start++
+    }
+  }
+  if (side === 'end' || side === 'both') {
+    while (end > start && fragment.child(end - 1).type.name === 'hardBreak') {
+      end--
+    }
+  }
+  if (start === 0 && end === fragment.childCount) return fragment
+  const kept: PMNode[] = []
+  for (let i = start; i < end; i++) {
+    kept.push(fragment.child(i))
+  }
+  return Fragment.fromArray(kept)
+}
+
+function hasMeaningfulFragmentContent(fragment: Fragment): boolean {
+  let found = false
+  fragment.forEach((child) => {
+    if (found) return
+    if (child.type.name === 'hardBreak') return
+    if (child.isText) {
+      if ((child.text || '').trim().length > 0) found = true
+    } else {
+      found = true
+    }
+  })
+  return found
+}
+
+/**
+ * Isolates a partial text selection (or a single `<br>`-separated visual line) into its own
+ * sibling block(s) inside `tr` BEFORE running block-level formatting (Heading, Blockquote, List).
+ * Prevents selecting one line / phrase inside a paragraph (or `<br>`-joined lines) from
+ * accidentally converting all unselected surrounding text into a heading/list!
+ */
+export function isolateSelectionForBlockFormat(tr: Transaction, state: EditorState): boolean {
+  const { selection } = state
+  if (!(selection instanceof TextSelection)) return false
+
+  const { from, to, empty, $from, $to } = selection
+
+  // Case 1: Collapsed cursor inside a paragraph/heading containing `<br>` hardBreaks -> isolate current visual line
+  if (empty) {
+    const parent = $from.parent
+    if (!SPLITTABLE_TEXTBLOCKS.has(parent.type.name) || $from.depth < 1) return false
+
+    const breakRanges: Array<{ start: number; end: number }> = []
+    parent.forEach((child, offset) => {
+      if (child.type.name === 'hardBreak') {
+        breakRanges.push({ start: offset, end: offset + child.nodeSize })
+      }
+    })
+    if (breakRanges.length === 0) return false
+
+    const cursorOff = $from.parentOffset
+    let lineStart = 0
+    let lineEnd = parent.content.size
+    for (const br of breakRanges) {
+      if (br.end <= cursorOff) lineStart = br.end
+      if (br.start >= cursorOff) {
+        lineEnd = br.start
+        break
+      }
+    }
+
+    const beforeFrag = trimFragmentHardBreaks(parent.content.cut(0, lineStart), 'end')
+    const midFrag = parent.content.cut(lineStart, lineEnd)
+    const afterFrag = trimFragmentHardBreaks(parent.content.cut(lineEnd, parent.content.size), 'start')
+
+    const blockBefore = $from.before()
+    const blockAfter = $from.after()
+    const nodes: PMNode[] = []
+    let midNodeStart = blockBefore
+
+    if (beforeFrag.size > 0) {
+      const bNode = parent.type.create(parent.attrs, beforeFrag)
+      nodes.push(bNode)
+      midNodeStart += bNode.nodeSize
+    }
+    const midNode = parent.type.create(parent.attrs, midFrag)
+    nodes.push(midNode)
+    if (afterFrag.size > 0) {
+      nodes.push(parent.type.create(parent.attrs, afterFrag))
+    }
+
+    tr.replaceWith(blockBefore, blockAfter, nodes)
+    const nextCursor = midNodeStart + 1 + Math.max(0, Math.min(cursorOff - lineStart, midNode.content.size))
+    tr.setSelection(TextSelection.create(tr.doc, nextCursor))
+    return true
+  }
+
+  // Case 2: Range selection inside a single paragraph/heading -> split out unselected prefix / suffix
+  if ($from.sameParent($to)) {
+    const parent = $from.parent
+    if (!SPLITTABLE_TEXTBLOCKS.has(parent.type.name) || $from.depth < 1) return false
+
+    const startOff = $from.parentOffset
+    const endOff = $to.parentOffset
+    const beforeFrag = trimFragmentHardBreaks(parent.content.cut(0, startOff), 'end')
+    const selFrag = trimFragmentHardBreaks(parent.content.cut(startOff, endOff), 'both')
+    const afterFrag = trimFragmentHardBreaks(parent.content.cut(endOff, parent.content.size), 'start')
+
+    if (selFrag.size === 0) return false
+    const hasBefore = hasMeaningfulFragmentContent(beforeFrag)
+    const hasAfter = hasMeaningfulFragmentContent(afterFrag)
+    if (!hasBefore && !hasAfter) return false
+
+    const blockBefore = $from.before()
+    const blockAfter = $from.after()
+    const nodes: PMNode[] = []
+    let midNodeStart = blockBefore
+
+    if (hasBefore) {
+      const bNode = parent.type.create(parent.attrs, beforeFrag)
+      nodes.push(bNode)
+      midNodeStart += bNode.nodeSize
+    }
+    const midNode = parent.type.create(parent.attrs, selFrag)
+    nodes.push(midNode)
+    if (hasAfter) {
+      nodes.push(parent.type.create(parent.attrs, afterFrag))
+    }
+
+    tr.replaceWith(blockBefore, blockAfter, nodes)
+    tr.setSelection(
+      TextSelection.create(tr.doc, midNodeStart + 1, midNodeStart + 1 + midNode.content.size)
+    )
+    return true
+  }
+
+  // Case 3: Multi-block range selection where start and/or end lands mid-block
+  let changed = false
+  let nextFrom = from
+  let nextTo = to
+
+  // Split end block first so earlier offsets stay intact
+  if (
+    SPLITTABLE_TEXTBLOCKS.has($to.parent.type.name) &&
+    $to.depth >= 1 &&
+    $to.parentOffset > 0 &&
+    $to.parentOffset < $to.parent.content.size
+  ) {
+    const endParent = $to.parent
+    const keepFrag = trimFragmentHardBreaks(endParent.content.cut(0, $to.parentOffset), 'end')
+    const afterFrag = trimFragmentHardBreaks(
+      endParent.content.cut($to.parentOffset, endParent.content.size),
+      'start'
+    )
+    if (keepFrag.size > 0 && hasMeaningfulFragmentContent(afterFrag)) {
+      const endBefore = $to.before()
+      const endAfter = $to.after()
+      const keepNode = endParent.type.create(endParent.attrs, keepFrag)
+      const afterNode = endParent.type.create(endParent.attrs, afterFrag)
+      tr.replaceWith(endBefore, endAfter, [keepNode, afterNode])
+      nextTo = endBefore + 1 + keepNode.content.size
+      changed = true
+    }
+  }
+
+  // Re-resolve start block after optional end split
+  const $start = tr.doc.resolve(nextFrom)
+  if (
+    SPLITTABLE_TEXTBLOCKS.has($start.parent.type.name) &&
+    $start.depth >= 1 &&
+    $start.parentOffset > 0 &&
+    $start.parentOffset < $start.parent.content.size
+  ) {
+    const startParent = $start.parent
+    const beforeFrag = trimFragmentHardBreaks(startParent.content.cut(0, $start.parentOffset), 'end')
+    const keepFrag = trimFragmentHardBreaks(
+      startParent.content.cut($start.parentOffset, startParent.content.size),
+      'start'
+    )
+    if (hasMeaningfulFragmentContent(beforeFrag) && keepFrag.size > 0) {
+      const startBefore = $start.before()
+      const startAfter = $start.after()
+      const beforeNode = startParent.type.create(startParent.attrs, beforeFrag)
+      const keepNode = startParent.type.create(startParent.attrs, keepFrag)
+      const beforeMapIdx = tr.steps.length
+      tr.replaceWith(startBefore, startAfter, [beforeNode, keepNode])
+      nextFrom = startBefore + beforeNode.nodeSize + 1
+      nextTo = tr.mapping.slice(beforeMapIdx).map(nextTo)
+      changed = true
+    }
+  }
+
+  if (changed) {
+    tr.setSelection(TextSelection.create(tr.doc, nextFrom, Math.max(nextFrom, nextTo)))
+  }
+  return changed
+}
+
+export type ScopedBlockFormatAction =
+  | 'h1'
+  | 'h2'
+  | 'h3'
+  | 'blockquote'
+  | 'bulletList'
+  | 'orderedList'
+  | 'taskList'
+
+/**
+ * Applies a block-level format cleanly to ONLY the selected range (or visual line),
+ * isolating unselected text before/after in the same atomic undoable transaction.
+ */
+export function applyScopedBlockFormat(
+  editor: Editor | null | undefined,
+  action: ScopedBlockFormatAction
+): boolean {
+  if (!editor || editor.isDestroyed) return false
+  focusViewWithoutScroll(editor.view)
+  return editor
+    .chain()
+    .focus(null, { scrollIntoView: false })
+    .command(({ tr, state, commands }) => {
+      isolateSelectionForBlockFormat(tr, state)
+      let ok = false
+      switch (action) {
+        case 'h1':
+          ok = commands.toggleHeading({ level: 1 })
+          break
+        case 'h2':
+          ok = commands.toggleHeading({ level: 2 })
+          break
+        case 'h3':
+          ok = commands.toggleHeading({ level: 3 })
+          break
+        case 'blockquote':
+          ok = commands.toggleBlockquote()
+          break
+        case 'bulletList':
+          ok = commands.toggleBulletList()
+          break
+        case 'orderedList':
+          ok = commands.toggleOrderedList()
+          break
+        case 'taskList':
+          ok = commands.toggleTaskList()
+          break
+      }
+      // If the block format itself is rejected by schema (e.g. heading on taskItem's first child),
+      // abort the entire transaction so we never leave behind a stray paragraph split.
+      if (!ok) {
+        tr.setMeta('preventDispatch', true)
+      }
+      return ok
+    })
+    .run()
 }
 
 /**

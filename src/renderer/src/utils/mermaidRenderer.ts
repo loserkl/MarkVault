@@ -56,7 +56,25 @@ export async function renderMermaidSvg(
     const mermaid = await loader
     mermaid.initialize({
       startOnLoad: false,
-      theme: isDark ? 'dark' : 'default',
+      theme: isDark ? 'base' : 'default',
+      ...(isDark
+        ? {
+            themeVariables: {
+              darkMode: true,
+              background: '#242933',
+              primaryColor: '#2f3747',
+              primaryTextColor: '#eaf0f8',
+              primaryBorderColor: '#60a5fa',
+              lineColor: '#94a3b8',
+              secondaryColor: '#283040',
+              tertiaryColor: '#242933',
+              clusterBkg: '#1e232d',
+              clusterBorder: '#4b5568',
+              titleColor: '#eaf0f8',
+              edgeLabelBackground: '#242933'
+            }
+          }
+        : {}),
       securityLevel: 'strict',
       suppressErrorRendering: true,
       flowchart: {

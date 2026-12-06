@@ -11,14 +11,25 @@ export type NavSelection =
   | { type: 'tag'; tagId: string }
 
 export type NoteSortBy = 'updated_at' | 'created_at' | 'title'
+export type NoteSortDir = 'asc' | 'desc'
 
-function compareNotes(a: NoteSummary, b: NoteSummary, sortBy: NoteSortBy): number {
+export function defaultSortDirFor(sortBy: NoteSortBy): NoteSortDir {
+  return sortBy === 'title' ? 'asc' : 'desc'
+}
+
+function compareNotes(
+  a: NoteSummary,
+  b: NoteSummary,
+  sortBy: NoteSortBy,
+  sortDir: NoteSortDir
+): number {
   if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1
-  if (sortBy === 'created_at') return b.createdAt - a.createdAt
+  const dir = sortDir === 'asc' ? 1 : -1
+  if (sortBy === 'created_at') return (a.createdAt - b.createdAt) * dir
   if (sortBy === 'title') {
-    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' })
+    return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }) * dir
   }
-  return b.updatedAt - a.updatedAt
+  return (a.updatedAt - b.updatedAt) * dir
 }
 
 export function useVault(vaultPath: string | null) {
@@ -29,11 +40,38 @@ export function useVault(vaultPath: string | null) {
   const [selection, setSelection] = useState<NavSelection>({ type: 'tree' })
   const [filterText, setFilterText] = useState('')
   const [debouncedFilter, setDebouncedFilter] = useState('')
-  const [sortBy, setSortBy] = useState<NoteSortBy>('updated_at')
+  const [sortBy, setSortByState] = useState<NoteSortBy>(() => {
+    const saved = localStorage.getItem('mv:sortBy')
+    return saved === 'created_at' || saved === 'title' || saved === 'updated_at'
+      ? saved
+      : 'updated_at'
+  })
+  const [sortDir, setSortDirState] = useState<NoteSortDir>(() => {
+    const savedDir = localStorage.getItem('mv:sortDir')
+    if (savedDir === 'asc' || savedDir === 'desc') return savedDir
+    const savedBy = localStorage.getItem('mv:sortBy')
+    return savedBy === 'title' ? 'asc' : 'desc'
+  })
 
   const listSeqRef = useRef(0)
   const sortByRef = useRef(sortBy)
   sortByRef.current = sortBy
+  const sortDirRef = useRef(sortDir)
+  sortDirRef.current = sortDir
+
+  const setSortBy = useCallback((next: NoteSortBy) => {
+    if (next === sortByRef.current) {
+      const toggled: NoteSortDir = sortDirRef.current === 'asc' ? 'desc' : 'asc'
+      setSortDirState(toggled)
+      localStorage.setItem('mv:sortDir', toggled)
+    } else {
+      const nextDir = defaultSortDirFor(next)
+      setSortByState(next)
+      setSortDirState(nextDir)
+      localStorage.setItem('mv:sortBy', next)
+      localStorage.setItem('mv:sortDir', nextDir)
+    }
+  }, [])
 
   useEffect(() => {
     const trimmed = filterText.trim()
@@ -67,12 +105,13 @@ export function useVault(vaultPath: string | null) {
       conflictsOnly: selection.type === 'conflicts',
       trashOnly: selection.type === 'trash',
       search: debouncedFilter || undefined,
-      sortBy
+      sortBy,
+      sortDir
     })
     if (listSeqRef.current !== seq) return list
     setNotes(list)
     return list
-  }, [vaultPath, selection, debouncedFilter, sortBy])
+  }, [vaultPath, selection, debouncedFilter, sortBy, sortDir])
 
   /**
    * Fast in-memory patch for normal title/content autosaves — avoids 4 redundant IPC + SQLite
@@ -102,8 +141,9 @@ export function useVault(vaultPath: string | null) {
       const next = prev.slice()
       next[idx] = nextItem
       const currentSort = sortByRef.current
+      const currentDir = sortDirRef.current
       if (currentSort === 'updated_at' || currentSort === 'title') {
-        next.sort((a, b) => compareNotes(a, b, currentSort))
+        next.sort((a, b) => compareNotes(a, b, currentSort, currentDir))
       }
       return next
     })
@@ -150,6 +190,7 @@ export function useVault(vaultPath: string | null) {
     filterText,
     setFilterText,
     sortBy,
+    sortDir,
     setSortBy,
     activeListTitle,
     refreshMetadata,

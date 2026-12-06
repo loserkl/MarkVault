@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-react'
 import type { NoteVersion } from '@shared/types'
 import { computeVersionDiff } from '@shared/versionDiff'
@@ -10,7 +10,7 @@ interface VersionHistoryModalProps {
   noteId: string | null
   noteTitle: string
   currentContentMd?: string
-  onBeforeSnapshot?: () => Promise<void>
+  onBeforeSnapshot?: () => Promise<boolean>
   onClose: () => void
   onRestored: (noteId: string) => Promise<void>
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -32,26 +32,37 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
   const [loading, setLoading] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  const [snapshotting, setSnapshotting] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
+  const loadSeq = useRef(0)
 
-  const loadVersions = async () => {
+  const loadVersions = useCallback(async () => {
     if (!noteId) return
+    const seq = ++loadSeq.current
     setLoading(true)
+    setLoadFailed(false)
     try {
       const list = await window.api.listNoteVersions(noteId)
+      if (loadSeq.current !== seq) return
       setVersions(list)
-      if (list.length > 0) setSelectedId(list[0].id)
+      setSelectedId(list[0]?.id ?? null)
+    } catch {
+      if (loadSeq.current === seq) setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (loadSeq.current === seq) setLoading(false)
     }
-  }
+  }, [noteId])
 
   useEffect(() => {
     if (open && noteId) {
       void loadVersions()
     }
-  }, [open, noteId])
+    return () => { loadSeq.current++ }
+  }, [open, noteId, loadVersions])
 
-  const selected = versions.find((v) => v.id === selectedId) || versions[0] || null
+  const selected = !loading && !loadFailed
+    ? versions.find((v) => v.noteId === noteId && v.id === selectedId) ?? null
+    : null
   const canDiff = currentContentMd !== undefined
   const activeMode: 'diff' | 'snapshot' = canDiff ? viewMode : 'snapshot'
 
@@ -61,15 +72,22 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   }, [selected, canDiff, activeMode, currentContentMd])
 
   const handleSaveManual = async () => {
-    if (!noteId) return
-    await onBeforeSnapshot?.()
-    await window.api.saveNoteVersion(noteId, '手动快照')
-    await loadVersions()
-    onToast('已保存当前快照', 'success')
+    if (!noteId || snapshotting || restoring) return
+    setSnapshotting(true)
+    try {
+      if ((await onBeforeSnapshot?.()) === false) return
+      await window.api.saveNoteVersion(noteId, '手动快照')
+      await loadVersions()
+      onToast('已保存当前快照', 'success')
+    } catch (err) {
+      onToast(`保存快照失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setSnapshotting(false)
+    }
   }
 
   const handleRestore = async (ver: NoteVersion) => {
-    if (!noteId) return
+    if (!noteId || restoring || snapshotting || ver.noteId !== noteId) return
     const ok = await confirm({
       title: '恢复此历史版本？',
       message: `将把「${noteTitle}」恢复到 ${formatDateTime(ver.createdAt)} 的内容。恢复前会自动保留当前版本快照。`,
@@ -79,10 +97,13 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
 
     setRestoring(true)
     try {
+      if ((await onBeforeSnapshot?.()) === false) return
       await window.api.restoreNoteVersion(noteId, ver.id)
       await onRestored(noteId)
       onToast('已恢复选定版本', 'success')
       onClose()
+    } catch (err) {
+      onToast(`恢复历史版本失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
       setRestoring(false)
     }
@@ -99,6 +120,8 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         <Button
           variant="secondary"
           size="sm"
+          disabled={restoring}
+          loading={snapshotting}
           icon={<Save className="w-3.5 h-3.5" strokeWidth={1.75} />}
           onClick={() => void handleSaveManual()}
         >
@@ -111,6 +134,11 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
         <div className="w-64 shrink-0 border-r border-separator bg-sidebar overflow-y-auto p-2 space-y-1">
           {loading ? (
             <div className="p-6 text-center text-footnote text-secondary">加载中…</div>
+          ) : loadFailed ? (
+            <div className="space-y-2 p-4 text-center text-footnote text-secondary">
+              <p role="status">历史版本加载失败</p>
+              <Button size="sm" variant="secondary" onClick={() => void loadVersions()}>重试</Button>
+            </div>
           ) : versions.length === 0 ? (
             <EmptyState
               compact
@@ -163,10 +191,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                     {diffResult && (
                       diffResult.hasChanges ? (
                         <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                          <span className="px-1.5 py-0.25 rounded-sm bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium">
+                          <span className="px-1.5 py-0.25 rounded-sm bg-success-soft text-success font-medium">
                             +{diffResult.addedLines}
                           </span>
-                          <span className="px-1.5 py-0.25 rounded-sm bg-rose-500/12 text-rose-700 dark:text-rose-300 font-medium">
+                          <span className="px-1.5 py-0.25 rounded-sm bg-danger-soft text-danger font-medium">
                             -{diffResult.removedLines}
                           </span>
                         </span>
@@ -194,6 +222,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                     variant="primary"
                     size="sm"
                     loading={restoring}
+                    disabled={snapshotting}
                     icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => void handleRestore(selected)}
                   >
@@ -205,11 +234,11 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
               {activeMode === 'diff' && selected.title !== noteTitle && (
                 <div className="px-5 py-2 border-b border-separator bg-subtle/60 text-caption flex items-center gap-2 flex-wrap">
                   <span className="text-tertiary font-medium">标题变化</span>
-                  <span className="px-1.5 py-0.5 rounded-sm bg-rose-500/12 text-rose-700 dark:text-rose-300 line-through">
+                  <span className="px-1.5 py-0.5 rounded-sm bg-danger-soft text-danger line-through">
                     {selected.title}
                   </span>
                   <span className="text-tertiary">→</span>
-                  <span className="px-1.5 py-0.5 rounded-sm bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 font-medium">
+                  <span className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success font-medium">
                     {noteTitle}
                   </span>
                 </div>
@@ -224,15 +253,15 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                       {diffResult.rows.map((row, idx) => {
                         const rowCls =
                           row.kind === 'added'
-                            ? 'bg-emerald-500/12 text-emerald-900 dark:text-emerald-200'
+                            ? 'bg-success-soft/75 text-primary'
                             : row.kind === 'removed'
-                              ? 'bg-rose-500/12 text-rose-900 dark:text-rose-200'
+                              ? 'bg-danger-soft/75 text-primary'
                               : 'text-secondary'
                         const signCls =
                           row.kind === 'added'
-                            ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                            ? 'text-success font-semibold'
                             : row.kind === 'removed'
-                              ? 'text-rose-600 dark:text-rose-400 font-semibold'
+                              ? 'text-danger font-semibold'
                               : 'text-tertiary/40'
                         const sign = row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '
                         return (

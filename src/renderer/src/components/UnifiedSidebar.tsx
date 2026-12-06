@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   SquarePen,
   ChevronDown,
@@ -6,6 +6,8 @@ import {
   PanelLeftClose,
   Search,
   ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   Folder as FolderIcon,
   FolderOpen,
   FolderPlus,
@@ -31,16 +33,24 @@ import {
   CalendarDays,
   Bell,
   PictureInPicture2,
-  Activity
+  Activity,
+  FileSymlink,
+  BookmarkPlus,
+  Crosshair,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  CircleHelp
 } from 'lucide-react'
 import type { Folder, NoteSummary, SyncStatus, Tag, VaultStats } from '@shared/types'
-import type { NavSelection, NoteSortBy } from '../hooks/useVault'
+import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'
 import { formatRelativeTime } from '../utils/format'
+import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import {
   Button,
   EmptyState,
   IconButton,
   Kbd,
+  formatShortcut,
   MenuItem,
   MenuSection,
   MenuSeparator,
@@ -62,6 +72,7 @@ interface UnifiedSidebarProps {
   selectedNoteId: string | null
   filterText: string
   sortBy: NoteSortBy
+  sortDir?: NoteSortDir
   onSelectNav: (sel: NavSelection) => void
   onCollapseSidebar: () => void
   onOpenGlobalSearch: () => void
@@ -77,10 +88,13 @@ interface UnifiedSidebarProps {
   onCreateFolder: (name: string, parentId: string | null) => Promise<void>
   onRenameFolder: (id: string, name: string) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
+  onRenameTag?: (tagId: string, newName: string) => Promise<void>
   onDeleteTag: (tagId: string) => Promise<void>
   onTogglePin: (note: NoteSummary) => void
   onToggleFavorite: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
+  onCopyWikiLink?: (note: NoteSummary) => void
+  onSaveAsTemplate?: (noteId: string) => void
   onMoveNoteToFolder: (noteId: string, folderId: string | null) => Promise<void>
   onDropFilesToFolder: (paths: string[], folderId: string | null) => Promise<void>
   onDeleteNote: (note: NoteSummary) => void
@@ -91,6 +105,8 @@ interface UnifiedSidebarProps {
   onOpenVaultInOs: () => void
   onSyncNow: () => void
   onResumeSync: () => void
+  onOpenSyncLogs?: () => void
+  onOpenHelp?: () => void
   dueReminderCount?: number
   pendingReminderCount?: number
   onOpenDailyNote?: () => void
@@ -123,6 +139,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     selectedNoteId,
     filterText,
     sortBy,
+    sortDir = 'desc',
     onSelectNav,
     onCollapseSidebar,
     onOpenGlobalSearch,
@@ -138,10 +155,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     onCreateFolder,
     onRenameFolder,
     onDeleteFolder,
+    onRenameTag,
     onDeleteTag,
     onTogglePin,
     onToggleFavorite,
     onDuplicateNote,
+    onCopyWikiLink,
+    onSaveAsTemplate,
     onMoveNoteToFolder,
     onDropFilesToFolder,
     onDeleteNote,
@@ -152,6 +172,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     onOpenVaultInOs,
     onSyncNow,
     onResumeSync,
+    onOpenSyncLogs,
+    onOpenHelp,
     dueReminderCount = 0,
     pendingReminderCount = 0,
     onOpenDailyNote,
@@ -162,11 +184,24 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
   }) => {
     const confirm = useConfirm()
 
-    const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({})
+    const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>(() => {
+      try {
+        const raw = localStorage.getItem('mv:expandedFolders')
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (parsed && typeof parsed === 'object') return parsed as Record<string, boolean>
+        }
+      } catch {
+        // ignore storage errors
+      }
+      return {}
+    })
     const [creatingParentId, setCreatingParentId] = useState<string | null | undefined>(undefined)
     const [newFolderName, setNewFolderName] = useState('')
     const [renamingId, setRenamingId] = useState<string | null>(null)
     const [renameText, setRenameText] = useState('')
+    const [renamingTagId, setRenamingTagId] = useState<string | null>(null)
+    const [renameTagText, setRenameTagText] = useState('')
     const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null)
     const [dragOverRoot, setDragOverRoot] = useState(false)
 
@@ -175,6 +210,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     const [sortMenuOpen, setSortMenuOpen] = useState(false)
     const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
+    const [folderCtxMenu, setFolderCtxMenu] = useState<{
+      folder: Folder
+      x: number
+      y: number
+    } | null>(null)
 
     const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const tagBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -182,8 +222,18 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
 
+    useEffect(() => {
+      try {
+        localStorage.setItem('mv:expandedFolders', JSON.stringify(expandedFolders))
+      } catch {
+        // ignore storage quota errors
+      }
+    }, [expandedFolders])
+
     const isTrashView = selection.type === 'trash'
     const isTreeView = selection.type === 'tree' && !filterText.trim()
+
+    const folderHierarchy = useMemo(() => buildFolderHierarchy(folders), [folders])
 
     // O(N) indexed tree data structures (always consistent, zero extra IPC)
     const {
@@ -264,8 +314,69 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
       setExpandedFolders((prev) => ({ ...prev, [id]: !(prev[id] ?? true) }))
     }
 
-    const expandFolder = (id: string) => {
+    const expandFolder = useCallback((id: string) => {
       setExpandedFolders((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }))
+    }, [])
+
+    const allFoldersCollapsed = useMemo(
+      () => folders.length > 0 && folders.every((f) => (expandedFolders[f.id] ?? true) === false),
+      [folders, expandedFolders]
+    )
+
+    const toggleAllFolders = () => {
+      const nextExpanded = allFoldersCollapsed
+      const next: Record<string, boolean> = {}
+      for (const f of folders) next[f.id] = nextExpanded
+      setExpandedFolders(next)
+    }
+
+    const locateActiveNote = () => {
+      if (!selectedNoteId) return
+      const activeSummary = notes.find((n) => n.id === selectedNoteId)
+      if (activeSummary?.folderId) {
+        const ancestors = getFolderAncestorIds(folders, activeSummary.folderId)
+        if (ancestors.length > 0) {
+          setExpandedFolders((prev) => {
+            const next = { ...prev }
+            for (const aid of ancestors) next[aid] = true
+            return next
+          })
+        }
+      }
+      requestAnimationFrame(() => {
+        scrollAreaRef.current
+          ?.querySelector<HTMLElement>(`[data-note-id="${selectedNoteId}"]`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      })
+    }
+
+    // Auto-expand ancestor folders when selecting a note in directory tree view
+    useEffect(() => {
+      if (!isTreeView || !selectedNoteId) return
+      const activeSummary = notes.find((n) => n.id === selectedNoteId)
+      if (!activeSummary?.folderId) return
+      const ancestors = getFolderAncestorIds(folders, activeSummary.folderId)
+      if (ancestors.length === 0) return
+      setExpandedFolders((prev) => {
+        const needsUpdate = ancestors.some((aid) => (prev[aid] ?? true) === false)
+        if (!needsUpdate) return prev
+        const next = { ...prev }
+        for (const aid of ancestors) next[aid] = true
+        return next
+      })
+    }, [isTreeView, selectedNoteId, notes, folders])
+
+    const submitRenameTag = async () => {
+      if (!renamingTagId || !onRenameTag) {
+        setRenamingTagId(null)
+        return
+      }
+      const trimmed = renameTagText.trim()
+      if (trimmed) {
+        await onRenameTag(renamingTagId, trimmed)
+      }
+      setRenamingTagId(null)
+      setRenameTagText('')
     }
 
     const submitCreateFolder = async () => {
@@ -368,18 +479,12 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className={`mv-tree-item group relative h-8 pl-2.5 pr-2 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
+          className={`mv-tree-item group relative h-[34px] px-2.5 rounded-[9px] flex items-center gap-2 cursor-pointer transition-all duration-150 active:scale-[0.99] select-none ${
             isSelected
-              ? 'bg-selected text-primary font-medium'
-              : 'text-primary/90 hover:bg-subtle'
+              ? 'bg-window dark:bg-elevated text-primary font-medium shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
+              : 'text-primary/85 hover:bg-black/[0.04] dark:hover:bg-white/[0.05] hover:text-primary'
           }`}
         >
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none absolute left-0.5 top-2 bottom-2 w-[2.5px] rounded-full bg-accent transition-opacity duration-150 ${
-              isSelected ? 'opacity-100' : 'opacity-0'
-            }`}
-          />
           {note.isPinned ? (
             <Pin
               className="w-3.5 h-3.5 text-accent shrink-0 fill-current"
@@ -390,7 +495,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           ) : (
             <FileText
               className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                isSelected ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
+                isSelected ? 'text-accent' : 'text-tertiary/85 group-hover:text-secondary'
               }`}
               strokeWidth={1.65}
             />
@@ -462,6 +567,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 ) : (
                   <div
                     onClick={() => toggleFolderExpand(folder.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setFolderCtxMenu({ folder, x: e.clientX, y: e.clientY })
+                    }}
                     onDragOver={(e) => {
                       e.preventDefault()
                       setDragOverFolderId(folder.id)
@@ -473,13 +583,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group h-8 px-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
+                    className={`group h-[34px] px-2 rounded-[9px] flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
                       isDragTarget
                         ? 'bg-accent-soft ring-1 ring-accent/60 text-primary'
-                        : 'text-primary hover:bg-subtle'
+                        : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <span className="w-4 h-4 flex items-center justify-center shrink-0 text-tertiary group-hover:text-secondary">
+                    <span className="w-4 h-4 flex items-center justify-center shrink-0 text-tertiary/80 group-hover:text-secondary">
                       <ChevronRight
                         className="w-3.5 h-3.5 mv-chevron"
                         data-open={isExp}
@@ -489,12 +599,12 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
                     {isExp ? (
                       <FolderOpen
-                        className="w-4 h-4 shrink-0 text-secondary"
+                        className="w-4 h-4 shrink-0 text-accent/80"
                         strokeWidth={1.65}
                       />
                     ) : (
                       <FolderIcon
-                        className="w-4 h-4 shrink-0 text-secondary"
+                        className="w-4 h-4 shrink-0 text-secondary/85"
                         strokeWidth={1.65}
                       />
                     )}
@@ -517,49 +627,16 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                       </button>
                       <button
                         type="button"
-                        title="新建子文件夹"
-                        aria-label="新建子文件夹"
+                        title="更多文件夹操作（或右键点击）"
+                        aria-label="更多文件夹操作"
                         onClick={(e) => {
                           e.stopPropagation()
-                          expandFolder(folder.id)
-                          setCreatingParentId(folder.id)
-                          setNewFolderName('')
+                          const rect = e.currentTarget.getBoundingClientRect()
+                          setFolderCtxMenu({ folder, x: rect.left, y: rect.bottom + 4 })
                         }}
                         className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
-                        <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                      <button
-                        type="button"
-                        title="重命名文件夹"
-                        aria-label="重命名文件夹"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setRenamingId(folder.id)
-                          setRenameText(folder.name)
-                        }}
-                        className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle-hover transition-colors"
-                      >
-                        <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                      </button>
-                      <button
-                        type="button"
-                        title="删除文件夹"
-                        aria-label="删除文件夹"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          void confirm({
-                            title: `删除文件夹「${folder.name}」？`,
-                            message: '此文件夹下的笔记将移到废纸篓，之后可在废纸篓中恢复。',
-                            confirmText: '删除文件夹',
-                            destructive: true
-                          }).then((ok) => {
-                            if (ok) void onDeleteFolder(folder.id)
-                          })
-                        }}
-                        className="p-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger transition-colors"
-                      >
-                        <Trash2 className="w-3 h-3" strokeWidth={1.75} />
+                        <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
 
@@ -571,7 +648,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
                 <div className="mv-accordion" data-open={isExp}>
                   <div className="mv-accordion-inner">
-                    <div className="ml-3 pl-2 border-l border-separator/70 space-y-0.5 py-0.5">
+                    <div className="ml-3.5 pl-2.5 border-l border-separator/55 space-y-0.5 py-0.5">
                       {creatingParentId === folder.id && (
                         <div className="flex items-center gap-1 py-0.5">
                           <input
@@ -638,20 +715,23 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     return (
       <aside
         style={{ width: `${width}px` }}
-        className="shrink-0 h-full flex flex-col bg-sidebar border-r border-separator select-none"
+        className="shrink-0 h-full flex flex-col bg-shell select-none"
       >
-        {/* Zone 1: Integrated 48px Apple Titlebar (Vault Switcher + Compose + More + Collapse) */}
+        {/* Zone 1: Integrated 48px Spatial macOS Titlebar (Vault Switcher + Compose + More + Collapse) */}
         <div
           className={`h-12 shrink-0 titlebar-drag flex items-center justify-between gap-1 ${
-            isMac ? 'pl-[78px] pr-2' : 'px-3'
+            isMac ? 'pl-[78px] pr-2.5' : 'px-3'
           }`}
         >
           <button
             ref={vaultBtnRef}
             type="button"
             onClick={() => setVaultMenuOpen((v) => !v)}
-            className="titlebar-no-drag min-w-0 h-7 px-2 -ml-1 rounded-md flex items-center gap-1 text-footnote font-semibold text-primary hover:bg-subtle transition-colors active:scale-[0.98]"
+            className="titlebar-no-drag min-w-0 h-7 px-2 -ml-1 rounded-[8px] flex items-center gap-1.5 text-footnote font-semibold text-primary hover:bg-black/[0.045] dark:hover:bg-white/[0.06] transition-colors active:scale-[0.98]"
           >
+            <span className="w-4 h-4 rounded-[5px] bg-accent/15 text-accent text-[10px] font-bold flex items-center justify-center shrink-0 uppercase">
+              {(vaultName || 'M').slice(0, 1)}
+            </span>
             <span className="truncate">{vaultName}</span>
             <ChevronDown
               className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-200 ${
@@ -679,8 +759,8 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           </div>
         </div>
 
-        {/* Zone 2: Ultra-Compact Control Strip (Search + Tag Filter + Sort + 4-Tab Sliding Pill) */}
-        <div className="px-2.5 pb-2 space-y-2 shrink-0">
+        {/* Zone 2: Modern Airy Control Stack (Elevated Search Capsule + Bento Quick Pills + Borderless Pill Tabs) */}
+        <div className="px-3 pb-2.5 space-y-2.5 shrink-0">
           <div className="flex items-center gap-1">
             <div className="relative flex-1 min-w-0">
               <Search
@@ -691,8 +771,24 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 type="text"
                 value={filterText}
                 onChange={(e) => onFilterTextChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  if (e.key === 'Escape') {
+                    e.preventDefault()
+                    if (filterText) onFilterTextChange('')
+                    else e.currentTarget.blur()
+                  } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
+                    e.preventDefault()
+                    onSelectNote(visibleOrderedNotes[0].id)
+                    scrollAreaRef.current?.focus()
+                  } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
+                    e.preventDefault()
+                    onSelectNote(visibleOrderedNotes[0].id)
+                    onFocusEditor()
+                  }
+                }}
                 placeholder="搜索笔记…"
-                className="w-full h-8 pl-7 pr-9 text-footnote rounded-lg bg-subtle border border-transparent text-primary placeholder:text-tertiary hover:bg-subtle-hover/70 focus:bg-window focus:border-accent/50 focus:ring-2 focus:ring-accent/20 focus:outline-none transition-colors select-text"
+                className="w-full h-8 pl-8 pr-9 text-footnote rounded-[10px] bg-window/85 dark:bg-elevated/75 border border-separator/75 shadow-[0_1px_2px_rgba(15,23,42,0.03)] text-primary placeholder:text-tertiary hover:bg-window dark:hover:bg-elevated focus:bg-window dark:focus:bg-elevated focus:border-accent/55 focus:ring-2 focus:ring-accent/18 focus:outline-none transition-all select-text"
               />
               {filterText ? (
                 <button
@@ -726,7 +822,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
             <IconButton
               ref={sortBtnRef}
-              label={`排序：${SORT_LABELS[sortBy]}`}
+              label={`排序：${SORT_LABELS[sortBy]}（${sortDir === 'asc' ? '升序' : '降序'}）`}
               active={sortMenuOpen}
               onClick={() => setSortMenuOpen((v) => !v)}
             >
@@ -734,19 +830,19 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             </IconButton>
           </div>
 
-          {/* Quiet Architectural Quick Workspace Row (flat, borderless, zero pill noise) */}
+          {/* Soft Bento Quick Workspace Pills (no harsh horizontal borders) */}
           {(onOpenDailyNote || onOpenDailyHub || onOpenInsights) && (
-            <div className="grid grid-cols-3 gap-0.5 py-0.5 border-y border-separator/75">
+            <div className="grid grid-cols-3 gap-1.5">
               {onOpenDailyNote && (
                 <button
                   type="button"
-                  title="打开今日日记 (⌘⇧D)"
+                  title={`打开今日日记 (${formatShortcut('Mod+Shift+D', isMac)})`}
                   onClick={onOpenDailyNote}
-                  className="group h-7 px-1.5 rounded-md hover:bg-subtle flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-colors duration-150 active:scale-[0.98]"
+                  className="group h-[30px] px-2 rounded-[9px] bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border border-separator/55 shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-all duration-150 active:scale-[0.97]"
                 >
                   <CalendarDays
-                    className="w-3.5 h-3.5 text-tertiary group-hover:text-accent shrink-0 transition-colors"
-                    strokeWidth={1.8}
+                    className="w-3.5 h-3.5 text-accent/80 group-hover:text-accent shrink-0 transition-colors"
+                    strokeWidth={1.85}
                   />
                   <span className="truncate">日记</span>
                 </button>
@@ -757,29 +853,31 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   type="button"
                   title={
                     dueReminderCount > 0
-                      ? `日程与提醒（${dueReminderCount} 条到期 · ⌘⇧T）`
+                      ? `日程与提醒（${dueReminderCount} 条到期 · ${formatShortcut('Mod+Shift+T', isMac)}）`
                       : pendingReminderCount > 0
-                        ? `日程与提醒（${pendingReminderCount} 条待办 · ⌘⇧T）`
-                        : '日程与提醒 (⌘⇧T)'
+                        ? `日程与提醒（${pendingReminderCount} 条待办 · ${formatShortcut('Mod+Shift+T', isMac)}）`
+                        : `日程与提醒 (${formatShortcut('Mod+Shift+T', isMac)})`
                   }
                   onClick={onOpenDailyHub}
-                  className={`group h-7 px-1.5 rounded-md flex items-center justify-center gap-1 text-caption font-medium transition-colors duration-150 active:scale-[0.98] ${
+                  className={`group h-[30px] px-2 rounded-[9px] border shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1 text-caption font-medium transition-all duration-150 active:scale-[0.97] ${
                     dueReminderCount > 0
-                      ? 'text-danger hover:bg-danger-soft/70'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                      ? 'bg-danger-soft/75 border-danger/20 text-danger hover:bg-danger-soft'
+                      : 'bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border-separator/55 text-secondary hover:text-primary'
                   }`}
                 >
                   <Bell
                     className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                      dueReminderCount > 0 ? 'text-danger' : 'text-tertiary group-hover:text-warning'
+                      dueReminderCount > 0 ? 'text-danger' : 'text-warning/85 group-hover:text-warning'
                     }`}
-                    strokeWidth={1.8}
+                    strokeWidth={1.85}
                   />
                   <span className="truncate">提醒</span>
                   {(dueReminderCount > 0 || pendingReminderCount > 0) && (
                     <span
-                      className={`text-[11px] font-semibold tabular-nums shrink-0 ${
-                        dueReminderCount > 0 ? 'text-danger' : 'text-accent'
+                      className={`px-1 min-w-[16px] h-[16px] rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums shrink-0 ${
+                        dueReminderCount > 0
+                          ? 'bg-danger/15 text-danger'
+                          : 'bg-accent/12 text-accent'
                       }`}
                     >
                       {dueReminderCount > 0
@@ -799,11 +897,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   type="button"
                   title="知识库看板与任务汇总"
                   onClick={onOpenInsights}
-                  className="group h-7 px-1.5 rounded-md hover:bg-subtle flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-colors duration-150 active:scale-[0.98]"
+                  className="group h-[30px] px-2 rounded-[9px] bg-window/70 dark:bg-elevated/55 hover:bg-window dark:hover:bg-elevated border border-separator/55 shadow-[0_1px_1.5px_rgba(15,23,42,0.025)] flex items-center justify-center gap-1.5 text-caption font-medium text-secondary hover:text-primary transition-all duration-150 active:scale-[0.97]"
                 >
                   <Activity
-                    className="w-3.5 h-3.5 text-tertiary group-hover:text-success shrink-0 transition-colors"
-                    strokeWidth={1.8}
+                    className="w-3.5 h-3.5 text-success/80 group-hover:text-success shrink-0 transition-colors"
+                    strokeWidth={1.85}
                   />
                   <span className="truncate">看板</span>
                 </button>
@@ -811,15 +909,15 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             </div>
           )}
 
-          {/* 4-Tab GPU Sliding Switcher: 目录 · 全部 · 收藏 · 废纸篓 */}
-          <div className="relative grid grid-cols-4 p-0.5 rounded-lg bg-subtle border border-separator/80">
+          {/* Borderless Soft-Track 4-Tab GPU Sliding Switcher: 目录 · 全部 · 收藏 · 废纸篓 */}
+          <div className="relative grid grid-cols-4 p-[3px] rounded-[10px] bg-black/[0.045] dark:bg-white/[0.055]">
             <span
               aria-hidden="true"
               style={{
-                width: 'calc((100% - 4px) / 4)',
+                width: 'calc((100% - 6px) / 4)',
                 transform: `translateX(${Math.max(0, tabIdx) * 100}%)`
               }}
-              className={`mv-seg-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0.5 rounded-md bg-elevated shadow-card ring-1 ring-black/[0.04] dark:ring-white/[0.07] mv-sheen ${
+              className={`mv-seg-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[7px] bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.04] dark:ring-white/[0.08] ${
                 tabIdx >= 0 ? 'opacity-100' : 'opacity-0'
               }`}
             />
@@ -827,7 +925,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             <button
               type="button"
               onClick={() => onSelectNav({ type: 'tree' })}
-              className={`relative z-[1] h-6 rounded-md text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
+              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
                 selection.type === 'tree'
                   ? 'text-primary'
                   : 'text-secondary hover:text-primary'
@@ -839,7 +937,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             <button
               type="button"
               onClick={() => onSelectNav({ type: 'all' })}
-              className={`relative z-[1] h-6 rounded-md text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
+              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
                 selection.type === 'all'
                   ? 'text-primary'
                   : 'text-secondary hover:text-primary'
@@ -856,7 +954,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             <button
               type="button"
               onClick={() => onSelectNav({ type: 'favorites' })}
-              className={`relative z-[1] h-6 rounded-md text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
+              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
                 selection.type === 'favorites'
                   ? 'text-primary'
                   : 'text-secondary hover:text-primary'
@@ -868,7 +966,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             <button
               type="button"
               onClick={() => onSelectNav({ type: 'trash' })}
-              className={`relative z-[1] h-6 rounded-md text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
+              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
                 selection.type === 'trash'
                   ? 'text-primary'
                   : 'text-secondary hover:text-primary'
@@ -901,9 +999,11 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             </div>
           )}
 
-          {isTrashView && notes.length > 0 && (
+          {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
             <div className="flex items-center justify-between px-2 py-1 rounded-md bg-subtle text-caption mv-slide-down">
-              <span className="text-secondary tabular-nums">共 {notes.length} 篇已删除笔记</span>
+              <span className="text-secondary tabular-nums">
+                共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记
+              </span>
               <button
                 type="button"
                 disabled={emptyingTrash}
@@ -961,6 +1061,53 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
               />
             ) : (
               <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
+                {/* Quiet Directory Tree Action Strip (only when folders exist) */}
+                {folders.length > 0 && (
+                  <div className="flex items-center justify-between px-2 pb-1 text-caption text-tertiary">
+                    <span className="font-medium">
+                      文件夹 · {folders.length}
+                    </span>
+                    <div className="flex items-center gap-0.5">
+                      {selectedNoteId && (
+                        <button
+                          type="button"
+                          title="定位当前笔记"
+                          aria-label="定位当前笔记"
+                          onClick={locateActiveNote}
+                          className="p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors"
+                        >
+                          <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        title={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+                        aria-label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+                        onClick={toggleAllFolders}
+                        className="p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors"
+                      >
+                        {allFoldersCollapsed ? (
+                          <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        title="新建文件夹"
+                        aria-label="新建文件夹"
+                        onClick={() => {
+                          setCreatingParentId(null)
+                          setNewFolderName('')
+                        }}
+                        className="p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 {creatingParentId === null && (
                   <div className="flex items-center gap-1 py-0.5 px-1">
                     <input
@@ -1104,16 +1251,12 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                         e.preventDefault()
                         setCtxMenu({ note, x: e.clientX, y: e.clientY })
                       }}
-                      className={`relative pl-3 pr-2.5 py-2.5 rounded-lg cursor-pointer transition-colors duration-150 active:scale-[0.99] select-none ${
-                        isSelected ? 'bg-selected' : 'hover:bg-subtle'
+                      className={`relative px-3 py-2.5 rounded-[10px] cursor-pointer transition-all duration-150 active:scale-[0.99] select-none ${
+                        isSelected
+                          ? 'bg-window dark:bg-elevated shadow-[0_1px_3px_rgba(15,23,42,0.06)] ring-1 ring-black/[0.05] dark:ring-white/[0.08]'
+                          : 'hover:bg-black/[0.038] dark:hover:bg-white/[0.045]'
                       }`}
                     >
-                      <span
-                        aria-hidden="true"
-                        className={`pointer-events-none absolute left-0.5 top-2.5 bottom-2.5 w-[2.5px] rounded-full bg-accent transition-opacity duration-150 ${
-                          isSelected ? 'opacity-100' : 'opacity-0'
-                        }`}
-                      />
                       <div className="flex items-center gap-1.5 min-w-0">
                         {note.isPinned && (
                           <Pin
@@ -1177,14 +1320,14 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           )}
         </div>
 
-        {/* Zone 4: Airy Single-Row Minimal Footer (36px, aligned flush with EditorFooter) */}
-        <div className="h-9 px-2 border-t border-separator bg-sidebar/80 flex items-center gap-1 shrink-0">
+        {/* Zone 4: Quiet Borderless Spatial Footer Dock */}
+        <div className="h-10 px-2.5 pb-1 bg-transparent flex items-center gap-0.5 shrink-0">
           <SyncStatusPill
             status={syncStatus}
             onSyncNow={onSyncNow}
             onResumeSync={onResumeSync}
             onOpenSyncSettings={(highlightIssue) => onOpenSettings('sync', highlightIssue)}
-            onOpenSyncLogs={() => onOpenSettings('sync', false)}
+            onOpenSyncLogs={() => (onOpenSyncLogs ? onOpenSyncLogs() : onOpenSettings('sync', false))}
           />
 
           {onToggleWidget && (
@@ -1195,6 +1338,17 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
               onClick={onToggleWidget}
             >
               <PictureInPicture2 className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+          )}
+
+          {onOpenHelp && (
+            <IconButton
+              label="使用指南与快捷键"
+              shortcut="Mod+/"
+              tooltipSide="top"
+              onClick={onOpenHelp}
+            >
+              <CircleHelp className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
           )}
 
@@ -1256,13 +1410,16 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           )}
         </PortalMenu>
 
-        {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags) */}
+        {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}
         <PortalMenu
           open={tagMenuOpen}
           anchorEl={tagBtnRef.current}
           align="right"
-          widthClass="w-52"
-          onClose={() => setTagMenuOpen(false)}
+          widthClass="w-56"
+          onClose={() => {
+            setTagMenuOpen(false)
+            setRenamingTagId(null)
+          }}
         >
           <div className="max-h-64 overflow-y-auto mv-thin-scroll">
           {tags.length === 0 ? (
@@ -1285,10 +1442,49 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   <MenuSection title="按标签筛选" />
                   {activeTags.map((tag) => {
                     const isSelected = selection.type === 'tag' && selection.tagId === tag.id
+                    if (renamingTagId === tag.id) {
+                      return (
+                        <div key={tag.id} className="flex items-center gap-1 px-1 py-0.5">
+                          <input
+                            autoFocus
+                            value={renameTagText}
+                            onChange={(e) => setRenameTagText(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                              if (e.key === 'Enter') {
+                                e.preventDefault()
+                                void submitRenameTag()
+                              } else if (e.key === 'Escape') {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                setRenamingTagId(null)
+                              }
+                            }}
+                            className="flex-1 min-w-0 h-7 px-2 text-footnote rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+                          />
+                          <button
+                            type="button"
+                            aria-label="确认重命名"
+                            onClick={() => void submitRenameTag()}
+                            className="p-1 rounded-sm text-accent hover:bg-accent-soft"
+                          >
+                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label="取消重命名"
+                            onClick={() => setRenamingTagId(null)}
+                            className="p-1 rounded-sm text-tertiary hover:bg-subtle hover:text-primary"
+                          >
+                            <X className="w-3.5 h-3.5" strokeWidth={2} />
+                          </button>
+                        </div>
+                      )
+                    }
                     return (
                       <div
                         key={tag.id}
-                        className="group flex items-center gap-1 pr-1 rounded-md hover:bg-subtle"
+                        className="group flex items-center gap-0.5 pr-1 rounded-md hover:bg-subtle"
                       >
                         <button
                           type="button"
@@ -1309,8 +1505,24 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                             <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2.2} />
                           )}
                         </button>
+                        {onRenameTag && (
+                          <button
+                            type="button"
+                            title="重命名标签"
+                            aria-label={`重命名标签 ${tag.name}`}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              setRenamingTagId(tag.id)
+                              setRenameTagText(tag.name)
+                            }}
+                            className="opacity-0 group-hover:opacity-100 p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle-hover transition-all"
+                          >
+                            <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                          </button>
+                        )}
                         <button
                           type="button"
+                          title="删除标签"
                           aria-label={`删除标签 ${tag.name}`}
                           onClick={(e) => {
                             e.stopPropagation()
@@ -1367,22 +1579,51 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           </div>
         </PortalMenu>
 
-        {/* Portal: Sort Menu */}
+        {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}
         <PortalMenu
           open={sortMenuOpen}
           anchorEl={sortBtnRef.current}
           align="right"
-          widthClass="w-36"
+          widthClass="w-44"
           onClose={() => setSortMenuOpen(false)}
         >
-          {(['updated_at', 'created_at', 'title'] as const).map((key) => (
-            <MenuItem
-              key={key}
-              label={SORT_LABELS[key]}
-              checked={sortBy === key}
-              onSelect={() => onSortByChange(key)}
-            />
-          ))}
+          <MenuSection title="排序方式（再点切换升降序）" />
+          {(['updated_at', 'created_at', 'title'] as const).map((key) => {
+            const active = sortBy === key
+            return (
+              <button
+                key={key}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onSortByChange(key)
+                  setSortMenuOpen(false)
+                }}
+                className={`w-full h-[30px] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors select-none ${
+                  active
+                    ? 'bg-accent-soft text-accent font-medium'
+                    : 'text-primary hover:bg-subtle'
+                }`}
+              >
+                <span className="flex-1 truncate text-body">{SORT_LABELS[key]}</span>
+                {active && (
+                  <span className="inline-flex items-center gap-0.5 text-caption shrink-0">
+                    {sortDir === 'asc' ? (
+                      <>
+                        <ArrowUp className="w-3 h-3" strokeWidth={2.2} />
+                        <span>升序</span>
+                      </>
+                    ) : (
+                      <>
+                        <ArrowDown className="w-3 h-3" strokeWidth={2.2} />
+                        <span>降序</span>
+                      </>
+                    )}
+                  </span>
+                )}
+              </button>
+            )
+          })}
         </PortalMenu>
 
         {/* Portal: Vault Menu */}
@@ -1410,7 +1651,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
         <PortalMenu
           open={Boolean(ctxMenu)}
           point={ctxMenu ? { x: ctxMenu.x, y: ctxMenu.y } : null}
-          widthClass="w-48"
+          widthClass="w-52"
           onClose={() => setCtxMenu(null)}
         >
           {ctxMenu &&
@@ -1432,12 +1673,26 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   label={ctxMenu.note.isFavorite ? '取消收藏' : '加入收藏夹'}
                   onSelect={() => onToggleFavorite(ctxMenu.note)}
                 />
+                {onCopyWikiLink && (
+                  <MenuItem
+                    icon={<FileSymlink className="w-4 h-4" strokeWidth={1.75} />}
+                    label="复制双链 [[标题]]"
+                    onSelect={() => onCopyWikiLink(ctxMenu.note)}
+                  />
+                )}
                 <MenuItem
                   icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
                   label="创建副本"
                   onSelect={() => onDuplicateNote(ctxMenu.note.id)}
                 />
-                {folders.length > 0 && (
+                {onSaveAsTemplate && (
+                  <MenuItem
+                    icon={<BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />}
+                    label="存为我的模板"
+                    onSelect={() => onSaveAsTemplate(ctxMenu.note.id)}
+                  />
+                )}
+                {folderHierarchy.length > 0 && (
                   <>
                     <MenuSeparator />
                     <MenuSection title="移动到文件夹" />
@@ -1446,10 +1701,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                       checked={!ctxMenu.note.folderId}
                       onSelect={() => void onMoveNoteToFolder(ctxMenu.note.id, null)}
                     />
-                    {folders.map((f) => (
+                    {folderHierarchy.map(({ folder: f, pathLabel }) => (
                       <MenuItem
                         key={f.id}
-                        label={f.name}
+                        label={pathLabel}
                         checked={ctxMenu.note.folderId === f.id}
                         onSelect={() => {
                           expandFolder(f.id)
@@ -1468,6 +1723,73 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                 />
               </>
             ))}
+        </PortalMenu>
+
+        {/* Portal: Folder Right-Click / More Context Menu */}
+        <PortalMenu
+          open={Boolean(folderCtxMenu)}
+          point={folderCtxMenu ? { x: folderCtxMenu.x, y: folderCtxMenu.y } : null}
+          widthClass="w-48"
+          onClose={() => setFolderCtxMenu(null)}
+        >
+          {folderCtxMenu && (
+            <>
+              <MenuItem
+                icon={<FilePlus2 className="w-4 h-4" strokeWidth={1.75} />}
+                label="在此新建笔记"
+                onSelect={() => {
+                  expandFolder(folderCtxMenu.folder.id)
+                  onCreateNote(folderCtxMenu.folder.id)
+                }}
+              />
+              <MenuItem
+                icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
+                label="新建子文件夹"
+                onSelect={() => {
+                  expandFolder(folderCtxMenu.folder.id)
+                  setCreatingParentId(folderCtxMenu.folder.id)
+                  setNewFolderName('')
+                }}
+              />
+              <MenuItem
+                icon={<Pencil className="w-4 h-4" strokeWidth={1.75} />}
+                label="重命名文件夹"
+                onSelect={() => {
+                  setRenamingId(folderCtxMenu.folder.id)
+                  setRenameText(folderCtxMenu.folder.name)
+                }}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={
+                  allFoldersCollapsed ? (
+                    <ChevronsUpDown className="w-4 h-4" strokeWidth={1.75} />
+                  ) : (
+                    <ChevronsDownUp className="w-4 h-4" strokeWidth={1.75} />
+                  )
+                }
+                label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
+                onSelect={toggleAllFolders}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}
+                label="删除文件夹"
+                danger
+                onSelect={() => {
+                  const target = folderCtxMenu.folder
+                  void confirm({
+                    title: `删除文件夹「${target.name}」？`,
+                    message: '此文件夹下的笔记将移到废纸篓，之后可在废纸篓中恢复。',
+                    confirmText: '删除文件夹',
+                    destructive: true
+                  }).then((ok) => {
+                    if (ok) void onDeleteFolder(target.id)
+                  })
+                }}
+              />
+            </>
+          )}
         </PortalMenu>
       </aside>
     )

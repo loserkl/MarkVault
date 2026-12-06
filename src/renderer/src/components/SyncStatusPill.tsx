@@ -50,11 +50,12 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now())
   const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Tick every 10s so relative time & backoff countdown stay fresh
+  // Tick every 10s ONLY when relative time or backoff countdown needs refreshing (zero idle timer!)
   useEffect(() => {
+    if (!status.lastSyncedAt && status.state !== 'backoff') return
     const id = setInterval(() => setNowMs(Date.now()), 10_000)
     return () => clearInterval(id)
-  }, [])
+  }, [status.lastSyncedAt, status.state])
 
   useEffect(() => {
     return () => {
@@ -232,8 +233,12 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
                 type="button"
                 onClick={() => {
                   setHoverOpen(false)
-                  if (status.state === 'unconfigured' || status.state === 'blocked') {
-                    onOpenSyncSettings(status.state === 'blocked')
+                  if (
+                    status.state === 'unconfigured' ||
+                    status.state === 'blocked' ||
+                    status.state === 'error'
+                  ) {
+                    onOpenSyncSettings(status.state === 'blocked' || status.state === 'error')
                   } else if (status.state === 'paused') {
                     onResumeSync()
                   } else {
@@ -244,7 +249,7 @@ export const SyncStatusPill: React.FC<SyncStatusPillProps> = ({
               >
                 {status.state === 'unconfigured'
                   ? '去设置'
-                  : status.state === 'blocked'
+                  : status.state === 'blocked' || status.state === 'error'
                     ? '去处理'
                     : status.state === 'paused'
                       ? '恢复同步'

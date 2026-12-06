@@ -25,6 +25,7 @@ export function useNoteAutosave({
   const [activeNote, setActiveNote] = useState<Note | null>(null)
   const [backlinks, setBacklinks] = useState<NoteSummary[]>([])
   const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
 
   const activeNoteRef = useRef<Note | null>(null)
   activeNoteRef.current = activeNote
@@ -41,23 +42,25 @@ export function useNoteAutosave({
   // Track pending unsaved patch + baseRevision for optimistic concurrency (B5)
   const pendingRef = useRef<PendingPatch | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const inFlightRef = useRef<Promise<void> | null>(null)
+  const inFlightRef = useRef<Promise<boolean> | null>(null)
   const selectSeqRef = useRef(0)
+  const backlinksSeqRef = useRef(0)
 
   const markDirty = useCallback(() => {
     setSavingState(true)
   }, [setSavingState])
 
   const refreshBacklinks = useCallback(async (noteId: string | null) => {
+    const seq = ++backlinksSeqRef.current
     if (!noteId) {
       setBacklinks([])
       return
     }
     try {
       const bl = await window.api.getBacklinks(noteId)
-      setBacklinks(bl)
+      if (seq === backlinksSeqRef.current) setBacklinks(bl)
     } catch {
-      setBacklinks([])
+      if (seq === backlinksSeqRef.current) setBacklinks([])
     }
   }, [])
 
@@ -73,29 +76,43 @@ export function useNoteAutosave({
 
     // If a save is already in-flight, wait for it to finish, then re-check if more edits queued
     if (inFlightRef.current) {
-      await inFlightRef.current
-      if (!pendingRef.current) return
+      const saved = await inFlightRef.current
+      if (!saved) return false
     }
 
     if (!pendingRef.current) {
       setSavingState(false)
-      return
+      return true
     }
 
     const readPending = (): PendingPatch | null => pendingRef.current
 
     const runLoop = async () => {
       setSavingState(true)
+      setSaveFailed(false)
       try {
         while (readPending()) {
           const pending = readPending()!
           pendingRef.current = null
 
-          const res = await window.api.updateNoteChecked(
-            pending.noteId,
-            { title: pending.title, contentMd: pending.contentMd },
-            pending.baseRevision
-          )
+          let res: Awaited<ReturnType<typeof window.api.updateNoteChecked>>
+          try {
+            res = await window.api.updateNoteChecked(
+              pending.noteId,
+              { title: pending.title, contentMd: pending.contentMd },
+              pending.baseRevision
+            )
+          } catch (err) {
+            pendingRef.current = readPending() ?? pending
+            if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+            saveTimerRef.current = null
+            setSaveFailed(true)
+            toast({
+              kind: 'error',
+              message: `保存失败，草稿已保留：${err instanceof Error ? err.message : String(err)}`
+            })
+            return false
+          }
 
           if (res.status === 'conflict') {
             // Drop stale follow-up queued against the conflicted baseRevision
@@ -151,11 +168,13 @@ export function useNoteAutosave({
             await onAfterSave()
           }
         }
+        return true
       } catch (err) {
         toast({
           kind: 'error',
-          message: `保存失败：${err instanceof Error ? err.message : String(err)}`
+          message: `刷新笔记时出错：${err instanceof Error ? err.message : String(err)}`
         })
+        return !readPending()
       } finally {
         setSavingState(false)
       }
@@ -167,7 +186,7 @@ export function useNoteAutosave({
       }
     })
     inFlightRef.current = promise
-    await promise
+    return promise
   }, [onAfterSave, onOpenConflictCopy, setSavingState, toast])
 
   const scheduleSave = useCallback(
@@ -195,6 +214,7 @@ export function useNoteAutosave({
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted) return
       const next = { ...curr, title }
+      activeNoteRef.current = next
       setActiveNote(next)
       scheduleSave(curr, title, curr.contentMd)
     },
@@ -206,6 +226,7 @@ export function useNoteAutosave({
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted) return
       const next = { ...curr, contentMd }
+      activeNoteRef.current = next
       setActiveNote(next)
       scheduleSave(curr, curr.title, contentMd)
     },
@@ -220,13 +241,24 @@ export function useNoteAutosave({
   const selectNote = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current
-      await flushPendingSave()
-      const loaded = await window.api.getNote(id)
-      // Ignore stale IPC responses when user clicks rapidly or holds ArrowDown
-      if (selectSeqRef.current !== seq) return
-      setActiveNote(loaded)
+      if (!(await flushPendingSave()) || selectSeqRef.current !== seq) return false
+      try {
+        const loaded = await window.api.getNote(id)
+        if (selectSeqRef.current !== seq) return false
+        if (!loaded) {
+          toast({ kind: 'info', message: '这篇笔记已不存在' })
+          return false
+        }
+        setActiveNote(loaded)
+        return true
+      } catch (err) {
+        if (selectSeqRef.current === seq) {
+          toast({ kind: 'error', message: `打开笔记失败：${err instanceof Error ? err.message : String(err)}` })
+        }
+        return false
+      }
     },
-    [flushPendingSave]
+    [flushPendingSave, toast]
   )
 
   // Flush on window blur and on main-process pre-integration sync:flush-request (B4)
@@ -260,7 +292,7 @@ export function useNoteAutosave({
         return
       }
       if ((pendingRef.current && pendingRef.current.noteId === curr.id) || inFlightRef.current) {
-        await drainPendingSaves()
+        if (!(await drainPendingSaves())) return
       }
       const fresh = await window.api.getNote(curr.id)
       if (activeNoteRef.current?.id === curr.id) {
@@ -276,6 +308,7 @@ export function useNoteAutosave({
     setActiveNote,
     backlinks,
     saving,
+    saveFailed,
     markDirty,
     flushPendingSave,
     selectNote,

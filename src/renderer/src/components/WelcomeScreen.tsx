@@ -155,7 +155,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   onClick={() => void handleOpenOrCreateLocal()}
                   className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-accent-soft text-accent border border-accent/15 flex items-center justify-center mb-3.5 transition-transform duration-200 group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
@@ -178,7 +178,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                   }}
                   className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-success-soft text-success border border-success/15 flex items-center justify-center mb-3.5 transition-transform duration-200 group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">

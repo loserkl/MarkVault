@@ -24,6 +24,7 @@ module.exports = {
         ]
       },
       colors: {
+        shell: 'var(--mv-bg-shell)',
         window: 'var(--mv-bg-window)',
         sidebar: 'var(--mv-bg-sidebar)',
         list: 'var(--mv-bg-list)',
@@ -72,6 +73,7 @@ module.exports = {
         xl: 'var(--mv-radius-xl)'
       },
       boxShadow: {
+        island: 'var(--mv-shadow-island)',
         card: 'var(--mv-shadow-card)',
         'card-hover': 'var(--mv-shadow-card-hover)',
         popover: 'var(--mv-shadow-popover)',

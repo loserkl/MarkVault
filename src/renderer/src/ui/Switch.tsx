@@ -16,7 +16,7 @@ export const Switch: React.FC<SwitchProps> = ({ checked, onChange, disabled = fa
     disabled={disabled}
     onClick={() => onChange(!checked)}
     className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent shadow-inner transition-colors duration-200 active:scale-[0.94] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 ${
-      checked ? 'bg-success' : 'bg-separator-strong'
+      checked ? 'bg-accent' : 'bg-separator-strong'
     }`}
   >
     <span

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useId, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Bell,
@@ -15,6 +15,7 @@ import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { usePresence } from '../hooks/usePresence'
 import { Switch } from '../ui'
+import { isTopSheetLayer, popSheetLayer, pushSheetLayer } from '../ui/Sheet'
 import { SmartTimePicker, formatFriendlyRemindTime } from './SmartTimePicker'
 
 export interface ReminderDraftSavePayload {
@@ -73,6 +74,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
   onSave,
   onClose
 }) => {
+  const layerId = useId()
   const [title, setTitle] = useState('')
   const [detail, setDetail] = useState('')
   const [remindAt, setRemindAt] = useState<number | null>(null)
@@ -122,18 +124,29 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
     activeNoteId
   ])
 
+  const onCloseRef = React.useRef(onClose)
+  onCloseRef.current = onClose
+  const timePickerOpenRef = React.useRef(timePickerOpen)
+  timePickerOpenRef.current = timePickerOpen
+
   useEffect(() => {
     if (!open) return
+    pushSheetLayer(layerId)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
+        if (!isTopSheetLayer(layerId)) return
+        e.preventDefault()
         e.stopPropagation()
-        if (timePickerOpen) setTimePickerOpen(false)
-        else onClose()
+        if (timePickerOpenRef.current) setTimePickerOpen(false)
+        else onCloseRef.current()
       }
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, timePickerOpen, onClose])
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      popSheetLayer(layerId)
+    }
+  }, [open, layerId])
 
   // Offer live natural-language suggestion inside popup if user types a Chinese time phrase while remindAt is unset
   const naturalHint = useMemo(() => {

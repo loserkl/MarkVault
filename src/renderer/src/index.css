@@ -13,7 +13,7 @@
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: var(--mv-bg-window);
+    background-color: var(--mv-bg-shell);
     color: var(--mv-text-primary);
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
     -webkit-font-smoothing: antialiased;
@@ -460,11 +460,11 @@
 }
 
 .markdown-preview .md-callout-important {
-  background: rgba(175, 82, 222, 0.08);
-  border-left-color: #af52de;
+  background: var(--mv-fill-important-soft);
+  border-left-color: var(--mv-fill-important);
 }
 .markdown-preview .md-callout-important .md-callout-title {
-  color: #af52de;
+  color: var(--mv-fill-important);
 }
 
 .markdown-preview .md-callout-warning {
@@ -590,6 +590,10 @@
   background: var(--mv-bg-sidebar);
   font-weight: 600;
   color: var(--mv-text-primary);
+}
+
+.dark .markdown-preview th {
+  background: var(--mv-bg-elevated);
 }
 
 .markdown-preview tbody tr:nth-child(even) {
@@ -822,8 +826,8 @@
 }
 
 .cm-live-callout-important {
-  border-left-color: #af52de;
-  background: rgba(175, 82, 222, 0.08);
+  border-left-color: var(--mv-fill-important);
+  background: var(--mv-fill-important-soft);
 }
 
 .cm-live-callout-badge {
@@ -843,7 +847,7 @@
   color: var(--mv-fill-danger);
 }
 .cm-live-callout-badge-important {
-  color: #af52de;
+  color: var(--mv-fill-important);
 }
 
 /* ==================== Real Editable Code Block Card inside Editor ==================== */
@@ -1242,12 +1246,12 @@
 
 .mv-rich-prosemirror :not(pre) > code {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
-  font-size: 0.86em;
+  font-size: 0.85em;
   background: var(--mv-cm-code-bg);
   color: var(--mv-cm-code);
   border: 1px solid var(--mv-separator);
-  padding: 1.5px 5.5px;
-  border-radius: var(--mv-radius-sm);
+  padding: 1.5px 6px;
+  border-radius: 5px;
 }
 
 .mv-rich-prosemirror a.mv-rich-link {
@@ -1371,11 +1375,11 @@
   color: var(--mv-fill-success);
 }
 .mv-rich-callout-important {
-  border-left-color: #af52de;
-  background: rgba(175, 82, 222, 0.08);
+  border-left-color: var(--mv-fill-important);
+  background: var(--mv-fill-important-soft);
 }
 .mv-rich-callout-important .mv-rich-callout-title {
-  color: #af52de;
+  color: var(--mv-fill-important);
 }
 .mv-rich-callout-warning {
   border-left-color: var(--mv-fill-warning);
@@ -1426,30 +1430,6 @@
 .mv-rich-code-header {
   background: var(--mv-code-card-header-bg);
   border-color: var(--mv-code-card-border);
-}
-
-/* Subtle macOS 3-dot window accent */
-.mv-code-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 9999px;
-  background: var(--mv-separator-strong);
-  transition: background-color 180ms ease;
-}
-
-.mv-rich-code-card:hover .mv-code-dot-red,
-.mv-rich-code-card:focus-within .mv-code-dot-red {
-  background: #ff5f56;
-}
-
-.mv-rich-code-card:hover .mv-code-dot-yellow,
-.mv-rich-code-card:focus-within .mv-code-dot-yellow {
-  background: #ffbd2e;
-}
-
-.mv-rich-code-card:hover .mv-code-dot-green,
-.mv-rich-code-card:focus-within .mv-code-dot-green {
-  background: #27c93f;
 }
 
 .mv-rich-code-body {
@@ -1637,6 +1617,10 @@
   text-align: left;
 }
 
+.dark .mv-rich-prosemirror th {
+  background: var(--mv-bg-elevated);
+}
+
 .mv-rich-prosemirror td p,
 .mv-rich-prosemirror th p {
   margin: 0;
@@ -1665,4 +1649,21 @@
   inset: 0;
   background: var(--mv-fill-accent-soft);
   pointer-events: none;
+}
+
+/* Subtle arrival highlight pulse when jumping from Document Outline */
+@keyframes mv-heading-arrive {
+  0% {
+    background-color: var(--mv-fill-accent-soft);
+    box-shadow: -6px 0 0 0 var(--mv-fill-accent-soft), 6px 0 0 0 var(--mv-fill-accent-soft);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: -6px 0 0 0 transparent, 6px 0 0 0 transparent;
+  }
+}
+
+.mv-heading-flash {
+  border-radius: 4px;
+  animation: mv-heading-arrive 820ms ease-out;
 }

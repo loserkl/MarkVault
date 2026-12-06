@@ -159,23 +159,31 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
   return (
     <header
-      className={`h-12 shrink-0 titlebar-drag border-b border-separator flex items-center justify-between gap-2 bg-window/92 backdrop-blur-md overflow-hidden ${
+      className={`${
+        sidebarCollapsed ? 'h-12' : 'h-10'
+      } shrink-0 titlebar-drag border-b border-separator/55 flex items-center justify-between gap-2 bg-window/85 backdrop-blur-md overflow-hidden ${
         sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
       }`}
     >
-      {/* Left: Expand Sidebar (when collapsed) + Format & Insert Controls */}
+      {/* Left: Expand Sidebar (when collapsed) + Outline Toggle + Format & Quick Insert Controls */}
       <div
         onMouseDown={(e) => e.preventDefault()}
         className="flex items-center gap-0.5 min-w-0 overflow-x-auto mv-thin-scroll titlebar-no-drag"
       >
         {sidebarCollapsed && (
-          <>
-            <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
-              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-            {canEdit && <div className="w-px h-4 bg-separator mx-1 shrink-0" />}
-          </>
+          <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
+            <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
         )}
+
+        <div className="relative shrink-0">
+          <IconButton label="文档目录与反向链接" active={showOutline} onClick={onToggleOutline}>
+            <ListTree className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+          {backlinksCount > 0 && !showOutline && (
+            <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
+          )}
+        </div>
 
         {canEdit && (
           <>
@@ -184,10 +192,10 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
               active={showFormatBar}
               onClick={onToggleFormatBar}
             >
-              <span className="text-body font-semibold tracking-tight">Aa</span>
+              <span className="text-[12.5px] font-semibold tracking-tight">Aa</span>
             </IconButton>
 
-            <div className="w-px h-4 bg-separator mx-1 shrink-0" />
+            <div className="w-px h-3.5 bg-separator/75 mx-1 shrink-0" />
 
             <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
               <FileCode className="w-4 h-4" strokeWidth={1.75} />
@@ -213,7 +221,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         )}
       </div>
 
-      {/* Right: Segmented Mode + AI + Outline + Share + More */}
+      {/* Right: Segmented Mode + AI Pill + Favorite + Share + More */}
       <div
         onMouseDown={(e) => e.preventDefault()}
         className="flex items-center gap-1.5 shrink-0 titlebar-no-drag"
@@ -228,28 +236,38 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           ]}
         />
 
-        <div className="w-px h-4 bg-separator mx-0.5 shrink-0" />
-
-        <div className="flex items-center gap-0.5">
+        <div className="flex items-center gap-0.5 pl-0.5">
           {onToggleAiPanel && (
-            <IconButton
-              label="AI 写作助手"
-              shortcut="Mod+J"
-              active={showAiPanel}
+            <button
+              type="button"
+              title="AI 写作助手 (⌘J)"
+              aria-label="AI 写作助手"
               onClick={onToggleAiPanel}
+              className={`h-7 px-2.5 rounded-[8px] inline-flex items-center gap-1 text-caption font-medium transition-all duration-150 active:scale-[0.95] mr-0.5 ${
+                showAiPanel
+                  ? 'bg-accent-soft text-accent ring-1 ring-accent/25'
+                  : 'bg-subtle/75 text-secondary hover:bg-accent-soft/80 hover:text-accent'
+              }`}
             >
-              <Sparkles className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
+              <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+              <span>AI</span>
+            </button>
           )}
 
-          <div className="relative">
-            <IconButton label="文档大纲与反向链接" active={showOutline} onClick={onToggleOutline}>
-              <ListTree className="w-4 h-4" strokeWidth={1.75} />
+          {!note.isDeleted && (
+            <IconButton
+              label={note.isFavorite ? '取消收藏' : '加入收藏夹'}
+              active={note.isFavorite}
+              onClick={onToggleFavorite}
+            >
+              <Star
+                className={`w-4 h-4 transition-colors ${
+                  note.isFavorite ? 'fill-warning text-warning' : ''
+                }`}
+                strokeWidth={1.75}
+              />
             </IconButton>
-            {backlinksCount > 0 && !showOutline && (
-              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
-            )}
-          </div>
+          )}
 
           <IconButton
             ref={shareBtnRef}
@@ -478,7 +496,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         {canEdit && (
           <MenuItem
             icon={<Search className="w-4 h-4" strokeWidth={1.75} />}
-            label="查找"
+            label="查找与替换"
             shortcut="Mod+F"
             onSelect={onOpenFind}
           />
