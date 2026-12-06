@@ -1,5 +1,10 @@
 export const CURRENT_SCHEMA_VERSION = 1
 
+// Permanently cleared notes keep a tombstone for Git synchronization.
+export function isPurgedNote(note: { is_deleted: number; deleted_at: number | null }): boolean {
+  return note.is_deleted === 1 && note.deleted_at === null
+}
+
 export const MAIN_DB_SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS folders (
   id TEXT PRIMARY KEY,

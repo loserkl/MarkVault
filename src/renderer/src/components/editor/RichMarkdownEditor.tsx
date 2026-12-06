@@ -9,7 +9,7 @@ import React, {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useEditor, EditorContent } from '@tiptap/react'
-import { TextSelection } from '@tiptap/pm/state'
+import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
   Heading1,
   Heading2,
@@ -52,6 +52,7 @@ import {
   findHighlightPluginKey
 } from './richExtensions'
 import { focusOrAppendTrailingParagraph, handleContainerModEnter, insertContainerCard } from './blockKeymap'
+import { registerEditorContentFlusher } from './nodeViewDraft'
 import { SelectionBubble } from './SelectionBubble'
 
 export interface ActiveFormatState {
@@ -120,6 +121,8 @@ export interface RichEditorHandle {
 interface RichMarkdownEditorProps {
   note: Note
   isDark: boolean
+  showFormatBar?: boolean
+  onDirty?: () => void
   onChangeContent: (contentMd: string) => void
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
@@ -127,6 +130,33 @@ interface RichMarkdownEditorProps {
   onOpenTableModal: () => void
   onActiveFormatChange?: (state: ActiveFormatState) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+function sameActiveFormat(a: ActiveFormatState, b: ActiveFormatState): boolean {
+  return (
+    a.h1 === b.h1 &&
+    a.h2 === b.h2 &&
+    a.h3 === b.h3 &&
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.underline === b.underline &&
+    a.highlight === b.highlight &&
+    a.strike === b.strike &&
+    a.code === b.code &&
+    a.blockquote === b.blockquote &&
+    a.bulletList === b.bulletList &&
+    a.orderedList === b.orderedList &&
+    a.taskList === b.taskList
+  )
+}
+
+function samePoint(
+  a: { x: number; y: number } | null,
+  b: { x: number; y: number } | null
+): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1
 }
 
 interface RichSlashItem {
@@ -155,6 +185,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     {
       note,
       isDark,
+      showFormatBar = false,
+      onDirty,
       onChangeContent,
       onOpenWikiLink,
       onOpenImageLightbox,
@@ -166,28 +198,40 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     ref
   ) => {
     const onChangeRef = useRef(onChangeContent)
+    const onDirtyRef = useRef(onDirty)
     const onWikiRef = useRef(onOpenWikiLink)
     const onLightboxRef = useRef(onOpenImageLightbox)
     const onToastRef = useRef(onToast)
     const onFormatChangeRef = useRef(onActiveFormatChange)
+    const showFormatBarRef = useRef(showFormatBar)
 
     onChangeRef.current = onChangeContent
+    onDirtyRef.current = onDirty
     onWikiRef.current = onOpenWikiLink
     onLightboxRef.current = onOpenImageLightbox
     onToastRef.current = onToast
     onFormatChangeRef.current = onActiveFormatChange
+    showFormatBarRef.current = showFormatBar
 
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
     const lastEmittedMdRef = useRef<string>(note.contentMd)
     const syncingExternalRef = useRef<boolean>(false)
+    const hasPendingSerializeRef = useRef<boolean>(false)
+    const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const editorRef = useRef<ReturnType<typeof useEditor>>(null)
     const editorWrapRef = useRef<HTMLDivElement | null>(null)
     const canvasRef = useRef<HTMLDivElement | null>(null)
     const slashMenuElRef = useRef<HTMLDivElement | null>(null)
     const linkPopoverElRef = useRef<HTMLDivElement | null>(null)
 
     const [bubblePos, setBubblePos] = useState<{ x: number; y: number } | null>(null)
+    const bubblePosRef = useRef(bubblePos)
+    bubblePosRef.current = bubblePos
+
     const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
+    const lastFormatRef = useRef<ActiveFormatState>(EMPTY_FORMAT_STATE)
+
     const [slashMenu, setSlashMenu] = useState<{
       from: number
       to: number
@@ -200,6 +244,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     slashMenuRef.current = slashMenu
 
     const [tableToolbarPos, setTableToolbarPos] = useState<{ x: number; y: number } | null>(null)
+    const tableToolbarPosRef = useRef(tableToolbarPos)
+    tableToolbarPosRef.current = tableToolbarPos
+
     const [linkPopover, setLinkPopover] = useState<{
       x: number
       y: number
@@ -207,6 +254,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       editing: boolean
       pos?: number
     } | null>(null)
+    const linkPopoverRef = useRef(linkPopover)
+    linkPopoverRef.current = linkPopover
+
     const [linkInput, setLinkInput] = useState('')
     const [wikiPromptOpen, setWikiPromptOpen] = useState(false)
     const [wikiInput, setWikiInput] = useState('')
@@ -265,10 +315,38 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       []
     )
 
+    const flushSerializedMarkdown = useCallback(() => {
+      if (serializeTimerRef.current) {
+        clearTimeout(serializeTimerRef.current)
+        serializeTimerRef.current = null
+      }
+      if (!hasPendingSerializeRef.current) return
+      hasPendingSerializeRef.current = false
+      const ed = editorRef.current
+      if (!ed || ed.isDestroyed) return
+      const md = serializeProseMirrorDocToMarkdown(ed.state.doc)
+      if (md !== lastEmittedMdRef.current) {
+        lastEmittedMdRef.current = md
+        onChangeRef.current(md)
+      }
+    }, [])
+
+    useEffect(() => {
+      const unregister = registerEditorContentFlusher(flushSerializedMarkdown)
+      return () => {
+        unregister()
+        if (serializeTimerRef.current) {
+          clearTimeout(serializeTimerRef.current)
+          serializeTimerRef.current = null
+        }
+      }
+    }, [flushSerializedMarkdown])
+
     const editor = useEditor({
       extensions,
       content: markdownToTiptapHtml(note.contentMd),
       editable: !note.isDeleted,
+      shouldRerenderOnTransaction: false,
       editorProps: {
         attributes: {
           class: 'mv-rich-prosemirror focus:outline-none',
@@ -353,94 +431,110 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           return false
         }
       },
-      onUpdate: ({ editor: ed }) => {
+      onUpdate: () => {
         if (syncingExternalRef.current) return
-        const md = serializeProseMirrorDocToMarkdown(ed.state.doc)
-        if (md !== lastEmittedMdRef.current) {
-          lastEmittedMdRef.current = md
-          onChangeRef.current(md)
-        }
+        hasPendingSerializeRef.current = true
+        onDirtyRef.current?.()
+        if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
+        serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 220)
       }
     })
+    editorRef.current = editor
+
+    const computeTableToolbarPos = useCallback((): { x: number; y: number } | null => {
+      if (!editor || editor.isDestroyed || !editor.isEditable || !editor.isActive('table')) {
+        return null
+      }
+      try {
+        const { state, view } = editor
+        if (!view.hasFocus()) return null
+        const domAt = view.domAtPos(state.selection.from)
+        const el =
+          domAt.node.nodeType === 1
+            ? (domAt.node as HTMLElement)
+            : domAt.node.parentElement
+        const tableEl = el?.closest('table')
+        if (!tableEl) return null
+        const rect = tableEl.getBoundingClientRect()
+        if (rect.bottom < 56 || rect.top > window.innerHeight - 20) return null
+        const topY = Math.max(60, rect.top - 40)
+        const centerX = Math.max(
+          220,
+          Math.min(window.innerWidth - 220, rect.left + rect.width / 2)
+        )
+        return { x: centerX, y: topY }
+      } catch {
+        return null
+      }
+    }, [editor])
 
     // Sync active format state, selection bubble, slash menu, and floating table toolbar
+    // Coalesced via rAF & equality-checked so typing/moving cursor never triggers needless React renders!
     const updateUiOverlays = useCallback(() => {
       if (!editor || editor.isDestroyed) return
 
-      const fmt: ActiveFormatState = {
-        h1: editor.isActive('heading', { level: 1 }),
-        h2: editor.isActive('heading', { level: 2 }),
-        h3: editor.isActive('heading', { level: 3 }),
-        bold: editor.isActive('bold'),
-        italic: editor.isActive('italic'),
-        underline: editor.isActive('underline'),
-        highlight: editor.isActive('highlight'),
-        strike: editor.isActive('strike'),
-        code: editor.isActive('code'),
-        blockquote: editor.isActive('blockquote'),
-        bulletList: editor.isActive('bulletList'),
-        orderedList: editor.isActive('orderedList'),
-        taskList: editor.isActive('taskList')
-      }
-      setActiveFormat(fmt)
-      onFormatChangeRef.current?.(fmt)
-
       const { state, view } = editor
       const { from, to, empty, $from } = state.selection
+      const focused = view.hasFocus()
+      const hasRangeSelection =
+        focused && state.selection instanceof TextSelection && !empty && editor.isEditable
 
-      if (!view.hasFocus()) {
-        setBubblePos(null)
-        setSlashMenu(null)
+      // Only pay for 13x editor.isActive() when FormatBar or SelectionBubble actually needs it!
+      if (showFormatBarRef.current || hasRangeSelection) {
+        const fmt: ActiveFormatState = {
+          h1: editor.isActive('heading', { level: 1 }),
+          h2: editor.isActive('heading', { level: 2 }),
+          h3: editor.isActive('heading', { level: 3 }),
+          bold: editor.isActive('bold'),
+          italic: editor.isActive('italic'),
+          underline: editor.isActive('underline'),
+          highlight: editor.isActive('highlight'),
+          strike: editor.isActive('strike'),
+          code: editor.isActive('code'),
+          blockquote: editor.isActive('blockquote'),
+          bulletList: editor.isActive('bulletList'),
+          orderedList: editor.isActive('orderedList'),
+          taskList: editor.isActive('taskList')
+        }
+        if (!sameActiveFormat(lastFormatRef.current, fmt)) {
+          lastFormatRef.current = fmt
+          setActiveFormat(fmt)
+          onFormatChangeRef.current?.(fmt)
+        }
+      }
+
+      if (!focused) {
+        if (bubblePosRef.current !== null) setBubblePos(null)
+        if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
         return
       }
 
       // Table floating toolbar
-      if (editor.isEditable && editor.isActive('table')) {
-        try {
-          const domAt = view.domAtPos(from)
-          const el =
-            domAt.node.nodeType === 1
-              ? (domAt.node as HTMLElement)
-              : domAt.node.parentElement
-          const tableEl = el?.closest('table')
-          if (tableEl) {
-            const rect = tableEl.getBoundingClientRect()
-            if (rect.bottom < 56 || rect.top > window.innerHeight - 20) {
-              setTableToolbarPos(null)
-            } else {
-              const topY = Math.max(60, rect.top - 40)
-              const centerX = Math.max(
-                220,
-                Math.min(window.innerWidth - 220, rect.left + rect.width / 2)
-              )
-              setTableToolbarPos({ x: centerX, y: topY })
-            }
-          } else {
-            setTableToolbarPos(null)
-          }
-        } catch {
-          setTableToolbarPos(null)
-        }
-      } else {
-        setTableToolbarPos(null)
+      const nextTablePos = computeTableToolbarPos()
+      if (!samePoint(tableToolbarPosRef.current, nextTablePos)) {
+        setTableToolbarPos(nextTablePos)
       }
 
-      const inCodeBlock = editor.isActive('codeBlock')
-      if (state.selection instanceof TextSelection && !empty && editor.isEditable && !inCodeBlock) {
-        setSlashMenu(null)
+      const inCodeBlock = $from.parent.type.name === 'codeBlock'
+      if (hasRangeSelection && !inCodeBlock) {
+        if (slashMenuRef.current !== null) setSlashMenu(null)
         try {
           const startCoords = view.coordsAtPos(from)
           const endCoords = view.coordsAtPos(to)
           const centerX = (startCoords.left + endCoords.right) / 2
           const clampedX = Math.max(170, Math.min(window.innerWidth - 170, centerX))
           const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
-          setBubblePos({ x: clampedX, y: topY })
+          const nextBubble = { x: clampedX, y: topY }
+          if (!samePoint(bubblePosRef.current, nextBubble)) {
+            setBubblePos(nextBubble)
+          }
         } catch {
-          setBubblePos(null)
+          if (bubblePosRef.current !== null) setBubblePos(null)
         }
         return
       }
-      setBubblePos(null)
+      if (bubblePosRef.current !== null) setBubblePos(null)
 
       if (empty && editor.isEditable && !inCodeBlock && $from.parent.isTextblock) {
         const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc')
@@ -453,56 +547,111 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             const clampedX = Math.min(coords.left, window.innerWidth - 280)
             const clampedY =
               coords.bottom + 280 > window.innerHeight ? coords.top - 270 : coords.bottom + 6
-            setSlashMenu((prev) => ({
-              from: slashFrom,
-              to: from,
-              query: slashStr.slice(1),
-              x: Math.max(12, clampedX),
-              y: Math.max(56, clampedY),
-              activeIdx: prev && prev.from === slashFrom ? prev.activeIdx : 0
-            }))
+            const nextQuery = slashStr.slice(1)
+            const nextX = Math.max(12, clampedX)
+            const nextY = Math.max(56, clampedY)
+            const prev = slashMenuRef.current
+            if (
+              !prev ||
+              prev.from !== slashFrom ||
+              prev.to !== from ||
+              prev.query !== nextQuery ||
+              Math.abs(prev.x - nextX) >= 1 ||
+              Math.abs(prev.y - nextY) >= 1
+            ) {
+              setSlashMenu({
+                from: slashFrom,
+                to: from,
+                query: nextQuery,
+                x: nextX,
+                y: nextY,
+                activeIdx: prev && prev.from === slashFrom ? prev.activeIdx : 0
+              })
+            }
             return
           } catch {
             // ignore coords error
           }
         }
       }
-      setSlashMenu(null)
-    }, [editor])
+      if (slashMenuRef.current !== null) setSlashMenu(null)
+    }, [editor, computeTableToolbarPos])
+
+    // Refresh format state immediately when user opens the FormatBar
+    useEffect(() => {
+      if (showFormatBar) updateUiOverlays()
+    }, [showFormatBar, updateUiOverlays])
 
     useEffect(() => {
       if (!editor) return
-      editor.on('selectionUpdate', updateUiOverlays)
-      editor.on('transaction', updateUiOverlays)
-      editor.on('focus', updateUiOverlays)
-      editor.on('blur', updateUiOverlays)
+      let rafId: number | null = null
+      const scheduleUpdate = () => {
+        if (rafId !== null) return
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          updateUiOverlays()
+        })
+      }
+      const onTransaction = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
+        if (!transaction.docChanged && !transaction.selectionSet && !transaction.storedMarksSet) {
+          return
+        }
+        scheduleUpdate()
+      }
+      editor.on('transaction', onTransaction)
+      editor.on('focus', scheduleUpdate)
+      editor.on('blur', scheduleUpdate)
       return () => {
-        editor.off('selectionUpdate', updateUiOverlays)
-        editor.off('transaction', updateUiOverlays)
-        editor.off('focus', updateUiOverlays)
-        editor.off('blur', updateUiOverlays)
+        if (rafId !== null) cancelAnimationFrame(rafId)
+        editor.off('transaction', onTransaction)
+        editor.off('focus', scheduleUpdate)
+        editor.off('blur', scheduleUpdate)
       }
     }, [editor, updateUiOverlays])
 
-    // Sync external content changes (remote sync reload, version restore, returning from Source mode)
+    // Sync note switch or external content changes in-place (reusing Tiptap Editor & Schema!)
     useEffect(() => {
       if (!editor || editor.isDestroyed) return
 
       const noteChanged = loadedNoteIdRef.current !== note.id
       const externalMdChanged = note.contentMd !== lastEmittedMdRef.current
       if (noteChanged || externalMdChanged) {
+        if (serializeTimerRef.current) {
+          clearTimeout(serializeTimerRef.current)
+          serializeTimerRef.current = null
+        }
+        hasPendingSerializeRef.current = false
         syncingExternalRef.current = true
         try {
           loadedNoteIdRef.current = note.id
           lastEmittedMdRef.current = note.contentMd
           editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
+          if (noteChanged) {
+            // Reset EditorState in-place so Undo history from the previous note is wiped
+            // without destroying/recreating Tiptap Editor, Schema, or React extensions!
+            const freshState = EditorState.create({
+              doc: editor.state.doc,
+              plugins: editor.state.plugins
+            })
+            editor.view.updateState(freshState)
+            if (editorWrapRef.current) {
+              editorWrapRef.current.scrollTop = 0
+            }
+          }
           editor.setEditable(!note.isDeleted, false)
         } finally {
           syncingExternalRef.current = false
         }
-        setSlashMenu(null)
-        setBubblePos(null)
-        setLinkPopover(null)
+        if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (bubblePosRef.current !== null) setBubblePos(null)
+        if (linkPopoverRef.current !== null) setLinkPopover(null)
+        if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
+        if (noteChanged) {
+          setFindOpen(false)
+          setFindQuery('')
+          setFindMatchInfo({ current: 0, total: 0 })
+          setWikiPromptOpen(false)
+        }
       } else if (editor.isEditable !== !note.isDeleted) {
         syncingExternalRef.current = true
         try {
@@ -513,19 +662,31 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
     }, [editor, note.id, note.contentMd, note.isDeleted])
 
-    // Scroll dismissal / repositioning so floating overlays never freeze in mid-air
+    // Zero-overhead scroll handler: never runs editor.isActive() or React renders during normal scrolling!
     useEffect(() => {
       const wrap = editorWrapRef.current
       if (!wrap) return
+      let tableRaf: number | null = null
       const onScroll = () => {
-        setBubblePos(null)
-        setSlashMenu(null)
-        setLinkPopover(null)
-        updateUiOverlays()
+        if (bubblePosRef.current !== null) setBubblePos(null)
+        if (slashMenuRef.current !== null) setSlashMenu(null)
+        if (linkPopoverRef.current !== null) setLinkPopover(null)
+        if (tableToolbarPosRef.current !== null && tableRaf === null) {
+          tableRaf = requestAnimationFrame(() => {
+            tableRaf = null
+            const nextPos = computeTableToolbarPos()
+            if (!samePoint(tableToolbarPosRef.current, nextPos)) {
+              setTableToolbarPos(nextPos)
+            }
+          })
+        }
       }
       wrap.addEventListener('scroll', onScroll, { passive: true })
-      return () => wrap.removeEventListener('scroll', onScroll)
-    }, [updateUiOverlays])
+      return () => {
+        if (tableRaf !== null) cancelAnimationFrame(tableRaf)
+        wrap.removeEventListener('scroll', onScroll)
+      }
+    }, [computeTableToolbarPos])
 
     // Dismiss SlashMenu & LinkPopover on outside click / Escape
     useEffect(() => {

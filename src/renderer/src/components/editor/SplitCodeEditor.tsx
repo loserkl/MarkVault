@@ -1,0 +1,182 @@
+import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
+import { EditorView } from '@codemirror/view'
+import { undo, redo } from '@codemirror/commands'
+import { openSearchPanel } from '@codemirror/search'
+import type { Note } from '@shared/types'
+import { SelectionBubble } from './SelectionBubble'
+import { SlashMenu } from './SlashMenu'
+import { createSlashCommands, type SlashCommandItem } from './slashCommands'
+import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
+
+export interface SplitCodeEditorHandle {
+  focus: () => void
+  undo: () => void
+  redo: () => void
+  openFind: () => void
+  wrap: (before: string, after?: string, placeholderText?: string) => void
+  linePrefix: (prefix: string) => void
+  insertCodeBlock: (lang?: string) => void
+  insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
+  jumpToLine: (lineZeroBased: number) => void
+}
+
+interface SplitCodeEditorProps {
+  note: Note
+  isDark: boolean
+  previewRef: React.RefObject<HTMLDivElement | null>
+  onOpenTableModal: () => void
+  onPickImage: (replaceFrom?: number, replaceTo?: number) => void
+  onChangeContent: (contentMd: string) => void
+  onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditorProps>(
+  (
+    {
+      note,
+      isDark,
+      previewRef,
+      onOpenTableModal,
+      onPickImage,
+      onChangeContent,
+      onToast
+    },
+    ref
+  ) => {
+    const cmContainerRef = useRef<HTMLDivElement | null>(null)
+    const onOpenTableModalRef = useRef(onOpenTableModal)
+    onOpenTableModalRef.current = onOpenTableModal
+    const onPickImageRef = useRef(onPickImage)
+    onPickImageRef.current = onPickImage
+
+    const slashCommands = useMemo(
+      () =>
+        createSlashCommands({
+          onOpenTableModal: () => onOpenTableModalRef.current(),
+          onPickImage: (f, t) => onPickImageRef.current(f, t)
+        }),
+      []
+    )
+
+    const { viewRef, selectionBubble, setSelectionBubble, slashMenu, setSlashMenu } = useCodeMirror({
+      note,
+      enabled: true,
+      livePreview: false,
+      isDark,
+      containerRef: cmContainerRef,
+      previewRef,
+      slashCommands,
+      onChangeContent,
+      onToast
+    })
+
+    const filteredSlashCommands = useMemo(() => {
+      if (!slashMenu) return []
+      const q = slashMenu.query.trim().toLowerCase()
+      if (!q) return slashCommands
+      return slashCommands.filter(
+        (c) =>
+          c.label.toLowerCase().includes(q) ||
+          c.keywords.toLowerCase().includes(q) ||
+          c.desc.toLowerCase().includes(q)
+      )
+    }, [slashMenu, slashCommands])
+
+    const cmWrap = (before: string, after = '', placeholderText = '') => {
+      if (!viewRef.current) return
+      wrapSelection(viewRef.current, before, after, placeholderText)
+      setSelectionBubble(null)
+    }
+
+    const cmLinePrefix = (prefix: string) => {
+      const view = viewRef.current
+      if (!view) return
+      const { from } = view.state.selection.main
+      const line = view.state.doc.lineAt(from)
+      view.dispatch({ changes: { from: line.from, to: line.from, insert: prefix } })
+      view.focus()
+      setSelectionBubble(null)
+    }
+
+    const executeSlashCommand = (cmd: SlashCommandItem) => {
+      const view = viewRef.current
+      if (!view || !slashMenu) return
+      cmd.action(view, slashMenu.from, view.state.selection.main.head)
+      setSlashMenu(null)
+      view.focus()
+    }
+
+    useImperativeHandle(
+      ref,
+      () => ({
+        focus: () => viewRef.current?.focus(),
+        undo: () => {
+          if (viewRef.current) {
+            undo(viewRef.current)
+            viewRef.current.focus()
+          }
+        },
+        redo: () => {
+          if (viewRef.current) {
+            redo(viewRef.current)
+            viewRef.current.focus()
+          }
+        },
+        openFind: () => {
+          if (viewRef.current) openSearchPanel(viewRef.current)
+        },
+        wrap: (before, after = '', placeholderText = '') => cmWrap(before, after, placeholderText),
+        linePrefix: (prefix) => cmLinePrefix(prefix),
+        insertCodeBlock: (lang = 'ts') => {
+          if (viewRef.current) insertCodeBlockAtCursor(viewRef.current, lang)
+        },
+        insertTextAtCursor: (text, replaceFrom, replaceTo) => {
+          const view = viewRef.current
+          if (!view) return
+          const from = replaceFrom ?? view.state.selection.main.from
+          const to = replaceTo ?? view.state.selection.main.to
+          view.dispatch({
+            changes: { from, to, insert: text },
+            selection: { anchor: from + text.length }
+          })
+          view.focus()
+        },
+        jumpToLine: (lineZeroBased) => {
+          const view = viewRef.current
+          if (!view) return
+          const line = view.state.doc.line(Math.min(lineZeroBased + 1, view.state.doc.lines))
+          view.dispatch({
+            selection: { anchor: line.from },
+            effects: EditorView.scrollIntoView(line.from, { y: 'start' })
+          })
+        }
+      }),
+      []
+    )
+
+    return (
+      <>
+        <div
+          ref={cmContainerRef}
+          className="h-full min-w-0 flex-1 basis-1/2 overflow-hidden select-text bg-window border-r border-separator"
+        />
+        <SelectionBubble
+          position={slashMenu ? null : selectionBubble}
+          onLinePrefix={cmLinePrefix}
+          onWrap={cmWrap}
+        />
+        <SlashMenu
+          menu={slashMenu}
+          commands={filteredSlashCommands}
+          onSelect={executeSlashCommand}
+          onHoverIdx={(idx) =>
+            setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
+          }
+        />
+      </>
+    )
+  }
+)
+SplitCodeEditor.displayName = 'SplitCodeEditor'
+
+export default SplitCodeEditor

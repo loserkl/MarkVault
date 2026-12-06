@@ -18,7 +18,6 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps
 } from '@tiptap/react'
-import katex from 'katex'
 import {
   Check,
   ChevronRight,
@@ -36,7 +35,8 @@ import {
   WrapText,
   CornerDownLeft
 } from 'lucide-react'
-import { renderMermaidSvg } from '../../utils/markdown'
+import { renderMermaidSvg } from '../../utils/mermaidRenderer'
+import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, type DropdownOption } from '../../ui'
 import {
   CODE_LANGUAGES,
@@ -177,10 +177,18 @@ export const FindHighlightExtension = Extension.create({
 
 // ==================== 1. IDE-Grade Interactive Code Block Card ====================
 
+function countLinesFast(text: string): number {
+  let count = 1
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++
+  }
+  return count
+}
+
 const createCodeBlockCardView = (
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 ): React.FC<NodeViewProps> => {
-  const CodeBlockCardView: React.FC<NodeViewProps> = ({
+  const CodeBlockCardView: React.FC<NodeViewProps> = React.memo(({
     node,
     updateAttributes,
     deleteNode,
@@ -204,7 +212,17 @@ const createCodeBlockCardView = (
     const rawLang = String(node.attrs.language || '').trim()
     const normalizedLang = normalizeCodeLanguage(rawLang)
     const codeText = node.textContent || ''
-    const lineCount = Math.max(1, codeText.split('\n').length)
+    const lineCount = countLinesFast(codeText)
+
+    const gutterLines = useMemo(
+      () =>
+        Array.from({ length: lineCount }, (_, idx) => (
+          <div key={idx} className="mv-rich-code-line-num">
+            {idx + 1}
+          </div>
+        )),
+      [lineCount]
+    )
 
     const detectedLang = useMemo(() => {
       if (normalizedLang !== 'auto' || !codeText.trim()) return null
@@ -413,11 +431,7 @@ const createCodeBlockCardView = (
               aria-hidden="true"
               className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums"
             >
-              {Array.from({ length: lineCount }, (_, idx) => (
-                <div key={idx} className="mv-rich-code-line-num">
-                  {idx + 1}
-                </div>
-              ))}
+              {gutterLines}
             </div>
           )}
 
@@ -445,7 +459,7 @@ const createCodeBlockCardView = (
         )}
       </NodeViewWrapper>
     )
-  }
+  })
   return CodeBlockCardView
 }
 
@@ -622,11 +636,34 @@ export const CalloutExtension = Node.create({
 
 // ==================== 3. Interactive KaTeX Math Block & Inline ====================
 
+function useKatexReady(): boolean {
+  const [ready, setReady] = useState(() => Boolean(getLoadedKatex()))
+  useEffect(() => {
+    if (ready) return
+    let alive = true
+    void loadKatex().then(() => {
+      if (alive) setReady(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [ready])
+  return ready
+}
+
+function escapeMathFallback(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
 const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(!latex.trim())
   const [draft, setDraft] = useState(latex)
   const finishing = useRef(false)
+  const katexReady = useKatexReady()
 
   const isEditable = editor.isEditable
 
@@ -637,12 +674,16 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
   const renderedHtml = useMemo(() => {
     const src = (editing ? draft : latex).trim()
     if (!src) return '<span class="text-tertiary text-footnote">点击编辑数学公式 (LaTeX)</span>'
+    const katex = getLoadedKatex()
+    if (!katex) {
+      return `<pre class="font-mono text-footnote text-secondary">${escapeMathFallback(src)}</pre>`
+    }
     try {
       return katex.renderToString(src, { displayMode: true, throwOnError: false, strict: false })
     } catch {
-      return `<pre>${src}</pre>`
+      return `<pre>${escapeMathFallback(src)}</pre>`
     }
-  }, [editing, draft, latex])
+  }, [editing, draft, latex, katexReady])
 
   const save = () => {
     const next = draft.trim()
@@ -787,6 +828,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(latex)
   const finishing = useRef(false)
+  const katexReady = useKatexReady()
 
   const save = () => {
     const value = draft.trim()
@@ -803,12 +845,14 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   }
 
   const html = useMemo(() => {
+    const katex = getLoadedKatex()
+    if (!katex) return `<code class="font-mono text-caption">${escapeMathFallback(latex || 'x')}</code>`
     try {
       return katex.renderToString(latex || 'x', { displayMode: false, throwOnError: false })
     } catch {
-      return latex
+      return escapeMathFallback(latex)
     }
-  }, [latex])
+  }, [latex, katexReady])
 
   if (editing && editor.isEditable) {
     return (

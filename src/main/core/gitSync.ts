@@ -88,7 +88,7 @@ export class GitSyncService {
     this.scheduler = new SyncScheduler({
       getConfig: params.getConfig,
       hasPendingLocalChanges: () => this.db.hasUnsnapshottedChanges(),
-      getConflictCount: () => this.db.getStats().conflictCount,
+      getConflictCount: () => this.db.getConflictCount(),
       executeSync: (trigger) => this.pipeline.run(trigger),
       onStatusChange: params.onStatusChange,
       initialLastSyncedAt,

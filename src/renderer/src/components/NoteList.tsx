@@ -10,6 +10,7 @@ import {
   Sparkles,
   Upload,
   FolderInput,
+  FolderArchive,
   Copy,
   ChevronDown,
   PanelLeft,
@@ -51,6 +52,7 @@ interface NoteListProps {
   onOpenTemplates: () => void
   onImportAny: () => void
   onImportFolder: () => void
+  onImportZipFolder?: () => void
   onTogglePin: (note: NoteSummary) => void
   onToggleFavorite: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
@@ -87,6 +89,7 @@ export const NoteList: React.FC<NoteListProps> = ({
   onOpenTemplates,
   onImportAny,
   onImportFolder,
+  onImportZipFolder,
   onTogglePin,
   onToggleFavorite,
   onDuplicateNote,
@@ -336,6 +339,13 @@ export const NoteList: React.FC<NoteListProps> = ({
           label="导入 Markdown 文件夹…"
           onSelect={onImportFolder}
         />
+        {onImportZipFolder && (
+          <MenuItem
+            icon={<FolderArchive className="w-4 h-4" strokeWidth={1.75} />}
+            label="导入 ZIP 文件夹…"
+            onSelect={onImportZipFolder}
+          />
+        )}
       </PortalMenu>
 
       {/* Portal: Sort Menu */}

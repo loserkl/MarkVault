@@ -1,11 +1,22 @@
 import { useEffect, useRef } from 'react'
 
 const commitEvent = 'markvault:commit-node-view-draft'
+const contentFlushers = new Set<() => void>()
+
+export function registerEditorContentFlusher(flusher: () => void): () => void {
+  contentFlushers.add(flusher)
+  return () => {
+    contentFlushers.delete(flusher)
+  }
+}
 
 export function commitFocusedNodeViewDraft(): void {
   const focused = document.activeElement
   if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
     focused.dispatchEvent(new Event(commitEvent))
+  }
+  for (const flush of contentFlushers) {
+    flush()
   }
 }
 

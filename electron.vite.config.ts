@@ -38,6 +38,19 @@ export default defineConfig({
         output: {
           manualChunks: {
             'vendor-react': ['react', 'react-dom'],
+            'vendor-tiptap': [
+              '@tiptap/core',
+              '@tiptap/react',
+              '@tiptap/starter-kit',
+              '@tiptap/pm/state',
+              '@tiptap/pm/view',
+              '@tiptap/pm/model',
+              '@tiptap/extension-highlight',
+              '@tiptap/extension-image',
+              '@tiptap/extension-table',
+              '@tiptap/extension-task-list',
+              '@tiptap/extension-task-item'
+            ],
             'vendor-codemirror': [
               '@codemirror/state',
               '@codemirror/view',

@@ -12,10 +12,15 @@ interface PendingPatch {
 
 interface UseNoteAutosaveParams {
   onAfterSave: () => Promise<void>
+  onNoteSaved?: (saved: Note) => void
   onOpenConflictCopy: (conflictCopyId: string) => void
 }
 
-export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAutosaveParams) {
+export function useNoteAutosave({
+  onAfterSave,
+  onNoteSaved,
+  onOpenConflictCopy
+}: UseNoteAutosaveParams) {
   const toast = useToast()
   const [activeNote, setActiveNote] = useState<Note | null>(null)
   const [backlinks, setBacklinks] = useState<NoteSummary[]>([])
@@ -23,12 +28,25 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
 
   const activeNoteRef = useRef<Note | null>(null)
   activeNoteRef.current = activeNote
+  const savingRef = useRef(false)
+  const setSavingState = useCallback((next: boolean) => {
+    if (savingRef.current !== next) {
+      savingRef.current = next
+      setSaving(next)
+    }
+  }, [])
+  const onNoteSavedRef = useRef(onNoteSaved)
+  onNoteSavedRef.current = onNoteSaved
 
   // Track pending unsaved patch + baseRevision for optimistic concurrency (B5)
   const pendingRef = useRef<PendingPatch | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inFlightRef = useRef<Promise<void> | null>(null)
   const selectSeqRef = useRef(0)
+
+  const markDirty = useCallback(() => {
+    setSavingState(true)
+  }, [setSavingState])
 
   const refreshBacklinks = useCallback(async (noteId: string | null) => {
     if (!noteId) {
@@ -59,10 +77,15 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
       if (!pendingRef.current) return
     }
 
+    if (!pendingRef.current) {
+      setSavingState(false)
+      return
+    }
+
     const readPending = (): PendingPatch | null => pendingRef.current
 
     const runLoop = async () => {
-      setSaving(true)
+      setSavingState(true)
       try {
         while (readPending()) {
           const pending = readPending()!
@@ -115,7 +138,11 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
                 }
               : prev
           )
-          await onAfterSave()
+          if (onNoteSavedRef.current) {
+            onNoteSavedRef.current(saved)
+          } else {
+            await onAfterSave()
+          }
         }
       } catch (err) {
         toast({
@@ -123,7 +150,7 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
           message: `保存失败：${err instanceof Error ? err.message : String(err)}`
         })
       } finally {
-        setSaving(false)
+        setSavingState(false)
       }
     }
 
@@ -134,11 +161,11 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
     })
     inFlightRef.current = promise
     await promise
-  }, [onAfterSave, onOpenConflictCopy, toast])
+  }, [onAfterSave, onOpenConflictCopy, setSavingState, toast])
 
   const scheduleSave = useCallback(
     (note: Note, nextTitle: string, nextContentMd: string) => {
-      setSaving(true)
+      setSavingState(true)
       const prevPending = pendingRef.current
       const baseRevision =
         prevPending && prevPending.noteId === note.id ? prevPending.baseRevision : note.revision
@@ -151,9 +178,9 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
         void drainPendingSaves()
-      }, 420)
+      }, 240)
     },
-    [drainPendingSaves]
+    [drainPendingSaves, setSavingState]
   )
 
   const handleChangeTitle = useCallback(
@@ -242,6 +269,7 @@ export function useNoteAutosave({ onAfterSave, onOpenConflictCopy }: UseNoteAuto
     setActiveNote,
     backlinks,
     saving,
+    markDirty,
     flushPendingSave,
     selectNote,
     handleChangeTitle,

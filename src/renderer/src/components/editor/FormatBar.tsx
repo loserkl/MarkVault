@@ -36,7 +36,7 @@ interface FormatBarProps {
   onToggleTaskList: () => void
 }
 
-export const FormatBar: React.FC<FormatBarProps> = ({
+export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   active,
   onUndo,
   onRedo,
@@ -123,4 +123,5 @@ export const FormatBar: React.FC<FormatBarProps> = ({
       <CheckSquare className="w-4 h-4" strokeWidth={1.75} />
     </IconButton>
   </div>
-)
+))
+FormatBar.displayName = 'FormatBar'

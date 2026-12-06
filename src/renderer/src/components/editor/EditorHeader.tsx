@@ -84,7 +84,7 @@ interface EditorHeaderProps {
   onDeleteNote: () => void
 }
 
-export const EditorHeader: React.FC<EditorHeaderProps> = ({
+export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   note,
   isMac,
   sidebarCollapsed,
@@ -426,4 +426,5 @@ export const EditorHeader: React.FC<EditorHeaderProps> = ({
       </PortalMenu>
     </header>
   )
-}
+})
+EditorHeader.displayName = 'EditorHeader'

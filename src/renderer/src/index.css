@@ -27,6 +27,17 @@
   -webkit-app-region: no-drag;
 }
 
+/* Native CSS content-visibility virtualization for smooth scrolling even with thousands of notes */
+.mv-note-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+.mv-tree-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 32px;
+}
+
 /* Subtle macOS-style scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -43,6 +54,26 @@
 }
 
 ::-webkit-scrollbar-thumb:hover {
+  background: var(--mv-text-tertiary);
+}
+
+/* Whisper-thin auto-fading sidebar scrollbar (macOS Sequoia overlay aesthetic) */
+.mv-thin-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+.mv-thin-scroll::-webkit-scrollbar-thumb {
+  background: transparent;
+  border-radius: 9999px;
+  transition: background-color 180ms ease;
+}
+
+.mv-thin-scroll:hover::-webkit-scrollbar-thumb {
+  background: var(--mv-separator-strong);
+}
+
+.mv-thin-scroll::-webkit-scrollbar-thumb:hover {
   background: var(--mv-text-tertiary);
 }
 

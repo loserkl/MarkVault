@@ -3,7 +3,7 @@ import path from 'path'
 import Database from 'better-sqlite3'
 import { ulid } from 'ulid'
 import type { MergeReport } from '../../shared/types'
-import { CURRENT_SCHEMA_VERSION, MAIN_DB_SCHEMA_SQL } from './schema'
+import { CURRENT_SCHEMA_VERSION, isPurgedNote, MAIN_DB_SCHEMA_SQL } from './schema'
 import { sha256String } from './pathUtils'
 
 interface RawFolder {
@@ -268,6 +268,13 @@ export function mergeSqliteDatabases(params: {
         continue
       }
       if (!l || !r) continue
+
+      if (l.is_deleted && r.is_deleted && isPurgedNote(l) !== isPurgedNote(r)) {
+        // A newer trash timestamp must not bring a permanently cleared note back into the trash.
+        finalNotes.push(isPurgedNote(l) ? l : r)
+        if (!isPurgedNote(l)) report.updatedNotes++
+        continue
+      }
 
       const sameContent = l.content_hash === r.content_hash
       const sameDeleted = l.is_deleted === r.is_deleted

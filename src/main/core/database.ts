@@ -25,6 +25,7 @@ import type {
 } from '../../shared/types'
 import {
   CURRENT_SCHEMA_VERSION,
+  isPurgedNote,
   MAIN_DB_SCHEMA_SQL,
   SEARCH_DB_SCHEMA_SQL,
   VAULT_GITIGNORE_CONTENT
@@ -123,14 +124,11 @@ export function verifySqliteFile(
   }
 }
 
-interface NoteRow {
+interface NoteSummaryRow {
   id: string
   folder_id: string | null
   title: string
-  content_md: string
   summary: string
-  content_hash: string
-  revision: number
   word_count: number
   is_pinned: number
   is_favorite: number
@@ -142,6 +140,18 @@ interface NoteRow {
   updated_at: number
   updated_by: string
 }
+
+interface NoteRow extends NoteSummaryRow {
+  content_md: string
+  content_hash: string
+  revision: number
+}
+
+const NOTE_SUMMARY_COLUMNS = `
+  n.id, n.folder_id, n.title, n.summary, n.word_count,
+  n.is_pinned, n.is_favorite, n.is_conflict_copy, n.conflict_source_id,
+  n.is_deleted, n.deleted_at, n.created_at, n.updated_at, n.updated_by
+`
 
 interface FolderRow {
   id: string
@@ -171,11 +181,15 @@ export class VaultDatabase {
   private searchDb!: Database.Database
   private closed = false
 
-  constructor(vaultRoot: string, deviceName?: string) {
+  constructor(
+    vaultRoot: string,
+    deviceName?: string,
+    options?: { deferStartupBackup?: boolean }
+  ) {
     this.paths = getVaultPaths(vaultRoot)
     this.deviceName = deviceName || os.hostname() || 'Mac'
     this.ensureVaultLayout()
-    this.openDatabases()
+    this.openDatabases(Boolean(options?.deferStartupBackup))
   }
 
   private ensureVaultLayout(): void {
@@ -254,7 +268,7 @@ export class VaultDatabase {
     }
   }
 
-  private openDatabases(): void {
+  private openDatabases(deferStartupBackup = false): void {
     this.db = new Database(this.paths.workingDb)
     this.db.pragma('trusted_schema = OFF')
     this.db.pragma('journal_mode = WAL')
@@ -315,7 +329,9 @@ export class VaultDatabase {
     }
 
     // Maintain automatic rolling verified backups (at most once per hour on open)
-    this.ensurePeriodicLocalBackup()
+    if (!deferStartupBackup) {
+      this.ensurePeriodicLocalBackup()
+    }
   }
 
   private seedWelcomeContent(): void {
@@ -913,7 +929,7 @@ flowchart LR
     return map
   }
 
-  private mapNoteSummary(row: NoteRow, tags: Tag[]): NoteSummary {
+  private mapNoteSummary(row: NoteSummaryRow, tags: Tag[]): NoteSummary {
     return {
       id: row.id,
       folderId: row.folder_id,
@@ -947,7 +963,7 @@ flowchart LR
     const params: unknown[] = []
 
     if (filter.trashOnly) {
-      conditions.push(`n.is_deleted = 1`)
+      conditions.push(`n.is_deleted = 1 AND n.deleted_at IS NOT NULL`)
     } else {
       conditions.push(`n.is_deleted = 0`)
     }
@@ -975,9 +991,13 @@ flowchart LR
       params.push(filter.tagId)
     }
 
-    if (filter.search && filter.search.trim()) {
-      const q = filter.search.trim()
-      const matchedIds = this.searchNoteIds(q)
+    const query = filter.search?.trim()
+    if (query && filter.trashOnly) {
+      // Deleted notes are intentionally absent from the full-text search index.
+      conditions.push(`(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content_md), lower(?)) > 0)`)
+      params.push(query, query)
+    } else if (query) {
+      const matchedIds = this.searchNoteIds(query)
       if (matchedIds.length === 0) {
         return []
       }
@@ -997,11 +1017,11 @@ flowchart LR
 
     const rows = this.db
       .prepare(
-        `SELECT n.* FROM notes n
+        `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
          ${whereClause}
          ORDER BY n.is_pinned DESC, ${sortCol} ${sortDir}`
       )
-      .all(...params) as NoteRow[]
+      .all(...params) as NoteSummaryRow[]
 
     const tagsMap = this.getTagsMapForNotes(rows.map((r) => r.id))
     return rows.map((r) => this.mapNoteSummary(r, tagsMap.get(r.id) || []))
@@ -1027,7 +1047,7 @@ flowchart LR
 
   public getNote(id: string): Note | null {
     const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
-    if (!row) return null
+    if (!row || isPurgedNote(row)) return null
     return this.mapNote(row, this.getTagsForNote(id))
   }
 
@@ -1088,7 +1108,7 @@ flowchart LR
     const existing = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as
       | NoteRow
       | undefined
-    if (!existing) {
+    if (!existing || isPurgedNote(existing)) {
       throw new Error(`Note not found: ${id}`)
     }
 
@@ -1169,47 +1189,80 @@ flowchart LR
 
     const nextRevision = contentChanged ? existing.revision + 1 : existing.revision
 
-    this.db
-      .prepare(
-        `UPDATE notes
-         SET folder_id = ?, title = ?, content_md = ?, summary = ?, content_hash = ?,
-             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?,
-             updated_at = ?, updated_by = ?
-         WHERE id = ?`
-      )
-      .run(
-        folderId,
+    const writeTx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE notes
+           SET folder_id = ?, title = ?, content_md = ?, summary = ?, content_hash = ?,
+               revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?,
+               updated_at = ?, updated_by = ?
+           WHERE id = ?`
+        )
+        .run(
+          folderId,
+          title,
+          contentMd,
+          summary,
+          contentHash,
+          nextRevision,
+          wordCount,
+          isPinned,
+          isFavorite,
+          now,
+          this.deviceName,
+          id
+        )
+
+      if (contentChanged) {
+        this.syncNoteAttachmentRefs(id, contentMd, now)
+      }
+      this.bumpDataVersion()
+    })
+    writeTx()
+
+    const tags = this.getTagsForNote(id)
+    if (contentChanged) {
+      this.recordNoteVersion(id, title, contentMd, wordCount, '自动快照', false)
+      this.upsertNoteFts(id, {
         title,
         contentMd,
-        summary,
-        contentHash,
-        nextRevision,
-        wordCount,
-        isPinned,
-        isFavorite,
-        now,
-        this.deviceName,
-        id
-      )
-
-    if (contentChanged) {
-      this.syncNoteAttachmentRefs(id, contentMd, now)
-      this.recordNoteVersion(id, title, contentMd, wordCount, '自动快照', false)
+        isDeleted: Boolean(existing.is_deleted),
+        tagsText: tags.map((t) => t.name).join(' ')
+      })
     }
-    this.upsertNoteFts(id)
-    this.bumpDataVersion()
 
-    const updated = this.getNote(id)!
+    const updated: Note = {
+      id: existing.id,
+      folderId,
+      title,
+      summary,
+      wordCount,
+      isPinned: Boolean(isPinned),
+      isFavorite: Boolean(isFavorite),
+      isConflictCopy: Boolean(existing.is_conflict_copy),
+      conflictSourceId: existing.conflict_source_id,
+      isDeleted: Boolean(existing.is_deleted),
+      deletedAt: existing.deleted_at,
+      createdAt: existing.created_at,
+      updatedAt: now,
+      updatedBy: this.deviceName,
+      tags,
+      contentMd,
+      contentHash,
+      revision: nextRevision
+    }
     return baseRevision !== undefined ? { status: 'ok', note: updated } : updated
   }
 
   public softDeleteNote(id: string): void {
     const now = Date.now()
-    this.db
+    const result = this.db
       .prepare(
-        `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+        `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ?
+         WHERE id = ? AND is_deleted = 0`
       )
       .run(now, now, this.deviceName, id)
+    if (result.changes === 0) return
     this.deleteNoteFromFts(id)
     this.bumpDataVersion()
   }
@@ -1217,7 +1270,8 @@ flowchart LR
   public restoreNote(id: string): Note | null {
     const now = Date.now()
     const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
-    if (!row) return null
+    if (!row || isPurgedNote(row)) return null
+    if (!row.is_deleted) return this.mapNote(row, this.getTagsForNote(id))
 
     // If parent folder was deleted, restore note to root (folder_id = null)
     let folderId = row.folder_id
@@ -1242,18 +1296,32 @@ flowchart LR
 
   public emptyTrash(): number {
     const now = Date.now()
-    // Keep soft-deleted tombstone row for Git merge safety, but wipe content to save space and hide from trash UI?
-    // Or mark deleted_at = -1? Actually permanent purge of trash notes older or user-confirmed:
-    // Mark content empty & deleted_at = 0 so tombstones stay lightweight for multi-device sync!
-    const res = this.db
-      .prepare(
-        `UPDATE notes
-         SET content_md = '', summary = '', word_count = 0, deleted_at = NULL, updated_at = ?, updated_by = ?
-         WHERE is_deleted = 1 AND deleted_at IS NOT NULL`
-      )
-      .run(now, this.deviceName)
-    this.bumpDataVersion()
-    return res.changes
+    const clearedNotes = this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          `UPDATE notes
+           SET content_md = '', summary = '', content_hash = '', word_count = 0,
+               deleted_at = NULL, updated_at = ?, updated_by = ?
+           WHERE is_deleted = 1 AND deleted_at IS NOT NULL
+           RETURNING id`
+        )
+        .all(now, this.deviceName) as Array<{ id: string }>
+      if (rows.length > 0) this.bumpDataVersion()
+      return rows
+    })()
+
+    if (clearedNotes.length > 0) {
+      try {
+        this.searchDb.transaction(() => {
+          const removeVersions = this.searchDb.prepare(`DELETE FROM note_versions WHERE note_id = ?`)
+          for (const { id } of clearedNotes) removeVersions.run(id)
+        })()
+      } catch (err) {
+        console.warn('[MarkVault] Failed to remove local versions of cleared notes:', err)
+      }
+    }
+
+    return clearedNotes.length
   }
 
   public resolveConflictCopy(conflictNoteId: string, action: 'keep_as_normal' | 'delete'): void {
@@ -1370,16 +1438,48 @@ flowchart LR
    * Find all active notes that link to this note via [[Note Title]] WikiLinks.
    */
   public getBacklinks(noteId: string): NoteSummary[] {
-    const target = this.getNote(noteId)
-    if (!target || !target.title.trim()) return []
-    const pattern = `%[[${target.title.trim()}]]%`
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM notes
-         WHERE is_deleted = 0 AND id != ? AND content_md LIKE ?
-         ORDER BY updated_at DESC LIMIT 50`
-      )
-      .all(noteId, pattern) as NoteRow[]
+    const target = this.db
+      .prepare(`SELECT title FROM notes WHERE id = ?`)
+      .get(noteId) as { title: string } | undefined
+    const trimmedTitle = target?.title?.trim()
+    if (!trimmedTitle) return []
+
+    const wikiToken = `[[${trimmedTitle}]]`
+    const pattern = `%${wikiToken}%`
+
+    // Fast path: use FTS5 trigram index to narrow candidate IDs instead of full-scanning every content_md blob
+    let candidateIds: string[] | null = null
+    try {
+      const escaped = `"${wikiToken.replace(/"/g, '""')}"`
+      const ftsRows = this.searchDb
+        .prepare(`SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`)
+        .all(escaped) as Array<{ note_id: string }>
+      candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== noteId)
+    } catch {
+      candidateIds = null
+    }
+
+    let rows: NoteSummaryRow[]
+    if (candidateIds !== null) {
+      if (candidateIds.length === 0) return []
+      const ph = candidateIds.map(() => '?').join(',')
+      rows = this.db
+        .prepare(
+          `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
+           WHERE n.is_deleted = 0 AND n.id IN (${ph}) AND n.content_md LIKE ?
+           ORDER BY n.updated_at DESC LIMIT 50`
+        )
+        .all(...candidateIds, pattern) as NoteSummaryRow[]
+    } else {
+      rows = this.db
+        .prepare(
+          `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
+           WHERE n.is_deleted = 0 AND n.id != ? AND n.content_md LIKE ?
+           ORDER BY n.updated_at DESC LIMIT 50`
+        )
+        .all(noteId, pattern) as NoteSummaryRow[]
+    }
+
     const tagsMap = this.getTagsMapForNotes(rows.map((r) => r.id))
     return rows.map((r) => this.mapNoteSummary(r, tagsMap.get(r.id) || []))
   }
@@ -1605,21 +1705,31 @@ flowchart LR
   }
 
   private syncNoteAttachmentRefs(noteId: string, contentMd: string, now: number): void {
-    const refs = extractAssetRefsFromMarkdown(contentMd)
+    const hasAssetText = contentMd.includes('assets/')
+    if (!hasAssetText) {
+      const hasExisting = this.db
+        .prepare(`SELECT 1 FROM note_attachments WHERE note_id = ? AND is_deleted = 0 LIMIT 1`)
+        .get(noteId)
+      if (!hasExisting) return
+    }
+
+    const refs = hasAssetText ? extractAssetRefsFromMarkdown(contentMd) : []
     const activeAttIds = new Set<string>()
 
-    const findAtt = this.db.prepare(`SELECT id FROM attachments WHERE rel_path = ? LIMIT 1`)
-    const upsertLink = this.db.prepare(
-      `INSERT INTO note_attachments (note_id, attachment_id, is_deleted, updated_at)
-       VALUES (?, ?, 0, ?)
-       ON CONFLICT(note_id, attachment_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
-    )
+    if (refs.length > 0) {
+      const findAtt = this.db.prepare(`SELECT id FROM attachments WHERE rel_path = ? LIMIT 1`)
+      const upsertLink = this.db.prepare(
+        `INSERT INTO note_attachments (note_id, attachment_id, is_deleted, updated_at)
+         VALUES (?, ?, 0, ?)
+         ON CONFLICT(note_id, attachment_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
+      )
 
-    for (const relPath of refs) {
-      const att = findAtt.get(relPath) as { id: string } | undefined
-      if (att) {
-        activeAttIds.add(att.id)
-        upsertLink.run(noteId, att.id, now)
+      for (const relPath of refs) {
+        const att = findAtt.get(relPath) as { id: string } | undefined
+        if (att) {
+          activeAttIds.add(att.id)
+          upsertLink.run(noteId, att.id, now)
+        }
       }
     }
 
@@ -1627,6 +1737,7 @@ flowchart LR
     const existingLinks = this.db
       .prepare(`SELECT attachment_id FROM note_attachments WHERE note_id = ? AND is_deleted = 0`)
       .all(noteId) as Array<{ attachment_id: string }>
+    if (existingLinks.length === 0) return
     const softUnlink = this.db.prepare(
       `UPDATE note_attachments SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND attachment_id = ?`
     )
@@ -1730,20 +1841,47 @@ flowchart LR
     tx()
   }
 
-  public upsertNoteFts(noteId: string): void {
-    const row = this.db
-      .prepare(`SELECT id, title, content_md, is_deleted FROM notes WHERE id = ?`)
-      .get(noteId) as { id: string; title: string; content_md: string; is_deleted: number } | undefined
+  public upsertNoteFts(
+    noteId: string,
+    preloaded?: { title: string; contentMd: string; isDeleted: boolean; tagsText: string }
+  ): void {
+    let title: string
+    let contentMd: string
+    let isDeleted: boolean
+    let tagsText: string
 
-    this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
-    if (!row || row.is_deleted) return
+    if (preloaded) {
+      title = preloaded.title
+      contentMd = preloaded.contentMd
+      isDeleted = preloaded.isDeleted
+      tagsText = preloaded.tagsText
+    } else {
+      const row = this.db
+        .prepare(`SELECT id, title, content_md, is_deleted FROM notes WHERE id = ?`)
+        .get(noteId) as
+        | { id: string; title: string; content_md: string; is_deleted: number }
+        | undefined
+      if (!row || row.is_deleted) {
+        this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+        return
+      }
+      title = row.title
+      contentMd = row.content_md
+      isDeleted = false
+      tagsText = this.getTagsForNote(noteId)
+        .map((t) => t.name)
+        .join(' ')
+    }
 
-    const tagsText = this.getTagsForNote(noteId)
-      .map((t) => t.name)
-      .join(' ')
-    this.searchDb
-      .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
-      .run(row.id, row.title, row.content_md, tagsText)
+    const tx = this.searchDb.transaction(() => {
+      this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+      if (!isDeleted) {
+        this.searchDb
+          .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
+          .run(noteId, title, contentMd, tagsText)
+      }
+    })
+    tx()
   }
 
   private deleteNoteFromFts(noteId: string): void {
@@ -1901,18 +2039,27 @@ flowchart LR
     try {
       const now = Date.now()
       if (!force) {
-        const latest = this.searchDb
+        // Lightweight metadata check first to avoid loading large content_md blobs during throttled autosaves
+        const latestMeta = this.searchDb
           .prepare(
-            `SELECT content_md, title, created_at FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
+            `SELECT id, title, LENGTH(content_md) AS content_len, created_at
+             FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
           )
-          .get(noteId) as { content_md: string; title: string; created_at: number } | undefined
+          .get(noteId) as
+          | { id: number; title: string; content_len: number; created_at: number }
+          | undefined
 
-        if (latest) {
-          if (latest.content_md === contentMd && latest.title === title) return
-          const elapsedMs = now - latest.created_at
-          const charDelta = Math.abs(contentMd.length - latest.content_md.length)
+        if (latestMeta) {
+          const elapsedMs = now - latestMeta.created_at
+          const charDelta = Math.abs(contentMd.length - latestMeta.content_len)
           // Throttle automatic versions: save every 90s OR when substantial edit (>= 80 chars)
           if (elapsedMs < 90_000 && charDelta < 80) return
+          if (latestMeta.title === title && latestMeta.content_len === contentMd.length) {
+            const full = this.searchDb
+              .prepare(`SELECT content_md FROM note_versions WHERE id = ?`)
+              .get(latestMeta.id) as { content_md: string } | undefined
+            if (full && full.content_md === contentMd) return
+          }
         }
       }
 
@@ -1938,6 +2085,7 @@ flowchart LR
   }
 
   public listNoteVersions(noteId: string, limit = 30): NoteVersion[] {
+    if (!this.getNote(noteId)) return []
     const rows = this.searchDb
       .prepare(
         `SELECT * FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ?`
@@ -2028,7 +2176,7 @@ flowchart LR
     return this.scanBackupFiles()
   }
 
-  private ensurePeriodicLocalBackup(): void {
+  public ensurePeriodicLocalBackup(): void {
     try {
       const existing = this.scanBackupFiles()
       const oneHourMs = 60 * 60 * 1000
@@ -2180,6 +2328,56 @@ flowchart LR
   }
 
   // ==================== Vault Stats ====================
+
+  /** Ultra-fast indexed conflict count used by SyncScheduler status updates (zero disk or content scan). */
+  public getConflictCount(): number {
+    return (
+      this.db
+        .prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0 AND is_conflict_copy = 1`)
+        .get() as { c: number }
+    ).c
+  }
+
+  /**
+   * Lightweight counts-only stats for the Sidebar (single SQL query, <0.2ms, zero disk/git traversal).
+   * Full disk/orphan measurements remain in `getStats()` for Settings -> Storage.
+   */
+  public getLightStats(): VaultStats {
+    const counts = this.db
+      .prepare(
+        `SELECT
+          (SELECT COUNT(*) FROM notes WHERE is_deleted = 0) AS noteCount,
+          (SELECT COUNT(*) FROM folders WHERE is_deleted = 0) AS folderCount,
+          (SELECT COUNT(*) FROM tags WHERE is_deleted = 0) AS tagCount,
+          (SELECT COUNT(*) FROM attachments WHERE is_deleted = 0) AS attachmentCount,
+          (SELECT COUNT(*) FROM notes WHERE is_deleted = 0 AND is_conflict_copy = 1) AS conflictCount,
+          (SELECT COUNT(*) FROM notes WHERE is_deleted = 1 AND deleted_at IS NOT NULL) AS trashCount`
+      )
+      .get() as {
+      noteCount: number
+      folderCount: number
+      tagCount: number
+      attachmentCount: number
+      conflictCount: number
+      trashCount: number
+    }
+
+    return {
+      vaultPath: this.paths.root,
+      noteCount: counts.noteCount,
+      folderCount: counts.folderCount,
+      tagCount: counts.tagCount,
+      attachmentCount: counts.attachmentCount,
+      conflictCount: counts.conflictCount,
+      trashCount: counts.trashCount,
+      snapshotDbBytes: 0,
+      workingDbBytes: 0,
+      assetsBytes: 0,
+      gitBytes: 0,
+      orphanAttachmentCount: 0,
+      orphanAttachmentBytes: 0
+    }
+  }
 
   public getStats(): VaultStats {
     const noteCount = (

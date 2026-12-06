@@ -3,6 +3,7 @@ import path from 'path'
 import os from 'os'
 import { execFileSync } from 'child_process'
 import { afterEach, describe, expect, it } from 'vitest'
+import Database from 'better-sqlite3'
 import * as XLSX from 'xlsx'
 import { VaultDatabase } from '../src/main/core/database'
 import {
@@ -21,6 +22,7 @@ import {
 } from '../src/main/core/converter'
 import { GitSyncService, cloneVaultFromGit } from '../src/main/core/gitSync'
 import { defaultGitConfig } from '../src/main/core/configStore'
+import { mergeSqliteDatabases } from '../src/main/core/sqliteMerger'
 import type { GitConfig } from '../src/shared/types'
 
 // Minimal valid 1x1 red PNG image buffer for image embedding / deduplication tests
@@ -49,6 +51,68 @@ afterEach(() => {
 })
 
 describe('VaultDatabase: SQLite Vault, FTS5 Chinese Search, Snapshot & Orphan Cleanup', () => {
+  it('clears trash permanently while preserving active notes and hiding old tombstones', () => {
+    const db = new VaultDatabase(makeTempDir('empty-trash'), 'MacBook-Pro')
+    try {
+      const first = db.createNote({ title: '废纸篓测试甲', contentMd: '检索内容甲' })
+      const second = db.createNote({ title: '废纸篓测试乙', contentMd: '检索内容乙' })
+      const active = db.createNote({ title: '保留', contentMd: '这条正文保留' })
+      db.softDeleteNote(first.id)
+      db.softDeleteNote(second.id)
+      expect(db.listNotes({ trashOnly: true, search: '检索内容甲' }).map((note) => note.id)).toEqual([first.id])
+      expect(db.getStats().trashCount).toBe(2)
+      expect(db.restoreNote(second.id)?.contentMd).toBe(second.contentMd)
+      db.softDeleteNote(second.id)
+
+      expect(db.emptyTrash()).toBe(2)
+      expect(db.listNotes({ trashOnly: true })).toEqual([])
+      expect(db.getStats().trashCount).toBe(0)
+      expect(db.getNote(first.id)).toBeNull()
+      expect(db.restoreNote(second.id)).toBeNull()
+      expect(db.listNoteVersions(first.id)).toEqual([])
+      expect(db.getNote(active.id)?.contentMd).toBe(active.contentMd)
+
+      const version = db.getDataVersion()
+      db.softDeleteNote(first.id)
+      expect(db.emptyTrash()).toBe(0)
+      expect(db.getDataVersion()).toBe(version)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps a cleared note out of the trash when syncing a newer trash record', () => {
+    const root = makeTempDir('merge-empty-trash')
+    const db = new VaultDatabase(path.join(root, 'vault'), 'MacBook-Pro')
+    try {
+      const note = db.createNote({ title: '同步废纸篓', contentMd: '不应重新出现在废纸篓' })
+      db.softDeleteNote(note.id)
+      const base = path.join(root, 'base.sqlite')
+      const local = path.join(root, 'local.sqlite')
+      const remote = path.join(root, 'remote.sqlite')
+      const merged = path.join(root, 'merged.sqlite')
+
+      db.vacuumWorkingInto(base)
+      fs.copyFileSync(base, remote)
+      db.emptyTrash()
+      db.vacuumWorkingInto(local)
+
+      const remoteDb = new Database(remote)
+      try {
+        remoteDb.prepare('UPDATE notes SET updated_at = ? WHERE id = ?').run(Date.now() + 60_000, note.id)
+      } finally {
+        remoteDb.close()
+      }
+
+      mergeSqliteDatabases({ localDbPath: local, remoteDbPath: remote, baseDbPath: base, outputDbPath: merged })
+      db.swapWorkingDatabaseFromFile(merged)
+      expect(db.listNotes({ trashOnly: true })).toEqual([])
+      expect(db.restoreNote(note.id)).toBeNull()
+    } finally {
+      db.close()
+    }
+  })
+
   it('initializes single-folder vault layout, runs Chinese FTS5 search, deduplicates attachments, and cleans orphans', () => {
     const vaultDir = makeTempDir('vault')
     const db = new VaultDatabase(vaultDir, 'MacBook-Pro')

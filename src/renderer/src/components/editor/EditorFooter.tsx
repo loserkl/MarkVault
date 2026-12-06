@@ -5,7 +5,7 @@ interface EditorFooterProps {
   saving: boolean
 }
 
-export const EditorFooter: React.FC<EditorFooterProps> = ({ wordCount, saving }) => {
+export const EditorFooter: React.FC<EditorFooterProps> = React.memo(({ wordCount, saving }) => {
   const readingMinutes = Math.max(1, Math.ceil((wordCount || 1) / 350))
   return (
     <footer className="h-6 shrink-0 px-6 border-t border-separator bg-window flex items-center justify-between text-caption text-secondary select-none">
@@ -15,4 +15,5 @@ export const EditorFooter: React.FC<EditorFooterProps> = ({ wordCount, saving })
       <span>{saving ? '正在保存…' : '已保存'}</span>
     </footer>
   )
-}
+})
+EditorFooter.displayName = 'EditorFooter'

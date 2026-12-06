@@ -1,7 +1,7 @@
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { lowlight } from './lowlightSetup'
+import { clearCodeDetectCache, detectCodeLanguage, lowlight } from './lowlightSetup'
 
 interface HighlightSpan {
   from: number
@@ -16,12 +16,22 @@ interface HastNode {
   children?: HastNode[]
 }
 
+interface CodeBlockEntry {
+  pos: number
+  node: PMNode
+}
+
 const spanCache = new Map<string, HighlightSpan[]>()
 const MAX_CACHE = 180
 const MAX_CACHED_CODE_LEN = 32_000
+const MAX_HIGHLIGHT_CODE_LEN = 48_000
+
+// WeakMap keyed by immutable PMNode doc for O(changed code blocks) incremental decoration updates
+const docBlocksCache = new WeakMap<PMNode, CodeBlockEntry[]>()
 
 export function clearCodeHighlightCache(): void {
   spanCache.clear()
+  clearCodeDetectCache()
 }
 
 function collectSpans(
@@ -51,7 +61,7 @@ function collectSpans(
 }
 
 export function computeCodeHighlightSpans(code: string, rawLang: string): HighlightSpan[] {
-  if (!code) return []
+  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) return []
   const lang = rawLang.trim().toLowerCase()
   if (lang === 'text' || lang === 'plaintext') return []
 
@@ -66,12 +76,16 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
     }
   }
 
+  let effectiveLang = lang
+  if (!effectiveLang || effectiveLang === 'auto' || !lowlight.registered(effectiveLang)) {
+    const detected = detectCodeLanguage(code)
+    effectiveLang = detected !== 'auto' && lowlight.registered(detected) ? detected : ''
+  }
+
   let tree: { children?: HastNode[] } | null = null
   try {
-    if (lang && lang !== 'auto' && lowlight.registered(lang)) {
-      tree = lowlight.highlight(lang, code) as unknown as { children?: HastNode[] }
-    } else if (code.trim().length > 0) {
-      tree = lowlight.highlightAuto(code) as unknown as { children?: HastNode[] }
+    if (effectiveLang && effectiveLang !== 'text' && effectiveLang !== 'plaintext' && lowlight.registered(effectiveLang)) {
+      tree = lowlight.highlight(effectiveLang, code) as unknown as { children?: HastNode[] }
     }
   } catch {
     tree = null
@@ -92,49 +106,125 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   return spans
 }
 
-export function buildCodeBlockDecorations(doc: PMNode, nodeTypeName = 'codeBlock'): DecorationSet {
-  const decorations: Decoration[] = []
-
+function collectCodeBlocks(doc: PMNode, nodeTypeName: string): CodeBlockEntry[] {
+  const blocks: CodeBlockEntry[] = []
   doc.descendants((node, pos) => {
-    if (node.type.name !== nodeTypeName) return true
-    const code = node.textContent
-    if (!code) return false
-
-    const lang = String(node.attrs.language || '')
-    const spans = computeCodeHighlightSpans(code, lang)
-    const contentStart = pos + 1
-
-    for (const sp of spans) {
-      if (sp.to > sp.from && contentStart + sp.to <= pos + node.nodeSize - 1) {
-        decorations.push(
-          Decoration.inline(contentStart + sp.from, contentStart + sp.to, {
-            class: sp.cls
-          })
-        )
-      }
+    if (node.type.name === nodeTypeName) {
+      blocks.push({ pos, node })
+      return false
     }
-    return false
+    // Skip leaf textblocks (paragraphs, headings) immediately without visiting inline children
+    if (node.isTextblock) return false
+    return true
   })
+  return blocks
+}
 
+function buildDecorationsForBlock(entry: CodeBlockEntry, out: Decoration[]): void {
+  const code = entry.node.textContent
+  if (!code) return
+  const lang = String(entry.node.attrs.language || '')
+  const spans = computeCodeHighlightSpans(code, lang)
+  const contentStart = entry.pos + 1
+  const contentEnd = entry.pos + entry.node.nodeSize - 1
+
+  for (const sp of spans) {
+    if (sp.to > sp.from && contentStart + sp.to <= contentEnd) {
+      out.push(
+        Decoration.inline(contentStart + sp.from, contentStart + sp.to, {
+          class: sp.cls
+        })
+      )
+    }
+  }
+}
+
+export function buildCodeBlockDecorations(doc: PMNode, nodeTypeName = 'codeBlock'): DecorationSet {
+  const blocks = collectCodeBlocks(doc, nodeTypeName)
+  docBlocksCache.set(doc, blocks)
+  const decorations: Decoration[] = []
+  for (const entry of blocks) {
+    buildDecorationsForBlock(entry, decorations)
+  }
   return DecorationSet.create(doc, decorations)
 }
 
 export const codeHighlightPluginKey = new PluginKey<DecorationSet>('mvCodeHighlight')
 
 /**
- * Bulletproof ProseMirror Syntax Highlighting Plugin:
- * Unlike @tiptap/extension-code-block-lowlight's default plugin, this ALWAYS recomputes
- * on ANY docChanged (including AttrStep language changes, setContent, paste, and formatting)
- * with sub-millisecond LRU caching per (language, code).
+ * Incremental ProseMirror Syntax Highlighting Plugin:
+ * - Leverages ProseMirror's immutable PMNode structural sharing: untouched code blocks
+ *   reuse mapped decorations in O(1) without touching lowlight or allocating Decorations.
+ * - Immediately recomputes only changed code blocks on text edit, paste, formatting,
+ *   or AttrStep language changes, with shared LRU caching.
  */
 export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<DecorationSet> {
   return new Plugin<DecorationSet>({
     key: codeHighlightPluginKey,
     state: {
       init: (_, { doc }) => buildCodeBlockDecorations(doc, nodeTypeName),
-      apply: (tr, oldSet, _oldState, newState) => {
+      apply: (tr, oldSet, oldState, newState) => {
         if (!tr.docChanged) return oldSet
-        return buildCodeBlockDecorations(newState.doc, nodeTypeName)
+
+        const prevBlocks = docBlocksCache.get(oldState.doc)
+        if (!prevBlocks) {
+          return buildCodeBlockDecorations(newState.doc, nodeTypeName)
+        }
+
+        const nextBlocks = collectCodeBlocks(newState.doc, nodeTypeName)
+        docBlocksCache.set(newState.doc, nextBlocks)
+
+        // Map previous block positions through the transaction to detect untouched PMNode references
+        const mappedPrevByPos = new Map<number, CodeBlockEntry>()
+        const mappedPrevRanges: Array<{ start: number; end: number; pos: number }> = []
+        for (const old of prevBlocks) {
+          const startRes = tr.mapping.mapResult(old.pos, 1)
+          const endPos = tr.mapping.map(old.pos + old.node.nodeSize, -1)
+          if (!startRes.deleted) {
+            mappedPrevByPos.set(startRes.pos, old)
+          }
+          mappedPrevRanges.push({ start: startRes.pos, end: Math.max(startRes.pos, endPos), pos: startRes.pos })
+        }
+
+        const unchangedPositions = new Set<number>()
+        const changedBlocks: CodeBlockEntry[] = []
+
+        for (const block of nextBlocks) {
+          const prev = mappedPrevByPos.get(block.pos)
+          if (prev && prev.node === block.node) {
+            unchangedPositions.add(block.pos)
+          } else {
+            changedBlocks.push(block)
+          }
+        }
+
+        let nextSet = oldSet.map(tr.mapping, newState.doc)
+
+        // Remove stale decorations from deleted, converted, or mutated code blocks
+        const toRemove: Decoration[] = []
+        for (const r of mappedPrevRanges) {
+          if (!unchangedPositions.has(r.pos) && r.end > r.start) {
+            toRemove.push(...nextSet.find(r.start, r.end))
+          }
+        }
+        for (const block of changedBlocks) {
+          toRemove.push(...nextSet.find(block.pos, block.pos + block.node.nodeSize))
+        }
+        if (toRemove.length > 0) {
+          nextSet = nextSet.remove(toRemove)
+        }
+
+        if (changedBlocks.length > 0) {
+          const toAdd: Decoration[] = []
+          for (const block of changedBlocks) {
+            buildDecorationsForBlock(block, toAdd)
+          }
+          if (toAdd.length > 0) {
+            nextSet = nextSet.add(newState.doc, toAdd)
+          }
+        }
+
+        return nextSet
       }
     },
     props: {

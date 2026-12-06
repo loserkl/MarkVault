@@ -16,7 +16,7 @@ interface OutlinePanelProps {
   onSelectNote: (noteId: string) => void
 }
 
-export const OutlinePanel: React.FC<OutlinePanelProps> = ({
+export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(({
   noteTitle,
   headings,
   backlinks,
@@ -73,4 +73,5 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = ({
       )}
     </div>
   </aside>
-)
+))
+OutlinePanel.displayName = 'OutlinePanel'

@@ -2,14 +2,27 @@ import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks bundled types
 import taskLists from 'markdown-it-task-lists'
 import katex from 'katex'
+import 'katex/dist/katex.min.css'
 import hljs from '@shared/hljsCore'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
+import {
+  extractHeadingsFromMarkdown,
+  toggleTaskCheckboxInMarkdown,
+  type TocHeading
+} from './markdownLight'
+import {
+  clearMermaidCache,
+  renderMermaidBlocksInContainer,
+  renderMermaidSvg
+} from './mermaidRenderer'
 
-export interface TocHeading {
-  level: number
-  text: string
-  id: string
-  line: number
+export type { TocHeading }
+export {
+  extractHeadingsFromMarkdown,
+  toggleTaskCheckboxInMarkdown,
+  clearMermaidCache,
+  renderMermaidSvg,
+  renderMermaidBlocksInContainer
 }
 
 const CALLOUT_META: Record<string, { label: string; kind: string; icon: string }> = {
@@ -373,58 +386,6 @@ function getPreviewMarkdownIt(): MarkdownIt {
   return md
 }
 
-/**
- * Lightweight zero-HTML heading extractor for WYSIWYG edit mode OutlinePanel.
- * Skips fenced code blocks and display math blocks with O(n) single-pass scanning.
- */
-export function extractHeadingsFromMarkdown(markdown: string): TocHeading[] {
-  if (!markdown) return []
-  const headings: TocHeading[] = []
-  const lines = markdown.split('\n')
-  let inFence: string | null = null
-  let inMath = false
-  let counter = 0
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line)
-    if (fenceMatch) {
-      const marker = fenceMatch[1][0]
-      if (!inFence) inFence = marker
-      else if (inFence === marker) inFence = null
-      continue
-    }
-    if (inFence) continue
-
-    const trimmed = line.trim()
-    if (trimmed.startsWith('$$')) {
-      if (!(trimmed.length > 4 && trimmed.endsWith('$$'))) {
-        inMath = !inMath
-      }
-      continue
-    }
-    if (inMath) continue
-
-    const m = /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line)
-    if (m) {
-      const text = m[2]
-        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
-        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-        .replace(/[*_`~==]+/g, '')
-        .trim()
-      if (text) {
-        headings.push({
-          level: m[1].length,
-          text,
-          id: `heading-${counter++}`,
-          line: i
-        })
-      }
-    }
-  }
-  return headings
-}
-
 export function renderMarkdownWithToc(markdown: string): {
   html: string
   headings: TocHeading[]
@@ -460,165 +421,5 @@ export function renderMarkdownWithToc(markdown: string): {
     html: sanitizeNoteHtml(html, { vaultPreview: true }),
     headings: env.headings,
     hasMermaid: env.hasMermaid
-  }
-}
-
-/**
- * Toggle the N-th Markdown task list checkbox (- [ ] <-> - [x]) safely outside fenced code blocks.
- */
-export function toggleTaskCheckboxInMarkdown(md: string, targetIndex: number): string {
-  const lines = md.split('\n')
-  let inFence = false
-  let currentIdx = 0
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (/^\s*```/.test(line)) {
-      inFence = !inFence
-      continue
-    }
-    if (inFence) continue
-
-    const match = /^(\s*(?:[-*+]|\d+\.)\s+\[)([ xX])(\]\s+.*)$/.exec(line)
-    if (match) {
-      if (currentIdx === targetIndex) {
-        const nextCheck = match[2].toLowerCase() === 'x' ? ' ' : 'x'
-        lines[i] = `${match[1]}${nextCheck}${match[3]}`
-        return lines.join('\n')
-      }
-      currentIdx++
-    }
-  }
-  return md
-}
-
-/**
- * Lazy-load Mermaid ONLY when a note actually renders ```mermaid blocks (zero overhead otherwise).
- * Serialized queue + monotonic renderId + suppressErrorRendering prevents Mermaid v12
- * concurrent races, sibling SVG collisions, and document.body error DOM leaks.
- */
-let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
-let mermaidRenderQueue: Promise<void> = Promise.resolve()
-let mermaidRenderSeq = 0
-const mermaidSvgCache = new Map<string, string>()
-const MAX_MERMAID_SVG_CACHE = 24
-const MAX_MERMAID_SVG_BYTES = 200_000
-
-export function clearMermaidCache(): void {
-  mermaidSvgCache.clear()
-}
-
-function escapeMermaidErrorHtml(str: string): string {
-  return str
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-}
-
-export async function renderMermaidSvg(
-  code: string,
-  isDark: boolean
-): Promise<{ svg?: string; error?: string }> {
-  const trimmed = code.trim()
-  if (!trimmed) return { error: '请输入 Mermaid 图表代码' }
-
-  const cacheKey = `${isDark ? 'd' : 'l'}\0${trimmed}`
-  const cached = mermaidSvgCache.get(cacheKey)
-  if (cached) {
-    // Refresh LRU order
-    mermaidSvgCache.delete(cacheKey)
-    mermaidSvgCache.set(cacheKey, cached)
-    return { svg: cached }
-  }
-
-  if (!mermaidLoader) {
-    mermaidLoader = import('mermaid').then((m) => m.default, (error) => {
-      mermaidLoader = null
-      throw error
-    })
-  }
-  const loader = mermaidLoader
-
-  let result: { svg?: string; error?: string } = {}
-  const run = async () => {
-    const mermaid = await loader
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? 'dark' : 'default',
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      flowchart: {
-        useMaxWidth: true,
-        htmlLabels: true,
-        curve: 'basis'
-      },
-      fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif'
-    })
-
-    const renderId = `mv-mermaid-${++mermaidRenderSeq}`
-    try {
-      const rendered = await mermaid.render(renderId, trimmed)
-      result = { svg: rendered.svg }
-      if (rendered.svg.length <= MAX_MERMAID_SVG_BYTES) {
-        if (mermaidSvgCache.size >= MAX_MERMAID_SVG_CACHE) {
-          const oldest = mermaidSvgCache.keys().next().value
-          if (oldest) mermaidSvgCache.delete(oldest)
-        }
-        mermaidSvgCache.set(cacheKey, rendered.svg)
-      }
-    } catch (err) {
-      result = { error: err instanceof Error ? err.message : String(err) }
-    } finally {
-      // Clean up any stray temp containers Mermaid v12 may attach to document.body
-      document.getElementById(`d${renderId}`)?.remove()
-      document.getElementById(renderId)?.remove()
-    }
-  }
-
-  const next = mermaidRenderQueue.then(run, run)
-  mermaidRenderQueue = next.catch(() => {})
-  try {
-    await next
-  } catch (err) {
-    return { error: err instanceof Error ? err.message : String(err) }
-  }
-  return result
-}
-
-export async function renderMermaidBlocksInContainer(
-  container: HTMLElement,
-  isDark: boolean
-): Promise<void> {
-  const blocks = Array.from(container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]'))
-  if (blocks.length === 0) return
-
-  const token = String(++mermaidRenderSeq)
-  for (const block of blocks) {
-    block.setAttribute('data-render-token', token)
-  }
-
-  for (const block of blocks) {
-    const encoded = block.getAttribute('data-mermaid')
-    if (!encoded) continue
-    let code = ''
-    try {
-      code = decodeURIComponent(encoded)
-    } catch {
-      code = encoded
-    }
-    const { svg, error } = await renderMermaidSvg(code, isDark)
-    // Skip stale writes if container unmounted or a newer render superseded this block
-    if (!block.isConnected || block.getAttribute('data-render-token') !== token) continue
-
-    if (svg) {
-      block.innerHTML = svg
-      block.classList.add('mermaid-rendered')
-    } else {
-      block.classList.remove('mermaid-rendered')
-      block.innerHTML = `<pre class="mermaid-error">Mermaid 语法错误：${escapeMermaidErrorHtml(
-        error || '无法解析图表语法'
-      )}</pre>`
-    }
   }
 }

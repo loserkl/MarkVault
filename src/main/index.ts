@@ -29,25 +29,18 @@ import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { WriteGate } from './sync/writeGate'
-import {
-  exportNoteTablesToCsvFile,
-  exportNoteToDocxFile,
-  exportNoteToHtmlFile,
-  exportNoteToMarkdownFile,
-  exportNoteToTxtFile,
-  exportToMarkdownZip,
-  importAnySupportedPaths,
-  importExcelOrCsvFiles,
-  importHtmlFiles,
-  importMarkdownFiles,
-  importMarkdownFolder,
-  importPdfFiles,
-  importRtfFiles,
-  importWordFiles,
-  renderNoteToStandaloneHtml
-} from './core/converter'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
 import { sanitizeNoteHtml } from '../shared/noteHtml'
+
+// Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) on demand
+// so Electron main process startup stays instant when only browsing or editing notes.
+let converterModulePromise: Promise<typeof import('./core/converter')> | null = null
+function loadConverter(): Promise<typeof import('./core/converter')> {
+  if (!converterModulePromise) {
+    converterModulePromise = import('./core/converter')
+  }
+  return converterModulePromise
+}
 
 // Process-level resilience: never crash mid-write on unexpected transient errors
 process.on('uncaughtException', (err) => {
@@ -75,6 +68,7 @@ let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeWriteGate: WriteGate = new WriteGate()
 let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
+let startupBackupTimer: ReturnType<typeof setTimeout> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let lastOnlineState = true
 let isQuitting = false
@@ -135,6 +129,10 @@ function closeActiveVault(): void {
     clearTimeout(startupSyncTimer)
     startupSyncTimer = null
   }
+  if (startupBackupTimer) {
+    clearTimeout(startupBackupTimer)
+    startupBackupTimer = null
+  }
   if (activeSync) {
     activeSync.stopScheduler()
     activeSync = null
@@ -151,8 +149,17 @@ function openVault(vaultPath: string): { vaultPath: string } {
 
   const appCfg = configStore.getAppConfig()
   activeWriteGate = new WriteGate()
-  activeDb = new VaultDatabase(resolved, appCfg.deviceName)
+  activeDb = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
   configStore.setCurrentVaultPath(resolved)
+
+  // Defer rolling VACUUM INTO backup by 10s so startup/vault switching is instant
+  startupBackupTimer = setTimeout(() => {
+    startupBackupTimer = null
+    if (!activeDb) return
+    void runDbWrite(() => {
+      activeDb?.ensurePeriodicLocalBackup()
+    }).catch(() => undefined)
+  }, 10_000)
 
   activeSync = new GitSyncService({
     db: activeDb,
@@ -262,6 +269,10 @@ function buildAppMenu(): void {
         {
           label: '导入 Markdown 文件夹…',
           click: () => sendToRenderer('menu:action', 'import-md-folder')
+        },
+        {
+          label: '导入 ZIP 文件夹…',
+          click: () => sendToRenderer('menu:action', 'import-zip-folder')
         },
         { type: 'separator' },
         {
@@ -516,6 +527,8 @@ function registerIpcHandlers(): void {
     return true
   })
 
+  handle('vault:light-stats', () => requireDb().getLightStats())
+
   handle('vault:stats', () => requireDb().getStats())
 
   handle('vault:cleanup-orphans', () =>
@@ -643,7 +656,7 @@ function registerIpcHandlers(): void {
   handle('notes:empty-trash', () =>
     runDbWrite(() => {
       const count = requireDb().emptyTrash()
-      activeSync?.notifyLocalChange()
+      if (count > 0) activeSync?.notifyLocalChange()
       return count
     })
   )
@@ -796,13 +809,14 @@ function registerIpcHandlers(): void {
   handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
     const db = requireDb()
     const res = await dialog.showOpenDialog(mainWindow!, {
-      title: '万能导入：选择 Word / Excel / PDF / HTML / RTF / Markdown / TXT',
+      title: '万能导入：选择文档或 ZIP 文件夹压缩包',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {
-          name: '所有支持的文档格式',
-          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt']
+          name: '所有支持的格式',
+          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'zip']
         },
+        { name: 'ZIP 文件夹压缩包', extensions: ['zip'] },
         { name: 'Word 文档', extensions: ['docx', 'doc'] },
         { name: 'Excel / CSV 表格', extensions: ['xlsx', 'xls', 'csv', 'tsv'] },
         { name: 'PDF 文档', extensions: ['pdf'] },
@@ -811,9 +825,10 @@ function registerIpcHandlers(): void {
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return null
+    const { importAnySupportedPaths } = await loadConverter()
     return runDbWrite(async () => {
       const out = await importAnySupportedPaths(db, res.filePaths, targetFolderId)
-      if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+      if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
       return out
     })
   })
@@ -826,6 +841,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Word 文档', extensions: ['docx', 'doc'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
+    const { importWordFiles } = await loadConverter()
     return runDbWrite(async () => {
       const out = await importWordFiles(db, res.filePaths, targetFolderId)
       if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
@@ -841,6 +857,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xls', 'csv', 'tsv'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
+    const { importExcelOrCsvFiles } = await loadConverter()
     return runDbWrite(async () => {
       const out = await importExcelOrCsvFiles(db, res.filePaths, targetFolderId)
       if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
@@ -856,6 +873,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
+    const { importPdfFiles } = await loadConverter()
     return runDbWrite(async () => {
       const out = await importPdfFiles(db, res.filePaths, targetFolderId)
       if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
@@ -871,6 +889,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'HTML / RTF', extensions: ['html', 'htm', 'rtf'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return null
+    const { importHtmlFiles, importRtfFiles } = await loadConverter()
     return runDbWrite(async () => {
       const htmlPaths = res.filePaths.filter((p) => /\.html?$/i.test(p))
       const rtfPaths = res.filePaths.filter((p) => /\.rtf$/i.test(p))
@@ -903,6 +922,7 @@ function registerIpcHandlers(): void {
         filters: [{ name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
+      const { importMarkdownFiles } = await loadConverter()
       return runDbWrite(async () => {
         const out = await importMarkdownFiles(db, res.filePaths, targetFolderId, {
           localizeRemoteImages
@@ -922,11 +942,33 @@ function registerIpcHandlers(): void {
         properties: ['openDirectory']
       })
       if (res.canceled || res.filePaths.length === 0) return null
+      const { importMarkdownFolder } = await loadConverter()
       return runDbWrite(async () => {
         const out = await importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
           localizeRemoteImages
         })
-        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
+        return out
+      })
+    }
+  )
+
+  handle(
+    'import:zip-folder-dialog',
+    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
+      const db = requireDb()
+      const res = await dialog.showOpenDialog(mainWindow!, {
+        title: '选择 ZIP 文件夹压缩包批量导入',
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'ZIP 文件夹压缩包', extensions: ['zip'] }]
+      })
+      if (res.canceled || res.filePaths.length === 0) return null
+      const { importZipFolders } = await loadConverter()
+      return runDbWrite(async () => {
+        const out = await importZipFolders(db, res.filePaths, targetFolderId, {
+          localizeRemoteImages
+        })
+        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
         return out
       })
     }
@@ -934,13 +976,15 @@ function registerIpcHandlers(): void {
 
   handle(
     'import:dropped-paths',
-    async (_e, filePaths: string[], targetFolderId: string | null) =>
-      runDbWrite(async () => {
+    async (_e, filePaths: string[], targetFolderId: string | null) => {
+      const { importAnySupportedPaths } = await loadConverter()
+      return runDbWrite(async () => {
         const db = requireDb()
         const out = await importAnySupportedPaths(db, filePaths, targetFolderId)
-        if (out.importedNotes.length > 0) activeSync?.notifyLocalChange()
+        if (out.importedNotes.length > 0 || out.importedFolders > 0) activeSync?.notifyLocalChange()
         return out
       })
+    }
   )
 
   handle(
@@ -969,21 +1013,22 @@ function registerIpcHandlers(): void {
       })
       if (res.canceled || !res.filePath) return null
 
+      const converter = await loadConverter()
       if (format === 'md') {
-        exportNoteToMarkdownFile(db, noteId, res.filePath, true)
+        converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
       } else if (format === 'md_zip') {
-        await exportToMarkdownZip(db, res.filePath, { noteId })
+        await converter.exportToMarkdownZip(db, res.filePath, { noteId })
       } else if (format === 'docx') {
-        await exportNoteToDocxFile(db, noteId, res.filePath)
+        await converter.exportNoteToDocxFile(db, noteId, res.filePath)
       } else if (format === 'html') {
-        exportNoteToHtmlFile(db, noteId, res.filePath)
+        converter.exportNoteToHtmlFile(db, noteId, res.filePath)
       } else if (format === 'pdf') {
-        const { html } = renderNoteToStandaloneHtml(db, noteId)
+        const { html } = converter.renderNoteToStandaloneHtml(db, noteId)
         await exportHtmlToPdf(html, res.filePath)
       } else if (format === 'txt') {
-        exportNoteToTxtFile(db, noteId, res.filePath)
+        converter.exportNoteToTxtFile(db, noteId, res.filePath)
       } else if (format === 'csv') {
-        exportNoteTablesToCsvFile(db, noteId, res.filePath)
+        converter.exportNoteTablesToCsvFile(db, noteId, res.filePath)
       }
       return { filePath: res.filePath }
     }
@@ -997,6 +1042,7 @@ function registerIpcHandlers(): void {
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
     })
     if (res.canceled || !res.filePath) return null
+    const { exportToMarkdownZip } = await loadConverter()
     const stats = await exportToMarkdownZip(db, res.filePath, { folderId })
     return { filePath: res.filePath, ...stats }
   })

@@ -42,6 +42,7 @@ export const api = {
     ipcRenderer.invoke('vault:pick-folder', title),
   closeVault: (): Promise<boolean> => ipcRenderer.invoke('vault:close'),
   openVaultInOs: (): Promise<boolean> => ipcRenderer.invoke('vault:open-in-os'),
+  getVaultLightStats: (): Promise<VaultStats> => ipcRenderer.invoke('vault:light-stats'),
   getVaultStats: (): Promise<VaultStats> => ipcRenderer.invoke('vault:stats'),
   cleanupOrphanAttachments: (): Promise<OrphanCleanupResult> =>
     ipcRenderer.invoke('vault:cleanup-orphans'),
@@ -150,6 +151,11 @@ export const api = {
     localizeRemoteImages?: boolean
   ): Promise<ImportResult | null> =>
     ipcRenderer.invoke('import:md-folder-dialog', targetFolderId, localizeRemoteImages),
+  importZipFolderDialog: (
+    targetFolderId: string | null,
+    localizeRemoteImages?: boolean
+  ): Promise<ImportResult | null> =>
+    ipcRenderer.invoke('import:zip-folder-dialog', targetFolderId, localizeRemoteImages),
   importDroppedPaths: (
     filePaths: string[],
     targetFolderId: string | null

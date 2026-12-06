@@ -67,55 +67,53 @@ export const CODE_LANGUAGES: CodeLanguageMeta[] = [
 
 export const lowlight = createLowlight({
   javascript,
-  js: javascript,
-  jsx: javascript,
   typescript,
-  ts: typescript,
-  tsx: typescript,
   python,
-  py: python,
   java,
   go,
-  golang: go,
   rust,
-  rs: rust,
   c,
   cpp,
-  'c++': cpp,
   csharp,
-  cs: csharp,
   sql,
-  mysql: sql,
-  postgresql: sql,
-  postgres: sql,
   bash,
-  sh: bash,
-  zsh: bash,
   shell,
   json,
   yaml,
-  yml: yaml,
   xml,
-  html: xml,
-  vue: xml,
   css,
   scss,
   markdown,
-  md: markdown,
   diff,
   dockerfile,
-  docker: dockerfile,
   nginx,
   kotlin,
   swift,
   php,
   ruby,
   ini,
-  toml: ini,
   http,
   graphql,
-  plaintext,
-  text: plaintext
+  plaintext
+})
+
+// Register aliases without duplicating language entries so highlightAuto only scans 29 grammars instead of 50.
+lowlight.registerAlias({
+  javascript: ['js', 'jsx'],
+  typescript: ['ts', 'tsx'],
+  python: ['py'],
+  go: ['golang'],
+  rust: ['rs'],
+  cpp: ['c++'],
+  csharp: ['cs'],
+  sql: ['mysql', 'postgresql', 'postgres'],
+  bash: ['sh', 'zsh'],
+  yaml: ['yml'],
+  xml: ['html', 'vue'],
+  markdown: ['md'],
+  dockerfile: ['docker'],
+  ini: ['toml'],
+  plaintext: ['text']
 })
 
 export function normalizeCodeLanguage(raw: string | null | undefined): string {
@@ -139,45 +137,73 @@ export function normalizeCodeLanguage(raw: string | null | undefined): string {
   return s
 }
 
+const detectCache = new Map<string, string>()
+const MAX_DETECT_CACHE = 180
+const MAX_DETECT_SAMPLE_LEN = 1500
+const MAX_JSON_PARSE_LEN = 20_000
+
+export function clearCodeDetectCache(): void {
+  detectCache.clear()
+}
+
 /**
- * Lightweight heuristic to auto-tag obvious pasted languages (JSON / SQL / HTML / YAML / Bash)
- * when a code block is in 'auto' mode so both highlighting and formatting pick the best engine.
+ * Lightweight heuristic + capped cached fallback to auto-tag pasted languages
+ * (JSON / SQL / HTML / YAML / Bash / Java / TS / Python) in 'auto' mode without
+ * ever scanning megabytes of text across all grammars on every keystroke.
  */
 export function detectCodeLanguage(code: string): string {
   const s = code.trim()
   if (!s) return 'auto'
-  if ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']'))) {
+
+  const sample = s.length > MAX_DETECT_SAMPLE_LEN ? s.slice(0, MAX_DETECT_SAMPLE_LEN) : s
+  const cached = detectCache.get(sample)
+  if (cached !== undefined) {
+    detectCache.delete(sample)
+    detectCache.set(sample, cached)
+    return cached
+  }
+
+  let detected = 'auto'
+  if (
+    s.length <= MAX_JSON_PARSE_LEN &&
+    ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']')))
+  ) {
     try {
       JSON.parse(s)
-      return 'json'
+      detected = 'json'
     } catch {
       // fall through
     }
   }
-  if (/^\s*(SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|WITH\s+\S+\s+AS)\b/i.test(s)) {
-    return 'sql'
+
+  if (detected === 'auto') {
+    if (/^\s*(SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|WITH\s+\S+\s+AS)\b/i.test(sample)) {
+      detected = 'sql'
+    } else if (/^\s*<!DOCTYPE\s+html|<html\b|<div\b|<section\b|<\?xml/i.test(sample)) {
+      detected = 'html'
+    } else if (/^\s*#!\/bin\/(ba)?sh|^\s*(export|chmod|curl|docker|kubectl|git|npm|brew)\s+/m.test(sample)) {
+      detected = 'bash'
+    } else if (/\b(public\s+class|private\s+final|@Override|System\.out\.println|package\s+[a-z0-9_.]+;)\b/.test(sample)) {
+      detected = 'java'
+    } else if (/\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|Promise<))\b/.test(sample)) {
+      detected = 'ts'
+    } else if (/\b(def\s+\w+\s*\(|import\s+\w+|from\s+\w+\s+import|elif\s+)/.test(sample)) {
+      detected = 'python'
+    } else {
+      try {
+        const auto = lowlight.highlightAuto(sample)
+        const lang = (auto.data as { language?: string } | undefined)?.language
+        if (lang) detected = normalizeCodeLanguage(lang)
+      } catch {
+        // ignore
+      }
+    }
   }
-  if (/^\s*<!DOCTYPE\s+html|<html\b|<div\b|<section\b|<\?xml/i.test(s)) {
-    return 'html'
+
+  if (detectCache.size >= MAX_DETECT_CACHE) {
+    const oldest = detectCache.keys().next().value
+    if (oldest !== undefined) detectCache.delete(oldest)
   }
-  if (/^\s*#!\/bin\/(ba)?sh|^\s*(export|chmod|curl|docker|kubectl|git|npm|brew)\s+/m.test(s)) {
-    return 'bash'
-  }
-  if (/\b(public\s+class|private\s+final|@Override|System\.out\.println|package\s+[a-z0-9_.]+;)\b/.test(s)) {
-    return 'java'
-  }
-  if (/\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|Promise<))\b/.test(s)) {
-    return 'ts'
-  }
-  if (/\b(def\s+\w+\s*\(|import\s+\w+|from\s+\w+\s+import|elif\s+)/.test(s)) {
-    return 'python'
-  }
-  try {
-    const auto = lowlight.highlightAuto(s)
-    const detected = (auto.data as { language?: string } | undefined)?.language
-    if (detected) return normalizeCodeLanguage(detected)
-  } catch {
-    // ignore
-  }
-  return 'auto'
+  detectCache.set(sample, detected)
+  return detected
 }

@@ -9,7 +9,6 @@ import { syntaxHighlighting, HighlightStyle } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import type { SlashCommandItem } from './slashCommands'
-import { createLivePreviewExtension } from './livePreview'
 
 export interface SlashMenuState {
   from: number
@@ -128,6 +127,8 @@ export function useCodeMirror(params: {
   const viewRef = useRef<EditorView | null>(null)
   const lastEmittedMdRef = useRef<string>(note?.contentMd ?? '')
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
+  const selectionBubbleRef = useRef(selectionBubble)
+  selectionBubbleRef.current = selectionBubble
   const [slashMenu, setSlashMenu] = useState<SlashMenuState | null>(null)
 
   const slashMenuRef = useRef(slashMenu)
@@ -249,16 +250,6 @@ export function useCodeMirror(params: {
       }
     ])
 
-    const livePreviewExt = livePreview
-      ? createLivePreviewExtension({
-          onOpenWikiLink,
-          onOpenImageLightbox,
-          onEditTable,
-          onToast: (m, k) => onToastRef.current(m, k),
-          isDark
-        })
-      : []
-
     const state = EditorState.create({
       doc: note.contentMd,
       extensions: [
@@ -272,7 +263,6 @@ export function useCodeMirror(params: {
         cmPlaceholder('开始书写，输入 / 插入内容，或点击顶部代码块直接编写代码'),
         tokenEditorTheme,
         syntaxHighlighting(tokenHighlightStyle),
-        livePreviewExt,
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
@@ -295,7 +285,7 @@ export function useCodeMirror(params: {
                 setSelectionBubble({ x: clampedX, y: topY })
               }
               return
-            } else {
+            } else if (selectionBubbleRef.current !== null) {
               setSelectionBubble(null)
             }
 
@@ -318,7 +308,7 @@ export function useCodeMirror(params: {
                   activeIdx: prev && prev.from === slashStart ? prev.activeIdx : 0
                 }))
               }
-            } else {
+            } else if (slashMenuRef.current !== null) {
               setSlashMenu(null)
             }
           }
@@ -409,19 +399,26 @@ export function useCodeMirror(params: {
     viewRef.current = view
     lastEmittedMdRef.current = note.contentMd
 
+    let scrollRaf: number | null = null
     const onScroll = () => {
-      setSelectionBubble(null)
-      setSlashMenu(null)
-      syncPreviewToEditorScroll(view)
+      if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+      if (slashMenuRef.current !== null) setSlashMenu(null)
+      if (scrollRaf === null) {
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = null
+          syncPreviewToEditorScroll(view)
+        })
+      }
     }
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      if (scrollRaf !== null) cancelAnimationFrame(scrollRaf)
       view.scrollDOM.removeEventListener('scroll', onScroll)
       view.destroy()
       viewRef.current = null
     }
-  }, [note?.id, note?.isDeleted, enabled, livePreview])
+  }, [note?.id, note?.isDeleted, enabled])
 
   // Sync external updates (e.g. remote sync reload) while avoiding echo overwrite during fast typing
   useEffect(() => {

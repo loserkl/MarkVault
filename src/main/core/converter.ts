@@ -319,6 +319,27 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
   return result
 }
 
+function decodeUriComponentSafe(str: string): string {
+  try {
+    return decodeURIComponent(str)
+  } catch {
+    return str
+  }
+}
+
+function readTextFileSmart(filePath: string): string {
+  const buf = fs.readFileSync(filePath)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf)
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(buf)
+    } catch {
+      return buf.toString('utf8')
+    }
+  }
+}
+
 async function importSingleMarkdownFile(
   db: VaultDatabase,
   filePath: string,
@@ -327,7 +348,7 @@ async function importSingleMarkdownFile(
   warnings: string[],
   sourceRoot = path.dirname(filePath)
 ): Promise<{ note: Note; extractedImages: number }> {
-  const raw = fs.readFileSync(filePath, 'utf8')
+  const raw = readTextFileSmart(filePath)
   const parsed = parseYamlFrontmatter(raw)
   const fileBaseName = path.basename(filePath, path.extname(filePath))
   const title = parsed.title || fileBaseName || '无标题笔记'
@@ -393,7 +414,7 @@ async function importSingleMarkdownFile(
 const MAX_IMPORTED_IMAGE_BYTES = 25 * 1024 * 1024
 
 function importLocalImage(db: VaultDatabase, src: string, sourceDir: string, sourceRoot = sourceDir) {
-  const relativeSrc = decodeURIComponent(src).replace(/\\/g, '/')
+  const relativeSrc = decodeUriComponentSafe(src).replace(/\\/g, '/')
   if (path.posix.isAbsolute(relativeSrc) || /^[a-z][a-z\d+.-]*:/i.test(relativeSrc)) {
     throw new Error('导入图片必须使用相对路径')
   }
@@ -1218,7 +1239,8 @@ export async function importPdfFiles(
 export async function importHtmlFiles(
   db: VaultDatabase,
   filePaths: string[],
-  targetFolderId: string | null = null
+  targetFolderId: string | null = null,
+  sourceRoot?: string
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -1227,7 +1249,7 @@ export async function importHtmlFiles(
 
   for (const filePath of filePaths) {
     try {
-      const rawHtml = fs.readFileSync(filePath, 'utf8')
+      const rawHtml = readTextFileSmart(filePath)
       const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml)
       const fileBase = path.basename(filePath, path.extname(filePath))
       const title = (titleMatch ? titleMatch[1].trim() : '') || fileBase || '导入网页'
@@ -1244,7 +1266,7 @@ export async function importHtmlFiles(
         const src = img.src.trim()
         if (!src || /^https?:\/\//i.test(src) || src.startsWith('data:')) continue
         try {
-          const att = importLocalImage(db, src, sourceDir)
+          const att = importLocalImage(db, src, sourceDir, sourceRoot ?? sourceDir)
           extractedImages++
           markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
         } catch {
@@ -1331,8 +1353,510 @@ export async function importRtfFiles(
   return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
 }
 
+const MAX_ZIP_FILE_BYTES = 200 * 1024 * 1024 // 200 MB compressed archive cap
+const MAX_ZIP_ENTRY_BYTES = 50 * 1024 * 1024 // 50 MB per extracted file
+const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 300 * 1024 * 1024 // 300 MB total extracted cap
+const MAX_ZIP_ENTRIES = 10_000
+const WINDOWS_RESERVED_NAME_RE = /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i
+
+const IMPORTABLE_FOLDER_DOC_EXTS = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.docx',
+  '.doc',
+  '.xlsx',
+  '.xls',
+  '.csv',
+  '.tsv',
+  '.pdf',
+  '.html',
+  '.htm',
+  '.rtf'
+])
+
+export interface ZipImportOptions {
+  localizeRemoteImages?: boolean
+  maxEntryBytes?: number
+  maxTotalUncompressedBytes?: number
+  maxEntries?: number
+}
+
+function isImportableFolderDocExt(ext: string): boolean {
+  return IMPORTABLE_FOLDER_DOC_EXTS.has(ext.toLowerCase())
+}
+
+function isIgnoredImportSegment(segment: string): boolean {
+  return segment === '__MACOSX' || segment === 'node_modules' || segment.startsWith('.')
+}
+
+function isIgnoredImportFileName(name: string): boolean {
+  return isIgnoredImportSegment(name) || /^(thumbs\.db|desktop\.ini)$/i.test(name)
+}
+
+function decodeZipFileName(bytes: string[] | Uint8Array | Buffer): string {
+  let raw: Uint8Array
+  if (bytes instanceof Uint8Array) {
+    raw = bytes
+  } else if (Array.isArray(bytes)) {
+    const nums = bytes.map((b) => (typeof b === 'number' ? b : String(b).charCodeAt(0)))
+    raw = Uint8Array.from(nums)
+  } else {
+    raw = new Uint8Array(0)
+  }
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(raw).normalize('NFC')
+  } catch {
+    try {
+      return new TextDecoder('gb18030').decode(raw).normalize('NFC')
+    } catch {
+      return new TextDecoder('utf-8').decode(raw).normalize('NFC')
+    }
+  }
+}
+
+function sanitizeZipSegment(seg: string, isFile: boolean): string {
+  if (
+    seg &&
+    !/[<>:"|?*\x00-\x1f]|[. ]$/.test(seg) &&
+    !WINDOWS_RESERVED_NAME_RE.test(seg) &&
+    seg.length <= 200 &&
+    Buffer.byteLength(seg, 'utf8') <= 240
+  ) {
+    return seg
+  }
+  if (isFile) {
+    const rawExt = path.extname(seg)
+    const cleanExt = rawExt
+      ? '.' + rawExt.slice(1).replace(/[<>:"/\\|?*\x00-\x1f. ]/g, '').slice(0, 20)
+      : ''
+    const base = rawExt ? seg.slice(0, -rawExt.length) : seg
+    const safeBase = sanitizeFileName(base, 'file')
+    return `${safeBase}${cleanExt}`
+  }
+  return sanitizeFileName(seg, 'folder')
+}
+
+type ParsedZipPath =
+  | { status: 'ok'; segments: string[] }
+  | { status: 'ignore' }
+  | { status: 'unsafe'; reason: string }
+
+function parseSafeZipEntryPath(entry: JSZip.JSZipObject): ParsedZipPath {
+  const rawName = (entry.unsafeOriginalName ?? entry.name).normalize('NFC')
+
+  // Never extract Unix symbolic links stored in ZIP archives
+  if (typeof entry.unixPermissions === 'number' && (entry.unixPermissions & 0o170000) === 0o120000) {
+    return { status: 'unsafe', reason: `跳过压缩包内符号链接: ${rawName}` }
+  }
+
+  if (rawName.includes('\x00')) {
+    return { status: 'unsafe', reason: `跳过不安全的压缩包路径: ${rawName}` }
+  }
+
+  const normalized = rawName.replace(/\\/g, '/')
+  if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) {
+    return { status: 'unsafe', reason: `跳过不安全的压缩包绝对路径: ${rawName}` }
+  }
+
+  const parts = normalized.split('/')
+  while (parts.length > 0 && parts[parts.length - 1] === '') {
+    parts.pop()
+  }
+  while (parts.length > 0 && parts[0] === '.') {
+    parts.shift()
+  }
+
+  const nonEmptyParts = parts.filter((p) => p !== '')
+  if (nonEmptyParts.length === 0) {
+    return { status: 'ignore' }
+  }
+
+  if (nonEmptyParts.some((p) => p === '..' || p === '.')) {
+    return { status: 'unsafe', reason: `跳过包含越权路径的压缩包条目: ${rawName}` }
+  }
+
+  for (let i = 0; i < nonEmptyParts.length; i++) {
+    const seg = nonEmptyParts[i]
+    if (isIgnoredImportSegment(seg)) {
+      return { status: 'ignore' }
+    }
+    if (i === nonEmptyParts.length - 1 && isIgnoredImportFileName(seg)) {
+      return { status: 'ignore' }
+    }
+  }
+
+  const safeSegments = nonEmptyParts.map((seg, i) =>
+    sanitizeZipSegment(seg, !entry.dir && i === nonEmptyParts.length - 1)
+  )
+  return { status: 'ok', segments: safeSegments }
+}
+
+class ZipSizeLimitError extends Error {
+  public readonly isTotalLimit: boolean
+  constructor(message: string, isTotalLimit: boolean) {
+    super(message)
+    this.isTotalLimit = isTotalLimit
+  }
+}
+
+async function streamZipEntryToFile(
+  entry: JSZip.JSZipObject,
+  destPath: string,
+  maxEntryBytes: number,
+  remainingTotalBytes: number
+): Promise<number> {
+  const limit = Math.min(maxEntryBytes, remainingTotalBytes)
+  fs.mkdirSync(path.dirname(destPath), { recursive: true })
+
+  return new Promise<number>((resolve, reject) => {
+    const readStream = entry.nodeStream('nodebuffer') as NodeJS.ReadableStream & {
+      destroy?: (err?: Error) => void
+      pause?: () => void
+    }
+    const writeStream = fs.createWriteStream(destPath, { flags: 'wx' })
+    let written = 0
+    let settled = false
+
+    const fail = (err: Error) => {
+      if (settled) return
+      settled = true
+      try {
+        readStream.pause?.()
+        readStream.destroy?.()
+      } catch {
+        // ignore
+      }
+      const cleanupAndReject = () => {
+        try {
+          if (fs.existsSync(destPath)) fs.unlinkSync(destPath)
+        } catch {
+          // ignore
+        }
+        reject(err)
+      }
+      if (writeStream.closed || writeStream.destroyed) {
+        cleanupAndReject()
+      } else {
+        writeStream.once('close', cleanupAndReject)
+        writeStream.destroy()
+      }
+    }
+
+    readStream.on('data', (chunk: Buffer) => {
+      if (settled) return
+      written += chunk.byteLength
+      if (written > limit) {
+        const isTotal = written > remainingTotalBytes && written <= maxEntryBytes
+        fail(
+          new ZipSizeLimitError(
+            isTotal
+              ? '压缩包解压总大小超过安全上限，已停止继续解压'
+              : `压缩包内单个文件超过大小限制 (${Math.max(1, Math.round(maxEntryBytes / 1024 / 1024))} MB)`,
+            isTotal
+          )
+        )
+        return
+      }
+      if (!writeStream.write(chunk)) {
+        readStream.pause?.()
+        writeStream.once('drain', () => {
+          if (!settled) readStream.resume()
+        })
+      }
+    })
+
+    readStream.on('error', (err: Error) => fail(err))
+    writeStream.on('error', (err: Error) => fail(err))
+
+    readStream.on('end', () => {
+      if (settled) return
+      writeStream.end()
+    })
+
+    writeStream.on('finish', () => {
+      if (settled) return
+      settled = true
+      resolve(written)
+    })
+  })
+}
+
+function containsImportableDocs(dir: string): boolean {
+  let entries: fs.Dirent[]
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return false
+  }
+  for (const e of entries) {
+    if (isIgnoredImportFileName(e.name)) continue
+    if (e.isFile() && isImportableFolderDocExt(path.extname(e.name))) return true
+    if (e.isDirectory() && containsImportableDocs(path.join(dir, e.name))) return true
+  }
+  return false
+}
+
 /**
- * Unified smart importer supporting Word, Excel/CSV, PDF, HTML, RTF, Markdown/TXT and folders.
+ * Import an entire folder packaged as a .zip archive, preserving folder hierarchy,
+ * supporting all MarkVault document formats (Markdown, Word, Excel/CSV, PDF, HTML, RTF)
+ * and migrating referenced local images (including MarkVault's own ZIP exports).
+ */
+export async function importZipFolder(
+  db: VaultDatabase,
+  zipPath: string,
+  targetFolderId: string | null = null,
+  options: ZipImportOptions = {}
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  const warnings: string[] = []
+  let extractedImages = 0
+  const createdFolderIds = new Set<string>()
+
+  const zipFileName = path.basename(zipPath)
+  const maxEntryBytes = options.maxEntryBytes ?? MAX_ZIP_ENTRY_BYTES
+  const maxTotalBytes = options.maxTotalUncompressedBytes ?? MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES
+  const maxEntries = options.maxEntries ?? MAX_ZIP_ENTRIES
+
+  let extractRoot: string | null = null
+
+  try {
+    const stat = fs.statSync(zipPath)
+    if (!stat.isFile()) {
+      warnings.push(`跳过无效压缩包: ${zipFileName}`)
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    }
+    if (stat.size > MAX_ZIP_FILE_BYTES) {
+      warnings.push(
+        `压缩包 "${zipFileName}" 超过大小限制 (${Math.round(MAX_ZIP_FILE_BYTES / 1024 / 1024)} MB)`
+      )
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    }
+
+    const zipBuffer = fs.readFileSync(zipPath)
+    let zip: JSZip
+    try {
+      zip = await JSZip.loadAsync(zipBuffer, { decodeFileName: decodeZipFileName })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      if (/encrypt/i.test(msg)) {
+        warnings.push(`压缩包 "${zipFileName}" 已加密，暂不支持导入加密 ZIP 文件`)
+      } else {
+        warnings.push(`无法解析压缩包 "${zipFileName}"（文件可能已损坏或不是有效的 ZIP 格式）`)
+      }
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    }
+
+    const entries = Object.values(zip.files)
+    if (entries.length > maxEntries) {
+      warnings.push(`压缩包 "${zipFileName}" 包含条目过多（超过 ${maxEntries} 个），已中止导入`)
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    }
+
+    extractRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-zip-'))
+    const usedRelPaths = new Set<string>()
+    let totalExtractedBytes = 0
+
+    for (const entry of entries) {
+      if (entry.dir) continue
+
+      const parsedPath = parseSafeZipEntryPath(entry)
+      if (parsedPath.status === 'ignore') continue
+      if (parsedPath.status === 'unsafe') {
+        warnings.push(parsedPath.reason)
+        continue
+      }
+
+      const segments = [...parsedPath.segments]
+      const fileName = segments[segments.length - 1]
+      const ext = path.extname(fileName).toLowerCase()
+      const isDoc = isImportableFolderDocExt(ext)
+      const isImg = mimeTypeFromExt(ext).startsWith('image/')
+      if (!isDoc && !isImg) continue
+
+      // Avoid case-insensitive or post-sanitization collisions on disk
+      let relPosix = segments.join('/')
+      if (usedRelPaths.has(relPosix.toLowerCase())) {
+        if (!isDoc) continue
+        const base = ext ? fileName.slice(0, -ext.length) : fileName
+        let suffix = 2
+        while (usedRelPaths.has(relPosix.toLowerCase())) {
+          segments[segments.length - 1] = `${base}-${suffix++}${ext}`
+          relPosix = segments.join('/')
+        }
+      }
+
+      let destPath: string
+      try {
+        destPath = resolveInsideVault(extractRoot, relPosix)
+      } catch {
+        warnings.push(`跳过不安全的压缩包路径: ${entry.unsafeOriginalName ?? entry.name}`)
+        continue
+      }
+
+      const remaining = maxTotalBytes - totalExtractedBytes
+      if (remaining <= 0) {
+        warnings.push(`压缩包 "${zipFileName}" 解压总大小已达安全上限，已停止继续解压`)
+        break
+      }
+
+      try {
+        const entryLimit = isImg ? Math.min(MAX_IMPORTED_IMAGE_BYTES, maxEntryBytes) : maxEntryBytes
+        const written = await streamZipEntryToFile(entry, destPath, entryLimit, remaining)
+        totalExtractedBytes += written
+        usedRelPaths.add(relPosix.toLowerCase())
+      } catch (err) {
+        if (err instanceof ZipSizeLimitError) {
+          warnings.push(`[${zipFileName}] ${err.message}: ${relPosix}`)
+          if (err.isTotalLimit) break
+        } else {
+          warnings.push(
+            `解压 ${relPosix} 失败: ${err instanceof Error ? err.message : String(err)}`
+          )
+        }
+      }
+    }
+
+    if (!containsImportableDocs(extractRoot)) {
+      warnings.push(`压缩包 "${zipFileName}" 中未找到可导入的文档文件`)
+      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+    }
+
+    // Decide root folder cleanly:
+    // If there are no root-level docs and exactly one top-level directory containing docs
+    // (e.g. a zipped folder or MarkVault's own single-folder ZIP export alongside assets/),
+    // unwrap that single directory to avoid redundant "Folder/Folder" double nesting.
+    const topEntries = fs.readdirSync(extractRoot, { withFileTypes: true })
+    const rootDocFiles = topEntries.filter(
+      (e) => e.isFile() && !isIgnoredImportFileName(e.name) && isImportableFolderDocExt(path.extname(e.name))
+    )
+    const topDocDirs = topEntries.filter(
+      (e) =>
+        e.isDirectory() &&
+        !isIgnoredImportSegment(e.name) &&
+        containsImportableDocs(path.join(extractRoot!, e.name))
+    )
+
+    let walkStartDir = extractRoot
+    let rootFolderName = path.basename(zipPath, path.extname(zipPath)) || '导入的压缩包'
+    if (rootDocFiles.length === 0 && topDocDirs.length === 1) {
+      rootFolderName = topDocDirs[0].name
+      walkStartDir = path.join(extractRoot, topDocDirs[0].name)
+    }
+
+    const rootFolderId = db.findOrCreateFolderPath([rootFolderName], targetFolderId)
+    if (rootFolderId) createdFolderIds.add(rootFolderId)
+
+    const absorbSubResult = (r: ImportResult) => {
+      importedNotes.push(...r.importedNotes)
+      extractedImages += r.extractedImages
+      warnings.push(...r.warnings)
+    }
+
+    const walkExtracted = async (currentDir: string, parentFolderId: string | null): Promise<void> => {
+      const dirEntries = fs
+        .readdirSync(currentDir, { withFileTypes: true })
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+
+      for (const entry of dirEntries) {
+        if (isIgnoredImportFileName(entry.name)) continue
+        const fullPath = path.join(currentDir, entry.name)
+
+        if (entry.isDirectory()) {
+          if (containsImportableDocs(fullPath)) {
+            const subId = db.findOrCreateFolderPath([entry.name], parentFolderId)
+            if (subId) createdFolderIds.add(subId)
+            await walkExtracted(fullPath, subId)
+          }
+          continue
+        }
+
+        if (!entry.isFile()) continue
+        const ext = path.extname(entry.name).toLowerCase()
+        if (!isImportableFolderDocExt(ext)) continue
+
+        if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
+          try {
+            const res = await importSingleMarkdownFile(
+              db,
+              fullPath,
+              parentFolderId,
+              options,
+              warnings,
+              extractRoot!
+            )
+            importedNotes.push(res.note)
+            extractedImages += res.extractedImages
+          } catch (err) {
+            warnings.push(
+              `导入 ${entry.name} 失败: ${err instanceof Error ? err.message : String(err)}`
+            )
+          }
+        } else if (ext === '.docx' || ext === '.doc') {
+          absorbSubResult(await importWordFiles(db, [fullPath], parentFolderId))
+        } else if (ext === '.xlsx' || ext === '.xls' || ext === '.csv' || ext === '.tsv') {
+          absorbSubResult(await importExcelOrCsvFiles(db, [fullPath], parentFolderId))
+        } else if (ext === '.pdf') {
+          absorbSubResult(await importPdfFiles(db, [fullPath], parentFolderId))
+        } else if (ext === '.html' || ext === '.htm') {
+          absorbSubResult(await importHtmlFiles(db, [fullPath], parentFolderId, extractRoot!))
+        } else if (ext === '.rtf') {
+          absorbSubResult(await importRtfFiles(db, [fullPath], parentFolderId))
+        }
+      }
+    }
+
+    await walkExtracted(walkStartDir, rootFolderId)
+  } catch (err) {
+    warnings.push(
+      `导入压缩包 "${zipFileName}" 失败: ${err instanceof Error ? err.message : String(err)}`
+    )
+  } finally {
+    if (extractRoot) {
+      try {
+        fs.rmSync(extractRoot, { recursive: true, force: true })
+      } catch {
+        // ignore temp cleanup errors
+      }
+    }
+  }
+
+  return {
+    importedNotes,
+    importedFolders: createdFolderIds.size,
+    extractedImages,
+    warnings
+  }
+}
+
+/**
+ * Import one or more .zip folder archives into the Vault.
+ */
+export async function importZipFolders(
+  db: VaultDatabase,
+  zipPaths: string[],
+  targetFolderId: string | null = null,
+  options: ZipImportOptions = {}
+): Promise<ImportResult> {
+  const importedNotes: ImportResult['importedNotes'] = []
+  let importedFolders = 0
+  let extractedImages = 0
+  const warnings: string[] = []
+
+  for (const zipPath of zipPaths) {
+    const res = await importZipFolder(db, zipPath, targetFolderId, options)
+    importedNotes.push(...res.importedNotes)
+    importedFolders += res.importedFolders
+    extractedImages += res.extractedImages
+    warnings.push(...res.warnings)
+  }
+
+  return { importedNotes, importedFolders, extractedImages, warnings }
+}
+
+/**
+ * Unified smart importer supporting Word, Excel/CSV, PDF, HTML, RTF, Markdown/TXT, ZIP archives and folders.
  */
 export async function importAnySupportedPaths(
   db: VaultDatabase,
@@ -1345,6 +1869,7 @@ export async function importAnySupportedPaths(
   const htmlFiles: string[] = []
   const rtfFiles: string[] = []
   const mdFiles: string[] = []
+  const zipFiles: string[] = []
   const dirs: string[] = []
   const warnings: string[] = []
 
@@ -1364,6 +1889,7 @@ export async function importAnySupportedPaths(
     else if (ext === '.rtf') rtfFiles.push(fp)
     else if (ext === '.md' || ext === '.markdown' || ext === '.txt' || ext === '.json')
       mdFiles.push(fp)
+    else if (ext === '.zip') zipFiles.push(fp)
     else warnings.push(`暂不支持该文件格式: ${path.basename(fp)}`)
   }
 
@@ -1384,6 +1910,7 @@ export async function importAnySupportedPaths(
   if (htmlFiles.length > 0) absorb(await importHtmlFiles(db, htmlFiles, targetFolderId))
   if (rtfFiles.length > 0) absorb(await importRtfFiles(db, rtfFiles, targetFolderId))
   if (mdFiles.length > 0) absorb(await importMarkdownFiles(db, mdFiles, targetFolderId))
+  if (zipFiles.length > 0) absorb(await importZipFolders(db, zipFiles, targetFolderId))
   for (const d of dirs) absorb(await importMarkdownFolder(db, d, targetFolderId))
 
   return { importedNotes, importedFolders, extractedImages, warnings }

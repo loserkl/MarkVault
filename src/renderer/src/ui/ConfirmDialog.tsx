@@ -39,6 +39,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
       {children}
       <Sheet
         open={Boolean(state)}
+        title={state?.opts.title}
         widthClass="max-w-sm"
         zIndexClass="z-[80]"
         hideHeader

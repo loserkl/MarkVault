@@ -152,7 +152,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               <GuideCard
                 icon={<Upload className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
                 title="导入与导出"
-                desc="将 Word、Excel、PDF、HTML 或 Markdown 拖入窗口即可导入；右上角分享菜单支持多种格式导出。"
+                desc="将 Word、Excel、PDF、HTML、Markdown 或整个文件夹 / ZIP 压缩包拖入窗口即可导入；右上角分享菜单支持多种格式导出。"
               />
               <GuideCard
                 icon={<GitBranch className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
