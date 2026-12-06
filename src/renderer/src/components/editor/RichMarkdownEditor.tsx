@@ -207,6 +207,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         createRichEditorExtensions({
           onOpenWikiLink: (title) => onWikiRef.current(title),
           onOpenImageLightbox: (src) => onLightboxRef.current(src),
+          onToast: (m, k) => onToastRef.current(m, k),
           getIsDark: () => isDarkRef.current
         }),
       []
@@ -472,7 +473,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         }
         if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && editor.isEditable) {
           e.preventDefault()
-          editor.chain().focus().setCodeBlock({ language: 'ts' }).run()
+          editor.chain().focus().setCodeBlock().run()
           return
         }
         if (mod && e.shiftKey && e.key.toLowerCase() === 'h' && editor.isEditable) {
@@ -526,10 +527,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         {
           id: 'code',
           label: '代码块',
-          desc: '支持语言切换、一键复制与语法高亮',
+          desc: '自动语法高亮、一键格式化、行号与语言切换',
           keywords: 'code daima 代码 编程',
           icon: <FileCode className="w-4 h-4" strokeWidth={1.75} />,
-          run: () => editor.chain().focus().setCodeBlock({ language: 'ts' }).run()
+          run: () => editor.chain().focus().setCodeBlock().run()
         },
         {
           id: 'table',
@@ -768,8 +769,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         toggleBulletList: () => editor?.chain().focus().toggleBulletList().run(),
         toggleOrderedList: () => editor?.chain().focus().toggleOrderedList().run(),
         toggleTaskList: () => editor?.chain().focus().toggleTaskList().run(),
-        insertCodeBlock: (lang = 'ts') =>
-          editor?.chain().focus().setCodeBlock({ language: lang }).run(),
+        insertCodeBlock: (lang) =>
+          lang
+            ? editor?.chain().focus().setCodeBlock({ language: lang }).run()
+            : editor?.chain().focus().setCodeBlock().run(),
         insertTable: (rows = 3, cols = 3) =>
           editor?.chain().focus().insertTable({ rows, cols, withHeaderRow: true }).run(),
         insertMarkdownBlock: (md) => {
@@ -891,7 +894,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         {/* Clean Floating Find Bar (Cmd+F) */}
         {findOpen && (
           <div className="sticky top-3 z-20 flex justify-end px-6 pointer-events-none">
-            <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-popover backdrop-blur-md border border-separator-strong shadow-popover">
+            <div className="pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong">
               <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
               <input
                 ref={findInputRef}
@@ -968,7 +971,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 transform: 'translateX(-50%)'
               }}
               onMouseDown={(e) => e.preventDefault()}
-              className="fixed z-[80] px-1.5 py-1 rounded-lg bg-popover backdrop-blur-md border border-separator-strong shadow-popover flex items-center gap-0.5 text-caption select-none mv-animate-in"
+              className="fixed z-[80] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
             >
               <button
                 type="button"
@@ -1046,7 +1049,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             <div
               style={{ left: `${slashMenu.x}px`, top: `${slashMenu.y}px` }}
               onMouseDown={(e) => e.preventDefault()}
-              className="fixed z-[85] w-64 max-h-72 overflow-y-auto rounded-lg bg-popover backdrop-blur-md border border-separator-strong shadow-popover p-1 mv-animate-in"
+              className="fixed z-[85] w-64 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
             >
               <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
                 <span>插入内容块</span>
@@ -1099,7 +1102,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 top: `${linkPopover.y}px`,
                 transform: 'translateX(-50%)'
               }}
-              className="fixed z-[88] px-2.5 py-2 rounded-lg bg-popover backdrop-blur-md border border-separator-strong shadow-popover flex items-center gap-1.5 mv-animate-in"
+              className="fixed z-[88] px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
             >
               {linkPopover.editing ? (
                 <>
@@ -1191,7 +1194,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             >
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="w-80 rounded-xl bg-popover backdrop-blur-md border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
+                className="w-80 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
               >
                 <div className="text-headline text-primary">插入双链笔记</div>
                 <input

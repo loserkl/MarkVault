@@ -453,7 +453,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
             value={filterText}
             onChange={(e) => onFilterTextChange(e.target.value)}
             placeholder="搜索笔记"
-            className="w-full h-7 pl-8 pr-11 text-footnote rounded-md bg-subtle text-primary placeholder:text-tertiary focus:bg-window focus:ring-2 focus:ring-accent/30 focus:outline-none transition-colors select-text"
+            className="w-full h-7 pl-8 pr-11 text-footnote rounded-md bg-subtle border border-separator text-primary placeholder:text-tertiary focus:bg-window focus:border-accent/60 focus:ring-2 focus:ring-accent/25 focus:outline-none transition-all select-text"
           />
           <button
             type="button"
@@ -477,13 +477,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
 
       {/* Unified Quick Scope Tabs (全部 · 收藏 · 废纸篓) */}
       <div className="px-2.5 pb-2 shrink-0 space-y-1.5">
-        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-md bg-subtle">
+        <div className="grid grid-cols-3 gap-0.5 p-0.5 rounded-md bg-subtle border border-separator">
           <button
             type="button"
             onClick={() => onSelectNav({ type: 'all' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors ${
+            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
               selection.type === 'all'
-                ? 'bg-elevated text-primary shadow-sm'
+                ? 'bg-elevated text-primary shadow-sm mv-sheen'
                 : 'text-secondary hover:text-primary'
             }`}
           >
@@ -494,9 +494,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
           <button
             type="button"
             onClick={() => onSelectNav({ type: 'favorites' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors ${
+            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
               selection.type === 'favorites'
-                ? 'bg-elevated text-primary shadow-sm'
+                ? 'bg-elevated text-primary shadow-sm mv-sheen'
                 : 'text-secondary hover:text-primary'
             }`}
           >
@@ -510,9 +510,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
           <button
             type="button"
             onClick={() => onSelectNav({ type: 'trash' })}
-            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-colors ${
+            className={`h-6 rounded-sm text-caption font-medium flex items-center justify-center gap-1 transition-all ${
               selection.type === 'trash'
-                ? 'bg-elevated text-primary shadow-sm'
+                ? 'bg-elevated text-primary shadow-sm mv-sheen'
                 : 'text-secondary hover:text-primary'
             }`}
           >
@@ -726,8 +726,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = ({
                   e.preventDefault()
                   setCtxMenu({ note, x: e.clientX, y: e.clientY })
                 }}
-                className={`px-2.5 py-2 rounded-md cursor-pointer transition-colors select-none ${
-                  isSelected ? 'bg-selected' : 'hover:bg-subtle'
+                className={`px-2.5 py-2 rounded-lg cursor-pointer transition-all select-none ${
+                  isSelected
+                    ? 'bg-selected ring-1 ring-accent/25 mv-sheen'
+                    : 'hover:bg-subtle'
                 }`}
               >
                 <div className="flex items-center gap-1.5 min-w-0">

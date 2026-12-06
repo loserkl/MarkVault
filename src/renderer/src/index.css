@@ -297,13 +297,14 @@
   border-radius: var(--mv-radius-sm);
 }
 
-/* Elevated Code Card with Copy Header */
+/* Elevated Code Card with Copy Header (Unified Light & Dark Tokens) */
 .markdown-preview .code-card {
   margin: 1.25em 0;
   border-radius: var(--mv-radius-lg);
   overflow: hidden;
-  background: #1c1c1e;
-  border: 1px solid var(--mv-separator);
+  background: var(--mv-code-card-bg);
+  border: 1px solid var(--mv-code-card-border);
+  box-shadow: var(--mv-code-card-shadow);
 }
 
 .markdown-preview .code-card-header {
@@ -311,14 +312,14 @@
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+  background: var(--mv-code-card-header-bg);
+  border-bottom: 1px solid var(--mv-code-card-border);
   font-size: 11px;
 }
 
 .markdown-preview .code-lang {
   font-family: 'SF Mono', Menlo, Consolas, monospace;
-  color: #98989d;
+  color: var(--mv-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.06em;
   font-weight: 600;
@@ -327,22 +328,24 @@
 .markdown-preview .code-copy-btn {
   padding: 2px 10px;
   border-radius: var(--mv-radius-sm);
-  background: rgba(255, 255, 255, 0.08);
-  color: #e5e5ea;
+  background: var(--mv-bg-subtle);
+  color: var(--mv-text-secondary);
   font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
-  border: none;
-  transition: background-color 120ms ease;
+  border: 1px solid var(--mv-separator);
+  transition: all 120ms ease;
 }
 
 .markdown-preview .code-copy-btn:hover {
-  background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  background: var(--mv-bg-subtle-hover);
+  color: var(--mv-text-primary);
 }
 
 .markdown-preview .code-copy-btn.copied {
-  background: rgba(48, 209, 88, 0.22);
-  color: #6ee7b7;
+  background: var(--mv-fill-success-soft);
+  color: var(--mv-fill-success);
+  border-color: var(--mv-fill-success);
 }
 
 .markdown-preview .code-card pre.hljs {
@@ -350,8 +353,9 @@
   padding: 14px 16px;
   overflow-x: auto;
   background: transparent;
+  color: var(--mv-code-card-text);
   font-size: 13px;
-  line-height: 1.65;
+  line-height: 1.72;
 }
 
 /* Blockquote */
@@ -1267,10 +1271,16 @@
   margin-bottom: 0;
 }
 
-/* Real Interactive Code Block Card (Tiptap + Lowlight) */
+/* ==================== IDE-Grade Interactive Code Block Card ==================== */
 .mv-rich-code-card {
   background: var(--mv-code-card-bg);
   border-color: var(--mv-code-card-border);
+  box-shadow: var(--mv-code-card-shadow);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.mv-rich-code-card:focus-within {
+  border-color: rgba(0, 122, 255, 0.35);
 }
 
 .mv-rich-code-header {
@@ -1278,12 +1288,57 @@
   border-color: var(--mv-code-card-border);
 }
 
+/* Subtle macOS 3-dot window accent */
+.mv-code-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 9999px;
+  background: var(--mv-separator-strong);
+  transition: background-color 180ms ease;
+}
+
+.mv-rich-code-card:hover .mv-code-dot-red,
+.mv-rich-code-card:focus-within .mv-code-dot-red {
+  background: #ff5f56;
+}
+
+.mv-rich-code-card:hover .mv-code-dot-yellow,
+.mv-rich-code-card:focus-within .mv-code-dot-yellow {
+  background: #ffbd2e;
+}
+
+.mv-rich-code-card:hover .mv-code-dot-green,
+.mv-rich-code-card:focus-within .mv-code-dot-green {
+  background: #27c93f;
+}
+
+.mv-rich-code-body {
+  background: var(--mv-code-card-bg);
+}
+
+.mv-rich-code-gutter {
+  min-width: 44px;
+  padding: 14px 10px 14px 12px;
+  background: var(--mv-code-card-gutter-bg);
+  border-right: 1px solid var(--mv-code-card-border);
+  color: var(--mv-code-card-gutter-text);
+  font-size: 13px;
+  line-height: 1.72;
+}
+
+.mv-rich-code-line-num {
+  height: 1.72em;
+}
+
 .mv-rich-code-pre {
   background: var(--mv-code-card-bg);
   color: var(--mv-code-card-text);
-  font-size: 0.89em;
-  line-height: 1.68;
+  font-family: 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-size: 13px;
+  line-height: 1.72;
+  padding: 14px 16px;
   tab-size: 2;
+  overflow-x: auto;
 }
 
 .mv-rich-code-content {
@@ -1292,69 +1347,107 @@
   color: var(--mv-code-card-text);
   background: transparent !important;
   padding: 0 !important;
+  min-height: 1.72em;
 }
 
-.mv-rich-code-footer {
-  background: var(--mv-code-card-bg);
-  border-color: var(--mv-code-card-border);
+.mv-rich-code-wrap .mv-rich-code-content {
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
-.mv-rich-code-exit-hint {
-  opacity: 0;
-  transition: opacity 140ms ease;
-}
-
-.mv-rich-code-card:hover .mv-rich-code-exit-hint,
-.mv-rich-code-footer:hover .mv-rich-code-exit-hint {
-  opacity: 1;
-}
-
-/* Highlight.js / Lowlight Token Colors inside Rich Code Block Card */
+/* Vivid Full-Spectrum Syntax Highlighting (Rich Code Card + Preview Code Card) */
 .mv-rich-code-pre .hljs-keyword,
 .mv-rich-code-pre .hljs-selector-tag,
 .mv-rich-code-pre .hljs-literal,
-.mv-rich-code-pre .hljs-doctag {
+.mv-rich-code-pre .hljs-doctag,
+.markdown-preview .code-card .hljs-keyword,
+.markdown-preview .code-card .hljs-selector-tag,
+.markdown-preview .code-card .hljs-literal {
   color: var(--mv-hljs-keyword);
   font-weight: 500;
 }
 
 .mv-rich-code-pre .hljs-string,
 .mv-rich-code-pre .hljs-regexp,
-.mv-rich-code-pre .hljs-addition {
+.mv-rich-code-pre .hljs-addition,
+.mv-rich-code-pre .hljs-template-variable,
+.markdown-preview .code-card .hljs-string,
+.markdown-preview .code-card .hljs-regexp {
   color: var(--mv-hljs-string);
 }
 
 .mv-rich-code-pre .hljs-comment,
 .mv-rich-code-pre .hljs-quote,
-.mv-rich-code-pre .hljs-meta {
+.markdown-preview .code-card .hljs-comment,
+.markdown-preview .code-card .hljs-quote {
   color: var(--mv-hljs-comment);
   font-style: italic;
+}
+
+.mv-rich-code-pre .hljs-meta,
+.mv-rich-code-pre .hljs-meta .hljs-keyword,
+.markdown-preview .code-card .hljs-meta {
+  color: var(--mv-hljs-meta);
 }
 
 .mv-rich-code-pre .hljs-number,
 .mv-rich-code-pre .hljs-symbol,
 .mv-rich-code-pre .hljs-bullet,
-.mv-rich-code-pre .hljs-variable {
+.mv-rich-code-pre .hljs-link,
+.markdown-preview .code-card .hljs-number,
+.markdown-preview .code-card .hljs-symbol {
   color: var(--mv-hljs-number);
 }
 
 .mv-rich-code-pre .hljs-title,
 .mv-rich-code-pre .hljs-section,
-.mv-rich-code-pre .hljs-function {
+.mv-rich-code-pre .hljs-function,
+.mv-rich-code-pre .hljs-selector-class,
+.mv-rich-code-pre .hljs-selector-id,
+.markdown-preview .code-card .hljs-title,
+.markdown-preview .code-card .hljs-function {
   color: var(--mv-hljs-title);
 }
 
 .mv-rich-code-pre .hljs-attr,
 .mv-rich-code-pre .hljs-attribute,
 .mv-rich-code-pre .hljs-name,
-.mv-rich-code-pre .hljs-tag {
+.mv-rich-code-pre .hljs-tag,
+.markdown-preview .code-card .hljs-attr,
+.markdown-preview .code-card .hljs-name,
+.markdown-preview .code-card .hljs-tag {
   color: var(--mv-hljs-attr);
+}
+
+.mv-rich-code-pre .hljs-property,
+.mv-rich-code-pre .hljs-params,
+.markdown-preview .code-card .hljs-property {
+  color: var(--mv-hljs-property);
 }
 
 .mv-rich-code-pre .hljs-built_in,
 .mv-rich-code-pre .hljs-type,
-.mv-rich-code-pre .hljs-class {
+.mv-rich-code-pre .hljs-class,
+.markdown-preview .code-card .hljs-built_in,
+.markdown-preview .code-card .hljs-type {
   color: var(--mv-hljs-built-in);
+}
+
+.mv-rich-code-pre .hljs-variable,
+.mv-rich-code-pre .hljs-subst,
+.mv-rich-code-pre .hljs-deletion,
+.markdown-preview .code-card .hljs-variable {
+  color: var(--mv-hljs-variable);
+}
+
+.mv-rich-code-pre .hljs-operator,
+.markdown-preview .code-card .hljs-operator {
+  color: var(--mv-hljs-operator);
+}
+
+.mv-rich-code-pre .hljs-punctuation,
+.markdown-preview .code-card .hljs-punctuation {
+  color: var(--mv-hljs-punctuation);
 }
 
 /* Real Inline Editable Tables */

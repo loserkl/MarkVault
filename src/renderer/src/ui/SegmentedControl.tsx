@@ -23,7 +23,7 @@ export function SegmentedControl<T extends string>({
   return (
     <div
       role="tablist"
-      className={`inline-flex items-center p-0.5 rounded-md bg-subtle ${
+      className={`inline-flex items-center p-0.5 rounded-md bg-subtle border border-separator ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -40,7 +40,7 @@ export function SegmentedControl<T extends string>({
               fullWidth ? 'flex-1' : ''
             } ${
               active
-                ? 'bg-elevated text-primary font-medium shadow-sm'
+                ? 'bg-elevated text-primary font-medium shadow-sm mv-sheen'
                 : 'text-secondary hover:text-primary'
             }`}
           >

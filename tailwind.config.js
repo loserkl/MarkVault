@@ -28,6 +28,7 @@ module.exports = {
         sidebar: 'var(--mv-bg-sidebar)',
         list: 'var(--mv-bg-list)',
         elevated: 'var(--mv-bg-elevated)',
+        popover: 'var(--mv-bg-popover)',
         subtle: 'var(--mv-bg-subtle)',
         'subtle-hover': 'var(--mv-bg-subtle-hover)',
         selected: 'var(--mv-bg-selected)',

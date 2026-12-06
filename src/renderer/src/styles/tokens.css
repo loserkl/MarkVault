@@ -1,15 +1,16 @@
 :root {
-  /* Semantic Surfaces (Light — Apple HIG macOS) */
+  /* Semantic Surfaces (Light — Apple Sequoia / Linear Tactile Craft) */
   --mv-bg-window: #ffffff;
-  --mv-bg-sidebar: #f5f5f7;
-  --mv-bg-list: #fbfbfd;
+  --mv-bg-sidebar: #f4f5f8;
+  --mv-bg-list: #f9fafc;
   --mv-bg-elevated: #ffffff;
-  --mv-bg-subtle: rgba(0, 0, 0, 0.04);
-  --mv-bg-subtle-hover: rgba(0, 0, 0, 0.07);
-  --mv-bg-selected: rgba(0, 122, 255, 0.12);
+  --mv-bg-popover: rgba(255, 255, 255, 0.9);
+  --mv-bg-subtle: rgba(15, 23, 42, 0.045);
+  --mv-bg-subtle-hover: rgba(15, 23, 42, 0.08);
+  --mv-bg-selected: rgba(0, 122, 255, 0.11);
   --mv-bg-active-nav: #007aff;
-  --mv-bg-overlay: rgba(0, 0, 0, 0.36);
-  --mv-bg-hud: rgba(29, 29, 31, 0.92);
+  --mv-bg-overlay: rgba(15, 23, 42, 0.34);
+  --mv-bg-hud: rgba(24, 24, 28, 0.92);
   --mv-text-hud: #ffffff;
 
   /* Semantic Accents & Status */
@@ -21,20 +22,22 @@
   --mv-fill-danger-soft: rgba(255, 59, 48, 0.1);
   --mv-fill-warning: #ff9f0a;
   --mv-fill-warning-soft: rgba(255, 159, 10, 0.14);
-  --mv-fill-success: #34c759;
-  --mv-fill-success-soft: rgba(52, 199, 89, 0.12);
+  --mv-fill-success: #30b650;
+  --mv-fill-success-soft: rgba(48, 182, 80, 0.12);
 
   /* Semantic Typography */
-  --mv-text-primary: #1d1d1f;
-  --mv-text-secondary: #6e6e73;
-  --mv-text-tertiary: #aeaeb2;
+  --mv-text-primary: #18191d;
+  --mv-text-secondary: #636672;
+  --mv-text-tertiary: #9ca0ad;
   --mv-text-on-accent: #ffffff;
 
-  /* Separators & Elevation */
-  --mv-separator: rgba(0, 0, 0, 0.08);
-  --mv-separator-strong: rgba(0, 0, 0, 0.14);
-  --mv-shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.16);
-  --mv-shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.22);
+  /* Separators, Sheen & Elevation */
+  --mv-separator: rgba(15, 23, 42, 0.075);
+  --mv-separator-strong: rgba(15, 23, 42, 0.13);
+  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --mv-shadow-card: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --mv-shadow-popover: 0 14px 36px -6px rgba(15, 23, 42, 0.16), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+  --mv-shadow-modal: 0 28px 72px -12px rgba(15, 23, 42, 0.24), 0 8px 24px -6px rgba(15, 23, 42, 0.1);
 
   /* Corner Radii */
   --mv-radius-sm: 6px;
@@ -42,83 +45,110 @@
   --mv-radius-lg: 12px;
   --mv-radius-xl: 16px;
 
-  /* CodeMirror & Live Preview Code Card Tokens */
-  --mv-cm-text: #1d1d1f;
-  --mv-cm-heading: #1d1d1f;
-  --mv-cm-emphasis: #3a3a3c;
-  --mv-cm-muted: #8e8e93;
+  /* CodeMirror & IDE Code Card Tokens (Light — Xcode / GitHub Light Crisp) */
+  --mv-cm-text: #18191d;
+  --mv-cm-heading: #18191d;
+  --mv-cm-emphasis: #3a3d47;
+  --mv-cm-muted: #8b8f9c;
   --mv-cm-code: #c41a68;
-  --mv-cm-code-bg: rgba(0, 0, 0, 0.05);
+  --mv-cm-code-bg: rgba(15, 23, 42, 0.055);
   --mv-cm-selection: rgba(0, 122, 255, 0.16);
   --mv-cm-active-line: rgba(0, 122, 255, 0.035);
-  --mv-cm-punct: #aeaeb2;
-  --mv-code-card-bg: #f6f8fa;
-  --mv-code-card-header-bg: #eef1f5;
-  --mv-code-card-border: rgba(0, 0, 0, 0.09);
-  --mv-code-card-text: #24292f;
+  --mv-cm-punct: #a6aab8;
+
+  --mv-code-card-bg: #f8fafc;
+  --mv-code-card-header-bg: #f1f4f9;
+  --mv-code-card-gutter-bg: #f3f6fa;
+  --mv-code-card-gutter-text: #9aa3b2;
+  --mv-code-card-border: rgba(15, 23, 42, 0.1);
+  --mv-code-card-text: #1e2430;
+  --mv-code-card-shadow: 0 2px 10px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+
+  /* Vivid Syntax Highlighting (Light) */
   --mv-hljs-keyword: #cf222e;
-  --mv-hljs-string: #0a3069;
+  --mv-hljs-string: #0a58ca;
   --mv-hljs-comment: #6e7781;
   --mv-hljs-number: #0550ae;
-  --mv-hljs-title: #8250df;
+  --mv-hljs-title: #7c3aed;
   --mv-hljs-attr: #116329;
-  --mv-hljs-built-in: #953800;
+  --mv-hljs-built-in: #b45309;
+  --mv-hljs-operator: #c026d3;
+  --mv-hljs-variable: #9a3412;
+  --mv-hljs-property: #0369a1;
+  --mv-hljs-punctuation: #57606a;
+  --mv-hljs-meta: #6f42c1;
 }
 
 .dark {
-  --mv-bg-window: #1e1e1e;
-  --mv-bg-sidebar: #252527;
-  --mv-bg-list: #1c1c1e;
-  --mv-bg-elevated: #2c2c2e;
-  --mv-bg-subtle: rgba(255, 255, 255, 0.06);
-  --mv-bg-subtle-hover: rgba(255, 255, 255, 0.1);
-  --mv-bg-selected: rgba(10, 132, 255, 0.24);
+  /* Calibrated Deep Apple Graphite / Linear Obsidian Dark Mode */
+  --mv-bg-window: #15161a;
+  --mv-bg-sidebar: #1b1d23;
+  --mv-bg-list: #181a20;
+  --mv-bg-elevated: #242730;
+  --mv-bg-popover: rgba(34, 37, 46, 0.92);
+  --mv-bg-subtle: rgba(255, 255, 255, 0.055);
+  --mv-bg-subtle-hover: rgba(255, 255, 255, 0.095);
+  --mv-bg-selected: rgba(10, 132, 255, 0.2);
   --mv-bg-active-nav: #0a84ff;
-  --mv-bg-overlay: rgba(0, 0, 0, 0.56);
-  --mv-bg-hud: rgba(245, 245, 247, 0.94);
-  --mv-text-hud: #1d1d1f;
+  --mv-bg-overlay: rgba(0, 0, 0, 0.58);
+  --mv-bg-hud: rgba(245, 246, 250, 0.95);
+  --mv-text-hud: #16171b;
 
-  --mv-fill-accent: #0a84ff;
+  --mv-fill-accent: #1a8cff;
   --mv-fill-accent-hover: #409cff;
-  --mv-fill-accent-soft: rgba(10, 132, 255, 0.18);
-  --mv-fill-danger: #ff453a;
-  --mv-fill-danger-hover: #ff6961;
-  --mv-fill-danger-soft: rgba(255, 69, 58, 0.16);
-  --mv-fill-warning: #ff9f0a;
-  --mv-fill-warning-soft: rgba(255, 159, 10, 0.18);
-  --mv-fill-success: #30d158;
-  --mv-fill-success-soft: rgba(48, 209, 88, 0.18);
+  --mv-fill-accent-soft: rgba(26, 140, 255, 0.16);
+  --mv-fill-danger: #ff4f45;
+  --mv-fill-danger-hover: #ff6b63;
+  --mv-fill-danger-soft: rgba(255, 79, 69, 0.16);
+  --mv-fill-warning: #ffab1a;
+  --mv-fill-warning-soft: rgba(255, 171, 26, 0.16);
+  --mv-fill-success: #32d75b;
+  --mv-fill-success-soft: rgba(50, 215, 91, 0.16);
 
-  --mv-text-primary: #f5f5f7;
-  --mv-text-secondary: #98989d;
-  --mv-text-tertiary: #636366;
+  --mv-text-primary: #f2f4f8;
+  --mv-text-secondary: #989fae;
+  --mv-text-tertiary: #606675;
   --mv-text-on-accent: #ffffff;
 
-  --mv-separator: rgba(255, 255, 255, 0.08);
-  --mv-separator-strong: rgba(255, 255, 255, 0.14);
-  --mv-shadow-popover: 0 14px 36px rgba(0, 0, 0, 0.55);
-  --mv-shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.6);
+  --mv-separator: rgba(255, 255, 255, 0.075);
+  --mv-separator-strong: rgba(255, 255, 255, 0.13);
+  --mv-surface-sheen: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --mv-shadow-card: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --mv-shadow-popover: 0 18px 44px -8px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --mv-shadow-modal: 0 32px 84px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 
-  --mv-cm-text: #e5e5ea;
-  --mv-cm-heading: #f5f5f7;
-  --mv-cm-emphasis: #d1d1d6;
-  --mv-cm-muted: #636366;
-  --mv-cm-code: #ff69b4;
+  --mv-cm-text: #e6e9f0;
+  --mv-cm-heading: #f5f7fb;
+  --mv-cm-emphasis: #d1d6e0;
+  --mv-cm-muted: #666d7d;
+  --mv-cm-code: #f472b6;
   --mv-cm-code-bg: rgba(255, 255, 255, 0.08);
-  --mv-cm-selection: rgba(10, 132, 255, 0.34);
-  --mv-cm-active-line: rgba(10, 132, 255, 0.06);
-  --mv-cm-punct: #48484a;
-  --mv-code-card-bg: #16181d;
-  --mv-code-card-header-bg: #1e2128;
+  --mv-cm-selection: rgba(26, 140, 255, 0.32);
+  --mv-cm-active-line: rgba(26, 140, 255, 0.05);
+  --mv-cm-punct: #4d5363;
+
+  /* IDE Code Card Tokens (Dark — One Dark Pro / Raycast Obsidian) */
+  --mv-code-card-bg: #0f1117;
+  --mv-code-card-header-bg: #171a23;
+  --mv-code-card-gutter-bg: #12151d;
+  --mv-code-card-gutter-text: #4d5568;
   --mv-code-card-border: rgba(255, 255, 255, 0.1);
-  --mv-code-card-text: #e6edf3;
+  --mv-code-card-text: #e2e8f0;
+  --mv-code-card-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+
+  /* Vivid Syntax Highlighting (Dark — One Dark / Xcode Dark) */
   --mv-hljs-keyword: #ff7b72;
-  --mv-hljs-string: #a5d6ff;
-  --mv-hljs-comment: #8b949e;
+  --mv-hljs-string: #98e086;
+  --mv-hljs-comment: #6f7a8c;
   --mv-hljs-number: #79c0ff;
   --mv-hljs-title: #d2a8ff;
   --mv-hljs-attr: #7ee787;
-  --mv-hljs-built-in: #ffa657;
+  --mv-hljs-built-in: #ffb86c;
+  --mv-hljs-operator: #ff94d4;
+  --mv-hljs-variable: #ffa657;
+  --mv-hljs-property: #7dd3fc;
+  --mv-hljs-punctuation: #94a3b8;
+  --mv-hljs-meta: #c4b5fd;
 }
 
 /* Native macOS inactive window state: dim active sidebar & list highlights to calm gray */
@@ -128,20 +158,32 @@
   --mv-text-on-accent: var(--mv-text-primary);
 }
 
+/* Tactile Apple Glass & Surface Helpers */
+.mv-glass {
+  background: var(--mv-bg-popover);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  box-shadow: var(--mv-shadow-popover);
+}
+
+.mv-sheen {
+  box-shadow: var(--mv-surface-sheen);
+}
+
 /* Crisp macOS Popover / Sheet entrance animation (120ms ease-out) */
 @keyframes mv-pop-in {
   from {
     opacity: 0;
-    transform: scale(0.98);
+    transform: translateY(-2px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: scale(1);
+    transform: translateY(0) scale(1);
   }
 }
 
 .mv-animate-in {
-  animation: mv-pop-in 120ms ease-out forwards;
+  animation: mv-pop-in 130ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 
 @media (prefers-reduced-motion: reduce) {

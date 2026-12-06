@@ -20,7 +20,7 @@ import {
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdown'
 import { formatRelativeTime } from '../utils/format'
-import { Button, EmptyState, IconButton } from '../ui'
+import { Button, DropdownSelect, EmptyState, IconButton } from '../ui'
 import { TableBuilderModal } from './TableBuilderModal'
 import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
 import { FormatBar } from './editor/FormatBar'
@@ -402,7 +402,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onFontSizeChange={setFontSize}
         onInsertCodeBlock={() => {
           if (isRichMode) {
-            richRef.current?.insertCodeBlock('ts')
+            richRef.current?.insertCodeBlock()
           } else if (viewRef.current) {
             insertCodeBlockAtCursor(viewRef.current, 'ts')
           }
@@ -590,22 +590,21 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           />
 
           <div className="mt-2 flex items-center flex-wrap gap-2 text-caption text-secondary">
-            <label className="inline-flex items-center gap-1 hover:text-primary transition-colors cursor-pointer">
-              <FolderIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <select
-                disabled={note.isDeleted}
-                value={note.folderId || ''}
-                onChange={(e) => onChangeFolder(e.target.value || null)}
-                className="bg-transparent focus:outline-none cursor-pointer"
-              >
-                <option value="">根目录</option>
-                {folders.map((f) => (
-                  <option key={f.id} value={f.id}>
-                    {f.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <DropdownSelect
+              ariaLabel="选择所属文件夹"
+              disabled={note.isDeleted}
+              value={note.folderId || ''}
+              options={[
+                { value: '', label: '根目录' },
+                ...folders.map((f) => ({ value: f.id, label: f.name }))
+              ]}
+              leadingIcon={<FolderIcon className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              size="xs"
+              variant="ghost"
+              menuWidthClass="w-48"
+              className="-ml-2"
+              onChange={(val) => onChangeFolder(val || null)}
+            />
 
             <span className="text-tertiary">·</span>
             <span>{formatRelativeTime(note.updatedAt)}编辑</span>

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Check } from 'lucide-react'
 import { formatShortcut } from './Kbd'
 
 interface MenuContextValue {
@@ -80,13 +81,16 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         return
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const activeEl = document.activeElement
+        if (activeEl?.tagName === 'INPUT') return
         e.preventDefault()
         const items = Array.from(
-          menuRef.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:not(:disabled)') ||
-            []
+          menuRef.current?.querySelectorAll<HTMLButtonElement>(
+            'button[role="menuitem"]:not(:disabled)'
+          ) || []
         )
         if (items.length === 0) return
-        const idx = items.indexOf(document.activeElement as HTMLButtonElement)
+        const idx = items.indexOf(activeEl as HTMLButtonElement)
         const next =
           e.key === 'ArrowDown'
             ? (idx + 1) % items.length
@@ -116,7 +120,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
           top: `${pos?.top ?? -9999}px`
         }}
         onClick={(e) => e.stopPropagation()}
-        className={`fixed z-[80] ${widthClass} max-h-[75vh] overflow-y-auto rounded-lg bg-elevated border border-separator-strong shadow-popover p-1 text-body text-primary mv-animate-in`}
+        onMouseDown={(e) => e.stopPropagation()}
+        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto rounded-lg mv-glass border border-separator-strong p-1.5 text-body text-primary mv-animate-in`}
       >
         {children}
       </div>
@@ -154,25 +159,32 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         close()
         onSelect()
       }}
-      className={`w-full h-7 px-2 rounded-sm text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
+      className={`w-full h-7 px-2.5 rounded-md text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
         danger
           ? 'text-danger hover:bg-danger hover:text-white focus:bg-danger focus:text-white'
           : checked
-            ? 'bg-accent text-white font-medium'
+            ? 'bg-accent-soft text-accent font-medium hover:bg-accent hover:text-white focus:bg-accent focus:text-white'
             : 'text-primary hover:bg-accent hover:text-white focus:bg-accent focus:text-white'
       }`}
     >
-      {icon && <span className="shrink-0 opacity-80">{icon}</span>}
+      {icon && <span className="shrink-0 opacity-85">{icon}</span>}
       <span className="flex-1 truncate">{label}</span>
-      {shortcut && <span className="text-caption opacity-65 font-mono shrink-0">{formatShortcut(shortcut)}</span>}
+      {checked && !shortcut && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />}
+      {shortcut && (
+        <span className="text-caption opacity-65 font-mono shrink-0">
+          {formatShortcut(shortcut)}
+        </span>
+      )}
     </button>
   )
 }
 
 export const MenuSeparator: React.FC = () => (
-  <div role="separator" className="my-1 border-t border-separator" />
+  <div role="separator" className="my-1.5 border-t border-separator" />
 )
 
 export const MenuSection: React.FC<{ title: string }> = ({ title }) => (
-  <div className="px-2 py-1 text-caption font-medium text-secondary select-none">{title}</div>
+  <div className="px-2.5 py-1 text-caption font-semibold text-tertiary uppercase tracking-wider select-none">
+    {title}
+  </div>
 )

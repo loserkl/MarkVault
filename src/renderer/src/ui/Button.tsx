@@ -12,10 +12,11 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: 'bg-accent hover:bg-accent-hover text-white shadow-sm',
-  secondary: 'bg-elevated hover:bg-subtle-hover text-primary border border-separator-strong',
+  primary: 'bg-accent hover:bg-accent-hover text-white shadow-sm mv-sheen',
+  secondary:
+    'bg-elevated hover:bg-subtle-hover text-primary border border-separator-strong mv-sheen',
   plain: 'bg-transparent hover:bg-subtle text-primary',
-  destructive: 'bg-danger hover:bg-danger-hover text-white shadow-sm'
+  destructive: 'bg-danger hover:bg-danger-hover text-white shadow-sm mv-sheen'
 }
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -38,7 +39,7 @@ export const Button: React.FC<ButtonProps> = ({
     <button
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none select-none shrink-0 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium transition-all active:scale-[0.985] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none select-none shrink-0 ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
       {...rest}
     >
       {loading ? <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={1.75} /> : icon}
