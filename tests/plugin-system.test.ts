@@ -1,0 +1,248 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  normalizeRemotePluginUrl,
+  parseBoopOrJsScriptToManifest,
+  PluginStore,
+  validateExternalManifest,
+  validateTransformManifest
+} from '../src/main/plugins/pluginStore'
+import {
+  DEFAULT_SQL_ESCAPE_OPTIONS,
+  reverseExtractSqlIn,
+  transformColumnToSql
+} from '../src/renderer/src/utils/sqlEscapeTool'
+import {
+  executeSandboxedScriptPlugin,
+  executeTransformPlugin,
+  OFFICIAL_PLUGIN_CATALOG
+} from '../src/renderer/src/utils/pluginRuntime'
+
+const tempDirs: string[] = []
+
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-plugin-test-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
+  it('converts copied Excel column to SQL IN string list with dedupe, trimming, and SQL single-quote escaping', () => {
+    const excelPaste = "SO2026001\nSO2026002\n  SO2026002  \nO'Brien-003\n\nSO2026004"
+    const res = transformColumnToSql(excelPaste, {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      preset: 'sql-in-str',
+      dedupe: true,
+      quoteEscapeStyle: 'double'
+    })
+
+    expect(res.rawCount).toBe(5)
+    expect(res.removedDuplicates).toBe(1)
+    expect(res.items).toEqual(['SO2026001', 'SO2026002', "O'Brien-003", 'SO2026004'])
+    expect(res.output).toBe("('SO2026001', 'SO2026002', 'O''Brien-003', 'SO2026004')")
+  })
+
+  it('supports WHERE col IN with Oracle/MySQL batch chunking (OR split) and multi-column Excel TSV extraction', () => {
+    const multiColExcel = [
+      '单据编号\t仓库编码',
+      'B001\tWH1',
+      'B002\tWH2',
+      'B003\tWH1',
+      'B004\tWH3',
+      'B005\tWH2'
+    ].join('\n')
+
+    const res = transformColumnToSql(multiColExcel, {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      preset: 'where-in-str',
+      columnIndex: 0,
+      skipHeaderRow: true,
+      columnName: 'bill_no',
+      chunkSize: 2
+    })
+
+    expect(res.detectedColumns).toBe(2)
+    expect(res.items).toEqual(['B001', 'B002', 'B003', 'B004', 'B005'])
+    expect(res.batches).toHaveLength(3)
+    expect(res.output).toBe(
+      "WHERE (\n  bill_no IN ('B001', 'B002')\n  OR bill_no IN ('B003', 'B004')\n  OR bill_no IN ('B005')\n)"
+    )
+
+    const col2 = transformColumnToSql(multiColExcel, {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      preset: 'sql-in-str',
+      columnIndex: 1,
+      skipHeaderRow: true,
+      dedupe: true
+    })
+    expect(col2.items).toEqual(['WH1', 'WH2', 'WH3'])
+    expect(col2.output).toBe("('WH1', 'WH2', 'WH3')")
+  })
+
+  it('supports numeric IN, MySQL backslash escaping, and reverse extraction back to Excel lines', () => {
+    const nums = transformColumnToSql('1001\n1002\n1003', {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      preset: 'sql-in-num'
+    })
+    expect(nums.output).toBe('(1001, 1002, 1003)')
+
+    const mysql = transformColumnToSql("A'B\\C", {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      preset: 'sql-in-str',
+      quoteEscapeStyle: 'backslash'
+    })
+    expect(mysql.output).toBe("('A\\'B\\\\C')")
+
+    const reversed = reverseExtractSqlIn("WHERE bill_no IN ('SO001', 'O''Brien', 'SO003')")
+    expect(reversed.items).toEqual(['SO001', "O'Brien", 'SO003'])
+    expect(reversed.text).toBe("SO001\nO'Brien\nSO003")
+  })
+})
+
+describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
+  it('ships with 3 builtin plugins enabled & pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
+    const dir = makeTempDir()
+    const store = new PluginStore(dir)
+
+    const initial = store.listPlugins()
+    expect(initial.map((p) => p.manifest.id)).toEqual([
+      'builtin.json-workbench',
+      'builtin.sql-escape',
+      'builtin.dev-toolbox'
+    ])
+    expect(initial.every((p) => p.builtin && p.enabled && p.pinned)).toBe(true)
+
+    // Toggle builtin plugin off & persist across new PluginStore instance
+    store.setPluginState('builtin.json-workbench', { enabled: false, pinned: false })
+    const reloaded = new PluginStore(dir).listPlugins()
+    const jsonRec = reloaded.find((p) => p.manifest.id === 'builtin.json-workbench')!
+    expect(jsonRec.enabled).toBe(false)
+    expect(jsonRec.pinned).toBe(false)
+
+    // Install external .mvplugin.json from disk
+    const pkgPath = path.join(dir, 'sample.mvplugin.json')
+    fs.writeFileSync(
+      pkgPath,
+      JSON.stringify({
+        id: 'ext.custom-in',
+        name: '自定义单号转义',
+        shortName: '自定义IN',
+        version: '1.0.0',
+        author: 'Tester',
+        description: '测试本地插件文件安装',
+        icon: 'database',
+        category: 'data',
+        kind: 'transform',
+        steps: [
+          { op: 'trimLines' },
+          { op: 'filterEmptyLines' },
+          { op: 'wrapEachLine', prefix: "'", suffix: "'" },
+          { op: 'joinLines', separator: ',', chunkPrefix: '(', chunkSuffix: ')' }
+        ]
+      }),
+      'utf8'
+    )
+    const { installed, plugins } = store.installFromFile(pkgPath)
+    expect(installed.builtin).toBe(false)
+    expect(plugins).toHaveLength(4)
+
+    // Install a community Boop .js script directly from disk
+    const boopPath = path.join(dir, 'ReverseLines.js')
+    fs.writeFileSync(
+      boopPath,
+      `/**\n{\n  "api": 1,\n  "name": "倒序排列行",\n  "description": "Boop 社区脚本兼容测试"\n}\n**/\nfunction main(state) { state.text = state.text.split('\\n').reverse().join('\\n'); }`,
+      'utf8'
+    )
+    const boopInstall = store.installFromFile(boopPath)
+    expect(boopInstall.installed.manifest.kind).toBe('script')
+    expect(boopInstall.installed.manifest.name).toBe('倒序排列行')
+    expect(boopInstall.plugins).toHaveLength(5)
+
+    // Manage remote plugin registries
+    const regs = store.addRegistry('团队插件源', 'https://github.com/org/repo/blob/main/registry.json')
+    expect(regs).toHaveLength(1)
+    expect(regs[0].url).toBe('https://raw.githubusercontent.com/org/repo/main/registry.json')
+    expect(store.removeRegistry(regs[0].id)).toHaveLength(0)
+
+    // Built-in plugins cannot be uninstalled
+    expect(() => store.uninstallPlugin('builtin.json-workbench')).toThrow(/内置插件不可卸载/)
+
+    // External plugins uninstall cleanly
+    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(4)
+  })
+
+  it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {
+    expect(
+      normalizeRemotePluginUrl('https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js')
+    ).toBe('https://raw.githubusercontent.com/IvanMathy/Boop/main/Boop/Boop/scripts/Sort.js')
+
+    expect(
+      normalizeRemotePluginUrl('https://gitee.com/team/plugins/blob/master/registry.json')
+    ).toBe('https://gitee.com/team/plugins/raw/master/registry.json')
+
+    const parsedBoop = parseBoopOrJsScriptToManifest(
+      '/** { "api": 1, "name": "UpperCase" } **/ function main(state) { state.text = state.text.toUpperCase(); }',
+      'https://raw.githubusercontent.com/demo/UpperCase.js'
+    )
+    expect(parsedBoop.kind).toBe('script')
+    expect(parsedBoop.compatibility).toBe('boop-js')
+
+    expect(() =>
+      validateExternalManifest({
+        id: 'web.bad',
+        name: 'Unsafe',
+        kind: 'web-tool',
+        webUrl: 'javascript:alert(1)'
+      })
+    ).toThrow(/仅支持 https:\/\/ 或本机 localhost/)
+
+    expect(() =>
+      validateTransformManifest({
+        id: 'builtin.fake',
+        name: 'Evil',
+        steps: [{ op: 'trimLines' }]
+      })
+    ).toThrow(/内置插件冲突/)
+
+    expect(() =>
+      validateTransformManifest({
+        id: 'ext.bad-op',
+        name: 'Bad Op',
+        steps: [{ op: 'evalCode' }]
+      })
+    ).toThrow(/不支持的插件转换操作/)
+  })
+
+  it('executes every official catalog plugin cleanly (transform & sandboxed Boop JS scripts) and terminates infinite loops', async () => {
+    expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(14)
+
+    for (const manifest of OFFICIAL_PLUGIN_CATALOG) {
+      expect(() => validateExternalManifest(manifest)).not.toThrow()
+      if (manifest.kind === 'transform') {
+        const run = executeTransformPlugin(manifest, manifest.sampleInput ?? 'sample')
+        expect(run.ok).toBe(true)
+        if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
+      } else if (manifest.kind === 'script' && manifest.scriptCode) {
+        const run = await executeSandboxedScriptPlugin(
+          manifest.scriptCode,
+          manifest.sampleInput ?? 'sample'
+        )
+        expect(run.ok).toBe(true)
+        if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
+      }
+    }
+
+    // Infinite loop must be safely terminated by timeout
+    const hung = await executeSandboxedScriptPlugin('function main() { while (true) {} }', 'hi', 120)
+    expect(hung.ok).toBe(false)
+  })
+})

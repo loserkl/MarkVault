@@ -34,7 +34,8 @@ import {
   Pencil,
   Wand2,
   WrapText,
-  CornerDownLeft
+  CornerDownLeft,
+  Braces
 } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
@@ -370,6 +371,30 @@ const createCodeBlockCardView = (
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {(normalizedLang === 'json' ||
+              normalizedLang === 'jsonc' ||
+              normalizedLang === 'json5' ||
+              (normalizedLang === 'auto' &&
+                /^[\s]*[{[]/.test(node.textContent))) && (
+              <button
+                type="button"
+                title="在 JSON 工具中打开交互式节点树"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  window.dispatchEvent(
+                    new CustomEvent('mv:open-json-tool', {
+                      detail: { text: node.textContent }
+                    })
+                  )
+                }}
+                className="h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium text-accent hover:bg-accent-soft transition-all active:scale-[0.94]"
+              >
+                <Braces className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <span>节点树</span>
+              </button>
+            )}
+
             {isEditable && (
               <button
                 type="button"

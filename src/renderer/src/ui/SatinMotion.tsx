@@ -27,6 +27,7 @@ export const SatinCollapse: React.FC<SatinCollapseProps> = ({
     <div
       data-open={expanded}
       aria-hidden={!open}
+      inert={!open}
       className={`mv-satin-collapse ${className}`}
     >
       <div className="mv-satin-collapse-inner">{children}</div>
@@ -65,6 +66,7 @@ export const SatinDrawer: React.FC<SatinDrawerProps> = ({
     <div
       data-dragging={dragging}
       aria-hidden={!open}
+      inert={!open}
       style={{
         width: visible ? `${widthPx}px` : '0px',
         opacity: visible ? 1 : 0,

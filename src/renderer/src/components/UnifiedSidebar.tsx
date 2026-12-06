@@ -3,7 +3,6 @@ import {
   SquarePen,
   ChevronDown,
   ChevronRight,
-  PanelLeftClose,
   Search,
   ArrowUpDown,
   ArrowUp,
@@ -34,14 +33,34 @@ import {
   Bell,
   PictureInPicture2,
   Activity,
+  CheckSquare,
+  LibraryBig,
+  FolderTree,
+  Tags,
   FileSymlink,
   BookmarkPlus,
   Crosshair,
   ChevronsDownUp,
   ChevronsUpDown,
-  CircleHelp
+  CircleHelp,
+  Braces,
+  Database,
+  Puzzle,
+  Wand2,
+  Code,
+  Terminal,
+  Clock,
+  Table as TableIcon
 } from 'lucide-react'
-import type { Folder, NoteSummary, SyncStatus, Tag, VaultStats } from '@shared/types'
+import type {
+  Folder,
+  InstalledPluginRecord,
+  NoteSummary,
+  PluginIconName,
+  SyncStatus,
+  Tag,
+  VaultStats
+} from '@shared/types'
 import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'
 import { formatRelativeTime } from '../utils/format'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
@@ -49,7 +68,6 @@ import {
   Button,
   EmptyState,
   IconButton,
-  Kbd,
   formatShortcut,
   MenuItem,
   MenuSection,
@@ -61,6 +79,7 @@ import { SyncStatusPill } from './SyncStatusPill'
 
 interface UnifiedSidebarProps {
   width: number
+  visible: boolean
   isMac: boolean
   title: string
   folders: Folder[]
@@ -74,8 +93,6 @@ interface UnifiedSidebarProps {
   sortBy: NoteSortBy
   sortDir?: NoteSortDir
   onSelectNav: (sel: NavSelection) => void
-  onCollapseSidebar: () => void
-  onOpenGlobalSearch: () => void
   onFilterTextChange: (val: string) => void
   onSortByChange: (val: NoteSortBy) => void
   onSelectNote: (id: string) => void
@@ -112,6 +129,10 @@ interface UnifiedSidebarProps {
   onOpenDailyNote?: () => void
   onOpenDailyHub?: () => void
   onOpenInsights?: () => void
+  onOpenTasks?: () => void
+  pinnedPlugins?: InstalledPluginRecord[]
+  onOpenPluginCenter?: () => void
+  onOpenPlugin?: (pluginId: string) => void
   onToggleWidget?: () => void
   onOpenSettings: (
     tab?: 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about',
@@ -125,9 +146,72 @@ const SORT_LABELS: Record<NoteSortBy, string> = {
   title: '按标题排序'
 }
 
+function renderSidebarPluginIcon(icon: PluginIconName): React.ReactNode {
+  const cls = 'w-3 h-3 shrink-0'
+  switch (icon) {
+    case 'braces':
+      return <Braces className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
+    case 'database':
+      return <Database className={`${cls} text-accent`} strokeWidth={2} />
+    case 'code':
+      return <Code className={`${cls} text-accent`} strokeWidth={2} />
+    case 'hash':
+      return <Hash className={`${cls} text-warning`} strokeWidth={2} />
+    case 'clock':
+      return <Clock className={`${cls} text-secondary`} strokeWidth={2} />
+    case 'table':
+      return <TableIcon className={`${cls} text-success`} strokeWidth={2} />
+    case 'terminal':
+      return <Terminal className={`${cls} text-secondary`} strokeWidth={2} />
+    case 'file-text':
+      return <FileText className={`${cls} text-secondary`} strokeWidth={2} />
+    case 'sparkles':
+      return <Sparkles className={`${cls} text-accent`} strokeWidth={2} />
+    default:
+      return <Wand2 className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
+  }
+}
+
+interface NavigationItemProps {
+  icon: React.ReactNode
+  label: string
+  active?: boolean
+  count?: number
+  danger?: boolean
+  title?: string
+  expanded?: boolean
+  onClick: () => void
+}
+
+const NavigationItem = React.forwardRef<HTMLButtonElement, NavigationItemProps>(
+  ({ icon, label, active, count, danger, title, expanded, onClick }, ref) => (
+    <button
+      ref={ref}
+      type="button"
+      title={title || label}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      aria-expanded={expanded}
+      data-selected={Boolean(active)}
+      className="mv-navigation-item mv-keyboard-focus"
+      onClick={onClick}
+    >
+      <span className="mv-navigation-icon" aria-hidden="true">{icon}</span>
+      <span className="truncate flex-1 text-left">{label}</span>
+      {count !== undefined && count > 0 && (
+        <span className="mv-navigation-count" data-danger={Boolean(danger)}>
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </button>
+  )
+)
+NavigationItem.displayName = 'NavigationItem'
+
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
   ({
     width,
+    visible,
     isMac,
     title,
     folders,
@@ -141,8 +225,6 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     sortBy,
     sortDir = 'desc',
     onSelectNav,
-    onCollapseSidebar,
-    onOpenGlobalSearch,
     onFilterTextChange,
     onSortByChange,
     onSelectNote,
@@ -179,6 +261,10 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     onOpenDailyNote,
     onOpenDailyHub,
     onOpenInsights,
+    onOpenTasks,
+    pinnedPlugins = [],
+    onOpenPluginCenter,
+    onOpenPlugin,
     onToggleWidget,
     onOpenSettings
   }) => {
@@ -221,6 +307,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+    const [locateRequest, setLocateRequest] = useState(0)
 
     useEffect(() => {
       try {
@@ -330,41 +417,34 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
       setExpandedFolders(next)
     }
 
+    const selectedSummary = notes.find((n) => n.id === selectedNoteId)
+    const selectedFolderId = selectedSummary?.folderId
+    const selectedInList = Boolean(selectedSummary)
+
     const locateActiveNote = () => {
-      if (!selectedNoteId) return
-      const activeSummary = notes.find((n) => n.id === selectedNoteId)
-      if (activeSummary?.folderId) {
-        const ancestors = getFolderAncestorIds(folders, activeSummary.folderId)
-        if (ancestors.length > 0) {
-          setExpandedFolders((prev) => {
-            const next = { ...prev }
-            for (const aid of ancestors) next[aid] = true
-            return next
-          })
-        }
-      }
-      requestAnimationFrame(() => {
-        scrollAreaRef.current
-          ?.querySelector<HTMLElement>(`[data-note-id="${selectedNoteId}"]`)
-          ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      })
+      if (!isTreeView) onSelectNav({ type: 'tree' })
+      setLocateRequest((request) => request + 1)
     }
 
-    // Auto-expand ancestor folders when selecting a note in directory tree view
+    // Reveal notes opened from global search, tabs, links, or the explicit locate action.
     useEffect(() => {
-      if (!isTreeView || !selectedNoteId) return
-      const activeSummary = notes.find((n) => n.id === selectedNoteId)
-      if (!activeSummary?.folderId) return
-      const ancestors = getFolderAncestorIds(folders, activeSummary.folderId)
-      if (ancestors.length === 0) return
-      setExpandedFolders((prev) => {
-        const needsUpdate = ancestors.some((aid) => (prev[aid] ?? true) === false)
-        if (!needsUpdate) return prev
-        const next = { ...prev }
-        for (const aid of ancestors) next[aid] = true
-        return next
-      })
-    }, [isTreeView, selectedNoteId, notes, folders])
+      if (!visible || !isTreeView || !selectedNoteId || !selectedInList) return
+      if (selectedFolderId) {
+        const ancestors = getFolderAncestorIds(folders, selectedFolderId)
+        setExpandedFolders((prev) => {
+          if (!ancestors.some((id) => prev[id] === false)) return prev
+          const next = { ...prev }
+          for (const id of ancestors) next[id] = true
+          return next
+        })
+      }
+      const timer = window.setTimeout(() => {
+        scrollAreaRef.current
+          ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(selectedNoteId)}"]`)
+          ?.scrollIntoView({ block: 'nearest' })
+      }, 240)
+      return () => window.clearTimeout(timer)
+    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, folders, locateRequest])
 
     const submitRenameTag = async () => {
       if (!renamingTagId || !onRenameTag) {
@@ -421,6 +501,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
 
     const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (e.nativeEvent.isComposing || e.keyCode === 229) return
+      if (e.target instanceof Element && e.target.closest('input, textarea, button, [role=button]')) return
       if (visibleOrderedNotes.length === 0) return
       const idx = visibleOrderedNotes.findIndex((n) => n.id === selectedNoteId)
 
@@ -469,6 +550,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           key={note.id}
           data-note-id={note.id}
           data-selected={isSelected}
+          title={note.title || '无标题笔记'}
           draggable={!isTrashView}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-markvault-note', note.id)
@@ -509,9 +591,6 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
             />
           )}
 
-          <span className="hidden group-hover:inline text-caption tabular-nums text-tertiary shrink-0">
-            {formatRelativeTime(note.updatedAt)}
-          </span>
         </div>
       )
     }
@@ -565,7 +644,6 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                   </div>
                 ) : (
                   <div
-                    onClick={() => toggleFolderExpand(folder.id)}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -588,29 +666,24 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                         : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <span className="w-4 h-4 flex items-center justify-center shrink-0 text-tertiary/80 group-hover:text-secondary">
-                      <ChevronRight
-                        className="w-3.5 h-3.5 mv-chevron"
-                        data-open={isExp}
-                        strokeWidth={1.85}
-                      />
-                    </span>
+                    <button
+                      type="button"
+                      title={folder.name}
+                      aria-label={folder.name}
+                      aria-expanded={isExp}
+                      onClick={() => toggleFolderExpand(folder.id)}
+                      className="mv-keyboard-focus flex items-center flex-1 min-w-0 gap-1.5 h-full rounded-md text-left"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.85} />
+                      {isExp ? (
+                        <FolderOpen className="w-4 h-4 shrink-0 text-accent" strokeWidth={1.65} />
+                      ) : (
+                        <FolderIcon className="w-4 h-4 shrink-0 text-secondary" strokeWidth={1.65} />
+                      )}
+                      <span className="truncate flex-1 font-medium">{folder.name}</span>
+                    </button>
 
-                    {isExp ? (
-                      <FolderOpen
-                        className="w-4 h-4 shrink-0 text-accent/80"
-                        strokeWidth={1.65}
-                      />
-                    ) : (
-                      <FolderIcon
-                        className="w-4 h-4 shrink-0 text-secondary/85"
-                        strokeWidth={1.65}
-                      />
-                    )}
-
-                    <span className="truncate flex-1 font-medium">{folder.name}</span>
-
-                    <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                    <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
                       <button
                         type="button"
                         title="在此文件夹新建笔记"
@@ -639,13 +712,13 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                       </button>
                     </div>
 
-                    <span className="group-hover:hidden text-caption tabular-nums text-tertiary pr-1 shrink-0">
+                    <span className="group-hover:hidden group-focus-within:hidden text-caption tabular-nums text-tertiary pr-1 shrink-0">
                       {totalCount}
                     </span>
                   </div>
                 )}
 
-                <div className="mv-accordion" data-open={isExp}>
+                <div className="mv-accordion" data-open={isExp} inert={!isExp}>
                   <div className="mv-accordion-inner">
                     <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
                       {creatingParentId === folder.id && (
@@ -699,383 +772,192 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
     const rootNotes = notesByFolder.get(null) ?? []
     const rootFolders = childrenByParent.get(null) ?? []
 
-    // 4-tab sliding indicator index: 目录(0) · 全部(1) · 收藏(2) · 废纸篓(3)
-    const tabIdx =
-      selection.type === 'tree'
-        ? 0
-        : selection.type === 'all'
-          ? 1
-          : selection.type === 'favorites'
-            ? 2
-            : selection.type === 'trash'
-              ? 3
-              : -1
+    const beginCreateFolder = () => {
+      onSelectNav({ type: 'tree' })
+      setCreatingParentId(null)
+      setNewFolderName('')
+    }
 
     return (
-      <aside
-        style={{ width: `${width}px` }}
-        className="shrink-0 h-full flex flex-col select-none"
-      >
-        {/* Zone 1: Integrated 48px Spatial macOS Titlebar (Vault Switcher + Compose + More + Collapse) */}
-        <div
-          className={`h-12 shrink-0 titlebar-drag flex items-center justify-between gap-1 ${
-            isMac ? 'pl-[78px] pr-2.5' : 'px-3'
-          }`}
-        >
-          <button
-            ref={vaultBtnRef}
-            type="button"
-            onClick={() => setVaultMenuOpen((v) => !v)}
-            className="titlebar-no-drag min-w-0 h-7 px-2 -ml-1 rounded-[8px] flex items-center gap-1.5 text-footnote font-semibold text-primary hover:bg-black/[0.045] dark:hover:bg-white/[0.06] transition-colors active:scale-[0.98]"
-          >
-            <span className="mv-vault-mark w-[19px] h-[19px] text-[10px] font-bold flex items-center justify-center shrink-0 uppercase">
-              {(vaultName || 'M').slice(0, 1)}
-            </span>
-            <span className="truncate">{vaultName}</span>
-            <ChevronDown
-              className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-200 ${
-                vaultMenuOpen ? 'rotate-180 text-primary' : ''
-              }`}
-              strokeWidth={1.85}
-            />
-          </button>
-
-          <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton label="新建笔记" shortcut="Mod+N" className="mv-sidebar-create" onClick={() => onCreateNote()}>
-              <SquarePen className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton
-              ref={composeBtnRef}
-              label="新建文件夹、模板或导入"
-              active={composeMenuOpen}
-              onClick={() => setComposeMenuOpen((v) => !v)}
-            >
-              <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-            <IconButton label="收起侧边栏" shortcut="Mod+\\" onClick={onCollapseSidebar}>
-              <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          </div>
-        </div>
-
-        {/* Zone 2: Modern Airy Control Stack (Elevated Search Capsule + Bento Quick Pills + Borderless Pill Tabs) */}
-        <div className="mv-sidebar-controls space-y-2.5 shrink-0">
-          <div className="flex items-center gap-1">
-            <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-[10px]">
-              <Search
-                className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                strokeWidth={1.75}
-              />
-              <input
-                type="text"
-                aria-label="搜索笔记"
-                value={filterText}
-                onChange={(e) => onFilterTextChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if (e.key === 'Escape') {
-                    e.preventDefault()
-                    if (filterText) onFilterTextChange('')
-                    else e.currentTarget.blur()
-                  } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
-                    e.preventDefault()
-                    onSelectNote(visibleOrderedNotes[0].id)
-                    scrollAreaRef.current?.focus()
-                  } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
-                    e.preventDefault()
-                    onSelectNote(visibleOrderedNotes[0].id)
-                    onFocusEditor()
-                  }
-                }}
-                placeholder="搜索笔记…"
-                className="w-full h-8 pl-8 pr-9 text-footnote bg-transparent text-primary placeholder:text-tertiary select-text"
-              />
-              {filterText ? (
-                <button
-                  type="button"
-                  aria-label="清除搜索"
-                  onClick={() => onFilterTextChange('')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-sm text-tertiary hover:text-primary"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  aria-label="打开全库搜索"
-                  onClick={onOpenGlobalSearch}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2"
-                >
-                  <Kbd keys="Mod+K" isMac={isMac} />
-                </button>
-              )}
-            </div>
-
-            <IconButton
-              ref={tagBtnRef}
-              label="按标签筛选"
-              active={selection.type === 'tag' || tagMenuOpen}
-              onClick={() => setTagMenuOpen((v) => !v)}
-            >
-              <Hash className="w-3.5 h-3.5" strokeWidth={1.85} />
-            </IconButton>
-
-            <IconButton
-              ref={sortBtnRef}
-              label={`排序：${SORT_LABELS[sortBy]}（${sortDir === 'asc' ? '升序' : '降序'}）`}
-              active={sortMenuOpen}
-              onClick={() => setSortMenuOpen((v) => !v)}
-            >
-              <ArrowUpDown className="w-3.5 h-3.5" strokeWidth={1.85} />
-            </IconButton>
-          </div>
-
-          {/* Soft Bento Quick Workspace Pills (no harsh horizontal borders) */}
-          {(onOpenDailyNote || onOpenDailyHub || onOpenInsights) && (
-            <div className="mv-sidebar-shortcuts grid grid-cols-3 gap-0.5">
-              {onOpenDailyNote && (
-                <button
-                  type="button"
-                  title={`打开今日日记 (${formatShortcut('Mod+Shift+D', isMac)})`}
-                  onClick={onOpenDailyNote}
-                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1.5 text-caption font-medium transition-colors"
-                >
-                  <CalendarDays
-                    className="w-3.5 h-3.5 text-accent/80 group-hover:text-accent shrink-0 transition-colors"
-                    strokeWidth={1.85}
-                  />
-                  <span className="truncate">日记</span>
-                </button>
-              )}
-
-              {onOpenDailyHub && (
-                <button
-                  type="button"
-                  title={
-                    dueReminderCount > 0
-                      ? `日程与提醒（${dueReminderCount} 条到期 · ${formatShortcut('Mod+Shift+T', isMac)}）`
-                      : pendingReminderCount > 0
-                        ? `日程与提醒（${pendingReminderCount} 条待办 · ${formatShortcut('Mod+Shift+T', isMac)}）`
-                        : `日程与提醒 (${formatShortcut('Mod+Shift+T', isMac)})`
-                  }
-                  onClick={onOpenDailyHub}
-                  data-due={dueReminderCount > 0}
-                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1 text-caption font-medium transition-colors"
-                >
-                  <Bell
-                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                      dueReminderCount > 0 ? 'text-danger' : 'text-warning/85 group-hover:text-warning'
-                    }`}
-                    strokeWidth={1.85}
-                  />
-                  <span className="truncate">提醒</span>
-                  {(dueReminderCount > 0 || pendingReminderCount > 0) && (
-                    <span
-                      className={`px-1 min-w-[16px] h-[16px] rounded-full inline-flex items-center justify-center text-[10px] font-semibold tabular-nums shrink-0 ${
-                        dueReminderCount > 0
-                          ? 'bg-danger/15 text-danger'
-                          : 'bg-accent/12 text-accent'
-                      }`}
-                    >
-                      {dueReminderCount > 0
-                        ? dueReminderCount > 99
-                          ? '99+'
-                          : dueReminderCount
-                        : pendingReminderCount > 99
-                          ? '99+'
-                          : pendingReminderCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {onOpenInsights && (
-                <button
-                  type="button"
-                  title="知识库看板与任务汇总"
-                  onClick={onOpenInsights}
-                  className="mv-sidebar-shortcut mv-keyboard-focus h-[29px] min-w-0 px-1.5 flex items-center justify-center gap-1.5 text-caption font-medium transition-colors"
-                >
-                  <Activity
-                    className="w-3.5 h-3.5 text-success/80 group-hover:text-success shrink-0 transition-colors"
-                    strokeWidth={1.85}
-                  />
-                  <span className="truncate">看板</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {/* Borderless Soft-Track 4-Tab GPU Sliding Switcher: 目录 · 全部 · 收藏 · 废纸篓 */}
-          <div className="mv-control-track relative grid grid-cols-4 p-[3px] rounded-[10px]">
-            <span
-              aria-hidden="true"
-              style={{
-                width: 'calc((100% - 6px) / 4)',
-                transform: `translateX(${Math.max(0, tabIdx) * 100}%)`
-              }}
-              className={`mv-seg-thumb mv-control-thumb pointer-events-none absolute top-[3px] bottom-[3px] left-[3px] rounded-[7px] ${
-                tabIdx >= 0 ? 'opacity-100' : 'opacity-0'
-              }`}
-            />
-
+      <aside className="mv-library-layout h-full flex select-none" style={{ width: `min(${width}px, 43vw)` }}>
+        <nav className="mv-primary-navigation flex flex-col min-h-0 shrink-0" aria-label="工作台导航">
+          <div className="px-2.5 pt-3 pb-2.5 shrink-0">
             <button
+              ref={vaultBtnRef}
               type="button"
-              onClick={() => onSelectNav({ type: 'tree' })}
-              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
-                selection.type === 'tree'
-                  ? 'text-primary'
-                  : 'text-secondary hover:text-primary'
-              }`}
+              aria-label="切换笔记仓库"
+              aria-expanded={vaultMenuOpen}
+              onClick={() => setVaultMenuOpen((v) => !v)}
+              className="mv-vault-switch mv-keyboard-focus w-full flex items-center gap-2 text-left min-w-0"
             >
-              目录
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectNav({ type: 'all' })}
-              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
-                selection.type === 'all'
-                  ? 'text-primary'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              <span>全部</span>
-              {(stats?.noteCount ?? 0) > 0 && (
-                <span className="tabular-nums text-[10px] opacity-60">
-                  {(stats?.noteCount ?? 0) > 99 ? '99+' : stats?.noteCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectNav({ type: 'favorites' })}
-              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center transition-colors duration-150 active:scale-[0.97] ${
-                selection.type === 'favorites'
-                  ? 'text-primary'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              收藏
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onSelectNav({ type: 'trash' })}
-              className={`relative z-[1] h-[25px] rounded-[7px] text-caption font-medium flex items-center justify-center gap-0.5 transition-colors duration-150 active:scale-[0.97] ${
-                selection.type === 'trash'
-                  ? 'text-primary'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              <span>废纸篓</span>
-              {(stats?.trashCount ?? 0) > 0 && (
-                <span className="tabular-nums text-[10px] opacity-60">
-                  {(stats?.trashCount ?? 0) > 99 ? '99+' : stats?.trashCount}
-                </span>
-              )}
-            </button>
-          </div>
-
-          {/* Contextual Slim Bar (ONLY shown when filtering by tag, in Trash, or when conflicts exist) */}
-          {selection.type === 'tag' && (
-            <div className="flex items-center justify-between px-2 py-1 rounded-md bg-accent-soft text-caption mv-slide-down">
-              <div className="flex items-center gap-1.5 min-w-0 text-accent font-medium">
-                <Hash className="w-3 h-3 shrink-0" strokeWidth={2} />
-                <span className="truncate">{title.replace(/^#/, '')}</span>
-                <span className="tabular-nums opacity-75">{notes.length}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onSelectNav({ type: 'tree' })}
-                className="text-caption text-secondary hover:text-primary px-1 rounded-sm shrink-0"
-              >
-                清除
-              </button>
-            </div>
-          )}
-
-          {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
-            <div className="flex items-center justify-between px-2 py-1 rounded-md bg-subtle text-caption mv-slide-down">
-              <span className="text-secondary tabular-nums">
-                共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记
+              <span className="mv-vault-mark w-7 h-7 text-footnote font-bold flex items-center justify-center shrink-0 uppercase">
+                {(vaultName || 'M').slice(0, 1)}
               </span>
-              <button
-                type="button"
-                disabled={emptyingTrash}
-                onClick={onEmptyTrash}
-                className="text-danger font-medium hover:underline disabled:opacity-50 shrink-0"
-              >
-                {emptyingTrash ? '清空中…' : '清空废纸篓'}
-              </button>
-            </div>
-          )}
-
-          {(stats?.conflictCount ?? 0) > 0 && (
-            <button
-              type="button"
-              onClick={() => onSelectNav({ type: 'conflicts' })}
-              className={`w-full h-7 px-2.5 rounded-lg flex items-center gap-2 text-caption font-medium transition-colors ${
-                selection.type === 'conflicts'
-                  ? 'bg-warning text-white'
-                  : 'bg-warning-soft text-primary hover:opacity-90'
-              }`}
-            >
-              <AlertTriangle
-                className={`w-3.5 h-3.5 shrink-0 ${
-                  selection.type === 'conflicts' ? 'text-white' : 'text-warning'
-                }`}
-                strokeWidth={1.75}
-              />
-              <span className="flex-1 text-left">同步冲突副本</span>
-              <span className="tabular-nums font-semibold">{stats?.conflictCount}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-caption text-tertiary">当前仓库</span>
+                <span className="block truncate text-body font-semibold text-primary">{vaultName}</span>
+              </span>
+              <ChevronDown className="w-3 h-3 text-tertiary shrink-0" strokeWidth={2} />
             </button>
-          )}
-        </div>
-
-        {/* Zone 3: Full-Height Scrollable Workspace (Unified Tree OR Flat Apple Stream) */}
-        <div
-          ref={scrollAreaRef}
-          tabIndex={0}
-          onKeyDown={handleListKeyDown}
-          className="mv-thin-scroll flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
-        >
-          {isTreeView ? (
-            rootFolders.length === 0 &&
-            rootNotes.length === 0 &&
-            creatingParentId === undefined ? (
-              <EmptyState
-                compact
-                icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
-                title="暂无笔记"
-                description="新建笔记或创建文件夹来组织知识"
-                actions={
-                  <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
-                    新建笔记
-                  </Button>
-                }
+          </div>
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-2 pb-2">
+            <section className="mv-navigation-group" aria-label="笔记管理">
+              <h2>笔记管理</h2>
+              <NavigationItem icon={<LibraryBig />} label="全部笔记" active={selection.type === 'all'} count={stats?.noteCount} onClick={() => onSelectNav({ type: 'all' })} />
+              <NavigationItem icon={<FolderTree />} label="文件目录" active={selection.type === 'tree' || selection.type === 'folder'} onClick={() => onSelectNav({ type: 'tree' })} />
+              <NavigationItem icon={<Star />} label="收藏夹" active={selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
+              <NavigationItem ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen((v) => !v)} />
+              <NavigationItem icon={<Trash2 />} label="废纸篓" active={isTrashView} count={stats?.trashCount} onClick={() => onSelectNav({ type: 'trash' })} />
+              {(stats?.conflictCount ?? 0) > 0 && (
+                <NavigationItem icon={<AlertTriangle />} label="同步冲突" active={selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />
+              )}
+            </section>
+            {(onOpenDailyNote || onOpenDailyHub || onOpenTasks || onOpenInsights) && (
+              <section className="mv-navigation-group" aria-label="日程与统计">
+                <h2>日程与统计</h2>
+                {onOpenDailyNote && <NavigationItem icon={<CalendarDays />} label="今日日记" title={`今日日记 (${formatShortcut('Mod+Shift+D', isMac)})`} onClick={onOpenDailyNote} />}
+                {onOpenDailyHub && <NavigationItem icon={<Bell />} label="日程提醒" count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
+                {onOpenTasks && <NavigationItem icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
+                {onOpenInsights && <NavigationItem icon={<Activity />} label="写作统计" onClick={onOpenInsights} />}
+              </section>
+            )}
+            <section className="mv-navigation-group" aria-label="工具">
+              <h2>工具</h2>
+              {onOpenPluginCenter && <NavigationItem icon={<Puzzle />} label="插件中心" onClick={onOpenPluginCenter} />}
+              <NavigationItem icon={<BookmarkPlus />} label="笔记模板" onClick={onOpenTemplates} />
+              <NavigationItem icon={<Upload />} label="导入文件" onClick={onImportAny} />
+              {onToggleWidget && <NavigationItem icon={<PictureInPicture2 />} label="桌面小工具" onClick={onToggleWidget} />}
+            </section>
+            {onOpenPlugin && pinnedPlugins.length > 0 && (
+              <section className="mv-navigation-group" aria-label="常用插件">
+                <h2>常用插件</h2>
+                {pinnedPlugins.map((rec) => (
+                  <NavigationItem
+                    key={rec.manifest.id}
+                    icon={renderSidebarPluginIcon(rec.manifest.icon)}
+                    label={rec.manifest.shortName || rec.manifest.name}
+                    title={rec.manifest.name}
+                    onClick={() => onOpenPlugin(rec.manifest.id)}
+                  />
+                ))}
+              </section>
+            )}
+          </div>
+          <div className="mv-navigation-footer px-2 py-2 shrink-0">
+            <NavigationItem icon={<Settings />} label="偏好设置" onClick={() => onOpenSettings('general', false)} />
+            {onOpenHelp && <NavigationItem icon={<CircleHelp />} label="使用指南" onClick={onOpenHelp} />}
+            <div className="flex px-0.5 pt-1">
+              <SyncStatusPill
+                status={syncStatus}
+                onSyncNow={onSyncNow}
+                onResumeSync={onResumeSync}
+                onOpenSyncSettings={(highlightIssue) => onOpenSettings('sync', highlightIssue)}
+                onOpenSyncLogs={() => (onOpenSyncLogs ? onOpenSyncLogs() : onOpenSettings('sync', false))}
               />
-            ) : (
-              <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
-                {/* Quiet Directory Tree Action Strip (only when folders exist) */}
-                {folders.length > 0 && (
+            </div>
+          </div>
+        </nav>
+
+        <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器">
+          <div className="mv-library-header shrink-0">
+            <div className="flex items-center gap-1.5">
+              <div className="min-w-0 flex-1">
+                <h2 className="mv-library-title truncate" title={title}>{selection.type === 'tree' ? '文件目录' : title}</h2>
+                <p className="text-caption text-tertiary tabular-nums">{notes.length} 篇笔记{filterText.trim() ? ' · 筛选结果' : ''}</p>
+              </div>
+              {selectedNoteId && (
+                <IconButton label="定位当前笔记" onClick={locateActiveNote}>
+                  <Crosshair className="w-4 h-4" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              {selection.type === 'tree' && (
+                <IconButton label="新建文件夹" onClick={beginCreateFolder}>
+                  <FolderPlus className="w-4 h-4" strokeWidth={1.75} />
+                </IconButton>
+              )}
+              <IconButton
+                ref={composeBtnRef}
+                label="新建文件夹、模板或导入"
+                active={composeMenuOpen}
+                onClick={() => setComposeMenuOpen((v) => !v)}
+              >
+                <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
+              </IconButton>
+            </div>
+            <div className="flex items-center gap-1.5 mt-3">
+              <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-lg">
+                <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
+                <input
+                  type="text"
+                  aria-label="筛选当前列表"
+                  value={filterText}
+                  onChange={(e) => onFilterTextChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Escape') {
+                      e.preventDefault()
+                      if (filterText) onFilterTextChange('')
+                      else e.currentTarget.blur()
+                    } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
+                      e.preventDefault()
+                      onSelectNote(visibleOrderedNotes[0].id)
+                      scrollAreaRef.current?.focus()
+                    } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
+                      e.preventDefault()
+                      onSelectNote(visibleOrderedNotes[0].id)
+                      onFocusEditor()
+                    }
+                  }}
+                  placeholder="筛选当前列表…"
+                  className="w-full h-8 pl-8 pr-7 text-footnote bg-transparent text-primary placeholder:text-tertiary select-text"
+                />
+                {filterText && (
+                  <button type="button" aria-label="清除搜索" onClick={() => onFilterTextChange('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 rounded-sm text-tertiary hover:text-primary">
+                    <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </button>
+                )}
+              </div>
+              <IconButton ref={sortBtnRef} label={`排序：${SORT_LABELS[sortBy]}（${sortDir === 'asc' ? '升序' : '降序'}）`} active={sortMenuOpen} onClick={() => setSortMenuOpen((v) => !v)}>
+                <ArrowUpDown className="w-3.5 h-3.5" strokeWidth={1.85} />
+              </IconButton>
+            </div>
+            {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
+              <div className="mt-2.5 flex items-center justify-between gap-1 px-1 text-caption">
+                <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
+                <button type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="text-danger font-medium hover:underline disabled:opacity-50 shrink-0">
+                  {emptyingTrash ? '清空中…' : '清空废纸篓'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Folder tree or filtered note list */}
+          <div
+            ref={scrollAreaRef}
+            tabIndex={0}
+            onKeyDown={handleListKeyDown}
+            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
+          >
+            {isTreeView ? (
+              rootFolders.length === 0 &&
+              rootNotes.length === 0 &&
+              creatingParentId === undefined ? (
+                <EmptyState
+                  compact
+                  icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
+                  title="暂无笔记"
+                  description="新建笔记或创建文件夹来组织知识"
+                  actions={
+                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
+                      新建笔记
+                    </Button>
+                  }
+                />
+              ) : (
+                <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
                   <div className="mv-sidebar-section flex items-center justify-between px-2 pt-1 pb-1 text-caption">
-                    <span className="font-medium">
-                      文件夹 · {folders.length}
-                    </span>
-                    <div className="flex items-center gap-0.5">
-                      {selectedNoteId && (
-                        <button
-                          type="button"
-                          title="定位当前笔记"
-                          aria-label="定位当前笔记"
-                          onClick={locateActiveNote}
-                          className="p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors"
-                        >
-                          <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
-                      )}
+                    <span className="font-medium">文件夹 · {folders.length}</span>
+                    {folders.length > 0 && (
                       <button
                         type="button"
                         title={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'}
@@ -1089,272 +971,205 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
                           <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
                         )}
                       </button>
-                      <button
-                        type="button"
-                        title="新建文件夹"
-                        aria-label="新建文件夹"
-                        onClick={() => {
-                          setCreatingParentId(null)
-                          setNewFolderName('')
+                    )}
+                  </div>
+
+                  {creatingParentId === null && (
+                    <div className="flex items-center gap-1 py-0.5 px-1">
+                      <input
+                        autoFocus
+                        placeholder="新文件夹名称"
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                          if (e.key === 'Enter') void submitCreateFolder()
+                          if (e.key === 'Escape') setCreatingParentId(undefined)
                         }}
-                        className="p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors"
-                      >
-                        <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {creatingParentId === null && (
-                  <div className="flex items-center gap-1 py-0.5 px-1">
-                    <input
-                      autoFocus
-                      placeholder="新文件夹名称"
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                        if (e.key === 'Enter') void submitCreateFolder()
-                        if (e.key === 'Escape') setCreatingParentId(undefined)
-                      }}
-                      className="flex-1 min-w-0 h-7 text-footnote px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
-                    />
-                    <IconButton label="确认" onClick={() => void submitCreateFolder()}>
-                      <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                    </IconButton>
-                    <IconButton label="取消" onClick={() => setCreatingParentId(undefined)}>
-                      <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </IconButton>
-                  </div>
-                )}
-
-                {/* Unified Folder Branches (expand directly to show subfolders & contained notes) */}
-                {renderTreeBranch(null)}
-
-                {/* Root Notes Section (also drop target to move notes out of folders back to root) */}
-                <div
-                  onDragOver={(e) => {
-                    e.preventDefault()
-                    setDragOverFolderId(null)
-                    setDragOverRoot(true)
-                  }}
-                  onDragLeave={(e) => {
-                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                      setDragOverRoot(false)
-                    }
-                  }}
-                  onDrop={(e) => void handleFolderDrop(e, null)}
-                  className={`rounded-lg transition-colors ${
-                    rootFolders.length > 0 ? 'mt-2.5 pt-2 border-t border-separator' : ''
-                  } ${dragOverRoot ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
-                >
-                  {rootFolders.length > 0 && (
-                    <div className="mv-sidebar-section group flex items-center justify-between px-2 pb-1 text-caption">
-                      <span className="font-medium">
-                        根目录{rootNotes.length > 0 ? ` · ${rootNotes.length}` : ''}
-                      </span>
-                      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <button
-                          type="button"
-                          title="新建根文件夹"
-                          aria-label="新建根文件夹"
-                          onClick={() => {
-                            setCreatingParentId(null)
-                            setNewFolderName('')
-                          }}
-                          className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
-                        >
-                          <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
-                        <button
-                          type="button"
-                          title="新建根目录笔记"
-                          aria-label="新建根目录笔记"
-                          onClick={() => onCreateNote(null)}
-                          className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
-                        >
-                          <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
-                      </div>
+                        className="flex-1 min-w-0 h-7 text-footnote px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+                      />
+                      <IconButton label="确认" onClick={() => void submitCreateFolder()}>
+                        <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                      </IconButton>
+                      <IconButton label="取消" onClick={() => setCreatingParentId(undefined)}>
+                        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
                     </div>
                   )}
 
-                  <div className="space-y-0.5">
-                    {rootNotes.map((n) => renderTreeNoteRow(n))}
-                  </div>
-                </div>
+                  {/* Unified Folder Branches (expand directly to show subfolders & contained notes) */}
+                  {renderTreeBranch(null)}
 
-                {/* Quiet Ghost Trigger to Create Folder */}
-                {creatingParentId === undefined && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCreatingParentId(null)
-                      setNewFolderName('')
+                  {/* Root Notes Section (also drop target to move notes out of folders back to root) */}
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      setDragOverFolderId(null)
+                      setDragOverRoot(true)
                     }}
-                    className="mt-2 w-full h-7 px-2 rounded-lg flex items-center gap-1.5 text-caption text-tertiary hover:text-secondary hover:bg-subtle/70 transition-colors"
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverRoot(false)
+                      }
+                    }}
+                    onDrop={(e) => void handleFolderDrop(e, null)}
+                    className={`rounded-lg transition-colors ${
+                      rootFolders.length > 0 ? 'mt-2.5 pt-2 border-t border-separator' : ''
+                    } ${dragOverRoot ? 'bg-accent-soft/70 ring-1 ring-accent/50' : ''}`}
                   >
-                    <FolderPlus className="w-3.5 h-3.5 shrink-0" strokeWidth={1.65} />
-                    <span>新建文件夹</span>
-                  </button>
-                )}
-              </div>
-            )
-          ) : notes.length === 0 ? (
-            <EmptyState
-              compact
-              icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
-              title={
-                filterText.trim()
-                  ? '没有匹配的笔记'
-                  : isTrashView
-                    ? '废纸篓为空'
-                    : selection.type === 'favorites'
-                      ? '暂无收藏笔记'
-                      : '暂无笔记'
-              }
-              description={filterText.trim() ? '换个关键词试试' : undefined}
-              actions={
-                !isTrashView && !filterText.trim() ? (
-                  <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
-                    新建笔记
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : (
-            <div
-              key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
-              className="pt-0.5 mv-view-enter"
-            >
-              {notes.map((note, idx) => {
-                const isSelected = note.id === selectedNoteId
-                const nextSelected = notes[idx + 1]?.id === selectedNoteId
-                const folderName = note.folderId ? folderNameById.get(note.folderId) : null
-                const hasSummary = Boolean(note.summary && note.summary.trim())
-
-                return (
-                  <div key={note.id} className="mv-note-item">
-                    <div
-                      data-note-id={note.id}
-                      data-selected={isSelected}
-                      draggable={!isTrashView}
-                      onDragStart={(e) => {
-                        e.dataTransfer.setData('application/x-markvault-note', note.id)
-                        e.dataTransfer.effectAllowed = 'move'
-                      }}
-                      onClick={() => onSelectNote(note.id)}
-                      onDoubleClick={() => onFocusEditor()}
-                      onContextMenu={(e) => {
-                        e.preventDefault()
-                        setCtxMenu({ note, x: e.clientX, y: e.clientY })
-                      }}
-                      className="mv-sidebar-note relative px-3 py-2.5 rounded-[10px] cursor-pointer transition-colors duration-150 select-none"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {note.isPinned && (
-                          <Pin
-                            className="w-3 h-3 text-accent shrink-0 fill-current"
-                            strokeWidth={1.75}
-                          />
-                        )}
-                        {note.isConflictCopy && (
-                          <AlertTriangle
-                            className="w-3 h-3 text-warning shrink-0"
-                            strokeWidth={1.75}
-                          />
-                        )}
-                        <h3 className="text-footnote font-semibold text-primary truncate flex-1">
-                          {note.title || '无标题笔记'}
-                        </h3>
-                        {note.isFavorite && (
-                          <Star
-                            className="w-3 h-3 text-warning fill-current shrink-0"
-                            strokeWidth={1.75}
-                          />
-                        )}
-                        <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
-                          {formatRelativeTime(note.updatedAt)}
+                    {rootFolders.length > 0 && (
+                      <div className="mv-sidebar-section group flex items-center justify-between px-2 pb-1 text-caption">
+                        <span className="font-medium">
+                          根目录{rootNotes.length > 0 ? ` · ${rootNotes.length}` : ''}
                         </span>
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            title="新建根文件夹"
+                            aria-label="新建根文件夹"
+                            onClick={() => {
+                              setCreatingParentId(null)
+                              setNewFolderName('')
+                            }}
+                            className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
+                          >
+                            <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </button>
+                          <button
+                            type="button"
+                            title="新建根目录笔记"
+                            aria-label="新建根目录笔记"
+                            onClick={() => onCreateNote(null)}
+                            className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
+                          >
+                            <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-0.5">
+                      {rootNotes.map((n) => renderTreeNoteRow(n))}
+                    </div>
+                  </div>
+
+                </div>
+              )
+            ) : notes.length === 0 ? (
+              <EmptyState
+                compact
+                icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
+                title={
+                  filterText.trim()
+                    ? '没有匹配的笔记'
+                    : isTrashView
+                      ? '废纸篓为空'
+                      : selection.type === 'favorites'
+                        ? '暂无收藏笔记'
+                        : '暂无笔记'
+                }
+                description={filterText.trim() ? '换个关键词试试' : undefined}
+                actions={
+                  !isTrashView && !filterText.trim() ? (
+                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
+                      新建笔记
+                    </Button>
+                  ) : undefined
+                }
+              />
+            ) : (
+              <div
+                key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
+                className="pt-0.5 mv-view-enter"
+              >
+                {notes.map((note, idx) => {
+                  const isSelected = note.id === selectedNoteId
+                  const nextSelected = notes[idx + 1]?.id === selectedNoteId
+                  const folderName = note.folderId ? folderNameById.get(note.folderId) : null
+                  const hasSummary = Boolean(note.summary && note.summary.trim())
+
+                  return (
+                    <div key={note.id} className="mv-note-item">
+                      <div
+                        data-note-id={note.id}
+                        data-selected={isSelected}
+                        draggable={!isTrashView}
+                        onDragStart={(e) => {
+                          e.dataTransfer.setData('application/x-markvault-note', note.id)
+                          e.dataTransfer.effectAllowed = 'move'
+                        }}
+                        onClick={() => onSelectNote(note.id)}
+                        onDoubleClick={() => onFocusEditor()}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          setCtxMenu({ note, x: e.clientX, y: e.clientY })
+                        }}
+                        className="mv-sidebar-note relative px-2.5 py-2 rounded-lg cursor-pointer transition-colors duration-150 select-none"
+                      >
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          {note.isPinned && (
+                            <Pin
+                              className="w-3 h-3 text-accent shrink-0 fill-current"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          {note.isConflictCopy && (
+                            <AlertTriangle
+                              className="w-3 h-3 text-warning shrink-0"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          <h3 className="text-footnote font-semibold truncate flex-1">
+                            {note.title || '无标题笔记'}
+                          </h3>
+                          {note.isFavorite && (
+                            <Star
+                              className="w-3 h-3 text-warning fill-current shrink-0"
+                              strokeWidth={1.75}
+                            />
+                          )}
+                          <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
+                            {formatRelativeTime(note.updatedAt)}
+                          </span>
+                        </div>
+
+                        {hasSummary && (
+                          <p className="mt-1 text-caption text-secondary truncate leading-relaxed">
+                            {note.summary}
+                          </p>
+                        )}
+
+                        {(folderName || note.tags.length > 0) && (
+                          <div className="mt-1.5 flex items-center gap-1.5 overflow-hidden text-caption">
+                            {folderName && (
+                              <span className="inline-flex items-center gap-1 text-tertiary truncate max-w-[96px]">
+                                <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
+                                <span className="truncate">{folderName}</span>
+                              </span>
+                            )}
+                            {note.tags.slice(0, 2).map((t) => (
+                              <span
+                                key={t.id}
+                                className="px-1.5 py-[1px] rounded-sm truncate max-w-[76px] bg-subtle border border-separator/60 text-secondary"
+                              >
+                                #{t.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
 
-                      {hasSummary && (
-                        <p className="mt-1 text-caption text-secondary/90 truncate leading-relaxed">
-                          {note.summary}
-                        </p>
-                      )}
-
-                      {(folderName || note.tags.length > 0) && (
-                        <div className="mt-1.5 flex items-center gap-1.5 overflow-hidden text-caption">
-                          {folderName && (
-                            <span className="inline-flex items-center gap-1 text-tertiary truncate max-w-[96px]">
-                              <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
-                              <span className="truncate">{folderName}</span>
-                            </span>
-                          )}
-                          {note.tags.slice(0, 2).map((t) => (
-                            <span
-                              key={t.id}
-                              className="px-1.5 py-[1px] rounded-sm truncate max-w-[76px] bg-subtle border border-separator/60 text-secondary"
-                            >
-                              #{t.name}
-                            </span>
-                          ))}
-                        </div>
+                      {!isSelected && !nextSelected && idx < notes.length - 1 && (
+                        <div className="mx-2.5 h-px bg-separator/60" />
                       )}
                     </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
 
-                    {!isSelected && !nextSelected && idx < notes.length - 1 && (
-                      <div className="mx-2.5 h-px bg-separator/60" />
-                    )}
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Zone 4: Quiet Borderless Spatial Footer Dock */}
-        <div className="mv-sidebar-footer h-11 px-2.5 bg-transparent flex items-center gap-0.5 shrink-0">
-          <SyncStatusPill
-            status={syncStatus}
-            onSyncNow={onSyncNow}
-            onResumeSync={onResumeSync}
-            onOpenSyncSettings={(highlightIssue) => onOpenSettings('sync', highlightIssue)}
-            onOpenSyncLogs={() => (onOpenSyncLogs ? onOpenSyncLogs() : onOpenSettings('sync', false))}
-          />
-
-          {onToggleWidget && (
-            <IconButton
-              label="桌面悬浮小工具"
-              shortcut="Alt+Shift+Space"
-              tooltipSide="top"
-              onClick={onToggleWidget}
-            >
-              <PictureInPicture2 className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          )}
-
-          {onOpenHelp && (
-            <IconButton
-              label="使用指南与快捷键"
-              shortcut="Mod+/"
-              tooltipSide="top"
-              onClick={onOpenHelp}
-            >
-              <CircleHelp className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          )}
-
-          <IconButton
-            label="偏好设置"
-            shortcut="Mod+,"
-            tooltipSide="top"
-            onClick={() => onOpenSettings('general', false)}
-          >
-            <Settings className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-        </div>
+        </section>
 
         {/* Portal: Compose / Folder / Template / Import Menu */}
         <PortalMenu
@@ -1373,11 +1188,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo(
           <MenuItem
             icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
             label="新建文件夹"
-            onSelect={() => {
-              onSelectNav({ type: 'tree' })
-              setCreatingParentId(null)
-              setNewFolderName('')
-            }}
+            onSelect={beginCreateFolder}
           />
           <MenuItem
             icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}

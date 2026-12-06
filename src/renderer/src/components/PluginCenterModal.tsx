@@ -1,0 +1,1068 @@
+import React, { useEffect, useMemo, useState } from 'react'
+import {
+  Braces,
+  Check,
+  Clock,
+  Code,
+  Database,
+  Download,
+  FileText,
+  FolderOpen,
+  Globe,
+  Hash,
+  Link2,
+  Pin,
+  Play,
+  Plus,
+  Puzzle,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Table as TableIcon,
+  Terminal,
+  Trash2,
+  Upload,
+  Wand2
+} from 'lucide-react'
+import type {
+  InstalledPluginRecord,
+  PluginIconName,
+  PluginManifest,
+  PluginRegistrySource,
+  PluginTransformStep
+} from '@shared/types'
+import { Button, formatShortcut, IconButton, SegmentedControl, Sheet, Switch } from '../ui'
+import { executeTransformPlugin, OFFICIAL_PLUGIN_CATALOG } from '../utils/pluginRuntime'
+import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+
+type CenterTab = 'installed' | 'catalog' | 'create'
+type CatalogFilter = 'all' | 'data' | 'developer' | 'web' | 'remote'
+type CreateMode = 'transform' | 'web-tool'
+
+interface PluginCenterModalProps {
+  open: boolean
+  isMac: boolean
+  plugins: InstalledPluginRecord[]
+  onClose: () => void
+  onOpenPlugin: (pluginId: string) => void
+  onToggleEnabled: (pluginId: string, enabled: boolean) => Promise<void>
+  onTogglePinned: (pluginId: string, pinned: boolean) => Promise<void>
+  onInstallFromFile: () => Promise<void>
+  onInstallFromUrl: (url: string) => Promise<boolean>
+  onInstallManifest: (manifest: PluginManifest) => Promise<void>
+  onUninstallPlugin: (pluginId: string) => Promise<void>
+  onExportPlugin: (pluginId: string) => Promise<void>
+  onOpenPluginsDir: () => Promise<void>
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): React.ReactNode {
+  switch (icon) {
+    case 'braces':
+      return <Braces className={className} strokeWidth={1.9} />
+    case 'database':
+      return <Database className={className} strokeWidth={1.9} />
+    case 'code':
+      return <Code className={className} strokeWidth={1.9} />
+    case 'hash':
+      return <Hash className={className} strokeWidth={1.9} />
+    case 'clock':
+      return <Clock className={className} strokeWidth={1.9} />
+    case 'table':
+      return <TableIcon className={className} strokeWidth={1.9} />
+    case 'terminal':
+      return <Terminal className={className} strokeWidth={1.9} />
+    case 'file-text':
+      return <FileText className={className} strokeWidth={1.9} />
+    case 'sparkles':
+      return <Sparkles className={className} strokeWidth={1.9} />
+    default:
+      return <Wand2 className={className} strokeWidth={1.9} />
+  }
+}
+
+function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cls: string } {
+  if (builtin) return { label: '内置自带', cls: 'bg-accent-soft text-accent' }
+  if (rec.kind === 'web-tool') return { label: '在线 Web 插件', cls: 'bg-warning-soft text-warning' }
+  if (rec.kind === 'script') {
+    return {
+      label: 'Boop / JS 沙箱',
+      cls: 'bg-[var(--mv-fill-important-soft)] text-[var(--mv-fill-important)]'
+    }
+  }
+  return { label: '流水线插件', cls: 'bg-success-soft text-success' }
+}
+
+const DEFAULT_CUSTOM_STEPS = JSON.stringify(
+  [
+    { op: 'trimLines' },
+    { op: 'filterEmptyLines' },
+    { op: 'dedupeLines' },
+    { op: 'sqlEscapeQuotes', style: 'double' },
+    { op: 'wrapEachLine', prefix: "'", suffix: "'" },
+    { op: 'joinLines', separator: ', ', chunkPrefix: '(', chunkSuffix: ')' }
+  ],
+  null,
+  2
+)
+
+const CUSTOM_TEMPLATES: Array<{
+  label: string
+  name: string
+  shortName: string
+  desc: string
+  sample: string
+  outputLang: string
+  steps: PluginTransformStep[]
+}> = [
+  {
+    label: 'Excel 列转 SQL IN',
+    name: '自定义 SQL IN 模板',
+    shortName: '自定义IN',
+    desc: '去重、转义单引号并拼接为 SQL IN (...)',
+    sample: "SO001\nSO002\nO'Brien\nSO001",
+    outputLang: 'sql',
+    steps: [
+      { op: 'trimLines' },
+      { op: 'filterEmptyLines' },
+      { op: 'dedupeLines' },
+      { op: 'sqlEscapeQuotes', style: 'double' },
+      { op: 'wrapEachLine', prefix: "'", suffix: "'" },
+      { op: 'joinLines', separator: ', ', chunkPrefix: '(', chunkSuffix: ')' }
+    ]
+  },
+  {
+    label: '正则批量替换',
+    name: '正则批量清洗',
+    shortName: '正则清洗',
+    desc: '按正则提取或替换文本内容',
+    sample: 'ORDER:2026001\nORDER:2026002',
+    outputLang: 'text',
+    steps: [
+      { op: 'trimLines' },
+      { op: 'filterEmptyLines' },
+      { op: 'regexReplace', pattern: '^ORDER:', flags: 'gm', replacement: 'SO-' }
+    ]
+  },
+  {
+    label: 'SQL 模糊 OR 拼接',
+    name: '多单号 LIKE OR 拼接',
+    shortName: 'LIKE OR',
+    desc: '把多行关键词转为 bill_no LIKE ... OR ...',
+    sample: 'K3_001\nK3_002\nK3_003',
+    outputLang: 'sql',
+    steps: [
+      { op: 'trimLines' },
+      { op: 'filterEmptyLines' },
+      { op: 'dedupeLines' },
+      { op: 'sqlEscapeQuotes', style: 'double' },
+      { op: 'wrapEachLine', prefix: "bill_no LIKE '%", suffix: "%'" },
+      { op: 'joinLines', separator: '\n  OR ', chunkPrefix: 'WHERE (\n  ', chunkSuffix: '\n)' }
+    ]
+  }
+]
+
+export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
+  open,
+  isMac,
+  plugins,
+  onClose,
+  onOpenPlugin,
+  onToggleEnabled,
+  onTogglePinned,
+  onInstallFromFile,
+  onInstallFromUrl,
+  onInstallManifest,
+  onUninstallPlugin,
+  onExportPlugin,
+  onOpenPluginsDir,
+  onToast
+}) => {
+  const [tab, setTab] = useState<CenterTab>('installed')
+  const [busyId, setBusyId] = useState<string | null>(null)
+
+  // Online Market & Registry state
+  const [catalogSearch, setCatalogSearch] = useState('')
+  const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('all')
+  const [directUrl, setDirectUrl] = useState('')
+  const [installingUrl, setInstallingUrl] = useState(false)
+  const [registries, setRegistries] = useState<PluginRegistrySource[]>([])
+  const [registryName, setRegistryName] = useState('')
+  const [registryUrl, setRegistryUrl] = useState('')
+  const [remotePlugins, setRemotePlugins] = useState<
+    Array<{ sourceName: string; manifest: PluginManifest }>
+  >([])
+  const [loadingRegistries, setLoadingRegistries] = useState(false)
+
+  // Custom Plugin Builder state
+  const [createMode, setCreateMode] = useState<CreateMode>('transform')
+  const [customName, setCustomName] = useState('')
+  const [customShortName, setCustomShortName] = useState('')
+  const [customDesc, setCustomDesc] = useState('')
+  const [customOutputLang, setCustomOutputLang] = useState('sql')
+  const [customSample, setCustomSample] = useState("SO2026001\nSO2026002\nO'Brien-003")
+  const [customStepsText, setCustomStepsText] = useState(DEFAULT_CUSTOM_STEPS)
+  const [customWebUrl, setCustomWebUrl] = useState('https://')
+
+  const installedIdSet = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins])
+
+  const loadAllRegistries = async (list: PluginRegistrySource[]) => {
+    if (list.length === 0) {
+      setRemotePlugins([])
+      return
+    }
+    setLoadingRegistries(true)
+    const collected: Array<{ sourceName: string; manifest: PluginManifest }> = []
+    for (const reg of list) {
+      try {
+        const res = await window.api.fetchRemotePluginRegistry(reg.url)
+        for (const m of res.plugins) {
+          collected.push({ sourceName: res.registryName || reg.name, manifest: m })
+        }
+      } catch {
+        // Keep loading remaining registries cleanly
+      }
+    }
+    setRemotePlugins(collected)
+    setLoadingRegistries(false)
+  }
+
+  useEffect(() => {
+    if (!open || tab !== 'catalog') return
+    void window.api
+      ?.listPluginRegistries?.()
+      .then((list) => {
+        if (Array.isArray(list)) {
+          setRegistries(list)
+          if (list.length > 0 && remotePlugins.length === 0) {
+            void loadAllRegistries(list)
+          }
+        }
+      })
+      .catch(() => undefined)
+  }, [open, tab])
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase()
+    const officialItems = OFFICIAL_PLUGIN_CATALOG.map((manifest) => ({
+      sourceName: manifest.author,
+      manifest,
+      isRemote: false
+    }))
+    const remoteItems = remotePlugins.map((r) => ({
+      sourceName: r.sourceName,
+      manifest: r.manifest,
+      isRemote: true
+    }))
+    const all = catalogFilter === 'remote' ? remoteItems : [...remoteItems, ...officialItems]
+
+    return all.filter(({ manifest, isRemote }) => {
+      if (catalogFilter === 'data' && manifest.category !== 'data') return false
+      if (catalogFilter === 'developer' && manifest.category !== 'developer') return false
+      if (catalogFilter === 'web' && manifest.kind !== 'web-tool') return false
+      if (catalogFilter === 'remote' && !isRemote) return false
+      if (!q) return true
+      return (
+        manifest.name.toLowerCase().includes(q) ||
+        manifest.description.toLowerCase().includes(q) ||
+        manifest.id.toLowerCase().includes(q)
+      )
+    })
+  }, [catalogSearch, catalogFilter, remotePlugins])
+
+  const customPreview = useMemo(() => {
+    try {
+      const steps = JSON.parse(customStepsText) as PluginTransformStep[]
+      if (!Array.isArray(steps)) return { ok: false as const, error: 'steps 必须是 JSON 数组' }
+      const dummyManifest: PluginManifest = {
+        id: 'custom.preview',
+        name: customName || '预览',
+        version: '1.0.0',
+        author: '自定义',
+        description: customDesc,
+        icon: 'wand',
+        category: 'text',
+        kind: 'transform',
+        steps
+      }
+      return executeTransformPlugin(dummyManifest, customSample)
+    } catch (err) {
+      return {
+        ok: false as const,
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }, [customStepsText, customSample, customName, customDesc])
+
+  const handleInstallDirectUrl = async () => {
+    const url = directUrl.trim()
+    if (!url) return
+    setInstallingUrl(true)
+    try {
+      const ok = await onInstallFromUrl(url)
+      if (ok) setDirectUrl('')
+    } finally {
+      setInstallingUrl(false)
+    }
+  }
+
+  const handleAddRegistry = async () => {
+    const url = registryUrl.trim()
+    if (!url) {
+      onToast?.('请输入线上插件源的 JSON 地址', 'error')
+      return
+    }
+    setLoadingRegistries(true)
+    try {
+      // Validate by fetching first so user gets immediate feedback if URL is unreachable
+      const fetched = await window.api.fetchRemotePluginRegistry(url)
+      const nextRegs = await window.api.addPluginRegistry(
+        registryName.trim() || fetched.registryName || '',
+        url
+      )
+      setRegistries(nextRegs)
+      setRegistryName('')
+      setRegistryUrl('')
+      await loadAllRegistries(nextRegs)
+      onToast?.(`已订阅线上源，拉取到 ${fetched.plugins.length} 个插件`, 'success')
+    } catch (err) {
+      onToast?.(
+        `订阅线上源失败：${err instanceof Error ? err.message : String(err)}`,
+        'error'
+      )
+      setLoadingRegistries(false)
+    }
+  }
+
+  const handleInstallCustom = async (openAfter = true) => {
+    const name = customName.trim()
+    if (!name) {
+      onToast?.('请先填写插件名称', 'error')
+      return
+    }
+
+    const slug =
+      name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || `tool-${Date.now().toString(36)}`
+    const id = `custom.${slug}-${Date.now().toString(36).slice(-4)}`
+
+    let manifest: PluginManifest
+    if (createMode === 'web-tool') {
+      const webUrl = customWebUrl.trim()
+      if (!/^https?:\/\//i.test(webUrl)) {
+        onToast?.('请输入有效的 https:// 在线工具地址', 'error')
+        return
+      }
+      manifest = {
+        id,
+        name,
+        shortName: customShortName.trim() || name.slice(0, 6),
+        version: '1.0.0',
+        author: '我的在线工具',
+        description: customDesc.trim() || `内嵌在线工具：${webUrl}`,
+        icon: 'sparkles',
+        category: 'developer',
+        kind: 'web-tool',
+        compatibility: 'web-app',
+        webUrl
+      }
+    } else {
+      let steps: PluginTransformStep[]
+      try {
+        const parsed = JSON.parse(customStepsText)
+        if (!Array.isArray(parsed) || parsed.length === 0) {
+          onToast?.('steps 必须包含至少 1 个步骤', 'error')
+          return
+        }
+        steps = parsed as PluginTransformStep[]
+      } catch {
+        onToast?.('处理步骤 JSON 格式有误，请检查', 'error')
+        return
+      }
+      manifest = {
+        id,
+        name,
+        shortName: customShortName.trim() || name.slice(0, 6),
+        version: '1.0.0',
+        author: '我的插件',
+        description: customDesc.trim() || '自定义文本转换插件',
+        icon: 'wand',
+        category: 'data',
+        kind: 'transform',
+        compatibility: 'markvault',
+        sampleInput: customSample,
+        outputLanguage: customOutputLang,
+        steps
+      }
+    }
+
+    setBusyId('custom-create')
+    try {
+      await onInstallManifest(manifest)
+      setCustomName('')
+      setCustomShortName('')
+      setCustomDesc('')
+      if (openAfter) {
+        onClose()
+        onOpenPlugin(manifest.id)
+      } else {
+        setTab('installed')
+      }
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const headerExtra = (
+    <div className="flex items-center gap-2">
+      <PluginQuickSwitcher
+        plugins={plugins}
+        activeId="plugin-center"
+        onSwitchPlugin={onOpenPlugin}
+      />
+      <SegmentedControl<CenterTab>
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'installed', label: `已安装 (${plugins.length})` },
+          { value: 'catalog', label: '插件市场' },
+          { value: 'create', label: '新建 / 接入' }
+        ]}
+      />
+    </div>
+  )
+
+  return (
+    <Sheet
+      open={open}
+      title="插件中心"
+      subtitle="内置常用开发工具，支持在线插件源、GitHub/Boop 社区 .js 脚本直装与在线 Web 工具接入"
+      icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
+      widthClass="max-w-[1000px] w-[90vw]"
+      heightClass="h-[82vh]"
+      closeOnBackdrop={false}
+      preventEscInEditable
+      maximizable
+      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
+      headerExtra={headerExtra}
+      onClose={onClose}
+    >
+      <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
+        {/* Tab 1: Installed Plugins */}
+        {tab === 'installed' && (
+          <>
+            <div className="shrink-0 px-5 py-3 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+              <div className="text-caption text-secondary">
+                已启用{' '}
+                <span className="font-semibold text-primary tabular-nums">
+                  {plugins.filter((p) => p.enabled).length}
+                </span>{' '}
+                个插件 · 可在顶部栏「插件 ▾」或侧边栏一键打开
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  onClick={() => void onOpenPluginsDir()}
+                >
+                  插件目录
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  onClick={() => setTab('catalog')}
+                >
+                  在线安装 / 市场
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  onClick={() => void onInstallFromFile()}
+                >
+                  本地安装 (.json / .js)
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-3">
+              {plugins.map((record) => {
+                const { manifest } = record
+                const badge = getKindBadge(manifest, record.builtin)
+                return (
+                  <div
+                    key={manifest.id}
+                    className={`p-4 rounded-[12px] border transition-all ${
+                      record.enabled
+                        ? 'bg-window dark:bg-elevated/60 border-separator/80 shadow-card'
+                        : 'bg-subtle/40 border-separator/50 opacity-70'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <div className="flex items-start gap-3 min-w-0">
+                        <div
+                          className={`w-10 h-10 rounded-[11px] flex items-center justify-center shrink-0 ${
+                            record.enabled
+                              ? 'bg-accent-soft text-accent'
+                              : 'bg-subtle text-tertiary'
+                          }`}
+                        >
+                          {renderPluginIcon(manifest.icon, 'w-5 h-5')}
+                        </div>
+
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h3 className="text-body font-semibold text-primary">{manifest.name}</h3>
+                            <span className="text-[10.5px] font-mono text-tertiary">
+                              v{manifest.version}
+                            </span>
+                            <span
+                              className={`px-1.5 py-[1px] rounded-full text-[10.5px] font-medium ${badge.cls}`}
+                            >
+                              {badge.label}
+                            </span>
+                            {manifest.shortcut && (
+                              <span className="px-1.5 py-[1px] rounded bg-subtle text-[10.5px] font-mono text-secondary">
+                                {formatShortcut(manifest.shortcut, isMac)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-caption text-secondary leading-relaxed">
+                            {manifest.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={!record.enabled}
+                          icon={<Play className="w-3 h-3 fill-current" strokeWidth={2} />}
+                          onClick={() => {
+                            onClose()
+                            onOpenPlugin(manifest.id)
+                          }}
+                        >
+                          打开
+                        </Button>
+
+                        <IconButton
+                          label={record.pinned ? '从侧边栏取消固定' : '固定到侧边栏快捷区'}
+                          active={record.pinned && record.enabled}
+                          disabled={!record.enabled}
+                          onClick={() => void onTogglePinned(manifest.id, !record.pinned)}
+                        >
+                          <Pin
+                            className={`w-3.5 h-3.5 ${record.pinned ? 'fill-current' : ''}`}
+                            strokeWidth={1.85}
+                          />
+                        </IconButton>
+
+                        {!record.builtin && (
+                          <>
+                            <IconButton
+                              label="导出为 .mvplugin.json"
+                              onClick={() => void onExportPlugin(manifest.id)}
+                            >
+                              <Download className="w-3.5 h-3.5" strokeWidth={1.85} />
+                            </IconButton>
+                            <IconButton
+                              label="卸载插件"
+                              danger
+                              onClick={() => void onUninstallPlugin(manifest.id)}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                            </IconButton>
+                          </>
+                        )}
+
+                        <Switch
+                          checked={record.enabled}
+                          onChange={(next) => void onToggleEnabled(manifest.id, next)}
+                          aria-label={`启用或停用 ${manifest.name}`}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </>
+        )}
+
+        {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
+        {tab === 'catalog' && (
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
+            {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
+            <div className="p-3.5 rounded-[12px] border border-separator/80 bg-list/50 dark:bg-sidebar/35 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 text-caption font-semibold text-primary">
+                  <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
+                  <span>从在线链接直接安装（支持 .mvplugin.json 与 GitHub/Boop 社区 .js 脚本）</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateMode('web-tool')
+                    setTab('create')
+                  }}
+                  className="text-caption text-accent hover:underline font-medium"
+                >
+                  + 接入任意在线 Web 工具网址
+                </button>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={directUrl}
+                  onChange={(e) => setDirectUrl(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Enter') void handleInstallDirectUrl()
+                  }}
+                  placeholder="粘贴 GitHub / Gitee / HTTP 链接（如 https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js）"
+                  className="flex-1 min-w-0 h-8 px-3 rounded-[8px] bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                />
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!directUrl.trim() || installingUrl}
+                  icon={<Download className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  onClick={() => void handleInstallDirectUrl()}
+                >
+                  {installingUrl ? '拉取安装中…' : 'URL 安装'}
+                </Button>
+              </div>
+
+              {/* Remote Registry Subscriptions */}
+              <div className="pt-2 border-t border-separator/50 flex items-center gap-2 flex-wrap">
+                <span className="text-[11px] font-medium text-tertiary shrink-0">订阅线上插件源:</span>
+                <input
+                  type="text"
+                  value={registryName}
+                  onChange={(e) => setRegistryName(e.target.value)}
+                  placeholder="源名称（可选）"
+                  className="w-28 h-7 px-2 rounded-md bg-window border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent select-text"
+                />
+                <input
+                  type="text"
+                  value={registryUrl}
+                  onChange={(e) => setRegistryUrl(e.target.value)}
+                  placeholder="输入远程 registry.json 地址（支持 GitHub / Gitee / 内网）"
+                  className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
+                />
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!registryUrl.trim() || loadingRegistries}
+                  onClick={() => void handleAddRegistry()}
+                >
+                  添加源
+                </Button>
+                {registries.length > 0 && (
+                  <IconButton
+                    label="刷新已订阅的线上插件源"
+                    onClick={() => void loadAllRegistries(registries)}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${loadingRegistries ? 'animate-spin' : ''}`}
+                      strokeWidth={1.85}
+                    />
+                  </IconButton>
+                )}
+              </div>
+
+              {registries.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {registries.map((reg) => (
+                    <span
+                      key={reg.id}
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-[11px] text-secondary"
+                    >
+                      <Globe className="w-3 h-3 text-accent" strokeWidth={1.8} />
+                      <span>{reg.name}</span>
+                      <button
+                        type="button"
+                        title="移除此插件源"
+                        onClick={async () => {
+                          const next = await window.api.removePluginRegistry(reg.id)
+                          setRegistries(next)
+                          await loadAllRegistries(next)
+                        }}
+                        className="text-tertiary hover:text-danger"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Filter & Search Row */}
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
+                {(
+                  [
+                    { id: 'all', label: `全部 (${OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
+                    { id: 'data', label: 'SQL / 数据' },
+                    { id: 'developer', label: '开发效率' },
+                    { id: 'web', label: '在线 Web 工具' },
+                    ...(remotePlugins.length > 0
+                      ? [{ id: 'remote' as const, label: `线上订阅 (${remotePlugins.length})` }]
+                      : [])
+                  ] as Array<{ id: CatalogFilter; label: string }>
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setCatalogFilter(f.id)}
+                    className={`h-7 px-2.5 rounded-[8px] text-caption font-medium transition-colors ${
+                      catalogFilter === f.id
+                        ? 'bg-accent text-on-accent'
+                        : 'bg-subtle text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative w-56">
+                <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={catalogSearch}
+                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  placeholder="搜索插件名称或功能…"
+                  className="w-full h-7 pl-7 pr-2.5 rounded-[8px] bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-caption text-primary focus:outline-none select-text"
+                />
+              </div>
+            </div>
+
+            {/* Catalog Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredCatalog.map(({ manifest: item, sourceName }) => {
+                const installed = installedIdSet.has(item.id)
+                const installing = busyId === item.id
+                const badge = getKindBadge(item, false)
+                return (
+                  <div
+                    key={item.id}
+                    className="p-4 rounded-[12px] border border-separator/80 bg-window dark:bg-elevated/55 shadow-card flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-9 h-9 rounded-[10px] bg-accent-soft/80 text-accent flex items-center justify-center shrink-0">
+                        {renderPluginIcon(item.icon, 'w-4 h-4')}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <h4 className="text-body font-semibold text-primary truncate">
+                            {item.name}
+                          </h4>
+                          <span
+                            className={`px-1.5 py-[0.5px] rounded-full text-[10px] font-medium ${badge.cls}`}
+                          >
+                            {badge.label}
+                          </span>
+                        </div>
+                        <p className="text-caption text-secondary leading-relaxed">
+                          {item.description}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1.5 border-t border-separator/45">
+                      <span className="text-[11px] text-tertiary truncate">
+                        v{item.version} · {sourceName}
+                      </span>
+
+                      {installed ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-caption text-success font-medium">
+                            <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                            已安装
+                          </span>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              onClose()
+                              onOpenPlugin(item.id)
+                            }}
+                          >
+                            打开
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          disabled={installing}
+                          icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                          onClick={async () => {
+                            setBusyId(item.id)
+                            try {
+                              await onInstallManifest(item)
+                            } finally {
+                              setBusyId(null)
+                            }
+                          }}
+                        >
+                          {installing ? '安装中…' : '安装'}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Tab 3: Create Custom Transform Plugin OR Embed Online Web Tool */}
+        {tab === 'create' && (
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('transform')}
+                  className={`h-7 px-3 rounded-[8px] text-caption font-medium transition-colors ${
+                    createMode === 'transform'
+                      ? 'bg-accent text-on-accent'
+                      : 'bg-window border border-separator/75 text-secondary hover:text-primary'
+                  }`}
+                >
+                  自定义文本转换插件
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCreateMode('web-tool')}
+                  className={`h-7 px-3 rounded-[8px] text-caption font-medium transition-colors inline-flex items-center gap-1 ${
+                    createMode === 'web-tool'
+                      ? 'bg-accent text-on-accent'
+                      : 'bg-window border border-separator/75 text-secondary hover:text-primary'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <span>接入在线 Web 工具网址</span>
+                </button>
+              </div>
+              <span className="text-[11px] text-tertiary">
+                创建后自动保存到本地插件目录并固定到顶部栏/侧边栏
+              </span>
+            </div>
+
+            {createMode === 'web-tool' ? (
+              <div className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4">
+                <p className="text-caption text-secondary leading-relaxed">
+                  把任意在线效率网站或团队内部工具（如 Excalidraw、CyberChef、Transform.tools、公司内网工具等）封装成一个 MarkVault 插件，直接在顶部栏「插件 ▾」中弹窗打开。
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="space-y-1">
+                    <span className="text-caption text-secondary">插件名称 *</span>
+                    <input
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      placeholder="如：CyberChef 编解码"
+                      className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    />
+                  </label>
+                  <label className="space-y-1">
+                    <span className="text-caption text-secondary">快捷简称</span>
+                    <input
+                      type="text"
+                      value={customShortName}
+                      onChange={(e) => setCustomShortName(e.target.value)}
+                      placeholder="如：CyberChef"
+                      className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    />
+                  </label>
+                </div>
+                <label className="block space-y-1">
+                  <span className="text-caption text-secondary">工具网址 (https:// 或 localhost) *</span>
+                  <input
+                    type="text"
+                    value={customWebUrl}
+                    onChange={(e) => setCustomWebUrl(e.target.value)}
+                    placeholder="https://transform.tools/"
+                    className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-caption text-secondary">简短描述</span>
+                  <input
+                    type="text"
+                    value={customDesc}
+                    onChange={(e) => setCustomDesc(e.target.value)}
+                    placeholder="说明用途，方便搜索"
+                    className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                  />
+                </label>
+                <div className="flex items-center gap-2 pt-2">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busyId === 'custom-create'}
+                    icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                    onClick={() => void handleInstallCustom(true)}
+                  >
+                    安装并立即打开
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busyId === 'custom-create'}
+                    onClick={() => void handleInstallCustom(false)}
+                  >
+                    仅安装
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                <div className="w-[54%] min-w-0 h-full overflow-y-auto mv-thin-scroll p-5 border-r border-separator/65 space-y-3.5">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <span className="text-caption font-semibold text-secondary">快速套用模板</span>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      {CUSTOM_TEMPLATES.map((tpl) => (
+                        <button
+                          key={tpl.label}
+                          type="button"
+                          onClick={() => {
+                            setCustomName(tpl.name)
+                            setCustomShortName(tpl.shortName)
+                            setCustomDesc(tpl.desc)
+                            setCustomSample(tpl.sample)
+                            setCustomOutputLang(tpl.outputLang)
+                            setCustomStepsText(JSON.stringify(tpl.steps, null, 2))
+                          }}
+                          className="h-6 px-2 rounded-md bg-subtle hover:bg-accent-soft hover:text-accent text-[11px] font-medium text-secondary transition-colors"
+                        >
+                          {tpl.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <label className="space-y-1">
+                      <span className="text-caption text-secondary">插件名称 *</span>
+                      <input
+                        type="text"
+                        value={customName}
+                        onChange={(e) => setCustomName(e.target.value)}
+                        placeholder="如：ERP 单号转 SQL"
+                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-caption text-secondary">侧边栏简称</span>
+                      <input
+                        type="text"
+                        value={customShortName}
+                        onChange={(e) => setCustomShortName(e.target.value)}
+                        placeholder="如：单号SQL"
+                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <label className="col-span-2 space-y-1">
+                      <span className="text-caption text-secondary">功能说明</span>
+                      <input
+                        type="text"
+                        value={customDesc}
+                        onChange={(e) => setCustomDesc(e.target.value)}
+                        placeholder="简短描述此插件的转换用途"
+                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-caption text-secondary">输出语言</span>
+                      <select
+                        value={customOutputLang}
+                        onChange={(e) => setCustomOutputLang(e.target.value)}
+                        className="w-full h-8 px-2 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none"
+                      >
+                        <option value="sql">SQL</option>
+                        <option value="json">JSON</option>
+                        <option value="text">纯文本</option>
+                        <option value="markdown">Markdown</option>
+                      </select>
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1">
+                    <span className="text-caption text-secondary">转换流水线步骤 (JSON steps)</span>
+                    <textarea
+                      value={customStepsText}
+                      onChange={(e) => setCustomStepsText(e.target.value)}
+                      spellCheck={false}
+                      rows={9}
+                      className="w-full p-2.5 rounded-[9px] bg-[var(--mv-code-card-bg)] border border-separator/80 focus:border-accent font-mono text-[12px] leading-[19px] text-primary focus:outline-none select-text"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-end gap-2 pt-1">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busyId === 'custom-create' || !customPreview.ok}
+                      onClick={() => void handleInstallCustom(false)}
+                    >
+                      仅安装
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={busyId === 'custom-create' || !customPreview.ok}
+                      icon={<Plus className="w-3.5 h-3.5" strokeWidth={2} />}
+                      onClick={() => void handleInstallCustom(true)}
+                    >
+                      安装并立即使用
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="flex-1 min-w-0 h-full flex flex-col p-5 space-y-3 bg-list/30 dark:bg-sidebar/20">
+                  <div className="text-caption font-semibold text-secondary">实时试运行预览</div>
+                  <label className="flex-1 min-h-0 flex flex-col space-y-1">
+                    <span className="text-[11px] text-tertiary">测试输入</span>
+                    <textarea
+                      value={customSample}
+                      onChange={(e) => setCustomSample(e.target.value)}
+                      spellCheck={false}
+                      className="flex-1 min-h-[110px] w-full p-2.5 rounded-[9px] bg-window border border-separator/80 font-mono text-[12px] leading-[19px] text-primary resize-none focus:outline-none focus:border-accent select-text"
+                    />
+                  </label>
+
+                  <div className="flex-1 min-h-0 flex flex-col space-y-1">
+                    <span className="text-[11px] text-tertiary">实时输出</span>
+                    <div
+                      className={`flex-1 min-h-[110px] p-2.5 rounded-[9px] border font-mono text-[12px] leading-[19px] overflow-auto mv-thin-scroll whitespace-pre-wrap select-text ${
+                        customPreview.ok
+                          ? 'bg-[var(--mv-code-card-bg)] border-separator/80 text-primary'
+                          : 'bg-danger-soft/50 border-danger/40 text-danger'
+                      }`}
+                    >
+                      {customPreview.ok ? customPreview.output : `语法或执行错误：${customPreview.error}`}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </Sheet>
+  )
+}

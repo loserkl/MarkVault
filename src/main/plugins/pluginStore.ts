@@ -1,0 +1,672 @@
+import fs from 'fs'
+import path from 'path'
+import type {
+  InstalledPluginRecord,
+  PluginCategory,
+  PluginCompatibility,
+  PluginIconName,
+  PluginManifest,
+  PluginRegistrySource,
+  PluginTransformStep,
+  RemoteRegistryFetchResult
+} from '../../shared/types'
+
+const VALID_ICONS = new Set<PluginIconName>([
+  'braces',
+  'database',
+  'code',
+  'wand',
+  'hash',
+  'clock',
+  'table',
+  'terminal',
+  'file-text',
+  'sparkles'
+])
+
+const VALID_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])
+
+const VALID_OPS = new Set<PluginTransformStep['op']>([
+  'trimLines',
+  'filterEmptyLines',
+  'dedupeLines',
+  'sortLines',
+  'splitToLines',
+  'extractColumn',
+  'regexReplace',
+  'sqlEscapeQuotes',
+  'wrapEachLine',
+  'joinLines',
+  'wrapAll',
+  'changeCase',
+  'jsonFormat',
+  'jsonMinify',
+  'urlEncode',
+  'urlDecode',
+  'base64Encode',
+  'base64Decode'
+])
+
+export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
+  {
+    id: 'builtin.json-workbench',
+    name: 'JSON 工具',
+    shortName: 'JSON',
+    version: '1.0.0',
+    author: 'MarkVault',
+    description:
+      '实时 JSON 格式化、压缩、Key 排序、智能修复、去转义与交互式节点树（支持 JSONPath 复制与内嵌 JSON 展开）',
+    icon: 'braces',
+    category: 'developer',
+    kind: 'builtin-ui',
+    compatibility: 'markvault',
+    shortcut: 'Mod+Shift+J',
+    outputLanguage: 'json'
+  },
+  {
+    id: 'builtin.sql-escape',
+    name: 'SQL IN / 列转义',
+    shortName: 'SQL IN',
+    version: '1.0.0',
+    author: 'MarkVault',
+    description:
+      '将 Excel / TXT 复制的一列数据一键转义为 SQL IN (...)、带字段名 WHERE IN、Oracle/MySQL 自动分批 IN、JSON 数组或反向提取',
+    icon: 'database',
+    category: 'data',
+    kind: 'builtin-ui',
+    compatibility: 'markvault',
+    shortcut: 'Mod+Shift+E',
+    outputLanguage: 'sql'
+  },
+  {
+    id: 'builtin.dev-toolbox',
+    name: '时间 / 编码 / 正则 / Diff',
+    shortName: '开发工具箱',
+    version: '1.0.0',
+    author: 'MarkVault',
+    description:
+      '高频开发瑞士军刀：Unix 时间戳批量互转、URL/Base64/Unicode/HTML 编解码、正则实时高亮与批量提取、文本逐行 Diff 对比',
+    icon: 'clock',
+    category: 'developer',
+    kind: 'builtin-ui',
+    compatibility: 'markvault',
+    shortcut: 'Mod+Shift+U',
+    outputLanguage: 'text'
+  }
+]
+
+interface PluginStateEntry {
+  enabled: boolean
+  pinned: boolean
+}
+
+interface PluginStateFile {
+  version: 1
+  states: Record<string, PluginStateEntry>
+  registries: PluginRegistrySource[]
+}
+
+interface StoredExternalPlugin {
+  manifest: PluginManifest
+  installedAt: number
+}
+
+const BUILTIN_ID_SET = new Set(BUILTIN_PLUGIN_MANIFESTS.map((m) => m.id))
+
+/**
+ * Normalizes GitHub / Gitee web file URLs (e.g. github.com/user/repo/blob/main/foo.js)
+ * into their direct raw download URLs so users can paste normal browser links directly.
+ */
+export function normalizeRemotePluginUrl(inputUrl: string): string {
+  const trimmed = inputUrl.trim()
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('请输入有效的 http:// 或 https:// 插件链接')
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('仅支持 http:// 或 https:// 协议链接')
+  }
+
+  // github.com/{owner}/{repo}/blob/{branch}/{path} -> raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}
+  if (parsed.hostname === 'github.com') {
+    const m = /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(parsed.pathname)
+    if (m) {
+      return `https://raw.githubusercontent.com/${m[1]}/${m[2]}/${m[3]}`
+    }
+  }
+  // gitee.com/{owner}/{repo}/blob/{branch}/{path} -> gitee.com/{owner}/{repo}/raw/{branch}/{path}
+  if (parsed.hostname === 'gitee.com') {
+    const m = /^\/([^/]+)\/([^/]+)\/blob\/(.+)$/.exec(parsed.pathname)
+    if (m) {
+      return `https://gitee.com/${m[1]}/${m[2]}/raw/${m[3]}`
+    }
+  }
+  return trimmed
+}
+
+function assertSafeWebUrl(rawUrl: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl.trim())
+  } catch {
+    throw new Error('在线工具地址必须是有效的 URL（如 https://excalidraw.com）')
+  }
+  const isHttps = parsed.protocol === 'https:'
+  const isLocalHttp =
+    parsed.protocol === 'http:' &&
+    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')
+  if (!isHttps && !isLocalHttp) {
+    throw new Error('在线工具插件仅支持 https:// 或本机 localhost 地址')
+  }
+  return parsed.toString()
+}
+
+/**
+ * Parses a Boop-format community JS script (`/** { "api": 1, "name": "...", ... } **\/ function main(state) { ... }`)
+ * or a plain JS transform script (`function transform(input) { ... }`) into a MarkVault script PluginManifest.
+ */
+export function parseBoopOrJsScriptToManifest(
+  scriptSource: string,
+  hintNameOrUrl?: string
+): PluginManifest {
+  const code = scriptSource.replace(/^\uFEFF/, '').trim()
+  if (!code) throw new Error('脚本内容为空')
+  if (code.length > 128 * 1024) throw new Error('脚本文件过大（最大支持 128 KB）')
+
+  let meta: Record<string, unknown> = {}
+  // Match Boop metadata header: /** { ... } **/
+  const boopHeader = /\/\*\*[\s\S]*?(\{[\s\S]*?\})[\s\S]*?\*\*\//.exec(code)
+  if (boopHeader) {
+    try {
+      const parsed = JSON.parse(boopHeader[1])
+      if (parsed && typeof parsed === 'object') {
+        meta = parsed as Record<string, unknown>
+      }
+    } catch {
+      // Fall back to filename hints if header JSON is relaxed
+    }
+  }
+
+  const baseFile = hintNameOrUrl
+    ? path
+        .basename(hintNameOrUrl.split('?')[0])
+        .replace(/\.(mvplugin\.json|json|js|mjs)$/i, '')
+    : 'custom-script'
+
+  const rawName =
+    typeof meta.name === 'string' && meta.name.trim() ? meta.name.trim() : baseFile || '社区脚本插件'
+  const slug =
+    baseFile
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '') || `script-${Date.now().toString(36)}`
+  const id = `script.${slug.slice(0, 48)}`
+
+  const hasMainOrTransform =
+    /\bfunction\s+(?:main|transform)\s*\(/.test(code) ||
+    /\b(?:const|let|var)\s+(?:main|transform)\s*=/.test(code)
+  if (!hasMainOrTransform) {
+    throw new Error('脚本必须定义 Boop 兼容的 function main(state) 或 function transform(input)')
+  }
+
+  return validateExternalManifest({
+    id,
+    name: rawName.slice(0, 48),
+    shortName: rawName.slice(0, 8),
+    version: typeof meta.version === 'string' ? meta.version : '1.0.0',
+    author: typeof meta.author === 'string' ? meta.author : '社区脚本 (Boop 兼容)',
+    description:
+      typeof meta.description === 'string' && meta.description.trim()
+        ? meta.description.trim()
+        : '通过安全沙箱运行的第三方 JavaScript / Boop 文本转换脚本',
+    icon: 'code',
+    category: 'developer',
+    kind: 'script',
+    compatibility: 'boop-js',
+    outputLanguage: 'text',
+    scriptCode: code,
+    sourceUrl: hintNameOrUrl && /^https?:\/\//i.test(hintNameOrUrl) ? hintNameOrUrl : undefined
+  })
+}
+
+export function validateExternalManifest(raw: unknown): PluginManifest {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('插件文件必须是 JSON 对象')
+  }
+  const obj = raw as Record<string, unknown>
+
+  const id = typeof obj.id === 'string' ? obj.id.trim() : ''
+  if (!id || !/^[a-zA-Z0-9._-]{2,64}$/.test(id)) {
+    throw new Error('插件 id 无效（需为 2-64 位字母、数字、点、短横线或下划线）')
+  }
+  if (BUILTIN_ID_SET.has(id) || id.startsWith('builtin.')) {
+    throw new Error(`插件 id 不能与内置插件冲突：${id}`)
+  }
+
+  const name = typeof obj.name === 'string' ? obj.name.trim() : ''
+  if (!name || name.length > 48) {
+    throw new Error('插件名称不能为空且不超过 48 个字符')
+  }
+
+  const shortName =
+    typeof obj.shortName === 'string' && obj.shortName.trim()
+      ? obj.shortName.trim().slice(0, 12)
+      : name.slice(0, 8)
+  const version =
+    typeof obj.version === 'string' && obj.version.trim() ? obj.version.trim().slice(0, 24) : '1.0.0'
+  const author =
+    typeof obj.author === 'string' && obj.author.trim() ? obj.author.trim().slice(0, 40) : '自定义'
+  const description =
+    typeof obj.description === 'string' ? obj.description.trim().slice(0, 240) : ''
+
+  const icon: PluginIconName =
+    typeof obj.icon === 'string' && VALID_ICONS.has(obj.icon as PluginIconName)
+      ? (obj.icon as PluginIconName)
+      : 'wand'
+
+  const category: PluginCategory =
+    typeof obj.category === 'string' && VALID_CATEGORIES.has(obj.category as PluginCategory)
+      ? (obj.category as PluginCategory)
+      : 'text'
+
+  const rawKind = obj.kind ?? 'transform'
+  if (rawKind !== 'transform' && rawKind !== 'script' && rawKind !== 'web-tool') {
+    throw new Error(`不支持的外部插件类型：${String(rawKind)}`)
+  }
+
+  const base: PluginManifest = {
+    id,
+    name,
+    shortName,
+    version,
+    author,
+    description,
+    icon,
+    category,
+    kind: rawKind,
+    compatibility:
+      obj.compatibility === 'boop-js' || obj.compatibility === 'web-app'
+        ? (obj.compatibility as PluginCompatibility)
+        : rawKind === 'script'
+          ? 'boop-js'
+          : rawKind === 'web-tool'
+            ? 'web-app'
+            : 'markvault',
+    sampleInput: typeof obj.sampleInput === 'string' ? obj.sampleInput.slice(0, 16000) : undefined,
+    outputLanguage:
+      typeof obj.outputLanguage === 'string' ? obj.outputLanguage.trim().slice(0, 24) : 'text',
+    sourceUrl: typeof obj.sourceUrl === 'string' ? obj.sourceUrl.trim().slice(0, 500) : undefined
+  }
+
+  if (rawKind === 'transform') {
+    if (!Array.isArray(obj.steps) || obj.steps.length === 0) {
+      throw new Error('插件必须包含至少 1 个处理步骤 (steps)')
+    }
+    if (obj.steps.length > 30) {
+      throw new Error('插件处理步骤不能超过 30 步')
+    }
+    const steps: PluginTransformStep[] = []
+    for (const step of obj.steps) {
+      if (!step || typeof step !== 'object') {
+        throw new Error('steps 中存在无效的步骤对象')
+      }
+      const op = (step as Record<string, unknown>).op
+      if (typeof op !== 'string' || !VALID_OPS.has(op as PluginTransformStep['op'])) {
+        throw new Error(`不支持的插件转换操作：${String(op)}`)
+      }
+      steps.push(step as PluginTransformStep)
+    }
+    return { ...base, steps }
+  }
+
+  if (rawKind === 'script') {
+    const scriptCode = typeof obj.scriptCode === 'string' ? obj.scriptCode.trim() : ''
+    if (!scriptCode) {
+      throw new Error('脚本插件必须包含非空的 scriptCode')
+    }
+    if (scriptCode.length > 128 * 1024) {
+      throw new Error('脚本代码长度不能超过 128 KB')
+    }
+    return { ...base, scriptCode }
+  }
+
+  // kind === 'web-tool'
+  const webUrl = typeof obj.webUrl === 'string' ? assertSafeWebUrl(obj.webUrl) : ''
+  if (!webUrl) {
+    throw new Error('在线工具插件必须提供有效的 webUrl')
+  }
+  return { ...base, webUrl }
+}
+
+/** Backwards-compatible alias */
+export const validateTransformManifest = validateExternalManifest
+
+async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<string> {
+  const normalized = normalizeRemotePluginUrl(url)
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 12000)
+  try {
+    const res = await fetch(normalized, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'application/json, text/plain, application/javascript, */*',
+        'User-Agent': 'MarkVault-PluginClient/1.0'
+      }
+    })
+    if (!res.ok) {
+      throw new Error(`远程服务器返回状态码 ${res.status}`)
+    }
+    const text = await res.text()
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new Error(`远程插件内容超过最大限制 (${Math.round(maxBytes / 1024)} KB)`)
+    }
+    return text
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('拉取远程插件超时（12 秒），请检查网络或链接是否可访问')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export class PluginStore {
+  readonly rootDir: string
+  readonly installedDir: string
+  private readonly statePath: string
+
+  constructor(userDataDir: string) {
+    this.rootDir = path.join(userDataDir, 'plugins')
+    this.installedDir = path.join(this.rootDir, 'installed')
+    this.statePath = path.join(this.rootDir, 'state.json')
+    fs.mkdirSync(this.installedDir, { recursive: true })
+  }
+
+  private readStateFile(): PluginStateFile {
+    try {
+      if (!fs.existsSync(this.statePath)) {
+        return { version: 1, states: {}, registries: [] }
+      }
+      const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PluginStateFile>
+      return {
+        version: 1,
+        states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
+        registries: Array.isArray(parsed?.registries) ? parsed.registries : []
+      }
+    } catch {
+      return { version: 1, states: {}, registries: [] }
+    }
+  }
+
+  private writeStateFile(data: PluginStateFile): void {
+    fs.mkdirSync(this.rootDir, { recursive: true })
+    const tmp = `${this.statePath}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
+    fs.renameSync(tmp, this.statePath)
+  }
+
+  private pluginFilePath(id: string): string {
+    const safeName = id.replace(/[^a-zA-Z0-9._-]/g, '_')
+    return path.join(this.installedDir, `${safeName}.mvplugin.json`)
+  }
+
+  private readInstalledExternals(): StoredExternalPlugin[] {
+    if (!fs.existsSync(this.installedDir)) return []
+    const files = fs
+      .readdirSync(this.installedDir)
+      .filter((f) => f.endsWith('.json'))
+      .sort()
+    const list: StoredExternalPlugin[] = []
+    for (const file of files) {
+      const full = path.join(this.installedDir, file)
+      try {
+        const raw = JSON.parse(fs.readFileSync(full, 'utf8')) as
+          | StoredExternalPlugin
+          | PluginManifest
+        const manifestRaw =
+          raw && typeof raw === 'object' && 'manifest' in raw
+            ? (raw as StoredExternalPlugin).manifest
+            : raw
+        const manifest = validateExternalManifest(manifestRaw)
+        const installedAt =
+          raw &&
+          typeof raw === 'object' &&
+          'installedAt' in raw &&
+          typeof (raw as StoredExternalPlugin).installedAt === 'number'
+            ? (raw as StoredExternalPlugin).installedAt
+            : Math.floor(fs.statSync(full).mtimeMs)
+        list.push({ manifest, installedAt })
+      } catch {
+        // Ignore corrupted third-party plugin file without crashing app startup
+      }
+    }
+    return list
+  }
+
+  listPlugins(): InstalledPluginRecord[] {
+    const stateFile = this.readStateFile()
+    const builtins: InstalledPluginRecord[] = BUILTIN_PLUGIN_MANIFESTS.map((manifest) => {
+      const st = stateFile.states[manifest.id]
+      return {
+        manifest,
+        builtin: true,
+        enabled: st ? Boolean(st.enabled) : true,
+        pinned: st ? Boolean(st.pinned) : true,
+        installedAt: 0
+      }
+    })
+
+    const externals: InstalledPluginRecord[] = this.readInstalledExternals().map((entry) => {
+      const st = stateFile.states[entry.manifest.id]
+      return {
+        manifest: entry.manifest,
+        builtin: false,
+        enabled: st ? Boolean(st.enabled) : true,
+        pinned: st ? Boolean(st.pinned) : true,
+        installedAt: entry.installedAt
+      }
+    })
+
+    return [...builtins, ...externals]
+  }
+
+  setPluginState(
+    id: string,
+    patch: { enabled?: boolean; pinned?: boolean }
+  ): InstalledPluginRecord[] {
+    const all = this.listPlugins()
+    const target = all.find((p) => p.manifest.id === id)
+    if (!target) {
+      throw new Error(`未找到插件：${id}`)
+    }
+    const stateFile = this.readStateFile()
+    const prev = stateFile.states[id] ?? { enabled: target.enabled, pinned: target.pinned }
+    stateFile.states[id] = {
+      enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled,
+      pinned: patch.pinned !== undefined ? Boolean(patch.pinned) : prev.pinned
+    }
+    this.writeStateFile(stateFile)
+    return this.listPlugins()
+  }
+
+  installManifest(rawManifest: unknown): {
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+  } {
+    const manifest = validateExternalManifest(rawManifest)
+    fs.mkdirSync(this.installedDir, { recursive: true })
+    const filePath = this.pluginFilePath(manifest.id)
+    const now = Date.now()
+    const stored: StoredExternalPlugin = { manifest, installedAt: now }
+    const tmp = `${filePath}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf8')
+    fs.renameSync(tmp, filePath)
+
+    const stateFile = this.readStateFile()
+    stateFile.states[manifest.id] = { enabled: true, pinned: true }
+    this.writeStateFile(stateFile)
+
+    const plugins = this.listPlugins()
+    const installed = plugins.find((p) => p.manifest.id === manifest.id)!
+    return { installed, plugins }
+  }
+
+  installFromFile(filePath: string): {
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+  } {
+    const stat = fs.statSync(filePath)
+    if (stat.size > 256 * 1024) {
+      throw new Error('插件文件过大（最大支持 256 KB）')
+    }
+    const text = fs.readFileSync(filePath, 'utf8')
+
+    // Support direct installation of Boop / JS script files (.js / .mjs)!
+    if (/\.(js|mjs)$/i.test(filePath)) {
+      const manifest = parseBoopOrJsScriptToManifest(text, filePath)
+      return this.installManifest(manifest)
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new Error('插件文件不是有效的 JSON（如需导入 JS / Boop 脚本，请使用 .js 后缀文件）')
+    }
+    const manifestRaw =
+      parsed && typeof parsed === 'object' && 'manifest' in (parsed as Record<string, unknown>)
+        ? (parsed as { manifest: unknown }).manifest
+        : parsed
+    return this.installManifest(manifestRaw)
+  }
+
+  async installFromUrl(rawUrl: string): Promise<{
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+  }> {
+    const normalized = normalizeRemotePluginUrl(rawUrl)
+    const text = await fetchRemoteText(normalized)
+    const trimmed = text.trim()
+
+    // Try JSON manifest first
+    if (trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed) as Record<string, unknown>
+        const manifestRaw =
+          'manifest' in parsed && parsed.manifest && typeof parsed.manifest === 'object'
+            ? (parsed.manifest as Record<string, unknown>)
+            : parsed
+        return this.installManifest({ ...manifestRaw, sourceUrl: normalized })
+      } catch (err) {
+        if (!/\.js(\?|$)/i.test(normalized)) {
+          throw err instanceof Error ? err : new Error('远程 JSON 插件格式无效')
+        }
+      }
+    }
+
+    // Otherwise try parsing as a Boop-compatible JS script!
+    const manifest = parseBoopOrJsScriptToManifest(text, normalized)
+    return this.installManifest(manifest)
+  }
+
+  listRegistries(): PluginRegistrySource[] {
+    return this.readStateFile().registries
+  }
+
+  addRegistry(name: string, url: string): PluginRegistrySource[] {
+    const normalized = normalizeRemotePluginUrl(url)
+    const stateFile = this.readStateFile()
+    const existing = stateFile.registries.find((r) => r.url === normalized)
+    if (existing) {
+      existing.name = name.trim() || existing.name
+    } else {
+      stateFile.registries.push({
+        id: `reg-${Date.now().toString(36)}`,
+        name: name.trim() || new URL(normalized).hostname,
+        url: normalized,
+        addedAt: Date.now()
+      })
+    }
+    this.writeStateFile(stateFile)
+    return stateFile.registries
+  }
+
+  removeRegistry(id: string): PluginRegistrySource[] {
+    const stateFile = this.readStateFile()
+    stateFile.registries = stateFile.registries.filter((r) => r.id !== id)
+    this.writeStateFile(stateFile)
+    return stateFile.registries
+  }
+
+  async fetchRemoteRegistry(rawUrl: string): Promise<RemoteRegistryFetchResult> {
+    const normalized = normalizeRemotePluginUrl(rawUrl)
+    const text = await fetchRemoteText(normalized, 1024 * 1024)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      throw new Error('在线插件源返回的不是有效 JSON（需返回插件数组或 { "plugins": [...] }）')
+    }
+
+    let rawList: unknown[] = []
+    let registryName: string | undefined
+    if (Array.isArray(parsed)) {
+      rawList = parsed
+    } else if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Record<string, unknown>
+      if (typeof obj.name === 'string') registryName = obj.name.trim()
+      if (Array.isArray(obj.plugins)) rawList = obj.plugins
+      else if (Array.isArray(obj.items)) rawList = obj.items
+      else throw new Error('插件源 JSON 缺少 plugins 数组')
+    } else {
+      throw new Error('插件源 JSON 格式不支持')
+    }
+
+    const plugins: PluginManifest[] = []
+    for (const item of rawList) {
+      try {
+        plugins.push(
+          validateExternalManifest({
+            ...(item as Record<string, unknown>),
+            sourceUrl: normalized
+          })
+        )
+      } catch {
+        // Skip invalid entry in third-party registry gracefully
+      }
+    }
+
+    return {
+      sourceUrl: normalized,
+      registryName,
+      plugins,
+      fetchedAt: Date.now()
+    }
+  }
+
+  uninstallPlugin(id: string): InstalledPluginRecord[] {
+    if (BUILTIN_ID_SET.has(id)) {
+      throw new Error('内置插件不可卸载，但可在插件中心关闭停用')
+    }
+    const filePath = this.pluginFilePath(id)
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath)
+    }
+    const stateFile = this.readStateFile()
+    if (stateFile.states[id]) {
+      delete stateFile.states[id]
+      this.writeStateFile(stateFile)
+    }
+    return this.listPlugins()
+  }
+
+  getPluginManifestForExport(id: string): PluginManifest {
+    const target = this.listPlugins().find((p) => p.manifest.id === id)
+    if (!target) throw new Error(`未找到插件：${id}`)
+    return target.manifest
+  }
+}

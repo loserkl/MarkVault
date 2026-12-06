@@ -21,6 +21,7 @@ import type {
   HealthCheckReport,
   ImportProgress,
   ImportResult,
+  InstalledPluginRecord,
   LocalBackupInfo,
   Note,
   NoteQueryFilter,
@@ -30,7 +31,10 @@ import type {
   NoteVersion,
   NotificationPreferences,
   OrphanCleanupResult,
+  PluginManifest,
+  PluginRegistrySource,
   PublishTheme,
+  RemoteRegistryFetchResult,
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
@@ -398,7 +402,39 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, config: AiConfig) => callback(config)
     ipcRenderer.on('ai:config-changed', handler)
     return () => ipcRenderer.removeListener('ai:config-changed', handler)
-  }
+  },
+
+  // Local Plugin System
+  listPlugins: (): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:list'),
+  setPluginState: (
+    id: string,
+    patch: { enabled?: boolean; pinned?: boolean }
+  ): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:set-state', id, patch),
+  installPluginDialog: (): Promise<{
+    installed: InstalledPluginRecord
+    plugins: InstalledPluginRecord[]
+  } | null> => ipcRenderer.invoke('plugins:install-dialog'),
+  installPluginManifest: (
+    manifest: PluginManifest
+  ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:install-manifest', manifest),
+  installPluginFromUrl: (
+    url: string
+  ): Promise<{ installed: InstalledPluginRecord; plugins: InstalledPluginRecord[] }> =>
+    ipcRenderer.invoke('plugins:install-url', url),
+  uninstallPlugin: (id: string): Promise<InstalledPluginRecord[]> =>
+    ipcRenderer.invoke('plugins:uninstall', id),
+  listPluginRegistries: (): Promise<PluginRegistrySource[]> =>
+    ipcRenderer.invoke('plugins:list-registries'),
+  addPluginRegistry: (name: string, url: string): Promise<PluginRegistrySource[]> =>
+    ipcRenderer.invoke('plugins:add-registry', name, url),
+  removePluginRegistry: (id: string): Promise<PluginRegistrySource[]> =>
+    ipcRenderer.invoke('plugins:remove-registry', id),
+  fetchRemotePluginRegistry: (url: string): Promise<RemoteRegistryFetchResult> =>
+    ipcRenderer.invoke('plugins:fetch-registry', url),
+  exportPluginDialog: (id: string): Promise<{ filePath: string } | null> =>
+    ipcRenderer.invoke('plugins:export-dialog', id),
+  openPluginsDir: (): Promise<boolean> => ipcRenderer.invoke('plugins:open-dir')
 }
 
 export type MarkVaultApi = typeof api

@@ -6,7 +6,6 @@ import {
   ListTree,
   Share,
   MoreHorizontal,
-  PanelLeft,
   FileCode,
   MessageSquareQuote,
   Sigma,
@@ -40,7 +39,7 @@ import {
   BookOpen,
   MessageCircle
 } from 'lucide-react'
-import type { Note, PublishTheme } from '@shared/types'
+import type { InstalledPluginRecord, Note, PublishTheme } from '@shared/types'
 import {
   IconButton,
   MenuItem,
@@ -49,18 +48,19 @@ import {
   PortalMenu,
   SegmentedControl
 } from '../../ui'
+import { PluginToolbarMenu } from './PluginToolbarMenu'
 
 export type EditorViewMode = 'edit' | 'split' | 'preview'
 export type EditorFontStyle = 'sans' | 'serif' | 'mono'
 
 interface EditorHeaderProps {
   note: Note
-  isMac: boolean
   sidebarCollapsed: boolean
   viewMode: EditorViewMode
   showFormatBar: boolean
   showOutline: boolean
   showAiPanel?: boolean
+  plugins?: InstalledPluginRecord[]
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
@@ -71,6 +71,9 @@ interface EditorHeaderProps {
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
   onToggleAiPanel?: () => void
+  onOpenPlugin?: (pluginId: string) => void
+  onOpenPluginCenter?: () => void
+  onInstallPluginFromFile?: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
   onToggleTypewriter?: () => void
@@ -104,12 +107,12 @@ interface EditorHeaderProps {
 
 export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   note,
-  isMac,
   sidebarCollapsed,
   viewMode,
   showFormatBar,
   showOutline,
   showAiPanel = false,
+  plugins = [],
   backlinksCount,
   fontStyle,
   fontSize,
@@ -120,6 +123,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onViewModeChange,
   onToggleOutline,
   onToggleAiPanel,
+  onOpenPlugin,
+  onOpenPluginCenter,
+  onInstallPluginFromFile,
   onFontStyleChange,
   onFontSizeChange,
   onToggleTypewriter,
@@ -158,69 +164,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   const canEdit = viewMode !== 'preview' && !note.isDeleted
 
   return (
-    <header
-      className={`mv-toolbar h-12 shrink-0 titlebar-drag gap-2 overflow-hidden ${
-        sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
-      }`}
-    >
-      {/* Left: Expand Sidebar (when collapsed) + Outline Toggle + Format & Quick Insert Controls */}
-      <div
-        onMouseDown={(e) => e.preventDefault()}
-        className="flex items-center gap-0.5 min-w-0 overflow-x-auto mv-thin-scroll titlebar-no-drag"
-      >
-        {sidebarCollapsed && (
-          <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
-            <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-        )}
-
-        <div className="relative shrink-0">
-          <IconButton label="文档目录与反向链接" active={showOutline} onClick={onToggleOutline}>
-            <ListTree className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-          {backlinksCount > 0 && !showOutline && (
-            <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
-          )}
-        </div>
-
-        {canEdit && (
-          <>
-            <IconButton
-              label={showFormatBar ? '收起格式栏' : '展开格式栏'}
-              active={showFormatBar}
-              className="mv-format-toggle"
-              onClick={onToggleFormatBar}
-            >
-              <span className="text-[12.5px] font-semibold tracking-tight">Aa</span>
-            </IconButton>
-
-            <div className="w-px h-3.5 bg-separator mx-1 shrink-0" />
-
-            <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
-              <FileCode className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-
-            <IconButton label="插入表格" onClick={onOpenTableModal}>
-              <TableIcon className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-
-            <IconButton label="插入图片" onClick={onPickImage}>
-              <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-
-            <IconButton
-              ref={insertBtnRef}
-              label="插入更多内容块"
-              active={openMenu === 'insert'}
-              onClick={() => setOpenMenu((m) => (m === 'insert' ? null : 'insert'))}
-            >
-              <Plus className="w-4 h-4" strokeWidth={1.75} />
-            </IconButton>
-          </>
-        )}
-      </div>
-
-      <div onMouseDown={(e) => e.preventDefault()} className="titlebar-no-drag">
+    <header className="mv-toolbar shrink-0">
+      <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-mode">
         <SegmentedControl<EditorViewMode>
           label="编辑视图"
           value={viewMode}
@@ -233,61 +178,94 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         />
       </div>
 
-      <div
-        onMouseDown={(e) => e.preventDefault()}
-        className="mv-toolbar-actions flex items-center gap-1.5 titlebar-no-drag"
-      >
-        <div className="flex items-center gap-0.5 pl-0.5">
-          {onToggleAiPanel && (
-            <button
-              type="button"
-              title="AI 写作助手 (⌘J)"
-              aria-label="AI 写作助手"
-              onClick={onToggleAiPanel}
-              className={`h-7 px-2.5 rounded-[8px] inline-flex items-center gap-1 text-caption font-medium transition-all duration-150 active:scale-[0.95] mr-0.5 ${
-                showAiPanel
-                  ? 'bg-accent-soft text-accent ring-1 ring-accent/25'
-                  : 'bg-subtle/75 text-secondary hover:bg-accent-soft/80 hover:text-accent'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
-              <span>AI</span>
-            </button>
-          )}
-
-          {!note.isDeleted && (
-            <IconButton
-              label={note.isFavorite ? '取消收藏' : '加入收藏夹'}
-              active={note.isFavorite}
-              onClick={onToggleFavorite}
-            >
-              <Star
-                className={`w-4 h-4 transition-colors ${
-                  note.isFavorite ? 'fill-warning text-warning' : ''
-                }`}
-                strokeWidth={1.75}
-              />
-            </IconButton>
-          )}
-
+      {canEdit && (
+        <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-insert">
           <IconButton
-            ref={shareBtnRef}
-            label="导出与分享"
-            active={openMenu === 'share'}
-            onClick={() => setOpenMenu((m) => (m === 'share' ? null : 'share'))}
+            label={showFormatBar ? '收起格式栏' : '展开格式栏'}
+            active={showFormatBar}
+            aria-expanded={showFormatBar}
+            className="mv-format-toggle mv-editor-action"
+            onClick={onToggleFormatBar}
           >
-            <Share className="w-4 h-4" strokeWidth={1.75} />
+            <span className="text-[12.5px] font-semibold tracking-tight">Aa</span>
+            <span className="mv-editor-action-label">格式</span>
           </IconButton>
-
           <IconButton
-            ref={moreBtnRef}
-            label="更多操作"
-            active={openMenu === 'more'}
-            onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
+            ref={insertBtnRef}
+            label="插入更多内容块"
+            active={openMenu === 'insert'}
+            aria-expanded={openMenu === 'insert'}
+            className="mv-editor-action"
+            onClick={() => setOpenMenu((m) => (m === 'insert' ? null : 'insert'))}
           >
-            <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
+            <Plus className="w-4 h-4" strokeWidth={1.75} />
+            <span className="mv-editor-action-label">插入</span>
+          </IconButton>
+          <span aria-hidden="true" className="mv-editor-action-divider" />
+          <IconButton label="插入表格" onClick={onOpenTableModal}>
+            <TableIcon className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label="插入图片" onClick={onPickImage}>
+            <ImageIcon className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+          <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}>
+            <FileCode className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>
         </div>
+      )}
+
+      <div onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
+        <div className="mv-editor-inspection-actions">
+          <div className="relative shrink-0">
+            <IconButton label="文档目录与反向链接" active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
+              <ListTree className="w-4 h-4" strokeWidth={1.75} />
+              <span className="mv-editor-action-label">大纲</span>
+            </IconButton>
+            {backlinksCount > 0 && !showOutline && (
+              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
+            )}
+          </div>
+          {onToggleAiPanel && (
+            <IconButton label="AI 写作助手" shortcut="Mod+J" className="mv-editor-action" active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
+              <Sparkles className="w-4 h-4" strokeWidth={1.85} />
+              <span>AI</span>
+            </IconButton>
+          )}
+          {onOpenPlugin && onOpenPluginCenter && (
+            <PluginToolbarMenu
+              plugins={plugins}
+              onOpenPlugin={onOpenPlugin}
+              onOpenPluginCenter={onOpenPluginCenter}
+              onInstallPluginFromFile={onInstallPluginFromFile}
+            />
+          )}
+        </div>
+        <span aria-hidden="true" className="mv-editor-action-divider" />
+        {!note.isDeleted && (
+          <IconButton label={note.isFavorite ? '取消收藏' : '加入收藏夹'} active={note.isFavorite} onClick={onToggleFavorite}>
+            <Star className={`w-4 h-4 ${note.isFavorite ? 'fill-warning text-warning' : ''}`} strokeWidth={1.75} />
+          </IconButton>
+        )}
+        <IconButton
+          ref={shareBtnRef}
+          label="导出与分享"
+          active={openMenu === 'share'}
+          aria-expanded={openMenu === 'share'}
+          className="mv-editor-action"
+          onClick={() => setOpenMenu((m) => (m === 'share' ? null : 'share'))}
+        >
+          <Share className="w-4 h-4" strokeWidth={1.75} />
+          <span className="mv-editor-action-label">导出</span>
+        </IconButton>
+        <IconButton
+          ref={moreBtnRef}
+          label="更多操作"
+          active={openMenu === 'more'}
+          aria-expanded={openMenu === 'more'}
+          onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
+        >
+          <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
+        </IconButton>
       </div>
 
       {/* Portal: Insert Block Menu */}
@@ -298,7 +276,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         widthClass="w-56"
         onClose={() => setOpenMenu(null)}
       >
-        <MenuSection title="插入内容块" />
+        <MenuSection title="内容与媒体" />
+        <MenuItem icon={<TableIcon className="w-4 h-4" strokeWidth={1.75} />} label="表格" onSelect={onOpenTableModal} />
+        <MenuItem icon={<ImageIcon className="w-4 h-4" strokeWidth={1.75} />} label="图片" onSelect={onPickImage} />
         <MenuItem
           icon={<FileCode className="w-4 h-4" strokeWidth={1.75} />}
           label="代码块"
@@ -331,6 +311,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           onSelect={onInsertHorizontalRule}
         />
         <MenuSeparator />
+        <MenuSection title="链接与引用" />
         <MenuItem
           icon={<LinkIcon className="w-4 h-4" strokeWidth={1.75} />}
           label="超链接"
@@ -341,6 +322,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           label="双链笔记"
           onSelect={onOpenWikiLinkPrompt}
         />
+        <MenuSeparator />
+        <MenuSection title="文档结构" />
         <MenuItem
           icon={<Calendar className="w-4 h-4" strokeWidth={1.75} />}
           label="当前日期时间"

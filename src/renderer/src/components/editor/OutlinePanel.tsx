@@ -175,7 +175,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     }
 
     return (
-      <aside className="w-full h-full flex flex-col border-r border-separator/55 bg-list/45 dark:bg-sidebar/30 select-none overflow-hidden">
+      <aside className="w-full h-full flex flex-col border-l border-separator bg-list select-none overflow-hidden">
         {/* Minimal Borderless Outline Header */}
         <div className="shrink-0">
           <div className="h-10 px-3.5 flex items-center justify-between gap-1.5">

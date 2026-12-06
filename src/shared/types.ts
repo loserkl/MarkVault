@@ -483,3 +483,93 @@ export interface AiStreamEvent {
   error?: string
 }
 
+// ==================== Local Plugin System ====================
+
+export type PluginIconName =
+  | 'braces'
+  | 'database'
+  | 'code'
+  | 'wand'
+  | 'hash'
+  | 'clock'
+  | 'table'
+  | 'terminal'
+  | 'file-text'
+  | 'sparkles'
+
+export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
+
+export type PluginTransformStep =
+  | { op: 'trimLines' }
+  | { op: 'filterEmptyLines' }
+  | { op: 'dedupeLines'; caseInsensitive?: boolean }
+  | { op: 'sortLines'; direction?: 'asc' | 'desc'; numeric?: boolean }
+  | { op: 'splitToLines'; delimiter: string; regex?: boolean }
+  | { op: 'extractColumn'; columnIndex: number; delimiter?: string }
+  | { op: 'regexReplace'; pattern: string; flags?: string; replacement: string }
+  | { op: 'sqlEscapeQuotes'; style?: 'double' | 'backslash' }
+  | { op: 'wrapEachLine'; prefix?: string; suffix?: string }
+  | {
+      op: 'joinLines'
+      separator: string
+      chunkSize?: number
+      chunkSeparator?: string
+      chunkPrefix?: string
+      chunkSuffix?: string
+    }
+  | { op: 'wrapAll'; prefix?: string; suffix?: string }
+  | { op: 'changeCase'; mode: 'upper' | 'lower' | 'camel' | 'snake' }
+  | { op: 'jsonFormat'; indent?: number }
+  | { op: 'jsonMinify' }
+  | { op: 'urlEncode' }
+  | { op: 'urlDecode' }
+  | { op: 'base64Encode' }
+  | { op: 'base64Decode' }
+
+export type PluginKind = 'builtin-ui' | 'transform' | 'script' | 'web-tool'
+export type PluginCompatibility = 'markvault' | 'boop-js' | 'web-app'
+
+export interface PluginManifest {
+  id: string
+  name: string
+  shortName?: string
+  version: string
+  author: string
+  description: string
+  icon: PluginIconName
+  category: PluginCategory
+  kind: PluginKind
+  compatibility?: PluginCompatibility
+  shortcut?: string
+  sampleInput?: string
+  outputLanguage?: string
+  steps?: PluginTransformStep[]
+  /** Sandboxed JS/Boop transform code for kind === 'script' (runs in zero-privilege Worker) */
+  scriptCode?: string
+  /** Online web tool URL (https:// or http://localhost) for kind === 'web-tool' */
+  webUrl?: string
+  /** Original remote URL when installed from online source */
+  sourceUrl?: string
+}
+
+export interface PluginRegistrySource {
+  id: string
+  name: string
+  url: string
+  addedAt: number
+}
+
+export interface RemoteRegistryFetchResult {
+  sourceUrl: string
+  registryName?: string
+  plugins: PluginManifest[]
+  fetchedAt: number
+}
+
+export interface InstalledPluginRecord {
+  manifest: PluginManifest
+  builtin: boolean
+  enabled: boolean
+  pinned: boolean
+  installedAt: number
+}

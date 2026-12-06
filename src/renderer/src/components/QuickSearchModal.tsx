@@ -16,8 +16,11 @@ import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { EmptyState, IconButton } from '../ui'
 
+const COMMAND_CATEGORIES = ['笔记与编辑', '日程与统计', '工具与插件', '仓库与设置'] as const
+
 export interface PaletteCommandItem {
   id: string
+  category: typeof COMMAND_CATEGORIES[number]
   label: string
   description?: string
   keywords: string
@@ -138,15 +141,18 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [effectiveQuery, commandOnly, open, retry])
 
   const matchingCommands = useMemo(() => {
-    if (!effectiveQuery) return commandOnly ? commands : commands.slice(0, 12)
+    if (!effectiveQuery) {
+      return COMMAND_CATEGORIES.flatMap((category) => commands.filter((c) => c.category === category))
+    }
     const lower = effectiveQuery.toLowerCase()
     return commands.filter(
       (c) =>
         c.label.toLowerCase().includes(lower) ||
+        c.category.includes(lower) ||
         c.keywords.toLowerCase().includes(lower) ||
         (c.description && c.description.toLowerCase().includes(lower))
     )
-  }, [commands, commandOnly, effectiveQuery])
+  }, [commands, effectiveQuery])
 
   const rows = useMemo<UnifiedRow[]>(() => {
     const out: UnifiedRow[] = []
@@ -333,16 +339,19 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           ) : (
             rows.map((row, idx) => {
               const active = idx === activeIndex
+              const previousRow = rows[idx - 1]
+              const startsCommandCategory = row.kind === 'command' && !effectiveQuery &&
+                (previousRow?.kind !== 'command' || previousRow.cmd.category !== row.cmd.category)
               const sectionHeader =
                 idx === firstRecentIdx ? (
                   <div className="px-3 pt-1.5 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
                     <Clock className="w-3 h-3" strokeWidth={1.75} />
                     <span>最近访问</span>
                   </div>
-                ) : idx === firstCmdIdx ? (
+                ) : startsCommandCategory || idx === firstCmdIdx ? (
                   <div className="px-3 pt-2 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
                     <Command className="w-3 h-3" strokeWidth={1.75} />
-                    <span>快捷命令</span>
+                    <span>{startsCommandCategory && row.kind === 'command' ? row.cmd.category : '匹配命令'}</span>
                   </div>
                 ) : idx === firstSearchIdx ? (
                   <div className="px-3 pt-2 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">

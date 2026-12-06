@@ -7,11 +7,17 @@ import {
   AlertTriangle,
   RotateCcw,
   NotebookPen,
-  PanelLeft,
   GitCompare,
   Sparkles
 } from 'lucide-react'
-import type { Folder, Note, NoteSummary, PublishTheme, Tag } from '@shared/types'
+import type {
+  Folder,
+  InstalledPluginRecord,
+  Note,
+  NoteSummary,
+  PublishTheme,
+  Tag
+} from '@shared/types'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
 import {
@@ -29,6 +35,7 @@ import {
   SatinDrawer
 } from '../ui'
 import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
+import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
 import { FormatBar } from './editor/FormatBar'
 import { OutlinePanel, type TocHeading } from './editor/OutlinePanel'
 import { EditorFooter } from './editor/EditorFooter'
@@ -61,7 +68,6 @@ interface MarkdownEditorProps {
   saving: boolean
   saveFailed: boolean
   onRetrySave: () => void
-  isMac: boolean
   isDark: boolean
   sidebarCollapsed: boolean
   viewMode: EditorViewMode
@@ -98,6 +104,10 @@ interface MarkdownEditorProps {
   onOpenAiPanel?: () => void
   onOpenAiSettings?: () => void
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
+  plugins?: InstalledPluginRecord[]
+  onOpenPlugin?: (pluginId: string) => void
+  onOpenPluginCenter?: () => void
+  onInstallPluginFromFile?: () => void
   tabsBar?: React.ReactNode
   focusTrigger?: number
 }
@@ -110,7 +120,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   saving,
   saveFailed,
   onRetrySave,
-  isMac,
   isDark,
   sidebarCollapsed,
   viewMode,
@@ -147,6 +156,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onOpenAiPanel,
   onOpenAiSettings,
   onCreateNoteFromAi,
+  plugins = [],
+  onOpenPlugin,
+  onOpenPluginCenter,
+  onInstallPluginFromFile,
   tabsBar,
   focusTrigger
 }) => {
@@ -211,7 +224,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const isRichMode = viewMode === 'edit'
 
   useEffect(() => {
-    if (showAiPanel) setAiEverOpened(true)
+    if (showAiPanel) {
+      setAiEverOpened(true)
+      setShowOutline(false)
+    }
   }, [showAiPanel])
 
   useEffect(() => {
@@ -346,7 +362,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     let rafId: number | null = null
     let pendingWidth = outlineDragRef.current.startWidth
     const onMove = (e: MouseEvent) => {
-      const delta = e.clientX - outlineDragRef.current.startX
+      const delta = outlineDragRef.current.startX - e.clientX
       pendingWidth = Math.max(200, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
@@ -587,7 +603,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
 
   const renderAiDrawer = () => (
-    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false}>
+    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false} className="mv-editor-inspector">
       {aiEverOpened && (
         <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
           <AiAssistantPanel
@@ -610,30 +626,24 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     </SatinDrawer>
   )
 
-  const islandShellClass = sidebarCollapsed
-    ? 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
-    : 'mv-document flex-1 min-w-0 h-[calc(100%-16px)] my-2 mr-2 ml-0.5 rounded-2xl border border-separator mv-workspace-island relative overflow-hidden'
+  const documentShellClass = 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
 
   if (!note) {
     return (
-      <main className={`${islandShellClass} flex mv-ambient-hero`}>
+      <main className={`${documentShellClass} flex mv-ambient-hero`}>
         <div className="flex-1 min-w-0 h-full flex flex-col">
-          <div
-            className={`${sidebarCollapsed ? 'h-12' : 'h-10'} shrink-0 titlebar-drag border-b border-separator/50 flex items-center justify-between ${
-              sidebarCollapsed && isMac ? 'pl-[78px] pr-3.5' : 'px-3.5'
-            }`}
-          >
-            <div>
-              {sidebarCollapsed && (
-                <div className="titlebar-no-drag">
-                  <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleSidebar}>
-                    <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
-                  </IconButton>
-                </div>
+          {tabsBar}
+          <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3 gap-2">
+            <div className="flex items-center gap-1 titlebar-no-drag">
+              {onOpenPlugin && onOpenPluginCenter && (
+                <PluginToolbarMenu
+                  plugins={plugins}
+                  onOpenPlugin={onOpenPlugin}
+                  onOpenPluginCenter={onOpenPluginCenter}
+                  onInstallPluginFromFile={onInstallPluginFromFile}
+                />
               )}
-            </div>
-            {onToggleAiPanel && (
-              <div className="titlebar-no-drag">
+              {onToggleAiPanel && (
                 <IconButton
                   label="AI 写作助手"
                   shortcut="Mod+J"
@@ -642,8 +652,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 >
                   <Sparkles className="w-4 h-4" strokeWidth={1.75} />
                 </IconButton>
-              </div>
-            )}
+              )}
+            </div>
           </div>
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
             <div className="flex flex-col items-center gap-5 mv-sheet-in">
@@ -683,15 +693,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }
 
   return (
-    <main className={`${islandShellClass} flex flex-col`}>
+    <main className={`${documentShellClass} flex flex-col`}>
+      {tabsBar}
       <EditorHeader
         note={note}
-        isMac={isMac}
         sidebarCollapsed={sidebarCollapsed}
         viewMode={viewMode}
         showFormatBar={showFormatBar}
         showOutline={showOutline}
         showAiPanel={showAiPanel}
+        plugins={plugins}
         backlinksCount={backlinks.length}
         fontStyle={fontStyle}
         fontSize={fontSize}
@@ -701,13 +712,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
         onViewModeChange={onViewModeChange}
         onToggleOutline={() => {
-          setShowOutline((v) => {
-            const next = !v
-            if (next) setOutlineEverOpened(true)
-            return next
-          })
+          if (!showOutline && showAiPanel) onToggleAiPanel?.()
+          setShowOutline((v) => !v)
         }}
         onToggleAiPanel={onToggleAiPanel}
+        onOpenPlugin={onOpenPlugin}
+        onOpenPluginCenter={onOpenPluginCenter}
+        onInstallPluginFromFile={onInstallPluginFromFile}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
         onToggleTypewriter={() => {
@@ -812,49 +823,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onDeleteNote={() => void onDeleteNote(note.id)}
       />
 
-      {tabsBar}
-
-      {/* Main Workspace: Left Outline Drawer | Center Document Column | Right AI Drawer */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <SatinDrawer
-          open={showOutline}
-          widthPx={outlineWidth}
-          side="left"
-          dragging={draggingOutline}
-          unmountOnExit={false}
-        >
-          {outlineEverOpened && (
-            <OutlinePanel
-              noteId={note.id}
-              noteTitle={note.title}
-              headings={headings}
-              activeHeadingIndex={activeHeadingIdx}
-              backlinks={backlinks}
-              onJumpHeading={handleJumpHeading}
-              onSelectNote={onSelectNote}
-              onClose={() => setShowOutline(false)}
-              onCopyWikiLink={
-                onCopyWikiLink
-                  ? () => onCopyWikiLink(note.title || '无标题笔记')
-                  : undefined
-              }
-            />
-          )}
-        </SatinDrawer>
-
-        {showOutline && (
-          <div
-            title="拖拽调整大纲宽度"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              outlineDragRef.current = { startX: e.clientX, startWidth: outlineWidth }
-              setDraggingOutline(true)
-            }}
-            className={`pane-resizer ${draggingOutline ? 'dragging' : ''}`}
-          />
-        )}
-
-        <div className="flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+      <div className="mv-editor-body flex-1 min-h-0 flex overflow-hidden relative">
+        <div className="mv-document-center flex-1 min-w-0 h-full flex flex-col overflow-hidden">
           <SatinCollapse
             open={showFormatBar && viewMode !== 'preview' && !note.isDeleted}
             unmountOnExit
@@ -1201,6 +1171,45 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             )}
           </div>
         </div>
+
+        {showOutline && (
+          <div
+            title="拖拽调整大纲宽度"
+            onMouseDown={(e) => {
+              e.preventDefault()
+              outlineDragRef.current = { startX: e.clientX, startWidth: outlineWidth }
+              setDraggingOutline(true)
+            }}
+            className={`pane-resizer mv-inspector-resizer ${draggingOutline ? 'dragging' : ''}`}
+          />
+        )}
+
+        <SatinDrawer
+          open={showOutline}
+          widthPx={outlineWidth}
+          side="right"
+          dragging={draggingOutline}
+          unmountOnExit={false}
+          className="mv-editor-inspector"
+        >
+          {outlineEverOpened && (
+            <OutlinePanel
+              noteId={note.id}
+              noteTitle={note.title}
+              headings={headings}
+              activeHeadingIndex={activeHeadingIdx}
+              backlinks={backlinks}
+              onJumpHeading={handleJumpHeading}
+              onSelectNote={onSelectNote}
+              onClose={() => setShowOutline(false)}
+              onCopyWikiLink={
+                onCopyWikiLink
+                  ? () => onCopyWikiLink(note.title || '无标题笔记')
+                  : undefined
+              }
+            />
+          )}
+        </SatinDrawer>
 
         {renderAiDrawer()}
       </div>

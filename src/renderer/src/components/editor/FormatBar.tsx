@@ -54,9 +54,9 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
 }) => (
   <div
     onMouseDown={(e) => e.preventDefault()}
-    className="shrink-0 px-4 pt-2.5 pb-1 flex justify-center select-none"
+    className="mv-format-row shrink-0 flex select-none"
   >
-    <div className="mv-format-bar inline-flex items-center gap-0.5 px-1.5 py-1 rounded-[11px] mv-floating-dock border border-separator/80 ring-1 ring-black/[0.03] dark:ring-white/[0.06] max-w-full overflow-x-auto mv-thin-scroll">
+    <div className="mv-format-bar flex items-center gap-0.5 max-w-full overflow-x-auto mv-thin-scroll">
       <IconButton label="撤销" shortcut="Mod+Z" onClick={onUndo}>
         <Undo2 className="w-3.5 h-3.5" strokeWidth={1.85} />
       </IconButton>
@@ -64,7 +64,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         <Redo2 className="w-3.5 h-3.5" strokeWidth={1.85} />
       </IconButton>
 
-      <div className="w-px h-3.5 bg-separator/80 mx-1 shrink-0" />
+      <div className="w-px h-3.5 bg-separator mx-1 shrink-0" />
 
       <IconButton label="一级标题" active={active?.h1} onClick={() => onToggleHeading(1)}>
         <Heading1 className="w-3.5 h-3.5" strokeWidth={1.85} />
@@ -76,7 +76,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         <Heading3 className="w-3.5 h-3.5" strokeWidth={1.85} />
       </IconButton>
 
-      <div className="w-px h-3.5 bg-separator/80 mx-1 shrink-0" />
+      <div className="w-px h-3.5 bg-separator mx-1 shrink-0" />
 
       <IconButton label="加粗" shortcut="Mod+B" active={active?.bold} onClick={onToggleBold}>
         <Bold className="w-3.5 h-3.5" strokeWidth={1.85} />
@@ -107,7 +107,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         <Code className="w-3.5 h-3.5" strokeWidth={1.85} />
       </IconButton>
 
-      <div className="w-px h-3.5 bg-separator/80 mx-1 shrink-0" />
+      <div className="w-px h-3.5 bg-separator mx-1 shrink-0" />
 
       <IconButton label="引用" active={active?.blockquote} onClick={onToggleBlockquote}>
         <Quote className="w-3.5 h-3.5" strokeWidth={1.85} />

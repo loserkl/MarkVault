@@ -36,6 +36,7 @@ import type {
   NoteQueryFilter,
   NoteUpdatePatch,
   NotificationPreferences,
+  PluginManifest,
   PublishTheme,
   ReminderCreateInput,
   ReminderItem,
@@ -44,6 +45,7 @@ import type {
   WidgetState
 } from '../shared/types'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { PluginStore } from './plugins/pluginStore'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -94,6 +96,7 @@ let alertWindow: BrowserWindow | null = null
 let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
+let pluginStore: PluginStore
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeReminderScheduler: ReminderScheduler | null = null
@@ -187,8 +190,28 @@ function ensureMainWindow(focus = true): BrowserWindow {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.show()
     mainWindow.focus()
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
   }
   return mainWindow!
+}
+
+function sendMenuActionToMainWindow(action: string): void {
+  const win = ensureMainWindow(true)
+  if (!win || win.isDestroyed()) return
+  const deliver = () => {
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('menu:action', action)
+    }
+  }
+  if (win.webContents.isLoading()) {
+    win.webContents.once('did-finish-load', () => {
+      setTimeout(deliver, 260)
+    })
+  } else {
+    deliver()
+  }
 }
 
 function playGentleNotificationSound(): void {
@@ -572,6 +595,13 @@ function buildTrayContextMenu(): Menu {
     : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
   const upcoming = activeDb ? activeDb.listReminders({ includeDone: false }).slice(0, 5) : []
   const widgetOpen = Boolean(widgetWindow && !widgetWindow.isDestroyed())
+  const enabledPlugins = pluginStore ? pluginStore.listPlugins().filter((p) => p.enabled) : []
+  const orderedPlugins = [
+    ...enabledPlugins.filter((p) => p.pinned),
+    ...enabledPlugins.filter((p) => !p.pinned)
+  ]
+  const directTrayPlugins = orderedPlugins.slice(0, 6)
+  const overflowTrayPlugins = orderedPlugins.slice(6)
 
   const menuTemplate: Electron.MenuItemConstructorOptions[] = [
     {
@@ -601,19 +631,13 @@ function buildTrayContextMenu(): Menu {
       label: '打开今日日记',
       accelerator: 'CmdOrCtrl+Shift+D',
       enabled: Boolean(activeDb),
-      click: () => {
-        ensureMainWindow(true)
-        sendToRenderer('menu:action', 'open-daily-note')
-      }
+      click: () => sendMenuActionToMainWindow('open-daily-note')
     },
     {
       label:
         counts.pendingCount > 0 ? `日程与提醒（${counts.pendingCount} 待办）` : '日程与提醒',
       enabled: Boolean(activeDb),
-      click: () => {
-        ensureMainWindow(true)
-        sendToRenderer('menu:action', 'open-daily-hub')
-      }
+      click: () => sendMenuActionToMainWindow('open-daily-hub')
     },
     ...(upcoming.length > 0
       ? [
@@ -631,6 +655,37 @@ function buildTrayContextMenu(): Menu {
           }))
         ]
       : []),
+    { type: 'separator' },
+    {
+      label: enabledPlugins.length > 0 ? `插件（${enabledPlugins.length}）` : '插件',
+      enabled: false
+    },
+    ...directTrayPlugins.map<Electron.MenuItemConstructorOptions>((p) => ({
+      label: p.manifest.name,
+      accelerator: p.manifest.shortcut
+        ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
+        : undefined,
+      click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+    })),
+    ...(overflowTrayPlugins.length > 0
+      ? [
+          {
+            label: `更多插件（${overflowTrayPlugins.length}）`,
+            submenu: overflowTrayPlugins.map<Electron.MenuItemConstructorOptions>((p) => ({
+              label: p.manifest.name,
+              accelerator: p.manifest.shortcut
+                ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
+                : undefined,
+              click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+            }))
+          }
+        ]
+      : []),
+    {
+      label: '插件中心（管理与市场）…',
+      accelerator: 'CmdOrCtrl+Shift+P',
+      click: () => sendMenuActionToMainWindow('open-plugin-center')
+    },
     { type: 'separator' },
     {
       label: '立即同步',
@@ -1451,6 +1506,33 @@ function buildAppMenu(): void {
         { type: 'separator' },
         { role: 'reload', label: '重新加载' },
         { role: 'toggleDevTools', label: '开发者工具' }
+      ]
+    },
+    {
+      label: '插件',
+      submenu: [
+        ...(pluginStore
+          ? pluginStore
+              .listPlugins()
+              .filter((p) => p.enabled)
+              .map<Electron.MenuItemConstructorOptions>((p) => ({
+                label: p.manifest.name,
+                accelerator: p.manifest.shortcut
+                  ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
+                  : undefined,
+                click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+              }))
+          : []),
+        { type: 'separator' },
+        {
+          label: '插件中心（管理与在线市场）…',
+          accelerator: 'CmdOrCtrl+Shift+P',
+          click: () => sendMenuActionToMainWindow('open-plugin-center')
+        },
+        {
+          label: '从本地安装插件 (.json / .js)…',
+          click: () => sendMenuActionToMainWindow('install-plugin-file')
+        }
       ]
     },
     {
@@ -2687,10 +2769,73 @@ function registerIpcHandlers(): void {
     }
     return true
   })
+
+  // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
+  handle('plugins:list', () => pluginStore.listPlugins())
+  handle(
+    'plugins:set-state',
+    (_e, id: string, patch: { enabled?: boolean; pinned?: boolean }) => {
+      const next = pluginStore.setPluginState(id, patch)
+      buildAppMenu()
+      return next
+    }
+  )
+  handle('plugins:install-dialog', async () => {
+    const res = await dialog.showOpenDialog(mainWindow!, {
+      title: '安装本地插件 (.mvplugin.json 或 Boop .js 脚本)',
+      properties: ['openFile'],
+      filters: [
+        { name: 'MarkVault 插件 / Boop 脚本', extensions: ['json', 'js', 'mjs'] },
+        { name: '所有文件', extensions: ['*'] }
+      ]
+    })
+    if (res.canceled || res.filePaths.length === 0) return null
+    const installed = pluginStore.installFromFile(res.filePaths[0])
+    buildAppMenu()
+    return installed
+  })
+  handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
+    const installed = pluginStore.installManifest(manifest)
+    buildAppMenu()
+    return installed
+  })
+  handle('plugins:install-url', async (_e, url: string) => {
+    const installed = await pluginStore.installFromUrl(url)
+    buildAppMenu()
+    return installed
+  })
+  handle('plugins:uninstall', (_e, id: string) => {
+    const next = pluginStore.uninstallPlugin(id)
+    buildAppMenu()
+    return next
+  })
+  handle('plugins:list-registries', () => pluginStore.listRegistries())
+  handle('plugins:add-registry', (_e, name: string, url: string) =>
+    pluginStore.addRegistry(name, url)
+  )
+  handle('plugins:remove-registry', (_e, id: string) => pluginStore.removeRegistry(id))
+  handle('plugins:fetch-registry', (_e, url: string) => pluginStore.fetchRemoteRegistry(url))
+  handle('plugins:export-dialog', async (_e, id: string) => {
+    const manifest = pluginStore.getPluginManifestForExport(id)
+    const defaultName = `${sanitizeFileName(manifest.id)}.mvplugin.json`
+    const res = await dialog.showSaveDialog(mainWindow!, {
+      title: '导出插件包',
+      defaultPath: defaultName,
+      filters: [{ name: 'MarkVault 插件包', extensions: ['json'] }]
+    })
+    if (res.canceled || !res.filePath) return null
+    fs.writeFileSync(res.filePath, JSON.stringify(manifest, null, 2), 'utf8')
+    return { filePath: res.filePath }
+  })
+  handle('plugins:open-dir', async () => {
+    await shell.openPath(pluginStore.installedDir)
+    return true
+  })
 }
 
 app.whenReady().then(() => {
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
+  pluginStore = new PluginStore(app.getPath('userData'))
   nativeTheme.themeSource = configStore.getAppConfig().theme
 
   // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
