@@ -18,3 +18,5 @@ export { Skeleton, useDelayedLoading } from './Skeleton'
 
 export { Icon } from "./Icon"
 export { CloseButton, TabCloseButton, FilterChip, ToolbarGroup } from './ControlButtons'
+export { TextArea, SearchField, Checkbox, Slider } from './FormControls'
+export { PluginSheet } from "./PluginSheet"

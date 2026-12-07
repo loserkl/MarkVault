@@ -31,9 +31,9 @@ import type {
   PluginRegistrySource,
   PluginTransformStep
 } from '@shared/types'
-import { Button, formatShortcut, IconButton, SegmentedControl, Sheet, Switch } from '../ui'
+import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, Switch } from '../ui'
 import { executeTransformPlugin, OFFICIAL_PLUGIN_CATALOG } from '../utils/pluginRuntime'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
 type CatalogFilter = 'all' | 'data' | 'developer' | 'web' | 'remote'
@@ -435,17 +435,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   )
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId="center"
       open={open}
       title="插件中心"
       subtitle="内置常用开发工具，支持在线插件源、GitHub/Boop 社区 .js 脚本直装与在线 Web 工具接入"
       icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[1000px] w-[90vw]"
-      heightClass="h-[82vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={headerExtra}
       onClose={onClose}
     >
@@ -1063,6 +1061,6 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           </div>
         )}
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Sheet } from './Sheet'
 import { Button } from './Button'
@@ -16,6 +16,8 @@ type ConfirmFn = (opts: ConfirmOptions) => Promise<boolean>
 const ConfirmContext = createContext<ConfirmFn>(async () => false)
 
 export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const titleId = useId()
+  const messageId = useId()
   const [options, setOptions] = useState<ConfirmOptions | null>(null)
   const [open, setOpen] = useState(false)
   const pending = useRef<((ok: boolean) => void) | null>(null)
@@ -43,18 +45,21 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
       <Sheet
         open={open}
         title={options?.title}
-        widthClass="max-w-sm"
+        size="sm"
+        role="alertdialog"
+        labelledBy={titleId}
+        describedBy={messageId}
         zIndexClass="z-confirm"
         hideHeader
         onClose={() => finish(false)}
         footer={
           <>
-            <Button variant="secondary" size="sm" onClick={() => finish(false)}>
+            <Button variant="secondary" size="md" data-initial-focus onClick={() => finish(false)}>
               {options?.cancelText || '取消'}
             </Button>
             <Button
               variant={options?.destructive ? 'destructive' : 'primary'}
-              size="sm"
+              size="md"
               onClick={() => finish(true)}
             >
               {options?.confirmText || '确认'}
@@ -70,8 +75,8 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
               </div>
             )}
             <div className="space-y-1 min-w-0">
-              <div className="text-headline text-primary">{options.title}</div>
-              <p className="text-footnote text-secondary leading-relaxed whitespace-pre-line">
+              <div id={titleId} className="text-headline text-primary">{options.title}</div>
+              <p id={messageId} className="text-footnote text-secondary leading-relaxed whitespace-pre-line">
                 {options.message}
               </p>
             </div>

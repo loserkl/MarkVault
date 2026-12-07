@@ -1,6 +1,5 @@
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import {
   Folder as FolderIcon,
   Plus,
@@ -30,9 +29,10 @@ import {
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdownLight'
 import { formatRelativeTime } from '../utils/format'
-import { usePresence } from '../hooks/usePresence'
 import {
   Button,
+  CloseButton,
+  Sheet,
   DropdownSelect,
   IconButton,
   LazyPresence,
@@ -208,7 +208,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
   if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
-  const lightboxPresence = usePresence(Boolean(lightboxSrc), 185)
   const [tableModalOpen, setTableModalOpen] = useState(false)
   const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
   const [richHeadingsState, setRichHeadingsState] = useState<{
@@ -342,15 +341,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   useEffect(() => {
     setTagHighlightIdx(0)
   }, [tagInput, addingTag])
-
-  useEffect(() => {
-    if (!lightboxSrc) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxSrc(null)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [lightboxSrc])
 
   useEffect(() => {
     if (!draggingOutline) return
@@ -1205,31 +1195,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         </Suspense>
       </LazyPresence>
 
-      {lightboxPresence.present &&
-        lastLightboxSrcRef.current &&
-        createPortal(
-          <div
-            onClick={() => setLightboxSrc(null)}
-            className={`mv-image-lightbox fixed inset-0 z-modal bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
-              lightboxPresence.phase === 'closing' ? 'mv-backdrop-out' : 'mv-backdrop-in'
-            }`}
-          >
-            <div className="absolute top-4 right-4">
-              <IconButton label="关闭预览" shortcut="Esc" onClick={() => setLightboxSrc(null)}>
-                <X className="w-5 h-5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-            <img
-              src={lastLightboxSrcRef.current}
-              alt="图片预览"
-              onClick={(e) => e.stopPropagation()}
-              className={`max-w-[92vw] max-h-[88vh] rounded-2xl shadow-modal ring-1 ring-white/15 object-contain cursor-default ${
-                lightboxPresence.phase === 'closing' ? 'mv-sheet-out' : 'mv-sheet-in'
-              }`}
-            />
-          </div>,
-          document.body
-        )}
+      <Sheet open={!!lightboxSrc} title="图片预览" variant="lightbox" hideHeader onClose={() => setLightboxSrc(null)}>
+        <div className="relative flex-1 min-h-0 flex items-center justify-center p-8 cursor-zoom-out" onClick={() => setLightboxSrc(null)}>
+          <div className="absolute top-4 right-4 bg-window rounded-md"><CloseButton label="关闭预览" onClick={() => setLightboxSrc(null)} /></div>
+          {lastLightboxSrcRef.current && <img src={lastLightboxSrcRef.current} alt="图片预览" onClick={(event) => event.stopPropagation()} className="max-w-full max-h-full rounded-xl shadow-modal object-contain cursor-default" />}
+        </div>
+      </Sheet>
     </main>
   )
 }

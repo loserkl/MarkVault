@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Maximize2, Minimize2, X } from 'lucide-react'
+import { Maximize2, Minimize2 } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
+import { CloseButton } from './ControlButtons'
 import { hasOpenPortalMenu } from './Menu'
 
 // Module-level stack so Escape ONLY closes the topmost open Sheet or child modal (never parent + child together)
@@ -22,6 +23,15 @@ export function popSheetLayer(id: string): void {
 
 export function isTopSheetLayer(id: string): boolean {
   return openSheetStack[openSheetStack.length - 1] === id
+}
+
+export function isModalOpen(): boolean {
+  return openSheetStack.length > 0
+}
+
+const sheetWidths = {
+  sm: 'max-w-[400px]', md: 'max-w-[560px]', lg: 'max-w-[720px]', xl: 'max-w-[960px]',
+  workbench: 'max-w-[1120px] w-[92vw]'
 }
 
 function readStoredMaximized(key?: string): boolean {
@@ -44,7 +54,12 @@ function isEditableElement(el: Element | null): boolean {
   return false
 }
 
-interface SheetProps {
+export interface SheetProps {
+  size?: keyof typeof sheetWidths
+  variant?: 'lightbox'
+  role?: 'dialog' | 'alertdialog'
+  labelledBy?: string
+  describedBy?: string
   open: boolean
   side?: 'center' | 'right'
   title?: string
@@ -71,11 +86,16 @@ interface SheetProps {
 export const Sheet: React.FC<SheetProps> = ({
   open,
   side = 'center',
+  size = 'lg',
+  variant,
+  role = 'dialog',
+  labelledBy,
+  describedBy,
   title,
   subtitle,
   icon,
-  widthClass = 'max-w-2xl',
-  heightClass = 'max-h-[86vh]',
+  widthClass,
+  heightClass,
   zIndexClass = 'z-modal',
   headerExtra,
   footer,
@@ -88,6 +108,11 @@ export const Sheet: React.FC<SheetProps> = ({
   children
 }) => {
   const sheetId = useId()
+  const [nested, setNested] = useState(false)
+  const previousFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  if (open && !wasOpenRef.current) previousFocusRef.current = document.activeElement as HTMLElement | null
+  wasOpenRef.current = open
   const panelRef = useRef<HTMLDivElement | null>(null)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
@@ -135,8 +160,9 @@ export const Sheet: React.FC<SheetProps> = ({
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
+    setNested(isModalOpen())
     pushSheetLayer(sheetId)
-    const prevActive = document.activeElement as HTMLElement | null
+    const prevActive = previousFocusRef.current
 
     const focusable = () =>
       Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).filter(
@@ -154,7 +180,7 @@ export const Sheet: React.FC<SheetProps> = ({
       const field = candidates.find((el) =>
         el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
       )
-      const target = field ?? candidates[0] ?? panel
+      const target = panel.querySelector<HTMLElement>('[data-initial-focus]') ?? field ?? candidates[0] ?? panel
       target.focus()
     })
 
@@ -218,16 +244,19 @@ export const Sheet: React.FC<SheetProps> = ({
 
   return createPortal(
     <div
-      role="dialog"
+      role={role}
       aria-modal="true"
-      aria-label={title}
+      aria-label={labelledBy ? undefined : title}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       inert={closing}
       aria-hidden={closing || undefined}
       onClick={() => {
+        if (!isTopSheetLayer(sheetId)) return
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
-      className={`fixed inset-0 ${zIndexClass} bg-overlay backdrop-blur-[2px] flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-150 ${
+      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-150 ${
         isMax ? 'p-2.5' : side === 'right' ? 'p-0' : 'p-4'
       } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
     >
@@ -236,8 +265,8 @@ export const Sheet: React.FC<SheetProps> = ({
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         className={`mv-dialog-surface w-full ${
-          isMax ? 'max-w-none h-full' : `${widthClass} ${heightClass}`
-        } flex flex-col overflow-hidden transition-[box-shadow,transform] duration-150 ${
+          isMax || variant === 'lightbox' ? 'max-w-none h-full' : `${widthClass ?? sheetWidths[size]} ${heightClass ?? (size === 'workbench' ? 'h-[84vh]' : 'max-h-[86vh]')}`
+        } ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden transition-[box-shadow,transform] duration-150 ${
           backdropNudge ? 'ring-2 ring-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
@@ -252,7 +281,7 @@ export const Sheet: React.FC<SheetProps> = ({
               toggleMaximized()
             }}
             className={`mv-dialog-heading ${
-              subtitle ? 'min-h-[56px] py-2' : 'h-[52px]'
+              'h-[52px]'
             } shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
@@ -285,13 +314,7 @@ export const Sheet: React.FC<SheetProps> = ({
                   )}
                 </IconButton>
               )}
-              <IconButton
-                label={preventEscInEditable ? '关闭（编辑外按 Esc）' : '关闭'}
-                shortcut="Esc"
-                onClick={onClose}
-              >
-                <X className="w-4 h-4" strokeWidth={1.75} />
-              </IconButton>
+              <CloseButton onClick={onClose} />
             </div>
           </div>
         )}

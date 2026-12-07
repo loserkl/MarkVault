@@ -1,36 +1,32 @@
 import React, { useMemo } from 'react'
 import { DropdownSelect, type DropdownOption } from './DropdownSelect'
 
+const fieldClass = 'mv-field w-full rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator-strong focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/20 select-text disabled:opacity-40 disabled:pointer-events-none'
+
 interface TextFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
   hint?: string
   error?: string
+  controlSize?: 'sm' | 'md'
 }
 
-export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(
-  ({ label, hint, error, className = '', ...rest }, ref) => (
-    <div className="space-y-1">
-      {label && <label className="block text-footnote font-medium text-secondary">{label}</label>}
-      <input
-        ref={ref}
-        className={`w-full h-[34px] px-3 py-1.5 rounded-md text-body bg-window text-primary placeholder:text-tertiary border mv-sheen ${
-          error
-            ? 'border-danger focus:ring-danger/25'
-            : 'border-separator-strong hover:border-separator-strong focus:border-accent focus:ring-accent/20'
-        } focus:outline-none focus:ring-[3px] transition-all duration-150 select-text disabled:opacity-50 ${className}`}
-        {...rest}
-      />
-      {error ? (
-        <p className="text-caption text-danger">{error}</p>
-      ) : (
-        hint && <p className="text-caption text-tertiary">{hint}</p>
-      )}
-    </div>
-  )
-)
-TextField.displayName = 'TextField'
+export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(function TextField({ label, hint, error, controlSize = 'md', className = '', id, ...rest }, ref) {
+  const generatedId = React.useId()
+  const inputId = id ?? generatedId
+  const field = <input {...rest} id={inputId} ref={ref} aria-invalid={!!error || undefined}
+    aria-describedby={error || hint ? `${inputId}-hint` : rest['aria-describedby']}
+    className={`${fieldClass} ${controlSize === 'sm' ? 'h-7 px-2.5 text-footnote' : 'h-8 px-3'} ${error ? 'border-danger focus:border-danger focus:ring-danger/20' : ''} ${className}`}/>
+  if (!label && !hint && !error) return field
+  return <div className="space-y-1">
+    {label && <label htmlFor={inputId} className="block text-footnote font-medium text-secondary">{label}</label>}
+    {field}
+    {(error || hint) && <p id={`${inputId}-hint`} className={`text-caption ${error ? 'text-danger' : 'text-tertiary'}`}>{error || hint}</p>}
+  </div>
+})
 
 interface SelectProps {
+  ariaLabel?: string
+  title?: string
   label?: string
   value?: string | number | readonly string[]
   disabled?: boolean
@@ -44,6 +40,8 @@ interface SelectProps {
  */
 export const Select: React.FC<SelectProps> = ({
   label,
+  ariaLabel,
+  title,
   value,
   disabled,
   className = '',
@@ -57,7 +55,7 @@ export const Select: React.FC<SelectProps> = ({
         return
       }
       if (child.type === 'option') {
-        const optVal = String(child.props.value ?? '')
+        const optVal = String(child.props.value ?? child.props.children ?? '')
         const optLabel =
           typeof child.props.children === 'string' || typeof child.props.children === 'number'
             ? String(child.props.children)
@@ -72,7 +70,8 @@ export const Select: React.FC<SelectProps> = ({
     <div className="space-y-1">
       {label && <label className="block text-footnote font-medium text-secondary">{label}</label>}
       <DropdownSelect
-        value={String(value ?? '')}
+        ariaLabel={ariaLabel ?? label ?? title}
+        value={String(value ?? options[0]?.value ?? '')}
         options={options}
         disabled={disabled}
         variant="field"

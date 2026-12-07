@@ -863,7 +863,7 @@
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-shadow-modal);
-  border-radius: 16px;
+  border-radius: var(--mv-radius-xl);
 }
 
 .mv-dialog-heading,

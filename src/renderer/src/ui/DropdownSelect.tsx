@@ -131,7 +131,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           e.stopPropagation()
           if (!disabled) setOpen((v) => !v)
         }}
-        className={`inline-flex items-center font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none select-none ${
+        className={`inline-flex items-center font-medium transition-[color,background-color,border-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none select-none ${
           SIZE_CLASSES[size]
         } ${VARIANT_CLASSES[variant]} ${open ? 'ring-2 ring-accent/25 border-accent/60' : ''} ${className}`}
       >
@@ -210,12 +210,12 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                     onChange(opt.value)
                     handleClose()
                   }}
-                  className={`w-full h-7 px-2.5 rounded-md text-left flex items-center gap-2 transition-colors select-none ${
+                  className={`mv-menu-row w-full text-left flex items-center gap-2 select-none ${
                     active
                       ? 'bg-accent-soft text-accent font-medium'
                       : highlighted
                         ? 'bg-subtle-hover text-primary'
-                        : 'text-primary hover:bg-subtle-hover'
+                        : 'text-primary hover:bg-subtle focus:bg-subtle'
                   }`}
                 >
                   {opt.dotClass && (

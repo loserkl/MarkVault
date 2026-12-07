@@ -11,8 +11,8 @@ import {
   Trash2
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, IconButton, Sheet } from '../ui'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { Button, IconButton, PluginSheet } from '../ui'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   DEFAULT_SQL_ESCAPE_OPTIONS,
   reverseExtractSqlIn,
@@ -216,17 +216,15 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     options.preset === 'custom'
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId="builtin.sql-escape"
       open={open}
       title="SQL IN / 列转义工具"
       subtitle="从 Excel / TXT 复制一列数据，一键转为可执行 SQL IN、去重、转义单引号与分批查询"
       icon={<Database className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[1120px] w-[92vw]"
-      heightClass="h-[82vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={
         <PluginQuickSwitcher
           plugins={plugins}
@@ -646,6 +644,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           </div>
         </div>
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

@@ -14,9 +14,9 @@ import {
   Wand2
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { Button, IconButton, Sheet } from '../ui'
+import { Button, IconButton, PluginSheet } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 interface TransformPluginRunnerModalProps {
   open: boolean
@@ -145,17 +145,16 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     outLang === 'markdown' ? `\n${body}\n` : `\n\`\`\`${outLang}\n${body}\n\`\`\`\n`
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId={plugin.id}
+      onPrimary={() => void runPlugin(plugin, input)}
       open={open}
       title={plugin.name}
       subtitle={`${plugin.description || '文本转换插件'} · v${plugin.version} · ${plugin.author}`}
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[980px] w-[88vw]"
-      heightClass="h-[78vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={
         <PluginQuickSwitcher
           plugins={plugins}
@@ -324,6 +323,6 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           </div>
         </div>
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

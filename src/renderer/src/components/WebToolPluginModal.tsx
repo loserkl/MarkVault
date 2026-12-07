@@ -1,8 +1,8 @@
 import React, { useState } from 'react'
 import { ExternalLink, Globe, RotateCw } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { Button, Sheet } from '../ui'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { Button, PluginSheet } from '../ui'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 interface WebToolPluginModalProps {
   open: boolean
@@ -53,17 +53,15 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   )
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId={plugin.id}
       open={open}
       title={plugin.name}
       subtitle={`${plugin.webUrl} · 在线 Web 工具插件（沙箱内嵌视图）`}
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[1240px] w-[94vw]"
-      heightClass="h-[86vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={headerExtra}
       onClose={onClose}
     >
@@ -76,6 +74,6 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           className="flex-1 w-full h-full border-0 bg-window"
         />
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

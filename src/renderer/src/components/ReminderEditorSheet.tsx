@@ -1,5 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react'
-import { createPortal } from 'react-dom'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   Bell,
   ChevronRight,
@@ -13,9 +12,7 @@ import {
 } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { usePresence } from '../hooks/usePresence'
-import { Switch } from '../ui'
-import { isTopSheetLayer, popSheetLayer, pushSheetLayer } from '../ui/Sheet'
+import { Button, CloseButton, IconButton, Popover, SegmentedControl, Sheet, Switch, TextArea, TextField, useToast } from '../ui'
 import { SmartTimePicker, formatFriendlyRemindTime } from './SmartTimePicker'
 
 export interface ReminderDraftSavePayload {
@@ -74,7 +71,8 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
   onSave,
   onClose
 }) => {
-  const layerId = useId()
+  const toast = useToast()
+  const [timeAnchor, setTimeAnchor] = useState<HTMLButtonElement | null>(null)
   const [title, setTitle] = useState('')
   const [detail, setDetail] = useState('')
   const [remindAt, setRemindAt] = useState<number | null>(null)
@@ -124,44 +122,12 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
     activeNoteId
   ])
 
-  const onCloseRef = React.useRef(onClose)
-  onCloseRef.current = onClose
-  const timePickerOpenRef = React.useRef(timePickerOpen)
-  timePickerOpenRef.current = timePickerOpen
-
-  useEffect(() => {
-    if (!open) return
-    pushSheetLayer(layerId)
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-        if (!isTopSheetLayer(layerId)) return
-        e.preventDefault()
-        e.stopPropagation()
-        if (timePickerOpenRef.current) setTimePickerOpen(false)
-        else onCloseRef.current()
-      }
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => {
-      window.removeEventListener('keydown', onKey, true)
-      popSheetLayer(layerId)
-    }
-  }, [open, layerId])
-
   // Offer live natural-language suggestion inside popup if user types a Chinese time phrase while remindAt is unset
   const naturalHint = useMemo(() => {
     if (remindAt !== null || !title.trim()) return null
     const p = parseNaturalReminderInput(title)
     return p.remindAt ? p : null
   }, [title, remindAt])
-
-  const { present, phase } = usePresence(open, 190)
-  const timePopup = usePresence(open && timePickerOpen, 170)
-
-  if (!present) return null
-
-  const closing = phase === 'closing'
-  const timePopupClosing = timePopup.phase === 'closing'
 
   const handleSubmit = async () => {
     const trimmed = title.trim()
@@ -190,54 +156,22 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
         noteId: editingItem ? editingItem.noteId : linkNote && activeNoteId ? activeNoteId : null
       })
       onClose()
+    } catch (error) {
+      toast({ kind: 'error', message: `保存提醒失败：${error instanceof Error ? error.message : String(error)}，请重试` })
     } finally {
       setSaving(false)
     }
   }
 
-  return createPortal(
-    <>
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={mode === 'edit' ? '编辑提醒' : '新建提醒'}
-        onClick={onClose}
-        className={`fixed inset-0 z-modal bg-overlay backdrop-blur-md flex items-center justify-center p-3.5 ${
-          closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
-        }`}
-      >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className={`w-full max-w-[348px] max-h-full flex flex-col rounded-xl bg-sidebar border border-separator-strong/90 shadow-modal overflow-hidden ${
-            closing ? 'mv-sheet-out' : 'mv-sheet-in'
-          }`}
-        >
-          {/* Clean Sheet Header */}
-          <div className="h-11 px-4 border-b border-separator/80 bg-elevated/90 flex items-center justify-between shrink-0">
-            <div className="flex items-center gap-2">
-              <span className="w-6 h-6 rounded-md bg-accent-soft text-accent flex items-center justify-center">
-                <Bell className="w-3.5 h-3.5" strokeWidth={2} />
-              </span>
-              <span className="text-body font-semibold text-primary">
-                {mode === 'edit' ? '编辑提醒' : '新建日常提醒'}
-              </span>
-            </div>
-            <button
-              type="button"
-              aria-label="关闭弹窗"
-              onClick={onClose}
-              className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
-            >
-              <X className="w-4 h-4" strokeWidth={2} />
-            </button>
-          </div>
-
+  return (
+    <Sheet open={open} size="sm" title={mode === 'edit' ? '编辑提醒' : '新建提醒'} icon={<Bell size={16} strokeWidth={1.75} />} onClose={onClose}
+      footer={<><Button size="md" onClick={onClose}>取消</Button><Button size="md" variant="primary" loading={saving} disabled={!title.trim()} onClick={() => void handleSubmit()}>{mode === 'edit' ? '保存修改' : remindAt ? '创建定时提醒' : '添加待办'}</Button></>}>
           {/* Compact Structured Form Body */}
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3">
             {/* Block 1: Title & Remarks */}
             <div className="rounded-lg bg-elevated border border-separator shadow-card mv-sheen p-3 space-y-2 focus-within:border-accent/50 transition-colors">
-              <input
-                autoFocus
+              <TextField
+                aria-label="提醒标题"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 onKeyDown={(e) => {
@@ -248,19 +182,19 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                   }
                 }}
                 placeholder="准备做什么？（如：检查金蝶接口代码）"
-                className="w-full bg-transparent text-callout font-medium text-primary placeholder:text-tertiary focus:outline-none select-text"
+                className="font-medium"
               />
               <div className="pt-2 border-t border-separator/60 flex items-start gap-2">
                 <StickyNote
                   className="w-3.5 h-3.5 text-tertiary mt-0.5 shrink-0"
                   strokeWidth={1.75}
                 />
-                <textarea
+                <TextArea
                   rows={2}
                   value={detail}
                   onChange={(e) => setDetail(e.target.value)}
                   placeholder="补充备注信息（选填，将随通知弹窗一起显示）"
-                  className="w-full bg-transparent text-caption text-secondary placeholder:text-tertiary focus:outline-none resize-none leading-relaxed select-text"
+                  className="text-footnote resize-none"
                 />
               </div>
 
@@ -289,7 +223,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
               <div className="flex items-center justify-between gap-2 px-3 py-2.5 hover:bg-subtle/50 transition-colors">
                 <button
                   type="button"
-                  onClick={() => setTimePickerOpen(true)}
+                  onClick={(event) => { setTimeAnchor(event.currentTarget); setTimePickerOpen(true) }}
                   className="flex-1 min-w-0 flex items-center justify-between gap-2 text-left"
                 >
                   <span className="inline-flex items-center gap-2 text-footnote font-medium text-primary shrink-0">
@@ -313,18 +247,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                 </button>
 
                 {remindAt && (
-                  <button
-                    type="button"
-                    title="清除定时提醒"
-                    aria-label="清除定时提醒"
-                    onClick={() => {
-                      setRemindAt(null)
-                      setRepeatRule('none')
-                    }}
-                    className="w-5 h-5 rounded-sm text-tertiary hover:text-danger hover:bg-danger-soft flex items-center justify-center transition-colors shrink-0"
-                  >
-                    <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
+                  <IconButton size="xs" label="清除定时提醒" onClick={() => { setRemindAt(null); setRepeatRule('none') }}><X size={14} /></IconButton>
                 )}
               </div>
 
@@ -335,22 +258,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                     <Repeat className="w-3.5 h-3.5 text-tertiary" strokeWidth={2} />
                     <span>重复</span>
                   </span>
-                  <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle flex-1 max-w-[208px]">
-                    {REPEAT_OPTIONS.map((rule) => (
-                      <button
-                        key={rule}
-                        type="button"
-                        onClick={() => setRepeatRule(rule)}
-                        className={`h-6 rounded-sm text-caption transition-colors ${
-                          repeatRule === rule
-                            ? 'bg-elevated text-primary font-medium shadow-card'
-                            : 'text-secondary hover:text-primary'
-                        }`}
-                      >
-                        {REPEAT_LABELS[rule]}
-                      </button>
-                    ))}
-                  </div>
+                  <SegmentedControl size="sm" value={repeatRule} options={REPEAT_OPTIONS.map((rule) => ({ value: rule, label: REPEAT_LABELS[rule] }))} onChange={setRepeatRule} />
                 </div>
               )}
 
@@ -403,85 +311,10 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
             </div>
           </div>
 
-          {/* Clean Footer Actions */}
-          <div className="px-3.5 py-2.5 border-t border-separator/80 bg-elevated/90 flex items-center justify-between gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-8 px-3.5 rounded-md bg-transparent hover:bg-subtle border border-separator text-footnote font-medium text-secondary hover:text-primary transition-colors active:scale-95"
-            >
-              取消
-            </button>
-            <button
-              type="button"
-              disabled={!title.trim() || saving}
-              onClick={() => void handleSubmit()}
-              className={`h-8 px-4 rounded-md text-footnote font-medium transition-all active:scale-95 tabular-nums ${
-                title.trim() && !saving
-                  ? 'bg-ink hover:bg-ink-hover text-on-ink mv-btn-primary'
-                  : 'bg-subtle text-tertiary pointer-events-none'
-              }`}
-            >
-              {saving
-                ? '保存中…'
-                : mode === 'edit'
-                  ? '保存修改'
-                  : remindAt
-                    ? '创建定时提醒'
-                    : '添加待办'}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Dedicated Popup Modal for Date & Time Selection (keeps main form clean & unstretched) */}
-      {timePopup.present && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="选择提醒时间"
-          onClick={() => setTimePickerOpen(false)}
-          className={`fixed inset-0 z-modal-nested bg-overlay backdrop-blur-[3px] flex items-center justify-center p-3 ${
-            timePopupClosing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
-          }`}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className={`w-full max-w-[332px] max-h-full flex flex-col rounded-xl bg-elevated border border-separator-strong shadow-modal overflow-hidden ${
-              timePopupClosing ? 'mv-sheet-out' : 'mv-sheet-in'
-            }`}
-          >
-            <div className="h-10 px-3.5 border-b border-separator/80 bg-list/60 flex items-center justify-between shrink-0">
-              <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
-                <Clock className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
-                <span>选择提醒时间</span>
-              </div>
-              <button
-                type="button"
-                aria-label="关闭时间选择"
-                onClick={() => setTimePickerOpen(false)}
-                className="w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
-            </div>
-
-            <div className="overflow-y-auto mv-thin-scroll">
-              <SmartTimePicker
-                value={remindAt}
-                repeatRule={repeatRule}
-                compactLayout
-                onClose={() => setTimePickerOpen(false)}
-                onApply={(nextTs, nextRepeat) => {
-                  setRemindAt(nextTs)
-                  setRepeatRule(nextTs ? nextRepeat : 'none')
-                }}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-    </>,
-    document.body
+      <Popover label="选择提醒时间" open={open && timePickerOpen} anchorEl={timeAnchor} onClose={() => setTimePickerOpen(false)} widthClass="w-[332px]">
+        <div className="flex items-center justify-between px-2 pb-1 border-b border-separator"><span className="text-footnote font-medium">选择提醒时间</span><CloseButton onClick={() => setTimePickerOpen(false)} /></div>
+        <SmartTimePicker value={remindAt} repeatRule={repeatRule} compactLayout onClose={() => setTimePickerOpen(false)} onApply={(nextTs, nextRepeat) => { setRemindAt(nextTs); setRepeatRule(nextTs ? nextRepeat : 'none'); setTimePickerOpen(false) }} />
+      </Popover>
+    </Sheet>
   )
 }

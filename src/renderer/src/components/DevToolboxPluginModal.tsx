@@ -10,9 +10,9 @@ import {
   Regex
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, SegmentedControl, Sheet } from '../ui'
+import { Button, SegmentedControl, PluginSheet } from '../ui'
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type ToolboxTab = 'timestamp' | 'codec' | 'regex' | 'diff'
 type CodecKind = 'url' | 'base64' | 'unicode' | 'html'
@@ -301,17 +301,16 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   const nowReadable = formatLocalDateTime(nowDate)
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId="builtin.dev-toolbox"
+      onPrimary={() => { if (tab === 'codec') runCodec('encode') }}
       open={open}
       title="开发工具箱"
       subtitle="时间戳批量转换 · URL/Base64/Unicode 编解码 · 正则测试提取 · 文本 Diff"
       icon={<Clock className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[1060px] w-[90vw]"
-      heightClass="h-[80vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={headerExtra}
       onClose={onClose}
     >
@@ -689,6 +688,6 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           </div>
         )}
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

@@ -8,6 +8,7 @@ import React, {
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
+import { Button, Sheet, TextField } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
@@ -1227,20 +1228,6 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         window.removeEventListener('keydown', onKeyDown, true)
       }
     }, [Boolean(slashMenu), Boolean(wikiMenu), Boolean(linkPopover), editor])
-
-    // Window Escape handler for WikiLink prompt modal
-    useEffect(() => {
-      if (!wikiPromptOpen) return
-      const onKey = (e: KeyboardEvent) => {
-        if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) {
-          e.preventDefault()
-          e.stopPropagation()
-          setWikiPromptOpen(false)
-        }
-      }
-      window.addEventListener('keydown', onKey, true)
-      return () => window.removeEventListener('keydown', onKey, true)
-    }, [wikiPromptOpen])
 
     // Window Cmd+F / Replace + scoped editor shortcuts (ignoring inputs/textareas inside NodeViews/FindBar!)
     useEffect(() => {
@@ -2531,22 +2518,14 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             )}
 
           {/* Inline WikiLink Prompt with Live Suggestions (z-70) */}
-          {wikiPromptOpen &&
-            createPortal(
-              <div
-                onClick={() => setWikiPromptOpen(false)}
-                className="fixed inset-0 z-modal bg-overlay backdrop-blur-sm flex items-center justify-center p-4"
-              >
-                <div
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-96 rounded-xl mv-glass border border-separator-strong shadow-modal p-4 space-y-3 mv-animate-in"
-                >
+          <Sheet open={wikiPromptOpen} title="插入双链笔记" size="sm" hideHeader onClose={() => { setWikiPromptOpen(false); editor?.commands.focus() }}>
+                <div className="p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="text-headline text-primary">插入双链笔记</div>
                     <span className="text-caption text-tertiary">支持正文输入 [[ 自动联想</span>
                   </div>
-                  <input
-                    autoFocus
+                  <TextField
+                    aria-label="双链笔记标题"
                     value={wikiInput}
                     onChange={(e) => {
                       setWikiInput(e.target.value)
@@ -2574,10 +2553,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       } else if (e.key === 'Escape') {
                         e.preventDefault()
                         setWikiPromptOpen(false)
+                        editor?.commands.focus()
                       }
                     }}
                     placeholder="搜索已有笔记或输入新标题…"
-                    className="w-full h-9 px-2.5 rounded-md border border-separator-strong bg-window text-body text-primary focus:outline-none focus:border-accent select-text"
                   />
                   {promptWikiItems.length > 0 && (
                     <div className="max-h-52 overflow-y-auto space-y-0.5 rounded-lg border border-separator bg-window/70 p-1">
@@ -2618,15 +2597,14 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                     </div>
                   )}
                   <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setWikiPromptOpen(false)}
-                      className="px-3 py-1 rounded-md text-footnote text-secondary hover:bg-subtle"
+                    <Button
+                      variant="secondary"
+                      onClick={() => { setWikiPromptOpen(false); editor?.commands.focus() }}
                     >
                       取消
-                    </button>
-                    <button
-                      type="button"
+                    </Button>
+                    <Button
+                      variant="primary"
                       disabled={!wikiInput.trim()}
                       onClick={() => {
                         if (!wikiInput.trim()) return
@@ -2637,15 +2615,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                           .run()
                         setWikiPromptOpen(false)
                       }}
-                      className="px-3 py-1 rounded-md bg-accent text-on-accent text-footnote font-medium disabled:opacity-40"
                     >
                       插入
-                    </button>
+                    </Button>
                   </div>
                 </div>
-              </div>,
-              document.body
-            )}
+          </Sheet>
         </div>
       </EditorThemeContext.Provider>
     )

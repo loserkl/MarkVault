@@ -101,7 +101,9 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), [tabindex="0"]'
     ) ?? [])].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
-    const frame = dialogLabel ? requestAnimationFrame(() => (focusable()[0] ?? menuRef.current)?.focus()) : 0
+    const frame = requestAnimationFrame(() => {
+      if (!menuRef.current?.contains(document.activeElement)) (focusable()[0] ?? menuRef.current)?.focus({ preventScroll: true })
+    })
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
       if (anchorEl?.contains(e.target as Node)) return
@@ -127,10 +129,9 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }
         return
       }
-      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key !== ' ')) {
         const activeEl = document.activeElement
         if (activeEl?.matches('input, textarea, select, [contenteditable="true"]')) return
-        e.preventDefault()
         const items = Array.from(
           menuRef.current?.querySelectorAll<HTMLButtonElement>(
             'button[role="menuitem"]:not(:disabled)'
@@ -138,11 +139,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         )
         if (items.length === 0) return
         const idx = items.indexOf(activeEl as HTMLButtonElement)
-        const next =
-          e.key === 'ArrowDown'
-            ? (idx + 1) % items.length
-            : idx <= 0 ? items.length - 1 : idx - 1
-        items[next]?.focus()
+        const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : e.key === 'ArrowDown' ? (idx + 1) % items.length : e.key === 'ArrowUp' ? (idx <= 0 ? items.length - 1 : idx - 1) : items.findIndex((item, index) => index > idx && item.innerText.trim().toLowerCase().startsWith(e.key.toLowerCase()))
+        if (next >= 0) { e.preventDefault(); items[next]?.focus() }
       }
     }
     const onAncestorScroll = (e: Event) => {
@@ -157,7 +155,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     window.addEventListener('scroll', onAncestorScroll, true)
     window.addEventListener('resize', onResize)
     return () => {
-      if (dialogLabel) {
+      {
         cancelAnimationFrame(frame)
         const restore = anchorEl ?? previousFocus
         if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
@@ -185,7 +183,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         ref={menuRef}
         role={dialogLabel ? 'dialog' : 'menu'}
         aria-label={dialogLabel}
-        tabIndex={dialogLabel ? -1 : undefined}
+        tabIndex={-1}
         inert={closing}
         aria-hidden={closing || undefined}
         style={{
@@ -194,7 +192,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-[length:var(--mv-ui-font)] text-primary ${
+        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg bg-popover border border-separator-strong shadow-popover p-1 text-footnote text-primary ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
@@ -235,15 +233,15 @@ export const MenuItem: React.FC<MenuItemProps> = ({
         close()
         onSelect()
       }}
-      className={`w-full h-[var(--mv-row-h)] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors focus:outline-none disabled:opacity-40 select-none ${
+      className={`mv-menu-row w-full text-left flex items-center gap-2 select-none disabled:opacity-40 disabled:pointer-events-none ${
         danger
           ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft'
           : checked
-            ? 'bg-accent-soft text-accent font-medium hover:bg-accent-soft focus:bg-accent-soft'
+            ? 'text-accent font-medium hover:bg-subtle focus:bg-subtle'
             : 'text-primary hover:bg-subtle focus:bg-subtle'
       }`}
     >
-      {icon && <span className="shrink-0 opacity-85">{icon}</span>}
+      {icon && <span className="mv-menu-icon shrink-0">{icon}</span>}
       <span className="flex-1 truncate">{label}</span>
       {checked && !shortcut && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
       {shortcut && (

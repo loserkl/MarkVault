@@ -30,8 +30,8 @@ import {
   X
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, Sheet } from '../ui'
-import { PLUGIN_SHEET_MAX_KEY, PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { Button, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet } from '../ui'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   addChildAtPath,
   buildVisibleTreeRows,
@@ -965,17 +965,17 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   )
 
   return (
-    <Sheet
+    <PluginSheet
+      pluginId="builtin.json-workbench"
+      onPrimary={() => handleFormat()}
+      onFind={() => setSourceFindOpen(true)}
       open={open}
       title="JSON 工具"
       subtitle="实时格式化、智能修复、去转义与交互式节点树"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={2} />}
-      widthClass="max-w-[1180px] w-[92vw]"
-      heightClass="h-[84vh]"
       closeOnBackdrop={false}
       preventEscInEditable
       maximizable
-      maximizeStorageKey={PLUGIN_SHEET_MAX_KEY}
       headerExtra={headerExtra}
       onClose={onClose}
     >
@@ -2196,6 +2196,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           )}
         </PortalMenu>
       </div>
-    </Sheet>
+    </PluginSheet>
   )
 }

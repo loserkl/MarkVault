@@ -1,7 +1,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, CheckCircle2, Info, TriangleAlert, X } from 'lucide-react'
-import { IconButton } from './IconButton'
+import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react'
+import { CloseButton } from './ControlButtons'
+import { Button } from './Button'
 
 export type ToastKind = 'info' | 'success' | 'warning' | 'error'
 
@@ -19,6 +20,8 @@ export interface ToastInput {
 
 interface ToastItem extends ToastInput {
   id: number
+  createdAt: number
+  closing?: boolean
 }
 
 type ShowToastFn = (input: string | ToastInput) => void
@@ -65,19 +68,20 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) resume()
       }}
-      className="pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote mv-toast-in"
+      inert={item.closing}
+      className={`pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
       <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0">{item.message}</span>
       {item.action && (
-        <button type="button" onClick={() => {
+        <Button size="xs" variant="plain" onClick={() => {
           dismiss(item.id)
           item.action?.onClick()
-        }} className="mv-keyboard-focus ml-1 px-2 py-1 rounded-md bg-subtle hover:bg-subtle-hover text-accent font-medium shrink-0">
+        }} className="ml-1">
           {item.action.label}
-        </button>
+        </Button>
       )}
-      <IconButton label="关闭通知" onClick={() => dismiss(item.id)}><X size={14} /></IconButton>
+      <CloseButton label="关闭通知" onClick={() => dismiss(item.id)} />
     </div>
   )
 }
@@ -85,10 +89,22 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
 export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [items, setItems] = useState<ToastItem[]>([])
   const idRef = useRef(0)
-  const dismiss = useCallback((id: number) => setItems((previous) => previous.filter((item) => item.id !== id)), [])
+  const dismiss = useCallback((id: number) => {
+    setItems((previous) => previous.map((item) => item.id === id ? { ...item, closing: true } : item))
+    window.setTimeout(() => setItems((previous) => previous.filter((item) => item.id !== id)), 180)
+  }, [])
   const showToast = useCallback<ShowToastFn>((input) => {
-    const item = { ...(typeof input === 'string' ? { message: input } : input), id: ++idRef.current }
-    setItems((previous) => [...previous.slice(-2), item])
+    const item = { ...(typeof input === 'string' ? { message: input } : input), id: ++idRef.current, createdAt: Date.now() }
+    setItems((previous) => {
+      if (!item.action && previous.some((existing) => existing.message === item.message && item.createdAt - existing.createdAt < 2000)) return previous
+      const next = [...previous.filter((existing) => !existing.closing), item]
+      while (next.length > 3) {
+        const ordinary = next.findIndex((existing) => !existing.action)
+        if (ordinary < 0) break
+        next.splice(ordinary, 1)
+      }
+      return next
+    })
   }, [])
 
   return (

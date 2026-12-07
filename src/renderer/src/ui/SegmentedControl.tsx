@@ -57,7 +57,7 @@ export function SegmentedControl<T extends string>({
         onChange(options[index].value)
         itemRefs.current[index]?.focus()
       }}
-      className={`mv-control-track relative inline-flex items-center p-0.5 rounded-lg ${
+      className={`mv-control-track relative inline-flex items-center p-0.5 rounded-md ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -68,7 +68,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translateX(${thumb.left}px)`
           }}
-          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-[7px]"
+          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm"
         />
       )}
       {options.map((opt, idx) => {
@@ -84,7 +84,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-sticky px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-[6px] text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
+            className={`mv-keyboard-focus relative z-sticky px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-sm text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active
