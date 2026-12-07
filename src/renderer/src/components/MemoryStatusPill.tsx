@@ -1,7 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { AppMemoryStats } from '@shared/types'
 import { Button, Popover, Tooltip, useToast } from '../ui'
-import { MemoryMonitorCard } from './MemoryMonitorCard'
+const MemoryMonitorCard = lazy(() => import('./MemoryMonitorCard').then((module) => ({ default: module.MemoryMonitorCard })))
 
 interface MemoryStatusPillProps {
   onOpenStorageSettings?: () => void
@@ -22,29 +22,42 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [stats, setStats] = useState<AppMemoryStats | null>(null)
   const [releasing, setReleasing] = useState(false)
+  const fetching = useRef(false)
+  const releasingRef = useRef(false)
   const toast = useToast()
 
   const fetchStats = useCallback(async () => {
+    if (fetching.current || releasingRef.current) return
+    fetching.current = true
     try {
       const next = await window.api.getMemoryStats()
-      setStats(next)
+      if (!releasingRef.current) setStats(next)
     } catch {
       // ignore if window closing
+    } finally {
+      fetching.current = false
     }
   }, [])
 
   useEffect(() => {
-    void fetchStats()
+    if (anchor) return
+    const refresh = () => { if (!document.hidden) void fetchStats() }
+    refresh()
     const timer = window.setInterval(() => {
-      if (!document.hidden) void fetchStats()
-    }, 15_000)
-    return () => window.clearInterval(timer)
-  }, [fetchStats])
+      refresh()
+    }, 30_000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [anchor, fetchStats])
 
   const handleQuickRelease = useCallback(
     async (e: React.MouseEvent) => {
       e.preventDefault()
-      if (releasing) return
+      if (releasingRef.current) return
+      releasingRef.current = true
       setReleasing(true)
       try {
         const res = await window.api.releaseMemory('deep')
@@ -60,10 +73,11 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
       } catch {
         toast({ kind: 'error', message: '释放内存失败' })
       } finally {
+        releasingRef.current = false
         setReleasing(false)
       }
     },
-    [releasing, toast]
+    [toast]
   )
 
   const dotClass =
@@ -102,6 +116,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
         widthClass="w-[348px] max-w-[calc(100vw-16px)]"
         onClose={() => setAnchor(null)}
       >
+        <Suspense fallback={<div className="p-4 text-footnote text-secondary">正在读取内存…</div>}>
         <MemoryMonitorCard
           compact
           livePolling={Boolean(anchor)}
@@ -117,6 +132,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
               : undefined
           }
         />
+        </Suspense>
       </Popover>
     </>
   )

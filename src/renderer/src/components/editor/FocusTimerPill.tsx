@@ -43,8 +43,14 @@ export function FocusTimerPill() {
 
   useEffect(() => {
     if (!state?.running) return
-    const interval = window.setInterval(() => setClock(Date.now()), 250)
-    return () => window.clearInterval(interval)
+    const refresh = () => { if (!document.hidden) setClock(Date.now()) }
+    refresh()
+    const interval = window.setInterval(refresh, 1000)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      window.clearInterval(interval)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [state?.running])
 
   const execute = async (operation: () => Promise<FocusTimerState>) => {
@@ -67,7 +73,7 @@ export function FocusTimerPill() {
   const [custom, setCustom] = useState(false)
 
   return <>
-    <Button variant="plain" size="sm" type="button" className={`mv-keyboard-focus flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
+    <Button variant="plain" size="xs" type="button" className={`mv-keyboard-focus flex shrink-0 items-center gap-1 rounded-sm px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'hover:bg-subtle bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
       aria-label="专注计时器" aria-expanded={!!anchor} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
       {resting ? <Coffee size={13}/> : <Timer size={13}/>}
       <span className="tabular-nums">{state?.running || paused ? time : '开始专注'}</span>

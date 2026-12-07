@@ -1100,8 +1100,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                 </>
                               )}
                             </div>
-                            {listMode === 'compact' && (
-                              <div className="flex h-3 items-center gap-1">
+                            {listMode === 'compact' && (hasSummary || folderName || note.tags.length > 0) && (
+                              <div className="mt-1 flex min-w-0 items-center gap-1.5 text-caption text-tertiary">
+                                <span className="min-w-0 flex-1 truncate">{note.summary || folderName}</span>
                                 {note.tags.slice(0, 3).map((tag) => <span key={tag.id} className="mv-tag-dot" aria-label={tag.name} style={{ background: resolveTagColor(tag) }} />)}
                               </div>
                             )}

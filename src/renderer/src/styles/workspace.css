@@ -81,7 +81,7 @@
   width: var(--mv-rail-item-size);
   height: var(--mv-rail-item-size);
   flex: none;
-  border-radius: 10px;
+  border-radius: var(--mv-radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -317,7 +317,7 @@
 
 .mv-note-card {
   padding: var(--mv-card-py) 12px;
-  border-radius: 10px;
+  border-radius: var(--mv-radius-md);
   margin-bottom: 2px;
   transition: background-color 120ms ease, color 120ms ease;
 }
@@ -975,7 +975,7 @@
 }
 
 .mv-note-card[data-mode="compact"] {
-  min-height: calc(var(--mv-row-h) + 14px);
+  min-height: var(--mv-row-h);
   padding-block: calc(var(--mv-card-py) / 2);
 }
 
@@ -1032,7 +1032,13 @@
 .mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 5px; }
 
 .mv-home { container: home / inline-size; }
-.mv-home-content { max-width: 1040px; margin: 0 auto; padding: 40px clamp(20px, 5cqw, 48px); }
+.mv-home-content { max-width: 1040px; margin: 0 auto; padding: 32px clamp(16px, 4cqw, 40px); }
+.mv-home-quick-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.mv-home-quick-actions > button { min-width: 0; justify-content: start; padding-inline: 12px; }
+.mv-home-quick-actions > button:only-child { grid-column: 1 / -1; }
+.mv-home-search { background: var(--mv-bg-subtle); color: var(--mv-text-secondary); }
+.mv-home-resume { overflow: hidden; }
+.mv-home-grid > .mv-card { min-width: 0; border-radius: var(--mv-radius-lg); box-shadow: none; }
 .mv-home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .mv-home-recent { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .mv-home-heatmap { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px); grid-template-columns: repeat(16, 11px); width: max-content; max-width: 100%; gap: 3px; }
@@ -1048,6 +1054,10 @@
   .mv-home-grid { grid-template-columns: minmax(0, 1fr); }
   .mv-home-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-home-content { padding-block: 28px; }
+}
+@container home (max-width: 520px) {
+  .mv-home-quick-actions { grid-template-columns: minmax(0, 1fr); }
+  .mv-home-recent { grid-template-columns: minmax(0, 1fr); }
 }
 
 .mv-palette-v3 {

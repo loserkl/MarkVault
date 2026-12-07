@@ -1,8 +1,9 @@
 import { Checkbox } from '../../ui'
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowRight, CalendarDays, ChevronDown, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, ChevronDown, FileText, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
 import type { DailySummary, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
-import { Button, Card, IconButton, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
+import { Button, Card, IconButton, Kbd, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
+import { shortcut } from '../../data/shortcuts'
 import { usePref } from '../../utils/prefs'
 import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
@@ -17,12 +18,14 @@ interface HomeData {
   reminders: ReminderItem[]
   tasks: NoteTaskItem[]
   insights: VaultInsights | null
-  notes: NoteSummary[]
+  recent: NoteSummary[]
+  pinned: NoteSummary[]
 }
 
-export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'), onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi, plugins = [], onOpenPlugin, onOpenPluginCenter, onInstallPluginFromFile }: {
+export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'), onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi, plugins = [], onOpenPlugin, onOpenPluginCenter, onInstallPluginFromFile }: {
   vaultPath: string
   listVisible: boolean
+  currentNote?: Pick<NoteSummary, 'id' | 'title'> | null
   isMac?: boolean
   onToggleList: () => void
   onSearch: () => void
@@ -61,12 +64,14 @@ export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator
     setLoading(true)
     setFailed(false)
     try {
-      const [daily, reminders, tasks, insights, notes] = await Promise.all([
+      const [daily, reminders, tasks, insights, recent, pinned] = await Promise.all([
         window.api.getDailySummary(), window.api.listReminders(), window.api.listNoteTasks({ includeDone: false, limit: 300 }),
-        window.api.getVaultInsights(112), window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc' })
+        window.api.getVaultInsights(112),
+        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 8 }),
+        window.api.listNotes({ pinnedOnly: true, limit: 8 })
       ])
       if (request !== sequence.current) return
-      setData({ daily, reminders, tasks, insights, notes })
+      setData({ daily, reminders, tasks, insights, recent, pinned })
     } catch (error) {
       if (request !== sequence.current) return
       setFailed(true)
@@ -173,10 +178,10 @@ export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator
     }
   }
 
-  const reminders = (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity))
-  const tasks = (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt)
-  const recent = [...data?.notes ?? []].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8)
-  const pinned = data?.notes.filter((note) => note.isPinned) ?? []
+  const reminders = useMemo(() => (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)), [data?.reminders])
+  const tasks = useMemo(() => (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt), [data?.tasks])
+  const recent = data?.recent ?? []
+  const pinned = data?.pinned ?? []
   const insights = data?.insights
   const skeletonRows = skeleton ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
 
@@ -200,16 +205,26 @@ export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
         <div className="mv-home-content">
-          <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <header className="mb-4 flex flex-wrap items-end justify-between gap-3">
             <div>
               <h1 className="text-display font-bold tracking-tight">{greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}</h1>
               <p className="mt-1 text-body text-tertiary">{now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })} · {insights?.currentStreak ? `已连续写作 ${insights.currentStreak} 天 🔥` : '今天开始写点什么吧'}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" icon={<Plus size={15}/>} onClick={onCreateNote}>新建笔记</Button>
-              <Button icon={<CalendarDays size={15}/>} onClick={onOpenDaily}>打开今日日记</Button>
+              <Button variant="primary" size="md" icon={<Plus size={16}/>} onClick={onCreateNote}>新建笔记</Button>
+              <Button size="md" icon={<CalendarDays size={16}/>} onClick={onOpenDaily}>今日日记</Button>
             </div>
           </header>
+          <div className="mv-home-quick-actions mb-5">
+            <Button variant="secondary" size="lg" className="mv-home-search" onClick={onSearch}>
+              <Search size={16} strokeWidth={1.75} /><span className="flex-1 text-left font-normal">搜索笔记、文件夹和命令</span><Kbd keys={shortcut('search')} />
+            </Button>
+            {currentNote && <Button variant="secondary" size="lg" className="mv-home-resume" title={currentNote.title || '无标题笔记'} onClick={() => onOpenNote(currentNote.id)}>
+              <FileText size={16} strokeWidth={1.75} className="shrink-0 text-accent" />
+              <span className="min-w-0 flex-1 truncate text-left">继续编辑 · {currentNote.title || '无标题笔记'}</span>
+              <ArrowRight size={14} strokeWidth={1.75} className="shrink-0 text-tertiary" />
+            </Button>}
+          </div>
           {failed && <div className="mb-4 flex items-center justify-between rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
           <div className="mv-home-grid">
             <Card title="今日日记" action={<Button variant="link" size="xs" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></Button>}>

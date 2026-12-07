@@ -85,6 +85,7 @@ export interface MarkdownEditorHandle {
 }
 
 interface MarkdownEditorProps {
+  workspaceVisible?: boolean
   emptyView?: React.ReactNode
   focusMode?: boolean
   onToggleFocus?: () => void
@@ -145,6 +146,7 @@ interface MarkdownEditorProps {
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
+  workspaceVisible = true,
   emptyView,
   focusMode = false,
   onToggleFocus,
@@ -1367,7 +1369,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         {renderInspector()}
       </div>
 
-      <EditorFooter
+      {workspaceVisible && <EditorFooter
         noteId={note.id}
         focusMode={focusMode}
         onToggleFocus={onToggleFocus}
@@ -1384,7 +1386,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleTypewriter={() => setTypewriterMode((v) => !v)}
         onToggleParagraphFocus={() => setParagraphFocus((v) => !v)}
         onOpenNoteReminder={!note.isDeleted ? onOpenNoteReminder : undefined}
-      />
+      />}
 
       <LazyPresence open={tableModalOpen}>
         <Suspense fallback={null}>

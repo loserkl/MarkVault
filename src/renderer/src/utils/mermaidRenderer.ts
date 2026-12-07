@@ -5,15 +5,18 @@
  * concurrent races, sibling SVG collisions, and document.body error DOM leaks.
  */
 
+import { BoundedCache } from './boundedCache'
+
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
 let mermaidRenderSeq = 0
-const mermaidSvgCache = new Map<string, string>()
-const MAX_MERMAID_SVG_CACHE = 24
+const mermaidSvgCache = new BoundedCache<string, string>(24, 3 * 1024 * 1024)
 const MAX_MERMAID_SVG_BYTES = 200_000
+let cacheGeneration = 0
 
 export function clearMermaidCache(): void {
   mermaidSvgCache.clear()
+  cacheGeneration++
 }
 
 function escapeMermaidErrorHtml(str: string): string {
@@ -33,12 +36,8 @@ export async function renderMermaidSvg(
 
   const cacheKey = `${isDark ? 'd' : 'l'}\0${trimmed}`
   const cached = mermaidSvgCache.get(cacheKey)
-  if (cached) {
-    // Refresh LRU order
-    mermaidSvgCache.delete(cacheKey)
-    mermaidSvgCache.set(cacheKey, cached)
-    return { svg: cached }
-  }
+  if (cached) return { svg: cached }
+  const requestedGeneration = cacheGeneration
 
   if (!mermaidLoader) {
     mermaidLoader = import('mermaid').then(
@@ -90,12 +89,8 @@ export async function renderMermaidSvg(
     try {
       const rendered = await mermaid.render(renderId, trimmed)
       result = { svg: rendered.svg }
-      if (rendered.svg.length <= MAX_MERMAID_SVG_BYTES) {
-        if (mermaidSvgCache.size >= MAX_MERMAID_SVG_CACHE) {
-          const oldest = mermaidSvgCache.keys().next().value
-          if (oldest) mermaidSvgCache.delete(oldest)
-        }
-        mermaidSvgCache.set(cacheKey, rendered.svg)
+      if (requestedGeneration === cacheGeneration && rendered.svg.length <= MAX_MERMAID_SVG_BYTES) {
+        mermaidSvgCache.set(cacheKey, rendered.svg, (cacheKey.length + rendered.svg.length) * 2)
       }
     } catch (err) {
       result = { error: err instanceof Error ? err.message : String(err) }
@@ -129,6 +124,7 @@ export async function renderMermaidBlocksInContainer(
   }
 
   for (const block of blocks) {
+    if (!block.isConnected || block.getAttribute('data-render-token') !== token) continue
     const encoded = block.getAttribute('data-mermaid')
     if (!encoded) continue
     let code = ''

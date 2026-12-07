@@ -155,14 +155,65 @@ function resolveCanvasPixelRect(
   return { px0, py0, w, h, scale: Math.max(scaleX, scaleY) }
 }
 
+export interface AnnotationBackdropSource {
+  /** Static GPU background canvas matching ctx.canvas physical size (for zero-readback GPU blur) */
+  bgCanvas?: HTMLCanvasElement | null
+  /** Cached 1x logical PixelSurface in JS memory (for O(1) zero-readback mosaic) */
+  surface?: { width: number; height: number; data: Uint8ClampedArray } | null
+}
+
 function applyMosaicRegion(
   ctx: CanvasRenderingContext2D,
   rawX: number,
   rawY: number,
   rawW: number,
   rawH: number,
-  blockSize: number
+  blockSize: number,
+  backdrop?: AnnotationBackdropSource
 ): void {
+  // Fast zero-readback path on GPU overlay: sample directly from cached logical PixelSurface
+  if (backdrop?.surface) {
+    const surf = backdrop.surface
+    const x0 = Math.max(0, Math.floor(Math.min(rawX, rawX + rawW)))
+    const y0 = Math.max(0, Math.floor(Math.min(rawY, rawY + rawH)))
+    const x1 = Math.min(surf.width, Math.ceil(Math.max(rawX, rawX + rawW)))
+    const y1 = Math.min(surf.height, Math.ceil(Math.max(rawY, rawY + rawH)))
+    const w = x1 - x0
+    const h = y1 - y0
+    if (w < 2 || h < 2) return
+    const cell = Math.max(6, Math.round(blockSize))
+    const data = surf.data
+    const sw = surf.width
+
+    ctx.save()
+    for (let by = 0; by < h; by += cell) {
+      const bh = Math.min(cell, h - by)
+      for (let bx = 0; bx < w; bx += cell) {
+        const bw = Math.min(cell, w - bx)
+        let r = 0
+        let g = 0
+        let b = 0
+        let count = 0
+        const step = bw >= 8 && bh >= 8 ? 2 : 1
+        for (let py = by; py < by + bh; py += step) {
+          const rowOff = (y0 + py) * sw
+          for (let px = bx; px < bx + bw; px += step) {
+            const idx = (rowOff + (x0 + px)) * 4
+            r += data[idx]
+            g += data[idx + 1]
+            b += data[idx + 2]
+            count++
+          }
+        }
+        if (count === 0) continue
+        ctx.fillStyle = `rgb(${Math.round(r / count)}, ${Math.round(g / count)}, ${Math.round(b / count)})`
+        ctx.fillRect(x0 + bx, y0 + by, bw, bh)
+      }
+    }
+    ctx.restore()
+    return
+  }
+
   const box = resolveCanvasPixelRect(ctx, rawX, rawY, rawW, rawH)
   if (!box) return
   const { px0, py0, w, h, scale } = box
@@ -204,7 +255,8 @@ function applyBlurRegion(
   rawY: number,
   rawW: number,
   rawH: number,
-  radius: number
+  radius: number,
+  backdrop?: AnnotationBackdropSource
 ): void {
   const box = resolveCanvasPixelRect(ctx, rawX, rawY, rawW, rawH)
   if (!box) return
@@ -212,10 +264,14 @@ function applyBlurRegion(
   const blurPx = Math.max(3, Math.round(radius * scale))
   const pad = blurPx * 2
 
+  const srcCanvas = backdrop?.bgCanvas && backdrop.bgCanvas.width === ctx.canvas.width && backdrop.bgCanvas.height === ctx.canvas.height
+    ? backdrop.bgCanvas
+    : ctx.canvas
+
   const srcX = Math.max(0, px0 - pad)
   const srcY = Math.max(0, py0 - pad)
-  const srcR = Math.min(ctx.canvas.width, px0 + w + pad)
-  const srcB = Math.min(ctx.canvas.height, py0 + h + pad)
+  const srcR = Math.min(srcCanvas.width, px0 + w + pad)
+  const srcB = Math.min(srcCanvas.height, py0 + h + pad)
   const srcW = srcR - srcX
   const srcH = srcB - srcY
   if (srcW < 2 || srcH < 2) return
@@ -228,7 +284,7 @@ function applyBlurRegion(
     if (!tctx) return
 
     tctx.filter = `blur(${blurPx}px)`
-    tctx.drawImage(ctx.canvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH)
+    tctx.drawImage(srcCanvas, srcX, srcY, srcW, srcH, 0, 0, srcW, srcH)
 
     ctx.save()
     ctx.setTransform(1, 0, 0, 1, 0, 0)
@@ -315,13 +371,17 @@ function drawStepBadge(
   ctx.restore()
 }
 
-export function drawAnnotationItem(ctx: CanvasRenderingContext2D, item: AnnotationItem): void {
+export function drawAnnotationItem(
+  ctx: CanvasRenderingContext2D,
+  item: AnnotationItem,
+  backdrop?: AnnotationBackdropSource
+): void {
   if (item.kind === 'mosaic') {
-    applyMosaicRegion(ctx, item.x, item.y, item.w, item.h, item.blockSize)
+    applyMosaicRegion(ctx, item.x, item.y, item.w, item.h, item.blockSize, backdrop)
     return
   }
   if (item.kind === 'blur') {
-    applyBlurRegion(ctx, item.x, item.y, item.w, item.h, item.radius)
+    applyBlurRegion(ctx, item.x, item.y, item.w, item.h, item.radius, backdrop)
     return
   }
   if (item.kind === 'step') {
@@ -414,14 +474,14 @@ export function renderAnnotatedImage(
  * Optional `sourceCrop` aligns the visible window sub-region when macOS constrains window bounds.
  */
 export function exportCroppedAnnotatedPng(
-  image: HTMLImageElement,
+  image: HTMLImageElement | ImageBitmap,
   viewport: { width: number; height: number },
   selection: { x: number; y: number; width: number; height: number },
   items: readonly AnnotationItem[],
   sourceCrop?: { x: number; y: number; width: number; height: number }
 ): string {
-  const natW = image.naturalWidth || image.width
-  const natH = image.naturalHeight || image.height
+  const natW = 'naturalWidth' in image ? image.naturalWidth || image.width : image.width
+  const natH = 'naturalHeight' in image ? image.naturalHeight || image.height : image.height
   const cropX = sourceCrop ? sourceCrop.x : 0
   const cropY = sourceCrop ? sourceCrop.y : 0
   const cropW = sourceCrop ? sourceCrop.width : natW

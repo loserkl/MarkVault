@@ -33,7 +33,7 @@ const readers = {
   nickname: text,
   mainView: choices(['editor', 'home'] as const, 'editor'),
   startupView: choices(['editor', 'home'] as const, 'editor'),
-  listMode: choices(LIST_MODES, 'card'),
+  listMode: choices(LIST_MODES, 'compact'),
   inspectorWidth: number(220, 420, 260),
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,
@@ -71,7 +71,8 @@ export function getPref<K extends PrefKey>(key: K): PrefValue<K> {
   const cached = cache.get(key)
   if (cached?.raw === raw) return cached.value as PrefValue<K>
   const value = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : key.startsWith('goalReached:') ? enabled : goalReader)(raw)
-  cache.set(key, { raw, value })
+  // Per-note goals are primitive values. Only cache stable preferences and array snapshots.
+  if (Object.hasOwn(readers, key)) cache.set(key, { raw, value })
   return value as PrefValue<K>
 }
 

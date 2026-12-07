@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Cpu, RefreshCw, Sparkles } from 'lucide-react'
 import type { AppMemoryStats, MemoryReleaseResult } from '@shared/types'
 import { formatBytes, formatRelativeTime } from '../utils/format'
@@ -7,7 +7,7 @@ import { Button, IconButton } from '../ui'
 interface MemoryMonitorCardProps {
   /** Compact mode renders inside the bottom-bar Popover; full mode renders inside Settings -> Storage */
   compact?: boolean
-  /** Enable lightweight 3s live polling while panel is visible */
+  /** Enable lightweight live polling while panel is visible */
   livePolling?: boolean
   /** Optional external stats snapshot for immediate paint */
   initialStats?: AppMemoryStats | null
@@ -41,6 +41,8 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
 }) => {
   const [stats, setStats] = useState<AppMemoryStats | null>(initialStats)
   const [releasing, setReleasing] = useState(false)
+  const fetching = useRef(false)
+  const releasingRef = useRef(false)
   const [lastReleaseBanner, setLastReleaseBanner] = useState<{
     freedBytes: number
     actions: string[]
@@ -52,26 +54,35 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
   }, [initialStats])
 
   const refresh = useCallback(async () => {
+    if (fetching.current || releasingRef.current) return
+    fetching.current = true
     try {
       const next = await window.api.getMemoryStats()
+      if (releasingRef.current) return
       setStats(next)
       onStatsChange?.(next)
     } catch {
       // ignore transient IPC error
+    } finally {
+      fetching.current = false
     }
   }, [onStatsChange])
 
   useEffect(() => {
-    void refresh()
     if (!livePolling) return
-    const timer = window.setInterval(() => {
-      if (!document.hidden) void refresh()
-    }, 3000)
-    return () => window.clearInterval(timer)
+    const poll = () => { if (!document.hidden) void refresh() }
+    poll()
+    const timer = window.setInterval(poll, 5000)
+    document.addEventListener('visibilitychange', poll)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', poll)
+    }
   }, [livePolling, refresh])
 
   const handleRelease = useCallback(async () => {
-    if (releasing) return
+    if (releasingRef.current) return
+    releasingRef.current = true
     setReleasing(true)
     try {
       const res = await window.api.releaseMemory('deep')
@@ -87,9 +98,10 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
     } catch (err) {
       onToast?.(`释放内存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
+      releasingRef.current = false
       setReleasing(false)
     }
-  }, [onReleased, onStatsChange, onToast, releasing])
+  }, [onReleased, onStatsChange, onToast])
 
   const segments = useMemo<MemorySegment[]>(() => {
     if (!stats) return []
@@ -242,13 +254,13 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
               {stats ? formatMb(stats.totalWorkingSetBytes) : '读取中…'}
             </span>
             {stats && (
-              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium ${levelTone.badge}`}>
+              <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-caption font-medium ${levelTone.badge}`}>
                 <span className={`w-1.5 h-1.5 rounded-full ${levelTone.dot}`} />
                 {levelTone.label}
               </span>
             )}
             {lastReleaseBanner && lastReleaseBanner.freedBytes > 512 * 1024 && (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-caption font-medium bg-success-soft text-success tabular-nums">
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm text-caption font-medium bg-success-soft text-success tabular-nums">
                 -{formatMb(lastReleaseBanner.freedBytes)}
               </span>
             )}

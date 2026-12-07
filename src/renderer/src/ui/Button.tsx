@@ -34,7 +34,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   {
     variant = 'secondary',
     size = 'sm',
-    loading = false,
+    loading,
     icon,
     pressed,
     disabled,
@@ -51,7 +51,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const buttonRef = useRef<HTMLButtonElement>(null)
   const initialWidth = useRef(0)
   useLayoutEffect(() => {
-    if (!loading && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
+    if (loading === false && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
   }, [loading, children, size, icon])
   const spinner = (
     <Loader2 size={iconSizes[size]} className="animate-spin shrink-0" strokeWidth={1.75} aria-hidden="true" />

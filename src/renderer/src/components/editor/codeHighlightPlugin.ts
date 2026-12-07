@@ -2,6 +2,7 @@ import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { clearCodeDetectCache, detectCodeLanguage, lowlight } from './lowlightSetup'
+import { BoundedCache } from '../../utils/boundedCache'
 
 interface HighlightSpan {
   from: number
@@ -21,8 +22,7 @@ interface CodeBlockEntry {
   node: PMNode
 }
 
-const spanCache = new Map<string, HighlightSpan[]>()
-const MAX_CACHE = 180
+const spanCache = new BoundedCache<string, HighlightSpan[]>(180, 4 * 1024 * 1024)
 const MAX_CACHED_CODE_LEN = 32_000
 const MAX_HIGHLIGHT_CODE_LEN = 48_000
 
@@ -68,12 +68,7 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   const cacheKey = code.length <= MAX_CACHED_CODE_LEN ? `${lang || 'auto'}\0${code}` : null
   if (cacheKey) {
     const cached = spanCache.get(cacheKey)
-    if (cached) {
-      // Refresh LRU position
-      spanCache.delete(cacheKey)
-      spanCache.set(cacheKey, cached)
-      return cached
-    }
+    if (cached) return cached
   }
 
   let effectiveLang = lang
@@ -97,11 +92,8 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   }
 
   if (cacheKey) {
-    if (spanCache.size >= MAX_CACHE) {
-      const oldest = spanCache.keys().next().value
-      if (oldest) spanCache.delete(oldest)
-    }
-    spanCache.set(cacheKey, spans)
+    const bytes = cacheKey.length * 2 + spans.reduce((total, span) => total + 64 + span.cls.length * 2, 0)
+    spanCache.set(cacheKey, spans, bytes)
   }
   return spans
 }

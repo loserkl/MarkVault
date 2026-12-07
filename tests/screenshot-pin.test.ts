@@ -263,7 +263,9 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(serviceSrc).toContain('win.setMenu(null)')
     expect(serviceSrc).toContain('MAX_HISTORY_TOTAL_BYTES')
     expect(serviceSrc).toContain('notifyPinMetaChanged')
-    expect(serviceSrc).toContain("cur.dataUrl = ''")
+    expect(serviceSrc).toContain('cur.imageBytes = null')
+    expect(serviceSrc).toContain('readImageHeaderSize')
+    expect(serviceSrc).toContain('wrapBgraAsBmp')
 
     const pipelineSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/sync/pipeline.ts'), 'utf8')
     expect(pipelineSrc).toContain('windowsHide: true')

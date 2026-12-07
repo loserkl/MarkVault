@@ -2320,7 +2320,7 @@ export default function App() {
   }
 
   const homeDashboard = (
-    <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} isMac={isMac} onToggleList={toggleSidebar}
+    <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} currentNote={activeNote?.isDeleted ? null : activeNote} isMac={isMac} onToggleList={toggleSidebar}
             onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
             onOpenNote={handleSelectNoteCb} onAllNotes={() => handleSelectNav({ type: 'all' })}
             onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
@@ -2441,6 +2441,7 @@ export default function App() {
         {activeNote && mainView === 'home' && homeDashboard}
         <div className={`min-w-0 h-full flex-1 ${activeNote && mainView === 'home' ? 'hidden' : 'flex'}`}>
         <MarkdownEditor
+          workspaceVisible={mainView !== 'home'}
           emptyView={!activeNote ? homeDashboard : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}

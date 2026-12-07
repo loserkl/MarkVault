@@ -110,8 +110,6 @@ export function useWidget() {
       setNow(Date.now())
     })
     const stopPrefs = window.api.onNotificationPrefsChanged(setPrefs)
-    const stopReminders = window.api.onRemindersChanged(() => void reload())
-    const stopVault = window.api.onVaultReloaded(() => void reload())
     media.addEventListener('change', apply)
     void window.api
       .getAppConfig()
@@ -142,7 +140,6 @@ export function useWidget() {
         if (live) setPrefs(next)
       })
       .catch((error) => report('读取通知设置', error))
-    void reload()
     return () => {
       live = false
       generation.current++
@@ -151,14 +148,28 @@ export function useWidget() {
       stopWidget()
       stopFocus()
       stopPrefs()
-      stopReminders()
-      stopVault()
     }
-  }, [reload, report])
+  }, [report])
 
   useEffect(() => {
     if (!state?.open) return
     void reload()
+    let timer: number | undefined
+    const schedule = () => {
+      if (timer !== undefined) return
+      timer = window.setTimeout(() => {
+        timer = undefined
+        void reload()
+      }, 150)
+    }
+    const stopReminders = window.api.onRemindersChanged(schedule)
+    const stopVault = window.api.onVaultReloaded(schedule)
+    return () => {
+      generation.current++
+      if (timer !== undefined) window.clearTimeout(timer)
+      stopReminders()
+      stopVault()
+    }
   }, [state?.open, reload])
 
   const nearReminder = reminders.some(

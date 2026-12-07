@@ -992,6 +992,10 @@ flowchart LR
       conditions.push(`n.is_favorite = 1`)
     }
 
+    if (filter.pinnedOnly) {
+      conditions.push(`n.is_pinned = 1`)
+    }
+
     if (filter.conflictsOnly) {
       conditions.push(`n.is_conflict_copy = 1`)
     }
@@ -1026,12 +1030,15 @@ flowchart LR
           ? 'n.title COLLATE NOCASE'
           : 'n.updated_at'
     const sortDir = filter.sortDir === 'asc' ? 'ASC' : 'DESC'
+    const pinnedOrder = filter.prioritizePinned === false ? '' : 'n.is_pinned DESC, '
+    const limit = Number.isInteger(filter.limit) && filter.limit! > 0 ? filter.limit : undefined
+    if (limit !== undefined) params.push(limit)
 
     const rows = this.db
       .prepare(
         `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
          ${whereClause}
-         ORDER BY n.is_pinned DESC, ${sortCol} ${sortDir}`
+         ORDER BY ${pinnedOrder}${sortCol} ${sortDir}${limit === undefined ? '' : ' LIMIT ?'}`
       )
       .all(...params) as NoteSummaryRow[]
 

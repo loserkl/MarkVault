@@ -77,7 +77,8 @@ interface ManagedPin {
 
 interface ActiveCaptureSession {
   id: string
-  dataUrl: string
+  imageBytes: Uint8Array | null
+  imageMime: string
   displayBounds: PinBounds
   windowBounds: PinBounds
   pixelWidth: number
@@ -109,6 +110,61 @@ function dataUrlToBuffer(dataUrl: string): Buffer {
   const idx = dataUrl.indexOf(',')
   const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl
   return Buffer.from(b64, 'base64')
+}
+
+/**
+ * Read pixel dimensions directly from BMP or PNG header in ~0.01ms
+ * without decoding a 20MB+ Retina bitmap via nativeImage.createFromBuffer.
+ */
+function readImageHeaderSize(buf: Buffer, mime: string): { width: number; height: number } | null {
+  if (mime === 'image/bmp' && buf.length >= 26 && buf[0] === 0x42 && buf[1] === 0x4d) {
+    const width = Math.abs(buf.readInt32LE(18))
+    const height = Math.abs(buf.readInt32LE(22))
+    if (width > 0 && height > 0) return { width, height }
+  }
+  if (
+    mime === 'image/png' &&
+    buf.length >= 24 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47
+  ) {
+    const width = buf.readUInt32BE(16)
+    const height = buf.readUInt32BE(20)
+    if (width > 0 && height > 0) return { width, height }
+  }
+  return null
+}
+
+/**
+ * Wrap raw Electron NativeImage.toBitmap() top-down 32-bit BGRA pixels into a lossless
+ * uncompressed BMP buffer in ~1ms (avoids ~300ms PNG zlib compression on Windows/4K screens).
+ */
+function wrapBgraAsBmp(bgra: Buffer, width: number, height: number): Buffer {
+  const headerSize = 54
+  const imageSize = width * height * 4
+  const out = Buffer.allocUnsafe(headerSize + imageSize)
+  // BITMAPFILEHEADER (14 bytes)
+  out[0] = 0x42 // 'B'
+  out[1] = 0x4d // 'M'
+  out.writeUInt32LE(headerSize + imageSize, 2)
+  out.writeUInt32LE(0, 6)
+  out.writeUInt32LE(headerSize, 10)
+  // BITMAPINFOHEADER (40 bytes, negative height = top-down BGRA)
+  out.writeUInt32LE(40, 14)
+  out.writeInt32LE(width, 18)
+  out.writeInt32LE(-height, 22)
+  out.writeUInt16LE(1, 26)
+  out.writeUInt16LE(32, 28)
+  out.writeUInt32LE(0, 30) // BI_RGB
+  out.writeUInt32LE(imageSize, 34)
+  out.writeInt32LE(0, 38)
+  out.writeInt32LE(0, 42)
+  out.writeUInt32LE(0, 46)
+  out.writeUInt32LE(0, 50)
+  bgra.copy(out, headerSize, 0, Math.min(bgra.length, imageSize))
+  return out
 }
 
 function makeThumbnailDataUrl(img: Electron.NativeImage): string {
@@ -666,7 +722,9 @@ export class ScreenshotService {
         mainWin.isVisible()
     )
     const restoreMainWindow = Boolean(options?.restoreMainAfter && shouldHideMain)
-    const tmpFile = path.join(os.tmpdir(), `markvault-freeze-${Date.now()}-${++this.seq}.png`)
+    const tmpBase = path.join(os.tmpdir(), `markvault-freeze-${Date.now()}-${++this.seq}`)
+    const tmpBmp = `${tmpBase}.bmp`
+    const tmpPng = `${tmpBase}.png`
 
     try {
       const delayMs = options?.delayMs ?? 0
@@ -675,7 +733,7 @@ export class ScreenshotService {
       }
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.hide()
-        await new Promise((r) => setTimeout(r, 180))
+        await new Promise((r) => setTimeout(r, 140))
       }
 
       const cursor = screen.getCursorScreenPoint()
@@ -689,16 +747,33 @@ export class ScreenshotService {
         height: Math.round(b.height)
       }
 
-      // Run screen grab & OS window enumeration in parallel (macOS CGWindowList / Windows Win32 DWM)
+      // Run screen grab & OS window enumeration fully in parallel (never block capture open on window list!)
       const windowsPromise = detectOnScreenWindows(displayRect, sf)
 
       let buf: Buffer | null = null
+      let imageMime = 'image/bmp'
+      let pixelSize: { width: number; height: number } | null = null
+
       if (process.platform === 'darwin') {
         const rectArg = `${displayRect.x},${displayRect.y},${displayRect.width},${displayRect.height}`
-        await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'png', '-R', rectArg, tmpFile])
-        if (fs.existsSync(tmpFile)) {
-          const read = fs.readFileSync(tmpFile)
-          if (read.length > 0) buf = read
+        // Uncompressed lossless BMP skips ~340ms of PNG zlib compression on Retina MacBooks!
+        await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'bmp', '-R', rectArg, tmpBmp])
+        if (fs.existsSync(tmpBmp)) {
+          const read = fs.readFileSync(tmpBmp)
+          if (read.length > 54) {
+            buf = read
+            imageMime = 'image/bmp'
+          }
+        }
+        if (!buf) {
+          await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'png', '-R', rectArg, tmpPng])
+          if (fs.existsSync(tmpPng)) {
+            const read = fs.readFileSync(tmpPng)
+            if (read.length > 0) {
+              buf = read
+              imageMime = 'image/png'
+            }
+          }
         }
       }
 
@@ -712,20 +787,19 @@ export class ScreenshotService {
         })
         const matched = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
         if (matched && !matched.thumbnail.isEmpty()) {
-          buf = matched.thumbnail.toPNG()
+          const sz = matched.thumbnail.getSize()
+          const bgra = matched.thumbnail.toBitmap()
+          if (sz.width > 0 && sz.height > 0 && bgra.length >= sz.width * sz.height * 4) {
+            buf = wrapBgraAsBmp(bgra, sz.width, sz.height)
+            imageMime = 'image/bmp'
+            pixelSize = sz
+          } else {
+            buf = matched.thumbnail.toPNG()
+            imageMime = 'image/png'
+            pixelSize = sz
+          }
         }
       }
-
-      // Wait up to 280ms for window list; if Windows cold-start takes longer, open immediately
-      // and stream the window list live once it arrives (0ms capture lag!).
-      let windowsResolved = false
-      const detectedWindows = await Promise.race<CaptureDetectedWindow[]>([
-        windowsPromise.then((list) => {
-          windowsResolved = true
-          return list
-        }),
-        new Promise<CaptureDetectedWindow[]>((resolve) => setTimeout(() => resolve([]), 280))
-      ])
 
       if (!buf || buf.length === 0) {
         if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
@@ -735,14 +809,19 @@ export class ScreenshotService {
         }
       }
 
-      const img = nativeImage.createFromBuffer(buf)
-      if (img.isEmpty()) {
-        if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
-        return { started: false, error: '无法解析屏幕截图画面' }
+      // Fast 0.01ms header size check (skips redundant ~180ms full image decode!)
+      if (!pixelSize) {
+        pixelSize = readImageHeaderSize(buf, imageMime)
+      }
+      if (!pixelSize) {
+        const img = nativeImage.createFromBuffer(buf)
+        if (img.isEmpty()) {
+          if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+          return { started: false, error: '无法解析屏幕截图画面' }
+        }
+        pixelSize = img.getSize()
       }
 
-      const pixelSize = img.getSize()
-      const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
       const id = `cap-${Date.now().toString(36)}-${++this.seq}`
       const isMac = process.platform === 'darwin'
 
@@ -798,7 +877,8 @@ export class ScreenshotService {
 
       const session: ActiveCaptureSession = {
         id,
-        dataUrl,
+        imageBytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        imageMime,
         displayBounds: displayRect,
         windowBounds: settledWinBounds,
         pixelWidth: pixelSize.width,
@@ -808,23 +888,23 @@ export class ScreenshotService {
         rendererHydrated: false,
         shown: false,
         fallbackShowTimer: null,
-        windows: detectedWindows,
+        windows: [],
         win
       }
       this.activeCapture = session
 
-      if (!windowsResolved) {
-        void windowsPromise.then((lateWindows) => {
-          if (
-            lateWindows.length > 0 &&
-            this.activeCapture?.id === id &&
-            !win.isDestroyed()
-          ) {
-            this.activeCapture.windows = lateWindows
+      void windowsPromise.then((lateWindows) => {
+        if (
+          lateWindows.length > 0 &&
+          this.activeCapture?.id === id &&
+          !win.isDestroyed()
+        ) {
+          this.activeCapture.windows = lateWindows
+          if (this.activeCapture.rendererHydrated) {
             win.webContents.send('capture:windows-updated', lateWindows)
           }
-        })
-      }
+        }
+      })
 
       // Wait for renderer canvas to finish painting the frozen screenshot before showing (zero flash/pop!)
       win.webContents.once('did-finish-load', () => {
@@ -884,10 +964,12 @@ export class ScreenshotService {
       return { started: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
       this.capturing = false
-      try {
-        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
-      } catch {
-        // ignore temp cleanup
+      for (const f of [tmpBmp, tmpPng]) {
+        try {
+          if (fs.existsSync(f)) fs.unlinkSync(f)
+        } catch {
+          // ignore temp cleanup
+        }
       }
     }
   }
@@ -900,7 +982,8 @@ export class ScreenshotService {
     cur.windowBounds = cur.win.getBounds()
     const payload: CaptureOverlaySession = {
       id: cur.id,
-      dataUrl: cur.dataUrl,
+      imageBytes: cur.imageBytes ?? undefined,
+      imageMime: cur.imageMime,
       displayBounds: cur.displayBounds,
       windowBounds: cur.windowBounds,
       pixelWidth: cur.pixelWidth,
@@ -909,8 +992,8 @@ export class ScreenshotService {
       hasActiveVault: Boolean(this.deps.hasActiveVault?.()),
       windows: cur.windows
     }
-    // Release multi-MB full-screen base64 string from main-process heap immediately after handing to overlay renderer
-    cur.dataUrl = ''
+    // Release multi-MB raw screen buffer from main-process heap immediately after handing to overlay renderer
+    cur.imageBytes = null
     return payload
   }
 

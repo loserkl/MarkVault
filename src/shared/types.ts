@@ -195,6 +195,9 @@ export interface AppConfig {
 }
 
 export interface NoteQueryFilter {
+  pinnedOnly?: boolean
+  prioritizePinned?: boolean
+  limit?: number
   folderId?: string | null
   tagId?: string | null
   favoritesOnly?: boolean
@@ -652,7 +655,11 @@ export interface CaptureDetectedWindow {
 
 export interface CaptureOverlaySession {
   id: string
-  dataUrl: string
+  /** Zero-base64 binary image buffer (BMP/PNG) transferred directly over Electron IPC */
+  imageBytes?: Uint8Array
+  imageMime?: string
+  /** Legacy fallback dataUrl when binary bytes are not provided */
+  dataUrl?: string
   displayBounds: { x: number; y: number; width: number; height: number }
   windowBounds: { x: number; y: number; width: number; height: number }
   pixelWidth: number

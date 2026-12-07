@@ -4,13 +4,14 @@ import {
   CircleHelp, FolderInput, FolderOpen, FolderTree, Hash,
   LayoutGrid, LibraryBig, NotebookPen, Pencil, PictureInPicture2, Puzzle, Settings,
   Star, Tags, Trash2, Upload, Wrench, X,
-  ArrowLeftRight
+  ArrowLeftRight, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { TagPill, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip, useConfirm } from '../ui'
 import { SyncStatusPill } from './SyncStatusPill'
+import { usePref } from '../utils/prefs'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 type NavRailProps = Pick<UnifiedSidebarProps,
@@ -67,6 +68,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
 }) => {
   const confirm = useConfirm()
   const toast = useToast()
+  const [railLabels, setRailLabels] = usePref('railLabels')
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
@@ -164,13 +166,12 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           {onOpenTasks && <RailButton icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
           {onOpenInsights && <RailButton icon={<Activity />} label="写作统计" onClick={onOpenInsights} />}
         </div>
-      </div>
-      <div className="mv-rail-group shrink-0">
         <div className="mv-rail-separator" />
+        <div className="mv-rail-group" role="group" aria-label="实用工具">
         {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
           <RailButton
             icon={<Camera />}
-            label="立即截图（右键管理贴图）"
+            label="截图与贴图"
             shortcut={shortcut('screenshotPin')}
             current={false}
             onClick={() => onOpenPlugin('builtin.screenshot-pin')}
@@ -183,19 +184,20 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         {onOpenPlugin && (
           <RailButton
             icon={<Wrench />}
-            label="实用工具（一键直达，顶栏切页）"
-            shortcut={shortcut('json')}
+            label="实用工具"
             current={false}
             onClick={() => onOpenPlugin('__last__')}
           />
         )}
         <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="更多与导入" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
+        </div>
       </div>
       <div className="mv-rail-spacer" />
       <div className="mv-rail-group mv-rail-footer">
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
         {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" shortcut="Mod+/" onClick={onOpenHelp} />}
+        <RailButton icon={railLabels ? <PanelLeftClose /> : <PanelLeftOpen />} label={railLabels ? '收起导航文字' : '显示导航文字'} expanded={railLabels} onClick={() => setRailLabels(!railLabels)} />
         <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
         {homeActive && (
           <SyncStatusPill compact status={syncStatus} onSyncNow={onSyncNow} onResumeSync={onResumeSync}

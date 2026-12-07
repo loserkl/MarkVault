@@ -32,7 +32,7 @@ export interface MemoryManagerDeps {
 export const MEMORY_ELEVATED_BYTES = 450 * 1024 * 1024
 export const MEMORY_HIGH_BYTES = 750 * 1024 * 1024
 export const MEMORY_AUTO_TRIM_THRESHOLD_BYTES = 620 * 1024 * 1024
-const MONITOR_INTERVAL_MS = 10 * 60_000
+const MONITOR_INTERVAL_MS = 60_000
 const BACKGROUND_TRIM_DELAY_MS = 2 * 60_000
 const AUTO_TRIM_COOLDOWN_MS = 5 * 60_000
 const MAX_HISTORY_POINTS = 24
@@ -100,8 +100,6 @@ export class MemoryManager {
   private pushSample(sample: AppMemorySample, force = false): void {
     const last = this.history[this.history.length - 1]
     if (!force && last && sample.at - last.at < MIN_SAMPLE_GAP_MS) {
-      // Refresh latest point in-place when polled rapidly so chart stays crisp without duplicate timestamps
-      this.history[this.history.length - 1] = sample
       return
     }
     this.history.push(sample)
