@@ -10,7 +10,7 @@ import { getPref, rememberPrefItem } from '../utils/prefs'
 import { hasUnfinishedTask } from '../utils/markdownTasks'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
-import { EmptyState, IconButton, Kbd, Skeleton, TagPill, useDelayedLoading } from '../ui'
+import { EmptyState, IconButton, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
 
 const COMMAND_CATEGORIES = ['笔记与编辑', '日程与统计', '工具与插件', '仓库与设置'] as const
 
@@ -139,8 +139,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const previewSequence = useRef(0)
   const listRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
+  const backdropDownRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
+  const { customRect, resizing, justResizedRef, startResize, resetSize } = useModalResize({
+    open,
+    enabled: true,
+    anchor: 'top-center',
+    minW: 480,
+    minH: 300,
+    storageKey: 'mv:sheetSize:quick-search',
+    panelRef,
+    initialTopRatio: 0.12
+  })
+  const showPreview = customRect ? customRect.width >= 600 : wide
   const parsed = useMemo(() => parsePaletteQuery(query), [query])
   const hasFilters = !!(parsed.tags.length || parsed.folder || parsed.flags.size)
   const noteSearch = !parsed.commandOnly && (filter === 'all' || filter === 'notes') && Boolean(parsed.text || hasFilters)
@@ -265,7 +277,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     const request = ++previewSequence.current
     setPreview(null)
-    if (!open || !wide || !noteId) return
+    if (!open || !showPreview || !noteId) return
     const timer = window.setTimeout(async () => {
       try {
         const note = await window.api.getNote(noteId)
@@ -278,7 +290,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       window.clearTimeout(timer)
       previewSequence.current++
     }
-  }, [noteId, open, wide])
+  }, [noteId, open, showPreview])
 
   const execute = (selected: UnifiedRow, newTab = false) => {
     onClose()
@@ -293,12 +305,31 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const clearInput = () => { setQuery(''); setActiveIndex(0); inputRef.current?.focus() }
   const handleKey = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    const inPreview = !!previewRef.current?.contains(document.activeElement)
+    const mod = event.metaKey || event.ctrlKey
+    if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === 'k') {
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
+      return
+    }
+    if (event.altKey && !mod && !event.shiftKey && /^[1-5]$/.test(event.key)) {
+      const idx = Number(event.key) - 1
+      if (filterOptions[idx]) {
+        event.preventDefault()
+        setFilter(filterOptions[idx].id)
+        setActiveIndex(0)
+        inputRef.current?.focus()
+      }
+      return
+    }
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
-      if (query) clearInput()
+      if (inPreview) inputRef.current?.focus()
+      else if (query) clearInput()
       else onClose()
-    } else if ((event.metaKey || event.ctrlKey) && event.key === 'Backspace') {
+    } else if (mod && event.key === 'Backspace') {
       event.preventDefault()
       clearInput()
     } else if (event.key === 'Backspace' && event.target === inputRef.current && inputRef.current?.selectionStart === query.length && inputRef.current.selectionEnd === query.length) {
@@ -307,27 +338,60 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         event.preventDefault()
         setQuery(query.trimEnd().slice(0, token.index).trimEnd())
       }
+    } else if (
+      event.target === inputRef.current &&
+      !query &&
+      !mod &&
+      !event.altKey &&
+      (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+    ) {
+      event.preventDefault()
+      const currentIdx = filterOptions.findIndex((o) => o.id === filter)
+      const nextIdx = (currentIdx + (event.key === 'ArrowRight' ? 1 : -1) + filterOptions.length) % filterOptions.length
+      setFilter(filterOptions[nextIdx].id)
+      setActiveIndex(0)
     } else if (event.key === 'Tab') {
       event.preventDefault()
-      if (wide && !previewRef.current?.contains(document.activeElement) && !event.shiftKey) previewRef.current?.focus()
+      if (showPreview && !inPreview && !event.shiftKey) previewRef.current?.focus()
       else inputRef.current?.focus()
-    } else if (!previewRef.current?.contains(document.activeElement) && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+    } else if (!inPreview && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
       setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
-    } else if (event.key === 'Enter' && (event.target === inputRef.current || event.metaKey || event.ctrlKey) && row) {
+    } else if (event.key === 'Enter' && (event.target === inputRef.current || inPreview || mod) && row) {
       event.preventDefault()
-      execute(row, event.metaKey || event.ctrlKey)
+      execute(row, mod)
     }
   }
 
   const { present } = usePresence(open, 190)
   if (!present) return null
   const filters = [...parsed.tags.map((name) => `#${name}`), ...(parsed.folder ? [`/${parsed.folder}`] : []), ...[...parsed.flags].map((flag) => `is:${flag}`)]
+  const panelStyle: React.CSSProperties | undefined = customRect
+    ? {
+        width: `${customRect.width}px`,
+        height: `${customRect.height}px`,
+        maxWidth: 'none',
+        maxHeight: 'none',
+        transform:
+          customRect.offsetX || customRect.offsetY
+            ? `translate3d(${customRect.offsetX}px, ${customRect.offsetY}px, 0)`
+            : undefined
+      }
+    : undefined
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="命令面板与全库搜索" inert={!open} aria-hidden={!open || undefined}
-      onClick={onClose} className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
-      <div ref={panelRef} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
-        className={`mv-dialog-surface mv-palette-v3 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
+      onMouseDown={(event) => {
+        backdropDownRef.current = event.target === event.currentTarget
+      }}
+      onClick={(event) => {
+        if (justResizedRef.current) return
+        if (!backdropDownRef.current || event.target !== event.currentTarget) return
+        backdropDownRef.current = false
+        onClose()
+      }}
+      className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
+      <div ref={panelRef} style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
+        className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${resizing ? '' : 'transition-[box-shadow] duration-[var(--mv-dur-fast)]'} ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
@@ -359,7 +423,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               </button>
             </React.Fragment>)}
           </div>
-          {wide && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
+          {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
             {row?.kind === 'note' ? preview?.key === row.result.note.id && preview.note ? <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
               : preview?.failed ? <p className="text-danger">预览加载失败</p> : showPreviewSkeleton ? <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div> : null
               : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
@@ -371,8 +435,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         </div>
         <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-t border-separator bg-chrome px-3 text-caption text-tertiary">
           <span><Kbd keys="↑↓"/> 选择</span><span><Kbd keys="↵"/> 打开</span><span><Kbd keys="Mod+↵"/> 新标签页</span>
-          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="Esc"/> 清空 / 关闭</span><span><Kbd keys="Mod+⌫"/> 清空</span>
+          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="←→"/> 切换分类</span><span><Kbd keys="Esc"/> 返回 / 关闭</span>
         </div>
+        <ResizeHandles anchor="top-center" onResizeStart={startResize} onResetSize={resetSize} />
       </div>
     </div>, document.body
   )

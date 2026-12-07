@@ -2471,6 +2471,25 @@ flowchart LR
     }
   }
 
+  /**
+   * Reclaim unused SQLite page cache memory from both working & FTS5 search databases
+   * and run a non-blocking passive WAL checkpoint so long-running sessions stay lean.
+   */
+  public reclaimMemory(): number {
+    let shrunk = 0
+    for (const conn of [this.db, this.searchDb]) {
+      try {
+        if (!conn || !conn.open) continue
+        conn.pragma('wal_checkpoint(PASSIVE)')
+        conn.pragma('shrink_memory')
+        shrunk += 1
+      } catch {
+        // ignore transient busy state
+      }
+    }
+    return shrunk
+  }
+
   // ==================== Vault Stats ====================
 
   /** Ultra-fast indexed conflict count used by SyncScheduler status updates (zero disk or content scan). */

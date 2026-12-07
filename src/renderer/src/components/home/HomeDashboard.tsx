@@ -1,13 +1,14 @@
 import { Checkbox } from '../../ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, ChevronDown, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
-import type { DailySummary, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
+import type { DailySummary, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
 import { Button, Card, IconButton, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderEditorSheet } from '../ReminderEditorSheet'
+import { PluginToolbarMenu } from '../editor/PluginToolbarMenu'
 import { Heatmap } from './Heatmap'
 
 interface HomeData {
@@ -18,9 +19,10 @@ interface HomeData {
   notes: NoteSummary[]
 }
 
-export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi }: {
+export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'), onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi, plugins = [], onOpenPlugin, onOpenPluginCenter, onInstallPluginFromFile }: {
   vaultPath: string
   listVisible: boolean
+  isMac?: boolean
   onToggleList: () => void
   onSearch: () => void
   onCreateNote: () => void
@@ -33,6 +35,10 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
   beforeWrite: () => Promise<boolean>
   onChanged: () => Promise<void>
   onOpenAi: () => void
+  plugins?: InstalledPluginRecord[]
+  onOpenPlugin?: (pluginId: string) => void
+  onOpenPluginCenter?: () => void
+  onInstallPluginFromFile?: () => void
 }) {
   const toast = useToast()
   const [nickname] = usePref('nickname')
@@ -175,10 +181,20 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
 
   return (
     <main className="mv-home flex h-full min-w-0 flex-1 flex-col bg-window" aria-label="首页">
-      <div className={`mv-tabs titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-tertiary ${!listVisible ? 'mv-home-top-collapsed' : ''}`}>
+      <div className={`mv-tabs titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-tertiary ${!listVisible && isMac ? 'mv-home-top-collapsed' : ''}`}>
         {!listVisible && <div className="titlebar-no-drag flex gap-1"><IconButton label="展开侧边栏" onClick={onToggleList}><PanelLeftOpen size={16}/></IconButton><IconButton label="打开全库搜索" onClick={onSearch}><Search size={15}/></IconButton></div>}
         <House size={15}/><span>首页 / 今天</span>
-        <IconButton className="titlebar-no-drag ml-auto" label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16}/></IconButton>
+        <div className="titlebar-no-drag ml-auto flex items-center gap-1.5">
+          {onOpenPlugin && onOpenPluginCenter && (
+            <PluginToolbarMenu
+              plugins={plugins}
+              onOpenPlugin={onOpenPlugin}
+              onOpenPluginCenter={onOpenPluginCenter}
+              onInstallPluginFromFile={onInstallPluginFromFile}
+            />
+          )}
+          <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16}/></IconButton>
+        </div>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
         <div className="mv-home-content">

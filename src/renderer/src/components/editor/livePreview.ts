@@ -4,6 +4,8 @@ import katex from 'katex'
 import hljs from '@shared/hljsCore'
 import { renderMarkdownWithToc, renderMermaidBlocksInContainer } from '../../utils/markdown'
 
+const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
+
 export interface LivePreviewCallbacks {
   onOpenWikiLink?: (title: string) => void
   onOpenImageLightbox?: (src: string) => void
@@ -307,7 +309,7 @@ class CodeFooterWidget extends WidgetType {
 
     const hint = document.createElement('span')
     hint.className = 'cm-live-code-exit-hint'
-    hint.textContent = '点击此处或在块内按 ⌘↵ 跳出代码块'
+    hint.textContent = `点击此处或在块内按 ${IS_MAC ? '⌘↵' : 'Ctrl+↵'} 跳出代码块`
     foot.appendChild(hint)
 
     foot.addEventListener('mousedown', (e) => {

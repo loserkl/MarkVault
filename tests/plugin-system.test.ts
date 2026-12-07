@@ -109,7 +109,7 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 })
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
-  it('ships with 3 builtin plugins enabled & pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
+  it('ships with 4 builtin plugins enabled & pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)
 
@@ -117,7 +117,8 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(initial.map((p) => p.manifest.id)).toEqual([
       'builtin.json-workbench',
       'builtin.sql-escape',
-      'builtin.dev-toolbox'
+      'builtin.dev-toolbox',
+      'builtin.screenshot-pin'
     ])
     expect(initial.every((p) => p.builtin && p.enabled && p.pinned)).toBe(true)
 
@@ -153,7 +154,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     )
     const { installed, plugins } = store.installFromFile(pkgPath)
     expect(installed.builtin).toBe(false)
-    expect(plugins).toHaveLength(4)
+    expect(plugins).toHaveLength(5)
 
     // Install a community Boop .js script directly from disk
     const boopPath = path.join(dir, 'ReverseLines.js')
@@ -165,7 +166,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const boopInstall = store.installFromFile(boopPath)
     expect(boopInstall.installed.manifest.kind).toBe('script')
     expect(boopInstall.installed.manifest.name).toBe('倒序排列行')
-    expect(boopInstall.plugins).toHaveLength(5)
+    expect(boopInstall.plugins).toHaveLength(6)
 
     // Manage remote plugin registries
     const regs = store.addRegistry('团队插件源', 'https://github.com/org/repo/blob/main/registry.json')
@@ -177,7 +178,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(() => store.uninstallPlugin('builtin.json-workbench')).toThrow(/内置插件不可卸载/)
 
     // External plugins uninstall cleanly
-    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(4)
+    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(5)
   })
 
   it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {

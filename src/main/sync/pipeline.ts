@@ -63,6 +63,7 @@ export async function runGit(
       cwd: opts.cwd,
       timeout: opts.timeoutMs ?? 60000,
       maxBuffer: 20 * 1024 * 1024,
+      windowsHide: true,
       env
     })
     return stdout
@@ -88,6 +89,7 @@ export async function runGitBuffer(args: string[], opts: GitExecOptions): Promis
     timeout: opts.timeoutMs ?? 30000,
     maxBuffer: 256 * 1024 * 1024,
     encoding: 'buffer',
+    windowsHide: true,
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: '0',

@@ -635,7 +635,7 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
         await execFileAsync(
           'soffice',
           ['--headless', '--convert-to', 'docx', '--outdir', tmpDir, docFilePath],
-          { timeout: 45000 }
+          { timeout: 45000, windowsHide: true }
         )
         if (fs.existsSync(tmpDocx)) {
           return { tmpDocx, cleanup }
@@ -650,12 +650,18 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
           `$word.Visible = $false`,
           `$word.AutomationSecurity = 3`,
           `$word.DisplayAlerts = 0`,
-          `try { $doc = $word.Documents.Open('${docFilePath.replace(/'/g, "''")}', $false, $true, $false); ` +
-            `try { $doc.SaveAs([ref]'${tmpDocx.replace(/'/g, "''")}', [ref]16) } finally { $doc.Close(0) } ` +
+          `try { $doc = $word.Documents.Open($env:MV_DOC_IN, $false, $true, $false); ` +
+            `try { $doc.SaveAs([ref]$env:MV_DOC_OUT, [ref]16) } finally { $doc.Close(0) } ` +
             `} finally { $word.Quit(0) }`
         ].join('; ')
         await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
-          timeout: 45000
+          timeout: 45000,
+          windowsHide: true,
+          env: {
+            ...process.env,
+            MV_DOC_IN: docFilePath,
+            MV_DOC_OUT: tmpDocx
+          }
         })
         if (fs.existsSync(tmpDocx)) {
           return { tmpDocx, cleanup }

@@ -23,6 +23,7 @@ import {
   Pencil,
   Plus,
   Quote,
+  Replace,
   Search,
   Sparkles,
   Trash2,
@@ -32,7 +33,7 @@ import {
   X
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet } from '../ui'
+import { Button, formatShortcut, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   addChildAtPath,
@@ -76,10 +77,12 @@ interface JsonToolModalProps {
   initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void
+  onReplaceSelection?: (text: string) => void
   onCreateNoteWithJson?: (title: string, markdownBlock: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -165,10 +168,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   initialText,
   plugins,
   hasActiveNote = false,
+  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
+  onReplaceSelection,
   onCreateNoteWithJson,
   onToast
 }) => {
@@ -803,7 +808,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
       pushAndSetText(clip)
       notify('已粘贴内容（存在语法错误，请检查标红行）', 'info')
     } catch {
-      notify('读取剪贴板失败，请直接在左侧按 ⌘V 粘贴', 'error')
+      notify(`读取剪贴板失败，请直接在左侧按 ${formatShortcut('Mod+V')} 粘贴`, 'error')
     }
   }, [indent, pushAndSetText, notify])
 
@@ -1071,7 +1076,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               type="button"
               onClick={handleCreateTab}
               disabled={tabs.length >= MAX_JSON_WORKBENCH_TABS}
-              title="新建 JSON 页签 (⌘T)"
+              title={`新建 JSON 页签 (${formatShortcut('Mod+T')})`}
               aria-label="新建 JSON 页签"
               className="shrink-0"
             >
@@ -1083,7 +1088,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           {tabs.length > 1 && (
             <div className="shrink-0 pl-2 border-l border-separator/60 flex items-center gap-2 text-caption text-tertiary tabular-nums">
               <span>{tabs.length} 个页签</span>
-              <span className="hidden md:inline opacity-75">⌘T 新建 · ⌘W 关闭</span>
+              <span className="hidden md:inline opacity-75">{formatShortcut('Mod+T')} 新建 · {formatShortcut('Mod+W')} 关闭</span>
             </div>
           )}
         </div>
@@ -1200,6 +1205,24 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               )}
             </IconButton>
 
+            {canReplaceSelection && onReplaceSelection && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!rawText.trim()}
+                icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => {
+                  const formatted = parsed.ok ? formatJson(rawText, indent) : null
+                  const body = formatted?.ok ? formatted.text : rawText.trim()
+                  if (!body) return
+                  onReplaceSelection(body)
+                  onClose()
+                }}
+              >
+                替换选中
+              </Button>
+            )}
+
             {hasActiveNote && onInsertToNote && (
               <Button
                 variant="secondary"
@@ -1207,7 +1230,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 disabled={!rawText.trim()}
                 icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={handleInsertIntoCurrentNote}
-                title="以代码块形式插入到当前笔记"
+                title="以代码块形式插入到当前光标处"
               >
                 插入笔记
               </Button>
@@ -1310,7 +1333,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         return next
                       })
                     }}
-                    title="在源码中查找 (⌘F)"
+                    title={`在源码中查找 (${formatShortcut('Mod+F')})`}
                     className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       sourceFindOpen
                         ? 'bg-accent-soft text-accent font-medium'
@@ -1444,7 +1467,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
-                  placeholder={'粘贴或输入 JSON 内容…\n\n支持：\n• 自动美化与缩进切换 (⌘⇧F)\n• 源码查找 (⌘F) 与自动换行\n• 智能修复注释、单引号、尾逗号与转义字符串\n• 右侧交互式节点树检索、编辑与 JSONPath 复制'}
+                  placeholder={`粘贴或输入 JSON 内容…\n\n支持：\n• 自动美化与缩进切换 (${formatShortcut('Mod+Shift+F')})\n• 源码查找 (${formatShortcut('Mod+F')}) 与自动换行\n• 智能修复注释、单引号、尾逗号与转义字符串\n• 右侧交互式节点树检索、编辑与 JSONPath 复制`}
                   onScroll={(e) => {
                     if (gutterRef.current) {
                       gutterRef.current.scrollTop = e.currentTarget.scrollTop
@@ -1508,7 +1531,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 ) : (
                   <span>{rawText.trim() ? '等待修复语法错误…' : '空白画布'}</span>
                 )}
-                <span className="hidden sm:inline opacity-75">⌘F 查找 · ⌘⇧F 格式化</span>
+                <span className="hidden sm:inline opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
               </div>
             </div>
           )}

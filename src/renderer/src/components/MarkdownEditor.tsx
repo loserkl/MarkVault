@@ -32,6 +32,7 @@ import { formatRelativeTime } from '../utils/format'
 import {
   Button,
   CloseButton,
+  formatShortcut,
   Sheet,
   DropdownSelect,
   IconButton,
@@ -52,8 +53,10 @@ import {
   type ActiveFormatState,
   type RichEditorHandle,
   type SelectionAiPayload,
+  type SelectionPluginPayload,
   type TableEditRequest
 } from './editor/RichMarkdownEditor'
+import type { SelectionPluginOption } from './editor/SelectionBubble'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
 import type { PreviewPaneHandle } from './editor/PreviewPane'
 import type { AiSelectionContext } from './AiAssistantPanel'
@@ -66,6 +69,20 @@ const TableBuilderModal = lazy(() =>
 )
 
 export type { EditorViewMode, EditorFontStyle }
+
+export interface EditorSelectionTarget {
+  noteId: string
+  source: 'rich' | 'split'
+  text: string
+  from: number
+  to: number
+}
+
+export interface MarkdownEditorHandle {
+  insertMarkdown: (markdown: string) => boolean
+  replaceSelection: (text: string, target: EditorSelectionTarget, rawText?: boolean) => boolean
+  getSelection: () => EditorSelectionTarget | null
+}
 
 interface MarkdownEditorProps {
   emptyView?: React.ReactNode
@@ -118,8 +135,10 @@ interface MarkdownEditorProps {
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
   plugins?: InstalledPluginRecord[]
   onOpenPlugin?: (pluginId: string) => void
+  onOpenPluginWithSelection?: (pluginId: string, selection: EditorSelectionTarget) => void
   onOpenPluginCenter?: () => void
   onInstallPluginFromFile?: () => void
+  editorHandleRef?: React.MutableRefObject<MarkdownEditorHandle | null>
   tabsBar?: React.ReactNode
   focusTrigger?: number
   titleFocusTrigger?: number
@@ -176,8 +195,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onCreateNoteFromAi,
   plugins = [],
   onOpenPlugin,
+  onOpenPluginWithSelection,
   onOpenPluginCenter,
   onInstallPluginFromFile,
+  editorHandleRef,
   tabsBar,
   focusTrigger,
   titleFocusTrigger
@@ -237,8 +258,152 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const splitRef = useRef<SplitCodeEditorHandle | null>(null)
   const previewRef = useRef<HTMLDivElement | null>(null)
   const previewPaneRef = useRef<PreviewPaneHandle | null>(null)
+  const pendingScrollRatioRef = useRef<number | null>(null)
 
   const isRichMode = viewMode === 'edit'
+
+  const handleViewModeChangeWithScroll = useCallback(
+    (nextMode: EditorViewMode) => {
+      if (nextMode === viewMode) return
+      let ratio = 0
+      if (viewMode === 'edit' && richRef.current) {
+        ratio = richRef.current.getScrollRatio()
+      } else if (viewMode === 'split' && splitRef.current) {
+        ratio = splitRef.current.getScrollRatio()
+      } else if (previewRef.current) {
+        const el = previewRef.current
+        const max = el.scrollHeight - el.clientHeight
+        ratio = max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
+      }
+      pendingScrollRatioRef.current = ratio > 0.01 ? ratio : null
+      onViewModeChange(nextMode)
+    },
+    [viewMode, onViewModeChange]
+  )
+
+  useEffect(() => {
+    const ratio = pendingScrollRatioRef.current
+    if (ratio === null) return
+    let tries = 0
+    let timer = 0
+    const apply = () => {
+      tries++
+      if (viewMode === 'edit' && richRef.current) {
+        richRef.current.setScrollRatio(ratio)
+        pendingScrollRatioRef.current = null
+        return
+      }
+      if (viewMode === 'split' && splitRef.current) {
+        splitRef.current.setScrollRatio(ratio)
+        if (previewRef.current) {
+          const el = previewRef.current
+          const max = el.scrollHeight - el.clientHeight
+          if (max > 0) el.scrollTop = Math.round(max * ratio)
+        }
+        pendingScrollRatioRef.current = null
+        return
+      }
+      if (viewMode === 'preview' && previewRef.current) {
+        const el = previewRef.current
+        const max = el.scrollHeight - el.clientHeight
+        if (max > 0) {
+          el.scrollTop = Math.round(max * ratio)
+          pendingScrollRatioRef.current = null
+          return
+        }
+      }
+      if (tries < 8) {
+        timer = window.setTimeout(apply, 60)
+      } else {
+        pendingScrollRatioRef.current = null
+      }
+    }
+    const raf = requestAnimationFrame(() => {
+      timer = window.setTimeout(apply, 40)
+    })
+    return () => {
+      cancelAnimationFrame(raf)
+      window.clearTimeout(timer)
+    }
+  }, [viewMode, note?.id])
+
+  const selectionPlugins = useMemo<SelectionPluginOption[]>(() => {
+    const enabled = plugins.filter(
+      (p) =>
+        p.enabled &&
+        p.manifest.kind !== 'web-tool' &&
+        p.manifest.id !== 'builtin.screenshot-pin'
+    )
+    const ordered = [...enabled.filter((p) => p.pinned), ...enabled.filter((p) => !p.pinned)]
+    return ordered.map((p) => ({
+      id: p.manifest.id,
+      label: p.manifest.shortName || p.manifest.name,
+      icon: p.manifest.icon
+    }))
+  }, [plugins])
+
+  const handlePluginWithSelection = useCallback(
+    (source: 'rich' | 'split', payload: SelectionPluginPayload) => {
+      if (!note || note.isDeleted) return
+      onOpenPluginWithSelection?.(payload.pluginId, {
+        noteId: note.id,
+        source,
+        text: payload.text,
+        from: payload.from,
+        to: payload.to
+      })
+    },
+    [note, onOpenPluginWithSelection]
+  )
+
+  useEffect(() => {
+    if (!editorHandleRef) return
+    editorHandleRef.current = {
+      insertMarkdown: (markdown) => {
+        if (!note || note.isDeleted) return false
+        commitFocusedNodeViewDraft()
+        if (isRichMode && richRef.current) {
+          richRef.current.insertMarkdownBlock(markdown)
+          return true
+        }
+        if (viewMode === 'split' && splitRef.current) {
+          splitRef.current.insertTextAtCursor(markdown)
+          return true
+        }
+        onChangeContent(`${note.contentMd}${markdown}`)
+        return true
+      },
+      replaceSelection: (text, target, rawText = false) => {
+        if (!note || note.isDeleted || note.id !== target.noteId) return false
+        commitFocusedNodeViewDraft()
+        const trimmed = text.trim()
+        if (!trimmed) return false
+        if (target.source === 'rich' && isRichMode && richRef.current) {
+          return richRef.current.replaceRangeWithMarkdown(target.from, target.to, trimmed, rawText)
+        }
+        if (target.source === 'split' && viewMode === 'split' && splitRef.current) {
+          splitRef.current.insertTextAtCursor(trimmed, target.from, target.to)
+          return true
+        }
+        return false
+      },
+      getSelection: () => {
+        if (!note || note.isDeleted) return null
+        if (isRichMode && richRef.current) {
+          const sel = richRef.current.getSelection()
+          return sel ? { noteId: note.id, source: 'rich', ...sel } : null
+        }
+        if (viewMode === 'split' && splitRef.current) {
+          const sel = splitRef.current.getSelection()
+          return sel ? { noteId: note.id, source: 'split', ...sel } : null
+        }
+        return null
+      }
+    }
+    return () => {
+      editorHandleRef.current = null
+    }
+  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode])
 
   useEffect(() => {
     if (showAiPanel) setAiEverOpened(true)
@@ -522,7 +687,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     } else {
       onChangeContent(res.content)
     }
-    onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ⌘Z 撤销）`, 'success')
+    onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
   }
 
   const handleSubmitTag = async (overrideName?: string) => {
@@ -599,13 +764,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         const ok = richRef.current.replaceRangeWithMarkdown(range.from, range.to, trimmed)
         if (ok) {
           setAiSelectionRequest(null)
-          onToast('已替换选中段落（支持 ⌘Z 撤销）', 'success')
+          onToast(`已替换选中段落（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
           return
         }
       } else if (range.source === 'split' && viewMode === 'split' && splitRef.current) {
         splitRef.current.insertTextAtCursor(trimmed, range.from, range.to)
         setAiSelectionRequest(null)
-        onToast('已替换选中内容（支持 ⌘Z 撤销）', 'success')
+        onToast(`已替换选中内容（支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
         return
       }
       handleInsertMarkdownFromAi(markdown)
@@ -1009,6 +1174,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       <EditorHeader
         note={note}
         sidebarCollapsed={sidebarCollapsed}
+        focusMode={focusMode}
         viewMode={viewMode}
         showFormatBar={showFormatBar}
         showOutline={inspectorOpen}
@@ -1020,8 +1186,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         typewriterMode={typewriterMode}
         paragraphFocus={paragraphFocus}
         onToggleSidebar={onToggleSidebar}
+        onToggleFocus={onToggleFocus}
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
-        onViewModeChange={onViewModeChange}
+        onViewModeChange={handleViewModeChangeWithScroll}
         onToggleOutline={() => setInspectorOpen((visible) => !visible)}
         onToggleAiPanel={onToggleAiPanel}
         onOpenPlugin={onOpenPlugin}
@@ -1135,6 +1302,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 onActiveFormatChange={setActiveFormat}
                 onAiRecipe={handleAiRecipe}
                 onAskAiWithSelection={(payload) => handleAskAiWithSelection('rich', payload)}
+                selectionPlugins={selectionPlugins}
+                onPluginWithSelection={
+                  onOpenPluginWithSelection
+                    ? (payload) => handlePluginWithSelection('rich', payload)
+                    : undefined
+                }
+                onOpenPluginCenter={onOpenPluginCenter}
                 onToast={onToast}
               />
             )}
@@ -1146,11 +1320,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   note={note}
                   isDark={isDark}
                   previewRef={previewRef}
+                  selectionPlugins={selectionPlugins}
                   onOpenTableModal={openTableModal}
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
                   onAiRecipe={handleAiRecipe}
                   onAskAiWithSelection={(payload) => handleAskAiWithSelection('split', payload)}
+                  onPluginWithSelection={
+                    onOpenPluginWithSelection
+                      ? (payload) => handlePluginWithSelection('split', payload)
+                      : undefined
+                  }
+                  onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}
                 />
               </Suspense>

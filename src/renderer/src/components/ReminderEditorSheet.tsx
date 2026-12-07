@@ -175,6 +175,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
     <Sheet
       open={open}
       size="sm"
+      resizeStorageKey="mv:sheetSize:reminder"
       title={mode === 'edit' ? '编辑提醒' : '新建提醒'}
       icon={<Bell size={16} strokeWidth={1.75} />}
       onClose={onClose}

@@ -8,7 +8,8 @@ import {
   Copy,
   FileDiff,
   FileText,
-  Regex
+  Regex,
+  Replace
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { Button, SegmentedControl, PluginSheet } from '../ui'
@@ -20,12 +21,15 @@ type CodecKind = 'url' | 'base64' | 'unicode' | 'html'
 
 interface DevToolboxPluginModalProps {
   open: boolean
+  initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void
+  onReplaceSelection?: (text: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -102,12 +106,15 @@ const REGEX_PRESETS: Array<{ label: string; pattern: string; flags: string }> = 
 
 export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   open,
+  initialText,
   plugins,
   hasActiveNote = false,
+  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
+  onReplaceSelection,
   onToast
 }) => {
   const [tab, setTab] = useState<ToolboxTab>('timestamp')
@@ -135,6 +142,47 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   // 4. Diff state
   const [diffLeft, setDiffLeft] = useState('{\n  "env": "staging",\n  "timeout": 3000,\n  "retry": 2\n}')
   const [diffRight, setDiffRight] = useState('{\n  "env": "production",\n  "timeout": 5000,\n  "retry": 2,\n  "strict": true\n}')
+
+  // Smartly route incoming selected text to the best-matching sub-tool tab
+  useEffect(() => {
+    if (!open || !initialText) return
+    const trimmed = initialText.trim()
+    if (!trimmed) return
+    const firstLine = trimmed.split('\n')[0].trim()
+    if (
+      /^-?\d{10}(?:\d{3})?$/.test(firstLine) ||
+      /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/.test(firstLine)
+    ) {
+      setTab('timestamp')
+      setTsInput(trimmed)
+      return
+    }
+    if (/%[0-9A-Fa-f]{2}/.test(trimmed)) {
+      setTab('codec')
+      setCodecKind('url')
+      setCodecInput(trimmed)
+      setCodecError(null)
+      try {
+        setCodecOutput(decodeURIComponent(trimmed))
+      } catch {
+        setCodecOutput('')
+      }
+      return
+    }
+    if (/\\u[0-9A-Fa-f]{4}/.test(trimmed)) {
+      setTab('codec')
+      setCodecKind('unicode')
+      setCodecInput(trimmed)
+      setCodecError(null)
+      setCodecOutput(unicodeDecodeJson(trimmed))
+      return
+    }
+    setTab('codec')
+    setCodecInput(trimmed)
+    setCodecOutput('')
+    setCodecError(null)
+    setRegexSample(trimmed)
+  }, [open, initialText])
 
   // Live clock tick ONLY while modal is open and timestamp tab is active (zero background overhead!)
   useEffect(() => {
@@ -305,6 +353,19 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     <PluginSheet
       pluginId="builtin.dev-toolbox"
       onPrimary={() => {
+        const activeOutput =
+          tab === 'timestamp'
+            ? tsBatchText
+            : tab === 'codec'
+              ? codecOutput
+              : tab === 'regex'
+                ? regexResult.matches.join('\n')
+                : unifiedDiffText
+        if (canReplaceSelection && onReplaceSelection && activeOutput) {
+          onReplaceSelection(activeOutput)
+          onClose()
+          return
+        }
         if (tab === 'codec') runCodec('encode')
         else if (tab === 'timestamp') void copyText(tsBatchText, '全部转换结果', 'ts-all')
         else if (tab === 'regex') void copyText(regexResult.matches.join('\n'), '正则提取结果', 'regex-copy')
@@ -366,8 +427,22 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   />
                   <span>仅输出转换值（方便贴回 Excel）</span>
                 </label>
+                {canReplaceSelection && onReplaceSelection && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!tsBatchText}
+                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => {
+                      onReplaceSelection(tsBatchText)
+                      onClose()
+                    }}
+                  >
+                    替换选中
+                  </Button>
+                )}
                 <Button
-                  variant="primary"
+                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
                   disabled={!tsBatchText}
                   icon={copiedId === 'ts-all' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -464,6 +539,20 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 >
                   互换
                 </Button>
+                {canReplaceSelection && onReplaceSelection && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!codecOutput}
+                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => {
+                      onReplaceSelection(codecOutput)
+                      onClose()
+                    }}
+                  >
+                    替换选中
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -539,8 +628,22 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   />
                   <span>提取去重</span>
                 </label>
+                {canReplaceSelection && onReplaceSelection && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!regexResult.ok || regexResult.matches.length === 0}
+                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => {
+                      onReplaceSelection(regexResult.matches.join('\n'))
+                      onClose()
+                    }}
+                  >
+                    替换选中
+                  </Button>
+                )}
                 <Button
-                  variant="primary"
+                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
                   disabled={!regexResult.ok || regexResult.matches.length === 0}
                   icon={<Copy className="w-3.5 h-3.5" />}

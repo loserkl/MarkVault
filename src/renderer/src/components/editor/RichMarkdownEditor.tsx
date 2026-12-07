@@ -10,7 +10,7 @@ import React, {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ViewStateCache } from '../../utils/noteViewState'
-import { Button, Sheet, TextField, ToolbarGroup } from '../../ui'
+import { Button, formatShortcut, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
@@ -80,10 +80,17 @@ import { registerEditorContentFlusher } from './nodeViewDraft'
 import { BlockHandle } from './BlockHandle'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import type { SlashRecipe } from './slashCommands'
-import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
+import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
 
 export interface SelectionAiPayload {
   action: SelectionAiAction
+  text: string
+  from: number
+  to: number
+}
+
+export interface SelectionPluginPayload {
+  pluginId: string
   text: string
   from: number
   to: number
@@ -163,8 +170,11 @@ export interface RichEditorHandle {
   openFind: (withReplace?: boolean) => void
   jumpToHeadingIndex: (index: number) => void
   getMarkdown: () => string
+  getSelection: () => { text: string; from: number; to: number } | null
+  getScrollRatio: () => number
+  setScrollRatio: (ratio: number) => void
   replaceFullMarkdown: (md: string) => void
-  replaceRangeWithMarkdown: (from: number, to: number, md: string) => boolean
+  replaceRangeWithMarkdown: (from: number, to: number, md: string, rawText?: boolean) => boolean
 }
 
 interface RichMarkdownEditorProps {
@@ -176,6 +186,7 @@ interface RichMarkdownEditorProps {
   typewriterMode?: boolean
   paragraphFocus?: boolean
   trackActiveHeading?: boolean
+  selectionPlugins?: SelectionPluginOption[]
   onDirty?: () => void
   onChangeContent: (contentMd: string) => void
   onOpenWikiLink: (title: string) => void
@@ -188,6 +199,8 @@ interface RichMarkdownEditorProps {
   onHeadingsChange?: (noteId: string, headings: TocHeading[]) => void
   onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
+  onPluginWithSelection?: (payload: SelectionPluginPayload) => void
+  onOpenPluginCenter?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -298,6 +311,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       typewriterMode = false,
       paragraphFocus = false,
       trackActiveHeading = false,
+      selectionPlugins = [],
       onDirty,
       onChangeContent,
       onOpenWikiLink,
@@ -310,6 +324,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       onHeadingsChange,
       onAiRecipe,
       onAskAiWithSelection,
+      onPluginWithSelection,
+      onOpenPluginCenter,
       onToast
     },
     ref
@@ -323,6 +339,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
     const onHeadingsChangeRef = useRef(onHeadingsChange)
     const onAskAiWithSelectionRef = useRef(onAskAiWithSelection)
+    const onPluginWithSelectionRef = useRef(onPluginWithSelection)
+    onPluginWithSelectionRef.current = onPluginWithSelection
     const showFormatBarRef = useRef(showFormatBar)
     const typewriterModeRef = useRef(typewriterMode)
     const trackActiveHeadingRef = useRef(trackActiveHeading)
@@ -1397,7 +1415,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
       editor.view.dispatch(tr)
       dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
-      onToastRef.current(`已替换 ${count} 处匹配（支持 ⌘Z 一键撤销）`, 'success')
+      onToastRef.current(`已替换 ${count} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`, 'success')
     }, [editor, replaceQuery, dispatchFind])
 
     const closeFind = useCallback(() => {
@@ -1408,6 +1426,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       dispatchFind('', 0, false)
       focusViewWithoutScroll(editor?.view)
     }, [dispatchFind, editor])
+
+    // Allow Escape anywhere in the editor to dismiss FindBar before leaking to focus-mode Escape
+    useEffect(() => {
+      if (!findOpen) return
+      const onEsc = (e: KeyboardEvent) => {
+        if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
+        if (document.querySelector('[aria-modal="true"]:not([inert])')) return
+        e.preventDefault()
+        e.stopPropagation()
+        closeFind()
+      }
+      window.addEventListener('keydown', onEsc, true)
+      return () => window.removeEventListener('keydown', onEsc, true)
+    }, [findOpen, closeFind])
 
     // Slash commands list
     const slashItems = useMemo<RichSlashItem[]>(() => {
@@ -1910,23 +1942,56 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
             return serializeProseMirrorDocToMarkdown(editor.state.doc)
           },
+          getSelection: () => {
+            if (!editor || editor.isDestroyed) return null
+            const { from, to, empty } = editor.state.selection
+            if (empty) return null
+            const text = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
+            return text ? { text, from, to } : null
+          },
+          getScrollRatio: () => {
+            const el = editorWrapRef.current
+            if (!el) return 0
+            const max = el.scrollHeight - el.clientHeight
+            return max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
+          },
+          setScrollRatio: (ratio) => {
+            const el = editorWrapRef.current
+            if (!el) return
+            const clamped = Math.max(0, Math.min(1, ratio))
+            requestAnimationFrame(() => {
+              const max = el.scrollHeight - el.clientHeight
+              if (max > 0) el.scrollTop = Math.round(max * clamped)
+            })
+          },
           replaceFullMarkdown: (md) => {
             if (!editor || editor.isDestroyed || !editor.isEditable) return
             // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
             editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
             flushSerializedMarkdown()
           },
-          replaceRangeWithMarkdown: (from, to, md) => {
+          replaceRangeWithMarkdown: (from, to, md, rawText = false) => {
             if (!editor || editor.isDestroyed || !editor.isEditable) return false
             const docSize = editor.state.doc.content.size
             if (from < 0 || to > docSize || from >= to) return false
             const trimmed = md.trim()
             if (!trimmed) return false
+            const $from = editor.state.doc.resolve(from)
+            const $to = editor.state.doc.resolve(to)
+            const isInsideSingleBlock = $from.sameParent($to)
+            if (rawText || ($from.parent.type.name === 'codeBlock' && isInsideSingleBlock)) {
+              focusViewWithoutScroll(editor.view)
+              editor
+                .chain()
+                .focus(null, { scrollIntoView: false })
+                .insertContentAt({ from, to }, trimmed)
+                .run()
+              flushSerializedMarkdown()
+              return true
+            }
             // If replacement is single-paragraph plain/inline markdown, avoid wrapping unnecessary extra block breaks
             const html = markdownToTiptapHtml(trimmed)
             const singleParagraphMatch = /^<p>([\s\S]*?)<\/p>$/.exec(html.trim())
-            const isInsideSingleBlock =
-              editor.state.doc.resolve(from).sameParent(editor.state.doc.resolve(to))
             const contentToInsert =
               isInsideSingleBlock && singleParagraphMatch ? singleParagraphMatch[1] : html
             focusViewWithoutScroll(editor.view)
@@ -2064,7 +2129,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               <div
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className={`pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
+                className={`mv-find-bar pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
                   findPresence.phase === 'closing' ? 'mv-animate-out' : 'mv-slide-down'
                 }`}
               >
@@ -2219,6 +2284,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           <SelectionBubble
             position={slashMenu || wikiMenu || linkPopover ? null : bubblePos}
             active={activeFormat}
+            plugins={selectionPlugins}
             onToggleHeading={() => applyScopedBlockFormat(editor, 'h2')}
             onToggleBold={() => editor?.chain().focus().toggleBold().run()}
             onToggleItalic={() => editor?.chain().focus().toggleItalic().run()}
@@ -2227,6 +2293,25 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             onToggleHighlight={() => editor?.chain().focus().toggleHighlight().run()}
             onToggleCode={() => editor?.chain().focus().toggleCode().run()}
             onOpenLink={openLinkEditor}
+            onOpenPluginCenter={onOpenPluginCenter}
+            onPluginAction={
+              onPluginWithSelection
+                ? (pluginId) => {
+                    if (!editor || editor.isDestroyed) return
+                    const { from, to, empty } = editor.state.selection
+                    if (empty) return
+                    const selectedText = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
+                    if (!selectedText) return
+                    setBubblePos(null)
+                    onPluginWithSelectionRef.current?.({
+                      pluginId,
+                      text: selectedText,
+                      from,
+                      to
+                    })
+                  }
+                : undefined
+            }
             onAiAction={
               onAskAiWithSelection
                 ? (action) => {
@@ -2315,13 +2400,16 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             createPortal(
               <div
                 ref={wikiMenuElRef}
-                style={{ left: `${wikiMenu.x}px`, top: `${wikiMenu.y}px` }}
+                style={{
+                  left: `${Math.max(8, Math.min(wikiMenu.x, window.innerWidth - 296))}px`,
+                  top: `${Math.max(8, Math.min(wikiMenu.y, window.innerHeight - 296))}px`
+                }}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-editor-popover w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
+                className="mv-wiki-menu fixed z-editor-popover w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
               >
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
                   <span className="inline-flex items-center gap-1">
@@ -2378,11 +2466,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               <div
                 ref={linkPopoverElRef}
                 style={{
-                  left: `${linkPopover.x}px`,
-                  top: `${linkPopover.y}px`,
+                  left: `${Math.max(168, Math.min(linkPopover.x, window.innerWidth - 168))}px`,
+                  top: `${Math.max(8, Math.min(linkPopover.y, window.innerHeight - 60))}px`,
                   transform: 'translateX(-50%)'
                 }}
-                className="fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
+                className="mv-link-popover fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
               >
                 {linkPopover.editing && editor?.isEditable ? (
                   <>

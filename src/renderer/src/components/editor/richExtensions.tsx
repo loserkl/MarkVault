@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../ui'
+import { Button, formatShortcut, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -405,7 +405,7 @@ const createCodeBlockCardView = (
             {isEditable && (
               <Button variant="plain" size="sm"
                 type="button"
-                title="格式化代码 (⌥⇧F)"
+                title={`格式化代码 (${formatShortcut('Alt+Shift+F')})`}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleFormat}
                 className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
@@ -524,7 +524,7 @@ const createCodeBlockCardView = (
             className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5"
           >
             <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
-            <span>⌘↵ 跳出</span>
+            <span>{formatShortcut('Mod+↵')} 跳出</span>
           </Button>
         )}
       </NodeViewWrapper>
@@ -846,7 +846,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
             className="w-full px-2.5 py-1.5 rounded-md border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text resize-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-caption text-tertiary">支持 LaTeX 语法 · ⌘↵ 完成 · Esc 取消</span>
+            <span className="text-caption text-tertiary">支持 LaTeX 语法 · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
             <div className="flex items-center gap-1.5">
               <Button variant="danger" size="xs"
                 type="button"
@@ -1231,7 +1231,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
             className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
           />
           <div className="flex items-center justify-between text-caption text-tertiary">
-            <span>支持 flowchart / sequenceDiagram / mindmap / gantt · ⌘↵ 完成 · Esc 取消</span>
+            <span>支持 flowchart / sequenceDiagram / mindmap / gantt · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
             <Button variant="primary" size="sm"
               type="button"
               onClick={() => finish(true)}
@@ -1570,7 +1570,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                       </div>
                     )}
                   </div>
-                  <div className="border-t border-separator pt-2 text-caption text-tertiary">↵ 打开 · ⌘点击 在新标签页打开</div>
+                  <div className="border-t border-separator pt-2 text-caption text-tertiary">↵ 打开 · {formatShortcut('Mod+点击')} 在新标签页打开</div>
                 </div>
               ) : (
                 <div className="space-y-1">

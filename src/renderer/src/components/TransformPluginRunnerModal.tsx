@@ -8,6 +8,7 @@ import {
   FilePlus2,
   FileText,
   Play,
+  Replace,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -21,12 +22,15 @@ import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 interface TransformPluginRunnerModalProps {
   open: boolean
   plugin: PluginManifest | null
+  initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void
+  onReplaceSelection?: (text: string) => void
   onCreateNoteWithText?: (title: string, markdownBlock: string) => void
   onExportPlugin?: (pluginId: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
@@ -35,12 +39,15 @@ interface TransformPluginRunnerModalProps {
 export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProps> = ({
   open,
   plugin,
+  initialText,
   plugins,
   hasActiveNote = false,
+  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
+  onReplaceSelection,
   onCreateNoteWithText,
   onExportPlugin,
   onToast
@@ -56,13 +63,17 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
 
   useEffect(() => {
     if (!open || !plugin) return
+    if (initialText) {
+      setInput(initialText)
+      return
+    }
     try {
       const saved = localStorage.getItem(`mv:pluginDraft:${plugin.id}`)
       setInput(saved ?? plugin.sampleInput ?? '')
     } catch {
       setInput(plugin.sampleInput ?? '')
     }
-  }, [open, plugin])
+  }, [open, plugin, initialText])
 
   useEffect(() => {
     if (!plugin) return
@@ -147,7 +158,15 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   return (
     <PluginSheet
       pluginId={plugin.id}
-      onPrimary={() => void runPlugin(plugin, input)}
+      onPrimary={() => {
+        if (!execResult.ok || !execResult.output) return
+        if (canReplaceSelection && onReplaceSelection) {
+          onReplaceSelection(execResult.output)
+          onClose()
+          return
+        }
+        void handleCopy()
+      }}
       open={open}
       title={plugin.name}
       subtitle={`${plugin.description || '文本转换插件'} · v${plugin.version} · ${plugin.author}`}
@@ -214,8 +233,23 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             >
               粘贴
             </Button>
+            {canReplaceSelection && onReplaceSelection && (
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!execResult.ok || !execResult.output}
+                icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => {
+                  if (!execResult.ok || !execResult.output) return
+                  onReplaceSelection(execResult.output)
+                  onClose()
+                }}
+              >
+                替换选中
+              </Button>
+            )}
             <Button
-              variant="primary"
+              variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
               size="sm"
               disabled={!execResult.ok || !execResult.output}
               icon={

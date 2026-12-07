@@ -8,11 +8,12 @@ import {
   Database,
   FilePlus2,
   FileText,
+  Replace,
   Sparkles,
   Trash2
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, IconButton, PluginSheet } from '../ui'
+import { Button, formatShortcut, IconButton, PluginSheet } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   DEFAULT_SQL_ESCAPE_OPTIONS,
@@ -26,12 +27,15 @@ import {
 
 interface SqlEscapePluginModalProps {
   open: boolean
+  initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void
+  onReplaceSelection?: (text: string) => void
   onCreateNoteWithText?: (title: string, markdownBlock: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -62,12 +66,15 @@ const PRESETS: Array<{ id: SqlEscapePreset; label: string; hint: string }> = [
 
 export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   open,
+  initialText,
   plugins,
   hasActiveNote = false,
+  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
+  onReplaceSelection,
   onCreateNoteWithText,
   onToast
 }) => {
@@ -107,6 +114,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
     }
   }, [])
+
+  useEffect(() => {
+    if (!open || !initialText) return
+    setRawInput(initialText)
+  }, [open, initialText])
 
   useEffect(() => {
     try {
@@ -168,7 +180,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       }
       onToast?.('已从剪贴板粘贴并实时转换', 'success')
     } catch {
-      onToast?.('读取剪贴板失败，请直接在左侧按 ⌘V 粘贴', 'error')
+      onToast?.(`读取剪贴板失败，请直接在左侧按 ${formatShortcut('Mod+V')} 粘贴`, 'error')
     }
   }, [autoCopyOnPaste, options, onToast])
 
@@ -206,7 +218,15 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   return (
     <PluginSheet
       pluginId="builtin.sql-escape"
-      onPrimary={() => { if (result.output) void copyText(result.output, '转换结果', 'main') }}
+      onPrimary={() => {
+        if (!result.output) return
+        if (canReplaceSelection && onReplaceSelection) {
+          onReplaceSelection(result.output)
+          onClose()
+          return
+        }
+        void copyText(result.output, '转换结果', 'main')
+      }}
       open={open}
       title="SQL IN / 列转义工具"
       subtitle="从 Excel / TXT 复制一列数据，一键转为可执行 SQL IN、去重、转义单引号与分批查询"
@@ -258,8 +278,22 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               >
                 粘贴 Excel
               </Button>
+              {canReplaceSelection && onReplaceSelection && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!result.output}
+                  icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => {
+                    onReplaceSelection(result.output)
+                    onClose()
+                  }}
+                >
+                  替换选中
+                </Button>
+              )}
               <Button
-                variant="primary"
+                variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                 size="sm"
                 disabled={!result.output}
                 icon={
@@ -416,7 +450,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
             )}
 
             <label
-              title="粘贴 Excel 列后自动将生成的 SQL 结果写入剪贴板，直接 ⌘V 到数据库工具"
+              title={`粘贴 Excel 列后自动将生成的 SQL 结果写入剪贴板，直接 ${formatShortcut('Mod+V')} 到数据库工具`}
               className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary"
             >
               <Checkbox

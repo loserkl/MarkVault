@@ -158,6 +158,13 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
   if (!editor || disabled || !editor.isEditable) return null
   const current = menu?.block ?? hover
   const rect = current?.element.isConnected ? current.element.getBoundingClientRect() : null
+  const hostRect = editor.view.dom.closest('.mv-rich-scroll')?.getBoundingClientRect() ?? null
+  const minLeft = hostRect ? hostRect.left + 4 : 4
+  const minTop = hostRect ? hostRect.top + 6 : 56
+  const maxBottom = hostRect ? hostRect.bottom - 16 : window.innerHeight - 16
+  const handleVisible = Boolean(rect && current && rect.bottom >= minTop && rect.top <= maxBottom)
+  const handleLeft = rect ? Math.max(minLeft, rect.left - 52) : minLeft
+  const handleTop = rect ? Math.max(minTop, rect.top + 2) : minTop
 
   const insertAfter = (block: BlockTarget) => {
     if (!isCurrent(block)) return
@@ -186,9 +193,9 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
 
   return createPortal(
     <>
-      {rect && current && <div ref={handleRef}
-        className="mv-block-handle fixed z-editor-float flex items-center rounded-md bg-window"
-        style={{ left: Math.max(4, rect.left - 52), top: Math.max(86, rect.top + 2) }}
+      {handleVisible && current && <div ref={handleRef}
+        className="mv-block-handle fixed z-editor-float flex items-center rounded-md bg-window/95 backdrop-blur-sm"
+        style={{ left: handleLeft, top: handleTop }}
         onMouseEnter={() => window.clearTimeout(hideTimer.current)}
         onMouseLeave={() => { if (!menu && !drag.current) updateHover(null) }}
         onMouseDown={(event) => { if (!(event.target as Element).closest('[draggable="true"]')) event.preventDefault() }}>

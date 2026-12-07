@@ -5,6 +5,7 @@ import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { CloseButton } from './ControlButtons'
 import { hasOpenPortalMenu } from './Menu'
+import { ResizeHandles, useModalResize } from './ResizableModal'
 
 // Module-level stack so Escape ONLY closes the topmost open Sheet or child modal (never parent + child together)
 const openSheetStack: string[] = []
@@ -32,6 +33,14 @@ export function isModalOpen(): boolean {
 const sheetWidths = {
   sm: 'max-w-[400px]', md: 'max-w-[560px]', lg: 'max-w-[720px]', xl: 'max-w-[min(960px,90vw)]',
   workbench: 'max-w-[1120px] w-[92vw]'
+}
+
+const sheetMinSizes: Record<keyof typeof sheetWidths, { w: number; h: number }> = {
+  sm: { w: 300, h: 160 },
+  md: { w: 360, h: 240 },
+  lg: { w: 420, h: 280 },
+  xl: { w: 520, h: 340 },
+  workbench: { w: 560, h: 360 }
 }
 
 function readStoredMaximized(key?: string): boolean {
@@ -79,6 +88,12 @@ export interface SheetProps {
   maximizable?: boolean
   /** Optional localStorage key to remember and share maximized state across related modals */
   maximizeStorageKey?: string
+  /** Allow free drag resizing on edges & corners (defaults to true except lightbox) */
+  resizable?: boolean
+  /** Optional localStorage key to remember resized width/height */
+  resizeStorageKey?: string
+  minWidth?: number
+  minHeight?: number
   onClose: () => void
   children: React.ReactNode
 }
@@ -104,6 +119,10 @@ export const Sheet: React.FC<SheetProps> = ({
   preventEscInEditable = false,
   maximizable = false,
   maximizeStorageKey,
+  resizable,
+  resizeStorageKey,
+  minWidth,
+  minHeight,
   onClose,
   children
 }) => {
@@ -135,6 +154,20 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [])
 
+  const setMaximizedStored = useCallback(
+    (next: boolean) => {
+      setMaximized(next)
+      if (maximizeStorageKey) {
+        try {
+          localStorage.setItem(maximizeStorageKey, next ? '1' : '0')
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [maximizeStorageKey]
+  )
+
   const toggleMaximized = useCallback(() => {
     if (!maximizable) return
     setMaximized((prev) => {
@@ -149,6 +182,30 @@ export const Sheet: React.FC<SheetProps> = ({
       return next
     })
   }, [maximizable, maximizeStorageKey])
+
+  const canResize = resizable ?? variant !== 'lightbox'
+  const resizeAnchor = side === 'right' ? 'right' : 'center'
+  const effectiveResizeKey =
+    resizeStorageKey ?? (canResize && role === 'dialog' && title ? `mv:sheetSize:${title}` : undefined)
+  const effectiveMinW = minWidth ?? (side === 'right' ? 280 : sheetMinSizes[size].w)
+  const effectiveMinH = minHeight ?? sheetMinSizes[size].h
+  const backdropDownRef = useRef(false)
+
+  const handleUnmaximizeForResize = useCallback(() => {
+    setMaximizedStored(false)
+  }, [setMaximizedStored])
+
+  const { customRect, resizing, justResizedRef, startResize, resetSize } = useModalResize({
+    open,
+    enabled: canResize,
+    anchor: resizeAnchor,
+    minW: effectiveMinW,
+    minH: effectiveMinH,
+    storageKey: effectiveResizeKey,
+    panelRef,
+    isMaximized: maximizable && maximized,
+    onUnmaximize: handleUnmaximizeForResize
+  })
 
   const triggerBackdropNudge = useCallback(() => {
     setBackdropNudge(true)
@@ -241,6 +298,32 @@ export const Sheet: React.FC<SheetProps> = ({
 
   const closing = !open
   const isMax = maximizable && maximized
+  const hasCustomSize = Boolean(canResize && customRect && !isMax && variant !== 'lightbox')
+
+  const panelSizeClass =
+    isMax || variant === 'lightbox'
+      ? 'w-full max-w-none h-full'
+      : hasCustomSize
+        ? side === 'right'
+          ? 'max-w-none h-full'
+          : 'max-w-none max-h-none'
+        : `w-full ${widthClass ?? sheetWidths[size]} ${
+            heightClass ?? (size === 'workbench' ? 'h-[84vh]' : 'max-h-[86vh]')
+          }`
+
+  const panelInlineStyle: React.CSSProperties | undefined =
+    hasCustomSize && customRect
+      ? side === 'right'
+        ? { width: `${customRect.width}px` }
+        : {
+            width: `${customRect.width}px`,
+            height: `${customRect.height}px`,
+            transform:
+              customRect.offsetX || customRect.offsetY
+                ? `translate3d(${customRect.offsetX}px, ${customRect.offsetY}px, 0)`
+                : undefined
+          }
+      : undefined
 
   return createPortal(
     <div
@@ -251,22 +334,29 @@ export const Sheet: React.FC<SheetProps> = ({
       aria-describedby={describedBy}
       inert={closing}
       aria-hidden={closing || undefined}
-      onClick={() => {
+      onMouseDown={(e) => {
+        backdropDownRef.current = e.target === e.currentTarget
+      }}
+      onClick={(e) => {
         if (!isTopSheetLayer(sheetId)) return
+        if (justResizedRef.current) return
+        if (!backdropDownRef.current || e.target !== e.currentTarget) return
+        backdropDownRef.current = false
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
       className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-[var(--mv-dur-fast)] ${
-        isMax ? 'p-2.5' : side === 'right' ? 'p-0' : 'p-4'
+        isMax ? 'p-2.5' : side === 'right' || hasCustomSize ? 'p-0' : 'p-4'
       } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
     >
       <div
         ref={panelRef}
         tabIndex={-1}
+        style={panelInlineStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`mv-dialog-surface w-full ${
-          isMax || variant === 'lightbox' ? 'max-w-none h-full' : `${widthClass ?? sheetWidths[size]} ${heightClass ?? (size === 'workbench' ? 'h-[84vh]' : 'max-h-[86vh]')}`
-        } ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden transition-[box-shadow,transform] duration-[var(--mv-dur-fast)] ${
+        className={`mv-dialog-surface relative shrink-0 ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden ${
+          resizing ? '' : 'transition-[box-shadow,transform] duration-[var(--mv-dur-fast)]'
+        } ${
           backdropNudge ? 'ring-2 ring-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
@@ -325,6 +415,13 @@ export const Sheet: React.FC<SheetProps> = ({
           <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex items-center justify-end gap-2">
             {footer}
           </div>
+        )}
+        {canResize && (
+          <ResizeHandles
+            anchor={resizeAnchor}
+            onResizeStart={startResize}
+            onResetSize={resetSize}
+          />
         )}
       </div>
     </div>,

@@ -502,6 +502,7 @@ export type PluginIconName =
   | 'terminal'
   | 'file-text'
   | 'sparkles'
+  | 'camera'
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 
@@ -578,4 +579,130 @@ export interface InstalledPluginRecord {
   enabled: boolean
   pinned: boolean
   installedAt: number
+}
+
+// ==================== Screenshot & Screen Pin Plugin ====================
+
+export interface ScreenshotCaptureResult {
+  canceled?: boolean
+  error?: string
+  id?: string
+  dataUrl?: string
+  width?: number
+  height?: number
+  scaleFactor?: number
+  createdAt?: number
+}
+
+export interface PinnedScreenshotSummary {
+  id: string
+  width: number
+  height: number
+  zoom: number
+  opacity: number
+  rotation: 0 | 90 | 180 | 270
+  collapsed: boolean
+  clickThrough: boolean
+  visible: boolean
+  createdAt: number
+  thumbnailDataUrl: string
+}
+
+export interface PinnedScreenshotDetail extends PinnedScreenshotSummary {
+  dataUrl: string
+}
+
+export interface PinnedScreenshotUpdate extends PinnedScreenshotSummary {
+  dataUrl?: string
+}
+
+export interface ScreenshotHistoryItem {
+  id: string
+  dataUrl: string
+  width: number
+  height: number
+  createdAt: number
+}
+
+export interface ScreenshotConfig {
+  capturePinShortcut: string
+  clipboardPinShortcut: string
+  capturePinShortcutOk: boolean
+  clipboardPinShortcutOk: boolean
+  hideMainWindow: boolean
+  keepInTrayOnClose: boolean
+}
+
+export interface ScreenshotState {
+  pins: PinnedScreenshotSummary[]
+  history: ScreenshotHistoryItem[]
+  config: ScreenshotConfig
+}
+
+export type CaptureAction = 'copy' | 'pin' | 'save' | 'insert' | 'workbench'
+
+export interface CaptureDetectedWindow {
+  ownerName: string
+  title: string
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface CaptureOverlaySession {
+  id: string
+  dataUrl: string
+  displayBounds: { x: number; y: number; width: number; height: number }
+  windowBounds: { x: number; y: number; width: number; height: number }
+  pixelWidth: number
+  pixelHeight: number
+  scaleFactor: number
+  hasActiveVault: boolean
+  windows: CaptureDetectedWindow[]
+}
+
+export interface CaptureCompleteInput {
+  sessionId: string
+  action: CaptureAction
+  dataUrl: string
+  rect: { x: number; y: number; width: number; height: number }
+}
+
+export interface CaptureCompleteResult {
+  ok: boolean
+  action: CaptureAction
+  pinId?: string
+  filePath?: string
+  error?: string
+}
+
+export type AppMemoryLevel = 'healthy' | 'elevated' | 'high'
+export type MemoryReleaseMode = 'gentle' | 'deep'
+
+export interface AppMemoryStats {
+  totalWorkingSetBytes: number
+  mainRssBytes: number
+  mainHeapUsedBytes: number
+  rendererBytes: number
+  gpuBytes: number
+  otherBytes: number
+  processCount: number
+  windowCount: number
+  screenshotHistoryCount: number
+  screenshotHistoryBytes: number
+  activePinCount: number
+  level: AppMemoryLevel
+  lastTrimAt: number | null
+  lastFreedBytes: number
+  autoTrimCount: number
+}
+
+export interface MemoryReleaseResult {
+  mode: MemoryReleaseMode
+  beforeBytes: number
+  afterBytes: number
+  freedBytes: number
+  actions: string[]
+  stats: AppMemoryStats
 }

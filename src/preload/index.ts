@@ -6,7 +6,12 @@ import type {
   AiFetchModelsResult,
   AiStreamEvent,
   AppConfig,
+  AppMemoryStats,
   Attachment,
+  CaptureCompleteInput,
+  CaptureCompleteResult,
+  CaptureDetectedWindow,
+  CaptureOverlaySession,
   CloneVaultParams,
   ConflictPair,
   ConflictResolution,
@@ -24,6 +29,8 @@ import type {
   ImportResult,
   InstalledPluginRecord,
   LocalBackupInfo,
+  MemoryReleaseMode,
+  MemoryReleaseResult,
   Note,
   NoteQueryFilter,
   NoteSummary,
@@ -32,6 +39,9 @@ import type {
   NoteVersion,
   NotificationPreferences,
   OrphanCleanupResult,
+  PinnedScreenshotDetail,
+  PinnedScreenshotSummary,
+  PinnedScreenshotUpdate,
   PluginManifest,
   PluginRegistrySource,
   PublishTheme,
@@ -39,6 +49,8 @@ import type {
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
+  ScreenshotCaptureResult,
+  ScreenshotState,
   SearchResult,
   SyncLog,
   SyncResult,
@@ -55,6 +67,9 @@ import type {
 export const api = {
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
+  getMemoryStats: (): Promise<AppMemoryStats> => ipcRenderer.invoke('app:get-memory-stats'),
+  releaseMemory: (mode?: MemoryReleaseMode): Promise<MemoryReleaseResult> =>
+    ipcRenderer.invoke('app:release-memory', mode),
   setTheme: (theme: ThemeMode): Promise<AppConfig> => ipcRenderer.invoke('app:set-theme', theme),
   setDeviceName: (name: string): Promise<AppConfig> =>
     ipcRenderer.invoke('app:set-device-name', name),
@@ -438,7 +453,128 @@ export const api = {
     ipcRenderer.invoke('plugins:fetch-registry', url),
   exportPluginDialog: (id: string): Promise<{ filePath: string } | null> =>
     ipcRenderer.invoke('plugins:export-dialog', id),
-  openPluginsDir: (): Promise<boolean> => ipcRenderer.invoke('plugins:open-dir')
+  openPluginsDir: (): Promise<boolean> => ipcRenderer.invoke('plugins:open-dir'),
+
+  // Screenshot & Screen-Pin Floating Windows
+  getScreenshotState: (): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:get-state'),
+  updateScreenshotConfig: (patch: {
+    capturePinShortcut?: string
+    clipboardPinShortcut?: string
+    hideMainWindow?: boolean
+    keepInTrayOnClose?: boolean
+  }): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:update-config', patch),
+  captureScreenRegion: (options?: { hideMain?: boolean }): Promise<ScreenshotCaptureResult> =>
+    ipcRenderer.invoke('screenshot:capture-region', options),
+  startInteractiveCapture: (options?: {
+    hideMain?: boolean
+    restoreMainAfter?: boolean
+    delayMs?: number
+  }): Promise<{ started: boolean; error?: string }> =>
+    ipcRenderer.invoke('screenshot:start-capture', options),
+  getCaptureSession: (sessionId?: string): Promise<CaptureOverlaySession | null> =>
+    ipcRenderer.invoke('capture:get-session', sessionId),
+  markCaptureReady: (
+    sessionId?: string
+  ): Promise<{ x: number; y: number; width: number; height: number } | null> =>
+    ipcRenderer.invoke('capture:ready', sessionId),
+  focusCaptureWindow: (sessionId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('capture:focus', sessionId),
+  openScreenshotManagerFromCapture: (sessionId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('capture:open-manager', sessionId),
+  cancelInteractiveCapture: (sessionId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('capture:cancel', sessionId),
+  completeInteractiveCapture: (input: CaptureCompleteInput): Promise<CaptureCompleteResult> =>
+    ipcRenderer.invoke('capture:complete', input),
+  copyCaptureText: (text: string): Promise<boolean> =>
+    ipcRenderer.invoke('capture:copy-text', text),
+  captureScreenRegionAndPin: (options?: {
+    hideMain?: boolean
+  }): Promise<ScreenshotCaptureResult & { pinId?: string }> =>
+    ipcRenderer.invoke('screenshot:capture-region-and-pin', options),
+  captureClipboardImage: (): Promise<ScreenshotCaptureResult> =>
+    ipcRenderer.invoke('screenshot:capture-clipboard'),
+  pinClipboardImage: (): Promise<ScreenshotCaptureResult & { pinId?: string }> =>
+    ipcRenderer.invoke('screenshot:pin-clipboard'),
+  pinScreenshotImage: (input: {
+    dataUrl: string
+    width?: number
+    height?: number
+    updatePinId?: string
+  }): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('screenshot:pin-image', input),
+  copyScreenshotDataUrl: (dataUrl: string): Promise<boolean> =>
+    ipcRenderer.invoke('screenshot:copy-data-url', dataUrl),
+  saveScreenshotDataUrl: (dataUrl: string): Promise<{ filePath: string } | null> =>
+    ipcRenderer.invoke('screenshot:save-data-url', dataUrl),
+  clearScreenshotHistory: (): Promise<ScreenshotState> =>
+    ipcRenderer.invoke('screenshot:clear-history'),
+  getPinDetail: (id: string): Promise<PinnedScreenshotDetail | null> =>
+    ipcRenderer.invoke('pin:get-detail', id),
+  movePinWindow: (id: string, x: number, y: number): void =>
+    ipcRenderer.send('pin:move', id, x, y),
+  zoomPinWindow: (id: string, zoom: number): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('pin:zoom', id, zoom),
+  setPinOpacity: (id: string, opacity: number): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('pin:set-opacity', id, opacity),
+  togglePinCollapsed: (id: string): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('pin:toggle-collapsed', id),
+  rotatePinWindow: (id: string): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('pin:rotate', id),
+  setPinClickThrough: (id: string, enabled: boolean): Promise<PinnedScreenshotSummary | null> =>
+    ipcRenderer.invoke('pin:set-click-through', id, enabled),
+  focusPinWindow: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:focus', id),
+  copyPinToClipboard: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:copy', id),
+  savePinAsPng: (id: string): Promise<{ filePath: string } | null> =>
+    ipcRenderer.invoke('pin:save', id),
+  insertPinToActiveNote: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('pin:insert-to-note', id),
+  editPinInWorkbench: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('pin:edit-in-workbench', id),
+  showPinContextMenu: (id: string): Promise<boolean> =>
+    ipcRenderer.invoke('pin:show-context-menu', id),
+  closePinWindow: (id: string): Promise<boolean> => ipcRenderer.invoke('pin:close', id),
+  closeAllPinWindows: (): Promise<number> => ipcRenderer.invoke('pin:close-all'),
+  toggleAllPinWindowsVisible: (): Promise<boolean> =>
+    ipcRenderer.invoke('pin:toggle-all-visible'),
+  onCaptureWindowsUpdated: (
+    callback: (windows: CaptureDetectedWindow[]) => void
+  ): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, windows: CaptureDetectedWindow[]) =>
+      callback(windows)
+    ipcRenderer.on('capture:windows-updated', handler)
+    return () => ipcRenderer.removeListener('capture:windows-updated', handler)
+  },
+  onScreenshotStateChanged: (callback: (state: ScreenshotState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: ScreenshotState) => callback(state)
+    ipcRenderer.on('screenshot:state-changed', handler)
+    return () => ipcRenderer.removeListener('screenshot:state-changed', handler)
+  },
+  onPinUpdated: (callback: (detail: PinnedScreenshotUpdate | null) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, detail: PinnedScreenshotUpdate | null) =>
+      callback(detail)
+    ipcRenderer.on('pin:updated', handler)
+    return () => ipcRenderer.removeListener('pin:updated', handler)
+  },
+  onScreenshotInsertMarkdown: (callback: (markdown: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, markdown: string) => callback(markdown)
+    ipcRenderer.on('screenshot:insert-markdown', handler)
+    return () => ipcRenderer.removeListener('screenshot:insert-markdown', handler)
+  },
+  onScreenshotEditInWorkbench: (
+    callback: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
+  ): (() => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      payload: { pinId?: string; dataUrl: string; width: number; height: number }
+    ) => callback(payload)
+    ipcRenderer.on('screenshot:edit-in-workbench', handler)
+    return () => ipcRenderer.removeListener('screenshot:edit-in-workbench', handler)
+  },
+  onMemoryTrim: (callback: (mode: MemoryReleaseMode) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, mode: MemoryReleaseMode) => callback(mode)
+    ipcRenderer.on('app:memory-trim', handler)
+    return () => ipcRenderer.removeListener('app:memory-trim', handler)
+  }
 }
 
 export type MarkVaultApi = typeof api

@@ -11,7 +11,7 @@ import {
   GitBranch
 } from 'lucide-react'
 import { ShortcutList } from './ShortcutSheet'
-import { Button, SegmentedControl, Sheet } from '../ui'
+import { Button, formatShortcut, SegmentedControl, Sheet } from '../ui'
 
 export type HelpTab = 'quickstart' | 'syntax' | 'shortcuts' | 'safety'
 
@@ -146,9 +146,9 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
             <div className="p-4 rounded-lg bg-sidebar border border-separator space-y-2 text-primary">
               <div className="text-body font-semibold">高频提效技巧</div>
               <ul className="list-disc pl-5 space-y-1 text-secondary">
-                <li>按命令面板（⌘K / Ctrl+K）可直接多词搜笔记、搜标签、执行命令，或直接回车新建同名笔记。</li>
+                <li>按命令面板（{formatShortcut('Mod+K', isMac)}）可直接多词搜笔记、搜标签、执行命令，或直接回车新建同名笔记。</li>
                 <li>侧边栏支持目录树一键定位当前笔记、右键文件夹管理、拖拽移动笔记，以及标签下拉联想与重命名。</li>
-                <li>写作视图按查找快捷键可展开「替换」栏并支持大小写匹配与原子撤销（⌘Z）；点击右上角星标可一键收藏。</li>
+                <li>写作视图按查找快捷键可展开「替换」栏并支持大小写匹配与原子撤销（{formatShortcut('Mod+Z', isMac)}）；点击右上角星标可一键收藏。</li>
                 <li>点击右上角「⋯ → 历史版本」可随时对比并恢复最近 50 份本地编辑快照。</li>
               </ul>
             </div>

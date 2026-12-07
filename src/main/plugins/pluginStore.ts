@@ -21,7 +21,8 @@ const VALID_ICONS = new Set<PluginIconName>([
   'table',
   'terminal',
   'file-text',
-  'sparkles'
+  'sparkles',
+  'camera'
 ])
 
 const VALID_CATEGORIES = new Set<PluginCategory>(['developer', 'data', 'text', 'format'])
@@ -92,6 +93,21 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     compatibility: 'markvault',
     shortcut: 'Mod+Shift+U',
     outputLanguage: 'text'
+  },
+  {
+    id: 'builtin.screenshot-pin',
+    name: '截图与贴图',
+    shortName: '截图贴图',
+    version: '1.0.0',
+    author: 'MarkVault',
+    description:
+      '类 Snipaste 全屏选区截图与贴图：放大镜取色、选区即时标注，自主选择复制、插笔记或原地固定到屏幕（滚轮缩放、调透明、常驻关闭按钮、多图管理）',
+    icon: 'camera',
+    category: 'format',
+    kind: 'builtin-ui',
+    compatibility: 'markvault',
+    shortcut: 'Mod+Shift+A',
+    outputLanguage: 'markdown'
   }
 ]
 

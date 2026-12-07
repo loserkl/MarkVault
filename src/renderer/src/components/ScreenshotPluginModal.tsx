@@ -1,0 +1,1340 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeft,
+  ArrowUpRight,
+  Camera,
+  Circle,
+  Clipboard,
+  Copy,
+  Download,
+  Droplets,
+  Eraser,
+  Eye,
+  EyeOff,
+  FilePlus2,
+  Ghost,
+  Grid,
+  Hash,
+  Highlighter,
+  Keyboard,
+  Pencil,
+  Pin,
+  Redo2,
+  RotateCcw,
+  Scissors,
+  Square,
+  Trash2,
+  Type,
+  Undo2,
+  X
+} from 'lucide-react'
+import type { InstalledPluginRecord, ScreenshotState } from '@shared/types'
+import {
+  Button,
+  Checkbox,
+  IconButton,
+  Kbd,
+  Sheet,
+  TextField,
+  Tooltip
+} from '../ui'
+import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import {
+  ANNOTATION_SWATCHES,
+  keyboardEventToAccelerator,
+  renderAnnotatedImage,
+  STROKE_PRESETS,
+  stripDataUrlPrefix,
+  type AnnotationItem,
+  type AnnotationTool
+} from '../utils/screenshotAnnotation'
+
+export interface ScreenshotEditPayload {
+  pinId?: string
+  dataUrl: string
+  width: number
+  height: number
+}
+
+interface ScreenshotPluginModalProps {
+  open: boolean
+  editPayload?: ScreenshotEditPayload | null
+  plugins?: InstalledPluginRecord[]
+  hasActiveNote?: boolean
+  onClose: () => void
+  onSwitchPlugin?: (pluginId: string) => void
+  onOpenPluginCenter?: () => void
+  onInsertToNote?: (markdownBlock: string) => void
+  onClearEditPayload?: () => void
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+interface ActiveCanvasImage {
+  dataUrl: string
+  width: number
+  height: number
+  editingPinId?: string
+}
+
+interface PendingTextInput {
+  imgX: number
+  imgY: number
+  pctX: number
+  pctY: number
+  value: string
+}
+
+const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
+const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
+
+const TOOL_BUTTONS: ReadonlyArray<{
+  id: AnnotationTool
+  label: string
+  icon: React.ReactNode
+}> = [
+  { id: 'rect', label: '矩形', icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'ellipse', label: '椭圆', icon: <Circle className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'arrow', label: '箭头', icon: <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'pen', label: '画笔', icon: <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'highlight', label: '荧光笔', icon: <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'step', label: '序号', icon: <Hash className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'mosaic', label: '马赛克', icon: <Grid className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'blur', label: '模糊', icon: <Droplets className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'text', label: '文字', icon: <Type className="h-3.5 w-3.5" strokeWidth={1.75} /> }
+]
+
+export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
+  open,
+  editPayload,
+  plugins = [],
+  hasActiveNote = false,
+  onClose,
+  onSwitchPlugin,
+  onOpenPluginCenter,
+  onInsertToNote,
+  onClearEditPayload,
+  onToast
+}) => {
+  const [shotState, setShotState] = useState<ScreenshotState | null>(null)
+  const [activeImage, setActiveImage] = useState<ActiveCanvasImage | null>(null)
+  const [loadedImgEl, setLoadedImgEl] = useState<HTMLImageElement | null>(null)
+  const [capturing, setCapturing] = useState(false)
+
+  // Annotation state (only shown when user opens an image to edit)
+  const [tool, setTool] = useState<AnnotationTool>('rect')
+  const [color, setColor] = useState<string>(ANNOTATION_SWATCHES[0].hex)
+  const [strokeWidth, setStrokeWidth] = useState<number>(STROKE_PRESETS[1].width)
+  const [stepCounter, setStepCounter] = useState<number>(1)
+  const [annotations, setAnnotations] = useState<AnnotationItem[]>([])
+  const [redoStack, setRedoStack] = useState<AnnotationItem[]>([])
+  const [draft, setDraft] = useState<AnnotationItem | null>(null)
+  const [pendingText, setPendingText] = useState<PendingTextInput | null>(null)
+
+  // Shortcut settings drawer & live key recorder
+  const [shortcutEditorOpen, setShortcutEditorOpen] = useState(false)
+  const [captureShortcutInput, setCaptureShortcutInput] = useState('Alt+Shift+A')
+  const [clipboardShortcutInput, setClipboardShortcutInput] = useState('Alt+Shift+V')
+  const [recordingField, setRecordingField] = useState<'capture' | 'clipboard' | null>(null)
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const drawStartRef = useRef<{ x: number; y: number } | null>(null)
+  const textInputRef = useRef<HTMLInputElement | null>(null)
+
+  const syncState = useCallback((next: ScreenshotState) => {
+    setShotState(next)
+    setCaptureShortcutInput(next.config.capturePinShortcut)
+    setClipboardShortcutInput(next.config.clipboardPinShortcut)
+  }, [])
+
+  useEffect(() => {
+    if (!open) {
+      // Release screenshot buffers and GPU canvas backing store promptly when manager closes
+      setActiveImage(null)
+      setLoadedImgEl(null)
+      setShotState(null)
+      setAnnotations([])
+      setRedoStack([])
+      setDraft(null)
+      setPendingText(null)
+      if (canvasRef.current) {
+        canvasRef.current.width = 0
+        canvasRef.current.height = 0
+      }
+      return
+    }
+    let active = true
+    void window.api
+      .getScreenshotState()
+      .then((state) => {
+        if (active && state) syncState(state)
+      })
+      .catch(() => undefined)
+    const off = window.api.onScreenshotStateChanged((next) => {
+      syncState(next)
+    })
+    return () => {
+      active = false
+      off()
+      if (canvasRef.current) {
+        canvasRef.current.width = 0
+        canvasRef.current.height = 0
+      }
+    }
+  }, [open, syncState])
+
+  useEffect(() => {
+    if (!open || !editPayload?.dataUrl) return
+    setActiveImage({
+      dataUrl: editPayload.dataUrl,
+      width: editPayload.width,
+      height: editPayload.height,
+      editingPinId: editPayload.pinId
+    })
+    setAnnotations([])
+    setRedoStack([])
+    setDraft(null)
+    setPendingText(null)
+    onClearEditPayload?.()
+  }, [editPayload, onClearEditPayload, open])
+
+  useEffect(() => {
+    if (!activeImage?.dataUrl) {
+      setLoadedImgEl(null)
+      return
+    }
+    let cancelled = false
+    const img = new Image()
+    img.onload = () => {
+      if (!cancelled) setLoadedImgEl(img)
+    }
+    img.src = activeImage.dataUrl
+    return () => {
+      cancelled = true
+    }
+  }, [activeImage?.dataUrl])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || !loadedImgEl) return
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    if (!ctx) return
+    renderAnnotatedImage(ctx, loadedImgEl, annotations, draft)
+  }, [annotations, draft, loadedImgEl])
+
+  useEffect(() => {
+    if (pendingText) {
+      window.setTimeout(() => textInputRef.current?.focus(), 20)
+    }
+  }, [pendingText])
+
+  const loadIntoCanvas = useCallback(
+    (img: { dataUrl: string; width: number; height: number; editingPinId?: string }) => {
+      setActiveImage(img)
+      setAnnotations([])
+      setRedoStack([])
+      setDraft(null)
+      setPendingText(null)
+    },
+    []
+  )
+
+  const exitCanvasMode = useCallback(() => {
+    setActiveImage(null)
+    setAnnotations([])
+    setRedoStack([])
+    setDraft(null)
+    setPendingText(null)
+  }, [])
+
+  const exportCompositeDataUrl = useCallback((): string | null => {
+    if (!activeImage) return null
+    if (annotations.length === 0) return activeImage.dataUrl
+    const canvas = canvasRef.current
+    if (!canvas) return activeImage.dataUrl
+    return canvas.toDataURL('image/png')
+  }, [activeImage, annotations.length])
+
+  // Launches the Snipaste/WeChat-style full-screen capture overlay after modal closes cleanly
+  const handleStartInteractiveCapture = useCallback(() => {
+    if (capturing) return
+    setCapturing(true)
+    const hideMain = Boolean(shotState?.config.hideMainWindow)
+    onClose()
+    void window.api
+      .startInteractiveCapture({
+        hideMain,
+        delayMs: 260,
+        restoreMainAfter: false
+      })
+      .then((res) => {
+        if (!res.started && res.error) {
+          onToast?.(res.error, 'error')
+        }
+      })
+      .catch((err) => {
+        onToast?.(`启动截图失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      })
+      .finally(() => {
+        setCapturing(false)
+      })
+  }, [capturing, onClose, onToast, shotState?.config.hideMainWindow])
+
+  const handleLoadClipboard = useCallback(async () => {
+    const res = await window.api.captureClipboardImage()
+    if (res.error) {
+      onToast?.(res.error, 'info')
+      return
+    }
+    if (res.dataUrl) {
+      loadIntoCanvas({
+        dataUrl: res.dataUrl,
+        width: res.width ?? 400,
+        height: res.height ?? 300
+      })
+      onToast?.('已从剪贴板载入图片，可标注后复制或固定到屏幕', 'success')
+    }
+  }, [loadIntoCanvas, onToast])
+
+  const handlePinClipboard = useCallback(async () => {
+    const res = await window.api.pinClipboardImage()
+    if (res.error) {
+      onToast?.(res.error, 'info')
+      return
+    }
+    if (res.pinId) {
+      onToast?.('已将剪贴板图片固定到屏幕（点贴图右上角 ✕ 或按 Esc 可关闭）', 'success')
+    }
+  }, [onToast])
+
+  const handlePinCurrent = useCallback(
+    async (asNew = false) => {
+      const dataUrl = exportCompositeDataUrl()
+      if (!dataUrl || !activeImage) return
+      const updatePinId = asNew ? undefined : activeImage.editingPinId
+      const pinned = await window.api.pinScreenshotImage({
+        dataUrl,
+        width: activeImage.width,
+        height: activeImage.height,
+        updatePinId
+      })
+      if (!pinned) {
+        onToast?.('固定贴图失败', 'error')
+        return
+      }
+      setActiveImage((prev) =>
+        prev ? { ...prev, dataUrl, editingPinId: pinned.id } : prev
+      )
+      setAnnotations([])
+      setRedoStack([])
+      onToast?.(updatePinId ? '已更新屏幕贴图' : '已固定到屏幕置顶显示', 'success')
+    },
+    [activeImage, exportCompositeDataUrl, onToast]
+  )
+
+  const handleCopyDataUrl = useCallback(
+    async (dataUrl: string) => {
+      const ok = await window.api.copyScreenshotDataUrl(dataUrl)
+      onToast?.(ok ? '已复制图片到剪贴板' : '复制失败', ok ? 'success' : 'error')
+    },
+    [onToast]
+  )
+
+  const handleSaveCurrent = useCallback(async () => {
+    const dataUrl = exportCompositeDataUrl()
+    if (!dataUrl) return
+    const res = await window.api.saveScreenshotDataUrl(dataUrl)
+    if (res?.filePath) {
+      onToast?.(`已保存 PNG：${res.filePath}`, 'success')
+    }
+  }, [exportCompositeDataUrl, onToast])
+
+  const handleInsertDataUrlToNote = useCallback(
+    async (dataUrl: string) => {
+      if (!hasActiveNote || !onInsertToNote) {
+        onToast?.('请先打开一篇可编辑的笔记', 'info')
+        return
+      }
+      try {
+        const att = await window.api.saveAttachmentBuffer(
+          stripDataUrlPrefix(dataUrl),
+          `screenshot-${Date.now()}.png`,
+          'image/png'
+        )
+        onInsertToNote(`\n![截图](${att.relPath})\n`)
+      } catch (err) {
+        onToast?.(`插入笔记失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
+    },
+    [hasActiveNote, onInsertToNote, onToast]
+  )
+
+  const handleUndo = useCallback(() => {
+    setAnnotations((prev) => {
+      if (prev.length === 0) return prev
+      const last = prev[prev.length - 1]
+      setRedoStack((r) => [...r, last])
+      return prev.slice(0, -1)
+    })
+  }, [])
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((prev) => {
+      if (prev.length === 0) return prev
+      const last = prev[prev.length - 1]
+      setAnnotations((a) => [...a, last])
+      return prev.slice(0, -1)
+    })
+  }, [])
+
+  const handleClearAnnotations = useCallback(() => {
+    setAnnotations([])
+    setRedoStack([])
+    setStepCounter(1)
+    setDraft(null)
+    setPendingText(null)
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.matches('input, textarea')) return
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && e.key.toLowerCase() === 'z' && activeImage) {
+        e.preventDefault()
+        if (e.shiftKey) handleRedo()
+        else handleUndo()
+      } else if (!IS_MAC && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y' && activeImage) {
+        e.preventDefault()
+        handleRedo()
+      } else if (mod && e.key.toLowerCase() === 'c' && activeImage) {
+        e.preventDefault()
+        const url = exportCompositeDataUrl()
+        if (url) void handleCopyDataUrl(url)
+      } else if (mod && e.key.toLowerCase() === 's' && activeImage) {
+        e.preventDefault()
+        void handleSaveCurrent()
+      } else if (mod && e.key.toLowerCase() === 'v') {
+        e.preventDefault()
+        void handleLoadClipboard()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [
+    activeImage,
+    exportCompositeDataUrl,
+    handleCopyDataUrl,
+    handleLoadClipboard,
+    handleRedo,
+    handleSaveCurrent,
+    handleUndo,
+    open
+  ])
+
+  const getCanvasPoint = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null => {
+      const canvas = canvasRef.current
+      if (!canvas) return null
+      const rect = canvas.getBoundingClientRect()
+      if (rect.width <= 0 || rect.height <= 0) return null
+      const scaleX = canvas.width / rect.width
+      const scaleY = canvas.height / rect.height
+      return {
+        x: Math.max(0, Math.min(canvas.width, (e.clientX - rect.left) * scaleX)),
+        y: Math.max(0, Math.min(canvas.height, (e.clientY - rect.top) * scaleY))
+      }
+    },
+    []
+  )
+
+  const commitPendingText = useCallback(() => {
+    setPendingText((cur) => {
+      if (!cur) return null
+      const text = cur.value.trim()
+      if (text) {
+        const fontSize = Math.max(
+          18,
+          Math.round((loadedImgEl?.naturalWidth ?? 800) * 0.022) + strokeWidth * 2
+        )
+        setAnnotations((prev) => [
+          ...prev,
+          { kind: 'text', x: cur.imgX, y: cur.imgY, text, color, fontSize }
+        ])
+        setRedoStack([])
+      }
+      return null
+    })
+  }, [color, loadedImgEl?.naturalWidth, strokeWidth])
+
+  const handleCanvasPointerDown = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (e.button !== 0 || !loadedImgEl) return
+      const pt = getCanvasPoint(e)
+      if (!pt) return
+
+      if (tool === 'text') {
+        const canvas = canvasRef.current
+        if (!canvas) return
+        const rect = canvas.getBoundingClientRect()
+        setPendingText({
+          imgX: pt.x,
+          imgY: pt.y,
+          pctX: Math.max(4, Math.min(82, ((e.clientX - rect.left) / rect.width) * 100)),
+          pctY: Math.max(4, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100)),
+          value: ''
+        })
+        return
+      }
+
+      if (tool === 'step') {
+        const scaleBoost = Math.max(1, (loadedImgEl.naturalWidth || 800) / 800)
+        const radius = Math.round((strokeWidth <= 3 ? 11 : strokeWidth <= 5 ? 14 : 18) * scaleBoost)
+        const num = stepCounter
+        setAnnotations((prev) => [...prev, { kind: 'step', x: pt.x, y: pt.y, num, color, radius }])
+        setRedoStack([])
+        setStepCounter(num + 1)
+        return
+      }
+
+      if (pendingText) commitPendingText()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      drawStartRef.current = pt
+      const scaleBoost = Math.max(1, (loadedImgEl.naturalWidth || 800) / 800)
+      const lw = Math.round(strokeWidth * scaleBoost)
+
+      if (tool === 'rect') {
+        setDraft({ kind: 'rect', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw })
+      } else if (tool === 'ellipse') {
+        setDraft({ kind: 'ellipse', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw })
+      } else if (tool === 'arrow') {
+        setDraft({ kind: 'arrow', x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: lw })
+      } else if (tool === 'pen' || tool === 'highlight') {
+        setDraft({ kind: tool, points: [pt], color, lineWidth: lw })
+      } else if (tool === 'mosaic') {
+        const baseBlock = strokeWidth <= 3 ? 8 : strokeWidth <= 5 ? 14 : 22
+        setDraft({
+          kind: 'mosaic',
+          x: pt.x,
+          y: pt.y,
+          w: 0,
+          h: 0,
+          blockSize: Math.max(8, Math.round(baseBlock * scaleBoost))
+        })
+      } else if (tool === 'blur') {
+        const baseRadius = strokeWidth <= 3 ? 6 : strokeWidth <= 5 ? 12 : 20
+        setDraft({
+          kind: 'blur',
+          x: pt.x,
+          y: pt.y,
+          w: 0,
+          h: 0,
+          radius: Math.max(4, Math.round(baseRadius * scaleBoost))
+        })
+      }
+    },
+    [color, commitPendingText, getCanvasPoint, loadedImgEl, pendingText, stepCounter, strokeWidth, tool]
+  )
+
+  const handleCanvasPointerMove = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      const start = drawStartRef.current
+      if (!start) return
+      const pt = getCanvasPoint(e)
+      if (!pt) return
+      setDraft((prev) => {
+        if (!prev) return null
+        if (
+          prev.kind === 'rect' ||
+          prev.kind === 'ellipse' ||
+          prev.kind === 'mosaic' ||
+          prev.kind === 'blur'
+        ) {
+          return { ...prev, w: pt.x - start.x, h: pt.y - start.y }
+        }
+        if (prev.kind === 'arrow') {
+          return { ...prev, x2: pt.x, y2: pt.y }
+        }
+        if (prev.kind === 'pen' || prev.kind === 'highlight') {
+          return { ...prev, points: [...prev.points, pt] }
+        }
+        return prev
+      })
+    },
+    [getCanvasPoint]
+  )
+
+  const handleCanvasPointerUp = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawStartRef.current) return
+    drawStartRef.current = null
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId)
+    } catch {
+      // ignore
+    }
+    setDraft((cur) => {
+      if (!cur) return null
+      const meaningful =
+        cur.kind === 'rect' ||
+        cur.kind === 'ellipse' ||
+        cur.kind === 'mosaic' ||
+        cur.kind === 'blur'
+          ? Math.abs(cur.w) >= 4 && Math.abs(cur.h) >= 4
+          : cur.kind === 'arrow'
+            ? Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 6
+            : cur.kind === 'pen' || cur.kind === 'highlight'
+              ? cur.points.length >= 2
+              : true
+      if (meaningful) {
+        setAnnotations((prev) => [...prev, cur])
+        setRedoStack([])
+      }
+      return null
+    })
+  }, [])
+
+  const handleDropImageFile = useCallback(
+    (e: React.DragEvent<HTMLDivElement>) => {
+      e.preventDefault()
+      const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith('image/'))
+      if (!file) return
+      const reader = new FileReader()
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : ''
+        if (!dataUrl) return
+        const img = new Image()
+        img.onload = () => {
+          loadIntoCanvas({
+            dataUrl,
+            width: Math.max(120, Math.round(img.naturalWidth / (window.devicePixelRatio || 1))),
+            height: Math.max(90, Math.round(img.naturalHeight / (window.devicePixelRatio || 1)))
+          })
+          onToast?.(`已载入图片：${file.name}`, 'success')
+        }
+        img.src = dataUrl
+      }
+      reader.readAsDataURL(file)
+    },
+    [loadIntoCanvas, onToast]
+  )
+
+  const applyShortcutConfig = useCallback(
+    async (patch: { capturePinShortcut?: string; clipboardPinShortcut?: string }) => {
+      const next = await window.api.updateScreenshotConfig(patch)
+      syncState(next)
+      const ok =
+        (patch.capturePinShortcut === undefined || next.config.capturePinShortcutOk) &&
+        (patch.clipboardPinShortcut === undefined || next.config.clipboardPinShortcutOk)
+      if (ok) {
+        onToast?.('全局快捷键已生效，可在任意应用中随时呼出', 'success')
+      } else {
+        onToast?.('该快捷键可能已被系统或其他软件占用，请换一个组合键', 'error')
+      }
+    },
+    [onToast, syncState]
+  )
+
+  const handleSaveShortcuts = useCallback(async () => {
+    await applyShortcutConfig({
+      capturePinShortcut: captureShortcutInput.trim() || 'Alt+Shift+A',
+      clipboardPinShortcut: clipboardShortcutInput.trim() || 'Alt+Shift+V'
+    })
+  }, [applyShortcutConfig, captureShortcutInput, clipboardShortcutInput])
+
+  // Live hotkey recorder when user clicks "点击录制"
+  useEffect(() => {
+    if (!open || !recordingField) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setRecordingField(null)
+        return
+      }
+      const accel = keyboardEventToAccelerator(e)
+      if (!accel) return
+      const target = recordingField
+      setRecordingField(null)
+      if (target === 'capture') {
+        setCaptureShortcutInput(accel)
+        void applyShortcutConfig({ capturePinShortcut: accel })
+      } else {
+        setClipboardShortcutInput(accel)
+        void applyShortcutConfig({ clipboardPinShortcut: accel })
+      }
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
+  }, [applyShortcutConfig, open, recordingField])
+
+  const handleToggleHideMain = useCallback(
+    async (checked: boolean) => {
+      const next = await window.api.updateScreenshotConfig({ hideMainWindow: checked })
+      syncState(next)
+    },
+    [syncState]
+  )
+
+  const handleToggleKeepInTray = useCallback(
+    async (checked: boolean) => {
+      const next = await window.api.updateScreenshotConfig({ keepInTrayOnClose: checked })
+      syncState(next)
+    },
+    [syncState]
+  )
+
+  const pins = shotState?.pins ?? []
+  const history = shotState?.history ?? []
+  const config = shotState?.config
+  const anyPinVisible = useMemo(() => pins.some((p) => p.visible), [pins])
+  const isEditing = Boolean(activeImage)
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      size={isEditing ? 'xl' : 'lg'}
+      heightClass={isEditing ? 'h-[78vh] max-h-[820px]' : 'max-h-[76vh]'}
+      maximizable
+      closeOnBackdrop={!isEditing}
+      resizeStorageKey={
+        isEditing
+          ? 'mv:sheetSize:plugin:builtin.screenshot-pin:edit'
+          : 'mv:sheetSize:plugin:builtin.screenshot-pin'
+      }
+      title={isEditing ? '截图二次标注' : '截图与贴图'}
+      subtitle={
+        isEditing
+          ? '标注完成后可选择复制、插入笔记、保存或固定到屏幕'
+          : '框选截图后自主选择复制、标注或固定贴屏'
+      }
+      icon={<Camera className="h-4 w-4 text-accent" strokeWidth={1.75} />}
+      headerExtra={
+        <PluginQuickSwitcher
+          plugins={plugins}
+          activeId="builtin.screenshot-pin"
+          onSwitchPlugin={onSwitchPlugin}
+          onOpenPluginCenter={onOpenPluginCenter}
+        />
+      }
+    >
+      <div
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={handleDropImageFile}
+      >
+        {activeImage ? (
+          <>
+            {/* Compact Annotation Header & Tools */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-subtle/40 px-4 py-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  onClick={exitCanvasMode}
+                  icon={<ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                >
+                  返回
+                </Button>
+                <div className="mx-1 h-4 w-px bg-separator-strong" />
+                {TOOL_BUTTONS.map((item) => {
+                  const isActive = tool === item.id
+                  return (
+                    <Tooltip key={item.id} label={item.label}>
+                      <Button
+                        variant={isActive ? 'secondary' : 'plain'}
+                        size="xs"
+                        onClick={() => setTool(item.id)}
+                        className={isActive ? 'text-accent' : ''}
+                        icon={item.icon}
+                      >
+                        {item.label}
+                      </Button>
+                    </Tooltip>
+                  )
+                })}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 rounded-md border border-separator bg-window px-1.5 py-1">
+                  {ANNOTATION_SWATCHES.map((swatch) => {
+                    const selected = color === swatch.hex
+                    return (
+                      <button
+                        key={swatch.id}
+                        type="button"
+                        data-composite-row="true"
+                        title={swatch.label}
+                        aria-label={swatch.label}
+                        onClick={() => setColor(swatch.hex)}
+                        style={{ backgroundColor: swatch.hex }}
+                        className={`h-4 w-4 rounded-full transition-transform ${
+                          selected
+                            ? 'scale-110 ring-2 ring-accent ring-offset-1 ring-offset-window'
+                            : 'opacity-80 hover:opacity-100'
+                        }`}
+                      />
+                    )
+                  })}
+                </div>
+
+                <div className="flex items-center gap-0.5 rounded-md border border-separator bg-window p-0.5">
+                  {STROKE_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      variant={strokeWidth === preset.width ? 'secondary' : 'plain'}
+                      size="xs"
+                      onClick={() => setStrokeWidth(preset.width)}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-0.5">
+                  <IconButton
+                    size="xs"
+                    label={`撤销标注 (${MOD_LABEL}Z)`}
+                    disabled={annotations.length === 0}
+                    onClick={handleUndo}
+                  >
+                    <Undo2 strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label={`重做标注 (${IS_MAC ? '⌘⇧Z' : 'Ctrl+Shift+Z'})`}
+                    disabled={redoStack.length === 0}
+                    onClick={handleRedo}
+                  >
+                    <Redo2 strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    label="清空全部标注"
+                    disabled={annotations.length === 0}
+                    onClick={handleClearAnnotations}
+                  >
+                    <Eraser strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+              </div>
+            </div>
+
+            {/* Canvas Stage */}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-subtle/30 p-4">
+              <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-separator-strong bg-window shadow-card">
+                <canvas
+                  ref={canvasRef}
+                  onPointerDown={handleCanvasPointerDown}
+                  onPointerMove={handleCanvasPointerMove}
+                  onPointerUp={handleCanvasPointerUp}
+                  onPointerCancel={handleCanvasPointerUp}
+                  className={`block max-h-[54vh] max-w-full touch-none object-contain ${
+                    tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
+                  }`}
+                />
+
+                {pendingText && (
+                  <div
+                    style={{ left: `${pendingText.pctX}%`, top: `${pendingText.pctY}%` }}
+                    className="absolute z-popover flex items-center gap-1 rounded-md border border-accent bg-elevated p-1 shadow-popover"
+                  >
+                    <input
+                      ref={textInputRef}
+                      type="text"
+                      value={pendingText.value}
+                      onChange={(e) =>
+                        setPendingText((cur) =>
+                          cur ? { ...cur, value: e.target.value } : null
+                        )
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          commitPendingText()
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          setPendingText(null)
+                        }
+                      }}
+                      onBlur={commitPendingText}
+                      placeholder="输入标注文字，回车确认"
+                      className="w-44 bg-transparent px-1.5 py-0.5 text-caption text-primary outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Bottom Action Bar */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-separator bg-subtle/30 px-4 py-2.5">
+              <div className="flex items-center gap-2 text-caption text-secondary">
+                <span className="tabular-nums">
+                  {activeImage.width} × {activeImage.height}
+                </span>
+                {annotations.length > 0 && (
+                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
+                    已标注 {annotations.length} 处
+                  </span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void handlePinCurrent(false)}
+                  icon={<Pin className="h-3.5 w-3.5 text-accent" strokeWidth={2} />}
+                >
+                  {activeImage.editingPinId ? '更新屏幕贴图' : '固定到屏幕'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasActiveNote}
+                  onClick={() => {
+                    const url = exportCompositeDataUrl()
+                    if (url) void handleInsertDataUrlToNote(url)
+                  }}
+                  icon={<FilePlus2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                >
+                  插入笔记
+                </Button>
+                <Button
+                  variant="plain"
+                  size="sm"
+                  onClick={() => void handleSaveCurrent()}
+                  icon={<Download className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                >
+                  保存 PNG
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => {
+                    const url = exportCompositeDataUrl()
+                    if (url) void handleCopyDataUrl(url)
+                  }}
+                  icon={<Copy className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                >
+                  复制图片
+                </Button>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* Compact Snipaste-style Launcher & Pin Manager */
+          <div className="mv-thin-scroll flex-1 space-y-4 overflow-y-auto p-4">
+            {/* Primary Launcher Strip */}
+            <div className="mv-card space-y-3 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="primary"
+                    size="md"
+                    disabled={capturing}
+                    onClick={() => void handleStartInteractiveCapture()}
+                    icon={<Scissors className="h-4 w-4" strokeWidth={2} />}
+                  >
+                    {capturing ? '准备截屏…' : '开始区域截图'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="md"
+                    onClick={() => void handlePinClipboard()}
+                    icon={<Pin className="h-4 w-4 text-accent" strokeWidth={1.75} />}
+                  >
+                    剪贴板贴屏
+                  </Button>
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    onClick={() => void handleLoadClipboard()}
+                    icon={<Clipboard className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  >
+                    粘贴标注 ({MOD_LABEL}V)
+                  </Button>
+                </div>
+
+                <Tooltip label="自定义全局快捷键">
+                  <Button
+                    variant={shortcutEditorOpen ? 'secondary' : 'plain'}
+                    size="xs"
+                    onClick={() => setShortcutEditorOpen((v) => !v)}
+                    icon={<Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                  >
+                    <span>快捷键</span>
+                    {config && <Kbd keys={config.capturePinShortcut} className="ml-1" />}
+                  </Button>
+                </Tooltip>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-2.5 text-caption text-secondary">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5">
+                    <Checkbox
+                      checked={Boolean(config?.hideMainWindow)}
+                      onChange={(e) => void handleToggleHideMain(e.target.checked)}
+                    />
+                    <span>截图时隐藏主窗口</span>
+                  </label>
+                  {!IS_MAC && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5">
+                      <Checkbox
+                        checked={config?.keepInTrayOnClose ?? true}
+                        onChange={(e) => void handleToggleKeepInTray(e.target.checked)}
+                      />
+                      <span>关闭主窗口时最小化到托盘（保持快捷键可用）</span>
+                    </label>
+                  )}
+                </div>
+                <span>框选后可在悬浮条自由选择：标注、复制、插笔记、贴屏或取消</span>
+              </div>
+
+              {shortcutEditorOpen && (
+                <div className="space-y-3 rounded-lg border border-separator bg-subtle/40 p-3">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-caption text-secondary">
+                        <span>全局区域截图（任意软件随时呼出）</span>
+                        <span
+                          className={
+                            config?.capturePinShortcutOk ? 'text-success' : 'text-warning'
+                          }
+                        >
+                          {config?.capturePinShortcutOk ? '已生效' : '冲突/未生效'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <TextField
+                          controlSize="sm"
+                          value={captureShortcutInput}
+                          onChange={(e) => setCaptureShortcutInput(e.target.value)}
+                          placeholder="例如 Alt+Shift+A"
+                        />
+                        <Button
+                          variant={recordingField === 'capture' ? 'primary' : 'secondary'}
+                          size="xs"
+                          onClick={() =>
+                            setRecordingField((cur) => (cur === 'capture' ? null : 'capture'))
+                          }
+                        >
+                          {recordingField === 'capture' ? '请按键…' : '录制'}
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(['Alt+Shift+A', 'Alt+A', 'Control+Shift+A', 'F1'] as const).map(
+                          (preset) => (
+                            <Button
+                              key={preset}
+                              variant={captureShortcutInput === preset ? 'secondary' : 'plain'}
+                              size="xs"
+                              onClick={() => {
+                                setCaptureShortcutInput(preset)
+                                void applyShortcutConfig({ capturePinShortcut: preset })
+                              }}
+                            >
+                              <Kbd keys={preset} />
+                            </Button>
+                          )
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-caption text-secondary">
+                        <span>全局剪贴板贴屏</span>
+                        <span
+                          className={
+                            config?.clipboardPinShortcutOk ? 'text-success' : 'text-warning'
+                          }
+                        >
+                          {config?.clipboardPinShortcutOk ? '已生效' : '冲突/未生效'}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <TextField
+                          controlSize="sm"
+                          value={clipboardShortcutInput}
+                          onChange={(e) => setClipboardShortcutInput(e.target.value)}
+                          placeholder="例如 Alt+Shift+V"
+                        />
+                        <Button
+                          variant={recordingField === 'clipboard' ? 'primary' : 'secondary'}
+                          size="xs"
+                          onClick={() =>
+                            setRecordingField((cur) => (cur === 'clipboard' ? null : 'clipboard'))
+                          }
+                        >
+                          {recordingField === 'clipboard' ? '请按键…' : '录制'}
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {(['Alt+Shift+V', 'Alt+V', 'F3'] as const).map((preset) => (
+                          <Button
+                            key={preset}
+                            variant={clipboardShortcutInput === preset ? 'secondary' : 'plain'}
+                            size="xs"
+                            onClick={() => {
+                              setClipboardShortcutInput(preset)
+                              void applyShortcutConfig({ clipboardPinShortcut: preset })
+                            }}
+                          >
+                            <Kbd keys={preset} />
+                          </Button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-separator pt-2">
+                    <span className="text-micro text-tertiary">
+                      点击「录制」后直接按下想要的组合键（如{' '}
+                      {IS_MAC ? '⌥A / ⌃⇧A / F1' : 'Alt+A / Ctrl+Shift+A / F1'}），按 Esc 取消录制
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button variant="primary" size="xs" onClick={() => void handleSaveShortcuts()}>
+                        应用手输
+                      </Button>
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        onClick={() => {
+                          setRecordingField(null)
+                          setCaptureShortcutInput('Alt+Shift+A')
+                          setClipboardShortcutInput('Alt+Shift+V')
+                          void applyShortcutConfig({
+                            capturePinShortcut: 'Alt+Shift+A',
+                            clipboardPinShortcut: 'Alt+Shift+V'
+                          })
+                        }}
+                      >
+                        恢复默认
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Active Screen Pins Management */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
+                  <Pin className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
+                  <span>当前固定在屏幕的贴图</span>
+                  <span className="rounded-full bg-subtle px-1.5 py-0.5 text-micro tabular-nums text-secondary">
+                    {pins.length}
+                  </span>
+                </div>
+                {pins.length > 0 && (
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="plain"
+                      size="xs"
+                      onClick={() => void window.api.toggleAllPinWindowsVisible()}
+                      icon={
+                        anyPinVisible ? (
+                          <EyeOff className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        ) : (
+                          <Eye className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        )
+                      }
+                    >
+                      {anyPinVisible ? '隐藏全部' : '显示全部'}
+                    </Button>
+                    <Button
+                      variant="danger"
+                      size="xs"
+                      onClick={() => void window.api.closeAllPinWindows()}
+                      icon={<Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />}
+                    >
+                      全部关闭
+                    </Button>
+                  </div>
+                )}
+              </div>
+
+              {pins.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-separator px-4 py-4 text-center text-caption text-tertiary">
+                  当前屏幕没有固定贴图。截图框选后点击工具条上的「贴屏 (T)」即可将画面原地固定在最前方。
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {pins.map((pin) => (
+                    <div key={pin.id} className="mv-card flex items-center gap-2.5 p-2">
+                      <button
+                        type="button"
+                        data-composite-row="true"
+                        onClick={() => void window.api.focusPinWindow(pin.id)}
+                        title="点击聚焦该贴图"
+                        className="h-12 w-16 shrink-0 overflow-hidden rounded-md border border-separator bg-subtle"
+                      >
+                        <img
+                          src={pin.thumbnailDataUrl}
+                          alt="贴图缩略图"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1 text-caption font-medium text-primary">
+                          <span className="tabular-nums">{Math.round(pin.zoom * 100)}%</span>
+                          <span className="text-tertiary">·</span>
+                          <span className="tabular-nums text-secondary">
+                            透明度 {Math.round(pin.opacity * 100)}%
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1">
+                          {pin.collapsed && (
+                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-micro text-secondary">
+                              已折叠
+                            </span>
+                          )}
+                          {pin.clickThrough && (
+                            <span className="rounded-sm bg-warning/15 px-1 py-0.5 text-micro text-warning">
+                              鼠标穿透
+                            </span>
+                          )}
+                          {!pin.visible && (
+                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-micro text-tertiary">
+                              已隐藏
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-0.5">
+                        <IconButton
+                          size="xs"
+                          label="二次标注编辑"
+                          onClick={async () => {
+                            const detail = await window.api.getPinDetail(pin.id)
+                            if (detail) {
+                              loadIntoCanvas({
+                                dataUrl: detail.dataUrl,
+                                width: detail.width,
+                                height: detail.height,
+                                editingPinId: detail.id
+                              })
+                            }
+                          }}
+                        >
+                          <Pencil strokeWidth={1.75} />
+                        </IconButton>
+                        <IconButton
+                          size="xs"
+                          active={pin.clickThrough}
+                          label={pin.clickThrough ? '取消鼠标穿透' : '开启鼠标穿透'}
+                          onClick={() =>
+                            void window.api.setPinClickThrough(pin.id, !pin.clickThrough)
+                          }
+                        >
+                          <Ghost strokeWidth={1.75} />
+                        </IconButton>
+                        <IconButton
+                          size="xs"
+                          danger
+                          label="关闭此贴图"
+                          onClick={() => void window.api.closePinWindow(pin.id)}
+                        >
+                          <X strokeWidth={2} />
+                        </IconButton>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+
+            {/* Recent Session Screenshots */}
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-footnote font-semibold text-primary">
+                  最近截图（{history.length}）
+                </span>
+                {history.length > 0 && (
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    onClick={() => void window.api.clearScreenshotHistory()}
+                    icon={<RotateCcw className="h-3 w-3" strokeWidth={1.75} />}
+                  >
+                    清空
+                  </Button>
+                )}
+              </div>
+
+              {history.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-separator px-4 py-4 text-center text-caption text-tertiary">
+                  暂无本次会话截图记录，支持拖入图片或按 {MOD_LABEL}V 粘贴图片进行标注与贴屏。
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                  {history.map((item) => (
+                    <div key={item.id} className="mv-card overflow-hidden p-1.5">
+                      <button
+                        type="button"
+                        data-composite-row="true"
+                        onClick={() =>
+                          loadIntoCanvas({
+                            dataUrl: item.dataUrl,
+                            width: item.width,
+                            height: item.height
+                          })
+                        }
+                        title="点击进入标注编辑"
+                        className="block aspect-video w-full overflow-hidden rounded-md bg-subtle"
+                      >
+                        <img
+                          src={item.dataUrl}
+                          alt="历史截图"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                      <div className="mt-1.5 flex items-center justify-between">
+                        <span className="text-micro tabular-nums text-tertiary">
+                          {item.width}×{item.height}
+                        </span>
+                        <div className="flex items-center gap-0.5">
+                          <IconButton
+                            size="xs"
+                            label="复制到剪贴板"
+                            onClick={() => void handleCopyDataUrl(item.dataUrl)}
+                          >
+                            <Copy strokeWidth={1.75} />
+                          </IconButton>
+                          {hasActiveNote && (
+                            <IconButton
+                              size="xs"
+                              label="插入当前笔记"
+                              onClick={() => void handleInsertDataUrlToNote(item.dataUrl)}
+                            >
+                              <FilePlus2 strokeWidth={1.75} />
+                            </IconButton>
+                          )}
+                          <IconButton
+                            size="xs"
+                            label="固定到屏幕"
+                            onClick={async () => {
+                              const pinned = await window.api.pinScreenshotImage({
+                                dataUrl: item.dataUrl,
+                                width: item.width,
+                                height: item.height
+                              })
+                              if (pinned) onToast?.('已固定到屏幕置顶显示', 'success')
+                            }}
+                          >
+                            <Pin strokeWidth={1.75} />
+                          </IconButton>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
+    </Sheet>
+  )
+}

@@ -8,19 +8,29 @@ import { bindAppearancePreferences } from './utils/prefs'
 
 bindAppearancePreferences()
 
-const [routeHash, widgetParameters = ''] = window.location.hash.split('?', 2)
+const [routeHash, routeParameters = ''] = window.location.hash.split('?', 2)
 const isWidgetMode = routeHash === '#widget'
 const isAlertMode = routeHash === '#alert'
+const isPinMode = routeHash === '#pin'
+const isCaptureMode = routeHash === '#capture'
 if (isWidgetMode) {
   document.documentElement.dataset.widget = 'true'
-  document.documentElement.dataset.widgetCompact = new URLSearchParams(widgetParameters).get('compact') ?? 'false'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(widgetParameters).get('theme') === 'dark')
+  document.documentElement.dataset.widgetCompact = new URLSearchParams(routeParameters).get('compact') ?? 'false'
+  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+} else if (isPinMode) {
+  document.documentElement.dataset.pin = 'true'
+  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+} else if (isCaptureMode) {
+  document.documentElement.dataset.capture = 'true'
+  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
 }
 
-// Strict lazy entry split: Desktop Widget & Floating Alert NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
+// Strict lazy entry split: Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
 const MainApp = React.lazy(() => import('./App'))
 const DesktopWidget = React.lazy(() => import('./components/DesktopWidget'))
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
+const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScreenshotWindow'))
+const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -28,6 +38,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       {isAlertMode ? (
         <Suspense fallback={<div className="h-full w-full" />}>
           <FloatingAlertBanner />
+        </Suspense>
+      ) : isCaptureMode ? (
+        <Suspense fallback={<div className="h-full w-full" />}>
+          <ScreenCaptureOverlay />
+        </Suspense>
+      ) : isPinMode ? (
+        <Suspense fallback={<div className="h-full w-full" />}>
+          <PinnedScreenshotWindow />
         </Suspense>
       ) : isWidgetMode ? (
         <ToastProvider><ConfirmProvider>

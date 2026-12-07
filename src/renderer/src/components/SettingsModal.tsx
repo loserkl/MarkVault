@@ -27,6 +27,7 @@ import {
   FolderOpen,
   PenLine,
   Keyboard,
+  Cpu,
   X
 } from 'lucide-react'
 import type {
@@ -34,6 +35,7 @@ import type {
   AiModelOption,
   AiProviderPreset,
   AppConfig,
+  AppMemoryStats,
   GitAuthType,
   GitConfig,
   HealthCheckReport,
@@ -111,6 +113,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [logs, setLogs] = useState<SyncLog[]>([])
   const [health, setHealth] = useState<HealthCheckReport | null>(null)
   const [backups, setBackups] = useState<LocalBackupInfo[]>([])
+  const [memoryStats, setMemoryStats] = useState<AppMemoryStats | null>(null)
+  const [releasingMemory, setReleasingMemory] = useState(false)
   const [maintaining, setMaintaining] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
 
@@ -126,13 +130,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
   const loadAll = async () => {
-    const [g, s, l, b, ai, np] = await Promise.all([
+    const [g, s, l, b, ai, np, mem] = await Promise.all([
       window.api.getGitConfig(),
       window.api.getVaultStats(),
       window.api.listSyncLogs(),
       window.api.listLocalBackups(),
       window.api.getAiConfig(),
-      window.api.getNotificationPrefs().catch(() => null)
+      window.api.getNotificationPrefs().catch(() => null),
+      window.api.getMemoryStats().catch(() => null)
     ])
     setGitCfg(g)
     setStats(s)
@@ -140,6 +145,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setBackups(b)
     setAiCfg(ai)
     if (np) setNotifPrefs(np)
+    if (mem) setMemoryStats(mem)
     setTokenInput('')
     setClearToken(false)
     setAiKeyInput('')
@@ -284,6 +290,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await onStatsRefresh()
     } finally {
       setMaintaining(false)
+    }
+  }
+
+  const handleRefreshMemory = async () => {
+    try {
+      const mem = await window.api.getMemoryStats()
+      setMemoryStats(mem)
+    } catch {
+      // ignore
+    }
+  }
+
+  const handleReleaseMemory = async () => {
+    setReleasingMemory(true)
+    try {
+      const res = await window.api.releaseMemory('deep')
+      setMemoryStats(res.stats)
+      const freedText =
+        res.freedBytes > 512 * 1024
+          ? `共释放 ${formatBytes(res.freedBytes)}（当前 ${formatBytes(res.afterBytes)}）`
+          : `已完成缓存回收（当前 ${formatBytes(res.afterBytes)}）`
+      onToast(`内存优化完成：${freedText}`, 'success')
+    } catch (err) {
+      onToast(`释放内存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setReleasingMemory(false)
     }
   }
 
@@ -1310,6 +1342,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       >
                         清理附件
                       </Button>
+                    }
+                  />
+                </SettingsGroup>
+
+                <SettingsGroup title="内存管理与释放">
+                  <SettingsRow
+                    label="当前应用内存占用"
+                    description={
+                      memoryStats
+                        ? `总计 ${formatBytes(memoryStats.totalWorkingSetBytes)}（主进程 ${formatBytes(memoryStats.mainRssBytes)} · 界面 ${formatBytes(memoryStats.rendererBytes)} · GPU ${formatBytes(memoryStats.gpuBytes)} · ${memoryStats.processCount} 进程 / ${memoryStats.windowCount} 窗口）`
+                        : '点击刷新查看当前各进程实时内存占用'
+                    }
+                    control={
+                      <div className="flex items-center gap-2">
+                        {memoryStats && (
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-caption font-medium ${
+                              memoryStats.level === 'high'
+                                ? 'bg-danger-soft text-danger'
+                                : memoryStats.level === 'elevated'
+                                  ? 'bg-warning-soft text-warning'
+                                  : 'bg-success-soft text-success'
+                            }`}
+                          >
+                            {memoryStats.level === 'high'
+                              ? '较高'
+                              : memoryStats.level === 'elevated'
+                                ? '偏高'
+                                : '流畅'}
+                          </span>
+                        )}
+                        <IconButton
+                          label="刷新内存读数"
+                          onClick={() => void handleRefreshMemory()}
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={releasingMemory}
+                          icon={<Cpu className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleReleaseMemory()}
+                        >
+                          立即释放内存
+                        </Button>
+                      </div>
+                    }
+                  />
+                  <SettingsRow
+                    label="自动内存回收"
+                    description={
+                      memoryStats
+                        ? `隐藏到托盘 2 分钟或内存偏高时自动回收 SQLite 页缓存、Chromium 资源缓存、图表/高亮缓存与空闲小工具进程（已自动优化 ${memoryStats.autoTrimCount} 次${memoryStats.screenshotHistoryCount > 0 ? ` · 截图历史缓存 ${memoryStats.screenshotHistoryCount} 张 / ${formatBytes(memoryStats.screenshotHistoryBytes)}` : ''}）`
+                        : '隐藏到托盘或高内存占用时自动回收缓存与空闲进程，不打断编辑也不关闭置顶贴图'
+                    }
+                    control={
+                      <span className="text-caption font-medium text-success">已启用</span>
                     }
                   />
                 </SettingsGroup>

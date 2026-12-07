@@ -9,6 +9,9 @@ interface KbdProps {
 export function formatShortcut(keys: string, isMac = navigator.platform.includes('Mac')): string {
   return keys
     .replace(/Mod\+/gi, isMac ? '⌘' : 'Ctrl+')
+    .replace(/Command\+/gi, isMac ? '⌘' : 'Win+')
+    .replace(/Super\+/gi, isMac ? '⌘' : 'Win+')
+    .replace(/(?:Control|Ctrl)\+/gi, isMac ? '⌃' : 'Ctrl+')
     .replace(/Shift\+/gi, isMac ? '⇧' : 'Shift+')
     .replace(/Alt\+/gi, isMac ? '⌥' : 'Alt+')
 }

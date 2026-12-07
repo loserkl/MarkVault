@@ -6,6 +6,7 @@ import { isModalOpen } from '../ui/Sheet'
 export type Hotkey = {
   id: ShortcutId
   scope: 'global' | 'editor' | 'list' | 'tabs' | 'modal' | 'plugin'
+  allowInOverlay?: boolean
   when?: () => boolean
   run: () => void
 }
@@ -39,11 +40,17 @@ export function matchesHotkey(event: KeyboardEvent, keys: string): boolean {
   )
 }
 
+export function isConfirmDialogOpen(): boolean {
+  return !!document.querySelector('[role="alertdialog"][aria-modal="true"]:not([inert])')
+}
+
 export function isWorkspaceOverlayOpen(): boolean {
   return (
     isModalOpen() ||
     hasOpenPortalMenu() ||
-    !!document.querySelector('[aria-modal="true"]:not([inert]), .mv-slash-menu')
+    !!document.querySelector(
+      '[aria-modal="true"]:not([inert]), .mv-slash-menu, .mv-wiki-menu, .mv-link-popover, .mv-find-bar, .cm-search'
+    )
   )
 }
 
@@ -58,7 +65,7 @@ export function useHotkeys(bindings: Hotkey[], enabled = true) {
       const binding = current.current.find(
         (item) =>
           (overlay
-            ? item.scope === 'modal' || item.scope === 'plugin'
+            ? item.scope === 'modal' || item.scope === 'plugin' || Boolean(item.allowInOverlay)
             : item.scope !== 'modal' && item.scope !== 'plugin') &&
           (!item.when || item.when()) &&
           matchesHotkey(event, shortcut(item.id))

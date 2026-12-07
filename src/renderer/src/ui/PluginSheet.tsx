@@ -17,6 +17,7 @@ export function PluginSheet({
       maximizable
       closeOnBackdrop={false}
       maximizeStorageKey={`mv:pluginMax:${pluginId}`}
+      resizeStorageKey={`mv:sheetSize:plugin:${pluginId}`}
     >
       <div
         className="flex-1 min-h-0 flex flex-col overflow-hidden"

@@ -3,7 +3,10 @@ import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import React, { useRef, useState } from 'react'
 import {
+  PanelLeft,
+  PanelLeftClose,
   PanelRight,
+  Camera,
   Share,
   MoreHorizontal,
   Copy,
@@ -46,6 +49,7 @@ export type EditorFontStyle = 'sans' | 'serif' | 'mono'
 interface EditorHeaderProps {
   note: Note
   sidebarCollapsed: boolean
+  focusMode?: boolean
   viewMode: EditorViewMode
   showFormatBar: boolean
   showOutline: boolean
@@ -57,6 +61,7 @@ interface EditorHeaderProps {
   typewriterMode?: boolean
   paragraphFocus?: boolean
   onToggleSidebar: () => void
+  onToggleFocus?: () => void
   onToggleFormatBar: () => void
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleOutline: () => void
@@ -88,6 +93,7 @@ interface EditorHeaderProps {
 export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   note,
   sidebarCollapsed,
+  focusMode = false,
   viewMode,
   showFormatBar,
   showOutline,
@@ -99,6 +105,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   typewriterMode = false,
   paragraphFocus = false,
   onToggleSidebar,
+  onToggleFocus,
   onToggleFormatBar,
   onViewModeChange,
   onToggleOutline,
@@ -165,12 +172,29 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             </IconButton>
           )}
           {onOpenPlugin && onOpenPluginCenter && (
-            <PluginToolbarMenu
-              plugins={plugins}
-              onOpenPlugin={onOpenPlugin}
-              onOpenPluginCenter={onOpenPluginCenter}
-              onInstallPluginFromFile={onInstallPluginFromFile}
-            />
+            <>
+              {plugins.some((p) => p.manifest.id === 'builtin.screenshot-pin' && p.enabled) && (
+                <IconButton
+                  label="立即区域截图（右键管理贴图与快捷键）"
+                  shortcut={shortcut('screenshotPin')}
+                  className="mv-editor-action"
+                  onClick={() => void window.api.startInteractiveCapture({ restoreMainAfter: false })}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    onOpenPlugin('builtin.screenshot-pin:manager')
+                  }}
+                >
+                  <Camera className="w-4 h-4" strokeWidth={1.75} />
+                  <span className="mv-editor-action-label">截图</span>
+                </IconButton>
+              )}
+              <PluginToolbarMenu
+                plugins={plugins}
+                onOpenPlugin={onOpenPlugin}
+                onOpenPluginCenter={onOpenPluginCenter}
+                onInstallPluginFromFile={onInstallPluginFromFile}
+              />
+            </>
           )}
         </div>
         <span aria-hidden="true" className="mv-editor-action-divider" />
@@ -362,15 +386,30 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         <MenuItem
           icon={
             sidebarCollapsed ? (
-              <Minimize2 className="w-4 h-4" strokeWidth={1.75} />
+              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
             ) : (
-              <Maximize2 className="w-4 h-4" strokeWidth={1.75} />
+              <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
             )
           }
-          label={sidebarCollapsed ? '显示侧边栏' : '专注模式'}
-          shortcut="Mod+\\"
+          label={sidebarCollapsed ? '展开笔记列表' : '收起笔记列表'}
+          shortcut={shortcut('list')}
           onSelect={onToggleSidebar}
         />
+        {onToggleFocus && (
+          <MenuItem
+            icon={
+              focusMode ? (
+                <Minimize2 className="w-4 h-4" strokeWidth={1.75} />
+              ) : (
+                <Maximize2 className="w-4 h-4" strokeWidth={1.75} />
+              )
+            }
+            label={focusMode ? '退出专注模式' : '进入专注模式'}
+            shortcut={shortcut('focus')}
+            checked={focusMode}
+            onSelect={onToggleFocus}
+          />
+        )}
         {!note.isDeleted && <>
           <MenuSeparator />
           <NoteMenuItems note={note} context={{

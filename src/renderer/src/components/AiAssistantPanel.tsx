@@ -25,7 +25,7 @@ import {
 import type { AiChatMessage, AiConfig, AiStreamEvent, Note } from '@shared/types'
 import { getAiProviderPreset } from '@shared/aiPresets'
 import type { SelectionAiAction } from './editor/SelectionBubble'
-import { IconButton } from '../ui'
+import { formatShortcut, IconButton } from '../ui'
 
 export interface AiSelectionContext {
   id: number
@@ -1117,7 +1117,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
           <div className="flex items-center justify-between gap-2">
             <span className="text-caption text-tertiary">
-              {streamingReqId ? '流式生成中… (Esc 停止)' : '↵ 发送 · ⇧↵ 换行'}
+              {streamingReqId ? '流式生成中… (Esc 停止)' : `↵ 发送 · ${formatShortcut('Shift+↵')} 换行`}
             </span>
 
             {streamingReqId ? (

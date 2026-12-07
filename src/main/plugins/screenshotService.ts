@@ -1,0 +1,1761 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { execFile } from 'child_process'
+import {
+  BrowserWindow,
+  clipboard,
+  ClipboardItem,
+  desktopCapturer,
+  dialog,
+  globalShortcut,
+  Menu,
+  nativeImage,
+  nativeTheme,
+  screen,
+  shell
+} from 'electron'
+import type {
+  CaptureCompleteInput,
+  CaptureCompleteResult,
+  CaptureDetectedWindow,
+  CaptureOverlaySession,
+  PinnedScreenshotDetail,
+  PinnedScreenshotSummary,
+  ScreenshotCaptureResult,
+  ScreenshotConfig,
+  ScreenshotHistoryItem,
+  ScreenshotState
+} from '../../shared/types'
+import {
+  clampPinOpacity,
+  clampPinPositionToArea,
+  COLLAPSED_PIN_SIZE,
+  computeExactPinBounds,
+  computeInitialPinBounds,
+  computeRotatedPinBounds,
+  computeZoomedPinBounds,
+  detectPngScaleFactor,
+  MIN_PIN_EDGE,
+  type PinBounds
+} from '../../shared/pinGeometry'
+
+interface PersistedScreenshotConfig {
+  capturePinShortcut: string
+  clipboardPinShortcut: string
+  hideMainWindow: boolean
+  keepInTrayOnClose: boolean
+}
+
+const DEFAULT_CONFIG: PersistedScreenshotConfig = {
+  capturePinShortcut: 'Alt+Shift+A',
+  clipboardPinShortcut: 'Alt+Shift+V',
+  hideMainWindow: false,
+  keepInTrayOnClose: true
+}
+
+const MAX_HISTORY_ITEMS = 8
+const MAX_HISTORY_TOTAL_BYTES = 18 * 1024 * 1024
+const MAX_ACTIVE_PINS = 16
+
+interface ManagedPin {
+  id: string
+  win: BrowserWindow
+  dataUrl: string
+  thumbnailDataUrl: string
+  baseWidth: number
+  baseHeight: number
+  zoom: number
+  opacity: number
+  rotation: 0 | 90 | 180 | 270
+  collapsed: boolean
+  expandedBounds: PinBounds | null
+  clickThrough: boolean
+  visible: boolean
+  createdAt: number
+}
+
+interface ActiveCaptureSession {
+  id: string
+  dataUrl: string
+  displayBounds: PinBounds
+  windowBounds: PinBounds
+  pixelWidth: number
+  pixelHeight: number
+  scaleFactor: number
+  restoreMainWindow: boolean
+  rendererHydrated: boolean
+  shown: boolean
+  fallbackShowTimer: ReturnType<typeof setTimeout> | null
+  windows: CaptureDetectedWindow[]
+  win: BrowserWindow
+}
+
+export interface ScreenshotServiceDeps {
+  userDataDir: string
+  preloadPath: string
+  getRendererEntryUrl: () => string
+  getMainWindow: () => BrowserWindow | null
+  ensureMainWindow: (focus?: boolean) => void
+  onStateChanged: () => void
+  hasActiveVault?: () => boolean
+  saveAttachmentPng?: (buffer: Buffer, fileName: string) => Promise<{ relPath: string } | null>
+  onInsertMarkdownToMain?: (markdown: string) => void
+  onEditInWorkbench?: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
+  onOpenManager?: () => void
+}
+
+function dataUrlToBuffer(dataUrl: string): Buffer {
+  const idx = dataUrl.indexOf(',')
+  const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : dataUrl
+  return Buffer.from(b64, 'base64')
+}
+
+function makeThumbnailDataUrl(img: Electron.NativeImage): string {
+  const size = img.getSize()
+  if (size.width <= 320 && size.height <= 320) {
+    return img.toDataURL()
+  }
+  const scale = Math.min(320 / Math.max(1, size.width), 320 / Math.max(1, size.height))
+  const resized = img.resize({
+    width: Math.max(1, Math.round(size.width * scale)),
+    height: Math.max(1, Math.round(size.height * scale)),
+    quality: 'good'
+  })
+  return resized.toDataURL()
+}
+
+function execFileAsync(file: string, args: string[]): Promise<{ ok: boolean; code?: number }> {
+  return new Promise((resolve) => {
+    execFile(file, args, { windowsHide: true }, (error) => {
+      if (!error) resolve({ ok: true })
+      else resolve({ ok: false, code: typeof error.code === 'number' ? error.code : 1 })
+    })
+  })
+}
+
+const MACOS_WINDOW_LIST_JXA = `
+ObjC.import('CoreGraphics');
+const ref = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);
+const raw = ObjC.deepUnwrap(ObjC.castRefToObject(ref)) || [];
+const skipOwners = { 'Window Server': 1, 'Dock': 1, 'Control Center': 1, 'Notification Center': 1, 'Wallpaper': 1 };
+const out = [];
+for (let i = 0; i < raw.length; i++) {
+  const w = raw[i];
+  const layer = Number(w.kCGWindowLayer || 0);
+  if (layer < 0 || layer > 25) continue;
+  const alpha = w.kCGWindowAlpha === undefined ? 1 : Number(w.kCGWindowAlpha);
+  if (alpha <= 0.01) continue;
+  const owner = String(w.kCGWindowOwnerName || '');
+  if (!owner || skipOwners[owner]) continue;
+  const name = String(w.kCGWindowName || '');
+  if (name === 'MarkVault 截图') continue;
+  const b = w.kCGWindowBounds || {};
+  const width = Math.round(Number(b.Width || 0));
+  const height = Math.round(Number(b.Height || 0));
+  if (width < 36 || height < 28) continue;
+  out.push({
+    ownerName: owner,
+    title: name.slice(0, 60),
+    x: Math.round(Number(b.X || 0)),
+    y: Math.round(Number(b.Y || 0)),
+    width,
+    height
+  });
+  if (out.length >= 40) break;
+}
+JSON.stringify(out);
+`.trim()
+
+const WIN32_WINDOW_LIST_PS = `
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type @"
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class MVWinEnum {
+  public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+  [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  public static List<string> List() {
+    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
+    var res = new List<string>();
+    EnumWindows((h, l) => {
+      if (!IsWindowVisible(h) || IsIconic(h)) return true;
+      int len = GetWindowTextLength(h);
+      if (len <= 0) return true;
+      var sb = new StringBuilder(len + 1);
+      GetWindowText(h, sb, sb.Capacity);
+      string title = sb.ToString().Trim();
+      if (title.Length == 0 || title == "MarkVault 截图" || title == "Program Manager") return true;
+      RECT r;
+      if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) {
+        if (!GetWindowRect(h, out r)) return true;
+      }
+      int w = r.Right - r.Left;
+      int hgt = r.Bottom - r.Top;
+      if (w < 36 || hgt < 28) return true;
+      string safeTitle = title.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", "").Replace("\\n", " ");
+      if (safeTitle.Length > 60) safeTitle = safeTitle.Substring(0, 60);
+      res.Add("{\\"ownerName\\":\\"" + safeTitle + "\\",\\"title\\":\\"\\",\\"x\\":" + r.Left + ",\\"y\\":" + r.Top + ",\\"width\\":" + w + ",\\"height\\":" + hgt + "}");
+      return res.Count < 32;
+    }, IntPtr.Zero);
+    return res;
+  }
+}
+"@
+"[" + ([string]::Join(",", [MVWinEnum]::List()) ) + "]"
+`.trim()
+
+function filterWindowsForDisplay(
+  raw: CaptureDetectedWindow[],
+  displayBounds: PinBounds
+): CaptureDetectedWindow[] {
+  return raw.filter((w) => {
+    const interW =
+      Math.min(w.x + w.width, displayBounds.x + displayBounds.width) -
+      Math.max(w.x, displayBounds.x)
+    const interH =
+      Math.min(w.y + w.height, displayBounds.y + displayBounds.height) -
+      Math.max(w.y, displayBounds.y)
+    return interW >= 32 && interH >= 24
+  })
+}
+
+function convertWinPhysicalToDip(
+  raw: CaptureDetectedWindow,
+  fallbackScale: number
+): CaptureDetectedWindow {
+  try {
+    if (typeof screen.screenToDipRect === 'function') {
+      const dip = screen.screenToDipRect(null, {
+        x: Math.round(raw.x),
+        y: Math.round(raw.y),
+        width: Math.round(raw.width),
+        height: Math.round(raw.height)
+      })
+      return {
+        ownerName: raw.ownerName,
+        title: raw.title,
+        x: Math.round(dip.x),
+        y: Math.round(dip.y),
+        width: Math.round(dip.width),
+        height: Math.round(dip.height)
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  const sf = Number.isFinite(fallbackScale) && fallbackScale > 0 ? fallbackScale : 1
+  return {
+    ownerName: raw.ownerName,
+    title: raw.title,
+    x: Math.round(raw.x / sf),
+    y: Math.round(raw.y / sf),
+    width: Math.round(raw.width / sf),
+    height: Math.round(raw.height / sf)
+  }
+}
+
+function detectOnScreenWindowsWin(
+  displayBounds: PinBounds,
+  scaleFactor: number
+): Promise<CaptureDetectedWindow[]> {
+  if (process.platform !== 'win32') return Promise.resolve([])
+  return new Promise((resolve) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', WIN32_WINDOW_LIST_PS],
+      { timeout: 4500, maxBuffer: 512 * 1024, windowsHide: true },
+      (error, stdout) => {
+        if (error || !stdout) {
+          resolve([])
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout.trim()) as CaptureDetectedWindow[]
+          if (!Array.isArray(parsed)) {
+            resolve([])
+            return
+          }
+          const converted = parsed
+            .map((w) => convertWinPhysicalToDip(w, scaleFactor))
+            .filter((w) => w.width >= 36 && w.height >= 28)
+          resolve(filterWindowsForDisplay(converted, displayBounds))
+        } catch {
+          resolve([])
+        }
+      }
+    )
+  })
+}
+
+function detectOnScreenWindows(
+  displayBounds: PinBounds,
+  scaleFactor: number
+): Promise<CaptureDetectedWindow[]> {
+  if (process.platform === 'darwin') return detectOnScreenWindowsMac(displayBounds)
+  if (process.platform === 'win32') return detectOnScreenWindowsWin(displayBounds, scaleFactor)
+  return Promise.resolve([])
+}
+
+function detectOnScreenWindowsMac(displayBounds: PinBounds): Promise<CaptureDetectedWindow[]> {
+  if (process.platform !== 'darwin') return Promise.resolve([])
+  return new Promise((resolve) => {
+    execFile(
+      '/usr/bin/osascript',
+      ['-l', 'JavaScript', '-e', MACOS_WINDOW_LIST_JXA],
+      { timeout: 600, maxBuffer: 512 * 1024 },
+      (error, stdout) => {
+        if (error || !stdout) {
+          resolve([])
+          return
+        }
+        try {
+          const parsed = JSON.parse(stdout.trim()) as CaptureDetectedWindow[]
+          resolve(Array.isArray(parsed) ? filterWindowsForDisplay(parsed, displayBounds) : [])
+        } catch {
+          resolve([])
+        }
+      }
+    )
+  })
+}
+
+export class ScreenshotService {
+  private readonly configPath: string
+  private config: PersistedScreenshotConfig
+  private capturePinShortcutOk = false
+  private clipboardPinShortcutOk = false
+  private registeredCaptureShortcut: string | null = null
+  private registeredClipboardShortcut: string | null = null
+  private readonly pins = new Map<string, ManagedPin>()
+  private readonly history: ScreenshotHistoryItem[] = []
+  private activeCapture: ActiveCaptureSession | null = null
+  private captureEscRegistered = false
+  private capturing = false
+  private seq = 0
+
+  constructor(private readonly deps: ScreenshotServiceDeps) {
+    this.configPath = path.join(deps.userDataDir, 'screenshot-config.json')
+    this.config = this.readConfig()
+  }
+
+  private readConfig(): PersistedScreenshotConfig {
+    try {
+      if (!fs.existsSync(this.configPath)) return { ...DEFAULT_CONFIG }
+      const raw = JSON.parse(fs.readFileSync(this.configPath, 'utf8')) as Partial<PersistedScreenshotConfig>
+      return {
+        capturePinShortcut:
+          typeof raw.capturePinShortcut === 'string' && raw.capturePinShortcut.trim()
+            ? raw.capturePinShortcut.trim()
+            : DEFAULT_CONFIG.capturePinShortcut,
+        clipboardPinShortcut:
+          typeof raw.clipboardPinShortcut === 'string' && raw.clipboardPinShortcut.trim()
+            ? raw.clipboardPinShortcut.trim()
+            : DEFAULT_CONFIG.clipboardPinShortcut,
+        hideMainWindow: Boolean(raw.hideMainWindow),
+        keepInTrayOnClose:
+          typeof raw.keepInTrayOnClose === 'boolean'
+            ? raw.keepInTrayOnClose
+            : DEFAULT_CONFIG.keepInTrayOnClose
+      }
+    } catch {
+      return { ...DEFAULT_CONFIG }
+    }
+  }
+
+  private writeConfig(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.configPath), { recursive: true })
+      const tmp = `${this.configPath}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(this.config, null, 2), 'utf8')
+      fs.renameSync(tmp, this.configPath)
+    } catch {
+      // ignore disk write errors
+    }
+  }
+
+  getConfig(): ScreenshotConfig {
+    return {
+      ...this.config,
+      capturePinShortcutOk: this.capturePinShortcutOk,
+      clipboardPinShortcutOk: this.clipboardPinShortcutOk
+    }
+  }
+
+  registerShortcuts(): void {
+    this.unregisterShortcuts()
+    if (this.config.capturePinShortcut) {
+      try {
+        this.capturePinShortcutOk = globalShortcut.register(this.config.capturePinShortcut, () => {
+          void this.startInteractiveCapture({ restoreMainAfter: false })
+        })
+        if (this.capturePinShortcutOk) {
+          this.registeredCaptureShortcut = this.config.capturePinShortcut
+        }
+      } catch {
+        this.capturePinShortcutOk = false
+      }
+    }
+    if (this.config.clipboardPinShortcut) {
+      try {
+        this.clipboardPinShortcutOk = globalShortcut.register(this.config.clipboardPinShortcut, () => {
+          void this.pinFromClipboard()
+        })
+        if (this.clipboardPinShortcutOk) {
+          this.registeredClipboardShortcut = this.config.clipboardPinShortcut
+        }
+      } catch {
+        this.clipboardPinShortcutOk = false
+      }
+    }
+  }
+
+  unregisterShortcuts(): void {
+    if (this.registeredCaptureShortcut) {
+      try {
+        globalShortcut.unregister(this.registeredCaptureShortcut)
+      } catch {
+        // ignore
+      }
+      this.registeredCaptureShortcut = null
+    }
+    if (this.registeredClipboardShortcut) {
+      try {
+        globalShortcut.unregister(this.registeredClipboardShortcut)
+      } catch {
+        // ignore
+      }
+      this.registeredClipboardShortcut = null
+    }
+    this.capturePinShortcutOk = false
+    this.clipboardPinShortcutOk = false
+  }
+
+  updateConfig(patch: Partial<PersistedScreenshotConfig>): ScreenshotState {
+    let shortcutsChanged = false
+    if (typeof patch.hideMainWindow === 'boolean') {
+      this.config.hideMainWindow = patch.hideMainWindow
+    }
+    if (typeof patch.keepInTrayOnClose === 'boolean') {
+      this.config.keepInTrayOnClose = patch.keepInTrayOnClose
+    }
+    if (typeof patch.capturePinShortcut === 'string') {
+      const next = patch.capturePinShortcut.trim()
+      if (next && next !== this.config.capturePinShortcut) {
+        this.config.capturePinShortcut = next
+        shortcutsChanged = true
+      }
+    }
+    if (typeof patch.clipboardPinShortcut === 'string') {
+      const next = patch.clipboardPinShortcut.trim()
+      if (next && next !== this.config.clipboardPinShortcut) {
+        this.config.clipboardPinShortcut = next
+        shortcutsChanged = true
+      }
+    }
+    this.writeConfig()
+    if (shortcutsChanged) {
+      this.registerShortcuts()
+    }
+    this.broadcastState()
+    return this.getState()
+  }
+
+  private summarizePin(entry: ManagedPin): PinnedScreenshotSummary {
+    const b = entry.win.isDestroyed()
+      ? { width: entry.baseWidth, height: entry.baseHeight }
+      : entry.win.getBounds()
+    return {
+      id: entry.id,
+      width: entry.collapsed ? entry.baseWidth : b.width,
+      height: entry.collapsed ? entry.baseHeight : b.height,
+      zoom: entry.zoom,
+      opacity: entry.opacity,
+      rotation: entry.rotation,
+      collapsed: entry.collapsed,
+      clickThrough: entry.clickThrough,
+      visible: entry.visible,
+      createdAt: entry.createdAt,
+      thumbnailDataUrl: entry.thumbnailDataUrl
+    }
+  }
+
+  getState(): ScreenshotState {
+    const pins: PinnedScreenshotSummary[] = []
+    for (const entry of this.pins.values()) {
+      if (!entry.win.isDestroyed()) {
+        pins.push(this.summarizePin(entry))
+      }
+    }
+    return {
+      pins,
+      history: [...this.history],
+      config: this.getConfig()
+    }
+  }
+
+  getPinCount(): number {
+    let count = 0
+    for (const entry of this.pins.values()) {
+      if (!entry.win.isDestroyed()) count++
+    }
+    return count
+  }
+
+  getPinDetail(id: string): PinnedScreenshotDetail | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    return {
+      ...this.summarizePin(entry),
+      dataUrl: entry.dataUrl
+    }
+  }
+
+  private pushHistory(item: ScreenshotHistoryItem): void {
+    const idx = this.history.findIndex((h) => h.dataUrl === item.dataUrl)
+    if (idx >= 0) this.history.splice(idx, 1)
+    this.history.unshift(item)
+    if (this.history.length > MAX_HISTORY_ITEMS) {
+      this.history.length = MAX_HISTORY_ITEMS
+    }
+    let totalBytes = 0
+    for (let i = 0; i < this.history.length; i++) {
+      totalBytes += this.history[i].dataUrl.length
+      if (i > 0 && totalBytes > MAX_HISTORY_TOTAL_BYTES) {
+        this.history.length = i
+        break
+      }
+    }
+  }
+
+  clearHistory(): ScreenshotState {
+    this.history.length = 0
+    this.broadcastState()
+    return this.getState()
+  }
+
+  getMemoryStats(): { historyCount: number; historyBytes: number; activePinCount: number } {
+    let historyBytes = 0
+    for (const item of this.history) {
+      historyBytes += item.dataUrl.length
+    }
+    return {
+      historyCount: this.history.length,
+      historyBytes,
+      activePinCount: this.getPinCount()
+    }
+  }
+
+  /** Trim cached screenshot history buffers under memory release without closing active user pins. */
+  trimHistoryForMemoryPressure(maxItems = 0): number {
+    const keep = Math.max(0, maxItems)
+    if (this.history.length <= keep) return 0
+    let freedBytes = 0
+    for (let i = keep; i < this.history.length; i++) {
+      freedBytes += this.history[i].dataUrl.length
+    }
+    this.history.length = keep
+    this.broadcastState()
+    return freedBytes
+  }
+
+  /** Lightweight single-pin metadata push (omits multi-MB dataUrl; avoids tray & mainWindow broadcast churn on wheel/resize) */
+  private notifyPinMetaChanged(entry: ManagedPin): void {
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send('pin:updated', this.summarizePin(entry))
+    }
+  }
+
+  private broadcastState(updatedPinId?: string): void {
+    const state = this.getState()
+    const mainWin = this.deps.getMainWindow()
+    if (mainWin && !mainWin.isDestroyed()) {
+      mainWin.webContents.send('screenshot:state-changed', state)
+    }
+    for (const entry of this.pins.values()) {
+      if (!entry.win.isDestroyed()) {
+        // Only send full dataUrl when a pin's pixel buffer was explicitly replaced
+        const payload = updatedPinId === entry.id ? this.getPinDetail(entry.id) : this.summarizePin(entry)
+        entry.win.webContents.send('pin:updated', payload)
+      }
+    }
+    this.deps.onStateChanged()
+  }
+
+  private registerCaptureEscShortcut(): void {
+    if (this.captureEscRegistered) return
+    try {
+      this.captureEscRegistered = globalShortcut.register('Escape', () => {
+        this.cancelInteractiveCapture()
+      })
+    } catch {
+      this.captureEscRegistered = false
+    }
+  }
+
+  private unregisterCaptureEscShortcut(): void {
+    if (!this.captureEscRegistered) return
+    this.captureEscRegistered = false
+    try {
+      globalShortcut.unregister('Escape')
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Authorizes IPC calls originating from the capture overlay or any floating pin window.
+   */
+  isOwnedWebContents(sender: Electron.WebContents, frame: Electron.WebFrameMain): boolean {
+    if (
+      this.activeCapture &&
+      !this.activeCapture.win.isDestroyed() &&
+      sender === this.activeCapture.win.webContents &&
+      frame === this.activeCapture.win.webContents.mainFrame
+    ) {
+      return true
+    }
+    for (const entry of this.pins.values()) {
+      if (
+        !entry.win.isDestroyed() &&
+        sender === entry.win.webContents &&
+        frame === entry.win.webContents.mainFrame
+      ) {
+        return true
+      }
+    }
+    return false
+  }
+
+  /**
+   * Snipaste/PixPin-style full-screen frozen capture overlay:
+   * User freely selects/adjusts region, optionally annotates on screen,
+   * and explicitly chooses Copy / Pin to Screen / Insert to Note / Save / Cancel.
+   */
+  async startInteractiveCapture(options?: {
+    hideMain?: boolean
+    restoreMainAfter?: boolean
+    delayMs?: number
+  }): Promise<{ started: boolean; error?: string }> {
+    if (this.activeCapture && !this.activeCapture.win.isDestroyed()) {
+      if (!this.activeCapture.shown) {
+        this.revealCaptureWindow(this.activeCapture.id)
+      }
+      return { started: true }
+    }
+    if (this.capturing) {
+      return { started: false }
+    }
+    this.capturing = true
+
+    const mainWin = this.deps.getMainWindow()
+    const shouldHideMain = Boolean(
+      (options?.hideMain ?? this.config.hideMainWindow) &&
+        mainWin &&
+        !mainWin.isDestroyed() &&
+        mainWin.isVisible()
+    )
+    const restoreMainWindow = Boolean(options?.restoreMainAfter && shouldHideMain)
+    const tmpFile = path.join(os.tmpdir(), `markvault-freeze-${Date.now()}-${++this.seq}.png`)
+
+    try {
+      const delayMs = options?.delayMs ?? 0
+      if (delayMs > 0) {
+        await new Promise((r) => setTimeout(r, Math.min(800, delayMs)))
+      }
+      if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
+        mainWin.hide()
+        await new Promise((r) => setTimeout(r, 180))
+      }
+
+      const cursor = screen.getCursorScreenPoint()
+      const display = screen.getDisplayNearestPoint(cursor)
+      const b = display.bounds
+      const sf = display.scaleFactor || 1
+      const displayRect: PinBounds = {
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        width: Math.round(b.width),
+        height: Math.round(b.height)
+      }
+
+      // Run screen grab & OS window enumeration in parallel (macOS CGWindowList / Windows Win32 DWM)
+      const windowsPromise = detectOnScreenWindows(displayRect, sf)
+
+      let buf: Buffer | null = null
+      if (process.platform === 'darwin') {
+        const rectArg = `${displayRect.x},${displayRect.y},${displayRect.width},${displayRect.height}`
+        await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'png', '-R', rectArg, tmpFile])
+        if (fs.existsSync(tmpFile)) {
+          const read = fs.readFileSync(tmpFile)
+          if (read.length > 0) buf = read
+        }
+      }
+
+      if (!buf) {
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: {
+            width: Math.max(1, Math.round(b.width * sf)),
+            height: Math.max(1, Math.round(b.height * sf))
+          }
+        })
+        const matched = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+        if (matched && !matched.thumbnail.isEmpty()) {
+          buf = matched.thumbnail.toPNG()
+        }
+      }
+
+      // Wait up to 280ms for window list; if Windows cold-start takes longer, open immediately
+      // and stream the window list live once it arrives (0ms capture lag!).
+      let windowsResolved = false
+      const detectedWindows = await Promise.race<CaptureDetectedWindow[]>([
+        windowsPromise.then((list) => {
+          windowsResolved = true
+          return list
+        }),
+        new Promise<CaptureDetectedWindow[]>((resolve) => setTimeout(() => resolve([]), 280))
+      ])
+
+      if (!buf || buf.length === 0) {
+        if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+        return {
+          started: false,
+          error: '未能获取屏幕画面，请在「系统设置 → 隐私与安全性 → 屏幕录制」中授权 MarkVault'
+        }
+      }
+
+      const img = nativeImage.createFromBuffer(buf)
+      if (img.isEmpty()) {
+        if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+        return { started: false, error: '无法解析屏幕截图画面' }
+      }
+
+      const pixelSize = img.getSize()
+      const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
+      const id = `cap-${Date.now().toString(36)}-${++this.seq}`
+      const isMac = process.platform === 'darwin'
+
+      const win = new BrowserWindow({
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        width: Math.round(b.width),
+        height: Math.round(b.height),
+        show: false,
+        opacity: 0,
+        frame: false,
+        resizable: false,
+        movable: false,
+        minimizable: false,
+        maximizable: false,
+        fullscreenable: false,
+        skipTaskbar: true,
+        hasShadow: false,
+        enableLargerThanScreen: true,
+        alwaysOnTop: true,
+        acceptFirstMouse: true,
+        transparent: isMac,
+        backgroundColor: isMac ? '#00000000' : '#000000',
+        ...(isMac
+          ? { type: 'panel', roundedCorners: false, hiddenInMissionControl: true }
+          : {}),
+        title: 'MarkVault 截图',
+        webPreferences: {
+          preload: this.deps.preloadPath,
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false
+        }
+      })
+
+      if (!isMac) {
+        win.setMenu(null)
+      }
+      win.setAlwaysOnTop(true, 'screen-saver')
+      if (isMac) {
+        win.setVisibleOnAllWorkspaces(true, {
+          visibleOnFullScreen: true,
+          skipTransformProcessType: true
+        })
+      }
+
+      // Pre-settle macOS/Windows final bounds while completely invisible (opacity = 0)
+      // so Frame 1 renders with 100% final windowBounds (eliminates the 38px notch/menu-bar screen shake!).
+      win.setIgnoreMouseEvents(true)
+      win.setBounds(displayRect, false)
+      win.showInactive()
+      const settledWinBounds = win.getBounds()
+
+      const session: ActiveCaptureSession = {
+        id,
+        dataUrl,
+        displayBounds: displayRect,
+        windowBounds: settledWinBounds,
+        pixelWidth: pixelSize.width,
+        pixelHeight: pixelSize.height,
+        scaleFactor: sf,
+        restoreMainWindow,
+        rendererHydrated: false,
+        shown: false,
+        fallbackShowTimer: null,
+        windows: detectedWindows,
+        win
+      }
+      this.activeCapture = session
+
+      if (!windowsResolved) {
+        void windowsPromise.then((lateWindows) => {
+          if (
+            lateWindows.length > 0 &&
+            this.activeCapture?.id === id &&
+            !win.isDestroyed()
+          ) {
+            this.activeCapture.windows = lateWindows
+            win.webContents.send('capture:windows-updated', lateWindows)
+          }
+        })
+      }
+
+      // Wait for renderer canvas to finish painting the frozen screenshot before showing (zero flash/pop!)
+      win.webContents.once('did-finish-load', () => {
+        if (session.shown || win.isDestroyed()) return
+        session.fallbackShowTimer = setTimeout(() => {
+          session.fallbackShowTimer = null
+          if (!session.shown && this.activeCapture?.id === id && !win.isDestroyed()) {
+            this.revealCaptureWindow(id)
+          }
+        }, 1200)
+      })
+
+      // Main-process safety net: Escape (before hydrate or with Shift), Cmd/Ctrl+W, or load crash ALWAYS exits cleanly
+      win.webContents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown') return
+        const isCloseShortcut = (input.meta || input.control) && input.key.toLowerCase() === 'w'
+        const isForceEsc = input.key === 'Escape' && (!session.rendererHydrated || input.shift)
+        if (isCloseShortcut || isForceEsc) {
+          event.preventDefault()
+          this.cancelInteractiveCapture(id)
+        }
+      })
+      win.webContents.on('did-fail-load', () => {
+        this.cancelInteractiveCapture(id)
+      })
+      win.webContents.on('render-process-gone', () => {
+        this.cancelInteractiveCapture(id)
+      })
+
+      win.on('closed', () => {
+        this.unregisterCaptureEscShortcut()
+        if (session.fallbackShowTimer) {
+          clearTimeout(session.fallbackShowTimer)
+          session.fallbackShowTimer = null
+        }
+        if (this.activeCapture?.id === id) {
+          this.activeCapture = null
+        }
+      })
+
+      win.webContents.on('will-navigate', (event) => event.preventDefault())
+      win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+      win.webContents.on('will-redirect', (event) => event.preventDefault())
+
+      const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
+      const urlObj = new URL(baseUrl)
+      const params = new URLSearchParams({
+        id,
+        theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+      })
+      urlObj.hash = `capture?${params.toString()}`
+      void win.loadURL(urlObj.href)
+
+      return { started: true }
+    } catch (err) {
+      if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+      return { started: false, error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      this.capturing = false
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
+      } catch {
+        // ignore temp cleanup
+      }
+    }
+  }
+
+  getCaptureSession(sessionId?: string): CaptureOverlaySession | null {
+    const cur = this.activeCapture
+    if (!cur || cur.win.isDestroyed()) return null
+    if (sessionId && cur.id !== sessionId) return null
+    cur.rendererHydrated = true
+    cur.windowBounds = cur.win.getBounds()
+    const payload: CaptureOverlaySession = {
+      id: cur.id,
+      dataUrl: cur.dataUrl,
+      displayBounds: cur.displayBounds,
+      windowBounds: cur.windowBounds,
+      pixelWidth: cur.pixelWidth,
+      pixelHeight: cur.pixelHeight,
+      scaleFactor: cur.scaleFactor,
+      hasActiveVault: Boolean(this.deps.hasActiveVault?.()),
+      windows: cur.windows
+    }
+    // Release multi-MB full-screen base64 string from main-process heap immediately after handing to overlay renderer
+    cur.dataUrl = ''
+    return payload
+  }
+
+  revealCaptureWindow(sessionId?: string): PinBounds | null {
+    const cur = this.activeCapture
+    if (!cur || cur.win.isDestroyed()) return null
+    if (sessionId && cur.id !== sessionId) return null
+    if (cur.fallbackShowTimer) {
+      clearTimeout(cur.fallbackShowTimer)
+      cur.fallbackShowTimer = null
+    }
+    if (!cur.shown) {
+      cur.shown = true
+      // Window was already pre-settled at opacity: 0 — reveal in-place with ZERO bounds jump & ZERO shake!
+      cur.win.setIgnoreMouseEvents(false)
+      cur.win.setOpacity(1)
+      const mainWin = this.deps.getMainWindow()
+      const mainAlreadyFocused = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isFocused())
+      if (process.platform !== 'darwin') {
+        cur.win.setAlwaysOnTop(true, 'screen-saver')
+        cur.win.focus()
+      } else if (mainAlreadyFocused) {
+        cur.win.focus()
+      } else {
+        // Only need session-scoped global Escape when macOS panel is shown inactive
+        this.registerCaptureEscShortcut()
+      }
+    }
+    cur.windowBounds = cur.win.getBounds()
+    return cur.windowBounds
+  }
+
+  focusCaptureWindow(sessionId?: string): boolean {
+    const cur = this.activeCapture
+    if (!cur || cur.win.isDestroyed()) return false
+    if (sessionId && cur.id !== sessionId) return false
+    // Once user focuses the panel (e.g. inline text input), let renderer handle Escape locally
+    this.unregisterCaptureEscShortcut()
+    cur.win.focus()
+    return true
+  }
+
+  openManagerFromCapture(sessionId?: string): boolean {
+    this.cancelInteractiveCapture(sessionId)
+    this.deps.onOpenManager?.()
+    return true
+  }
+
+  cancelInteractiveCapture(sessionId?: string): boolean {
+    const cur = this.activeCapture
+    if (!cur) return false
+    if (sessionId && cur.id !== sessionId) return false
+    this.unregisterCaptureEscShortcut()
+    if (cur.fallbackShowTimer) {
+      clearTimeout(cur.fallbackShowTimer)
+      cur.fallbackShowTimer = null
+    }
+    this.activeCapture = null
+    if (!cur.win.isDestroyed()) {
+      cur.win.destroy()
+    }
+    if (cur.restoreMainWindow) {
+      const mainWin = this.deps.getMainWindow()
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.show()
+      }
+    }
+    return true
+  }
+
+  async completeInteractiveCapture(input: CaptureCompleteInput): Promise<CaptureCompleteResult> {
+    const cur = this.activeCapture
+    if (!cur || cur.id !== input.sessionId) {
+      return { ok: false, action: input.action, error: '截图会话已过期' }
+    }
+    const windowBounds = cur.win.isDestroyed() ? cur.windowBounds : cur.win.getBounds()
+    const restoreMainWindow = cur.restoreMainWindow
+    this.unregisterCaptureEscShortcut()
+    if (cur.fallbackShowTimer) {
+      clearTimeout(cur.fallbackShowTimer)
+      cur.fallbackShowTimer = null
+    }
+    this.activeCapture = null
+    if (!cur.win.isDestroyed()) {
+      cur.win.destroy()
+    }
+
+    const logicalW = Math.max(1, Math.round(input.rect.width))
+    const logicalH = Math.max(1, Math.round(input.rect.height))
+    const createdAt = Date.now()
+    const histId = `shot-${createdAt.toString(36)}-${++this.seq}`
+    this.pushHistory({
+      id: histId,
+      dataUrl: input.dataUrl,
+      width: logicalW,
+      height: logicalH,
+      createdAt
+    })
+    this.broadcastState()
+
+    if (input.action === 'copy') {
+      const ok = await this.copyDataUrlToClipboard(input.dataUrl)
+      if (restoreMainWindow) {
+        const mainWin = this.deps.getMainWindow()
+        if (mainWin && !mainWin.isDestroyed()) mainWin.show()
+      }
+      return { ok, action: 'copy' }
+    }
+
+    if (input.action === 'pin') {
+      const pinned = this.pinImage({
+        dataUrl: input.dataUrl,
+        width: logicalW,
+        height: logicalH,
+        exactPosition: {
+          x: Math.round(windowBounds.x + input.rect.x),
+          y: Math.round(windowBounds.y + input.rect.y)
+        }
+      })
+      return { ok: Boolean(pinned), action: 'pin', pinId: pinned?.id }
+    }
+
+    if (input.action === 'save') {
+      const saved = await this.saveDataUrlAsPng(input.dataUrl)
+      if (restoreMainWindow) {
+        const mainWin = this.deps.getMainWindow()
+        if (mainWin && !mainWin.isDestroyed()) mainWin.show()
+      }
+      return { ok: Boolean(saved?.filePath), action: 'save', filePath: saved?.filePath }
+    }
+
+    if (input.action === 'insert') {
+      if (!this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) {
+        return { ok: false, action: 'insert', error: '请先打开笔记仓库' }
+      }
+      const buf = dataUrlToBuffer(input.dataUrl)
+      const saved = await this.deps.saveAttachmentPng(buf, `screenshot-${Date.now()}.png`)
+      if (!saved) {
+        return { ok: false, action: 'insert', error: '请先打开笔记仓库' }
+      }
+      this.deps.onInsertMarkdownToMain(`\n![截图](${saved.relPath})\n`)
+      return { ok: true, action: 'insert' }
+    }
+
+    if (input.action === 'workbench') {
+      if (this.deps.onEditInWorkbench) {
+        this.deps.ensureMainWindow(true)
+        this.deps.onEditInWorkbench({
+          dataUrl: input.dataUrl,
+          width: logicalW,
+          height: logicalH
+        })
+      }
+      return { ok: true, action: 'workbench' }
+    }
+
+    return { ok: false, action: input.action }
+  }
+
+  async copyTextToClipboard(text: string): Promise<boolean> {
+    try {
+      await clipboard.writeText(text)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async captureRegion(options?: { hideMain?: boolean; restoreMainAfter?: boolean }): Promise<ScreenshotCaptureResult> {
+    if (this.capturing) {
+      return { canceled: true }
+    }
+    this.capturing = true
+
+    const mainWin = this.deps.getMainWindow()
+    const shouldHideMain = Boolean(
+      (options?.hideMain ?? this.config.hideMainWindow) &&
+        mainWin &&
+        !mainWin.isDestroyed() &&
+        mainWin.isVisible()
+    )
+    const restoreMain = options?.restoreMainAfter ?? shouldHideMain
+
+    const tmpFile = path.join(os.tmpdir(), `markvault-shot-${Date.now()}-${++this.seq}.png`)
+    try {
+      if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
+        mainWin.hide()
+        await new Promise((r) => setTimeout(r, 180))
+      }
+
+      if (process.platform === 'darwin') {
+        await execFileAsync('/usr/sbin/screencapture', ['-i', '-x', tmpFile])
+        if (!fs.existsSync(tmpFile)) {
+          return { canceled: true }
+        }
+        const buf = fs.readFileSync(tmpFile)
+        if (buf.length === 0) {
+          return { canceled: true }
+        }
+        const img = nativeImage.createFromBuffer(buf)
+        if (img.isEmpty()) {
+          return { error: '无法读取截图数据，请检查系统屏幕录制权限' }
+        }
+        const pixelSize = img.getSize()
+        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+        const sf = display.scaleFactor || 1
+        const logicalWidth = Math.max(1, Math.round(pixelSize.width / sf))
+        const logicalHeight = Math.max(1, Math.round(pixelSize.height / sf))
+        const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
+        const createdAt = Date.now()
+        const id = `shot-${createdAt.toString(36)}-${++this.seq}`
+        this.pushHistory({ id, dataUrl, width: logicalWidth, height: logicalHeight, createdAt })
+        this.broadcastState()
+        return {
+          id,
+          dataUrl,
+          width: logicalWidth,
+          height: logicalHeight,
+          scaleFactor: sf,
+          createdAt
+        }
+      }
+
+      // Cross-platform fallback (Windows / Linux): capture active display via desktopCapturer
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      const sf = display.scaleFactor || 1
+      const sources = await desktopCapturer.getSources({
+        types: ['screen'],
+        thumbnailSize: {
+          width: Math.round(display.size.width * sf),
+          height: Math.round(display.size.height * sf)
+        }
+      })
+      const matched =
+        sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+      if (!matched || matched.thumbnail.isEmpty()) {
+        return { error: '未能获取屏幕画面，请检查系统截图权限' }
+      }
+      const png = matched.thumbnail.toPNG()
+      const dataUrl = `data:image/png;base64,${png.toString('base64')}`
+      const createdAt = Date.now()
+      const id = `shot-${createdAt.toString(36)}-${++this.seq}`
+      this.pushHistory({
+        id,
+        dataUrl,
+        width: display.size.width,
+        height: display.size.height,
+        createdAt
+      })
+      this.broadcastState()
+      return {
+        id,
+        dataUrl,
+        width: display.size.width,
+        height: display.size.height,
+        scaleFactor: sf,
+        createdAt
+      }
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) }
+    } finally {
+      this.capturing = false
+      try {
+        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
+      } catch {
+        // ignore temp cleanup failure
+      }
+      if (restoreMain && mainWin && !mainWin.isDestroyed()) {
+        mainWin.show()
+      }
+    }
+  }
+
+  async captureFromClipboard(): Promise<ScreenshotCaptureResult> {
+    try {
+      const items = await clipboard.read()
+      let rawBuf: Buffer | null = null
+      for (const item of items) {
+        const imgType =
+          item.types.find((t) => t === 'image/png') ??
+          item.types.find((t) => t.startsWith('image/'))
+        if (!imgType) continue
+        const payload = await item.getType(imgType)
+        if (payload instanceof Blob) {
+          rawBuf = Buffer.from(await payload.arrayBuffer())
+          break
+        }
+      }
+      if (!rawBuf || rawBuf.length === 0) {
+        return { error: '剪贴板中暂无图片（可先复制任意截图或图片）' }
+      }
+      const img = nativeImage.createFromBuffer(rawBuf)
+      if (img.isEmpty()) {
+        return { error: '剪贴板图片格式不受支持' }
+      }
+      const png = img.toPNG()
+      const size = img.getSize()
+      const dataUrl = `data:image/png;base64,${png.toString('base64')}`
+      const createdAt = Date.now()
+      const id = `clip-${createdAt.toString(36)}-${++this.seq}`
+      const pngScale = detectPngScaleFactor(png)
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      const sf = pngScale > 1 ? pngScale : size.width > display.workArea.width ? display.scaleFactor || 1 : 1
+      const logicalWidth = Math.max(1, Math.round(size.width / sf))
+      const logicalHeight = Math.max(1, Math.round(size.height / sf))
+      this.pushHistory({ id, dataUrl, width: logicalWidth, height: logicalHeight, createdAt })
+      this.broadcastState()
+      return {
+        id,
+        dataUrl,
+        width: logicalWidth,
+        height: logicalHeight,
+        scaleFactor: 1,
+        createdAt
+      }
+    } catch {
+      return { error: '剪贴板中暂无图片（可先复制任意截图或图片）' }
+    }
+  }
+
+  async captureRegionAndPin(options?: { hideMain?: boolean }): Promise<ScreenshotCaptureResult & { pinId?: string }> {
+    const res = await this.captureRegion({
+      hideMain: options?.hideMain,
+      restoreMainAfter: false
+    })
+    if (res.canceled || res.error || !res.dataUrl) {
+      return res
+    }
+    const pinned = this.pinImage({
+      dataUrl: res.dataUrl,
+      width: res.width,
+      height: res.height
+    })
+    return { ...res, pinId: pinned?.id }
+  }
+
+  async pinFromClipboard(): Promise<ScreenshotCaptureResult & { pinId?: string }> {
+    const res = await this.captureFromClipboard()
+    if (res.error || !res.dataUrl) return res
+    const pinned = this.pinImage({
+      dataUrl: res.dataUrl,
+      width: res.width,
+      height: res.height
+    })
+    return { ...res, pinId: pinned?.id }
+  }
+
+  pinImage(input: {
+    dataUrl: string
+    width?: number
+    height?: number
+    updatePinId?: string
+    exactPosition?: { x: number; y: number }
+  }): PinnedScreenshotSummary | null {
+    if (!input.dataUrl || !input.dataUrl.startsWith('data:image/')) return null
+    const buf = dataUrlToBuffer(input.dataUrl)
+    const img = nativeImage.createFromBuffer(buf)
+    if (img.isEmpty()) return null
+
+    const pixelSize = img.getSize()
+    const cursor = screen.getCursorScreenPoint()
+    const display = screen.getDisplayNearestPoint(cursor)
+    const sf = display.scaleFactor || 1
+    const logicalW = Math.max(
+      MIN_PIN_EDGE,
+      Math.round(input.width && input.width > 0 ? input.width : pixelSize.width / sf)
+    )
+    const logicalH = Math.max(
+      MIN_PIN_EDGE,
+      Math.round(input.height && input.height > 0 ? input.height : pixelSize.height / sf)
+    )
+    const thumb = makeThumbnailDataUrl(img)
+
+    // Update existing pin in place when returning from annotation workbench
+    if (input.updatePinId) {
+      const existing = this.pins.get(input.updatePinId)
+      if (existing && !existing.win.isDestroyed()) {
+        const wasRotated = existing.rotation % 180 !== 0
+        existing.dataUrl = input.dataUrl
+        existing.thumbnailDataUrl = thumb
+        existing.baseWidth = logicalW
+        existing.baseHeight = logicalH
+        existing.rotation = 0
+        if (existing.collapsed) {
+          this.togglePinCollapsed(existing.id)
+        } else if (wasRotated) {
+          const cur = existing.win.getBounds()
+          const targetW = Math.max(MIN_PIN_EDGE, Math.round(logicalW * existing.zoom))
+          const targetH = Math.max(MIN_PIN_EDGE, Math.round(logicalH * existing.zoom))
+          const pos = clampPinPositionToArea(cur.x, cur.y, targetW, targetH, display.workArea)
+          existing.win.setAspectRatio(targetW / Math.max(1, targetH))
+          existing.win.setBounds({ x: pos.x, y: pos.y, width: targetW, height: targetH })
+        }
+        existing.win.show()
+        existing.win.focus()
+        this.broadcastState(existing.id)
+        return this.summarizePin(existing)
+      }
+    }
+
+    // Evict oldest pin if hitting safety cap
+    if (this.pins.size >= MAX_ACTIVE_PINS) {
+      const oldest = this.pins.values().next().value
+      if (oldest) this.closePin(oldest.id)
+    }
+
+    const id = `pin-${Date.now().toString(36)}-${++this.seq}`
+    const initialBounds = input.exactPosition
+      ? computeExactPinBounds(logicalW, logicalH, input.exactPosition, display.bounds)
+      : computeInitialPinBounds(logicalW, logicalH, cursor, display.workArea)
+    const isMac = process.platform === 'darwin'
+
+    const win = new BrowserWindow({
+      x: initialBounds.x,
+      y: initialBounds.y,
+      width: initialBounds.width,
+      height: initialBounds.height,
+      minWidth: MIN_PIN_EDGE,
+      minHeight: MIN_PIN_EDGE,
+      show: false,
+      frame: false,
+      resizable: true,
+      movable: true,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: true,
+      alwaysOnTop: true,
+      acceptFirstMouse: true,
+      transparent: true,
+      backgroundColor: '#00000000',
+      ...(isMac
+        ? { type: 'panel', roundedCorners: true, hiddenInMissionControl: true }
+        : {}),
+      title: 'MarkVault 贴图',
+      webPreferences: {
+        preload: this.deps.preloadPath,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false
+      }
+    })
+
+    if (isMac) {
+      win.setAlwaysOnTop(true, 'screen-saver')
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+    } else {
+      win.setMenu(null)
+      win.setAlwaysOnTop(true, 'floating')
+    }
+    win.setAspectRatio(initialBounds.width / Math.max(1, initialBounds.height))
+
+    const entry: ManagedPin = {
+      id,
+      win,
+      dataUrl: input.dataUrl,
+      thumbnailDataUrl: thumb,
+      baseWidth: initialBounds.width,
+      baseHeight: initialBounds.height,
+      zoom: 1,
+      opacity: 1,
+      rotation: 0,
+      collapsed: false,
+      expandedBounds: null,
+      clickThrough: false,
+      visible: true,
+      createdAt: Date.now()
+    }
+    this.pins.set(id, entry)
+    this.pushHistory({
+      id: `hist-${id}`,
+      dataUrl: input.dataUrl,
+      width: logicalW,
+      height: logicalH,
+      createdAt: entry.createdAt
+    })
+
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return
+      win.showInactive()
+      this.broadcastState()
+    })
+
+    win.on('resized', () => {
+      if (win.isDestroyed() || entry.collapsed) return
+      const b = win.getBounds()
+      const refW = entry.rotation % 180 === 0 ? entry.baseWidth : entry.baseHeight
+      entry.zoom = Math.round((b.width / Math.max(1, refW)) * 100) / 100
+      this.notifyPinMetaChanged(entry)
+    })
+
+    win.on('closed', () => {
+      this.pins.delete(id)
+      this.broadcastState()
+    })
+
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+    win.webContents.on('will-redirect', (event) => event.preventDefault())
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      const scheme = URL.parse(url)?.protocol
+      if (scheme === 'https:' || scheme === 'http:') {
+        void shell.openExternal(url).catch(() => undefined)
+      }
+      return { action: 'deny' }
+    })
+
+    const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
+    const urlObj = new URL(baseUrl)
+    const params = new URLSearchParams({
+      id,
+      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+    })
+    urlObj.hash = `pin?${params.toString()}`
+    void win.loadURL(urlObj.href)
+
+    this.broadcastState()
+    return this.summarizePin(entry)
+  }
+
+  movePinWindow(id: string, x: number, y: number): void {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return
+    const b = entry.win.getBounds()
+    const display = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) })
+    const pos = clampPinPositionToArea(x, y, b.width, b.height, display.workArea)
+    // Use setBounds with explicit width/height to prevent 1px size drift on Windows 125%/150% DPI
+    entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height })
+  }
+
+  zoomPin(id: string, targetZoom: number): PinnedScreenshotSummary | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    if (entry.collapsed) {
+      this.togglePinCollapsed(id)
+    }
+    const current = entry.win.getBounds()
+    const display = screen.getDisplayMatching(current)
+    const refW = entry.rotation % 180 === 0 ? entry.baseWidth : entry.baseHeight
+    const refH = entry.rotation % 180 === 0 ? entry.baseHeight : entry.baseWidth
+    const next = computeZoomedPinBounds(current, refW, refH, targetZoom, display.workArea)
+    entry.zoom = next.zoom
+    entry.win.setBounds(next.bounds)
+    this.notifyPinMetaChanged(entry)
+    return this.summarizePin(entry)
+  }
+
+  setPinOpacity(id: string, opacity: number): PinnedScreenshotSummary | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    const clamped = clampPinOpacity(opacity)
+    entry.opacity = clamped
+    entry.win.setOpacity(clamped)
+    this.notifyPinMetaChanged(entry)
+    return this.summarizePin(entry)
+  }
+
+  togglePinCollapsed(id: string): PinnedScreenshotSummary | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    const current = entry.win.getBounds()
+    const display = screen.getDisplayMatching(current)
+
+    if (!entry.collapsed) {
+      entry.expandedBounds = current
+      entry.collapsed = true
+      entry.win.setAspectRatio(1)
+      entry.win.setMinimumSize(COLLAPSED_PIN_SIZE, COLLAPSED_PIN_SIZE)
+      entry.win.setResizable(false)
+      entry.win.setBounds({
+        x: current.x,
+        y: current.y,
+        width: COLLAPSED_PIN_SIZE,
+        height: COLLAPSED_PIN_SIZE
+      })
+    } else {
+      const target = entry.expandedBounds ?? {
+        x: current.x,
+        y: current.y,
+        width: entry.baseWidth,
+        height: entry.baseHeight
+      }
+      const pos = clampPinPositionToArea(current.x, current.y, target.width, target.height, display.workArea)
+      entry.collapsed = false
+      entry.expandedBounds = null
+      entry.win.setMinimumSize(MIN_PIN_EDGE, MIN_PIN_EDGE)
+      entry.win.setResizable(true)
+      entry.win.setAspectRatio(target.width / Math.max(1, target.height))
+      entry.win.setBounds({
+        x: pos.x,
+        y: pos.y,
+        width: target.width,
+        height: target.height
+      })
+    }
+    this.broadcastState()
+    return this.summarizePin(entry)
+  }
+
+  rotatePin(id: string): PinnedScreenshotSummary | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    if (entry.collapsed) this.togglePinCollapsed(id)
+    const nextRot = ((entry.rotation + 90) % 360) as 0 | 90 | 180 | 270
+    entry.rotation = nextRot
+    const current = entry.win.getBounds()
+    const display = screen.getDisplayMatching(current)
+    const rotated = computeRotatedPinBounds(current, display.workArea)
+    entry.win.setAspectRatio(rotated.width / Math.max(1, rotated.height))
+    entry.win.setBounds(rotated)
+    this.broadcastState()
+    return this.summarizePin(entry)
+  }
+
+  setPinClickThrough(id: string, enabled: boolean): PinnedScreenshotSummary | null {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return null
+    entry.clickThrough = enabled
+    entry.win.setIgnoreMouseEvents(enabled, { forward: true })
+    if (enabled && entry.opacity > 0.85) {
+      entry.opacity = 0.75
+      entry.win.setOpacity(0.75)
+    }
+    this.broadcastState()
+    return this.summarizePin(entry)
+  }
+
+  focusPin(id: string): boolean {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return false
+    if (entry.clickThrough) {
+      this.setPinClickThrough(id, false)
+    }
+    if (!entry.visible) {
+      entry.visible = true
+      entry.win.show()
+    } else {
+      entry.win.show()
+    }
+    entry.win.focus()
+    this.broadcastState()
+    return true
+  }
+
+  async copyPinToClipboard(id: string): Promise<boolean> {
+    const entry = this.pins.get(id)
+    if (!entry) return false
+    return this.copyDataUrlToClipboard(entry.dataUrl)
+  }
+
+  async copyDataUrlToClipboard(dataUrl: string): Promise<boolean> {
+    try {
+      const img = nativeImage.createFromBuffer(dataUrlToBuffer(dataUrl))
+      if (img.isEmpty()) return false
+      const pngBuf = img.toPNG()
+      const blob = new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
+      await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async saveDataUrlAsPng(dataUrl: string, parentWin?: BrowserWindow | null): Promise<{ filePath: string } | null> {
+    const stamp = new Date()
+      .toISOString()
+      .replace(/[:.]/g, '-')
+      .slice(0, 19)
+    const owner = parentWin && !parentWin.isDestroyed() ? parentWin : this.deps.getMainWindow() ?? undefined
+    const opts: Electron.SaveDialogOptions = {
+      title: '保存截图',
+      defaultPath: `MarkVault-截图-${stamp}.png`,
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }]
+    }
+    const res = owner
+      ? await dialog.showSaveDialog(owner, opts)
+      : await dialog.showSaveDialog(opts)
+    if (res.canceled || !res.filePath) return null
+    fs.writeFileSync(res.filePath, dataUrlToBuffer(dataUrl))
+    return { filePath: res.filePath }
+  }
+
+  async savePinAsPng(id: string): Promise<{ filePath: string } | null> {
+    const entry = this.pins.get(id)
+    if (!entry) return null
+    return this.saveDataUrlAsPng(entry.dataUrl, entry.win)
+  }
+
+  async insertPinToActiveNote(id: string): Promise<boolean> {
+    const entry = this.pins.get(id)
+    if (!entry || !this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) return false
+    const buf = dataUrlToBuffer(entry.dataUrl)
+    const fileName = `screenshot-${Date.now()}.png`
+    const saved = await this.deps.saveAttachmentPng(buf, fileName)
+    if (!saved) return false
+    this.deps.onInsertMarkdownToMain(`\n![截图](${saved.relPath})\n`)
+    return true
+  }
+
+  editPinInWorkbench(id: string): boolean {
+    const entry = this.pins.get(id)
+    if (!entry || !this.deps.onEditInWorkbench) return false
+    this.deps.ensureMainWindow(true)
+    this.deps.onEditInWorkbench({
+      pinId: entry.id,
+      dataUrl: entry.dataUrl,
+      width: entry.baseWidth,
+      height: entry.baseHeight
+    })
+    return true
+  }
+
+  showPinContextMenu(id: string): void {
+    const entry = this.pins.get(id)
+    if (!entry || entry.win.isDestroyed()) return
+    const opacityItems = [1, 0.85, 0.7, 0.5, 0.3].map((val) => ({
+      label: `${Math.round(val * 100)}%`,
+      type: 'radio' as const,
+      checked: Math.abs(entry.opacity - val) < 0.05,
+      click: () => this.setPinOpacity(id, val)
+    }))
+    const template: Electron.MenuItemConstructorOptions[] = [
+      {
+        label: '复制图片',
+        accelerator: 'CmdOrCtrl+C',
+        click: () => void this.copyPinToClipboard(id)
+      },
+      ...(this.deps.saveAttachmentPng
+        ? [
+            {
+              label: '插入当前笔记',
+              click: () => void this.insertPinToActiveNote(id)
+            }
+          ]
+        : []),
+      {
+        label: '在工作台标注编辑…',
+        click: () => this.editPinInWorkbench(id)
+      },
+      { type: 'separator' },
+      {
+        label: `还原 100%（当前 ${Math.round(entry.zoom * 100)}%）`,
+        click: () => this.zoomPin(id, 1)
+      },
+      {
+        label: '放大 (+15%)',
+        click: () => this.zoomPin(id, entry.zoom + 0.15)
+      },
+      {
+        label: '缩小 (-15%)',
+        click: () => this.zoomPin(id, entry.zoom - 0.15)
+      },
+      {
+        label: '顺时针旋转 90°',
+        click: () => this.rotatePin(id)
+      },
+      {
+        label: '透明度',
+        submenu: opacityItems
+      },
+      {
+        label: entry.collapsed ? '展开贴图' : '折叠为缩略图',
+        click: () => this.togglePinCollapsed(id)
+      },
+      {
+        label: entry.clickThrough ? '取消鼠标穿透' : '开启鼠标穿透（不拦截点击）',
+        click: () => this.setPinClickThrough(id, !entry.clickThrough)
+      },
+      { type: 'separator' },
+      {
+        label: '保存为 PNG…',
+        accelerator: 'CmdOrCtrl+S',
+        click: () => void this.savePinAsPng(id)
+      },
+      {
+        label: '关闭此贴图',
+        accelerator: 'Escape',
+        click: () => this.closePin(id)
+      },
+      ...(this.pins.size > 1
+        ? [
+            {
+              label: `关闭全部贴图（${this.pins.size}）`,
+              click: () => this.closeAllPins()
+            }
+          ]
+        : [])
+    ]
+    const menu = Menu.buildFromTemplate(template)
+    menu.popup({ window: entry.win })
+  }
+
+  closePin(id: string): boolean {
+    const entry = this.pins.get(id)
+    if (!entry) return false
+    this.pins.delete(id)
+    if (!entry.win.isDestroyed()) {
+      entry.win.destroy()
+    }
+    this.broadcastState()
+    return true
+  }
+
+  closeAllPins(): number {
+    const entries = Array.from(this.pins.values())
+    this.pins.clear()
+    for (const entry of entries) {
+      if (!entry.win.isDestroyed()) {
+        entry.win.destroy()
+      }
+    }
+    this.broadcastState()
+    return entries.length
+  }
+
+  toggleAllPinsVisible(): boolean {
+    const active = Array.from(this.pins.values()).filter((e) => !e.win.isDestroyed())
+    if (active.length === 0) return false
+    const anyVisible = active.some((e) => e.visible)
+    for (const entry of active) {
+      entry.visible = !anyVisible
+      if (entry.visible) entry.win.showInactive()
+      else entry.win.hide()
+    }
+    this.broadcastState()
+    return !anyVisible
+  }
+
+  repositionAllPinsOnDisplayChange(): void {
+    for (const entry of this.pins.values()) {
+      if (entry.win.isDestroyed()) continue
+      const b = entry.win.getBounds()
+      const display = screen.getDisplayMatching(b)
+      const pos = clampPinPositionToArea(b.x, b.y, b.width, b.height, display.workArea)
+      entry.win.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height })
+    }
+  }
+
+  destroy(): void {
+    this.unregisterShortcuts()
+    this.cancelInteractiveCapture()
+    this.closeAllPins()
+  }
+}

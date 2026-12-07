@@ -46,6 +46,7 @@ import { resolveTagColor } from '../utils/tagColor'
 import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
+import { buildVisibleTreeItems, resolveTreeKeyAction, type TreeNavCursor } from '../utils/treeNav'
 import {
   Button,
   EmptyState,
@@ -226,7 +227,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       notesByFolder,
       folderNameById,
       subtreeNoteCounts,
-      visibleOrderedNotes
+      visibleOrderedNotes,
+      visibleTreeItems
     } = useMemo(() => {
       const folderIdSet = new Set(folders.map((f) => f.id))
       const nameMap = new Map<string, string>()
@@ -283,12 +285,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         for (const group of groupedNotes) ordered.push(...group.notes)
       }
 
+      const treeItems = isTreeView
+        ? buildVisibleTreeItems(childMap, noteMap, expandedFolders)
+        : []
+
       return {
         childrenByParent: childMap,
         notesByFolder: noteMap,
         folderNameById: nameMap,
         subtreeNoteCounts: counts,
-        visibleOrderedNotes: ordered
+        visibleOrderedNotes: ordered,
+        visibleTreeItems: treeItems
       }
     }, [folders, notes, expandedFolders, isTreeView, groupedNotes])
 
@@ -299,6 +306,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const expandFolder = useCallback((id: string) => {
       setExpandedFolders((prev) => (prev[id] === true ? prev : { ...prev, [id]: true }))
+    }, [])
+
+    const collapseFolder = useCallback((id: string) => {
+      setExpandedFolders((prev) => (prev[id] === false ? prev : { ...prev, [id]: false }))
     }, [])
 
     const allFoldersCollapsed = useMemo(
@@ -366,7 +377,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const visibleIds = useMemo(() => visibleOrderedNotes.map((note) => note.id), [visibleOrderedNotes])
     const selectedRows = visibleOrderedNotes.filter((note) => multiSelection.ids.has(note.id))
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
-    useEffect(() => setKeyboardNoteId(null), [selection])
+    const [keyboardFolderId, setKeyboardFolderId] = useState<string | null>(null)
+    useEffect(() => {
+      setKeyboardNoteId(null)
+      setKeyboardFolderId(null)
+    }, [selection])
 
     const runBatch = async (action: NoteBatchAction, rows = selectedRows) => {
       if (!rows.length || batchLock.current) return
@@ -386,6 +401,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const selectRow = (event: React.MouseEvent, id: string) => {
       scrollAreaRef.current?.focus({ preventScroll: true })
+      setKeyboardFolderId(null)
       setKeyboardNoteId(id)
       if (!isTrashView && !event.altKey && (event.metaKey || event.ctrlKey)) {
         setMultiSelection((previous) => {
@@ -440,6 +456,58 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         setMultiSelection(multi.clear())
         return
       }
+      if (isTreeView && visibleTreeItems.length > 0) {
+        if (
+          event.key === 'ArrowDown' ||
+          event.key === 'ArrowUp' ||
+          event.key === 'ArrowLeft' ||
+          event.key === 'ArrowRight'
+        ) {
+          const currentCursor: TreeNavCursor | null = keyboardFolderId
+            ? { kind: 'folder', id: keyboardFolderId }
+            : (keyboardNoteId ?? selectedNoteId)
+              ? { kind: 'note', id: (keyboardNoteId ?? selectedNoteId)! }
+              : null
+          const action = resolveTreeKeyAction(visibleTreeItems, currentCursor, event.key)
+          if (action.type !== 'none') {
+            event.preventDefault()
+            if (action.type === 'expand') {
+              expandFolder(action.folderId)
+            } else if (action.type === 'collapse') {
+              collapseFolder(action.folderId)
+            } else if (action.target.kind === 'folder') {
+              setKeyboardFolderId(action.target.id)
+              setKeyboardNoteId(null)
+              scrollAreaRef.current
+                ?.querySelector<HTMLElement>(`[data-folder-id="${CSS.escape(action.target.id)}"]`)
+                ?.scrollIntoView({ block: 'nearest' })
+            } else {
+              setKeyboardFolderId(null)
+              setKeyboardNoteId(action.target.id)
+              scrollAreaRef.current
+                ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(action.target.id)}"]`)
+                ?.scrollIntoView({ block: 'nearest' })
+            }
+          }
+          return
+        }
+        if (keyboardFolderId) {
+          const folder = folders.find((f) => f.id === keyboardFolderId)
+          if (!folder) return
+          if (key === 'enter' || key === ' ') {
+            event.preventDefault()
+            toggleFolderExpand(folder.id)
+          } else if ((event.shiftKey && key === 'f10') || key === 'contextmenu') {
+            event.preventDefault()
+            const row = scrollAreaRef.current?.querySelector<HTMLElement>(
+              `[data-folder-id="${CSS.escape(folder.id)}"]`
+            )
+            const bounds = row?.getBoundingClientRect()
+            if (bounds) setFolderCtxMenu({ folder, x: bounds.left + 12, y: bounds.bottom })
+          }
+          return
+        }
+      }
       const index = visibleIds.indexOf(keyboardNoteId ?? selectedNoteId ?? '')
       const current = visibleOrderedNotes[Math.max(index, 0)]
       if (!current) return
@@ -484,7 +552,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           id={`mv-note-option-${note.id}`}
           role="option"
           aria-selected={isSelected || multiSelection.ids.has(note.id)}
-          data-kb-cursor={(keyboardNoteId ?? selectedNoteId) === note.id || undefined}
+          data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
           data-note-id={note.id}
           data-selected={isSelected || multiSelection.ids.has(note.id)}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
@@ -583,6 +651,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   </div>
                 ) : (
                   <div
+                    data-folder-id={folder.id}
+                    data-kb-cursor={keyboardFolderId === folder.id || undefined}
                     onContextMenu={(e) => {
                       e.preventDefault()
                       e.stopPropagation()
@@ -621,7 +691,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         const bounds = event.currentTarget.getBoundingClientRect()
                         setFolderCtxMenu({ folder, x: bounds.left, y: bounds.bottom })
                       }}
-                      onClick={() => toggleFolderExpand(folder.id)}
+                      onClick={() => {
+                        setKeyboardFolderId(folder.id)
+                        setKeyboardNoteId(null)
+                        toggleFolderExpand(folder.id)
+                      }}
                       className="mv-keyboard-focus flex items-center flex-1 min-w-0 gap-1.5 h-full rounded-md text-left"
                     >
                       <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.75} />
@@ -756,8 +830,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       else e.currentTarget.blur()
                     } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
-                      onSelectNote(visibleOrderedNotes[0].id)
-                      scrollAreaRef.current?.focus()
+                      setKeyboardFolderId(null)
+                      setKeyboardNoteId(visibleOrderedNotes[0].id)
+                      scrollAreaRef.current?.focus({ preventScroll: true })
+                      scrollAreaRef.current
+                        ?.querySelector<HTMLElement>(
+                          `[data-note-id="${CSS.escape(visibleOrderedNotes[0].id)}"]`
+                        )
+                        ?.scrollIntoView({ block: 'nearest' })
                     } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
                       onSelectNote(visibleOrderedNotes[0].id)
@@ -960,7 +1040,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             id={`mv-note-option-${note.id}`}
           role="option"
           aria-selected={isSelected || multiSelection.ids.has(note.id)}
-          data-kb-cursor={(keyboardNoteId ?? selectedNoteId) === note.id || undefined}
+          data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
           data-note-id={note.id}
                             data-selected={isSelected || multiSelection.ids.has(note.id)}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}

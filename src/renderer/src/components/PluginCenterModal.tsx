@@ -1,16 +1,10 @@
 import { Select } from '../ui'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
-  Braces,
   Check,
-  Clock,
-  Code,
-  Database,
   Download,
-  FileText,
   FolderOpen,
   Globe,
-  Hash,
   Link2,
   Pin,
   Play,
@@ -19,8 +13,6 @@ import {
   RefreshCw,
   Search,
   Sparkles,
-  Table as TableIcon,
-  Terminal,
   Trash2,
   Upload,
   Wand2
@@ -34,6 +26,7 @@ import type {
 } from '@shared/types'
 import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, Switch } from '../ui'
 import { executeTransformPlugin, OFFICIAL_PLUGIN_CATALOG } from '../utils/pluginRuntime'
+import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
@@ -58,28 +51,7 @@ interface PluginCenterModalProps {
 }
 
 export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): React.ReactNode {
-  switch (icon) {
-    case 'braces':
-      return <Braces className={className} strokeWidth={2} />
-    case 'database':
-      return <Database className={className} strokeWidth={2} />
-    case 'code':
-      return <Code className={className} strokeWidth={2} />
-    case 'hash':
-      return <Hash className={className} strokeWidth={2} />
-    case 'clock':
-      return <Clock className={className} strokeWidth={2} />
-    case 'table':
-      return <TableIcon className={className} strokeWidth={2} />
-    case 'terminal':
-      return <Terminal className={className} strokeWidth={2} />
-    case 'file-text':
-      return <FileText className={className} strokeWidth={2} />
-    case 'sparkles':
-      return <Sparkles className={className} strokeWidth={2} />
-    default:
-      return <Wand2 className={className} strokeWidth={2} />
-  }
+  return <PluginIcon icon={icon} className={className} colored={false} />
 }
 
 function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cls: string } {

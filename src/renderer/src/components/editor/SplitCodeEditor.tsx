@@ -3,8 +3,8 @@ import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
-import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
-import type { SelectionAiPayload } from './RichMarkdownEditor'
+import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
+import type { SelectionAiPayload, SelectionPluginPayload } from './RichMarkdownEditor'
 import { rememberPrefItem } from '../../utils/prefs'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import { createSlashCommands, type SlashCommandItem, type SlashRecipe } from './slashCommands'
@@ -19,6 +19,9 @@ export interface SplitCodeEditorHandle {
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
+  getSelection: () => { text: string; from: number; to: number } | null
+  getScrollRatio: () => number
+  setScrollRatio: (ratio: number) => void
   jumpToLine: (lineZeroBased: number) => void
 }
 
@@ -26,11 +29,14 @@ interface SplitCodeEditorProps {
   note: Note
   isDark: boolean
   previewRef: React.RefObject<HTMLDivElement | null>
+  selectionPlugins?: SelectionPluginOption[]
   onOpenTableModal: () => void
   onPickImage: (replaceFrom?: number, replaceTo?: number) => void
   onChangeContent: (contentMd: string) => void
   onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
+  onPluginWithSelection?: (payload: SelectionPluginPayload) => void
+  onOpenPluginCenter?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -40,11 +46,14 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       note,
       isDark,
       previewRef,
+      selectionPlugins = [],
       onOpenTableModal,
       onPickImage,
       onChangeContent,
       onAiRecipe,
       onAskAiWithSelection,
+      onPluginWithSelection,
+      onOpenPluginCenter,
       onToast
     },
     ref
@@ -141,6 +150,29 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           })
           view.focus()
         },
+        getSelection: () => {
+          const view = viewRef.current
+          if (!view) return null
+          const { from, to } = view.state.selection.main
+          if (from === to) return null
+          const text = view.state.sliceDoc(from, to).trim()
+          return text ? { text, from, to } : null
+        },
+        getScrollRatio: () => {
+          const scroller = viewRef.current?.scrollDOM
+          if (!scroller) return 0
+          const max = scroller.scrollHeight - scroller.clientHeight
+          return max > 0 ? Math.max(0, Math.min(1, scroller.scrollTop / max)) : 0
+        },
+        setScrollRatio: (ratio) => {
+          const scroller = viewRef.current?.scrollDOM
+          if (!scroller) return
+          const clamped = Math.max(0, Math.min(1, ratio))
+          requestAnimationFrame(() => {
+            const max = scroller.scrollHeight - scroller.clientHeight
+            if (max > 0) scroller.scrollTop = Math.round(max * clamped)
+          })
+        },
         jumpToLine: (lineZeroBased) => {
           const view = viewRef.current
           if (!view) return
@@ -162,8 +194,23 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
         />
         <SelectionBubble
           position={slashMenu ? null : selectionBubble}
+          plugins={selectionPlugins}
           onLinePrefix={cmLinePrefix}
           onWrap={cmWrap}
+          onOpenPluginCenter={onOpenPluginCenter}
+          onPluginAction={
+            onPluginWithSelection
+              ? (pluginId: string) => {
+                  const view = viewRef.current
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  const text = view.state.sliceDoc(from, to).trim()
+                  if (!text) return
+                  setSelectionBubble(null)
+                  onPluginWithSelection({ pluginId, text, from, to })
+                }
+              : undefined
+          }
           onAiAction={
             onAskAiWithSelection
               ? (action: SelectionAiAction) => {

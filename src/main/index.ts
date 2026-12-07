@@ -17,6 +17,7 @@ import {
   protocol,
   safeStorage,
   screen,
+  session,
   shell,
   Tray
 } from 'electron'
@@ -34,6 +35,7 @@ import type {
   GitConfigUpdate,
   ImportProgress,
   ImportResult,
+  MemoryReleaseMode,
   NoteQueryFilter,
   NoteUpdatePatch,
   NotificationPreferences,
@@ -47,7 +49,9 @@ import type {
 } from '../shared/types'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { MemoryManager } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
+import { ScreenshotService } from './plugins/screenshotService'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -81,6 +85,15 @@ process.on('unhandledRejection', (reason) => {
   console.error('[MarkVault unhandledRejection]', reason)
 })
 
+// Windows: ensure native Action Center notifications use MarkVault identity & single-instance lock restores tray window
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.markvault.app')
+}
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) {
+  app.quit()
+}
+
 // Register custom asset protocol before app is ready so Markdown preview can securely load local Vault images
 protocol.registerSchemesAsPrivileged([
   {
@@ -99,6 +112,8 @@ let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
 let pluginStore: PluginStore
+let screenshotService: ScreenshotService | null = null
+let memoryManager: MemoryManager | null = null
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeReminderScheduler: ReminderScheduler | null = null
@@ -128,6 +143,7 @@ let focusState: FocusTimerState = {
 }
 let focusCompleteTimer: ReturnType<typeof setTimeout> | null = null
 let focusTrayTickTimer: ReturnType<typeof setInterval> | null = null
+let trayClickTimer: ReturnType<typeof setTimeout> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let lastOnlineState = true
 let isQuitting = false
@@ -330,6 +346,9 @@ function openOrUpdateFloatingAlertWindow(): void {
     }
   })
 
+  if (!isMac) {
+    alertWindow.setMenu(null)
+  }
   alertWindow.setAlwaysOnTop(true, 'floating')
   if (isMac) {
     alertWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
@@ -622,7 +641,7 @@ function buildTrayContextMenu(): Menu {
             click: () => setWidgetCompact(!widgetCompact)
           },
           {
-            label: '贴靠到顶部栏下方',
+            label: process.platform === 'darwin' ? '贴靠到顶部栏下方' : '贴靠到系统托盘旁',
             click: () => dockWidgetToTray()
           }
         ]
@@ -663,6 +682,33 @@ function buildTrayContextMenu(): Menu {
       : []),
     { type: 'separator' },
     {
+      label: '立即区域截图（标注 / 复制 / 贴屏）',
+      accelerator: screenshotService?.getConfig().capturePinShortcut || 'Alt+Shift+A',
+      click: () => void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
+    },
+    {
+      label: '剪贴板图片贴到屏幕',
+      accelerator: screenshotService?.getConfig().clipboardPinShortcut || 'Alt+Shift+V',
+      click: () => void screenshotService?.pinFromClipboard()
+    },
+    ...(screenshotService && screenshotService.getPinCount() > 0
+      ? [
+          {
+            label: '隐藏 / 显示全部贴图',
+            click: () => screenshotService?.toggleAllPinsVisible()
+          },
+          {
+            label: `关闭全部贴图（${screenshotService.getPinCount()}）`,
+            click: () => screenshotService?.closeAllPins()
+          }
+        ]
+      : []),
+    {
+      label: '管理贴图与快捷键…',
+      click: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager')
+    },
+    { type: 'separator' },
+    {
       label: enabledPlugins.length > 0 ? `插件（${enabledPlugins.length}）` : '插件',
       enabled: false
     },
@@ -699,6 +745,20 @@ function buildTrayContextMenu(): Menu {
       click: () => sendToRenderer('menu:action', 'sync-now')
     },
     {
+      label: '释放内存',
+      click: () => {
+        void memoryManager?.release('deep', 'manual').then((res) => {
+          if (!res) return
+          const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(1)
+          const curMb = Math.round(res.afterBytes / (1024 * 1024))
+          sendToRenderer(
+            'menu:action',
+            `memory-released:${res.freedBytes > 512 * 1024 ? `已释放 ${freedMb} MB，当前占用 ${curMb} MB` : `已完成缓存回收，当前占用 ${curMb} MB`}`
+          )
+        })
+      }
+    },
+    {
       label: '显示主窗口',
       click: () => ensureMainWindow(true)
     },
@@ -722,14 +782,18 @@ function refreshTrayMenu(): void {
   trayReminderCounts = activeDb ? activeDb.getReminderBadgeCounts() : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
   const counts = trayReminderCounts
   updateTrayTitle()
+  const trayActionHint =
+    process.platform === 'win32'
+      ? '左键小工具 · 双击主窗口 · 右键菜单'
+      : '左键切换小工具，右键菜单'
   appTray.setToolTip(
     trayFocusBadgeText
-      ? `MarkVault · 专注计时 ${trayFocusBadgeText}（左键切换小工具，右键菜单）`
+      ? `MarkVault · 专注计时 ${trayFocusBadgeText}（${trayActionHint}）`
       : counts.dueCount > 0
-        ? `MarkVault · ${counts.dueCount} 条提醒已到期（左键切换小工具，右键菜单）`
+        ? `MarkVault · ${counts.dueCount} 条提醒已到期（${trayActionHint}）`
         : counts.pendingCount > 0
-          ? `MarkVault · ${counts.pendingCount} 条待办（左键切换小工具，右键菜单）`
-          : 'MarkVault · 左键随时呼出小工具，右键打开菜单'
+          ? `MarkVault · ${counts.pendingCount} 条待办（${trayActionHint}）`
+          : `MarkVault · ${trayActionHint}`
   )
 }
 
@@ -737,10 +801,27 @@ function setupAppTray(): void {
   if (appTray && !appTray.isDestroyed()) return
   try {
     appTray = new Tray(createMarkVaultTrayIcon())
-    // Left-click directly toggles the popover widget anchored beneath the top menu bar icon
+    // Left-click toggles the popover widget anchored near tray; on Windows debounce briefly so double-click opens main window cleanly without flashing widget
     appTray.on('click', (_event, bounds) => {
-      toggleWidgetFromTray(bounds)
+      if (process.platform === 'win32') {
+        if (trayClickTimer) clearTimeout(trayClickTimer)
+        trayClickTimer = setTimeout(() => {
+          trayClickTimer = null
+          toggleWidgetFromTray(bounds)
+        }, 220)
+      } else {
+        toggleWidgetFromTray(bounds)
+      }
     })
+    if (process.platform === 'win32') {
+      appTray.on('double-click', () => {
+        if (trayClickTimer) {
+          clearTimeout(trayClickTimer)
+          trayClickTimer = null
+        }
+        ensureMainWindow(true)
+      })
+    }
     // Right-click opens full quick-action menu without blocking instant left-click popover
     appTray.on('right-click', () => {
       if (appTray && !appTray.isDestroyed()) {
@@ -990,6 +1071,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     }
   })
 
+  if (!isMac) {
+    widgetWindow.setMenu(null)
+  }
   if (isMac && saved.alwaysOnTop) {
     widgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   }
@@ -1641,6 +1725,38 @@ function createWindow(): void {
 
   mainWindow.on('focus', () => {
     activeSync?.notifyWindowFocus()
+    memoryManager?.cancelBackgroundTrim()
+  })
+  mainWindow.on('show', () => {
+    memoryManager?.cancelBackgroundTrim()
+  })
+  mainWindow.on('hide', () => {
+    memoryManager?.notifyWindowBackgrounded()
+  })
+  mainWindow.on('minimize', () => {
+    memoryManager?.notifyWindowBackgrounded()
+  })
+
+  // On Windows/Linux, keep app alive in system tray when closing main window (if enabled)
+  // so global screenshot hotkeys (Alt+Shift+A / Alt+Shift+V) stay available anytime.
+  mainWindow.on('close', (event) => {
+    if (
+      !isQuitting &&
+      process.platform !== 'darwin' &&
+      screenshotService?.getConfig().keepInTrayOnClose &&
+      appTray &&
+      !appTray.isDestroyed()
+    ) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+    if (process.platform !== 'darwin' && !isQuitting) {
+      app.quit()
+    }
   })
 
   mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
@@ -1707,6 +1823,9 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
   ) {
     return true
   }
+  if (screenshotService?.isOwnedWebContents(event.sender, frame)) {
+    return true
+  }
   return false
 }
 
@@ -1731,6 +1850,16 @@ function registerIpcHandlers(): void {
   handle('app:set-device-name', (_e, name: string) => {
     configStore.setDeviceName(name)
     return configStore.getAppConfig()
+  })
+
+  handle('app:get-memory-stats', () => {
+    if (!memoryManager) throw new Error('内存管理服务尚未就绪')
+    return memoryManager.getStats()
+  })
+
+  handle('app:release-memory', (_e, mode?: MemoryReleaseMode) => {
+    if (!memoryManager) throw new Error('内存管理服务尚未就绪')
+    return memoryManager.release(mode === 'gentle' ? 'gentle' : 'deep', 'manual')
   })
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
@@ -2859,11 +2988,195 @@ function registerIpcHandlers(): void {
     await shell.openPath(pluginStore.installedDir)
     return true
   })
+
+  // Screenshot & Screen-Pin Plugin Service
+  const requireScreenshot = (): ScreenshotService => {
+    if (!screenshotService) throw new Error('截图服务尚未初始化')
+    return screenshotService
+  }
+  handle('screenshot:get-state', () => requireScreenshot().getState())
+  handle(
+    'screenshot:update-config',
+    (
+      _e,
+      patch: {
+        capturePinShortcut?: string
+        clipboardPinShortcut?: string
+        hideMainWindow?: boolean
+        keepInTrayOnClose?: boolean
+      }
+    ) => requireScreenshot().updateConfig(patch)
+  )
+  handle('screenshot:capture-region', (_e, options?: { hideMain?: boolean }) =>
+    requireScreenshot().captureRegion(options)
+  )
+  handle(
+    'screenshot:start-capture',
+    (_e, options?: { hideMain?: boolean; restoreMainAfter?: boolean; delayMs?: number }) =>
+      requireScreenshot().startInteractiveCapture(options)
+  )
+  handle('capture:get-session', (_e, sessionId?: string) =>
+    requireScreenshot().getCaptureSession(sessionId)
+  )
+  handle('capture:ready', (_e, sessionId?: string) =>
+    requireScreenshot().revealCaptureWindow(sessionId)
+  )
+  handle('capture:focus', (_e, sessionId?: string) =>
+    requireScreenshot().focusCaptureWindow(sessionId)
+  )
+  handle('capture:open-manager', (_e, sessionId?: string) =>
+    requireScreenshot().openManagerFromCapture(sessionId)
+  )
+  handle('capture:cancel', (_e, sessionId?: string) =>
+    requireScreenshot().cancelInteractiveCapture(sessionId)
+  )
+  handle('capture:complete', (_e, input: import('../shared/types').CaptureCompleteInput) =>
+    requireScreenshot().completeInteractiveCapture(input)
+  )
+  handle('capture:copy-text', (_e, text: string) =>
+    requireScreenshot().copyTextToClipboard(text)
+  )
+  handle('screenshot:capture-region-and-pin', (_e, options?: { hideMain?: boolean }) =>
+    requireScreenshot().captureRegionAndPin(options)
+  )
+  handle('screenshot:capture-clipboard', () => requireScreenshot().captureFromClipboard())
+  handle('screenshot:pin-clipboard', () => requireScreenshot().pinFromClipboard())
+  handle(
+    'screenshot:pin-image',
+    (_e, input: { dataUrl: string; width?: number; height?: number; updatePinId?: string }) =>
+      requireScreenshot().pinImage(input)
+  )
+  handle('screenshot:copy-data-url', (_e, dataUrl: string) =>
+    requireScreenshot().copyDataUrlToClipboard(dataUrl)
+  )
+  handle('screenshot:save-data-url', (_e, dataUrl: string) =>
+    requireScreenshot().saveDataUrlAsPng(dataUrl)
+  )
+  handle('screenshot:clear-history', () => requireScreenshot().clearHistory())
+  handle('pin:get-detail', (_e, id: string) => requireScreenshot().getPinDetail(id))
+  handle('pin:zoom', (_e, id: string, zoom: number) => requireScreenshot().zoomPin(id, zoom))
+  handle('pin:set-opacity', (_e, id: string, opacity: number) =>
+    requireScreenshot().setPinOpacity(id, opacity)
+  )
+  handle('pin:toggle-collapsed', (_e, id: string) => requireScreenshot().togglePinCollapsed(id))
+  handle('pin:rotate', (_e, id: string) => requireScreenshot().rotatePin(id))
+  handle('pin:set-click-through', (_e, id: string, enabled: boolean) =>
+    requireScreenshot().setPinClickThrough(id, enabled)
+  )
+  handle('pin:focus', (_e, id: string) => requireScreenshot().focusPin(id))
+  handle('pin:copy', (_e, id: string) => requireScreenshot().copyPinToClipboard(id))
+  handle('pin:save', (_e, id: string) => requireScreenshot().savePinAsPng(id))
+  handle('pin:insert-to-note', (_e, id: string) => requireScreenshot().insertPinToActiveNote(id))
+  handle('pin:edit-in-workbench', (_e, id: string) => requireScreenshot().editPinInWorkbench(id))
+  handle('pin:show-context-menu', (_e, id: string) => {
+    requireScreenshot().showPinContextMenu(id)
+    return true
+  })
+  handle('pin:close', (_e, id: string) => requireScreenshot().closePin(id))
+  handle('pin:close-all', () => requireScreenshot().closeAllPins())
+  handle('pin:toggle-all-visible', () => requireScreenshot().toggleAllPinsVisible())
+  ipcMain.on('pin:move', (e, id: string, x: number, y: number) => {
+    if (!isAppRenderer(e)) return
+    screenshotService?.movePinWindow(id, x, y)
+  })
+}
+
+if (gotSingleInstanceLock) {
+  app.on('second-instance', () => {
+    ensureMainWindow(true)
+  })
 }
 
 app.whenReady().then(() => {
+  if (!gotSingleInstanceLock) return
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
   pluginStore = new PluginStore(app.getPath('userData'))
+  screenshotService = new ScreenshotService({
+    userDataDir: app.getPath('userData'),
+    preloadPath: path.join(__dirname, '../preload/index.js'),
+    getRendererEntryUrl: () => rendererEntryUrl,
+    getMainWindow: () => mainWindow,
+    ensureMainWindow: (focus = true) => {
+      ensureMainWindow(focus)
+    },
+    onStateChanged: () => refreshTrayMenu(),
+    hasActiveVault: () => Boolean(activeDb),
+    saveAttachmentPng: async (buf, fileName) => {
+      if (!activeDb) return null
+      return runDbWrite(() => {
+        const att = requireDb().saveAttachmentBuffer(buf, fileName, 'image/png')
+        activeSync?.notifyLocalChange()
+        return { relPath: att.relPath }
+      })
+    },
+    onInsertMarkdownToMain: (markdown) => {
+      const win = ensureMainWindow(true)
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('screenshot:insert-markdown', markdown)
+      }
+    },
+    onEditInWorkbench: (payload) => {
+      const win = ensureMainWindow(true)
+      if (!win || win.isDestroyed()) return
+      const deliver = () => {
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('screenshot:edit-in-workbench', payload)
+        }
+      }
+      if (win.webContents.isLoading()) {
+        win.webContents.once('did-finish-load', () => setTimeout(deliver, 260))
+      } else {
+        deliver()
+      }
+    },
+    onOpenManager: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager')
+  })
+
+  memoryManager = new MemoryManager({
+    getAppMetrics: () =>
+      app.getAppMetrics().map((m) => ({
+        type: m.type,
+        workingSetSizeKb: m.memory?.workingSetSize ?? 0,
+        privateBytesKb: m.memory?.privateBytes
+      })),
+    getProcessMemoryUsage: () => process.memoryUsage(),
+    getWindowCount: () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
+    getScreenshotMemoryStats: () =>
+      screenshotService?.getMemoryStats() ?? {
+        historyCount: 0,
+        historyBytes: 0,
+        activePinCount: 0
+      },
+    reclaimDatabaseMemory: () => (activeDb ? activeDb.reclaimMemory() : 0),
+    clearSessionCaches: async (deep) => {
+      await session.defaultSession.clearCache()
+      if (deep) {
+        await session.defaultSession.clearCodeCaches({})
+      }
+    },
+    destroyIdleAuxWindows: () => {
+      let destroyed = false
+      if (!widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
+        if (widgetIdleTimer) {
+          clearTimeout(widgetIdleTimer)
+          widgetIdleTimer = null
+        }
+        widgetWindow.destroy()
+        destroyed = true
+      }
+      if (floatingAlertQueue.length === 0 && alertWindow && !alertWindow.isDestroyed()) {
+        alertWindow.destroy()
+        destroyed = true
+      }
+      return destroyed
+    },
+    trimScreenshotHistory: (maxItems) =>
+      screenshotService?.trimHistoryForMemoryPressure(maxItems) ?? 0,
+    notifyRendererTrim: (mode) => {
+      sendToAllWindows('app:memory-trim', mode)
+    }
+  })
+  memoryManager.start()
   nativeTheme.themeSource = configStore.getAppConfig().theme
 
   // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
@@ -2914,21 +3227,30 @@ app.whenReady().then(() => {
   setupAppTray()
 
   registerWidgetShortcut(configStore.getWidgetBounds().shortcut)
+  screenshotService.registerShortcuts()
+  refreshTrayMenu()
   const repositionWidget = () => {
+    screenshotService?.repositionAllPinsOnDisplayChange()
     if (!widgetWindow || widgetWindow.isDestroyed()) return
     const bounds = widgetWindow.getBounds()
     const position = clampWidgetPosition(bounds.x, bounds.y, bounds.width, bounds.height)
     beginWidgetTransitionGuard()
-    widgetWindow.setPosition(position.x, position.y)
+    widgetWindow.setBounds({
+      x: position.x,
+      y: position.y,
+      width: bounds.width,
+      height: bounds.height
+    })
     configStore.updateWidgetBounds(position)
   }
   screen.on('display-removed', repositionWidget)
   screen.on('display-metrics-changed', repositionWidget)
 
-  // System wake & unlock triggers (B2 + missed reminders catch-up)
+  // System wake & unlock triggers (B2 + missed reminders catch-up + pressure trim check)
   powerMonitor.on('resume', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
+    void memoryManager?.checkPressureAndTrim('resume')
   })
   powerMonitor.on('unlock-screen', () => {
     activeSync?.notifySystemResume()
@@ -3001,7 +3323,13 @@ app.on('before-quit', (event) => {
   }
   isQuitting = true
   clearFocusTimers()
+  if (trayClickTimer) {
+    clearTimeout(trayClickTimer)
+    trayClickTimer = null
+  }
   closeFloatingAlertWindow()
+  memoryManager?.stop()
+  screenshotService?.destroy()
   if (onlineWatcherTimer) {
     clearInterval(onlineWatcherTimer)
     onlineWatcherTimer = null
@@ -3010,6 +3338,12 @@ app.on('before-quit', (event) => {
 })
 
 app.on('will-quit', () => {
+  if (trayClickTimer) {
+    clearTimeout(trayClickTimer)
+    trayClickTimer = null
+  }
+  memoryManager?.stop()
+  screenshotService?.destroy()
   globalShortcut.unregisterAll()
   if (appTray && !appTray.isDestroyed()) {
     appTray.destroy()

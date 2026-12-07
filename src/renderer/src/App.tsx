@@ -9,6 +9,7 @@ import {
   BookmarkPlus,
   Braces,
   CalendarDays,
+  Camera,
   CheckSquare,
   CircleHelp,
   Code2,
@@ -21,6 +22,7 @@ import {
   Moon,
   PenLine,
   PictureInPicture2,
+  Pin,
   Puzzle,
   RefreshCw,
   Settings,
@@ -38,7 +40,12 @@ import type {
   PluginManifest
 } from '@shared/types'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
-import { MarkdownEditor, type EditorViewMode } from './components/MarkdownEditor'
+import {
+  MarkdownEditor,
+  type EditorSelectionTarget,
+  type EditorViewMode,
+  type MarkdownEditorHandle
+} from './components/MarkdownEditor'
 import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
@@ -47,7 +54,7 @@ import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
-import { useHotkeys, isWorkspaceOverlayOpen } from './hooks/useHotkeys'
+import { useHotkeys, isWorkspaceOverlayOpen, isConfirmDialogOpen } from './hooks/useHotkeys'
 import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
 import { hasOpenPortalMenu } from './ui/Menu'
@@ -57,6 +64,7 @@ import type { NoteBatchAction } from './components/UnifiedSidebar'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
+import type { ScreenshotEditPayload } from './components/ScreenshotPluginModal'
 import type { NoteTemplate } from './data/templates'
 import { useVault, type NavSelection } from './hooks/useVault'
 import { useNoteAutosave } from './hooks/useNoteAutosave'
@@ -103,6 +111,9 @@ const SqlEscapePluginModal = lazy(() =>
 )
 const DevToolboxPluginModal = lazy(() =>
   import('./components/DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
+)
+const ScreenshotPluginModal = lazy(() =>
+  import('./components/ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
 const TransformPluginRunnerModal = lazy(() =>
   import('./components/TransformPluginRunnerModal').then((m) => ({
@@ -167,11 +178,32 @@ export default function App() {
   pluginsRef.current = plugins
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
   const [jsonToolOpen, setJsonToolOpen] = useState(false)
-  const [jsonToolInitialText, setJsonToolInitialText] = useState<string | null>(null)
+  const [pluginInput, setPluginInput] = useState<{
+    text: string
+    target?: EditorSelectionTarget
+  } | null>(null)
   const [sqlEscapeOpen, setSqlEscapeOpen] = useState(false)
   const [devToolboxOpen, setDevToolboxOpen] = useState(false)
+  const [screenshotOpen, setScreenshotOpen] = useState(false)
+  const [screenshotEditPayload, setScreenshotEditPayload] = useState<ScreenshotEditPayload | null>(
+    null
+  )
   const [activeTransformPluginId, setActiveTransformPluginId] = useState<string | null>(null)
   const [activeWebPluginId, setActiveWebPluginId] = useState<string | null>(null)
+  const editorHandleRef = useRef<MarkdownEditorHandle | null>(null)
+  const pluginInputRef = useRef(pluginInput)
+  pluginInputRef.current = pluginInput
+  const searchOpenRef = useRef(searchOpen)
+  searchOpenRef.current = searchOpen
+  const anyPluginModalOpenRef = useRef(false)
+  anyPluginModalOpenRef.current =
+    pluginCenterOpen ||
+    jsonToolOpen ||
+    sqlEscapeOpen ||
+    devToolboxOpen ||
+    screenshotOpen ||
+    Boolean(activeTransformPluginId) ||
+    Boolean(activeWebPluginId)
   const [openTabs, setOpenTabs] = useState<OpenNoteTab[]>([])
   const [, setPinnedTabs] = usePref('pinnedTabs')
   const [restoredTabVault, setRestoredTabVault] = useState<string | null>(null)
@@ -1108,17 +1140,19 @@ export default function App() {
   }, [])
   const handleOpenInsightsDefault = useCallback(() => handleOpenInsights('heatmap'), [handleOpenInsights])
   const handleOpenTasks = useCallback(() => handleOpenInsights('tasks'), [handleOpenInsights])
-  const closeAllPluginModals = useCallback(() => {
+  const closeAllPluginModals = useCallback((clearInput = false) => {
     setPluginCenterOpen(false)
     setJsonToolOpen(false)
     setSqlEscapeOpen(false)
     setDevToolboxOpen(false)
+    setScreenshotOpen(false)
     setActiveTransformPluginId(null)
     setActiveWebPluginId(null)
+    if (clearInput) setPluginInput(null)
   }, [])
 
   const handleOpenPluginCenter = useCallback(() => {
-    closeAllPluginModals()
+    closeAllPluginModals(false)
     setPluginCenterOpen(true)
   }, [closeAllPluginModals])
 
@@ -1154,7 +1188,26 @@ export default function App() {
   )
 
   const handleOpenPlugin = useCallback(
-    (pluginId: string, opts?: { initialText?: string | null }) => {
+    (
+      pluginId: string,
+      opts?: { initialText?: string | null; selectionTarget?: EditorSelectionTarget | null }
+    ) => {
+      const resolveIncomingInput = () => {
+        if (opts && 'initialText' in opts) {
+          return opts.initialText
+            ? { text: opts.initialText, target: opts.selectionTarget ?? undefined }
+            : null
+        }
+        // Keep existing selection context while hopping between plugins inside the workbench
+        if (anyPluginModalOpenRef.current) return pluginInputRef.current
+        // Auto-carry active editor selection when launching a plugin via shortcut / toolbar
+        const activeSel = editorHandleRef.current?.getSelection()
+        if (activeSel && activeSel.text.length <= 256 * 1024) {
+          return { text: activeSel.text, target: activeSel }
+        }
+        return null
+      }
+
       const openRecord = (rec: InstalledPluginRecord | undefined) => {
         if (rec && !rec.enabled) {
           toast({
@@ -1164,29 +1217,54 @@ export default function App() {
           })
           return
         }
+        const nextInput = resolveIncomingInput()
         if (pluginId === 'builtin.json-workbench') {
-          closeAllPluginModals()
-          setJsonToolInitialText(opts?.initialText ?? null)
+          closeAllPluginModals(false)
+          setPluginInput(nextInput)
           setJsonToolOpen(true)
           return
         }
         if (pluginId === 'builtin.sql-escape') {
-          closeAllPluginModals()
+          closeAllPluginModals(false)
+          setPluginInput(nextInput)
           setSqlEscapeOpen(true)
           return
         }
         if (pluginId === 'builtin.dev-toolbox') {
-          closeAllPluginModals()
+          closeAllPluginModals(false)
+          setPluginInput(nextInput)
           setDevToolboxOpen(true)
           return
         }
+        if (pluginId === 'builtin.screenshot-pin') {
+          const hadModal = anyPluginModalOpenRef.current
+          closeAllPluginModals(false)
+          void window.api
+            .startInteractiveCapture({
+              restoreMainAfter: false,
+              delayMs: hadModal ? 220 : 0
+            })
+            .then((res) => {
+              if (!res.started && res.error) {
+                toast({ kind: 'error', message: res.error })
+              }
+            })
+            .catch(() => undefined)
+          return
+        }
+        if (pluginId === 'builtin.screenshot-pin:manager') {
+          closeAllPluginModals(false)
+          setScreenshotOpen(true)
+          return
+        }
         if (rec && (rec.manifest.kind === 'transform' || rec.manifest.kind === 'script')) {
-          closeAllPluginModals()
+          closeAllPluginModals(false)
+          setPluginInput(nextInput)
           setActiveTransformPluginId(pluginId)
           return
         }
         if (rec && rec.manifest.kind === 'web-tool') {
-          closeAllPluginModals()
+          closeAllPluginModals(false)
           setActiveWebPluginId(pluginId)
         }
       }
@@ -1196,7 +1274,9 @@ export default function App() {
         existing ||
         pluginId === 'builtin.json-workbench' ||
         pluginId === 'builtin.sql-escape' ||
-        pluginId === 'builtin.dev-toolbox'
+        pluginId === 'builtin.dev-toolbox' ||
+        pluginId === 'builtin.screenshot-pin' ||
+        pluginId === 'builtin.screenshot-pin:manager'
       ) {
         openRecord(existing)
         return
@@ -1635,6 +1715,29 @@ export default function App() {
         run: handleToggleWidget
       },
       {
+        id: 'screenshot-capture-pin',
+        category: '工具与插件',
+        label: '开始区域截图（可标注 / 复制 / 贴屏）',
+        description: '框选屏幕区域，自由选择标注、复制、插入笔记或原地固定到屏幕',
+        keywords: 'screenshot snipaste pin capture 截图 贴图 固定 置顶 悬浮',
+        shortcut: formatShortcut(shortcut('screenshotPin'), mac),
+        icon: <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => void window.api.startInteractiveCapture({ restoreMainAfter: false })
+      },
+      {
+        id: 'screenshot-pin-clipboard',
+        category: '工具与插件',
+        label: '将剪贴板图片固定到屏幕',
+        description: '把当前剪贴板中的图片立即贴到屏幕置顶显示',
+        keywords: 'clipboard pin image screenshot 剪贴板 贴图 固定 图片',
+        shortcut: formatShortcut(shortcut('screenshotPinClip'), mac),
+        icon: <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: async () => {
+          const res = await window.api.pinClipboardImage()
+          if (res.error) toast({ kind: 'info', message: res.error })
+        }
+      },
+      {
         id: 'reopen-tab', category: '笔记与编辑', label: '重新打开已关闭标签页',
         description: '恢复最近关闭的笔记标签及位置', keywords: 'reopen tab 重新打开 恢复 标签页',
         shortcut: formatShortcut(shortcut('tabReopen'), mac), icon: <History size={14} strokeWidth={1.75} />,
@@ -1761,6 +1864,32 @@ export default function App() {
         run: openTagManager
       },
       {
+        id: 'release-memory',
+        category: '仓库与设置',
+        label: '释放内存（清理缓存与空闲进程）',
+        description: '回收 SQLite 页缓存、Chromium 缓存、图表/高亮缓存与空闲后台进程',
+        keywords: 'memory gc ram cache release free 内存 释放 清理 缓存 优化 卡顿',
+        icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => {
+          void window.api
+            .releaseMemory('deep')
+            .then((res) => {
+              const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(1)
+              const curMb = Math.round(res.afterBytes / (1024 * 1024))
+              toast({
+                kind: 'success',
+                message:
+                  res.freedBytes > 512 * 1024
+                    ? `内存释放完成：已释放 ${freedMb} MB，当前占用 ${curMb} MB`
+                    : `已完成内存与缓存回收，当前占用 ${curMb} MB`
+              })
+            })
+            .catch(() => {
+              toast({ kind: 'error', message: '释放内存失败' })
+            })
+        }
+      },
+      {
         id: 'settings',
         category: '仓库与设置',
         label: '打开偏好设置',
@@ -1862,6 +1991,16 @@ export default function App() {
   }, [vaultPath])
 
   // IPC subscriptions (vault:reloaded & native menu bar actions) — stable deps, zero keystroke churn!
+  const lastGlobalActionRef = useRef<{ action: string; at: number }>({ action: '', at: 0 })
+  const claimGlobalAction = useCallback((action: string): boolean => {
+    const now = performance.now()
+    if (lastGlobalActionRef.current.action === action && now - lastGlobalActionRef.current.at < 150) {
+      return false
+    }
+    lastGlobalActionRef.current = { action, at: now }
+    return true
+  }, [])
+
   useEffect(() => {
     const unsubReload = window.api.onVaultReloaded((payload) => {
       clearWikiPreviewCache()
@@ -1885,7 +2024,28 @@ export default function App() {
     })
 
     const unsubMenu = window.api.onMenuAction((action) => {
-      if (isWorkspaceOverlayOpen()) return
+      if (isConfirmDialogOpen()) return
+      if (!claimGlobalAction(action)) return
+      const overlayOpen = isWorkspaceOverlayOpen()
+      if (action === 'quick-search') {
+        if (!vaultPath) return
+        if (!overlayOpen || searchOpenRef.current) setSearchOpen((v) => !v)
+        return
+      }
+      const canSwitchPlugin = !overlayOpen || (anyPluginModalOpenRef.current && !hasOpenPortalMenu())
+      if (action === 'open-plugin-center') {
+        if (canSwitchPlugin) handleOpenPluginCenter()
+        return
+      }
+      if (action.startsWith('open-plugin:')) {
+        if (canSwitchPlugin) handleOpenPlugin(action.slice('open-plugin:'.length))
+        return
+      }
+      if (action.startsWith('memory-released:')) {
+        toast({ kind: 'success', message: action.slice('memory-released:'.length) })
+        return
+      }
+      if (overlayOpen) return
       if (action === 'toggle-theme') {
         void window.api.setTheme(isDarkRef.current ? 'light' : 'dark').then(setAppConfig)
         return
@@ -1899,16 +2059,8 @@ export default function App() {
         setHelpOpen(true)
         return
       }
-      if (action === 'open-plugin-center') {
-        handleOpenPluginCenter()
-        return
-      }
       if (action === 'install-plugin-file') {
         void handleInstallPluginFromFile()
-        return
-      }
-      if (action.startsWith('open-plugin:')) {
-        handleOpenPlugin(action.slice('open-plugin:'.length))
         return
       }
       // Vault-scoped menu actions must do nothing while on WelcomeScreen
@@ -1918,7 +2070,6 @@ export default function App() {
       else if (action === 'open-daily-note') void handleOpenDailyNote()
       else if (action === 'open-daily-hub') setDailyHubOpen(true)
       else if (action === 'new-from-template') setTemplatesOpen(true)
-      else if (action === 'quick-search') setSearchOpen((v) => !v)
       else if (action === 'open-settings') openSettings('general', false, false)
       else if (action === 'open-sync-logs') openSettings('sync', false, true)
       else if (action === 'sync-now') void handleSyncNow()
@@ -1943,11 +2094,18 @@ export default function App() {
       setImportProgress(progress)
     })
 
+    const unsubMemoryTrim = window.api.onMemoryTrim(() => {
+      clearMermaidCache()
+      clearCodeHighlightCache()
+      clearWikiPreviewCache()
+    })
+
     return () => {
       unsubReload()
       unsubOpenNote()
       unsubMenu()
       unsubImportProgress()
+      unsubMemoryTrim()
     }
   }, [
     vaultPath,
@@ -1966,7 +2124,8 @@ export default function App() {
     handleImportMdFolder,
     handleImportZipFolder,
     handleExportNote,
-    setViewMode
+    setViewMode,
+    claimGlobalAction
   ])
 
   const cycleTab = (step: number) => {
@@ -1976,6 +2135,10 @@ export default function App() {
     void selectNote(tabs[(Math.max(0, index) + step + tabs.length) % tabs.length].id)
   }
   const nonMac = () => appConfig?.platform !== 'darwin'
+  const canSwitchPluginHotkey = () =>
+    nonMac() &&
+    !isConfirmDialogOpen() &&
+    (!isWorkspaceOverlayOpen() || (anyPluginModalOpenRef.current && !hasOpenPortalMenu()))
   useHotkeys([
     { id: 'home', scope: 'global', run: handleOpenHome },
     { id: 'inspector', scope: 'editor', run: () => setPref('showInspector', !getPref('showInspector')) },
@@ -1989,21 +2152,100 @@ export default function App() {
     { id: 'back', scope: 'tabs', run: handleNavBack },
     { id: 'forward', scope: 'tabs', run: handleNavForward },
     { id: 'listUndo', scope: 'list', when: () => !!document.activeElement?.closest('.mv-library-list') && !document.activeElement?.matches('input, textarea, [contenteditable]'), run: () => void undoStack.current.undo().catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}` })) },
-    { id: 'newNote', scope: 'global', when: nonMac, run: () => void handleCreateNote() },
-    { id: 'settings', scope: 'global', when: nonMac, run: () => openSettings('general') },
-    { id: 'search', scope: 'global', when: nonMac, run: () => setSearchOpen(true) },
-    { id: 'ai', scope: 'editor', when: nonMac, run: handleOpenAiPanel },
-    { id: 'sync', scope: 'global', when: nonMac, run: () => void handleSyncNow() },
-    { id: 'daily', scope: 'global', when: nonMac, run: () => void handleOpenDailyNote() },
-    { id: 'reminders', scope: 'global', when: nonMac, run: () => setDailyHubOpen(true) },
-    { id: 'templates', scope: 'global', when: nonMac, run: handleOpenTemplates },
-    { id: 'list', scope: 'global', when: nonMac, run: toggleSidebar },
-    { id: 'write', scope: 'editor', when: nonMac, run: () => setViewMode('edit') },
-    { id: 'source', scope: 'editor', when: nonMac, run: () => setViewMode('split') },
-    { id: 'read', scope: 'editor', when: nonMac, run: () => setViewMode('preview') },
-    { id: 'shortcuts', scope: 'global', when: nonMac, run: () => setShortcutsOpen(true) },
-    { id: 'escapeFocus', scope: 'editor', when: () => focusMode && !document.activeElement?.matches('input, textarea'), run: () => setFocusMode(false) }
+    { id: 'newNote', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('new-note')) void handleCreateNote() } },
+    { id: 'settings', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-settings')) openSettings('general') } },
+    { id: 'search', scope: 'global', allowInOverlay: true, when: () => nonMac() && !isConfirmDialogOpen() && (!isWorkspaceOverlayOpen() || searchOpenRef.current), run: () => { if (claimGlobalAction('quick-search')) setSearchOpen((v) => !v) } },
+    { id: 'plugins', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin-center')) handleOpenPluginCenter() } },
+    { id: 'json', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.json-workbench')) handleOpenPlugin('builtin.json-workbench') } },
+    { id: 'sql', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.sql-escape')) handleOpenPlugin('builtin.sql-escape') } },
+    { id: 'toolbox', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.dev-toolbox')) handleOpenPlugin('builtin.dev-toolbox') } },
+    { id: 'screenshot', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.screenshot-pin')) handleOpenPlugin('builtin.screenshot-pin') } },
+    { id: 'ai', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('toggle-ai')) handleOpenAiPanel() } },
+    { id: 'sync', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('sync-now')) void handleSyncNow() } },
+    { id: 'daily', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-daily-note')) void handleOpenDailyNote() } },
+    { id: 'reminders', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
+    { id: 'templates', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('new-from-template')) handleOpenTemplates() } },
+    { id: 'list', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('toggle-zen')) toggleSidebar() } },
+    { id: 'write', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-edit')) setViewMode('edit') } },
+    { id: 'source', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-split')) setViewMode('split') } },
+    { id: 'read', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-preview')) setViewMode('preview') } },
+    { id: 'shortcuts', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-shortcuts')) setShortcutsOpen(true) } },
+    {
+      id: 'escapeFocus',
+      scope: 'editor',
+      when: () => focusMode && !document.activeElement?.matches('input, textarea'),
+      run: () => {
+        const sel = window.getSelection()
+        if (sel && !sel.isCollapsed && document.activeElement?.closest('.mv-rich-prosemirror, .cm-content')) {
+          sel.collapseToEnd()
+          return
+        }
+        setFocusMode(false)
+      }
+    }
   ], !!vaultPath)
+
+  const handleOpenPluginWithSelection = useCallback(
+    (pluginId: string, selection: EditorSelectionTarget) => {
+      handleOpenPlugin(pluginId, { initialText: selection.text, selectionTarget: selection })
+    },
+    [handleOpenPlugin]
+  )
+
+  const handleInsertPluginOutputToNote = useCallback(
+    (mdBlock: string, successMsg: string) => {
+      if (editorHandleRef.current?.insertMarkdown(mdBlock)) {
+        toast({ kind: 'success', message: successMsg })
+        return
+      }
+      commitFocusedNodeViewDraft()
+      const curr = activeNoteRef.current
+      if (!curr || curr.isDeleted) return
+      handleChangeContent(`${curr.contentMd}${mdBlock}`)
+      toast({ kind: 'success', message: successMsg })
+    },
+    [handleChangeContent, toast]
+  )
+
+  const handleReplacePluginSelectionInNote = useCallback(
+    (text: string, rawText = true) => {
+      const target = pluginInputRef.current?.target
+      if (target && editorHandleRef.current?.replaceSelection(text, target, rawText)) {
+        setPluginInput(null)
+        toast({
+          kind: 'success',
+          message: `已替换原选中文本（支持 ${formatShortcut('Mod+Z', platformRef.current === 'darwin')} 撤销）`
+        })
+        return
+      }
+      handleInsertPluginOutputToNote(`\n${text}\n`, '已插入到当前光标位置')
+    },
+    [handleInsertPluginOutputToNote, toast]
+  )
+
+  const handleClearScreenshotEditPayload = useCallback(() => {
+    setScreenshotEditPayload(null)
+  }, [])
+
+  // Subscribe to floating pin actions sent back to main window (insert into active note / open in workbench)
+  useEffect(() => {
+    const offInsert = window.api.onScreenshotInsertMarkdown((md) => {
+      if (!activeNoteRef.current || activeNoteRef.current.isDeleted) {
+        toast({ kind: 'info', message: '请先打开一篇笔记后再插入截图' })
+        return
+      }
+      handleInsertPluginOutputToNote(md, '已将屏幕贴图插入当前笔记')
+    })
+    const offEdit = window.api.onScreenshotEditInWorkbench((payload) => {
+      closeAllPluginModals(false)
+      setScreenshotEditPayload(payload)
+      setScreenshotOpen(true)
+    })
+    return () => {
+      offInsert()
+      offEdit()
+    }
+  }, [closeAllPluginModals, handleInsertPluginOutputToNote, toast])
 
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />
@@ -2049,7 +2291,7 @@ export default function App() {
   }
 
   const homeDashboard = (
-    <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} onToggleList={toggleSidebar}
+    <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} isMac={isMac} onToggleList={toggleSidebar}
             onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
             onOpenNote={handleSelectNoteCb} onAllNotes={() => handleSelectNav({ type: 'all' })}
             onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
@@ -2057,7 +2299,11 @@ export default function App() {
               await refreshVaultLists()
               await handleVaultReloaded()
               clearWikiPreviewCache()
-            }} onOpenAi={handleOpenAiPanel} />
+            }} onOpenAi={handleOpenAiPanel}
+            plugins={plugins}
+            onOpenPlugin={handleOpenPlugin}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onInstallPluginFromFile={() => void handleInstallPluginFromFile()} />
   )
 
   return (
@@ -2285,8 +2531,10 @@ export default function App() {
           onToggleAiPanel={handleToggleAiPanel}
           plugins={plugins}
           onOpenPlugin={handleOpenPlugin}
+          onOpenPluginWithSelection={handleOpenPluginWithSelection}
           onOpenPluginCenter={handleOpenPluginCenter}
           onInstallPluginFromFile={() => void handleInstallPluginFromFile()}
+          editorHandleRef={editorHandleRef}
           onOpenAiPanel={handleOpenAiPanel}
           onOpenAiSettings={handleOpenAiSettings}
           onCreateNoteFromAi={handleCreateNoteFromAi}
@@ -2429,7 +2677,7 @@ export default function App() {
             open={pluginCenterOpen}
             isMac={isMac}
             plugins={plugins}
-            onClose={() => setPluginCenterOpen(false)}
+            onClose={() => closeAllPluginModals(true)}
             onOpenPlugin={(id) => handleOpenPlugin(id)}
             onToggleEnabled={handleTogglePluginEnabled}
             onTogglePinned={handleTogglePluginPinned}
@@ -2448,18 +2696,19 @@ export default function App() {
         <Suspense fallback={null}>
           <SqlEscapePluginModal
             open={sqlEscapeOpen}
+            initialText={pluginInput?.text ?? null}
             plugins={plugins}
             hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            onClose={() => setSqlEscapeOpen(false)}
+            canReplaceSelection={Boolean(
+              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+            )}
+            onClose={() => closeAllPluginModals(true)}
             onSwitchPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) => {
-              commitFocusedNodeViewDraft()
-              const curr = activeNoteRef.current
-              if (!curr || curr.isDeleted) return
-              handleChangeContent(`${curr.contentMd}${mdBlock}`)
-              toast({ kind: 'success', message: '已将 SQL 转义结果插入当前笔记' })
-            }}
+            onInsertToNote={(mdBlock) =>
+              handleInsertPluginOutputToNote(mdBlock, '已将 SQL 转义结果插入当前光标处')
+            }
+            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
             onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
@@ -2471,18 +2720,24 @@ export default function App() {
           <TransformPluginRunnerModal
             open={Boolean(activeTransformPlugin)}
             plugin={activeTransformPlugin}
+            initialText={pluginInput?.text ?? null}
             plugins={plugins}
             hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            onClose={() => setActiveTransformPluginId(null)}
+            canReplaceSelection={Boolean(
+              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+            )}
+            onClose={() => closeAllPluginModals(true)}
             onSwitchPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) => {
-              commitFocusedNodeViewDraft()
-              const curr = activeNoteRef.current
-              if (!curr || curr.isDeleted) return
-              handleChangeContent(`${curr.contentMd}${mdBlock}`)
-              toast({ kind: 'success', message: '已将插件转换结果插入当前笔记' })
-            }}
+            onInsertToNote={(mdBlock) =>
+              handleInsertPluginOutputToNote(mdBlock, '已将插件转换结果插入当前光标处')
+            }
+            onReplaceSelection={(text) =>
+              handleReplacePluginSelectionInNote(
+                text,
+                activeTransformPlugin?.outputLanguage !== 'markdown'
+              )
+            }
             onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onExportPlugin={(id) => void handleExportPlugin(id)}
             onToast={(message, kind = 'info') => toast({ message, kind })}
@@ -2494,18 +2749,38 @@ export default function App() {
         <Suspense fallback={null}>
           <DevToolboxPluginModal
             open={devToolboxOpen}
+            initialText={pluginInput?.text ?? null}
             plugins={plugins}
             hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            onClose={() => setDevToolboxOpen(false)}
+            canReplaceSelection={Boolean(
+              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+            )}
+            onClose={() => closeAllPluginModals(true)}
             onSwitchPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) => {
-              commitFocusedNodeViewDraft()
-              const curr = activeNoteRef.current
-              if (!curr || curr.isDeleted) return
-              handleChangeContent(`${curr.contentMd}${mdBlock}`)
-              toast({ kind: 'success', message: '已插入到当前笔记' })
-            }}
+            onInsertToNote={(mdBlock) =>
+              handleInsertPluginOutputToNote(mdBlock, '已插入到当前光标处')
+            }
+            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
+            onToast={(message, kind = 'info') => toast({ message, kind })}
+          />
+        </Suspense>
+      </LazyPresence>
+
+      <LazyPresence open={screenshotOpen}>
+        <Suspense fallback={null}>
+          <ScreenshotPluginModal
+            open={screenshotOpen}
+            editPayload={screenshotEditPayload}
+            plugins={plugins}
+            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+            onClose={() => closeAllPluginModals(true)}
+            onSwitchPlugin={handleOpenPlugin}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onInsertToNote={(mdBlock) =>
+              handleInsertPluginOutputToNote(mdBlock, '已将截图插入当前光标处')
+            }
+            onClearEditPayload={handleClearScreenshotEditPayload}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
@@ -2517,7 +2792,7 @@ export default function App() {
             open={Boolean(activeWebPlugin)}
             plugin={activeWebPlugin}
             plugins={plugins}
-            onClose={() => setActiveWebPluginId(null)}
+            onClose={() => closeAllPluginModals(true)}
             onSwitchPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
           />
@@ -2528,19 +2803,19 @@ export default function App() {
         <Suspense fallback={null}>
           <JsonToolModal
             open={jsonToolOpen}
-            initialText={jsonToolInitialText}
+            initialText={pluginInput?.text ?? null}
             plugins={plugins}
             hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            onClose={() => setJsonToolOpen(false)}
+            canReplaceSelection={Boolean(
+              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+            )}
+            onClose={() => closeAllPluginModals(true)}
             onSwitchPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) => {
-              commitFocusedNodeViewDraft()
-              const curr = activeNoteRef.current
-              if (!curr || curr.isDeleted) return
-              handleChangeContent(`${curr.contentMd}${mdBlock}`)
-              toast({ kind: 'success', message: '已将 JSON 代码块插入当前笔记' })
-            }}
+            onInsertToNote={(mdBlock) =>
+              handleInsertPluginOutputToNote(mdBlock, '已将 JSON 代码块插入当前光标处')
+            }
+            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
             onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
