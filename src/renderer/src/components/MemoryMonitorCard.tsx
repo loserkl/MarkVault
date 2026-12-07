@@ -236,7 +236,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
             badge: 'bg-success-soft text-success',
             chartText: 'text-accent',
             dot: 'bg-success',
-            label: '流畅'
+            label: '正常'
           }
 
   const totalForRatio = Math.max(

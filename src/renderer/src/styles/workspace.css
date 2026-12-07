@@ -1038,6 +1038,7 @@
 .mv-home-quick-actions > button:only-child { grid-column: 1 / -1; }
 .mv-home-search { background: var(--mv-bg-subtle); color: var(--mv-text-secondary); }
 .mv-home-resume { overflow: hidden; }
+.mv-home-pinned { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 8px; }
 .mv-home-grid > .mv-card { min-width: 0; border-radius: var(--mv-radius-lg); box-shadow: none; }
 .mv-home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 .mv-home-recent { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }

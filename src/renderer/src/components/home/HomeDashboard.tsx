@@ -88,7 +88,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
       if (timer !== undefined) return
       timer = window.setTimeout(() => { timer = undefined; void reload() }, 2000)
     }
-    const stopReminders = window.api.onRemindersChanged(() => void reload())
+    const stopReminders = window.api.onRemindersChanged(schedule)
     const stopVault = window.api.onVaultReloaded(schedule)
     window.addEventListener('mv:note-saved', schedule)
     const clock = window.setInterval(() => {
@@ -225,6 +225,18 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
               <ArrowRight size={14} strokeWidth={1.75} className="shrink-0 text-tertiary" />
             </Button>}
           </div>
+          {!!pinned.length && <section className="mb-5" aria-label="已固定笔记">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <h2 className="text-footnote font-semibold text-secondary">已固定</h2>
+              {pinned.length === 8 && <Button variant="link" onClick={onAllNotes}>查看全部笔记 <ArrowRight size={13}/></Button>}
+            </div>
+            <div className="mv-home-pinned">
+              {pinned.map((note) => <Button variant="secondary" size="sm" key={note.id} className="min-w-0 justify-start" title={note.title || '无标题笔记'} onClick={() => onOpenNote(note.id)}>
+                <Pin size={13} strokeWidth={1.75} className="shrink-0 text-accent" />
+                <span className="min-w-0 truncate">{note.title || '无标题笔记'}</span>
+              </Button>)}
+            </div>
+          </section>}
           {failed && <div className="mb-4 flex items-center justify-between rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
           <div className="mv-home-grid">
             <Card title="今日日记" action={<Button variant="link" size="xs" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></Button>}>
@@ -273,7 +285,6 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
               </button>)}
             </div>
           </section>}
-          {!!pinned.length && <section className="mt-6"><h2 className="mb-3 text-headline font-semibold">已固定</h2><div className="flex flex-wrap gap-2">{pinned.map((note) => <Button variant="secondary" size="sm" type="button" key={note.id} onClick={() => onOpenNote(note.id)}><Pin size={13} className="text-accent"/>{note.title}</Button>)}</div></section>}
         </div>
       </div>
       <PortalMenu open={!!snooze} anchorEl={snooze?.anchor} onClose={() => setSnooze(null)}>

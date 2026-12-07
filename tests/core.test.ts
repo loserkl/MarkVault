@@ -51,6 +51,20 @@ afterEach(() => {
 })
 
 describe('VaultDatabase: SQLite Vault, FTS5 Chinese Search, Snapshot & Orphan Cleanup', () => {
+  it('returns bounded recent and pinned note lists independently without changing standard list ordering', () => {
+    const db = new VaultDatabase(makeTempDir('home-note-list'), 'MacBook-Pro')
+    try {
+      const first = db.createNote({ title: 'A note', contentMd: '' })
+      const pinned = db.createNote({ title: 'Z note', contentMd: '' })
+      db.updateNote(pinned.id, { isPinned: true })
+      expect(db.listNotes({ sortBy: 'title', sortDir: 'asc' })[0].id).toBe(pinned.id)
+      expect(db.listNotes({ sortBy: 'title', sortDir: 'asc', prioritizePinned: false, limit: 1 }).map((note) => note.id)).toEqual([first.id])
+      expect(db.listNotes({ pinnedOnly: true, limit: 8 }).map((note) => note.id)).toEqual([pinned.id])
+    } finally {
+      db.close()
+    }
+  })
+
   it('keeps table layout metadata in Markdown while omitting it from note and search previews', () => {
     const db = new VaultDatabase(makeTempDir('table-preview'), 'MacBook-Pro')
     const table = '| 项目 | 状态 |\n| --- | --- |\n| 客户端开发 | 完成 |'

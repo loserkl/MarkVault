@@ -41,6 +41,37 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(summary.totalWorkingSetBytes).toBe(400_000 * 1024)
   })
 
+  it('records bounded history even when the memory panel polls more frequently than the sampling interval', () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
+      const manager = new MemoryManager({
+        getAppMetrics: () => [{ type: 'Browser', workingSetSizeKb: 100_000 }],
+        getProcessMemoryUsage: () => process.memoryUsage(),
+        getWindowCount: () => 1,
+        getScreenshotMemoryStats: () => ({ historyCount: 0, historyBytes: 0, activePinCount: 0 }),
+        reclaimDatabaseMemory: () => 0,
+        clearSessionCaches: async () => undefined,
+        destroyIdleAuxWindows: () => false,
+        trimScreenshotHistory: () => 0,
+        notifyRendererTrim: () => undefined
+      })
+      manager.getStats()
+      for (let index = 0; index < 10; index++) {
+        vi.advanceTimersByTime(3000)
+        manager.getStats()
+      }
+      expect(manager.getStats().history.length).toBeGreaterThan(2)
+      for (let index = 0; index < 30; index++) {
+        vi.advanceTimersByTime(10_000)
+        manager.getStats()
+      }
+      expect(manager.getStats().history).toHaveLength(24)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('executes deep manual memory release across SQLite, Chromium caches, idle windows, screenshot buffers, and renderer caches', async () => {
     let rendererKb = 320_000
     let historyBytes = 12 * 1024 * 1024
