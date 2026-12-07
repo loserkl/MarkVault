@@ -13,7 +13,7 @@ export const Heatmap = React.memo(function Heatmap({ days }: { days: HeatmapDay[
         const color = day ? heatmapLevel(day.words, maximum) : 0
         const label = day ? `${day.dateKey} · ${day.words.toLocaleString()} 字` : '无记录'
         return <Tooltip key={day?.dateKey ?? index} label={label}>
-          <span className="mv-heatmap-cell" data-level={color} aria-label={label} />
+          <button type="button" className="mv-heatmap-cell mv-keyboard-focus" data-level={color} aria-label={label} />
         </Tooltip>
       })}
     </div>

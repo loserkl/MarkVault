@@ -1,3 +1,5 @@
+import { CloseButton, FilterChip } from '../ui'
+import { Button } from '../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command, FilePlus2, FileText, Folder as FolderIcon, Search, Tag as TagIcon, X } from 'lucide-react'
@@ -108,7 +110,7 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
   }, [html, query])
   return (
     <>
-      <h2 className="break-words text-[16px] font-bold">{note.title || '无标题笔记'}</h2>
+      <h2 className="break-words text-headline font-bold">{note.title || '无标题笔记'}</h2>
       <div className="mb-3 mt-2 flex flex-wrap items-center gap-1.5 text-caption text-tertiary">
         {folderName && <><FolderIcon size={13}/><span>{folderName}</span>·</>}
         <span>{formatRelativeTime(note.updatedAt)}</span>
@@ -331,14 +333,14 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[35%] flex-wrap gap-1 sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
           {query && <IconButton label="清空输入" onClick={clearInput}><X size={14}/></IconButton>}
-          <IconButton label="关闭" shortcut="Esc" onClick={onClose}><X size={16}/></IconButton>
+          <CloseButton onClick={onClose} />
         </div>
         <div className="flex h-8 shrink-0 items-center gap-1 border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
-          {filterOptions.map((option) => <button key={option.id} aria-pressed={filter === option.id} className={`mv-keyboard-focus rounded-full px-2.5 py-0.5 text-footnote ${filter === option.id ? 'bg-accent-soft text-accent font-medium' : 'text-secondary hover:bg-subtle'}`} onClick={() => { setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</button>)}
+          {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
         </div>
         <div className="flex min-h-0 flex-1">
           <div ref={listRef} className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-2">
-            {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <button className="underline" onClick={() => setRetry((value) => value + 1)}>重试</button></div>}
+            {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <Button variant="link" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {rows.map((item, index) => <React.Fragment key={item.key}>
@@ -360,7 +362,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           {wide && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
             {row?.kind === 'note' ? preview?.key === row.result.note.id && preview.note ? <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
               : preview?.failed ? <p className="text-danger">预览加载失败</p> : showPreviewSkeleton ? <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div> : null
-              : row?.kind === 'command' ? <><h2 className="mb-2 text-[16px] font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
+              : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
               : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
               : row?.kind === 'folder' ? <h2 className="text-headline">{folderNameById[row.folder.id] || row.folder.name}</h2>
               : row?.kind === 'create' ? <p className="text-body text-secondary">以「{row.title}」为标题创建笔记</p>

@@ -1,3 +1,5 @@
+import { Checkbox } from '../ui'
+import { IconButton } from '../ui'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Bell,
@@ -211,7 +213,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       >
         <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1">
           {/* Elevated Apple Capture Card */}
-          <div className="rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-all">
+          <div className="rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
             <input
               value={quickInput}
               onChange={(e) => {
@@ -242,31 +244,30 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   <span>· {REPEAT_LABELS[naturalParsed.repeatRule]}</span>
                 )}
                 <span className="text-secondary font-normal">（{naturalParsed.cleanTitle}）</span>
-                <button
+                <IconButton size="xs"
                   type="button"
-                  aria-label="忽略自动识别的时间"
-                  title="作为普通文本保存，不设置定时"
+                  label="忽略自动识别的时间"
+
                   onClick={() => setIgnoreNaturalTime(true)}
-                  className="ml-0.5 w-4 h-4 rounded-full hover:bg-accent/15 inline-flex items-center justify-center text-accent/80 hover:text-accent transition-colors"
+                  className="ml-0.5"
                 >
                   <X className="w-3 h-3" strokeWidth={2} />
-                </button>
+                </IconButton>
               </div>
             )}
 
             <div className="pt-2 border-t border-separator/60 flex items-center justify-between gap-2">
-              <button
+              <Button variant="secondary" size="sm"
                 type="button"
                 onClick={() => {
                   setEditingItem(null)
                   setPrefillTitle(quickInput.trim())
                   setEditorOpen(true)
                 }}
-                className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
               >
                 <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>弹窗设置时间、重复与关联笔记</span>
-              </button>
+              </Button>
 
               {quickInput.trim() ? (
                 <Button
@@ -325,25 +326,13 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`group px-3.5 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
+                    className={`group px-3.5 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
                       overdue
                         ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
                         : 'bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] hover:ring-accent/40'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => void window.api.toggleReminderDone(item.id)}
-                      className={`mt-0.5 w-[18px] h-[18px] rounded-sm border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
-                        item.isDone
-                          ? 'bg-accent border-accent text-on-accent'
-                          : overdue
-                            ? 'border-danger hover:bg-danger-soft'
-                            : 'border-separator-strong hover:border-accent'
-                      }`}
-                    >
-                      {item.isDone && <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />}
-                    </button>
+                    <Checkbox aria-label={item.isDone ? '标为未完成' : '标为已完成'} checked={item.isDone} onChange={() => void window.api.toggleReminderDone(item.id)} className="mt-0.5" />
 
                     <div
                       onClick={() => {
@@ -387,7 +376,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         )}
                         {countdown && (
                           <span
-                            className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-[11px] leading-none tabular-nums ${
+                            className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-caption leading-none tabular-nums ${
                               countdown.urgency === 'overdue'
                                 ? 'bg-danger-soft text-danger font-medium'
                                 : countdown.urgency === 'imminent'
@@ -407,17 +396,16 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                           </span>
                         )}
                         {item.noteId && (
-                          <button
+                          <Button variant="link" size="sm"
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
                               onOpenNote(item.noteId!)
                               onClose()
                             }}
-                            className="text-accent font-medium hover:underline"
                           >
                             打开关联笔记 →
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </div>
@@ -425,49 +413,47 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       {overdue && (
                         <>
-                          <button
+                          <Button variant="secondary" size="xs"
                             type="button"
                             onClick={() => {
                               void window.api.snoozeReminder(item.id, 5)
                               onToast('已延后 5 分钟再提醒', 'info')
                             }}
-                            className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
                           >
                             +5分
-                          </button>
-                          <button
+                          </Button>
+                          <Button variant="secondary" size="xs"
                             type="button"
                             onClick={() => {
                               void window.api.snoozeReminder(item.id, 15)
                               onToast('已延后 15 分钟再提醒', 'info')
                             }}
-                            className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all"
                           >
                             +15分
-                          </button>
+                          </Button>
                         </>
                       )}
                       {!item.isDone && (
-                        <button
+                        <IconButton size="sm"
                           type="button"
-                          aria-label="编辑提醒"
+                          label="编辑提醒"
                           onClick={() => {
                             setEditingItem(item)
                             setEditorOpen(true)
                           }}
-                          className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
+                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                         >
                           <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </button>
+                        </IconButton>
                       )}
-                      <button
+                      <IconButton size="sm" danger
                         type="button"
-                        aria-label="删除提醒"
+                        label="删除提醒"
                         onClick={() => void window.api.deleteReminder(item.id)}
-                        className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+                        className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                       >
                         <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
+                      </IconButton>
                     </div>
                   </div>
                 )

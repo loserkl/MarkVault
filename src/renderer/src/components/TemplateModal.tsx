@@ -1,3 +1,4 @@
+import { IconButton } from '../ui'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Sparkles, Bookmark, Search, FilePlus2, CornerDownLeft, X } from 'lucide-react'
 import type { Note } from '@shared/types'
@@ -431,7 +432,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 )}
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-all duration-200 ${
+                  className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ${
                     active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
                   }`}
                 />
@@ -453,14 +454,14 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
             className="w-full h-7 pl-8 pr-7 rounded-lg bg-subtle/80 border border-separator focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
           />
           {searchQuery && (
-            <button
+            <IconButton size="xs"
               type="button"
-              aria-label="清空模板搜索"
+              label="清空模板搜索"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-tertiary hover:text-primary"
+              className="absolute right-2 top-1/2"
             >
               <X className="w-3 h-3" strokeWidth={2} />
-            </button>
+            </IconButton>
           )}
         </div>
       </div>
@@ -474,16 +475,15 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
           {visibleTemplates.length === 0 ? (
             <div className="h-full min-h-[240px] flex flex-col items-center justify-center text-center text-footnote text-tertiary gap-1.5">
               <span>未找到匹配「{searchQuery}」的模板</span>
-              <button
+              <Button variant="link" size="xs"
                 type="button"
                 onClick={() => {
                   setSearchQuery('')
                   setActiveCategory('全部')
                 }}
-                className="text-caption text-accent hover:underline"
               >
                 查看全部模板
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mv-stagger">
@@ -496,7 +496,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                     type="button"
                     onClick={() => setSelectedId(tpl.id)}
                     onDoubleClick={() => handleUseNew(tpl)}
-                    className={`group text-left p-3 rounded-2xl mv-satin-card flex flex-col gap-2.5 transition-all ${
+                    className={`group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-2.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       isSelected ? 'ring-2 ring-accent/50 border-accent/70 bg-window' : ''
                     }`}
                   >
@@ -512,7 +512,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                           {tpl.name}
                         </span>
                         {isSelected && (
-                          <span className="text-[11px] text-accent font-medium shrink-0">
+                          <span className="text-caption text-accent font-medium shrink-0">
                             双击创建
                           </span>
                         )}
@@ -548,7 +548,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                   {selectedTemplate.tags.map((tag) => (
                     <span
                       key={tag}
-                      className="px-1.5 py-0.5 rounded-sm bg-subtle border border-separator/70 text-[11px] text-secondary"
+                      className="px-1.5 py-0.5 rounded-sm bg-subtle border border-separator/70 text-caption text-secondary"
                     >
                       #{tag}
                     </span>
@@ -558,7 +558,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
             </div>
 
             <div className="flex-1 min-h-[160px] overflow-y-auto mv-thin-scroll p-4 bg-sidebar/40">
-              <div className="text-[11px] font-medium text-tertiary uppercase tracking-wider mb-2">
+              <div className="text-caption font-medium text-tertiary uppercase tracking-wider mb-2">
                 Markdown 结构预览
               </div>
               <pre className="font-mono text-caption text-secondary whitespace-pre-wrap break-words leading-relaxed select-text">

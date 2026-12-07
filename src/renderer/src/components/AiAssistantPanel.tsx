@@ -1,3 +1,4 @@
+import { Button } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUp,
@@ -202,10 +203,10 @@ const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
           <span className="text-caption font-mono text-tertiary uppercase tracking-wider truncate">
             {lang || 'code'}
           </span>
-          <button
+          <Button variant="plain" size="xs"
             type="button"
             onClick={() => void handleCopyCode()}
-            className="text-caption text-tertiary hover:text-primary inline-flex items-center gap-1 transition-colors shrink-0"
+            className="shrink-0"
           >
             {copied ? (
               <>
@@ -218,7 +219,7 @@ const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
                 <span>复制</span>
               </>
             )}
-          </button>
+          </Button>
         </div>
         <pre className="p-3 overflow-x-auto mv-thin-scroll font-mono text-caption text-primary leading-relaxed">
           <code>{content}</code>
@@ -338,7 +339,7 @@ const AiMarkdownBody: React.FC<{ text: string; streaming?: boolean }> = React.me
                   return (
                     <div key={lIdx} className="flex items-start gap-2 pl-0.5">
                       <span
-                        className={`mt-1 w-3.5 h-3.5 rounded-[4px] border shrink-0 flex items-center justify-center ${
+                        className={`mt-1 w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
                           checked
                             ? 'bg-ink border-ink text-on-ink'
                             : 'border-separator-strong bg-window'
@@ -780,14 +781,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <span className="text-body font-semibold text-primary tracking-tight shrink-0">
             AI 助手
           </span></>}
-          <button
+          <Button variant="secondary" size="xs"
             type="button"
             onClick={onOpenSettings}
             title="点击切换模型或修改配置"
-            className="min-w-0 px-2 py-0.5 rounded-sm bg-subtle hover:bg-subtle-hover border border-separator/80 text-caption text-secondary hover:text-primary truncate transition-colors"
+            className="min-w-0 truncate"
           >
             {isConfigured ? aiConfig?.model || presetMeta?.label : '未配置模型'}
-          </button>
+          </Button>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
@@ -818,13 +819,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </span>
           </div>
           {onClearSelectionRequest && (
-            <button
+            <Button variant="link" size="xs"
               type="button"
               onClick={onClearSelectionRequest}
-              className="text-caption text-accent hover:underline shrink-0 transition-colors"
+              className="shrink-0"
             >
               切回全文
-            </button>
+            </Button>
           )}
         </div>
       ) : (
@@ -850,7 +851,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               {isContextTruncated && (
                 <span
                   title={`当前笔记共 ${noteBodyLength} 字，为控制上下文长度已截取前 ${MAX_NOTE_CONTEXT_CHARS} 字`}
-                  className="px-1.5 py-0.5 rounded bg-warning-soft text-warning text-[10px] font-medium"
+                  className="px-1.5 py-0.5 rounded-sm bg-warning-soft text-warning text-micro font-medium"
                 >
                   前 {MAX_NOTE_CONTEXT_CHARS} 字
                 </span>
@@ -880,7 +881,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <div className="py-3 space-y-5 mv-view-enter">
             {/* Satin Monochrome Centerpiece */}
             <div className="text-center space-y-2.5 pt-2">
-              <div className="w-11 h-11 rounded-2xl mv-satin-card mx-auto flex items-center justify-center text-primary">
+              <div className="w-11 h-11 rounded-xl mv-satin-card mx-auto flex items-center justify-center text-primary">
                 <Sparkles className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div className="space-y-1">
@@ -895,7 +896,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
             {/* Unconfigured Gentle Setup Card */}
             {!isConfigured && (
-              <div className="p-3.5 rounded-2xl mv-satin-card space-y-2.5">
+              <div className="p-3.5 rounded-xl mv-satin-card space-y-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <div className="text-footnote font-semibold text-primary">
@@ -906,13 +907,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                     </p>
                   </div>
                 </div>
-                <button
+                <Button variant="primary" size="md"
                   type="button"
                   onClick={onOpenSettings}
-                  className="w-full h-8 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-[0.98] transition-all"
+                  className="w-full"
                 >
                   前往配置 AI 模型
-                </button>
+                </Button>
               </div>
             )}
 
@@ -952,7 +953,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             {messages.map((msg) =>
               msg.role === 'user' ? (
                 <div key={msg.id} className="flex justify-end mv-note-enter">
-                  <div className="max-w-[88%] px-3.5 py-2.5 rounded-2xl rounded-br-md bg-subtle border border-separator/80 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                  <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
                     {msg.content}
                   </div>
                 </div>
@@ -968,22 +969,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       <div>{msg.content}</div>
                       <div className="flex items-center gap-3">
                         {msg.rawPrompt && !streamingReqId && (
-                          <button
+                          <Button variant="danger" size="xs"
                             type="button"
                             onClick={() => handleRegenerate(msg.id)}
-                            className="inline-flex items-center gap-1 text-caption font-medium text-danger hover:opacity-80"
                           >
                             <RefreshCw className="w-3 h-3" strokeWidth={2} />
                             <span>重试</span>
-                          </button>
+                          </Button>
                         )}
-                        <button
+                        <Button variant="link" size="xs"
                           type="button"
                           onClick={onOpenSettings}
-                          className="text-caption font-medium underline underline-offset-2 hover:opacity-80"
                         >
                           检查 AI 模型配置 →
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   ) : (
@@ -1005,39 +1004,35 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         onReplaceSelection &&
                         msg.selectionTarget &&
                         note?.id === msg.selectionTarget.noteId && (
-                          <button
+                          <Button variant="secondary" size="xs"
                             type="button"
                             onClick={() =>
                               onReplaceSelection(msg.content, msg.selectionTarget!)
                             }
-                            className="h-6 px-2 rounded-md bg-accent-soft hover:bg-accent/20 border border-accent/30 text-caption font-medium text-accent inline-flex items-center gap-1 transition-all active:scale-95"
                           >
                             <Replace className="w-3 h-3" strokeWidth={2} />
                             <span>替换选中</span>
-                          </button>
+                          </Button>
                         )}
                       {canInsert && (
-                        <button
+                        <Button variant="secondary" size="xs"
                           type="button"
                           onClick={() => onInsertToNote(msg.content)}
-                          className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-separator text-caption text-secondary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                         >
                           <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
                           <span>插入笔记</span>
-                        </button>
+                        </Button>
                       )}
-                      <button
+                      <Button variant="secondary" size="xs"
                         type="button"
                         onClick={() => void handleSaveAsNewNote(msg.content)}
-                        className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-separator text-caption text-secondary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                       >
                         <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
                         <span>存为新笔记</span>
-                      </button>
-                      <button
+                      </Button>
+                      <Button variant="secondary" size="xs"
                         type="button"
                         onClick={() => void handleCopy(msg.id, msg.content)}
-                        className="h-6 px-2 rounded-md bg-transparent hover:bg-subtle text-caption text-tertiary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                       >
                         {copiedId === msg.id ? (
                           <>
@@ -1050,17 +1045,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                             <span>复制</span>
                           </>
                         )}
-                      </button>
+                      </Button>
                       {msg.id === lastAssistantId && msg.rawPrompt && !streamingReqId && (
-                        <button
+                        <Button variant="secondary" size="xs"
                           type="button"
                           onClick={() => handleRegenerate(msg.id)}
                           title="使用相同提示词重新生成"
-                          className="h-6 px-2 rounded-md bg-transparent hover:bg-subtle text-caption text-tertiary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                         >
                           <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
                           <span>重写</span>
-                        </button>
+                        </Button>
                       )}
                     </div>
                   )}
@@ -1078,21 +1072,21 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             {QUICK_RECIPES.map((recipe) => {
               const Icon = recipe.icon
               return (
-                <button
+                <Button variant="secondary" size="xs"
                   key={recipe.id}
                   type="button"
                   onClick={() => handleRecipeClick(recipe)}
-                  className="h-6 px-2 rounded-md bg-window hover:bg-subtle border border-separator/80 text-caption text-secondary hover:text-primary inline-flex items-center gap-1 shrink-0 transition-colors"
+                  className="shrink-0"
                 >
                   <Icon className="w-3 h-3 opacity-80" strokeWidth={1.75} />
                   <span>{recipe.label}</span>
-                </button>
+                </Button>
               )
             })}
           </div>
         )}
 
-        <div className="rounded-2xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-all p-2.5 space-y-2 shadow-xs">
+        <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
           <textarea
             ref={inputRef}
             rows={2}
@@ -1126,24 +1120,22 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             </span>
 
             {streamingReqId ? (
-              <button
+              <Button variant="danger" size="sm"
                 type="button"
                 onClick={handleStop}
-                className="h-7 px-2.5 rounded-lg bg-danger-soft text-danger hover:bg-danger/15 text-caption font-medium inline-flex items-center gap-1 active:scale-95 transition-all"
               >
                 <Square className="w-3 h-3 fill-current" strokeWidth={2} />
                 <span>停止</span>
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button variant="primary" size="sm"
                 type="button"
                 disabled={!input.trim()}
                 aria-label="发送给 AI"
                 onClick={() => void sendPrompt(input)}
-                className="w-7 h-7 rounded-lg bg-ink hover:bg-ink-hover text-on-ink mv-btn-primary disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center active:scale-90 transition-all"
               >
                 <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
-              </button>
+              </Button>
             )}
           </div>
         </div>

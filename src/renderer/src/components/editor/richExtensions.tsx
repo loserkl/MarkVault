@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -348,7 +349,7 @@ const createCodeBlockCardView = (
     }
 
     return (
-      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-[10px] border overflow-hidden">
+      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-lg border overflow-hidden">
         {/* Clean Modern IDE Header Bar */}
         <div
           contentEditable={false}
@@ -371,7 +372,7 @@ const createCodeBlockCardView = (
               }}
             />
 
-            <span className="px-1.5 py-[1px] rounded-full bg-subtle/80 text-[10.5px] font-mono text-tertiary tabular-nums hidden sm:inline">
+            <span className="px-1.5 py-[1px] rounded-full bg-subtle/80 text-caption font-mono text-tertiary tabular-nums hidden sm:inline">
               {lineCount} 行
             </span>
           </div>
@@ -382,7 +383,7 @@ const createCodeBlockCardView = (
               normalizedLang === 'json5' ||
               (normalizedLang === 'auto' &&
                 /^[\s]*[{[]/.test(node.textContent))) && (
-              <button
+              <Button variant="secondary" size="xs"
                 type="button"
                 title="在 JSON 工具中打开交互式节点树"
                 onMouseDown={(e) => e.preventDefault()}
@@ -394,20 +395,19 @@ const createCodeBlockCardView = (
                     })
                   )
                 }}
-                className="h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium text-accent hover:bg-accent-soft transition-all active:scale-[0.94]"
               >
                 <Braces className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>节点树</span>
-              </button>
+              </Button>
             )}
 
             {isEditable && (
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 title="格式化代码 (⌥⇧F)"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleFormat}
-                className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
+                className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
                   formattedState
                     ? 'bg-success-soft text-success'
                     : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -424,10 +424,10 @@ const createCodeBlockCardView = (
                     <span>格式化</span>
                   </>
                 )}
-              </button>
+              </Button>
             )}
 
-            <button
+            <Button variant="plain" size="sm"
               type="button"
               aria-label={wordWrap ? '关闭自动换行' : '开启自动换行'}
               aria-pressed={wordWrap}
@@ -437,24 +437,24 @@ const createCodeBlockCardView = (
                 e.stopPropagation()
                 setWordWrap((v) => !v)
               }}
-              className={`h-6 w-6 inline-flex items-center justify-center rounded-md transition-all active:scale-[0.92] ${
+              className={`h-6 w-6 inline-flex items-center justify-center rounded-md transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
                 wordWrap
                   ? 'bg-accent-soft text-accent'
                   : 'text-secondary hover:bg-subtle-hover hover:text-primary'
               }`}
             >
               <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
+            </Button>
 
-            <button
+            <Button variant="plain" size="sm"
               type="button"
               aria-label="复制代码"
               title="复制代码"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleCopy}
-              className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
+              className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
                 copied
-                  ? 'bg-accent text-on-accent'
+                  ? 'bg-ink text-on-ink'
                   : 'text-secondary hover:bg-subtle-hover hover:text-primary'
               }`}
             >
@@ -469,22 +469,21 @@ const createCodeBlockCardView = (
                   <span>复制</span>
                 </>
               )}
-            </button>
+            </Button>
 
             {isEditable && (
-              <button
+              <IconButton size="xs" danger
                 type="button"
-                title="删除代码块"
-                aria-label="删除代码块"
+
+                label="删除代码块"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={(e) => {
                   e.stopPropagation()
                   deleteNode()
                 }}
-                className="h-6 w-6 inline-flex items-center justify-center rounded-md text-tertiary hover:bg-danger-soft hover:text-danger transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
+              </IconButton>
             )}
           </div>
         </div>
@@ -516,16 +515,16 @@ const createCodeBlockCardView = (
 
         {/* Whisper-thin Hover-Only Exit Pill */}
         {isEditable && (
-          <button
+          <Button variant="secondary" size="xs"
             type="button"
             contentEditable={false}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleExitBelow}
-            className="opacity-0 group-hover:opacity-100 absolute bottom-2 right-2.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-elevated/90 border border-separator-strong text-caption text-tertiary hover:text-primary shadow-sm transition-all select-none"
+            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5"
           >
             <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
             <span>⌘↵ 跳出</span>
-          </button>
+          </Button>
         )}
       </NodeViewWrapper>
     )
@@ -642,28 +641,27 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
         </div>
         {isEditable && (
           <div className="flex items-center gap-1">
-            <button
+            <IconButton size="xs"
               type="button"
-              aria-label="在提示卡片后继续编辑"
-              title="在下方继续 (⌘↵)"
+              label="在提示卡片后继续编辑"
+
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => continueAfterNode(editor, getPos())}
-              className="p-1 rounded-md text-secondary hover:bg-subtle hover:text-primary transition-colors active:scale-90"
             >
               <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
-            <button
+            </IconButton>
+            <IconButton size="xs" danger
               type="button"
-              aria-label="删除提示卡片"
+              label="删除提示卡片"
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 deleteNode()
               }}
-              className="opacity-0 group-hover:opacity-100 p-1 rounded-md text-secondary hover:bg-danger-soft hover:text-danger transition-all"
+              className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </button>
+            </IconButton>
           </div>
         )}
       </div>
@@ -797,29 +795,27 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
       >
         <div dangerouslySetInnerHTML={{ __html: renderedHtml }} />
         {isEditable && !editing && (
-          <div className="opacity-0 group-hover:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
-            <button
+          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
+            <Button variant="secondary" size="xs"
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 setEditing(true)
               }}
-              className="px-2 py-0.5 rounded-md bg-elevated border border-separator-strong text-caption text-secondary hover:text-primary shadow-sm"
             >
               编辑公式
-            </button>
-            <button
+            </Button>
+            <Button variant="danger" size="xs"
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 deleteNode()
               }}
-              className="px-2 py-0.5 rounded-md bg-elevated border border-separator-strong text-caption text-secondary hover:text-danger shadow-sm"
             >
               删除
-            </button>
+            </Button>
           </div>
         )}
       </div>
@@ -851,20 +847,18 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
           <div className="flex items-center justify-between">
             <span className="text-caption text-tertiary">支持 LaTeX 语法 · ⌘↵ 完成 · Esc 取消</span>
             <div className="flex items-center gap-1.5">
-              <button
+              <Button variant="danger" size="xs"
                 type="button"
                 onClick={() => deleteNode()}
-                className="px-2.5 py-1 rounded-md text-caption text-danger hover:bg-danger-soft"
               >
                 删除
-              </button>
-              <button
+              </Button>
+              <Button variant="primary" size="xs"
                 type="button"
                 onClick={() => finish(true)}
-                className="px-3 py-1 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium"
               >
                 完成
-              </button>
+              </Button>
             </div>
           </div>
         </div>
@@ -1131,7 +1125,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
       >
         <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
         <div className="flex items-center gap-1">
-          <button
+          <Button variant="plain" size="sm"
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -1141,9 +1135,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
                 copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
               })
             }}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
+            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
               copied
-                ? 'bg-accent text-on-accent'
+                ? 'bg-ink text-on-ink'
                 : 'text-secondary hover:bg-subtle-hover hover:text-primary'
             }`}
           >
@@ -1153,11 +1147,11 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
               <Copy className="w-3 h-3" strokeWidth={1.75} />
             )}
             <span>{copied ? '已复制' : '复制代码'}</span>
-          </button>
+          </Button>
 
           {isEditable && (
             <>
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
@@ -1167,7 +1161,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
                     setEditing(true)
                   }
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-all active:scale-[0.94] ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
                   editing
                     ? 'bg-ink text-on-ink'
                     : 'text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -1175,16 +1169,15 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
               >
                 <Pencil className="w-3 h-3" strokeWidth={1.75} />
                 <span>{editing ? '完成预览' : '编辑图表'}</span>
-              </button>
-              <button
+              </Button>
+              <IconButton size="xs" danger
                 type="button"
-                aria-label="删除流程图"
+                label="删除流程图"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => deleteNode()}
-                className="p-1 rounded-md text-tertiary hover:bg-danger-soft hover:text-danger transition-colors"
               >
                 <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
+              </IconButton>
             </>
           )}
         </div>
@@ -1237,13 +1230,12 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
           />
           <div className="flex items-center justify-between text-caption text-tertiary">
             <span>支持 flowchart / sequenceDiagram / mindmap / gantt · ⌘↵ 完成 · Esc 取消</span>
-            <button
+            <Button variant="primary" size="sm"
               type="button"
               onClick={() => finish(true)}
-              className="px-3 py-1 rounded-md bg-ink hover:bg-ink-hover text-on-ink font-medium"
             >
               完成预览
-            </button>
+            </Button>
           </div>
         </div>
       </SatinCollapse>
@@ -1323,9 +1315,9 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
         contentEditable={false}
         className="flex items-center gap-1.5 px-3 py-2 border-b border-separator/70 select-none"
       >
-        <button
+        <IconButton size="xs"
           type="button"
-          aria-label={open ? '收起详情' : '展开详情'}
+          label={open ? '收起详情' : '展开详情'}
           aria-expanded={open}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
@@ -1338,14 +1330,13 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
             }
             setOpen(!open)
           }}
-          className="w-5 h-5 flex items-center justify-center rounded-sm text-secondary hover:bg-subtle transition-colors active:scale-90"
         >
           <ChevronRight
             className="w-3.5 h-3.5 mv-chevron"
             data-open={open}
             strokeWidth={2}
           />
-        </button>
+        </IconButton>
         <input
           disabled={!isEditable}
           value={titleDraft}
@@ -1389,16 +1380,15 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
           className="flex-1 bg-transparent text-callout font-medium text-primary placeholder:text-tertiary focus:outline-none select-text"
         />
         {isEditable && (
-          <button
+          <IconButton size="xs"
             type="button"
-            aria-label="在折叠卡片后继续编辑"
-            title="在下方继续 (⌘↵)"
+            label="在折叠卡片后继续编辑"
+
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => continueAfterNode(editor, getPos())}
-            className="p-1 rounded-md text-secondary hover:bg-subtle hover:text-primary transition-colors active:scale-90"
           >
             <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
+          </IconButton>
         )}
       </div>
       <div className="mv-accordion" data-open={open} inert={!open} aria-hidden={!open}>
@@ -1556,7 +1546,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
               ) : hoverCard.preview ? (
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-[15px] font-semibold text-primary line-clamp-1">
+                    <span className="text-headline font-semibold text-primary line-clamp-1">
                       {hoverCard.preview.title}
                     </span>
                     <span className="text-caption text-tertiary tabular-nums shrink-0">
@@ -1728,7 +1718,7 @@ const createVaultImageView = (
         <span
           onMouseDown={(e) => e.preventDefault()}
           className={`${
-            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
           } mv-image-tools absolute top-2 right-2 flex max-w-full flex-wrap justify-end items-center gap-1 transition-opacity`}
         >
           {isEditable && (
@@ -1744,10 +1734,10 @@ const createVaultImageView = (
                     e.stopPropagation()
                     updateAttributes({ width: preset })
                   }}
-                  className={`px-1.5 py-0.5 rounded text-[11px] tabular-nums transition-colors ${
+                  className={`px-1.5 py-0.5 rounded-sm text-caption tabular-nums transition-colors ${
                     activeWidth === preset
-                      ? 'bg-white/25 text-white font-semibold'
-                      : 'text-hud-text/80 hover:text-white'
+                      ? 'bg-white/25 text-hud-text font-semibold'
+                      : 'text-hud-text/80 hover:text-hud-text'
                   }`}
                 >
                   {label}
@@ -1758,18 +1748,17 @@ const createVaultImageView = (
           {isEditable && <span className="inline-flex rounded-md bg-hud text-hud-text p-0.5">
             {(['left', 'center', 'right'] as const).map((value, index) => {
               const Icon = [AlignLeft, AlignCenter, AlignRight][index]
-              return <button key={value} type="button" aria-label={['图片左对齐','图片居中','图片右对齐'][index]} aria-pressed={alignment === value}
-                className={`h-6 w-6 rounded-md grid place-items-center ${alignment === value ? 'bg-accent text-on-accent' : 'hover:bg-white/10'}`}
-                onClick={(event) => { event.stopPropagation(); updateAttributes({ alignment: alignment === value ? null : value }) }}><Icon size={14}/></button>
+              return <Button variant="plain" size="sm" key={value} type="button" aria-label={['图片左对齐','图片居中','图片右对齐'][index]} aria-pressed={alignment === value}
+                className={`h-6 w-6 rounded-md grid place-items-center ${alignment === value ? 'bg-ink text-on-ink' : 'hover:bg-white/10'}`}
+                onClick={(event) => { event.stopPropagation(); updateAttributes({ alignment: alignment === value ? null : value }) }}><Icon size={14}/></Button>
             })}
           </span>}
           {isEditable && /^assets\//.test(rawSrc) && !rawSrc.split('/').some((part) => part === '..' || part === '.') && !rawSrc.includes('\\') && (
-            <button type="button" aria-label="在文件管理器中显示图片" title="在文件管理器中显示图片"
-              className="inline-flex h-7 items-center gap-1 rounded-md bg-hud px-1.5 text-hud-text"
+            <IconButton size="sm" type="button" label="在文件管理器中显示图片"
               onClick={(event) => {
                 event.stopPropagation()
                 void window.api.getAppConfig().then((config) => config.currentVaultPath ? window.api.showItemInFolder(`${config.currentVaultPath}/${rawSrc}`) : false).catch(() => undefined)
-              }}><FolderOpen size={13}/></button>
+              }}><FolderOpen size={13}/></IconButton>
           )}
           {isEditable && (
             <button
@@ -1780,7 +1769,7 @@ const createVaultImageView = (
                 setCaptionDraft(isAutoImageFilename(rawAlt) ? '' : rawAlt)
                 setEditingCaption(true)
               }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm hover:text-white"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm hover:text-hud-text"
             >
               <Pencil className="w-3 h-3" strokeWidth={1.75} />
               <span>图注</span>

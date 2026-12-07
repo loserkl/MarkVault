@@ -67,17 +67,17 @@ export function FocusTimerPill() {
   const [custom, setCustom] = useState(false)
 
   return <>
-    <button type="button" className={`mv-keyboard-focus flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
+    <Button variant="plain" size="sm" type="button" className={`mv-keyboard-focus flex h-6 shrink-0 items-center gap-1 rounded-full px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
       aria-label="专注计时器" aria-expanded={!!anchor} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
       {resting ? <Coffee size={13}/> : <Timer size={13}/>}
       <span className="tabular-nums">{state?.running || paused ? time : '开始专注'}</span>
-    </button>
+    </Button>
     <Popover label="专注计时" open={!!anchor} anchorEl={anchor} align="right" widthClass="w-[300px]" onClose={() => setAnchor(null)}>
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between text-body font-semibold">
           <span>{resting ? '休息计时' : '专注计时'}</span><span className="text-caption font-normal text-tertiary">今天完成 {completed} 轮</span>
         </div>
-        <div className="py-2 text-center text-[36px] font-semibold tabular-nums tracking-tight text-primary">{time}</div>
+        <div className="py-2 text-center text-doc-title font-semibold tabular-nums tracking-tight text-primary">{time}</div>
         <div className="grid grid-cols-2 gap-2">
           <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={15}/> : <Play size={15}/>} onClick={() => void execute(() =>
             state?.running ? window.api.pauseFocusTimer() : paused ? window.api.startFocusTimer() : window.api.startFocusTimer({ presetMinutes: work, label: '专注', logToDaily: true }))}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>

@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../ui'
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -48,7 +49,7 @@ const BubbleBtn: React.FC<{
   onClick: () => void
   children: React.ReactNode
 }> = ({ label, active, onClick, children }) => (
-  <Tooltip label={label}><button
+  <Tooltip label={label}><Button variant="plain" size="sm"
     type="button"
     aria-label={label}
     onClick={onClick}
@@ -59,7 +60,7 @@ const BubbleBtn: React.FC<{
     }`}
   >
     {children}
-  </button></Tooltip>
+  </Button></Tooltip>
 )
 
 export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
@@ -107,26 +108,24 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
           </span>
           <div className="w-px h-4 bg-separator mx-0.5" />
           {AI_SELECTION_ACTIONS.map((item) => (
-            <button
+            <Button variant="plain" size="sm"
               key={item.id}
               type="button"
               onClick={() => {
                 setAiMode(false)
                 onAiAction(item.id)
               }}
-              className="h-7 px-2.5 rounded-md text-caption font-medium text-primary hover:bg-accent-soft hover:text-accent transition-colors active:scale-95"
             >
               {item.label}
-            </button>
+            </Button>
           ))}
-          <button
+          <IconButton size="sm"
             type="button"
-            aria-label="返回格式栏"
+            label="返回格式栏"
             onClick={() => setAiMode(false)}
-            className="w-6 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </button>
+          </IconButton>
         </>
       ) : (
         <>
@@ -189,16 +188,15 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
           {onAiAction && (
             <>
               <div className="w-px h-4 bg-separator mx-0.5" />
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 title="AI 润色 / 精简 / 翻译 / 解释选中文本"
                 aria-label="AI 助手处理选中文本"
                 onClick={() => setAiMode(true)}
-                className="h-7 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium text-accent hover:bg-accent-soft transition-colors active:scale-95"
               >
                 <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
                 <span>AI</span>
-              </button>
+              </Button>
             </>
           )}
         </>

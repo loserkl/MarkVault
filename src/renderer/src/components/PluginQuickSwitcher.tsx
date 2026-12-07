@@ -1,3 +1,4 @@
+import { Button } from '../ui'
 import React, { useMemo, useRef, useState } from 'react'
 import {
   Braces,
@@ -108,12 +109,12 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
     const hasOverflow = enabledPlugins.length > quickPills.length
 
     return (
-      <div className="hidden md:inline-flex items-center p-0.5 rounded-[9px] bg-black/[0.045] dark:bg-white/[0.06] gap-0.5 shrink-0">
+      <div className="hidden md:inline-flex items-center p-0.5 rounded-lg bg-black/[0.045] dark:bg-white/[0.06] gap-0.5 shrink-0">
         {quickPills.map((rec) => {
           const isActive = rec.manifest.id === activeId
           const label = rec.manifest.shortName || rec.manifest.name
           return (
-            <button
+            <Button variant="plain" size="sm"
               key={rec.manifest.id}
               type="button"
               onClick={() => {
@@ -124,7 +125,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                   ? `当前：${rec.manifest.name}`
                   : `切换到 ${rec.manifest.name}${rec.manifest.shortcut ? ` (${rec.manifest.shortcut.replace('Mod+', '⌘')})` : ''}`
               }
-              className={`h-6 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11.5px] font-medium transition-all ${
+              className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                 isActive
                   ? 'bg-window dark:bg-elevated text-primary shadow-card'
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
@@ -132,17 +133,17 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             >
               {renderIcon(rec.manifest.icon, isActive)}
               <span className="max-w-[78px] truncate">{label}</span>
-            </button>
+            </Button>
           )
         })}
 
-        <button
+        <Button variant="plain" size="sm"
           ref={moreBtnRef}
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
           aria-expanded={menuOpen}
           title="切换其他插件或打开插件中心 (⌘⇧P)"
-          className={`h-6 px-1.5 rounded-[7px] inline-flex items-center gap-0.5 text-[11.5px] font-medium transition-all ${
+          className={`h-6 px-1.5 rounded-md inline-flex items-center gap-0.5 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
             activeId === 'plugin-center' || menuOpen
               ? 'bg-window dark:bg-elevated text-accent shadow-card'
               : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
@@ -150,13 +151,13 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
         >
           <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
           {hasOverflow && (
-            <span className="text-[10.5px] tabular-nums opacity-80">+{enabledPlugins.length - quickPills.length}</span>
+            <span className="text-caption tabular-nums opacity-80">+{enabledPlugins.length - quickPills.length}</span>
           )}
           <ChevronDown
             className={`w-3 h-3 opacity-75 transition-transform duration-150 ${menuOpen ? 'rotate-180' : ''}`}
             strokeWidth={2}
           />
-        </button>
+        </Button>
 
         <PortalMenu
           open={menuOpen}

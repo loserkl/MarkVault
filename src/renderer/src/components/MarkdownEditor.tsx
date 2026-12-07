@@ -658,7 +658,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           </div>
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
             <div className="flex flex-col items-center gap-5 mv-sheet-in">
-              <div className="mv-brand-mark w-14 h-14 rounded-2xl flex items-center justify-center" aria-hidden="true">
+              <div className="mv-brand-mark w-14 h-14 rounded-xl flex items-center justify-center" aria-hidden="true">
                 <NotebookPen className="w-7 h-7" strokeWidth={1.75} />
               </div>
               <div className="text-center space-y-2">
@@ -907,7 +907,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                     }
                   }}
                   placeholder="选择或新建标签"
-                  className="w-28 px-2 py-0.5 text-caption rounded-[5px] border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
+                  className="w-28 px-2 py-0.5 text-caption rounded-sm border border-accent bg-window text-primary focus:outline-none focus:ring-2 focus:ring-accent/20 select-text"
                 />
                 {tagPickerOptions.length > 0 && (
                   <div
@@ -957,14 +957,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 )}
               </div>
             ) : (
-              <button
+              <Button variant="plain" size="xs"
                 type="button"
                 onClick={() => setAddingTag(true)}
-                className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-caption text-tertiary hover:text-accent hover:bg-subtle/80 transition-colors"
               >
                 <Plus className="w-3 h-3" strokeWidth={1.75} />
                 <span>标签</span>
-              </button>
+              </Button>
             ))}
         </div>
       </div>

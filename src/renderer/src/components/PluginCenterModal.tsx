@@ -1,3 +1,4 @@
+import { Select } from '../ui'
 import React, { useEffect, useMemo, useState } from 'react'
 import {
   Braces,
@@ -494,7 +495,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 return (
                   <div
                     key={manifest.id}
-                    className={`p-4 rounded-[12px] border transition-all ${
+                    className={`p-4 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                       record.enabled
                         ? 'bg-window dark:bg-elevated/60 border-separator/80 shadow-card'
                         : 'bg-subtle/40 border-separator/50 opacity-70'
@@ -503,7 +504,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     <div className="flex items-start justify-between gap-4">
                       <div className="flex items-start gap-3 min-w-0">
                         <div
-                          className={`w-10 h-10 rounded-[11px] flex items-center justify-center shrink-0 ${
+                          className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
                             record.enabled
                               ? 'bg-accent-soft text-accent'
                               : 'bg-subtle text-tertiary'
@@ -515,16 +516,16 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
                             <h3 className="text-body font-semibold text-primary">{manifest.name}</h3>
-                            <span className="text-[10.5px] font-mono text-tertiary">
+                            <span className="text-caption font-mono text-tertiary">
                               v{manifest.version}
                             </span>
                             <span
-                              className={`px-1.5 py-[1px] rounded-full text-[10.5px] font-medium ${badge.cls}`}
+                              className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
                             >
                               {badge.label}
                             </span>
                             {manifest.shortcut && (
-                              <span className="px-1.5 py-[1px] rounded bg-subtle text-[10.5px] font-mono text-secondary">
+                              <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-caption font-mono text-secondary">
                                 {formatShortcut(manifest.shortcut, isMac)}
                               </span>
                             )}
@@ -597,22 +598,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {tab === 'catalog' && (
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
             {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
-            <div className="p-3.5 rounded-[12px] border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
+            <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-caption font-semibold text-primary">
                   <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
                   <span>从在线链接直接安装（支持 .mvplugin.json 与 GitHub/Boop 社区 .js 脚本）</span>
                 </div>
-                <button
+                <Button variant="link" size="xs"
                   type="button"
                   onClick={() => {
                     setCreateMode('web-tool')
                     setTab('create')
                   }}
-                  className="text-caption text-accent hover:underline font-medium"
                 >
                   + 接入任意在线 Web 工具网址
-                </button>
+                </Button>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -624,7 +624,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
                   placeholder="粘贴 GitHub / Gitee / HTTP 链接（如 https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js）"
-                  className="flex-1 min-w-0 h-8 px-3 rounded-[8px] bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="flex-1 min-w-0 h-8 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
                   variant="primary"
@@ -639,7 +639,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
               {/* Remote Registry Subscriptions */}
               <div className="pt-2 border-t border-separator/50 flex items-center gap-2 flex-wrap">
-                <span className="text-[11px] font-medium text-tertiary shrink-0">订阅线上插件源:</span>
+                <span className="text-caption font-medium text-tertiary shrink-0">订阅线上插件源:</span>
                 <input
                   type="text"
                   value={registryName}
@@ -680,11 +680,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   {registries.map((reg) => (
                     <span
                       key={reg.id}
-                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-[11px] text-secondary"
+                      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-caption text-secondary"
                     >
                       <Globe className="w-3 h-3 text-accent" strokeWidth={1.75} />
                       <span>{reg.name}</span>
-                      <button
+                      <Button variant="danger" size="sm"
                         type="button"
                         title="移除此插件源"
                         onClick={async () => {
@@ -692,10 +692,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           setRegistries(next)
                           await loadAllRegistries(next)
                         }}
-                        className="text-tertiary hover:text-danger"
                       >
                         ×
-                      </button>
+                      </Button>
                     </span>
                   ))}
                 </div>
@@ -716,18 +715,18 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       : [])
                   ] as Array<{ id: CatalogFilter; label: string }>
                 ).map((f) => (
-                  <button
+                  <Button variant="plain" size="sm"
                     key={f.id}
                     type="button"
                     onClick={() => setCatalogFilter(f.id)}
-                    className={`h-7 px-2.5 rounded-[8px] text-caption font-medium transition-colors ${
+                    className={`h-7 px-2.5 rounded-md text-caption font-medium transition-colors ${
                       catalogFilter === f.id
-                        ? 'bg-accent text-on-accent'
+                        ? 'bg-ink text-on-ink'
                         : 'bg-subtle text-secondary hover:text-primary'
                     }`}
                   >
                     {f.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
@@ -738,7 +737,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   value={catalogSearch}
                   onChange={(e) => setCatalogSearch(e.target.value)}
                   placeholder="搜索插件名称或功能…"
-                  className="w-full h-7 pl-7 pr-2.5 rounded-[8px] bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-caption text-primary focus:outline-none select-text"
+                  className="w-full h-7 pl-7 pr-2.5 rounded-md bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-caption text-primary focus:outline-none select-text"
                 />
               </div>
             </div>
@@ -752,10 +751,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-[12px] border border-separator/80 bg-window dark:bg-elevated/60 shadow-card flex flex-col justify-between gap-3"
+                    className="p-4 rounded-xl border border-separator/80 bg-window dark:bg-elevated/60 shadow-card flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-9 h-9 rounded-[10px] bg-accent-soft/80 text-accent flex items-center justify-center shrink-0">
+                      <div className="w-9 h-9 rounded-lg bg-accent-soft/80 text-accent flex items-center justify-center shrink-0">
                         {renderPluginIcon(item.icon, 'w-4 h-4')}
                       </div>
                       <div className="min-w-0 space-y-1">
@@ -764,7 +763,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             {item.name}
                           </h4>
                           <span
-                            className={`px-1.5 py-[0.5px] rounded-full text-[10px] font-medium ${badge.cls}`}
+                            className={`px-1.5 py-[0.5px] rounded-full text-micro font-medium ${badge.cls}`}
                           >
                             {badge.label}
                           </span>
@@ -776,7 +775,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     </div>
 
                     <div className="flex items-center justify-between pt-1.5 border-t border-separator/50">
-                      <span className="text-[11px] text-tertiary truncate">
+                      <span className="text-caption text-tertiary truncate">
                         v{item.version} · {sourceName}
                       </span>
 
@@ -828,31 +827,31 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => setCreateMode('transform')}
-                  className={`h-7 px-3 rounded-[8px] text-caption font-medium transition-colors ${
+                  className={`h-7 px-3 rounded-md text-caption font-medium transition-colors ${
                     createMode === 'transform'
-                      ? 'bg-accent text-on-accent'
+                      ? 'bg-ink text-on-ink'
                       : 'bg-window border border-separator/75 text-secondary hover:text-primary'
                   }`}
                 >
                   自定义文本转换插件
-                </button>
-                <button
+                </Button>
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => setCreateMode('web-tool')}
-                  className={`h-7 px-3 rounded-[8px] text-caption font-medium transition-colors inline-flex items-center gap-1 ${
+                  className={`h-7 px-3 rounded-md text-caption font-medium transition-colors inline-flex items-center gap-1 ${
                     createMode === 'web-tool'
-                      ? 'bg-accent text-on-accent'
+                      ? 'bg-ink text-on-ink'
                       : 'bg-window border border-separator/75 text-secondary hover:text-primary'
                   }`}
                 >
                   <Globe className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>接入在线 Web 工具网址</span>
-                </button>
+                </Button>
               </div>
-              <span className="text-[11px] text-tertiary">
+              <span className="text-caption text-tertiary">
                 创建后自动保存到本地插件目录并固定到顶部栏/侧边栏
               </span>
             </div>
@@ -870,7 +869,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       value={customName}
                       onChange={(e) => setCustomName(e.target.value)}
                       placeholder="如：CyberChef 编解码"
-                      className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   </label>
                   <label className="space-y-1">
@@ -880,7 +879,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       value={customShortName}
                       onChange={(e) => setCustomShortName(e.target.value)}
                       placeholder="如：CyberChef"
-                      className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   </label>
                 </div>
@@ -891,7 +890,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     value={customWebUrl}
                     onChange={(e) => setCustomWebUrl(e.target.value)}
                     placeholder="https://transform.tools/"
-                    className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
+                    className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -901,7 +900,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     value={customDesc}
                     onChange={(e) => setCustomDesc(e.target.value)}
                     placeholder="说明用途，方便搜索"
-                    className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                   />
                 </label>
                 <div className="flex items-center gap-2 pt-2">
@@ -931,7 +930,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     <span className="text-caption font-semibold text-secondary">快速套用模板</span>
                     <div className="flex items-center gap-1.5 flex-wrap">
                       {CUSTOM_TEMPLATES.map((tpl) => (
-                        <button
+                        <Button variant="plain" size="xs"
                           key={tpl.label}
                           type="button"
                           onClick={() => {
@@ -942,10 +941,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             setCustomOutputLang(tpl.outputLang)
                             setCustomStepsText(JSON.stringify(tpl.steps, null, 2))
                           }}
-                          className="h-6 px-2 rounded-md bg-subtle hover:bg-accent-soft hover:text-accent text-[11px] font-medium text-secondary transition-colors"
                         >
                           {tpl.label}
-                        </button>
+                        </Button>
                       ))}
                     </div>
                   </div>
@@ -958,7 +956,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         value={customName}
                         onChange={(e) => setCustomName(e.target.value)}
                         placeholder="如：ERP 单号转 SQL"
-                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                       />
                     </label>
                     <label className="space-y-1">
@@ -968,7 +966,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         value={customShortName}
                         onChange={(e) => setCustomShortName(e.target.value)}
                         placeholder="如：单号SQL"
-                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                       />
                     </label>
                   </div>
@@ -981,21 +979,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         value={customDesc}
                         onChange={(e) => setCustomDesc(e.target.value)}
                         placeholder="简短描述此插件的转换用途"
-                        className="w-full h-8 px-2.5 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                        className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                       />
                     </label>
                     <label className="space-y-1">
                       <span className="text-caption text-secondary">输出语言</span>
-                      <select
+                      <Select controlSize="sm"
                         value={customOutputLang}
                         onChange={(e) => setCustomOutputLang(e.target.value)}
-                        className="w-full h-8 px-2 rounded-[8px] bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none"
+
                       >
                         <option value="sql">SQL</option>
                         <option value="json">JSON</option>
                         <option value="text">纯文本</option>
                         <option value="markdown">Markdown</option>
-                      </select>
+                      </Select>
                     </label>
                   </div>
 
@@ -1006,7 +1004,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       onChange={(e) => setCustomStepsText(e.target.value)}
                       spellCheck={false}
                       rows={9}
-                      className="w-full p-2.5 rounded-[9px] bg-[var(--mv-code-card-bg)] border border-separator/80 focus:border-accent font-mono text-[12px] leading-[19px] text-primary focus:outline-none select-text"
+                      className="w-full p-2.5 rounded-lg bg-[var(--mv-code-card-bg)] border border-separator/80 focus:border-accent font-mono text-footnote leading-[19px] text-primary focus:outline-none select-text"
                     />
                   </label>
 
@@ -1034,19 +1032,19 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <div className="flex-1 min-w-0 h-full flex flex-col p-5 space-y-3 bg-list/30 dark:bg-sidebar/20">
                   <div className="text-caption font-semibold text-secondary">实时试运行预览</div>
                   <label className="flex-1 min-h-0 flex flex-col space-y-1">
-                    <span className="text-[11px] text-tertiary">测试输入</span>
+                    <span className="text-caption text-tertiary">测试输入</span>
                     <textarea
                       value={customSample}
                       onChange={(e) => setCustomSample(e.target.value)}
                       spellCheck={false}
-                      className="flex-1 min-h-[110px] w-full p-2.5 rounded-[9px] bg-window border border-separator/80 font-mono text-[12px] leading-[19px] text-primary resize-none focus:outline-none focus:border-accent select-text"
+                      className="flex-1 min-h-[110px] w-full p-2.5 rounded-lg bg-window border border-separator/80 font-mono text-footnote leading-[19px] text-primary resize-none focus:outline-none focus:border-accent select-text"
                     />
                   </label>
 
                   <div className="flex-1 min-h-0 flex flex-col space-y-1">
-                    <span className="text-[11px] text-tertiary">实时输出</span>
+                    <span className="text-caption text-tertiary">实时输出</span>
                     <div
-                      className={`flex-1 min-h-[110px] p-2.5 rounded-[9px] border font-mono text-[12px] leading-[19px] overflow-auto mv-thin-scroll whitespace-pre-wrap select-text ${
+                      className={`flex-1 min-h-[110px] p-2.5 rounded-lg border font-mono text-footnote leading-[19px] overflow-auto mv-thin-scroll whitespace-pre-wrap select-text ${
                         customPreview.ok
                           ? 'bg-[var(--mv-code-card-bg)] border-separator/80 text-primary'
                           : 'bg-danger-soft/50 border-danger/40 text-danger'

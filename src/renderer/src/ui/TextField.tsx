@@ -26,6 +26,7 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(func
 
 interface SelectProps {
   ariaLabel?: string
+  controlSize?: 'sm' | 'md'
   title?: string
   label?: string
   value?: string | number | readonly string[]
@@ -41,6 +42,7 @@ interface SelectProps {
 export const Select: React.FC<SelectProps> = ({
   label,
   ariaLabel,
+  controlSize = 'md',
   title,
   value,
   disabled,
@@ -57,9 +59,7 @@ export const Select: React.FC<SelectProps> = ({
       if (child.type === 'option') {
         const optVal = String(child.props.value ?? child.props.children ?? '')
         const optLabel =
-          typeof child.props.children === 'string' || typeof child.props.children === 'number'
-            ? String(child.props.children)
-            : optVal
+          React.Children.toArray(child.props.children).map((part) => typeof part === 'string' || typeof part === 'number' ? String(part) : '').join('') || optVal
         out.push({ value: optVal, label: optLabel })
       }
     })
@@ -75,7 +75,7 @@ export const Select: React.FC<SelectProps> = ({
         options={options}
         disabled={disabled}
         variant="field"
-        size="md"
+        size={controlSize}
         className={className}
         onChange={(nextVal) => onChange?.({ target: { value: nextVal } })}
       />

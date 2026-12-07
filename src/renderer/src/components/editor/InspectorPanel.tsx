@@ -1,3 +1,4 @@
+import { Checkbox } from '../../ui'
 import { useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Copy, Link2, X } from 'lucide-react'
@@ -146,7 +147,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
       <InfoRow label="修改时间"><Tooltip label={formatDateTime(note.updatedAt)}><span>{formatRelativeTime(note.updatedAt)}</span></Tooltip></InfoRow>
       <InfoRow label="设备">{note.updatedBy || '—'}</InfoRow>
       <InfoRow label="字数 / 阅读">{note.wordCount.toLocaleString()} 字 · 约 {readingMinutes(note.wordCount)} 分钟</InfoRow>
-      <InfoRow label="版本">{note.revision} · <button className="text-accent hover:underline" onClick={onOpenHistory}>历史版本</button></InfoRow>
+      <InfoRow label="版本">{note.revision} · <Button variant="link" size="sm" onClick={onOpenHistory}>历史版本</Button></InfoRow>
       <div className="my-2 border-t border-separator" />
       <InfoRow label="文件夹">
         {note.isDeleted ? folderOptions.find((option) => option.value === note.folderId)?.label || '根目录' :
@@ -172,7 +173,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
       <InfoRow label="提醒">
         {skeleton && <Skeleton className="h-7" />}
         {reminders.map((item) => <label key={item.id} className="mb-2 flex items-start gap-1.5">
-          <input type="checkbox" aria-label={item.title} checked={item.isDone} onChange={(event) => {
+          <Checkbox  aria-label={item.title} checked={item.isDone} onChange={(event) => {
             const done = event.target.checked
             setReminders((previous) => previous.map((reminder) => reminder.id === item.id ? { ...reminder, isDone: done } : reminder))
             void attempt(async () => {
@@ -183,7 +184,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
             })
           }} /><span className="min-w-0 flex-1"><span className="block truncate">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatDateTime(item.remindAt) : '无具体时间'}</span></span>
         </label>)}
-        {!note.isDeleted && onOpenReminder && <button className="text-caption text-accent hover:underline" onClick={onOpenReminder}>+ 为此笔记设提醒</button>}
+        {!note.isDeleted && onOpenReminder && <Button variant="link" size="xs" onClick={onOpenReminder}>+ 为此笔记设提醒</Button>}
       </InfoRow>
       <InfoRow label="写作目标">
         <input type="number" min={1} step={1} className="mv-pref-input w-full" aria-label="目标字数" placeholder="无目标" value={goal || ''} onChange={(event) => {
@@ -198,9 +199,9 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
       {!note.isDeleted && <div className="mt-3 flex flex-col items-start gap-1 border-t border-separator pt-3">
         <Button size="sm" variant="plain" onClick={() => void attempt(() => onDuplicate(note.id))}>创建副本</Button>
         {onSaveTemplate && <Button size="sm" variant="plain" onClick={() => void attempt(() => onSaveTemplate(note.id))}>存为模板</Button>}
-        <button type="button" className="mv-keyboard-focus rounded-md px-3 py-1.5 text-footnote text-danger hover:bg-danger-soft" onClick={() => void attempt(async () => {
+        <Button variant="danger" size="sm" type="button" onClick={() => void attempt(async () => {
           if (await confirm({ title: '移到废纸篓？', message: note.title, confirmText: '移到废纸篓', destructive: true })) await onDelete(note.id)
-        })}>移到废纸篓</button>
+        })}>移到废纸篓</Button>
       </div>}
     </div>
   )

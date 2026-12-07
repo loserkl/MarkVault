@@ -249,7 +249,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   diffResult.rows.length === 0 ? (
                     <div className="p-8 text-center text-footnote text-tertiary">（空白内容）</div>
                   ) : (
-                    <div className="py-2 font-mono text-[12.5px] leading-[1.68] select-text">
+                    <div className="py-2 font-mono text-body leading-[1.68] select-text">
                       {diffResult.rows.map((row, idx) => {
                         const rowCls =
                           row.kind === 'added'
@@ -269,10 +269,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                             key={idx}
                             className={`flex items-start px-3 py-0.5 ${rowCls}`}
                           >
-                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/70 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary/70 tabular-nums select-none">
                               {row.oldLineNo ?? ''}
                             </span>
-                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/70 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary/70 tabular-nums select-none">
                               {row.newLineNo ?? ''}
                             </span>
                             <span className={`w-4 shrink-0 text-center select-none ${signCls}`}>

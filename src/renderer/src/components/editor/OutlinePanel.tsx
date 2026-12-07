@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
@@ -182,7 +183,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                 大纲
               </span>
               {headings.length > 0 && (
-                <span className="px-1.5 py-[1px] rounded-full bg-subtle text-[10.5px] font-mono tabular-nums text-tertiary shrink-0">
+                <span className="px-1.5 py-[1px] rounded-full bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
                   {activeHeadingIndex >= 0
                     ? `${activeHeadingIndex + 1}/${headings.length}`
                     : headings.length}
@@ -192,7 +193,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
 
             <div className="flex items-center gap-0.5 shrink-0">
               {headings.length >= 5 && (
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => {
                     setManualSearchOpen((v) => {
@@ -207,42 +208,39 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   }}
                   aria-label="筛选大纲"
                   title="筛选大纲标题"
-                  className={`w-6 h-6 rounded-[7px] flex items-center justify-center transition-colors ${
+                  className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors ${
                     manualSearchOpen || isFiltering
                       ? 'bg-accent-soft text-accent'
                       : 'text-tertiary hover:text-primary hover:bg-subtle'
                   }`}
                 >
                   <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
+                </Button>
               )}
 
               {hasFoldable && (
-                <button
+                <Button variant="plain" size="xs"
                   type="button"
                   onClick={handleToggleFoldAll}
                   aria-label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
                   title={allFolded ? '展开全部大纲' : '一键折叠全部大纲'}
-                  className="w-6 h-6 rounded-[7px] flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-colors"
                 >
                   {allFolded ? (
                     <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
                   ) : (
                     <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
-                </button>
+                </Button>
               )}
 
               {onClose && (
-                <button
+                <IconButton size="xs"
                   type="button"
                   onClick={onClose}
-                  aria-label="收起大纲面板"
-                  title="收起大纲面板"
-                  className="w-6 h-6 rounded-[7px] flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-colors"
+                  label="收起大纲面板"
                 >
                   <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
+                </IconButton>
               )}
             </div>
           </div>
@@ -272,17 +270,17 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     }
                   }}
                   placeholder={`筛选 ${headings.length} 个标题…`}
-                  className="w-full h-7 pl-7 pr-6 rounded-[8px] bg-window/90 dark:bg-elevated/70 border border-separator/75 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="w-full h-7 pl-7 pr-6 rounded-md bg-window/90 dark:bg-elevated/70 border border-separator/75 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 {filterQuery && (
-                  <button
+                  <IconButton size="xs"
                     type="button"
-                    aria-label="清空大纲筛选"
+                    label="清空大纲筛选"
                     onClick={() => setFilterQuery('')}
-                    className="absolute right-1.5 text-tertiary hover:text-primary"
+                    className="absolute right-1.5"
                   >
                     <X className="w-3 h-3" strokeWidth={2} />
-                  </button>
+                  </IconButton>
                 )}
               </div>
             </div>
@@ -306,13 +304,12 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
           ) : visibleNodes.length === 0 ? (
             <div className="px-2.5 py-6 text-center space-y-1.5">
               <div className="text-footnote text-tertiary">未找到匹配「{filterQuery}」的章节</div>
-              <button
+              <Button variant="link" size="xs"
                 type="button"
                 onClick={() => setFilterQuery('')}
-                className="text-caption text-accent hover:underline"
               >
                 清除筛选
-              </button>
+              </Button>
             </div>
           ) : (
             <div className="space-y-0.5">
@@ -360,7 +357,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       {node.taskState !== 'none' && (
                         <span
                           aria-hidden="true"
-                          className={`mt-[2.5px] w-3.5 h-3.5 rounded-[4px] border shrink-0 flex items-center justify-center ${
+                          className={`mt-[2.5px] w-3.5 h-3.5 rounded-sm border shrink-0 flex items-center justify-center ${
                             node.taskState === 'checked'
                               ? 'bg-success/15 border-success text-success'
                               : 'border-separator-strong bg-window/90'
@@ -385,7 +382,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       </span>
 
                       {isCollapsed && node.descendantCount > 0 && (
-                        <span className="mt-[2px] px-1 py-0 rounded bg-subtle text-[10px] font-mono tabular-nums text-tertiary shrink-0">
+                        <span className="mt-[2px] px-1 py-0 rounded-sm bg-subtle text-micro font-mono tabular-nums text-tertiary shrink-0">
                           +{node.descendantCount}
                         </span>
                       )}
@@ -403,10 +400,10 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         {/* Quiet Borderless Backlinks Footer Dock */}
         {!hideBacklinks && <div className="shrink-0 border-t border-separator bg-transparent">
           <div className="h-8 px-3 flex items-center justify-between gap-1">
-            <button
+            <Button variant="plain" size="xs"
               type="button"
               onClick={() => setBacklinksOpen((v) => !v)}
-              className="flex items-center gap-1.5 text-caption font-medium text-secondary hover:text-primary min-w-0 transition-colors"
+              className="min-w-0"
             >
               <ChevronRight
                 data-open={backlinksOpen}
@@ -415,21 +412,21 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               />
               <Link2 className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
               <span className="truncate">反向链接</span>
-              <span className="px-1.5 py-0 rounded bg-subtle font-mono tabular-nums text-[11px] text-tertiary">
+              <span className="px-1.5 py-0 rounded-sm bg-subtle font-mono tabular-nums text-caption text-tertiary">
                 {backlinks.length}
               </span>
-            </button>
+            </Button>
 
             {onCopyWikiLink && (
-              <button
+              <Button variant="plain" size="xs"
                 type="button"
                 onClick={onCopyWikiLink}
                 title={`复制双链 [[${noteTitle || '无标题笔记'}]]`}
-                className="h-6 px-1.5 rounded-md text-[11px] text-tertiary hover:text-primary hover:bg-subtle inline-flex items-center gap-1 shrink-0 transition-colors"
+                className="shrink-0"
               >
                 <Copy className="w-3 h-3" strokeWidth={1.75} />
                 <span>双链</span>
-              </button>
+              </Button>
             )}
           </div>
 
@@ -438,7 +435,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               {backlinks.length === 0 ? (
                 <div className="px-1.5 py-1 text-caption text-tertiary leading-relaxed">
                   在其他笔记中输入{' '}
-                  <code className="px-1 py-0.5 rounded bg-subtle border border-separator/70 text-secondary font-mono">
+                  <code className="px-1 py-0.5 rounded-sm bg-subtle border border-separator/70 text-secondary font-mono">
                     [[{noteTitle || '无标题笔记'}]]
                   </code>{' '}
                   即可建立双链关联
@@ -452,7 +449,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     className="w-full text-left px-2.5 py-2 rounded-lg mv-surface-card mv-card-interactive hover:border-accent/50"
                   >
                     <div className="text-caption font-medium text-primary truncate">{bl.title}</div>
-                    <div className="text-[11px] text-secondary truncate mt-0.5">
+                    <div className="text-caption text-secondary truncate mt-0.5">
                       {bl.summary || '点击跳转'}
                     </div>
                   </button>

@@ -1,3 +1,4 @@
+import { Checkbox, Select } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
@@ -243,19 +244,19 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               {PRESETS.map((p) => {
                 const active = options.preset === p.id
                 return (
-                  <button
+                  <Button variant="plain" size="sm"
                     key={p.id}
                     type="button"
                     title={p.hint}
                     onClick={() => patchOptions({ preset: p.id })}
-                    className={`h-7 px-2.5 rounded-[8px] text-caption font-medium transition-all active:scale-[0.97] ${
+                    className={`h-7 px-2.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
                       active
-                        ? 'bg-accent text-on-accent shadow-card'
+                        ? 'bg-ink text-on-ink shadow-card'
                         : 'bg-window/80 dark:bg-elevated/70 border border-separator/70 text-secondary hover:text-primary hover:border-separator-strong'
                     }`}
                   >
                     {p.label}
-                  </button>
+                  </Button>
                 )
               })}
             </div>
@@ -317,41 +318,37 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           {/* Fine-Grained Cleaning, Column, Escaping & Batching Controls */}
           <div className="flex items-center gap-3 flex-wrap text-caption text-secondary">
             <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
-              <input
-                type="checkbox"
+              <Checkbox
+
                 checked={options.dedupe}
                 onChange={(e) => patchOptions({ dedupe: e.target.checked })}
-                className="rounded accent-[var(--mv-fill-accent)]"
               />
               <span>去重</span>
             </label>
 
             <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
-              <input
-                type="checkbox"
+              <Checkbox
+
                 checked={options.trim}
                 onChange={(e) => patchOptions({ trim: e.target.checked })}
-                className="rounded accent-[var(--mv-fill-accent)]"
               />
               <span>去首尾空格</span>
             </label>
 
             <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
-              <input
-                type="checkbox"
+              <Checkbox
+
                 checked={options.skipHeaderRow}
                 onChange={(e) => patchOptions({ skipHeaderRow: e.target.checked })}
-                className="rounded accent-[var(--mv-fill-accent)]"
               />
               <span>跳过首行表头</span>
             </label>
 
             <label className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary">
-              <input
-                type="checkbox"
+              <Checkbox
+
                 checked={options.stripOuterQuotes}
                 onChange={(e) => patchOptions({ stripOuterQuotes: e.target.checked })}
-                className="rounded accent-[var(--mv-fill-accent)]"
               />
               <span>清理原引号</span>
             </label>
@@ -360,61 +357,61 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
 
             <label className="inline-flex items-center gap-1.5">
               <span className="text-tertiary">分隔:</span>
-              <select
+              <Select controlSize="sm"
                 value={options.splitMode}
                 onChange={(e) => patchOptions({ splitMode: e.target.value as SqlSplitMode })}
-                className="h-6 px-1.5 rounded-md bg-window dark:bg-elevated border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent"
+
               >
                 <option value="auto">自动识别</option>
                 <option value="newline">仅按换行</option>
                 <option value="comma">按逗号/分号</option>
                 <option value="tab">按 Tab</option>
                 <option value="whitespace">按任意空白</option>
-              </select>
+              </Select>
             </label>
 
             {usesQuotes && (
               <label className="inline-flex items-center gap-1.5">
                 <span className="text-tertiary">单引号转义:</span>
-                <select
+                <Select controlSize="sm"
                   value={options.quoteEscapeStyle}
                   onChange={(e) =>
                     patchOptions({ quoteEscapeStyle: e.target.value as SqlQuoteEscapeStyle })
                   }
-                  className="h-6 px-1.5 rounded-md bg-window dark:bg-elevated border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent"
+
                 >
                   <option value="double">标准 SQL (&apos;&apos;)</option>
                   <option value="backslash">MySQL (\&apos;)</option>
                   <option value="none">不转义</option>
-                </select>
+                </Select>
               </label>
             )}
 
             <label className="inline-flex items-center gap-1.5">
               <span className="text-tertiary">分批(Oracle/大批量):</span>
-              <select
+              <Select controlSize="sm"
                 value={options.chunkSize}
                 onChange={(e) => patchOptions({ chunkSize: Number(e.target.value) })}
-                className="h-6 px-1.5 rounded-md bg-window dark:bg-elevated border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent"
+
               >
                 <option value={0}>不分批</option>
                 <option value={200}>每 200 条</option>
                 <option value={500}>每 500 条</option>
                 <option value={1000}>每 1000 条</option>
-              </select>
+              </Select>
             </label>
 
             <label className="inline-flex items-center gap-1.5">
               <span className="text-tertiary">排版:</span>
-              <select
+              <Select controlSize="sm"
                 value={options.itemsPerLine}
                 onChange={(e) => patchOptions({ itemsPerLine: Number(e.target.value) })}
-                className="h-6 px-1.5 rounded-md bg-window dark:bg-elevated border border-separator/80 text-caption text-primary focus:outline-none focus:border-accent"
+
               >
                 <option value={0}>紧凑单行</option>
                 <option value={5}>每 5 条换行</option>
                 <option value={10}>每 10 条换行</option>
-              </select>
+              </Select>
             </label>
 
             {needsColumnName && (
@@ -434,11 +431,10 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               title="粘贴 Excel 列后自动将生成的 SQL 结果写入剪贴板，直接 ⌘V 到数据库工具"
               className="inline-flex items-center gap-1.5 cursor-pointer hover:text-primary"
             >
-              <input
-                type="checkbox"
+              <Checkbox
+
                 checked={autoCopyOnPaste}
                 onChange={(e) => setAutoCopyOnPaste(e.target.checked)}
-                className="rounded accent-[var(--mv-fill-accent)]"
               />
               <span className={autoCopyOnPaste ? 'text-accent font-medium' : ''}>
                 粘贴即自动复制结果
@@ -497,11 +493,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-secondary">Excel / 原始数据列</span>
                 {result.detectedColumns > 1 && (
-                  <select
+                  <Select controlSize="sm"
                     value={options.columnIndex}
                     onChange={(e) => patchOptions({ columnIndex: Number(e.target.value) })}
                     title="检测到从 Excel 复制了多列，选择要提取哪一列"
-                    className="h-5 px-1.5 rounded bg-accent-soft text-accent text-[11px] font-medium focus:outline-none"
+
                   >
                     {Array.from({ length: Math.min(result.detectedColumns, 12) }, (_, idx) => (
                       <option key={idx} value={idx}>
@@ -509,37 +505,34 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                       </option>
                     ))}
                     <option value={-1}>全部 {result.detectedColumns} 列</option>
-                  </select>
+                  </Select>
                 )}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
+                <Button variant="plain" size="xs"
                   type="button"
                   onClick={handleReverse}
                   title="把 ('A','B') 反向提取成每行一条，方便贴回 Excel"
-                  className="h-6 px-2 rounded-md text-[11px] text-secondary hover:text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 transition-colors"
                 >
                   <ArrowLeftRight className="w-3 h-3" strokeWidth={2} />
                   <span>反解析</span>
-                </button>
+                </Button>
                 {!rawInput.trim() ? (
-                  <button
+                  <Button variant="link" size="sm"
                     type="button"
                     onClick={() => setRawInput(SAMPLE_EXCEL_COLUMN)}
-                    className="text-accent hover:underline font-medium"
                   >
                     加载示例
-                  </button>
+                  </Button>
                 ) : (
-                  <button
+                  <IconButton size="xs" danger
                     type="button"
                     onClick={() => setRawInput('')}
-                    className="p-1 rounded text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
-                    title="清空输入"
+                    label="清空输入"
                   >
                     <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
+                  </IconButton>
                 )}
               </div>
             </div>
@@ -569,10 +562,10 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               }}
               spellCheck={false}
               placeholder={'直接从 Excel 复制一列单号 / ID 粘贴到这里…\n\n例如：\nSO20261207001\nSO20261207002\nSO20261207003\n\n• 自动去重、去首尾空白、转义内部单引号\n• 支持复制多列 Excel 时指定提取第 N 列\n• 超过 1000 条可一键自动分批拆分 IN 子句'}
-              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
             />
 
-            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-caption text-tertiary tabular-nums">
               <span>
                 有效 {result.items.length.toLocaleString()} 条
                 {result.removedDuplicates > 0
@@ -589,7 +582,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-secondary">转换结果</span>
                 {result.batches.length > 1 && (
-                  <span className="px-1.5 py-[1px] rounded-full bg-accent-soft text-accent text-[10.5px] font-medium tabular-nums">
+                  <span className="px-1.5 py-[1px] rounded-full bg-accent-soft text-accent text-caption font-medium tabular-nums">
                     已拆分为 {result.batches.length} 批
                   </span>
                 )}
@@ -598,18 +591,18 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               {result.batches.length > 1 && (
                 <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll">
                   {result.batches.map((batch, idx) => (
-                    <button
+                    <Button variant="plain" size="sm"
                       key={idx}
                       type="button"
                       onClick={() => void copyText(batch, `第 ${idx + 1} 批`, `batch-${idx}`)}
-                      className={`h-6 px-2 rounded-md text-[11px] font-medium shrink-0 transition-colors ${
+                      className={`h-6 px-2 rounded-md text-caption font-medium shrink-0 transition-colors ${
                         copiedKey === `batch-${idx}`
                           ? 'bg-success-soft text-success'
                           : 'bg-subtle text-secondary hover:text-primary hover:bg-subtle-hover'
                       }`}
                     >
                       {copiedKey === `batch-${idx}` ? `已复制 #${idx + 1}` : `复制第 ${idx + 1} 批`}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}
@@ -621,7 +614,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 value={result.output}
                 spellCheck={false}
                 onFocus={(e) => e.currentTarget.select()}
-                className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-2.5 text-tertiary">
@@ -637,7 +630,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               </div>
             )}
 
-            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-caption text-tertiary tabular-nums">
               <span>{result.output.length.toLocaleString()} 字符</span>
               <span>点击右侧结果区自动全选</span>
             </div>

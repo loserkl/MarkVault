@@ -2738,9 +2738,9 @@ export default function App() {
 
       {globalDragOver && (
         <div className="fixed inset-0 z-confirm bg-overlay backdrop-blur-md flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
-          <div className="w-full max-w-sm p-1.5 rounded-2xl mv-glass border border-accent/40 shadow-modal mv-sheet-in">
+          <div className="w-full max-w-sm p-1.5 rounded-xl mv-glass border border-accent/40 shadow-modal mv-sheet-in">
             <div className="px-8 py-7 rounded-xl border-2 border-dashed border-accent/50 bg-accent-soft/40 text-center space-y-2.5">
-              <div className="w-12 h-12 rounded-2xl bg-accent/15 text-accent border border-accent/25 mx-auto flex items-center justify-center shadow-card">
+              <div className="w-12 h-12 rounded-xl bg-accent/15 text-accent border border-accent/25 mx-auto flex items-center justify-center shadow-card">
                 <Upload className="w-6 h-6" strokeWidth={1.75} />
               </div>
               <div className="text-callout font-semibold text-primary">

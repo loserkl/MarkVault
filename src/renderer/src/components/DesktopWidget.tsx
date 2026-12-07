@@ -555,7 +555,7 @@ export const DesktopWidget: React.FC = () => {
       ? formatReminderCountdown(nextUpcomingReminder.remindAt, nowMs)
       : null
 
-  // Compact Mini Floating Bar Mode (284×46px, crisp micro-rounded bar)
+  // Compact Mini Floating Bar Mode (284×46px, crisp micro-rounded-sm bar)
   if (compact) {
     return (
       <div
@@ -617,7 +617,7 @@ export const DesktopWidget: React.FC = () => {
               title="暂停专注计时"
               aria-label="暂停专注计时"
               onClick={() => void handleStartPauseFocus()}
-              className="w-7 h-7 rounded-md flex items-center justify-center text-accent hover:bg-accent-soft transition-all active:scale-90"
+              className="w-7 h-7 rounded-md flex items-center justify-center text-accent hover:bg-accent-soft transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
             >
               <Pause className="w-3.5 h-3.5" strokeWidth={2} />
             </button>
@@ -627,7 +627,7 @@ export const DesktopWidget: React.FC = () => {
             title="快速记闪念"
             aria-label="快速记闪念"
             onClick={() => void handleToggleCompact(false, 'memo')}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
           >
             <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -636,7 +636,7 @@ export const DesktopWidget: React.FC = () => {
             title="展开小工具"
             aria-label="展开小工具"
             onClick={() => void handleToggleCompact(false)}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
           >
             <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -645,7 +645,7 @@ export const DesktopWidget: React.FC = () => {
             title="收起到顶部栏"
             aria-label="收起到顶部栏"
             onClick={handleCloseWidget}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-secondary hover:bg-elevated hover:text-primary hover:shadow-card transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -656,7 +656,7 @@ export const DesktopWidget: React.FC = () => {
 
   return (
     <div
-      className={`relative h-full w-full flex flex-col bg-sidebar/95 mv-ambient-hero backdrop-blur-2xl text-primary border border-separator-strong/80 rounded-2xl overflow-hidden select-none ${
+      className={`relative h-full w-full flex flex-col bg-sidebar/95 mv-ambient-hero backdrop-blur-2xl text-primary border border-separator-strong/80 rounded-xl overflow-hidden select-none ${
         closingWidget ? 'mv-widget-exit' : 'mv-sheet-in'
       }`}
     >
@@ -680,7 +680,7 @@ export const DesktopWidget: React.FC = () => {
             title={pinned ? '取消窗口置顶' : '窗口置顶'}
             aria-label={pinned ? '取消窗口置顶' : '窗口置顶'}
             onClick={() => void handleTogglePin()}
-            className={`w-7 h-7 rounded-md flex items-center justify-center transition-all active:scale-90 ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
               pinned
                 ? 'bg-accent-soft text-accent'
                 : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card'
@@ -693,7 +693,7 @@ export const DesktopWidget: React.FC = () => {
             title="提醒通知设置与更多"
             aria-label="提醒通知设置与更多"
             onClick={() => setSettingsOpen((v) => !v)}
-            className={`w-7 h-7 rounded-md flex items-center justify-center transition-all active:scale-90 ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
               settingsOpen
                 ? 'bg-accent-soft text-accent'
                 : 'text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card'
@@ -706,7 +706,7 @@ export const DesktopWidget: React.FC = () => {
             title="缩小为迷你悬浮条"
             aria-label="缩小为迷你悬浮条"
             onClick={() => void handleToggleCompact(true)}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-elevated hover:text-primary hover:shadow-card transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
           >
             <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -715,7 +715,7 @@ export const DesktopWidget: React.FC = () => {
             title="收起到顶部栏（不会弹出主窗口）"
             aria-label="收起到顶部栏"
             onClick={handleCloseWidget}
-            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-danger-soft hover:text-danger transition-all active:scale-90"
+            className="w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-danger-soft hover:text-danger transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92]"
           >
             <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
@@ -725,7 +725,7 @@ export const DesktopWidget: React.FC = () => {
       {/* Expandable Floating Settings Card (bidirectional SatinCollapse) */}
       <SatinCollapse open={settingsOpen} unmountOnExit className="shrink-0">
         <div className="px-3.5 pb-2">
-          <div className="p-3 rounded-2xl bg-elevated border border-separator shadow-popover mv-sheen space-y-2.5">
+          <div className="p-3 rounded-xl bg-elevated border border-separator shadow-popover mv-sheen space-y-2.5">
             <div className="flex items-center justify-between">
               <span className="text-caption font-semibold text-primary flex items-center gap-1.5">
                 <BellRing className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
@@ -766,7 +766,7 @@ export const DesktopWidget: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleTestNotification()}
-                className="h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary flex items-center justify-center gap-1 active:scale-95 transition-all"
+                className="h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary flex items-center justify-center gap-1 active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 <BellRing className="w-3 h-3" strokeWidth={2} />
                 <span>发送测试提醒</span>
@@ -871,7 +871,7 @@ export const DesktopWidget: React.FC = () => {
           <button
             type="button"
             onClick={() => void window.api.showMainWindow()}
-            className="h-8 px-4 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-footnote font-medium mv-btn-primary active:scale-95 transition-all"
+            className="h-8 px-4 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-footnote font-medium mv-btn-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
           >
             打开主窗口
           </button>
@@ -880,7 +880,7 @@ export const DesktopWidget: React.FC = () => {
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Things 3 / Apple Unified Elevated Capture Card */}
           <div className="px-3.5 pb-2.5 shrink-0">
-            <div className="rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-2.5 space-y-2 transition-all">
+            <div className="rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-2.5 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
               <input
                 ref={quickInputRef}
                 value={quickInput}
@@ -935,7 +935,7 @@ export const DesktopWidget: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => openCreateSheet(quickInput.trim())}
-                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-transparent hover:bg-subtle border border-separator text-caption font-medium text-secondary hover:text-primary transition-all active:scale-95"
+                  className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-lg bg-transparent hover:bg-subtle border border-separator text-caption font-medium text-secondary hover:text-primary transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97]"
                 >
                   <Clock className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
                   <span>弹窗设时间与详情</span>
@@ -945,7 +945,7 @@ export const DesktopWidget: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => void handleQuickEnterSave()}
-                    className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
+                    className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   >
                     <Plus className="w-3.5 h-3.5" strokeWidth={2} />
                     <span>{naturalParsed ? '定时保存' : '快速添加'}</span>
@@ -954,7 +954,7 @@ export const DesktopWidget: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openCreateSheet('')}
-                    className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
+                    className="inline-flex items-center gap-1 h-7 px-3 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   >
                     <Plus className="w-3.5 h-3.5" strokeWidth={2} />
                     <span>新建提醒</span>
@@ -971,7 +971,7 @@ export const DesktopWidget: React.FC = () => {
                 type="button"
                 onClick={() => openEditSheet(nextUpcomingReminder)}
                 title="点击编辑该提醒"
-                className={`w-full px-3 py-2 rounded-lg border shadow-card flex items-center justify-between gap-2.5 text-left transition-all duration-150 active:scale-[0.99] ${
+                className={`w-full px-3 py-2 rounded-lg border shadow-card flex items-center justify-between gap-2.5 text-left transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] ${
                   nextCountdown.urgency === 'imminent'
                     ? 'bg-warning-soft/60 border-warning/40 hover:border-warning/60'
                     : 'bg-elevated border-separator hover:border-accent/50'
@@ -1002,7 +1002,7 @@ export const DesktopWidget: React.FC = () => {
                 <span
                   className={`px-2 py-1 rounded-sm font-mono text-body font-semibold tabular-nums shrink-0 ${
                     nextCountdown.urgency === 'imminent'
-                      ? 'bg-warning text-white'
+                      ? 'bg-warning text-on-accent'
                       : nextCountdown.urgency === 'soon'
                         ? 'bg-accent-soft text-accent'
                         : 'bg-subtle text-primary'
@@ -1023,7 +1023,7 @@ export const DesktopWidget: React.FC = () => {
               <div className="flex-1 h-1.5 rounded-full bg-subtle overflow-hidden">
                 <div
                   style={{ width: `${todayProgressPct}%` }}
-                  className="h-full rounded-full bg-accent transition-all duration-300"
+                  className="h-full rounded-full bg-accent transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-300"
                 />
               </div>
               <span className="text-caption text-tertiary tabular-nums shrink-0">
@@ -1036,7 +1036,7 @@ export const DesktopWidget: React.FC = () => {
           <div className="mv-thin-scroll flex-1 min-h-0 overflow-y-auto px-3.5 pb-3 space-y-2.5">
             {overdueList.length === 0 && activeList.length === 0 && completedList.length === 0 ? (
               <div className="py-10 px-4 text-center space-y-3">
-                <div className="w-11 h-11 rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.08] flex items-center justify-center mx-auto text-accent">
+                <div className="w-11 h-11 rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.08] flex items-center justify-center mx-auto text-accent">
                   <Bell className="w-5 h-5" strokeWidth={1.75} />
                 </div>
                 <div className="space-y-1">
@@ -1049,14 +1049,14 @@ export const DesktopWidget: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => openCreateSheet('')}
-                    className="h-8 px-3.5 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
+                    className="h-8 px-3.5 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   >
                     + 新建定时提醒
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleTestNotification()}
-                    className="h-8 px-3.5 rounded-lg bg-transparent hover:bg-subtle border border-separator text-caption font-medium text-secondary hover:text-primary active:scale-95 transition-all"
+                    className="h-8 px-3.5 rounded-lg bg-transparent hover:bg-subtle border border-separator text-caption font-medium text-secondary hover:text-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                   >
                     测试弹窗通知
                   </button>
@@ -1155,7 +1155,7 @@ export const DesktopWidget: React.FC = () => {
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Elevated Memo Capture Card */}
           <div className="px-3.5 pb-2.5 shrink-0">
-            <div className="rounded-2xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-2.5 space-y-2 transition-all">
+            <div className="rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-2.5 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
               <textarea
                 ref={memoInputRef}
                 rows={2}
@@ -1191,7 +1191,7 @@ export const DesktopWidget: React.FC = () => {
                   type="button"
                   disabled={!memoText.trim() || savingMemo}
                   onClick={() => void handleAddMemo()}
-                  className={`inline-flex items-center gap-1 h-7 px-3 rounded-lg text-caption font-medium transition-all active:scale-95 shrink-0 ${
+                  className={`inline-flex items-center gap-1 h-7 px-3 rounded-lg text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] shrink-0 ${
                     memoText.trim() && !savingMemo
                       ? 'bg-ink hover:bg-ink-hover text-on-ink mv-btn-primary'
                       : 'bg-subtle text-tertiary pointer-events-none'
@@ -1207,7 +1207,7 @@ export const DesktopWidget: React.FC = () => {
           <div className="mv-thin-scroll flex-1 min-h-0 overflow-y-auto px-3.5 pb-3 space-y-2">
             {!summary || summary.memos.length === 0 ? (
               <div className="py-10 text-center space-y-2">
-                <div className="w-10 h-10 rounded-2xl bg-elevated shadow-card flex items-center justify-center mx-auto text-accent">
+                <div className="w-10 h-10 rounded-xl bg-elevated shadow-card flex items-center justify-center mx-auto text-accent">
                   <Sparkles className="w-5 h-5" strokeWidth={1.75} />
                 </div>
                 <div className="text-body font-medium text-primary">今天还没有闪念记录</div>
@@ -1219,17 +1219,17 @@ export const DesktopWidget: React.FC = () => {
               summary.memos.map((m, i) => (
                 <div
                   key={`${m.time}-${i}`}
-                  className="group p-3 rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] space-y-1 transition-all hover:ring-accent/30"
+                  className="group p-3 rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] space-y-1 transition-[color,background-color,border-color,box-shadow,transform,opacity] hover:ring-accent/30"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-caption font-mono font-medium tabular-nums text-accent">
                       {m.time}
                     </span>
-                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity">
                       <button
                         type="button"
                         onClick={() => handleMemoToReminder(m.text)}
-                        className="px-2 py-0.5 rounded-sm bg-accent-soft text-accent text-caption font-medium hover:brightness-95 transition-all"
+                        className="px-2 py-0.5 rounded-sm bg-accent-soft text-accent text-caption font-medium hover:brightness-95 transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                       >
                         设提醒
                       </button>
@@ -1279,7 +1279,7 @@ export const DesktopWidget: React.FC = () => {
                   type="button"
                   disabled={focusState.running}
                   onClick={() => void handleSelectFocusPreset(p.mins)}
-                  className={`h-7 rounded-lg text-caption font-medium transition-all disabled:opacity-50 ${
+                  className={`h-7 rounded-lg text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] disabled:opacity-40 ${
                     focusState.presetMinutes === p.mins
                       ? 'bg-elevated text-primary shadow-card mv-sheen'
                       : 'text-secondary hover:text-primary'
@@ -1322,7 +1322,7 @@ export const DesktopWidget: React.FC = () => {
                 onClick={() =>
                   void handleSelectFocusPreset(Math.max(5, focusState.presetMinutes - 5))
                 }
-                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
+                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-[0.92] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 <Minus className="w-3.5 h-3.5" strokeWidth={2} />
               </button>
@@ -1349,7 +1349,7 @@ export const DesktopWidget: React.FC = () => {
                   strokeLinecap="round"
                   strokeDasharray={ringCircumference}
                   strokeDashoffset={ringCircumference * (1 - focusProgress)}
-                  className="text-accent transition-all duration-500"
+                  className="text-accent transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-500"
                 />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center">
@@ -1370,7 +1370,7 @@ export const DesktopWidget: React.FC = () => {
                 onClick={() =>
                   void handleSelectFocusPreset(Math.min(120, focusState.presetMinutes + 5))
                 }
-                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-90 transition-all"
+                className="w-8 h-8 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-[0.92] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={2} />
               </button>
@@ -1382,7 +1382,7 @@ export const DesktopWidget: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleStartPauseFocus()}
-                className="inline-flex items-center gap-1.5 h-9 px-5 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-body font-medium mv-btn-primary active:scale-95 transition-all"
+                className="inline-flex items-center gap-1.5 h-9 px-5 rounded-lg bg-ink hover:bg-ink-hover text-on-ink text-body font-medium mv-btn-primary active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 {focusState.running ? (
                   <>
@@ -1400,7 +1400,7 @@ export const DesktopWidget: React.FC = () => {
                 type="button"
                 title="重置计时"
                 onClick={() => void handleSelectFocusPreset(focusState.presetMinutes)}
-                className="w-9 h-9 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-95 transition-all"
+                className="w-9 h-9 rounded-md bg-elevated hover:bg-subtle shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] text-secondary hover:text-primary flex items-center justify-center active:scale-[0.97] transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 <RotateCcw className="w-4 h-4" strokeWidth={1.75} />
               </button>
@@ -1514,7 +1514,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
     item.remindAt && !item.isDone ? formatReminderCountdown(item.remindAt, nowMs) : null
   return (
     <div
-      className={`group px-3 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
+      className={`group px-3 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
         overdue
           ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
           : item.isDone
@@ -1526,7 +1526,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
         type="button"
         aria-label={item.isDone ? '标为未完成' : '标为已完成'}
         onClick={onToggle}
-        className={`mt-0.5 w-[18px] h-[18px] rounded-sm border-[1.5px] flex items-center justify-center shrink-0 transition-all active:scale-90 ${
+        className={`mt-0.5 w-[18px] h-[18px] rounded-sm border-[1.5px] flex items-center justify-center shrink-0 transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
           item.isDone
             ? 'bg-accent border-accent text-on-accent'
             : overdue
@@ -1575,7 +1575,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
             )}
             {countdown && (
               <span
-                className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-[11px] leading-none tabular-nums ${
+                className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-caption leading-none tabular-nums ${
                   countdown.urgency === 'overdue'
                     ? 'bg-danger-soft text-danger font-medium'
                     : countdown.urgency === 'imminent'
@@ -1612,7 +1612,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                   type="button"
                   title="5 分钟后再提醒"
                   onClick={() => onSnooze(5)}
-                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97]"
                 >
                   +5分
                 </button>
@@ -1620,7 +1620,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                   type="button"
                   title="15 分钟后再提醒"
                   onClick={() => onSnooze(15)}
-                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
+                  className="h-6 px-2 rounded-sm bg-list hover:bg-accent-soft border border-separator hover:border-accent/30 text-caption font-medium text-secondary hover:text-accent transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97]"
                 >
                   +15分
                 </button>
@@ -1632,7 +1632,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
                 title="编辑提醒"
                 aria-label="编辑提醒"
                 onClick={onEdit}
-                className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
+                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-[color,background-color,border-color,box-shadow,transform,opacity]"
               >
                 <Pencil className="w-3 h-3" strokeWidth={1.75} />
               </button>
@@ -1642,7 +1642,7 @@ const ReminderCardRow: React.FC<ReminderCardRowProps> = ({
               title="删除提醒"
               aria-label="删除提醒"
               onClick={onDelete}
-              className="opacity-0 group-hover:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+              className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-[color,background-color,border-color,box-shadow,transform,opacity]"
             >
               <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             </button>

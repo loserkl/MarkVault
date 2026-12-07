@@ -1,3 +1,4 @@
+import { IconButton, Button } from '../ui'
 import React, { useEffect, useState } from 'react'
 import { BellRing, Check, Clock, ExternalLink, Sparkles, Timer, X } from 'lucide-react'
 import type { FloatingAlertPayload } from '@shared/types'
@@ -92,7 +93,7 @@ export const FloatingAlertBanner: React.FC = () => {
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="h-full w-full p-3.5 flex flex-col justify-between mv-glass text-primary border border-separator-strong/90 rounded-2xl overflow-hidden select-none mv-slide-down"
+      className="h-full w-full p-3.5 flex flex-col justify-between mv-glass text-primary border border-separator-strong/90 rounded-xl overflow-hidden select-none mv-slide-down"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -111,14 +112,13 @@ export const FloatingAlertBanner: React.FC = () => {
             </span>
           )}
         </div>
-        <button
+        <IconButton size="xs"
           type="button"
-          aria-label="关闭提醒"
+          label="关闭提醒"
           onClick={() => void window.api.dismissAlert(current.id)}
-          className="w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
         >
           <X className="w-3.5 h-3.5" strokeWidth={2} />
-        </button>
+        </IconButton>
       </div>
 
       <div className="min-w-0 my-1">
@@ -132,65 +132,58 @@ export const FloatingAlertBanner: React.FC = () => {
         {current.kind === 'reminder' && current.reminderId ? (
           <>
             <div className="flex items-center gap-1.5">
-              <button
+              <Button variant="primary" size="sm"
                 type="button"
                 onClick={() => void handleComplete()}
-                className="inline-flex items-center gap-1 h-7 px-3 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
               >
                 <Check className="w-3 h-3" strokeWidth={2} />
                 <span>已完成</span>
-              </button>
-              <button
+              </Button>
+              <Button variant="secondary" size="sm"
                 type="button"
                 onClick={() => void handleSnooze(5)}
-                className="inline-flex items-center gap-0.5 h-7 px-2.5 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
               >
                 <Clock className="w-3 h-3" strokeWidth={1.75} />
                 <span>+5分</span>
-              </button>
-              <button
+              </Button>
+              <Button variant="secondary" size="sm"
                 type="button"
                 onClick={() => void handleSnooze(15)}
-                className="h-7 px-2.5 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
               >
                 +15分
-              </button>
+              </Button>
             </div>
             {current.noteId ? (
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 onClick={() => void handleOpen()}
-                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-accent hover:bg-accent-soft text-caption font-medium transition-colors"
               >
                 <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                 <span>笔记</span>
-              </button>
+              </Button>
             ) : (
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 onClick={() => void window.api.dismissAlert(current.id)}
-                className="h-7 px-2.5 rounded-md text-tertiary hover:text-primary hover:bg-subtle text-caption transition-colors"
               >
                 知道了
-              </button>
+              </Button>
             )}
           </>
         ) : (
           <>
-            <button
+            <Button variant="primary" size="sm"
               type="button"
               onClick={() => void handleOpen()}
-              className="inline-flex items-center gap-1 h-7 px-3.5 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
             >
               <span>打开小工具</span>
-            </button>
-            <button
+            </Button>
+            <Button variant="secondary" size="sm"
               type="button"
               onClick={() => void window.api.dismissAlert(current.id)}
-              className="h-7 px-3 rounded-md bg-transparent hover:bg-subtle border border-separator text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
             >
               知道了
-            </button>
+            </Button>
           </>
         )}
       </div>

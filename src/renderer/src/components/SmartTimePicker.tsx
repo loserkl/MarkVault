@@ -1,3 +1,4 @@
+import { Button, IconButton } from '../ui'
 import React, { useMemo, useState } from 'react'
 import {
   Calendar,
@@ -325,7 +326,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
     >
       {/* 1. Quick Presets (1-click instant apply) */}
       <div className="space-y-1.5">
-        <div className="text-[11px] font-medium text-tertiary px-0.5">快捷预设（点击即选）</div>
+        <div className="text-caption font-medium text-tertiary px-0.5">快捷预设（点击即选）</div>
         <div className="grid grid-cols-2 gap-1.5">
           {quickTiles.map((tile) => (
             <button
@@ -340,7 +341,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onApply(tile.ts, repeat)
                 if (!embedded) onClose?.()
               }}
-              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-all active:scale-[0.98] text-left"
+              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] text-left"
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="shrink-0">{tile.icon}</span>
@@ -359,8 +360,8 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
       {/* 2. Custom Date & Time Block */}
       <div className="space-y-1.5">
         <div className="flex items-center justify-between px-0.5">
-          <span className="text-[11px] font-medium text-tertiary">自定义日期与时间</span>
-          <span className="text-[11px] font-mono tabular-nums text-secondary">
+          <span className="text-caption font-medium text-tertiary">自定义日期与时间</span>
+          <span className="text-caption font-mono tabular-nums text-secondary">
             {formatFriendlyRemindTime(computedTarget.ts)}
           </span>
         </div>
@@ -381,7 +382,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                         setCalMonth(new Date(item.date.getFullYear(), item.date.getMonth(), 1))
                         emitSelection(item.date, hour, minute, repeat)
                       }}
-                      className={`h-7 rounded-md text-caption font-medium transition-all active:scale-95 ${
+                      className={`h-7 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
                         active
                           ? 'bg-ink text-on-ink shadow-sm'
                           : 'bg-elevated hover:bg-subtle border border-separator/80 text-secondary hover:text-primary'
@@ -392,7 +393,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                   )
                 })}
               </div>
-              <button
+              <Button variant="plain" size="sm"
                 type="button"
                 title="展开月历选择任意日期"
                 onClick={() => setShowCalendar((v) => !v)}
@@ -403,35 +404,33 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 }`}
               >
                 <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
+              </Button>
             </div>
 
             <SatinCollapse open={showCalendar} unmountOnExit>
               <div className="p-2.5 rounded-md bg-elevated border border-separator space-y-2">
                 <div className="flex items-center justify-between">
-                  <button
+                  <IconButton size="xs"
                     type="button"
-                    aria-label="上个月"
+                    label="上个月"
                     onClick={() =>
                       setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))
                     }
-                    className="w-6 h-6 rounded-sm hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
+                  </IconButton>
                   <span className="text-caption font-semibold text-primary tabular-nums">
                     {calMonth.getFullYear()} 年 {calMonth.getMonth() + 1} 月
                   </span>
-                  <button
+                  <IconButton size="xs"
                     type="button"
-                    aria-label="下个月"
+                    label="下个月"
                     onClick={() =>
                       setCalMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))
                     }
-                    className="w-6 h-6 rounded-sm hover:bg-subtle flex items-center justify-center text-secondary hover:text-primary"
                   >
                     <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
+                  </IconButton>
                 </div>
 
                 <div className="grid grid-cols-7 gap-0.5 text-center">
@@ -484,28 +483,26 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               title="点击 ± 或滚轮调节小时"
               className="flex items-center gap-1.5 select-none"
             >
-              <button
+              <IconButton size="xs"
                 type="button"
-                aria-label="减少一小时"
+                label="减少一小时"
                 onClick={() => stepHour(-1)}
-                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
                 <Minus className="w-3 h-3" strokeWidth={2} />
-              </button>
-              <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
+              </IconButton>
+              <span className="w-8 text-center text-headline text-title font-mono font-semibold tabular-nums text-primary">
                 {pad2(hour)}
               </span>
-              <button
+              <IconButton size="xs"
                 type="button"
-                aria-label="增加一小时"
+                label="增加一小时"
                 onClick={() => stepHour(1)}
-                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
                 <Plus className="w-3 h-3" strokeWidth={2} />
-              </button>
+              </IconButton>
             </div>
 
-            <span className="text-headline text-[18px] font-mono font-semibold text-tertiary">:</span>
+            <span className="text-headline text-headline font-mono font-semibold text-tertiary">:</span>
 
             <div
               onWheel={(e) => {
@@ -515,25 +512,23 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               title="点击 ± 或滚轮调节分钟（按住 Shift 精确调 1 分钟）"
               className="flex items-center gap-1.5 select-none"
             >
-              <button
+              <IconButton size="xs"
                 type="button"
-                aria-label="减少分钟"
+                label="减少分钟"
                 onClick={(e) => stepMinute(e.shiftKey ? -1 : -5)}
-                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
                 <Minus className="w-3 h-3" strokeWidth={2} />
-              </button>
-              <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
+              </IconButton>
+              <span className="w-8 text-center text-headline text-title font-mono font-semibold tabular-nums text-primary">
                 {pad2(minute)}
               </span>
-              <button
+              <IconButton size="xs"
                 type="button"
-                aria-label="增加分钟"
+                label="增加分钟"
                 onClick={(e) => stepMinute(e.shiftKey ? 1 : 5)}
-                className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
                 <Plus className="w-3 h-3" strokeWidth={2} />
-              </button>
+              </IconButton>
             </div>
           </div>
 
@@ -550,7 +545,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                     setMinute(slot.m)
                     emitSelection(selectedDay, slot.h, slot.m, repeat)
                   }}
-                  className={`h-6 rounded-sm text-caption font-mono tabular-nums transition-all ${
+                  className={`h-6 rounded-sm text-caption font-mono tabular-nums transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                     active
                       ? 'bg-accent-soft text-accent font-semibold ring-1 ring-accent/40'
                       : 'bg-elevated hover:bg-subtle text-secondary hover:text-primary border border-separator/70'
@@ -566,27 +561,27 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
 
       {/* 3. Repeat Cycle Strip */}
       <div className="flex items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-tertiary shrink-0">
+        <span className="inline-flex items-center gap-1 text-caption font-medium text-tertiary shrink-0">
           <Repeat className="w-3 h-3" strokeWidth={2} />
           <span>重复</span>
         </span>
         <div className="flex-1 grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle">
           {REPEAT_OPTIONS.map((opt) => (
-            <button
+            <Button variant="plain" size="sm"
               key={opt.value}
               type="button"
               onClick={() => {
                 setRepeat(opt.value)
                 emitSelection(selectedDay, hour, minute, opt.value)
               }}
-              className={`h-6 rounded-sm text-caption transition-all ${
+              className={`h-6 rounded-sm text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
                 repeat === opt.value
                   ? 'bg-elevated text-primary font-medium shadow-card mv-sheen'
                   : 'text-secondary hover:text-primary'
               }`}
             >
               {opt.label}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -594,27 +589,26 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
       {/* 4. Clean Popup Action Footer */}
       {!embedded && (
         <div className="pt-2.5 border-t border-separator/80 flex items-center justify-between gap-2">
-          <button
+          <Button variant="danger" size="sm"
             type="button"
             onClick={() => {
               onApply(null, 'none')
               onClose?.()
             }}
-            className="px-2.5 h-7 rounded-md text-caption font-medium text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
           >
             清除定时
-          </button>
+          </Button>
 
-          <button
+          <Button variant="primary" size="sm"
             type="button"
             onClick={() => {
               onApply(computedTarget.ts, repeat)
               onClose?.()
             }}
-            className="h-7 px-3.5 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all tabular-nums"
+            className="tabular-nums"
           >
             确定 · {formatFriendlyRemindTime(computedTarget.ts)}
-          </button>
+          </Button>
         </div>
       )}
     </div>

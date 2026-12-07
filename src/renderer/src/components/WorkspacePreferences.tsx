@@ -1,3 +1,4 @@
+import { Select, Slider } from '../ui'
 import { Check, FileText } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ACCENTS, usePref } from '../utils/prefs'
@@ -30,7 +31,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="默认新建位置">
         <SegmentedControl label="默认新建位置" value={newNoteLocation} onChange={setNewNoteLocation} options={[{ value: 'current', label: '当前文件夹' }, { value: 'root', label: '根目录' }]} />
       </PreferenceRow>
-      <PreferenceRow label="语言"><select className="mv-pref-input" disabled aria-label="语言"><option>简体中文</option></select></PreferenceRow>
+      <PreferenceRow label="语言"><Select controlSize="sm"  disabled ariaLabel="语言"><option>简体中文</option></Select></PreferenceRow>
     </>
   )
 }
@@ -75,12 +76,12 @@ export function AppearancePreferences() {
           <p className="mb-2 text-caption text-tertiary">实时预览</p>
           <div className="flex min-w-0 overflow-hidden rounded-lg border border-separator">
             <div className="bg-sidebar p-1.5" aria-hidden="true">
-              <span className="flex items-center gap-1 rounded bg-accent-soft p-1 text-accent">
+              <span className="flex items-center gap-1 rounded-sm bg-accent-soft p-1 text-accent">
                 <FileText size={12} />{railLabels && <small>笔记</small>}
               </span>
             </div>
             <div className="min-w-0 flex-1 bg-list p-1.5">
-              <div className="rounded bg-selected px-2" style={{ paddingBlock: 'var(--mv-card-py)' }}>
+              <div className="rounded-sm bg-selected px-2" style={{ paddingBlock: 'var(--mv-card-py)' }}>
                 <strong style={{ fontSize }}>MarkVault 笔记示例</strong>
                 {listMode === 'card' && <p className="mb-1 text-caption text-secondary">整理想法与写作计划</p>}
                 {listMode !== 'title' && <TagPill tag={{ name: '写作' }} />}
@@ -118,7 +119,7 @@ export function EditorPreferences() {
   return (
     <>
       <PreferenceRow label="正文字体"><SegmentedControl label="正文字体" value={fontStyle} onChange={setFontStyle} options={[{ value: 'sans', label: '系统' }, { value: 'serif', label: '衬线' }, { value: 'mono', label: '等宽' }]} /></PreferenceRow>
-      <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><input aria-label="正文字号" type="range" className="accent-[var(--mv-fill-accent)]" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} />{fontSize}px</label></PreferenceRow>
+      <PreferenceRow label="正文字号"><label className="flex items-center gap-3 text-caption"><Slider aria-label="正文字号" min={13} max={20} value={fontSize} onChange={(event) => setFontSize(Number(event.target.value))} />{fontSize}px</label></PreferenceRow>
       <PreferenceRow label="行高"><SegmentedControl label="行高" value={height} onChange={setHeight} options={[{ value: '1.6', label: '1.6' }, { value: '1.75', label: '1.75' }, { value: '1.9', label: '1.9' }]} /></PreferenceRow>
       <PreferenceRow label="段落间距"><SegmentedControl label="段落间距" value={spacing} onChange={setSpacing} options={[{ value: 'compact', label: '紧凑' }, { value: 'standard', label: '标准' }, { value: 'loose', label: '宽松' }]} /></PreferenceRow>
       <PreferenceRow label="正文宽度"><SegmentedControl label="正文宽度" value={width} onChange={setWidth} options={[{ value: 'narrow', label: '窄' }, { value: 'standard', label: '标准' }, { value: 'wide', label: '宽' }, { value: 'full', label: '全宽' }]} /></PreferenceRow>

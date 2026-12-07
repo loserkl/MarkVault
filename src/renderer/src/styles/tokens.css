@@ -1,4 +1,13 @@
 :root {
+  --mv-preview-light-sidebar: #f7f7f8;
+  --mv-preview-red: #ff5f57;
+  --mv-preview-yellow: #febc2e;
+  --mv-preview-light-text: #18181b;
+  --mv-preview-light-accent: #2563eb;
+  --mv-preview-dark-window: #242933;
+  --mv-preview-dark-text: #eaf0f8;
+  --mv-preview-dark-accent: #60a5fa;
+  --mv-preview-dark-sidebar: #1c2028;
   --mv-focus-ring: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent);
   --mv-hairline: rgba(15, 23, 42, 0.06);
   --mv-highlight-bg: #fff3b0;

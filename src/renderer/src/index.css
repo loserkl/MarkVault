@@ -1715,3 +1715,4 @@
 @keyframes mv-toast-out { to { opacity: 0; translate: 0 6px; } }
 .mv-toast-out { animation: mv-toast-out var(--mv-dur-base) var(--mv-ease-out) both; }
 @media (prefers-reduced-motion: reduce) { .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) both; } }
+.mv-keyboard-focus:not(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 1px; }

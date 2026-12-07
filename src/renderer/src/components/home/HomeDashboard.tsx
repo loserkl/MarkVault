@@ -1,3 +1,4 @@
+import { Checkbox } from '../../ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, ChevronDown, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
 import type { DailySummary, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
@@ -62,11 +63,10 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
     } catch (error) {
       if (request !== sequence.current) return
       setFailed(true)
-      toast({ kind: 'error', message: `加载首页失败：${String(error)}，请重试` })
     } finally {
       if (request === sequence.current) setLoading(false)
     }
-  }, [toast])
+  }, [])
 
   useEffect(() => {
     setData(null)
@@ -184,7 +184,7 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
         <div className="mv-home-content">
           <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-[28px] font-bold tracking-tight">{greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}</h1>
+              <h1 className="text-display font-bold tracking-tight">{greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}</h1>
               <p className="mt-1 text-body text-tertiary">{now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })} · {insights?.currentStreak ? `已连续写作 ${insights.currentStreak} 天 🔥` : '今天开始写点什么吧'}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -194,7 +194,7 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
           </header>
           {failed && <div className="mb-4 flex items-center justify-between rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
           <div className="mv-home-grid">
-            <Card title="今日日记" action={<button className="text-caption text-accent hover:underline" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></button>}>
+            <Card title="今日日记" action={<Button variant="link" size="xs" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></Button>}>
               <form className="mb-3 flex min-w-0 items-center gap-1 rounded-lg bg-subtle px-2" onSubmit={(event) => { event.preventDefault(); void append() }}>
                 <input className="min-w-0 flex-1 bg-transparent py-2 text-body outline-none" aria-label="记一条闪念" placeholder="记一条闪念…" value={memo} onChange={(event) => setMemo(event.target.value)} />
                 <Button variant="plain" size="sm" type="submit" disabled={!memo.trim() || memoBusy} loading={memoBusy}>↵ 追加</Button>
@@ -203,23 +203,23 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
                 <div key={index} className="flex gap-3 text-body"><span className="shrink-0 tabular-nums text-tertiary">{entry.time}</span><span className="min-w-0 flex-1 line-clamp-2">{entry.text}</span></div>
               ))}</div> : <p className="py-3 text-body text-tertiary">今天还没有闪念，写下第一条吧</p>}
             </Card>
-            <Card title={`提醒${data ? ` · ${reminders.length}` : ''}`} action={<button className="text-caption text-accent hover:underline" onClick={onReminders}>全部</button>}>
+            <Card title={`提醒${data ? ` · ${reminders.length}` : ''}`} action={<Button variant="link" size="xs" onClick={onReminders}>全部</Button>}>
               {!data ? skeletonRows : reminders.length ? reminders.slice(0, 5).map((item) => (
                 <div key={item.id} className="flex min-h-9 items-center gap-2 border-b border-separator/60 last:border-0">
-                  <input type="checkbox" aria-label={`完成提醒 ${item.title}`} checked={false} disabled={busyReminders.has(item.id)} onChange={() => void completeReminder(item)}/>
-                  <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(item)}><span className="block truncate text-body">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt) : '无具体时间'}</span></button>
-                  {item.remindAt && item.remindAt <= now.getTime() && <span className="shrink-0 rounded bg-danger-soft px-1 py-0.5 text-caption text-danger">已到期</span>}
+                  <Checkbox round aria-label={`完成提醒 ${item.title}`} checked={false} disabled={busyReminders.has(item.id)} onChange={() => void completeReminder(item)}/>
+                  <button type="button" className="mv-keyboard-focus min-w-0 flex-1 text-left" onClick={() => setEditing(item)}><span className="block truncate text-body">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt) : '无具体时间'}</span></button>
+                  {item.remindAt && item.remindAt <= now.getTime() && <span className="shrink-0 rounded-sm bg-danger-soft px-1 py-0.5 text-caption text-danger">已到期</span>}
                   <Button size="sm" variant="plain" onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}>稍后 <ChevronDown size={12}/></Button>
                 </div>
               )) : <p className="py-3 text-body text-tertiary">没有待处理的提醒 ✓</p>}
-              <button className="mt-2 flex items-center gap-1 text-footnote text-accent" onClick={() => setEditing('create')}><Plus size={13}/>新建提醒</button>
+              <Button variant="plain" size="sm" className="mt-2" onClick={() => setEditing('create')}><Plus size={13}/>新建提醒</Button>
             </Card>
-            <Card title={`待办${data ? ` · ${tasks.length}` : ''}`} action={<button className="text-caption text-accent hover:underline" onClick={onTasks}>全部</button>}>
+            <Card title={`待办${data ? ` · ${tasks.length}` : ''}`} action={<Button variant="link" size="xs" onClick={onTasks}>全部</Button>}>
               {!data ? skeletonRows : tasks.length ? tasks.slice(0, 6).map((task) => (
                 <div key={taskKey(task)} className="flex min-h-8 items-center gap-2">
-                  <input type="checkbox" aria-label={`完成待办 ${task.text}`} checked={false} disabled={pendingTasks.has(taskKey(task))} onChange={() => void completeTask(task)}/>
+                  <Checkbox  aria-label={`完成待办 ${task.text}`} checked={false} disabled={pendingTasks.has(taskKey(task))} onChange={() => void completeTask(task)}/>
                   <span className="min-w-0 flex-1 truncate text-body">{task.text}</span>
-                  <button className="max-w-[38%] truncate text-caption text-tertiary hover:text-accent" onClick={() => onOpenNote(task.noteId)}>{task.noteTitle}</button>
+                  <Button variant="plain" size="xs" className="max-w-[38%] truncate" onClick={() => onOpenNote(task.noteId)}>{task.noteTitle}</Button>
                 </div>
               )) : <p className="py-3 text-body text-tertiary">所有待办都完成了 🎉</p>}
             </Card>
@@ -231,7 +231,7 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
             </Card>
           </div>
           {!!recent.length && <section className="mt-6">
-            <div className="mb-3 flex items-center justify-between"><h2 className="text-headline font-semibold">最近编辑</h2><button className="flex items-center gap-1 text-footnote text-accent" onClick={onAllNotes}>查看全部 <ArrowRight size={14}/></button></div>
+            <div className="mb-3 flex items-center justify-between"><h2 className="text-headline font-semibold">最近编辑</h2><Button variant="link" onClick={onAllNotes}>查看全部 <ArrowRight size={14}/></Button></div>
             <div className="mv-home-recent">
               {recent.map((note) => <button key={note.id} type="button" className="mv-card mv-keyboard-focus min-w-0 p-3 text-left hover:border-accent" onClick={() => onOpenNote(note.id)}>
                 <h3 className="truncate text-body font-semibold">{note.title || '无标题笔记'}</h3>
@@ -240,7 +240,7 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
               </button>)}
             </div>
           </section>}
-          {!!pinned.length && <section className="mt-6"><h2 className="mb-3 text-headline font-semibold">已固定</h2><div className="flex flex-wrap gap-2">{pinned.map((note) => <button type="button" key={note.id} className="mv-keyboard-focus flex items-center gap-1.5 rounded-full border border-separator bg-elevated px-3 py-1 text-footnote hover:bg-accent-soft" onClick={() => onOpenNote(note.id)}><Pin size={13} className="text-accent"/>{note.title}</button>)}</div></section>}
+          {!!pinned.length && <section className="mt-6"><h2 className="mb-3 text-headline font-semibold">已固定</h2><div className="flex flex-wrap gap-2">{pinned.map((note) => <Button variant="secondary" size="sm" type="button" key={note.id} onClick={() => onOpenNote(note.id)}><Pin size={13} className="text-accent"/>{note.title}</Button>)}</div></section>}
         </div>
       </div>
       <PortalMenu open={!!snooze} anchorEl={snooze?.anchor} onClose={() => setSnooze(null)}>

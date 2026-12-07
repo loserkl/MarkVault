@@ -1,3 +1,4 @@
+import { Select } from '../ui'
 import { useMemo, useState } from 'react'
 import { Pencil, Search, Tag as TagIcon, Trash2 } from 'lucide-react'
 import type { Tag } from '@shared/types'
@@ -101,9 +102,9 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-subtle px-2 py-1.5 text-tertiary">
           <Search size={14} /><input className="min-w-0 flex-1 bg-transparent text-body text-primary outline-none" aria-label="搜索标签" placeholder="搜索标签" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <select className="rounded-lg bg-subtle p-1.5 text-footnote" aria-label="标签排序" value={sort} onChange={(event) => setSort(event.target.value)}>
+        <Select controlSize="sm"  ariaLabel="标签排序" value={sort} onChange={(event) => setSort(event.target.value)}>
           <option value="count">使用次数</option><option value="name">标签名称</option>
-        </select>
+        </Select>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-3">
         {used.map(row)}

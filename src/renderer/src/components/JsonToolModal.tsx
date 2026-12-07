@@ -1,3 +1,5 @@
+import { TabCloseButton } from '../ui'
+import { Checkbox } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -130,7 +132,7 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   return (
     <>
       {text.slice(0, idx)}
-      <mark className="bg-warning-soft text-primary rounded-[3px] px-0.5 font-medium">
+      <mark className="bg-warning-soft text-primary rounded-xs px-0.5 font-medium">
         {text.slice(idx, idx + q.length)}
       </mark>
       {text.slice(idx + q.length)}
@@ -1018,7 +1020,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     }
                   }}
                   title={`${tab.title}（双击重命名，右键更多操作）`}
-                  className={`group shrink-0 max-w-[190px] h-[27px] pl-2.5 pr-1.5 rounded-[8px] border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  className={`group shrink-0 max-w-[190px] h-[27px] pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     isActive
                       ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
                       : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
@@ -1059,49 +1061,34 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           setRenamingTab(null)
                         }
                       }}
-                      className="w-24 h-5 px-1 rounded bg-window border border-accent text-[11.5px] text-primary focus:outline-none select-text"
+                      className="w-24 h-5 px-1 rounded-sm bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   ) : (
-                    <span className="truncate text-[12px] leading-none">{tab.title}</span>
+                    <span className="truncate text-footnote leading-none">{tab.title}</span>
                   )}
 
                   {(tabs.length > 1 || tab.rawText.trim().length > 0) && !isRenaming && (
-                    <button
-                      type="button"
-                      aria-label={tabs.length > 1 ? `关闭页签 ${tab.title}` : '重置当前页签'}
-                      title={tabs.length > 1 ? '关闭页签 (⌘W)' : '清空并重置页签'}
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        handleCloseTab(tab.id)
-                      }}
-                      className={`w-4 h-4 rounded flex items-center justify-center shrink-0 transition-opacity ${
-                        isActive
-                          ? 'opacity-65 hover:opacity-100 hover:bg-subtle text-secondary hover:text-primary'
-                          : 'opacity-0 group-hover:opacity-75 hover:!opacity-100 hover:bg-subtle-hover text-tertiary hover:text-primary'
-                      }`}
-                    >
-                      <X className="w-3 h-3" strokeWidth={2} />
-                    </button>
+                    <TabCloseButton label={tabs.length > 1 ? `关闭页签 ${tab.title}` : '重置当前页签'} active={isActive} onClick={(event) => { event.stopPropagation(); handleCloseTab(tab.id) }} />
                   )}
                 </div>
               )
             })}
 
-            <button
+            <Button variant="plain" size="sm"
               type="button"
               onClick={handleCreateTab}
               disabled={tabs.length >= MAX_JSON_WORKBENCH_TABS}
               title="新建 JSON 页签 (⌘T)"
               aria-label="新建 JSON 页签"
-              className="shrink-0 h-[27px] px-2 rounded-[8px] inline-flex items-center gap-1 text-[11.5px] font-medium text-secondary hover:text-primary hover:bg-subtle/90 disabled:opacity-35 transition-colors"
+              className="shrink-0"
             >
               <Plus className="w-3.5 h-3.5" strokeWidth={2} />
               <span className="hidden sm:inline">新建</span>
-            </button>
+            </Button>
           </div>
 
           {tabs.length > 1 && (
-            <div className="shrink-0 pl-2 border-l border-separator/60 flex items-center gap-2 text-[11px] text-tertiary tabular-nums">
+            <div className="shrink-0 pl-2 border-l border-separator/60 flex items-center gap-2 text-caption text-tertiary tabular-nums">
               <span>{tabs.length} 个页签</span>
               <span className="hidden md:inline opacity-75">⌘T 新建 · ⌘W 关闭</span>
             </div>
@@ -1148,39 +1135,36 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
             <div className="w-px h-4 bg-separator mx-0.5" />
 
-            <button
+            <Button variant="plain" size="sm"
               type="button"
               onClick={handleUnescape}
               title="将转义 JSON 字符串（如 {\&quot;a\&quot;:1}）还原为标准 JSON"
-              className="h-7 px-2.5 rounded-[8px] text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors inline-flex items-center gap-1"
             >
               <Quote className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>去转义</span>
-            </button>
-            <button
+            </Button>
+            <Button variant="plain" size="sm"
               type="button"
               onClick={handleEscape}
               title="将当前 JSON 转义为单行字符串字面量"
-              className="h-7 px-2 rounded-[8px] text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors"
             >
               转义
-            </button>
-            <button
+            </Button>
+            <Button variant="plain" size="sm"
               type="button"
               onClick={handleUnicodeDecode}
               title="将 \\uXXXX 转义解码为中文等可读字符"
-              className="h-7 px-2 rounded-[8px] text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors inline-flex items-center gap-1"
             >
               <Languages className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Unicode 解码</span>
-            </button>
+            </Button>
           </div>
 
           <div className="flex items-center gap-1.5">
             {/* Indent Selector */}
-            <div className="inline-flex items-center p-0.5 rounded-[8px] bg-black/[0.045] dark:bg-white/[0.06] text-[11px]">
+            <div className="inline-flex items-center p-0.5 rounded-md bg-black/[0.045] dark:bg-white/[0.06] text-caption">
               {([2, 4, 'tab'] as JsonIndent[]).map((opt) => (
-                <button
+                <Button variant="plain" size="sm"
                   key={String(opt)}
                   type="button"
                   onClick={() => {
@@ -1190,14 +1174,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       if (next !== rawText) pushAndSetText(next)
                     }
                   }}
-                  className={`h-6 px-2 rounded-[6px] font-medium transition-colors ${
+                  className={`h-6 px-2 rounded-sm font-medium transition-colors ${
                     indent === opt
                       ? 'bg-window dark:bg-elevated text-primary shadow-card'
                       : 'text-secondary hover:text-primary'
                   }`}
                 >
                   {opt === 'tab' ? 'Tab' : `${opt} 空格`}
-                </button>
+                </Button>
               ))}
             </div>
 
@@ -1310,19 +1294,19 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">JSON 源码</span>
                   {parsed.ok ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-success-soft text-success text-[10.5px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-success-soft text-success text-caption font-medium">
                       <span className="w-1.5 h-1.5 rounded-full bg-success" />
                       有效
                     </span>
                   ) : rawText.trim() ? (
-                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-danger-soft text-danger text-[10.5px] font-medium">
+                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-danger-soft text-danger text-caption font-medium">
                       语法错误
                     </span>
                   ) : null}
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
+                  <Button variant="plain" size="sm"
                     type="button"
                     onClick={() => {
                       setSourceFindOpen((v) => {
@@ -1334,7 +1318,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       })
                     }}
                     title="在源码中查找 (⌘F)"
-                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] transition-colors ${
+                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       sourceFindOpen
                         ? 'bg-accent-soft text-accent font-medium'
                         : 'text-secondary hover:text-primary hover:bg-subtle'
@@ -1342,12 +1326,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   >
                     <Search className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">查找</span>
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="plain" size="sm"
                     type="button"
                     onClick={() => setWrapLines((v) => !v)}
                     title={wrapLines ? '关闭自动换行（恢复行号对齐）' : '开启长行自动换行'}
-                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-[11px] transition-colors ${
+                    className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       wrapLines
                         ? 'bg-accent-soft text-accent font-medium'
                         : 'text-secondary hover:text-primary hover:bg-subtle'
@@ -1355,24 +1339,22 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   >
                     <WrapText className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">换行</span>
-                  </button>
-                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-secondary hover:text-primary">
-                    <input
-                      type="checkbox"
+                  </Button>
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-caption text-secondary hover:text-primary">
+                    <Checkbox
+
                       checked={autoFormatOnPaste}
                       onChange={(e) => setAutoFormatOnPaste(e.target.checked)}
-                      className="rounded border-separator-strong accent-[var(--mv-fill-accent)]"
                     />
                     <span>粘贴自动美化</span>
                   </label>
                   {!rawText.trim() && (
-                    <button
+                    <Button variant="link" size="sm"
                       type="button"
                       onClick={() => pushAndSetText(SAMPLE_JSON)}
-                      className="text-accent hover:underline font-medium"
                     >
                       加载示例
-                    </button>
+                    </Button>
                   )}
                 </div>
               </div>
@@ -1401,42 +1383,39 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     placeholder="在 JSON 源码中查找… (Enter 下一个 / Shift+Enter 上一个)"
                     className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator/80 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
-                  <span className="text-[11px] font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
+                  <span className="text-caption font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
                     {sourceFindQuery.trim()
                       ? sourceFindMatches.length > 0
                         ? `${Math.min(sourceFindIdx + 1, sourceFindMatches.length)}/${sourceFindMatches.length}`
                         : '0/0'
                       : ''}
                   </span>
-                  <button
+                  <IconButton size="xs"
                     type="button"
                     disabled={sourceFindMatches.length === 0}
                     onClick={() => jumpToSourceMatch(sourceFindIdx - 1)}
-                    title="上一个匹配 (Shift+Enter)"
-                    className="w-6 h-6 rounded flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle disabled:opacity-30"
+                    label="上一个匹配 (Shift+Enter)"
                   >
                     <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
-                  <button
+                  </IconButton>
+                  <IconButton size="xs"
                     type="button"
                     disabled={sourceFindMatches.length === 0}
                     onClick={() => jumpToSourceMatch(sourceFindIdx + 1)}
-                    title="下一个匹配 (Enter)"
-                    className="w-6 h-6 rounded flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle disabled:opacity-30"
+                    label="下一个匹配 (Enter)"
                   >
                     <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
-                  <button
+                  </IconButton>
+                  <IconButton size="xs"
                     type="button"
-                    aria-label="关闭源码查找"
+                    label="关闭源码查找"
                     onClick={() => {
                       setSourceFindOpen(false)
                       textareaRef.current?.focus()
                     }}
-                    className="w-6 h-6 rounded flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle"
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={2} />
-                  </button>
+                  </IconButton>
                 </div>
               )}
 
@@ -1446,7 +1425,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   <div
                     ref={gutterRef}
                     aria-hidden="true"
-                    className="w-11 shrink-0 relative py-3 pr-2.5 pl-1.5 bg-[var(--mv-code-card-gutter-bg)] border-r border-separator/50 text-right font-mono text-[12px] leading-[22px] text-tertiary/80 overflow-hidden select-none tabular-nums"
+                    className="w-11 shrink-0 relative py-3 pr-2.5 pl-1.5 bg-[var(--mv-code-card-gutter-bg)] border-r border-separator/50 text-right font-mono text-footnote leading-[22px] text-tertiary/80 overflow-hidden select-none tabular-nums"
                   >
                     {!parsed.ok &&
                       rawText.trim().length > 0 &&
@@ -1459,7 +1438,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           {parsed.line}
                         </div>
                       )}
-                    <pre className="m-0 font-mono text-[12px] leading-[22px] whitespace-pre">
+                    <pre className="m-0 font-mono text-footnote leading-[22px] whitespace-pre">
                       {gutterNumbersText}
                     </pre>
                   </div>
@@ -1515,14 +1494,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       })
                     }
                   }}
-                  className={`flex-1 min-w-0 h-full py-3 px-3.5 bg-transparent font-mono text-[13px] leading-[22px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
+                  className={`flex-1 min-w-0 h-full py-3 px-3.5 bg-transparent font-mono text-body leading-[22px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                     wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
                   }`}
                 />
               </div>
 
               {/* Left Pane Live Status Strip */}
-              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 bg-window flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 bg-window flex items-center justify-between text-caption text-tertiary tabular-nums">
                 {parsed.ok ? (
                   <div className="flex items-center gap-2.5 truncate">
                     <span>{parsed.stats.nodeCount.toLocaleString()} 个节点</span>
@@ -1588,32 +1567,31 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       }
                     }}
                     placeholder="搜索 Key / Value / 路径…"
-                    className="w-full h-7 pl-7 pr-14 rounded-[8px] bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-caption text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
+                    className="w-full h-7 pl-7 pr-14 rounded-md bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-caption text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
                   />
                   {treeSearch && (
                     <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                      <span className="text-[10.5px] font-mono tabular-nums text-accent font-medium">
+                      <span className="text-caption font-mono tabular-nums text-accent font-medium">
                         {treeData.totalMatches}
                       </span>
-                      <button
+                      <IconButton size="xs"
                         type="button"
-                        aria-label="清空节点搜索"
+                        label="清空节点搜索"
                         onClick={() => setTreeSearch('')}
-                        className="p-0.5 text-tertiary hover:text-primary"
                       >
                         <X className="w-3 h-3" strokeWidth={2} />
-                      </button>
+                      </IconButton>
                     </div>
                   )}
                 </div>
 
                 <div className="flex items-center gap-1 shrink-0">
                   {treeSearch.trim() && (
-                    <button
+                    <Button variant="plain" size="sm"
                       type="button"
                       onClick={() => setFilterMatchesOnly((v) => !v)}
                       title="仅显示匹配节点及其祖先路径"
-                      className={`h-6 px-2 rounded-[7px] inline-flex items-center gap-1 text-[11px] font-medium transition-colors ${
+                      className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium transition-colors ${
                         filterMatchesOnly
                           ? 'bg-accent-soft text-accent'
                           : 'text-secondary hover:bg-subtle hover:text-primary'
@@ -1621,22 +1599,21 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     >
                       <Filter className="w-3 h-3" strokeWidth={2} />
                       <span>仅匹配</span>
-                    </button>
+                    </Button>
                   )}
 
                   {/* Quick Depth Fold Pills */}
-                  <div className="inline-flex items-center rounded-[7px] bg-subtle/80 p-0.5 text-[11px]">
+                  <div className="inline-flex items-center rounded-md bg-subtle/80 p-0.5 text-caption">
                     {[1, 2, 3].map((lvl) => (
-                      <button
+                      <Button variant="plain" size="sm"
                         key={lvl}
                         type="button"
                         disabled={!parsed.ok}
                         onClick={() => handleExpandDepth(lvl)}
                         title={`展开到第 ${lvl} 级节点`}
-                        className="h-5 px-1.5 rounded-[5px] text-secondary hover:text-primary hover:bg-window dark:hover:bg-elevated disabled:opacity-40 transition-colors"
                       >
                         {lvl}级
-                      </button>
+                      </Button>
                     ))}
                   </div>
 
@@ -1658,10 +1635,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               </div>
 
               {/* Scrollable Interactive Node Tree Canvas */}
-              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-[12.5px]">
+              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body">
                 {!rawText.trim() ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
-                    <div className="w-11 h-11 rounded-2xl bg-subtle flex items-center justify-center text-tertiary">
+                    <div className="w-11 h-11 rounded-xl bg-subtle flex items-center justify-center text-tertiary">
                       <Braces className="w-5 h-5" strokeWidth={1.75} />
                     </div>
                     <div className="space-y-1">
@@ -1690,7 +1667,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   </div>
                 ) : !parsed.ok ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
-                    <div className="w-11 h-11 rounded-2xl bg-danger-soft flex items-center justify-center text-danger">
+                    <div className="w-11 h-11 rounded-xl bg-danger-soft flex items-center justify-center text-danger">
                       <AlertCircle className="w-5 h-5" strokeWidth={1.75} />
                     </div>
                     <div className="space-y-1 max-w-md">
@@ -1699,7 +1676,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       </div>
                       <div className="text-caption text-secondary break-all">{parsed.error}</div>
                       {parsed.snippet && (
-                        <code className="mt-2 block px-2.5 py-1.5 rounded-lg bg-subtle text-[11.5px] font-mono text-danger truncate">
+                        <code className="mt-2 block px-2.5 py-1.5 rounded-lg bg-subtle text-footnote font-mono text-danger truncate">
                           {parsed.snippet}
                         </code>
                       )}
@@ -1718,13 +1695,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     <div className="text-footnote text-secondary">
                       未找到包含「{treeSearch}」的节点
                     </div>
-                    <button
+                    <Button variant="link" size="xs"
                       type="button"
                       onClick={() => setTreeSearch('')}
-                      className="text-caption text-accent hover:underline"
                     >
                       清除搜索条件
-                    </button>
+                    </Button>
                   </div>
                 ) : (
                   <div className="space-y-[1px]">
@@ -1753,7 +1729,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                               }
                             }}
                             style={{ paddingLeft: `${indentPx}px` }}
-                            className={`group relative min-h-[28px] pr-2 py-[3px] rounded-[7px] flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            className={`group relative min-h-[28px] pr-2 py-[3px] rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-accent-soft/90 ring-1 ring-accent/20'
                                 : row.isMatch
@@ -1795,11 +1771,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
                             {/* Key or Array Index */}
                             {row.key === null ? (
-                              <span className="text-[11px] font-sans font-semibold px-1.5 py-[1px] rounded bg-subtle text-secondary shrink-0">
+                              <span className="text-caption font-sans font-semibold px-1.5 py-[1px] rounded-sm bg-subtle text-secondary shrink-0">
                                 ROOT
                               </span>
                             ) : typeof row.key === 'number' ? (
-                              <span className="text-[11px] text-tertiary px-1 rounded bg-subtle/80 shrink-0 tabular-nums">
+                              <span className="text-caption text-tertiary px-1 rounded-sm bg-subtle/80 shrink-0 tabular-nums">
                                 [{row.key}]
                               </span>
                             ) : (
@@ -1836,41 +1812,39 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                         setEditingNode(null)
                                       }
                                     }}
-                                    className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-accent text-[12px] text-primary focus:outline-none select-text"
+                                    className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
                                   />
-                                  <button
+                                  <Button variant="primary" size="xs"
                                     type="button"
                                     onClick={commitInlineEdit}
-                                    className="h-6 px-1.5 rounded-md bg-accent text-on-accent text-[11px] font-sans font-medium"
                                   >
                                     保存
-                                  </button>
-                                  <button
+                                  </Button>
+                                  <Button variant="plain" size="xs"
                                     type="button"
                                     onClick={() => setEditingNode(null)}
-                                    className="h-6 px-1.5 rounded-md bg-subtle text-secondary text-[11px] font-sans"
                                   >
                                     取消
-                                  </button>
+                                  </Button>
                                 </div>
                               ) : row.type === 'object' ? (
                                 <>
-                                  <span className="text-[11px] text-accent/90 bg-accent-soft/75 px-1.5 py-[0.5px] rounded shrink-0 tabular-nums">
+                                  <span className="text-caption text-accent/90 bg-accent-soft/75 px-1.5 py-[0.5px] rounded-sm shrink-0 tabular-nums">
                                     {`{${row.childCount}}`}
                                   </span>
                                   {row.previewText && (
-                                    <span className="text-tertiary text-[11.5px] truncate">
+                                    <span className="text-tertiary text-footnote truncate">
                                       {row.previewText}
                                     </span>
                                   )}
                                 </>
                               ) : row.type === 'array' ? (
                                 <>
-                                  <span className="text-[11px] text-secondary bg-subtle px-1.5 py-[0.5px] rounded shrink-0 tabular-nums">
+                                  <span className="text-caption text-secondary bg-subtle px-1.5 py-[0.5px] rounded-sm shrink-0 tabular-nums">
                                     {`[${row.childCount}]`}
                                   </span>
                                   {row.previewText && (
-                                    <span className="text-tertiary text-[11.5px] truncate">
+                                    <span className="text-tertiary text-footnote truncate">
                                       {row.previewText}
                                     </span>
                                   )}
@@ -1888,17 +1862,17 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                     &quot;
                                   </span>
                                   {row.hasNestedJsonString && (
-                                    <button
+                                    <Button variant="primary" size="xs"
                                       type="button"
                                       onClick={(e) => {
                                         e.stopPropagation()
                                         handleExpandNestedJsonNode(row)
                                       }}
                                       title="此字符串内部是合法 JSON，点击原地解析为可展开节点"
-                                      className="shrink-0 font-sans px-1.5 py-[1px] rounded-full bg-accent-soft text-accent hover:bg-accent hover:text-on-accent text-[10.5px] font-medium transition-colors"
+                                      className="shrink-0"
                                     >
                                       解析 JSON
-                                    </button>
+                                    </Button>
                                   )}
                                 </>
                               ) : row.type === 'number' ? (
@@ -1920,7 +1894,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                             {!isEditing && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 shrink-0 font-sans transition-opacity"
+                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5 shrink-0 font-sans transition-opacity"
                               >
                                 <button
                                   type="button"
@@ -1928,12 +1902,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                   onClick={() =>
                                     void handleCopyText(row.jsonPath, ' JSONPath', `path:${row.id}`)
                                   }
-                                  className="h-5 px-1.5 rounded bg-window/90 dark:bg-elevated/90 border border-separator/70 text-[10.5px] text-secondary hover:text-accent hover:border-accent/40 transition-colors"
+                                  className="h-5 px-1.5 rounded-sm bg-window/90 dark:bg-elevated/90 border border-separator/70 text-caption text-secondary hover:text-accent hover:border-accent/40 transition-colors"
                                 >
                                   {copiedId === `path:${row.id}` ? '已复制' : '路径'}
                                 </button>
 
-                                <button
+                                <Button variant="secondary" size="xs"
                                   type="button"
                                   title="复制节点值"
                                   onClick={() => {
@@ -1943,15 +1917,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                         : JSON.stringify(row.value, null, getIndentString(indent))
                                     void handleCopyText(out, '节点值', `val:${row.id}`)
                                   }}
-                                  className="h-5 px-1.5 rounded bg-window/90 dark:bg-elevated/90 border border-separator/70 text-[10.5px] text-secondary hover:text-primary transition-colors"
                                 >
                                   {copiedId === `val:${row.id}` ? '已复制' : '复制'}
-                                </button>
+                                </Button>
 
                                 {(row.type === 'object' || row.type === 'array') && (
-                                  <button
+                                  <IconButton size="xs"
                                     type="button"
-                                    title={row.type === 'array' ? '追加数组项' : '新增字段'}
+                                    label={row.type === 'array' ? '追加数组项' : '新增字段'}
                                     onClick={() =>
                                       setAddingChild({
                                         parentId: row.id,
@@ -1961,16 +1934,15 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                         valueDraft: ''
                                       })
                                     }
-                                    className="w-5 h-5 rounded flex items-center justify-center text-tertiary hover:text-accent hover:bg-subtle-hover transition-colors"
                                   >
                                     <Plus className="w-3 h-3" strokeWidth={2} />
-                                  </button>
+                                  </IconButton>
                                 )}
 
                                 {row.type !== 'object' && row.type !== 'array' && (
-                                  <button
+                                  <IconButton size="xs"
                                     type="button"
-                                    title="编辑节点值（或双击）"
+                                    label="编辑节点值（或双击）"
                                     onClick={() =>
                                       setEditingNode({
                                         id: row.id,
@@ -1981,10 +1953,9 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                             : JSON.stringify(row.value)
                                       })
                                     }
-                                    className="w-5 h-5 rounded flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
                                   >
                                     <Pencil className="w-3 h-3" strokeWidth={2} />
-                                  </button>
+                                  </IconButton>
                                 )}
 
                                 {row.path.length > 0 && (
@@ -1996,7 +1967,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                       const nextRoot = deleteNodeAtPath(parsed.value, row.path)
                                       applyTreeMutation(nextRoot, `已删除节点 ${row.jsonPath}`)
                                     }}
-                                    className="w-5 h-5 rounded flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
+                                    className="w-5 h-5 rounded-sm flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
                                   >
                                     <Trash2 className="w-3 h-3" strokeWidth={2} />
                                   </button>
@@ -2009,7 +1980,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           {isAddingHere && (
                             <div
                               style={{ paddingLeft: `${indentPx + 22}px` }}
-                              className="pr-2 py-1.5 flex items-center gap-1.5 font-sans bg-accent-soft/50 rounded-[7px]"
+                              className="pr-2 py-1.5 flex items-center gap-1.5 font-sans bg-accent-soft/50 rounded-md"
                             >
                               {!addingChild.isArray && (
                                 <input
@@ -2056,20 +2027,20 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                 }}
                                 className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator-strong focus:border-accent text-caption font-mono text-primary focus:outline-none select-text"
                               />
-                              <button
+                              <Button variant="primary" size="xs"
                                 type="button"
                                 onClick={commitAddChild}
-                                className="h-6 px-2 rounded-md bg-accent text-on-accent text-[11px] font-medium shrink-0"
+                                className="shrink-0"
                               >
                                 添加
-                              </button>
-                              <button
+                              </Button>
+                              <Button variant="plain" size="xs"
                                 type="button"
                                 onClick={() => setAddingChild(null)}
-                                className="h-6 px-1.5 rounded-md bg-subtle text-secondary text-[11px] shrink-0"
+                                className="shrink-0"
                               >
                                 取消
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </React.Fragment>
@@ -2097,7 +2068,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 <div className="h-9 shrink-0 px-3.5 border-t border-separator/60 bg-list/50 dark:bg-sidebar/40 flex items-center justify-between gap-2 text-caption">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`px-1.5 py-[1px] rounded text-[10.5px] font-semibold shrink-0 ${
+                      className={`px-1.5 py-[1px] rounded-sm text-caption font-semibold shrink-0 ${
                         getTypeBadgeStyle(selectedRow.type).cls
                       }`}
                     >
@@ -2109,7 +2080,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         void handleCopyText(selectedRow.jsonPath, ' JSONPath', 'inspector-path')
                       }
                       title="点击复制 JSONPath"
-                      className="font-mono text-[11.5px] text-primary hover:text-accent truncate transition-colors"
+                      className="font-mono text-footnote text-primary hover:text-accent truncate transition-colors"
                     >
                       {selectedRow.jsonPath}
                     </button>
@@ -2125,11 +2096,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           'inspector-path-btn'
                         )
                       }
-                      className="h-6 px-2 rounded-md bg-window dark:bg-elevated border border-separator/75 text-[11px] text-secondary hover:text-primary transition-colors"
+                      className="h-6 px-2 rounded-md bg-window dark:bg-elevated border border-separator/75 text-caption text-secondary hover:text-primary transition-colors"
                     >
                       {copiedId === 'inspector-path-btn' ? '已复制 Path' : '复制 Path'}
                     </button>
-                    <button
+                    <Button variant="secondary" size="xs"
                       type="button"
                       onClick={() => {
                         const out =
@@ -2138,10 +2109,9 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                             : JSON.stringify(selectedRow.value, null, getIndentString(indent))
                         void handleCopyText(out, '节点值', 'inspector-val-btn')
                       }}
-                      className="h-6 px-2 rounded-md bg-window dark:bg-elevated border border-separator/75 text-[11px] text-secondary hover:text-primary transition-colors"
                     >
                       {copiedId === 'inspector-val-btn' ? '已复制值' : '复制节点值'}
-                    </button>
+                    </Button>
                   </div>
                 </div>
               )}

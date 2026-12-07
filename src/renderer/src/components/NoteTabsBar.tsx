@@ -1,3 +1,4 @@
+import { TabCloseButton } from '../ui'
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Link2, PanelLeft, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
@@ -103,26 +104,24 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         )}
         {/* Clean Borderless Back / Forward Navigation */}
         <div className="flex items-center gap-0.5 pr-1.5 border-r border-separator shrink-0 titlebar-no-drag">
-          <button
+          <IconButton size="xs"
             type="button"
             disabled={!canGoBack}
             onClick={onGoBack}
-            title={`后退到上一篇笔记 (${backShortcut})`}
-            aria-label="后退到上一篇笔记"
-            className="w-6 h-6 rounded-md flex items-center justify-center text-secondary hover:bg-subtle hover:text-primary disabled:opacity-30 disabled:pointer-events-none transition-colors active:scale-90"
+
+            label="后退到上一篇笔记" shortcut={shortcut('back')}
           >
             <ChevronLeft className="w-3.5 h-3.5" strokeWidth={2} />
-          </button>
-          <button
+          </IconButton>
+          <IconButton size="xs"
             type="button"
             disabled={!canGoForward}
             onClick={onGoForward}
-            title={`前进到下一篇笔记 (${forwardShortcut})`}
-            aria-label="前进到下一篇笔记"
-            className="w-6 h-6 rounded-md flex items-center justify-center text-secondary hover:bg-subtle hover:text-primary disabled:opacity-30 disabled:pointer-events-none transition-colors active:scale-90"
+
+            label="前进到下一篇笔记" shortcut={shortcut('forward')}
           >
             <ChevronRight className="w-3.5 h-3.5" strokeWidth={2} />
-          </button>
+          </IconButton>
         </div>
 
         {/* Architectural Lightweight Tab Strip */}
@@ -207,22 +206,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   strokeWidth={1.75}
                 />
                 {!pinned && <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>}
-                {!pinned && <button
-                  type="button"
-                  aria-label={`关闭标签 ${t.title}`}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onCloseTab(t.id)
-                  }}
-                  className={`w-4 h-4 rounded-[4px] flex items-center justify-center shrink-0 transition-all duration-150 ${
-                    active
-                      ? 'opacity-65 hover:opacity-100 hover:bg-subtle text-secondary hover:text-primary'
-                      : 'opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:opacity-100 hover:bg-subtle-hover text-secondary hover:text-primary'
-                  }`}
-                >
-                  {active && dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent"/>}
-                  <X className={`w-2.5 h-2.5 ${active && dirty ? 'mv-tab-dirty-close' : ''}`} strokeWidth={2} />
-                </button>}
+                {!pinned && <TabCloseButton label={`关闭标签 ${t.title}`} active={active} dirty={active && dirty} onClick={(event) => { event.stopPropagation(); onCloseTab(t.id) }} />}
                 {pinned && active && dirty && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"/>}
               </div>
             )
@@ -242,15 +226,15 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         </Popover>
 
         {onCreateNote && (
-          <button
+          <IconButton size="xs"
             type="button"
             onClick={() => onCreateNote()}
-            title={`新建笔记 (${newNoteShortcut})`}
-            aria-label="新建笔记"
-            className="mv-keyboard-focus titlebar-no-drag w-6 h-6 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary shrink-0 transition-colors active:scale-90"
+
+            label="新建笔记" shortcut={shortcut('newNote')}
+            className="titlebar-no-drag shrink-0"
           >
             <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-          </button>
+          </IconButton>
         )}
 
         <div className="titlebar-no-drag min-w-6 flex-1 self-stretch" onDoubleClick={onCreateNote} aria-hidden="true" />

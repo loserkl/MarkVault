@@ -201,7 +201,7 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
             event.dataTransfer.effectAllowed = 'move'
           }}><GripVertical size={15}/></IconButton>
       </div>}
-      {indicator && <div className="pointer-events-none fixed z-editor-popover h-0.5 rounded bg-accent" style={indicator}/>}
+      {indicator && <div className="pointer-events-none fixed z-editor-popover h-0.5 rounded-sm bg-accent" style={indicator}/>}
       <PortalMenu open={!!menu} anchorEl={menu?.anchor} widthClass="w-48" onClose={() => setMenu(null)}>
         {menu && <>
           <MenuSection title="转换为"/>

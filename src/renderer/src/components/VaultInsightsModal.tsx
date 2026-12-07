@@ -1,3 +1,4 @@
+import { Checkbox } from '../ui'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   Activity,
@@ -206,7 +207,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               </div>
 
               {/* 16-Week GitHub-Style Activity Heatmap */}
-              <div className="p-4 rounded-2xl mv-surface-card space-y-3.5">
+              <div className="p-4 rounded-xl mv-surface-card space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-footnote font-semibold text-primary">
                     近 16 周写作活跃热力图
@@ -265,18 +266,18 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                     {selectedDay.notes.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
                         {selectedDay.notes.map((n) => (
-                          <button
+                          <Button variant="secondary" size="xs"
                             key={n.id}
                             type="button"
                             onClick={() => {
                               onOpenNote(n.id)
                               onClose()
                             }}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 text-caption text-primary hover:text-accent transition-all duration-150 active:scale-95 max-w-[220px]"
+                            className="max-w-[220px]"
                           >
                             <FileText className="w-3 h-3 shrink-0 opacity-70" strokeWidth={1.75} />
                             <span className="truncate">{n.title}</span>
-                          </button>
+                          </Button>
                         ))}
                       </div>
                     )}
@@ -286,25 +287,24 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
 
               {/* Popular Tags Cloud */}
               {insights.topTags.length > 0 && (
-                <div className="p-4 rounded-2xl mv-surface-card space-y-2.5">
+                <div className="p-4 rounded-xl mv-surface-card space-y-2.5">
                   <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
                     <Hash className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
                     <span>常用标签分布</span>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {insights.topTags.map((t) => (
-                      <button
+                      <Button variant="secondary" size="xs"
                         key={t.id}
                         type="button"
                         onClick={() => {
                           onSelectTag?.(t.id)
                           onClose()
                         }}
-                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 text-caption text-secondary hover:text-accent transition-all duration-150 active:scale-95"
                       >
                         <span>#{t.name}</span>
                         <span className="text-tertiary tabular-nums">{t.count}</span>
-                      </button>
+                      </Button>
                     ))}
                   </div>
                 </div>
@@ -348,7 +348,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                 {groupedTasks.map((group) => (
                   <div
                     key={group.noteId}
-                    className="rounded-2xl mv-surface-card overflow-hidden"
+                    className="rounded-xl mv-surface-card overflow-hidden"
                   >
                     <button
                       type="button"
@@ -374,20 +374,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                           className="group px-3.5 py-2 flex items-center justify-between gap-2.5 hover:bg-subtle/40 transition-colors"
                         >
                           <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <button
-                              type="button"
-                              aria-label={task.checked ? '标为未完成' : '标为已完成'}
-                              onClick={() => void handleToggleTask(task)}
-                              className={`mt-0.5 w-4 h-4 rounded-sm border flex items-center justify-center shrink-0 transition-all active:scale-90 ${
-                                task.checked
-                                  ? 'bg-accent border-accent text-on-accent'
-                                  : 'border-separator-strong hover:border-accent bg-window'
-                              }`}
-                            >
-                              {task.checked && (
-                                <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
-                              )}
-                            </button>
+                            <Checkbox aria-label={task.checked ? '标为未完成' : '标为已完成'} checked={task.checked} onChange={() => void handleToggleTask(task)} className="mt-0.5" />
                             <span
                               className={`text-footnote leading-snug break-words ${
                                 task.checked ? 'line-through text-tertiary' : 'text-primary'
@@ -398,15 +385,15 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                           </div>
 
                           {!task.checked && (
-                            <button
+                            <Button variant="secondary" size="xs"
                               type="button"
                               title="转为 30 分钟后的桌面提醒"
                               onClick={() => void handleTurnTaskIntoReminder(task)}
-                              className="opacity-0 group-hover:opacity-100 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-elevated hover:bg-accent-soft border border-separator text-caption text-secondary hover:text-accent transition-all shrink-0"
+                              className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 shrink-0"
                             >
                               <BellPlus className="w-3 h-3" strokeWidth={1.75} />
                               <span>设提醒</span>
-                            </button>
+                            </Button>
                           )}
                         </div>
                       ))}
@@ -435,14 +422,14 @@ const StatCard: React.FC<{
   value: string
   sub: string
 }> = ({ icon, iconBg = 'bg-subtle', label, value, sub }) => (
-  <div className="p-3.5 rounded-2xl mv-surface-card mv-card-interactive space-y-2">
+  <div className="p-3.5 rounded-xl mv-surface-card mv-card-interactive space-y-2">
     <div className="flex items-center justify-between">
       <span className="text-caption font-medium text-tertiary">{label}</span>
       <span className={`w-7 h-7 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
         {icon}
       </span>
     </div>
-    <div className="text-headline text-[17px] font-semibold text-primary tabular-nums leading-tight">
+    <div className="text-headline text-headline font-semibold text-primary tabular-nums leading-tight">
       {value}
     </div>
     <div className="text-caption text-secondary truncate tabular-nums">{sub}</div>

@@ -168,7 +168,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Toolbar + Pipeline / Sandbox Badge */}
         <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-1.5 flex-wrap text-[11px] text-secondary">
+          <div className="flex items-center gap-1.5 flex-wrap text-caption text-secondary">
             {plugin.kind === 'script' ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
@@ -180,7 +180,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 {(plugin.steps ?? []).map((step, i) => (
                   <span
                     key={i}
-                    className="px-1.5 py-0.5 rounded-md bg-window dark:bg-elevated border border-separator/75 font-mono text-[10.5px] text-secondary"
+                    className="px-1.5 py-0.5 rounded-md bg-window dark:bg-elevated border border-separator/75 font-mono text-caption text-secondary"
                   >
                     {step.op}
                   </span>
@@ -269,14 +269,13 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
               <span className="font-semibold">输入内容</span>
               {input && (
-                <button
+                <IconButton size="xs"
                   type="button"
                   onClick={() => setInput('')}
-                  className="p-1 text-tertiary hover:text-danger transition-colors"
-                  title="清空"
+                  label="清空"
                 >
                   <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
+                </IconButton>
               )}
             </div>
             <textarea
@@ -284,7 +283,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               onChange={(e) => setInput(e.target.value)}
               spellCheck={false}
               placeholder="在此输入或粘贴文本…"
-              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
             />
           </div>
 
@@ -294,7 +293,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 实时输出结果 {running ? '（运行中…）' : ''}
               </span>
               {execResult.ok && (
-                <span className="text-[11px] text-tertiary tabular-nums">
+                <span className="text-caption text-tertiary tabular-nums">
                   {execResult.info ? `${execResult.info} · ` : ''}
                   {execResult.output.length.toLocaleString()} 字符
                 </span>
@@ -312,7 +311,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 value={execResult.output}
                 spellCheck={false}
                 onFocus={(e) => e.currentTarget.select()}
-                className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-[13px] leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-tertiary space-y-1.5">

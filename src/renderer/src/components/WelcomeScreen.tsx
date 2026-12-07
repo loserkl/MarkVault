@@ -118,7 +118,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
       <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
         <div className="w-full max-w-2xl mv-view-enter">
           <div className="text-center mb-9">
-            <div aria-hidden="true" className="mv-brand-mark inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-4">
+            <div aria-hidden="true" className="mv-brand-mark inline-flex items-center justify-center w-16 h-16 rounded-xl mb-4">
               <span className="text-doc-title leading-none tracking-tight">M</span>
             </div>
             <h1 className="text-doc-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
@@ -150,15 +150,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 group-hover:scale-105">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
                     <span>创建或打开本地仓库</span>
                     <ArrowRight
-                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all"
+                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                       strokeWidth={1.75}
                     />
                   </div>
@@ -173,15 +173,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 group-hover:scale-105">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
                     <span>从 Git 仓库恢复</span>
                     <ArrowRight
-                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all"
+                      className="w-4 h-4 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-[color,background-color,border-color,box-shadow,transform,opacity]"
                       strokeWidth={1.75}
                     />
                   </div>
@@ -192,7 +192,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               </div>
 
               {recentVaults.length > 0 && (
-                <div className="p-4 rounded-2xl bg-elevated border border-separator shadow-card">
+                <div className="p-4 rounded-xl bg-elevated border border-separator shadow-card">
                   <div className="px-2 text-caption font-medium text-secondary flex items-center gap-1.5 mb-2">
                     <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
                     <span>最近打开的仓库</span>
@@ -215,7 +215,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                             <div className="text-caption text-tertiary truncate">{vp}</div>
                           </div>
                           <ArrowRight
-                            className="w-3.5 h-3.5 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-all shrink-0"
+                            className="w-3.5 h-3.5 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] shrink-0"
                             strokeWidth={1.75}
                           />
                         </button>

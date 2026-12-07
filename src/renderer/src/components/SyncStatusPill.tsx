@@ -97,7 +97,7 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
           <span className="flex min-w-0 items-center gap-1.5 text-body font-semibold"><span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/><span className="truncate">{label}</span></span>
           <Button size="sm" variant="primary" disabled={status.state === 'syncing'} onClick={() => closeAnd(status.state === 'unconfigured' ? () => onOpenSyncSettings(false) : onSyncNow)}>{status.state === 'unconfigured' ? '去设置' : '立即同步'}</Button>
         </div>
-        {status.conflictCount > 0 && <button type="button" className="flex w-full items-center gap-1 rounded-lg bg-danger-soft p-2 text-left text-caption text-danger" onClick={() => closeAnd(() => onOpenConflicts ? onOpenConflicts() : onOpenSyncSettings(true))}><TriangleAlert size={14}/><span className="flex-1">有 {status.conflictCount} 个同步冲突 · 去处理</span><ChevronRight size={13}/></button>}
+        {status.conflictCount > 0 && <Button variant="danger" size="xs" type="button" className="w-full text-left" onClick={() => closeAnd(() => onOpenConflicts ? onOpenConflicts() : onOpenSyncSettings(true))}><TriangleAlert size={14}/><span className="flex-1">有 {status.conflictCount} 个同步冲突 · 去处理</span><ChevronRight size={13}/></Button>}
         <div className="space-y-1 text-caption text-tertiary">
           <p>上次同步：{status.lastSyncedAt ? formatDateTime(status.lastSyncedAt) : '尚未同步'}</p>
           {remote && <p className="break-all">远程：{remote} · {status.currentBranch}</p>}

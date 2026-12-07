@@ -1,3 +1,4 @@
+import { FilterChip } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   SquarePen,
@@ -582,7 +583,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group h-[34px] px-2 rounded-[9px] flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
+                    className={`group h-[34px] px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
                       isDragTarget
                         ? 'bg-accent-soft ring-1 ring-accent/60 text-primary'
                         : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
@@ -606,32 +607,30 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     </button>
 
                     <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
-                      <button
+                      <IconButton size="xs"
                         type="button"
-                        title="在此文件夹新建笔记"
-                        aria-label="在此文件夹新建笔记"
+
+                        label="在此文件夹新建笔记"
                         onClick={(e) => {
                           e.stopPropagation()
                           expandFolder(folder.id)
                           onCreateNote(folder.id)
                         }}
-                        className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
                         <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
-                      <button
+                      </IconButton>
+                      <IconButton size="xs"
                         type="button"
-                        title="更多文件夹操作（或右键点击）"
-                        aria-label="更多文件夹操作"
+
+                        label="更多文件夹操作"
                         onClick={(e) => {
                           e.stopPropagation()
                           const rect = e.currentTarget.getBoundingClientRect()
                           setFolderCtxMenu({ folder, x: rect.left, y: rect.bottom + 4 })
                         }}
-                        className="p-1 rounded-sm text-secondary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
                         <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
-                      </button>
+                      </IconButton>
                     </div>
 
                     <span className="group-hover:hidden group-focus-within:hidden text-caption tabular-nums text-tertiary pr-1 shrink-0">
@@ -668,14 +667,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       {folderNotes.map((n) => renderTreeNoteRow(n))}
 
                       {isEmptyFolder && (
-                        <button
+                        <Button variant="plain" size="sm"
                           type="button"
                           onClick={() => onCreateNote(folder.id)}
-                          className="w-full h-7 px-2 rounded-md flex items-center gap-1.5 text-caption text-tertiary hover:text-accent hover:bg-subtle/60 transition-colors"
+                          className="w-full"
                         >
                           <Plus className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                           <span>新建笔记</span>
-                        </button>
+                        </Button>
                       )}
                     </div>
                   </div>
@@ -710,9 +709,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen(v => !v)}>
                 <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
-              <button ref={composeBtnRef} type="button" aria-label="新建笔记" title="新建笔记（右键查看更多）" className="mv-list-new mv-keyboard-focus titlebar-no-drag" onClick={() => onCreateNote()} onContextMenu={e => { e.preventDefault(); setComposeMenuOpen(v => !v) }}>
+              <IconButton size="md" shortcut={shortcut('newNote')} ref={composeBtnRef} type="button" label="新建笔记"  className="mv-list-new titlebar-no-drag" onClick={() => onCreateNote()} onContextMenu={e => { e.preventDefault(); setComposeMenuOpen(v => !v) }}>
                 <Plus className="w-4 h-4" strokeWidth={2} />
-              </button>
+              </IconButton>
             </div>
             <div className="mv-list-search-wrap">
               <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-lg">
@@ -742,17 +741,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">
-                  {filterText && <button type="button" aria-label="清除搜索" onClick={() => onFilterTextChange('')} className="p-0.5 rounded-sm text-tertiary hover:text-primary"><X className="w-3.5 h-3.5" /></button>}
-                  <button type="button" aria-label="打开全库搜索" onClick={onOpenGlobalSearch} className="mv-keyboard-focus rounded-sm"><Kbd keys={shortcut('search')} isMac={isMac} /></button>
+                  {filterText && <IconButton size="xs" type="button" label="清除搜索" onClick={() => onFilterTextChange('')}><X className="w-3.5 h-3.5" /></IconButton>}
+                  <IconButton size="xs" type="button" label="打开全库搜索" onClick={onOpenGlobalSearch}><Kbd keys={shortcut('search')} isMac={isMac} /></IconButton>
                 </div>
               </div>
             </div>
             {showQuickFilters && (
               <div className="mv-list-filters mv-thin-scroll" role="group" aria-label="快速筛选">
                 {[{ id: 'all', label: '全部' }, { id: 'pinned', label: '已固定' }, ...quickTags.map(tag => ({ id: `tag:${tag.id}`, label: tag.name }))].map(filter => (
-                  <button key={filter.id} type="button" aria-pressed={effectiveQuickFilter === filter.id} className="mv-list-filter mv-keyboard-focus" onClick={() => setQuickFilter(filter.id)}>
+                  <FilterChip key={filter.id} active={effectiveQuickFilter === filter.id} onClick={() => setQuickFilter(filter.id)}>
                     {filter.label}
-                  </button>
+                  </FilterChip>
                 ))}
               </div>
             )}
@@ -771,9 +770,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
               <div className="mt-2.5 flex items-center justify-between gap-1 px-1 text-caption">
                 <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
-                <button type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="text-danger font-medium hover:underline disabled:opacity-50 shrink-0">
+                <Button variant="link" size="sm" type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
                   {emptyingTrash ? '清空中…' : '清空废纸篓'}
-                </button>
+                </Button>
               </div>
             )}
           </div>
@@ -854,28 +853,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         <span className="font-medium">
                           根目录{rootNotes.length > 0 ? ` · ${rootNotes.length}` : ''}
                         </span>
-                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button
+                        <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity">
+                          <IconButton size="xs"
                             type="button"
-                            title="新建根文件夹"
-                            aria-label="新建根文件夹"
+
+                            label="新建根文件夹"
                             onClick={() => {
                               setCreatingParentId(null)
                               setNewFolderName('')
                             }}
-                            className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
                           >
                             <FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          </button>
-                          <button
+                          </IconButton>
+                          <IconButton size="xs"
                             type="button"
-                            title="新建根目录笔记"
-                            aria-label="新建根目录笔记"
+
+                            label="新建根目录笔记"
                             onClick={() => onCreateNote(null)}
-                            className="p-0.5 rounded-sm text-secondary hover:text-primary hover:bg-subtle"
                           >
                             <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                          </button>
+                          </IconButton>
                         </div>
                       </div>
                     )}
@@ -962,7 +959,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                   strokeWidth={1.75}
                                 />
                               )}
-                              <span className="mv-note-card-time shrink-0 tabular-nums text-[11px] text-tertiary">
+                              <span className="mv-note-card-time shrink-0 tabular-nums text-caption text-tertiary">
                                 {isTrashView ? `${formatRelativeTime(note.deletedAt)}删除` : formatRelativeTime(sortBy === 'created_at' ? note.createdAt : note.updatedAt)}
                               </span>
                             </div>

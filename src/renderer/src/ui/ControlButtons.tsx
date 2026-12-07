@@ -16,7 +16,7 @@ interface TabCloseButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEleme
 export function TabCloseButton({ label, dirty = false, active = false, className = '', ...props }: TabCloseButtonProps) {
   return <Tooltip label={label}>
     <button type="button" aria-label={label} {...props}
-      className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'} ${className}`}>
+      className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'} ${className}`}>
       {dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent" />}
       <Icon as={X} size="xs" className={dirty ? 'mv-tab-dirty-close' : undefined}/>
     </button>

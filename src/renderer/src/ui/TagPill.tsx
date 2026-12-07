@@ -11,10 +11,10 @@ export function TagPill({ tag, onRemove, onSelect }: {
     <span className="mv-tag-pill" style={{ '--tag-color': resolveTagColor(tag) } as CSSProperties}>
       <span className="mv-tag-dot" aria-hidden="true" />
       {onSelect ? (
-        <button type="button" className="mv-keyboard-focus min-w-0 truncate rounded hover:text-accent" onClick={onSelect} aria-label={`按标签 ${tag.name} 筛选`}>{tag.name}</button>
+        <button type="button" className="mv-keyboard-focus min-w-0 truncate rounded-sm hover:text-accent" onClick={onSelect} aria-label={`按标签 ${tag.name} 筛选`}>{tag.name}</button>
       ) : <span className="truncate">{tag.name}</span>}
       {onRemove && (
-        <button type="button" className="mv-keyboard-focus shrink-0 rounded" aria-label={`移除标签 ${tag.name}`} onClick={onRemove}>
+        <button type="button" className="mv-keyboard-focus shrink-0 rounded-sm" aria-label={`移除标签 ${tag.name}`} onClick={onRemove}>
           <X size={11} />
         </button>
       )}

@@ -1,3 +1,4 @@
+import { Button } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
@@ -118,11 +119,11 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
       <footer className="mv-editor-footer relative shrink-0 gap-2 px-3 flex items-center justify-between text-caption text-tertiary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
         <div ref={popRef} className="mv-footer-stats relative flex min-w-0 items-center gap-2">
-          <button
+          <Button variant="plain" size="xs"
             type="button"
             onClick={() => setStatsOpen((v) => !v)}
             aria-label="查看详细字数统计与写作目标"
-            className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-all duration-150 active:scale-[0.98] tabular-nums ${
+            className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] tabular-nums ${
               statsOpen
                 ? 'bg-subtle text-primary'
                 : 'hover:bg-subtle hover:text-primary'
@@ -142,11 +143,11 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 </span>
               </>
             )}
-          </button>
+          </Button>
 
           {statsPresence.present && detailStats && (
             <div
-              className={`absolute bottom-10 left-0 z-50 w-[268px] p-3.5 rounded-2xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] space-y-3 ${
+              className={`absolute bottom-10 left-0 z-50 w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
                   : 'mv-animate-in'
@@ -197,18 +198,18 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 </div>
                 <div className="flex items-center gap-1 flex-wrap">
                   {GOAL_OPTIONS.map((g) => (
-                    <button
+                    <Button variant="plain" size="xs"
                       key={g}
                       type="button"
                       onClick={() => handleSelectGoal(g)}
-                      className={`px-2.5 py-1 rounded-lg text-caption transition-all duration-150 active:scale-95 tabular-nums ${
+                      className={`px-2.5 py-1 rounded-lg text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] tabular-nums ${
                         wordGoal === g
-                          ? 'bg-accent text-on-accent font-medium shadow-sm'
+                          ? 'bg-ink text-on-ink font-medium shadow-sm'
                           : 'bg-subtle text-secondary hover:bg-subtle-hover hover:text-primary'
                       }`}
                     >
                       {g === 0 ? '无目标' : `${g}`}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               </div>
@@ -219,43 +220,40 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         {/* Right: Active Writing Aids + Quick Reminder + Focus Mode + Save Status */}
         <div className="mv-editor-footer-actions flex min-w-0 shrink-0 items-center gap-1.5">
           {!focusMode && typewriterMode && onToggleTypewriter && (
-            <button
+            <Button variant="secondary" size="xs"
               type="button"
               onClick={onToggleTypewriter}
               aria-label="关闭打字机滚动"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.75} />
               <span className="mv-footer-action-label hidden md:inline">打字机</span>
-            </button>
+            </Button>
           )}
           {!focusMode && paragraphFocus && onToggleParagraphFocus && (
-            <button
+            <Button variant="secondary" size="xs"
               type="button"
               onClick={onToggleParagraphFocus}
               aria-label="关闭段落聚焦"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <Focus className="w-3 h-3" strokeWidth={1.75} />
               <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
-            </button>
+            </Button>
           )}
           {!focusMode && onOpenNoteReminder && (
-            <button
+            <Button variant="secondary" size="xs"
               type="button"
               onClick={onOpenNoteReminder}
               aria-label="为当前笔记设置提醒"
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-subtle hover:text-primary transition-all duration-150 active:scale-[0.97]"
             >
               <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
-            </button>
+            </Button>
           )}
           {!focusMode && onToggleFocus && (
             <Tooltip label="专注模式" shortcut="Mod+Shift+Enter">
-              <button type="button" aria-label="进入专注模式" className="mv-keyboard-focus inline-flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-subtle" onClick={onToggleFocus}>
+              <Button variant="plain" size="xs" type="button" aria-label="进入专注模式" onClick={onToggleFocus}>
                 <Maximize2 size={13}/><span className="mv-footer-action-label hidden sm:inline">专注</span>
-              </button>
+              </Button>
             </Tooltip>
           )}
           <FocusTimerPill />
@@ -272,9 +270,9 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <Check className="w-3 h-3 text-success" aria-hidden="true" />
             )}
             {saveFailed && !saving ? (
-              <button type="button" onClick={onRetrySave} className="text-danger hover:underline">
+              <Button variant="link" size="xs" type="button" onClick={onRetrySave}>
                 保存失败，重试
-              </button>
+              </Button>
             ) : (
               <span className={saving ? 'text-secondary font-medium' : ''}>
                 {saving ? '保存中…' : '已保存'}

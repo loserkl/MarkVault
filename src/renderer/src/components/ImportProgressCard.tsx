@@ -1,3 +1,4 @@
+import { IconButton, Button } from '../ui'
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -72,7 +73,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
       >
         <div
           key={progress.jobId}
-          className="mv-glass rounded-2xl border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.08] p-4 mv-toast-in"
+          className="mv-glass rounded-xl border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.08] p-4 mv-toast-in"
         >
           {/* Header: Status Icon · Stage Label · Percentage / Close */}
           <div className="flex items-center gap-2 min-w-0">
@@ -104,14 +105,14 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                 {progress.percent === null ? '准备中' : `${progress.percent}%`}
               </span>
             ) : (
-              <button
+              <IconButton size="xs"
                 type="button"
-                aria-label="关闭导入提示"
+                label="关闭导入提示"
                 onClick={onDismiss}
-                className="p-0.5 rounded-sm text-tertiary hover:text-primary hover:bg-subtle transition-colors shrink-0"
+                className="shrink-0"
               >
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </button>
+              </IconButton>
             )}
           </div>
 
@@ -164,7 +165,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
               progress.importedFolders > 0 ||
               progress.extractedImages > 0 ||
               progress.warningsCount > 0) && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-caption tabular-nums">
                 {progress.importedFolders > 0 && (
                   <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
                     <FolderOpen className="w-3 h-3" strokeWidth={1.75} />
@@ -195,10 +196,10 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
             warningsList.length > 0 &&
             (progress.importedNotes > 0 || warningsList.length > 1) && (
               <div className="mt-2 pt-2 border-t border-separator">
-                <button
+                <Button variant="plain" size="xs"
                   type="button"
                   onClick={() => setWarningsExpanded((v) => !v)}
-                  className="w-full flex items-center justify-between text-caption text-warning hover:opacity-85 transition-opacity"
+                  className="w-full justify-between"
                 >
                   <span className="inline-flex items-center gap-1 font-medium">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
@@ -210,9 +211,9 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                     }`}
                     strokeWidth={1.75}
                   />
-                </button>
+                </Button>
                 {warningsExpanded && (
-                  <ul className="mt-1.5 max-h-32 overflow-y-auto space-y-1 pr-1 text-[11px] text-secondary mv-thin-scroll">
+                  <ul className="mt-1.5 max-h-32 overflow-y-auto space-y-1 pr-1 text-caption text-secondary mv-thin-scroll">
                     {warningsList.map((w, i) => (
                       <li key={i} className="break-words leading-relaxed">
                         • {w}

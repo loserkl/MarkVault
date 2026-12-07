@@ -199,21 +199,21 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
               </div>
 
               {naturalHint && naturalHint.remindAt && (
-                <button
+                <Button variant="plain" size="xs"
                   type="button"
                   onClick={() => {
                     setTitle(naturalHint.cleanTitle)
                     setRemindAt(naturalHint.remindAt)
                     if (naturalHint.repeatRule !== 'none') setRepeatRule(naturalHint.repeatRule)
                   }}
-                  className="w-full px-2.5 py-1.5 rounded-md bg-accent-soft hover:bg-accent-soft/80 text-accent text-caption font-medium flex items-center justify-between gap-2 transition-colors mv-slide-down"
+                  className="w-full justify-between mv-slide-down"
                 >
                   <span className="inline-flex items-center gap-1.5 truncate">
                     <Sparkles className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />
                     <span>识别到时间：{formatFriendlyRemindTime(naturalHint.remindAt)}</span>
                   </span>
                   <span className="shrink-0 underline">一键应用</span>
-                </button>
+                </Button>
               )}
             </div>
 

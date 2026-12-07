@@ -266,22 +266,20 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             }}
                             className="flex-1 min-w-0 h-7 px-2 text-footnote rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
                           />
-                          <button
+                          <IconButton size="xs"
                             type="button"
-                            aria-label="确认重命名"
+                            label="确认重命名"
                             onClick={() => void submitRenameTag()}
-                            className="p-1 rounded-sm text-accent hover:bg-accent-soft"
                           >
                             <Check className="w-3.5 h-3.5" strokeWidth={2} />
-                          </button>
-                          <button
+                          </IconButton>
+                          <IconButton size="xs"
                             type="button"
-                            aria-label="取消重命名"
+                            label="取消重命名"
                             onClick={() => setRenamingTagId(null)}
-                            className="p-1 rounded-sm text-tertiary hover:bg-subtle hover:text-primary"
                           >
                             <X className="w-3.5 h-3.5" strokeWidth={2} />
-                          </button>
+                          </IconButton>
                         </div>
                       )
                     }
@@ -310,24 +308,24 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                           )}
                         </button>
                         {onRenameTag && (
-                          <button
+                          <IconButton size="xs"
                             type="button"
-                            title="重命名标签"
-                            aria-label={`重命名标签 ${tag.name}`}
+
+                            label={`重命名标签 ${tag.name}`}
                             onClick={(e) => {
                               e.stopPropagation()
                               setRenamingTagId(tag.id)
                               setRenameTagText(tag.name)
                             }}
-                            className="opacity-0 group-hover:opacity-100 p-1 rounded-sm text-tertiary hover:text-primary hover:bg-subtle-hover transition-all"
+                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           >
                             <Pencil className="w-3 h-3" strokeWidth={1.75} />
-                          </button>
+                          </IconButton>
                         )}
-                        <button
+                        <IconButton size="xs" danger
                           type="button"
-                          title="删除标签"
-                          aria-label={`删除标签 ${tag.name}`}
+
+                          label={`删除标签 ${tag.name}`}
                           onClick={(e) => {
                             e.stopPropagation()
                             setTagMenuOpen(false)
@@ -340,10 +338,10 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                               if (ok) void onDeleteTag(tag.id)
                             })
                           }}
-                          className="opacity-0 group-hover:opacity-100 p-1 rounded-sm text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
+                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                         >
                           <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                        </button>
+                        </IconButton>
                       </div>
                     )
                   })}
@@ -363,17 +361,16 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                         <Hash className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                         <span className="truncate flex-1"><TagPill tag={tag}/></span>
                       </span>
-                      <button
+                      <IconButton size="xs" danger
                         type="button"
-                        aria-label={`删除未使用标签 ${tag.name}`}
+                        label={`删除未使用标签 ${tag.name}`}
                         onClick={(e) => {
                           e.stopPropagation()
                           void onDeleteTag(tag.id)
                         }}
-                        className="p-1 rounded-sm text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
                       >
                         <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                      </button>
+                      </IconButton>
                     </div>
                   ))}
                 </>

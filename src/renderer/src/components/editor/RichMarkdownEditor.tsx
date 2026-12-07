@@ -1,3 +1,4 @@
+import { IconButton } from '../../ui'
 import React, {
   forwardRef,
   useCallback,
@@ -2018,10 +2019,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               >
                 <div className="flex items-center gap-1.5">
                   {editor?.isEditable && (
-                    <button
+                    <IconButton size="xs"
                       type="button"
-                      title={replaceOpen ? '收起替换栏' : '展开替换栏'}
-                      aria-label={replaceOpen ? '收起替换栏' : '展开替换栏'}
+
+                      label={replaceOpen ? '收起替换栏' : '展开替换栏'}
                       onClick={() => {
                         setReplaceOpen((v) => {
                           const next = !v
@@ -2031,14 +2032,14 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                           return next
                         })
                       }}
-                      className="w-5 h-5 rounded-sm flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors shrink-0"
+                      className="shrink-0"
                     >
                       <ChevronRight
                         className="w-3.5 h-3.5 mv-chevron"
                         data-open={replaceOpen}
                         strokeWidth={2}
                       />
-                    </button>
+                    </IconButton>
                   )}
                   <Search className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                   <input
@@ -2065,7 +2066,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                     placeholder="在当前笔记中查找…"
                     className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
-                  <button
+                  <Button variant="plain" size="sm"
                     type="button"
                     title={findCaseSensitive ? '区分大小写：已开启' : '区分大小写：已关闭'}
                     aria-label="区分大小写"
@@ -2074,14 +2075,14 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       setFindCaseSensitive(next)
                       dispatchFind(findQuery, 0, true, next)
                     }}
-                    className={`px-1.5 py-0.5 rounded-sm text-[11px] font-mono font-semibold transition-colors ${
+                    className={`px-1.5 py-0.5 rounded-sm text-caption font-mono font-semibold transition-colors ${
                       findCaseSensitive
                         ? 'bg-accent-soft text-accent'
                         : 'text-tertiary hover:bg-subtle hover:text-primary'
                     }`}
                   >
                     Aa
-                  </button>
+                  </Button>
                   {findQuery.trim() && (
                     <span className="text-caption font-mono text-tertiary tabular-nums px-1">
                       {findMatchInfo.total > 0
@@ -2089,30 +2090,27 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                         : '0/0'}
                     </span>
                   )}
-                  <button
+                  <Button variant="plain" size="xs"
                     type="button"
                     disabled={findMatchInfo.total === 0}
                     onClick={() => dispatchFind(findQuery, findMatchInfo.current - 2, true)}
-                    className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
                   >
                     上一个
-                  </button>
-                  <button
+                  </Button>
+                  <Button variant="plain" size="xs"
                     type="button"
                     disabled={findMatchInfo.total === 0}
                     onClick={() => dispatchFind(findQuery, findMatchInfo.current, true)}
-                    className="px-1.5 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
                   >
                     下一个
-                  </button>
-                  <button
+                  </Button>
+                  <IconButton size="xs"
                     type="button"
-                    aria-label="关闭查找"
+                    label="关闭查找"
                     onClick={closeFind}
-                    className="p-0.5 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </button>
+                  </IconButton>
                 </div>
 
                 {replaceOpen && editor?.isEditable && (
@@ -2136,22 +2134,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       placeholder="替换为…"
                       className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
                     />
-                    <button
+                    <Button variant="plain" size="xs"
                       type="button"
                       disabled={findMatchInfo.total === 0}
                       onClick={handleReplaceCurrent}
-                      className="px-2 py-0.5 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary disabled:opacity-40"
                     >
                       替换
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="plain" size="xs"
                       type="button"
                       disabled={findMatchInfo.total === 0}
                       onClick={handleReplaceAll}
-                      className="px-2 py-0.5 rounded-sm text-caption font-medium text-accent hover:bg-accent-soft disabled:opacity-40"
                     >
                       全部替换
-                    </button>
+                    </Button>
                   </div>
                 )}
               </div>
@@ -2217,41 +2213,37 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 onClick={(e) => e.stopPropagation()}
                 className="fixed z-editor-float px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
               >
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().addRowBefore().run()}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                 >
                   <Plus className="w-3 h-3" strokeWidth={2} />
                   <span>上行</span>
-                </button>
-                <button
+                </Button>
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().addRowAfter().run()}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                 >
                   <Plus className="w-3 h-3" strokeWidth={2} />
                   <span>下行</span>
-                </button>
+                </Button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().addColumnBefore().run()}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                 >
                   <Plus className="w-3 h-3" strokeWidth={2} />
                   <span>左列</span>
-                </button>
-                <button
+                </Button>
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().addColumnAfter().run()}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                 >
                   <Plus className="w-3 h-3" strokeWidth={2} />
                   <span>右列</span>
-                </button>
+                </Button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   title="当前列左对齐"
                   aria-label="当前列左对齐"
@@ -2267,8 +2259,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   }`}
                 >
                   <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-                <button
+                </Button>
+                <Button variant="plain" size="sm"
                   type="button"
                   title="当前列居中对齐"
                   aria-label="当前列居中对齐"
@@ -2284,8 +2276,8 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   }`}
                 >
                   <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-                <button
+                </Button>
+                <Button variant="plain" size="sm"
                   type="button"
                   title="当前列右对齐"
                   aria-label="当前列右对齐"
@@ -2301,48 +2293,43 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   }`}
                 >
                   <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
+                </Button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <button
+                <Button variant="danger" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().deleteRow().run()}
-                  className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
                 >
                   删行
-                </button>
-                <button
+                </Button>
+                <Button variant="danger" size="sm"
                   type="button"
                   onClick={() => editor.chain().focus().deleteColumn().run()}
-                  className="px-2 py-1 rounded-sm text-secondary hover:bg-danger-soft hover:text-danger"
                 >
                   删列
-                </button>
-                <button
+                </Button>
+                <IconButton size="xs"
                   type="button"
-                  aria-label="在表格后继续编辑"
-                  title="在下方继续"
+                  label="在表格后继续编辑"
+
                   onClick={() => handleContainerModEnter(editor)}
-                  className="p-1 rounded-sm text-secondary hover:bg-subtle hover:text-primary"
                 >
                   <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </button>
-                <button
+                </IconButton>
+                <Button variant="danger" size="sm"
                   type="button"
                   aria-label="删除表格"
                   onClick={() => editor.chain().focus().deleteTable().run()}
-                  className="inline-flex items-center gap-0.5 px-2 py-1 rounded-sm text-danger hover:bg-danger-soft"
                 >
                   <Trash2 className="w-3 h-3" strokeWidth={1.75} />
                   <span>删表</span>
-                </button>
+                </Button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <button
+                <Button variant="plain" size="sm"
                   type="button"
                   onClick={onOpenTableModal}
-                  className="px-2 py-1 rounded-sm text-accent hover:bg-accent-soft font-medium"
                 >
                   新建表格
-                </button>
+                </Button>
               </div>,
               document.body
             )}
@@ -2447,23 +2434,21 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       placeholder="https://example.com"
                       className="w-56 h-7 px-2 rounded-sm border border-accent bg-window text-footnote text-primary focus:outline-none select-text"
                     />
-                    <button
+                    <Button variant="primary" size="sm"
                       type="button"
                       aria-label="确认链接"
                       onClick={applyLink}
-                      className="h-7 px-2 rounded-sm bg-accent text-on-accent text-caption font-medium inline-flex items-center gap-1"
                     >
                       <Check className="w-3.5 h-3.5" strokeWidth={2} />
                       <span>确定</span>
-                    </button>
-                    <button
+                    </Button>
+                    <IconButton size="sm"
                       type="button"
-                      aria-label="取消"
+                      label="取消"
                       onClick={() => setLinkPopover(null)}
-                      className="h-7 w-7 rounded-sm text-secondary hover:bg-subtle flex items-center justify-center"
                     >
                       <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    </button>
+                    </IconButton>
                   </>
                 ) : (
                   <>
@@ -2471,31 +2456,29 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       {linkPopover.href}
                     </span>
                     {/^(https?:\/\/|mailto:)/i.test(linkPopover.href) && (
-                      <button
+                      <Button variant="plain" size="xs"
                         type="button"
                         onClick={() => {
                           window.open(linkPopover.href, '_blank')
                           setLinkPopover(null)
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-accent hover:bg-accent-soft"
                       >
                         <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                         <span>打开</span>
-                      </button>
+                      </Button>
                     )}
                     {editor?.isEditable && (
                       <>
-                        <button
+                        <Button variant="plain" size="xs"
                           type="button"
                           onClick={() =>
                             setLinkPopover((p) => (p ? { ...p, editing: true } : null))
                           }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-secondary hover:bg-subtle hover:text-primary"
                         >
                           <Pencil className="w-3 h-3" strokeWidth={1.75} />
                           <span>编辑</span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button variant="danger" size="xs"
                           type="button"
                           onClick={() => {
                             if (typeof linkPopover.pos === 'number') {
@@ -2504,11 +2487,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                             editor.chain().focus().extendMarkRange('link').unsetLink().run()
                             setLinkPopover(null)
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm text-caption text-danger hover:bg-danger-soft"
                         >
                           <Link2Off className="w-3 h-3" strokeWidth={1.75} />
                           <span>移除</span>
-                        </button>
+                        </Button>
                       </>
                     )}
                   </>

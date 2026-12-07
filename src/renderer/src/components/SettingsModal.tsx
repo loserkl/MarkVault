@@ -1,3 +1,4 @@
+import { CloseButton } from '../ui'
 import React, { useEffect, useState } from 'react'
 import {
   GitBranch,
@@ -556,7 +557,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       void loadAll()
                     }
                   }}
-                  className={`mv-keyboard-focus w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-all duration-150 active:scale-[0.98] select-none ${
+                  className={`mv-keyboard-focus w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] select-none ${
                     active
                       ? 'bg-accent-soft text-accent font-medium'
                       : 'text-secondary hover:bg-subtle hover:text-primary'
@@ -581,7 +582,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
-            <IconButton label="关闭偏好设置" shortcut="Esc" onClick={onClose}><X size={16} /></IconButton>
+            <CloseButton label="关闭偏好设置" onClick={onClose} />
           </div>
 
           <div className="flex-1 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
@@ -735,7 +736,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           aria-pressed={active}
                           onClick={() => void handleThemeChange(opt.id)}
-                          className={`group text-left p-2.5 rounded-xl border transition-all duration-150 active:scale-[0.98] ${
+                          className={`group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] ${
                             active
                               ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20 shadow-card'
                               : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
@@ -744,50 +745,50 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <div className="h-14 rounded-lg overflow-hidden border border-separator-strong/80 flex mb-2 shadow-sm">
                             {opt.id === 'system' ? (
                               <>
-                                <div className="w-1/2 h-full bg-[#f7f7f8] p-1.5 flex flex-col gap-1">
+                                <div className="w-1/2 h-full bg-preview-light-sidebar p-1.5 flex flex-col gap-1">
                                   <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
                                   </div>
-                                  <div className="h-1.5 w-3/4 rounded-[2px] bg-[#18181b]/20" />
-                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#2563eb]/65" />
+                                  <div className="h-1.5 w-3/4 rounded-xs bg-preview-light-text/20" />
+                                  <div className="h-1.5 w-1/2 rounded-xs bg-preview-light-accent/60" />
                                 </div>
-                                <div className="w-1/2 h-full bg-[#242933] p-1.5 flex flex-col gap-1">
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/35 mt-2" />
-                                  <div className="h-1.5 w-2/3 rounded-[2px] bg-[#60a5fa]/85" />
-                                  <div className="h-1.5 w-1/2 rounded-[2px] bg-[#eaf0f8]/20" />
+                                <div className="w-1/2 h-full bg-preview-dark-window p-1.5 flex flex-col gap-1">
+                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/30 mt-2" />
+                                  <div className="h-1.5 w-2/3 rounded-xs bg-preview-dark-accent/80" />
+                                  <div className="h-1.5 w-1/2 rounded-xs bg-preview-dark-text/20" />
                                 </div>
                               </>
                             ) : opt.id === 'light' ? (
                               <>
-                                <div className="w-1/3 h-full bg-[#f7f7f8] border-r border-black/[0.06] p-1.5 space-y-1">
+                                <div className="w-1/3 h-full bg-preview-light-sidebar border-r border-black/[0.06] p-1.5 space-y-1">
                                   <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
                                   </div>
-                                  <div className="h-1.5 w-full rounded-[2px] bg-[#2563eb]/70" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-black/15" />
+                                  <div className="h-1.5 w-full rounded-xs bg-preview-light-accent/70" />
+                                  <div className="h-1.5 w-4/5 rounded-xs bg-black/15" />
                                 </div>
                                 <div className="flex-1 h-full bg-white p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#18181b]/75" />
-                                  <div className="h-1.5 w-full rounded-[2px] bg-black/10" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-black/10" />
+                                  <div className="h-2 w-2/3 rounded-xs bg-preview-light-text/75" />
+                                  <div className="h-1.5 w-full rounded-xs bg-black/10" />
+                                  <div className="h-1.5 w-4/5 rounded-xs bg-black/10" />
                                 </div>
                               </>
                             ) : (
                               <>
-                                <div className="w-1/3 h-full bg-[#1c2028] border-r border-white/[0.1] p-1.5 space-y-1">
+                                <div className="w-1/3 h-full bg-preview-dark-sidebar border-r border-white/[0.1] p-1.5 space-y-1">
                                   <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#ff5f57]" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-[#febc2e]" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
                                   </div>
-                                  <div className="h-1.5 w-full rounded-[2px] bg-[#60a5fa]/85" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/25" />
+                                  <div className="h-1.5 w-full rounded-xs bg-preview-dark-accent/80" />
+                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/25" />
                                 </div>
-                                <div className="flex-1 h-full bg-[#242933] p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-[2px] bg-[#eaf0f8]/85" />
-                                  <div className="h-1.5 w-full rounded-[2px] bg-[#eaf0f8]/24" />
-                                  <div className="h-1.5 w-4/5 rounded-[2px] bg-[#eaf0f8]/16" />
+                                <div className="flex-1 h-full bg-preview-dark-window p-2 space-y-1.5">
+                                  <div className="h-2 w-2/3 rounded-xs bg-preview-dark-text/80" />
+                                  <div className="h-1.5 w-full rounded-xs bg-preview-dark-text/25" />
+                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/15" />
                                 </div>
                               </>
                             )}
@@ -1279,15 +1280,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <span className="text-secondary tabular-nums">
                               {formatBytes(b.sizeBytes)}
                             </span>
-                            <button
+                            <Button variant="link" size="sm"
                               type="button"
                               disabled={maintaining}
                               onClick={() => void handleRestoreBackup(b.fullPath, b.fileName)}
-                              className="text-accent hover:underline flex items-center gap-1"
                             >
                               <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
                               <span>恢复</span>
-                            </button>
+                            </Button>
                           </div>
                         </div>
                       ))}
@@ -1329,7 +1329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectAiProvider(preset.id)}
-                            className={`text-left px-3 py-2.5 rounded-xl border transition-all duration-150 active:scale-[0.98] ${
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] ${
                               selected
                                 ? 'bg-ink text-on-ink border-ink shadow-xs'
                                 : 'bg-window hover:bg-subtle border-separator text-primary'
@@ -1528,16 +1528,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 : 'API Key 已通过系统钥匙串安全加密保存'}
                             </span>
                           </span>
-                          <button
+                          <Button variant="danger" size="sm"
                             type="button"
                             onClick={() => {
                               setClearAiKey((v) => !v)
                               setAiKeyInput('')
                             }}
-                            className="text-tertiary hover:text-danger transition-colors"
                           >
                             {clearAiKey ? '取消清除' : '清除密钥'}
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </div>

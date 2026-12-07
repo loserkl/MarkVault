@@ -1,3 +1,4 @@
+import { Checkbox } from '../ui'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { diffLines } from 'diff'
 import {
@@ -322,42 +323,41 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             <div className="shrink-0 px-5 py-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 flex-wrap text-caption">
                 <span className="font-semibold text-secondary">当前时间:</span>
-                <button
+                <Button variant="secondary" size="sm"
                   type="button"
                   onClick={() => void copyText(nowSec, '秒级时间戳', 'now-sec')}
-                  className="px-2.5 py-1 rounded-[8px] bg-window dark:bg-elevated border border-separator/75 font-mono text-primary hover:border-accent/50 transition-colors"
+                  className="font-mono"
                   title="点击复制 10 位秒级时间戳"
                 >
-                  {nowSec} <span className="text-tertiary text-[10.5px]">秒</span>
+                  {nowSec} <span className="text-tertiary text-caption">秒</span>
                   {copiedId === 'now-sec' && <span className="ml-1 text-success">✓</span>}
-                </button>
-                <button
+                </Button>
+                <Button variant="secondary" size="sm"
                   type="button"
                   onClick={() => void copyText(nowMsStr, '毫秒时间戳', 'now-ms')}
-                  className="px-2.5 py-1 rounded-[8px] bg-window dark:bg-elevated border border-separator/75 font-mono text-primary hover:border-accent/50 transition-colors"
+                  className="font-mono"
                   title="点击复制 13 位毫秒时间戳"
                 >
-                  {nowMsStr} <span className="text-tertiary text-[10.5px]">毫秒</span>
+                  {nowMsStr} <span className="text-tertiary text-caption">毫秒</span>
                   {copiedId === 'now-ms' && <span className="ml-1 text-success">✓</span>}
-                </button>
-                <button
+                </Button>
+                <Button variant="secondary" size="sm"
                   type="button"
                   onClick={() => void copyText(nowReadable, '格式化日期', 'now-date')}
-                  className="px-2.5 py-1 rounded-[8px] bg-window dark:bg-elevated border border-separator/75 font-mono text-accent hover:border-accent/50 transition-colors"
+                  className="font-mono"
                   title="点击复制当前日期时间"
                 >
                   {nowReadable}
                   {copiedId === 'now-date' && <span className="ml-1 text-success">✓</span>}
-                </button>
+                </Button>
               </div>
 
               <div className="flex items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
-                  <input
-                    type="checkbox"
+                  <Checkbox
+
                     checked={tsOutputOnlyValue}
                     onChange={(e) => setTsOutputOnlyValue(e.target.checked)}
-                    className="rounded accent-[var(--mv-fill-accent)]"
                   />
                   <span>仅输出转换值（方便贴回 Excel）</span>
                 </label>
@@ -377,20 +377,19 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               <div className="w-[45%] h-full border-r border-separator/70 flex flex-col">
                 <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
                   <span className="font-semibold">批量输入（每行一条时间戳或日期）</span>
-                  <button
+                  <Button variant="link" size="sm"
                     type="button"
                     onClick={() => setTsInput(`${nowSec}\n${nowMsStr}\n${nowReadable}`)}
-                    className="text-accent hover:underline"
                   >
                     填入当前
-                  </button>
+                  </Button>
                 </div>
                 <textarea
                   value={tsInput}
                   onChange={(e) => setTsInput(e.target.value)}
                   spellCheck={false}
                   placeholder={'支持混合批量粘贴：\n1733500000\n1733500000123\n2026-12-07 02:20:00'}
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
 
@@ -403,7 +402,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   value={tsBatchText}
                   spellCheck={false}
                   onFocus={(e) => e.currentTarget.select()}
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
             </div>
@@ -423,21 +422,21 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     { id: 'html', label: 'HTML 实体' }
                   ] as Array<{ id: CodecKind; label: string }>
                 ).map((item) => (
-                  <button
+                  <Button variant="plain" size="sm"
                     key={item.id}
                     type="button"
                     onClick={() => {
                       setCodecKind(item.id)
                       setCodecError(null)
                     }}
-                    className={`h-7 px-3 rounded-[8px] text-caption font-medium transition-colors ${
+                    className={`h-7 px-3 rounded-md text-caption font-medium transition-colors ${
                       codecKind === item.id
-                        ? 'bg-accent text-on-accent shadow-card'
+                        ? 'bg-ink text-on-ink shadow-card'
                         : 'bg-window dark:bg-elevated border border-separator/75 text-secondary hover:text-primary'
                     }`}
                   >
                     {item.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
 
@@ -482,7 +481,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   onChange={(e) => setCodecInput(e.target.value)}
                   spellCheck={false}
                   placeholder="输入待编码或待解码的文本…"
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
               <div className="w-1/2 h-full flex flex-col">
@@ -496,7 +495,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   spellCheck={false}
                   onFocus={(e) => e.currentTarget.select()}
                   placeholder="点击上方「编码」或「解码」查看结果…"
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
             </div>
@@ -508,7 +507,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 space-y-2">
               <div className="flex items-center gap-2">
-                <div className="flex-1 flex items-center h-8 rounded-[9px] bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
+                <div className="flex-1 flex items-center h-8 rounded-lg bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
                   <Regex className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                   <span className="font-mono text-tertiary">/</span>
                   <input
@@ -516,23 +515,22 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     value={regexPattern}
                     onChange={(e) => setRegexPattern(e.target.value)}
                     placeholder="输入正则表达式…"
-                    className="flex-1 min-w-0 bg-transparent font-mono text-[13px] text-primary focus:outline-none select-text"
+                    className="flex-1 min-w-0 bg-transparent font-mono text-body text-primary focus:outline-none select-text"
                   />
                   <span className="font-mono text-tertiary">/</span>
                   <input
                     type="text"
                     value={regexFlags}
                     onChange={(e) => setRegexFlags(e.target.value)}
-                    className="w-12 bg-transparent font-mono text-[12.5px] text-accent focus:outline-none select-text"
+                    className="w-12 bg-transparent font-mono text-body text-accent focus:outline-none select-text"
                     title="正则标志，如 g / gi / gm"
                   />
                 </div>
                 <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer shrink-0">
-                  <input
-                    type="checkbox"
+                  <Checkbox
+
                     checked={regexDedupe}
                     onChange={(e) => setRegexDedupe(e.target.checked)}
-                    className="rounded accent-[var(--mv-fill-accent)]"
                   />
                   <span>提取去重</span>
                 </label>
@@ -549,20 +547,19 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 </Button>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+              <div className="flex items-center gap-1.5 flex-wrap text-caption">
                 <span className="text-tertiary">常用预设:</span>
                 {REGEX_PRESETS.map((p) => (
-                  <button
+                  <Button variant="secondary" size="sm"
                     key={p.label}
                     type="button"
                     onClick={() => {
                       setRegexPattern(p.pattern)
                       setRegexFlags(p.flags)
                     }}
-                    className="h-5 px-2 rounded-md bg-window/80 dark:bg-elevated/70 border border-separator/70 text-secondary hover:text-accent hover:border-accent/40 transition-colors"
                   >
                     {p.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
             </div>
@@ -577,7 +574,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   value={regexSample}
                   onChange={(e) => setRegexSample(e.target.value)}
                   spellCheck={false}
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
 
@@ -593,7 +590,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   spellCheck={false}
                   onFocus={(e) => e.currentTarget.select()}
                   placeholder="没有匹配项…"
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-[13px] leading-[22px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
             </div>
@@ -640,30 +637,30 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
 
             <div className="h-[42%] shrink-0 flex border-b border-separator/70">
               <div className="w-1/2 h-full border-r border-separator/70 flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-[11px] font-semibold text-secondary">
+                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
                   原文本 (Old)
                 </div>
                 <textarea
                   value={diffLeft}
                   onChange={(e) => setDiffLeft(e.target.value)}
                   spellCheck={false}
-                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-[12.5px] leading-[20px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
               <div className="w-1/2 h-full flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-[11px] font-semibold text-secondary">
+                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
                   新文本 (New)
                 </div>
                 <textarea
                   value={diffRight}
                   onChange={(e) => setDiffRight(e.target.value)}
                   spellCheck={false}
-                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-[12.5px] leading-[20px] text-primary resize-none focus:outline-none select-text"
+                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3 bg-window font-mono text-[12.5px] leading-[21px] select-text">
+            <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3 bg-window font-mono text-body leading-[21px] select-text">
               {diffParts.map((part, idx) => {
                 const lines = part.value.replace(/\n$/, '').split('\n')
                 const rowCls = part.added
@@ -678,7 +675,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     ? 'text-danger font-bold'
                     : 'text-tertiary'
                 return lines.map((line, li) => (
-                  <div key={`${idx}-${li}`} className={`px-2.5 rounded-[4px] flex gap-2 ${rowCls}`}>
+                  <div key={`${idx}-${li}`} className={`px-2.5 rounded-sm flex gap-2 ${rowCls}`}>
                     <span className={`w-3 shrink-0 select-none ${markerCls}`}>{marker}</span>
                     <span className="whitespace-pre-wrap break-all">{line || ' '}</span>
                   </div>

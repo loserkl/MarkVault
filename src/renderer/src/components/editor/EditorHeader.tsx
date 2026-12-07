@@ -1,3 +1,4 @@
+import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import React, { useRef, useState } from 'react'
 import {
@@ -297,13 +298,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           />
           <div className="flex items-center gap-2 pt-1">
             <span className="text-caption text-secondary shrink-0">字号</span>
-            <input
-              type="range"
+            <Slider
+
               min={13}
               max={19}
               value={fontSize}
               onChange={(e) => onFontSizeChange(Number(e.target.value))}
-              className="flex-1 accent-accent"
+              className="flex-1"
             />
             <span className="text-caption font-mono text-secondary w-8 text-right tabular-nums">
               {fontSize}px

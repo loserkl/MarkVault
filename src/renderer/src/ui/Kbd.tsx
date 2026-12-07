@@ -17,7 +17,7 @@ export const Kbd: React.FC<KbdProps> = ({ keys, isMac, className = '' }) => {
   const formatted = formatShortcut(keys, isMac)
   return (
     <kbd
-      className={`inline-flex items-center px-1.5 py-0.5 rounded-sm bg-elevated/80 border border-separator-strong/80 shadow-[0_1px_0_var(--mv-separator-strong)] font-mono text-[10px] leading-none text-secondary ${className}`}
+      className={`inline-flex items-center px-1.5 py-0.5 rounded-sm bg-elevated/80 border border-separator-strong/80 shadow-[0_1px_0_var(--mv-separator-strong)] font-mono text-micro leading-none text-secondary ${className}`}
     >
       {formatted}
     </kbd>
