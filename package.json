@@ -7,14 +7,14 @@
   "license": "MIT",
   "scripts": {
     "dev": "node scripts/run-dev.mjs",
-    "build": "npm run typecheck && electron-vite build",
+    "build": "npm run typecheck && electron-vite build && node scripts/check-css.mjs --built",
     "preview": "electron-vite preview",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "rebuild": "electron-builder install-app-deps",
     "postinstall": "electron-builder install-app-deps",
-    "test": "node scripts/run-tests.mjs",
+    "test": "node scripts/check-css.mjs && node scripts/run-tests.mjs",
     "build:mac": "npm run build && electron-builder --mac",
     "install:mac": "npm run build && electron-builder --mac dmg --arm64 && rm -rf /Applications/MarkVault.app && cp -R dist/mac-arm64/MarkVault.app /Applications/MarkVault.app && xattr -cr /Applications/MarkVault.app",
     "build:win": "npm run build && electron-builder --win"

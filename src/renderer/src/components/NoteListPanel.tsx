@@ -609,7 +609,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <button
+                    <button data-composite-row
                       type="button"
                       title={folder.name}
                       aria-label={folder.name}

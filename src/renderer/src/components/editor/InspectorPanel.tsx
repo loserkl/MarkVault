@@ -1,3 +1,4 @@
+import { CloseButton } from '../../ui'
 import { Checkbox } from '../../ui'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
@@ -83,7 +84,7 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
         <div className="space-y-1.5">
           {links.map((link) => {
             const target = targets[link.title]
-            return <button key={link.title} type="button" className="mv-keyboard-focus flex w-full items-center gap-2 rounded-lg bg-subtle px-2.5 py-2 text-left hover:bg-subtle-hover" disabled={target === undefined || target === 'error'}
+            return <button data-composite-row key={link.title} type="button" className="mv-keyboard-focus flex w-full items-center gap-2 rounded-lg bg-subtle px-2.5 py-2 text-left hover:bg-subtle-hover" disabled={target === undefined || target === 'error'}
               onClick={() => target && target !== 'error' ? onSelectNote(target.id) : void onOpenWikiLink(link.title).catch((error) => toast({ kind: 'error', message: `打开链接失败：${String(error)}，请重试` }))}>
               <Link2 size={14} className="shrink-0 text-accent" />
               <span className={`min-w-0 flex-1 truncate ${target === null ? 'italic text-tertiary' : ''}`}>{link.alias || link.title}</span>
@@ -220,7 +221,7 @@ export function InspectorPanel(props: InspectorProps) {
       <div className="flex shrink-0 items-center gap-1 border-b border-separator p-2">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
-        <IconButton label="收起检查器" onClick={props.onClose}><X size={15} /></IconButton>
+        <CloseButton label="收起检查器" onClick={props.onClose} />
       </div>
       {tab === 'outline' && <OutlinePanel noteId={props.note?.id} noteTitle={props.note?.title || ''} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} backlinks={[]} onJumpHeading={props.onJumpHeading} onSelectNote={props.onSelectNote} hideBacklinks />}

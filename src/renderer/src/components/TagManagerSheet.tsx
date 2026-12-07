@@ -78,7 +78,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
             }} />
         </form>
       ) : (
-        <button type="button" className="mv-keyboard-focus flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left" onClick={() => onSelect(tag.id)}>
+        <button data-composite-row type="button" className="mv-keyboard-focus flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left" onClick={() => onSelect(tag.id)}>
           <TagPill tag={{ ...tag, color: tagOverrides[tag.id] ?? tag.color }} />
           <span className="shrink-0 text-caption text-tertiary">{tag.noteCount ?? 0} 篇</span>
         </button>

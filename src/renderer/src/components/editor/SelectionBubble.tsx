@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../../ui'
+import { Button, IconButton, ToolbarGroup } from '../../ui'
 import React, { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -106,7 +106,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
             <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
             <span>AI</span>
           </span>
-          <div className="w-px h-4 bg-separator mx-0.5" />
+          <ToolbarGroup separated><></></ToolbarGroup>
           {AI_SELECTION_ACTIONS.map((item) => (
             <Button variant="plain" size="sm"
               key={item.id}
@@ -136,7 +136,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
           >
             <span className="text-caption font-semibold">H2</span>
           </BubbleBtn>
-          <div className="w-px h-4 bg-separator mx-0.5" />
+          <ToolbarGroup separated><></></ToolbarGroup>
           <BubbleBtn
             label="加粗"
             active={active?.bold}
@@ -187,7 +187,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
           </BubbleBtn>
           {onAiAction && (
             <>
-              <div className="w-px h-4 bg-separator mx-0.5" />
+              <ToolbarGroup separated><></></ToolbarGroup>
               <Button variant="plain" size="sm"
                 type="button"
                 title="AI 润色 / 精简 / 翻译 / 解释选中文本"

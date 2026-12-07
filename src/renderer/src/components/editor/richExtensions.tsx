@@ -968,7 +968,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   return (
     <NodeViewWrapper as="span" contentEditable={false} className="inline-block align-baseline">
       {editor.isEditable ? (
-        <button
+        <Button variant="plain" size="xs"
           type="button"
           aria-label={latex ? `编辑行内公式：${latex}` : '编辑行内公式'}
           onClick={() => {
@@ -1724,7 +1724,7 @@ const createVaultImageView = (
           {isEditable && (
             <span className="inline-flex items-center p-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md shadow-sm">
               {IMAGE_WIDTH_PRESETS.map(({ label, value: preset }) => (
-                <button
+                <Button variant="plain" size="xs"
                   key={label}
                   type="button"
                   aria-label={`图片宽度 ${label}`}
@@ -1741,7 +1741,7 @@ const createVaultImageView = (
                   }`}
                 >
                   {label}
-                </button>
+                </Button>
               ))}
             </span>
           )}
@@ -1761,7 +1761,7 @@ const createVaultImageView = (
               }}><FolderOpen size={13}/></IconButton>
           )}
           {isEditable && (
-            <button
+            <Button variant="plain" size="xs"
               type="button"
               aria-label="编辑图注"
               onClick={(e) => {
@@ -1773,9 +1773,9 @@ const createVaultImageView = (
             >
               <Pencil className="w-3 h-3" strokeWidth={1.75} />
               <span>图注</span>
-            </button>
+            </Button>
           )}
-          <button
+          <Button variant="plain" size="xs"
             type="button"
             aria-label="放大图片"
             onClick={(e) => {
@@ -1786,9 +1786,9 @@ const createVaultImageView = (
           >
             <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
             <span>放大</span>
-          </button>
+          </Button>
           {isEditable && (
-            <button
+            <Button variant="plain" size="xs"
               type="button"
               aria-label="删除图片"
               onClick={(e) => {
@@ -1799,7 +1799,7 @@ const createVaultImageView = (
             >
               <Trash2 className="w-3 h-3" strokeWidth={1.75} />
               <span>删除</span>
-            </button>
+            </Button>
           )}
         </span>
 

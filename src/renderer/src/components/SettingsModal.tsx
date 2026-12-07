@@ -546,7 +546,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               const Icon = item.icon
               const active = tab === item.id
               return (
-                <button
+                <button data-composite-row
                   key={item.id}
                   type="button"
                   aria-label={item.label}
@@ -731,7 +731,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     ).map((opt) => {
                       const active = appConfig.theme === opt.id
                       return (
-                        <button
+                        <button data-composite-row
                           key={opt.id}
                           type="button"
                           aria-pressed={active}
@@ -1059,10 +1059,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                 {/* Card 4: Collapsible Advanced + Sync Logs */}
                 <div className="rounded-xl mv-surface-card overflow-hidden">
-                  <button
+                  <Button variant="plain" size="sm"
                     type="button"
                     onClick={() => setAdvancedOpen((v) => !v)}
-                    className="w-full h-11 px-4 flex items-center justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
+                    className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
                   >
                     <span>高级与同步日志</span>
                     <ChevronRight
@@ -1070,7 +1070,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       data-open={advancedOpen}
                       strokeWidth={1.75}
                     />
-                  </button>
+                  </Button>
 
                   <SatinCollapse open={advancedOpen}>
                     <div className="border-t border-separator divide-y divide-separator">
@@ -1325,7 +1325,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {AI_PROVIDER_PRESETS.map((preset) => {
                         const selected = aiCfg.provider === preset.id
                         return (
-                          <button
+                          <button data-composite-row
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectAiProvider(preset.id)}

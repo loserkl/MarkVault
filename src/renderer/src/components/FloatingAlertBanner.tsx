@@ -1,3 +1,4 @@
+import { CloseButton } from '../ui'
 import { IconButton, Button } from '../ui'
 import React, { useEffect, useState } from 'react'
 import { BellRing, Check, Clock, ExternalLink, Sparkles, Timer, X } from 'lucide-react'
@@ -112,13 +113,7 @@ export const FloatingAlertBanner: React.FC = () => {
             </span>
           )}
         </div>
-        <IconButton size="xs"
-          type="button"
-          label="关闭提醒"
-          onClick={() => void window.api.dismissAlert(current.id)}
-        >
-          <X className="w-3.5 h-3.5" strokeWidth={2} />
-        </IconButton>
+        <CloseButton label="关闭提醒" onClick={() => void window.api.dismissAlert(current.id)} />
       </div>
 
       <div className="min-w-0 my-1">

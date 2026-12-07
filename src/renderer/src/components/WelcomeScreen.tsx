@@ -201,7 +201,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     {recentVaults.map((vp) => {
                       const folderLabel = vp.split(/[\\/]/).filter(Boolean).pop() || vp
                       return (
-                        <button
+                        <button data-composite-row
                           key={vp}
                           type="button"
                           onClick={() => void handleOpenRecent(vp)}

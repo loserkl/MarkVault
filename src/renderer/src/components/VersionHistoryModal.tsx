@@ -148,7 +148,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
             />
           ) : (
             versions.map((v, idx) => (
-              <button
+              <button data-composite-row
                 key={v.id}
                 type="button"
                 onClick={() => setSelectedId(v.id)}

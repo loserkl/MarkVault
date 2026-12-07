@@ -329,7 +329,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
         <div className="text-caption font-medium text-tertiary px-0.5">快捷预设（点击即选）</div>
         <div className="grid grid-cols-2 gap-1.5">
           {quickTiles.map((tile) => (
-            <button
+            <Button variant="plain" size="sm"
               key={tile.label}
               type="button"
               onClick={() => {
@@ -341,7 +341,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onApply(tile.ts, repeat)
                 if (!embedded) onClose?.()
               }}
-              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] text-left"
+              className="group flex items-center !justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] text-left"
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="shrink-0">{tile.icon}</span>
@@ -352,7 +352,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               <span className="text-caption font-mono tabular-nums text-tertiary group-hover:text-accent shrink-0">
                 {tile.sub}
               </span>
-            </button>
+            </Button>
           ))}
         </div>
       </div>
@@ -374,7 +374,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 {upcomingDays.map((item) => {
                   const active = sameCalendarDay(item.date, selectedDay)
                   return (
-                    <button
+                    <Button variant="plain" size="sm"
                       key={item.date.getTime()}
                       type="button"
                       onClick={() => {
@@ -389,7 +389,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                       }`}
                     >
                       {item.top}
-                    </button>
+                    </Button>
                   )
                 })}
               </div>
@@ -445,7 +445,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                     const isSel = sameCalendarDay(cell, selectedDay)
                     const isToday = sameCalendarDay(cell, today)
                     return (
-                      <button
+                      <Button variant="plain" size="sm"
                         key={cell.getTime()}
                         type="button"
                         disabled={isPast}
@@ -465,7 +465,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                         }`}
                       >
                         {cell.getDate()}
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -537,7 +537,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
             {QUICK_CLOCKS.map((slot) => {
               const active = hour === slot.h && minute === slot.m
               return (
-                <button
+                <Button variant="plain" size="sm"
                   key={slot.label}
                   type="button"
                   onClick={() => {
@@ -552,7 +552,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                   }`}
                 >
                   {slot.label}
-                </button>
+                </Button>
               )
             })}
           </div>

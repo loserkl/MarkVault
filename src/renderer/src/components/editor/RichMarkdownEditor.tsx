@@ -2375,7 +2375,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 {filteredWikiItems.map((item, idx) => {
                   const isActive = idx === clampedWikiIdx
                   return (
-                    <button
+                    <button data-composite-row
                       key={item.id ?? `new-${item.title}`}
                       type="button"
                       onMouseEnter={() =>
@@ -2557,7 +2557,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       {promptWikiItems.map((item, idx) => {
                         const active = idx === Math.min(wikiPromptIdx, promptWikiItems.length - 1)
                         return (
-                          <button
+                          <button data-composite-row
                             key={item.id ?? `prompt-new-${item.title}`}
                             type="button"
                             onMouseEnter={() => setWikiPromptIdx(idx)}

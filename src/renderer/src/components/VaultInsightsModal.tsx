@@ -231,7 +231,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                         {week.map((day) => {
                           const isSelected = selectedDay?.dateKey === day.dateKey
                           return (
-                            <button
+                            <button data-composite-row
                               key={day.dateKey}
                               type="button"
                               title={`${day.dateKey} · ${day.count > 0 ? `${day.count} 次写作记录` : '无记录'}`}
@@ -350,7 +350,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                     key={group.noteId}
                     className="rounded-xl mv-surface-card overflow-hidden"
                   >
-                    <button
+                    <button data-composite-row
                       type="button"
                       onClick={() => {
                         onOpenNote(group.noteId)

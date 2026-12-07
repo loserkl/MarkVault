@@ -92,13 +92,13 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
   }
   return <>
     <Tooltip label={label} side={compact ? 'right' : 'top'}>
-      <button type="button" aria-label={`同步状态：${label}`} aria-expanded={!!anchor}
+      <Button variant="plain" size="xs" type="button" aria-label={`同步状态：${label}`} aria-expanded={!!anchor}
         className={compact ? 'mv-rail-sync mv-keyboard-focus titlebar-no-drag' : 'mv-keyboard-focus flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption hover:bg-subtle'}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
         {status.state === 'syncing' && !compact ? <RefreshCw size={12} className="shrink-0 animate-spin text-accent"/> : <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/>}
         {!compact && <span className="mv-sync-label truncate">{label}</span>}
         {compact && <span className="mv-rail-label">{label}</span>}
-      </button>
+      </Button>
     </Tooltip>
     <Popover label="同步中心" open={!!anchor} anchorEl={anchor} align="right" placement={compact ? 'right-start' : 'bottom'} widthClass="w-[320px] max-w-[calc(100vw-16px)]" onClose={() => setAnchor(null)}>
       <div className="space-y-3 p-3">

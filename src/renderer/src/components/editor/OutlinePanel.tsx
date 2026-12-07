@@ -328,21 +328,21 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   >
                     {/* Subtle depth dot OR interactive disclosure triangle */}
                     {node.hasChildren && !isFiltering ? (
-                      <button
+                      <Button variant="plain" size="xs"
                         type="button"
                         aria-label={isCollapsed ? '展开子章节' : '折叠子章节'}
                         onClick={(e) => {
                           e.stopPropagation()
                           toggleNodeCollapse(node.index)
                         }}
-                        className="w-4 h-4 mt-[2px] rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+                        className="!w-6 !h-6 !p-0 mt-[2px] rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
                         <ChevronRight
                           data-open={!isCollapsed}
                           className="w-3 h-3 mv-chevron"
                           strokeWidth={2}
                         />
-                      </button>
+                      </Button>
                     ) : (
                       <span className="w-4 h-4 shrink-0" aria-hidden="true" />
                     )}

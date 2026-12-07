@@ -1748,21 +1748,20 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
                             {/* Expand / Collapse Chevron */}
                             {row.isExpandable ? (
-                              <button
+                              <IconButton size="xs"
                                 type="button"
-                                aria-label={row.isExpanded ? '折叠节点' : '展开节点'}
+                                label={row.isExpanded ? '折叠节点' : '展开节点'}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   toggleNodeCollapse(row.id)
                                 }}
-                                className="w-4 h-4 rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
                               >
                                 <ChevronRight
                                   data-open={row.isExpanded}
                                   className="w-3.5 h-3.5 mv-chevron"
                                   strokeWidth={2}
                                 />
-                              </button>
+                              </IconButton>
                             ) : (
                               <span className="w-4 h-4 shrink-0 flex items-center justify-center">
                                 <span className="w-1 h-1 rounded-full bg-separator-strong/80" />
@@ -1896,7 +1895,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                 onClick={(e) => e.stopPropagation()}
                                 className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5 shrink-0 font-sans transition-opacity"
                               >
-                                <button
+                                <Button variant="plain" size="xs"
                                   type="button"
                                   title={`复制路径：${row.jsonPath}`}
                                   onClick={() =>
@@ -1905,7 +1904,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                   className="h-5 px-1.5 rounded-sm bg-window/90 dark:bg-elevated/90 border border-separator/70 text-caption text-secondary hover:text-accent hover:border-accent/40 transition-colors"
                                 >
                                   {copiedId === `path:${row.id}` ? '已复制' : '路径'}
-                                </button>
+                                </Button>
 
                                 <Button variant="secondary" size="xs"
                                   type="button"
@@ -1959,7 +1958,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                 )}
 
                                 {row.path.length > 0 && (
-                                  <button
+                                  <Button variant="plain" size="xs"
                                     type="button"
                                     title="删除此节点"
                                     onClick={() => {
@@ -1967,10 +1966,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                       const nextRoot = deleteNodeAtPath(parsed.value, row.path)
                                       applyTreeMutation(nextRoot, `已删除节点 ${row.jsonPath}`)
                                     }}
-                                    className="w-5 h-5 rounded-sm flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
+                                    className="!w-6 !h-6 !p-0 rounded-sm flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
                                   >
                                     <Trash2 className="w-3 h-3" strokeWidth={2} />
-                                  </button>
+                                  </Button>
                                 )}
                               </div>
                             )}
@@ -2087,7 +2086,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <button
+                    <Button variant="plain" size="xs"
                       type="button"
                       onClick={() =>
                         void handleCopyText(
@@ -2099,7 +2098,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       className="h-6 px-2 rounded-md bg-window dark:bg-elevated border border-separator/75 text-caption text-secondary hover:text-primary transition-colors"
                     >
                       {copiedId === 'inspector-path-btn' ? '已复制 Path' : '复制 Path'}
-                    </button>
+                    </Button>
                     <Button variant="secondary" size="xs"
                       type="button"
                       onClick={() => {
