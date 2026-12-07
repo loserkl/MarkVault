@@ -14,6 +14,7 @@ import type {
   DailySummary,
   FloatingAlertPayload,
   FocusTimerState,
+  FocusTimerKind,
   Folder,
   GitAuthType,
   GitConfig,
@@ -247,6 +248,7 @@ export const api = {
     ipcRenderer.invoke('daily:append-memo', text, dateKey),
 
   getWidgetState: (): Promise<WidgetState> => ipcRenderer.invoke('widget:get-state'),
+  updateWidgetPreferences: (patch: { shortcut?: string; autoHide?: boolean }): Promise<WidgetState> => ipcRenderer.invoke('widget:update-settings', patch),
   openWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:open'),
   closeWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:close'),
   toggleWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:toggle'),
@@ -277,6 +279,7 @@ export const api = {
 
   getFocusState: (): Promise<FocusTimerState> => ipcRenderer.invoke('focus:get-state'),
   startFocusTimer: (options?: {
+    kind?: FocusTimerKind
     presetMinutes?: number
     label?: string
     logToDaily?: boolean
@@ -285,6 +288,7 @@ export const api = {
   resetFocusTimer: (presetMinutes?: number): Promise<FocusTimerState> =>
     ipcRenderer.invoke('focus:reset', presetMinutes),
   updateFocusConfig: (patch: {
+    kind?: FocusTimerKind
     presetMinutes?: number
     label?: string
     logToDaily?: boolean

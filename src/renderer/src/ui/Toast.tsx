@@ -111,7 +111,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <ToastContext.Provider value={showToast}>
       {children}
       {!!items.length && createPortal(
-        <div className="fixed bottom-10 right-4 z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+        <div className="mv-toast-stack fixed bottom-10 right-4 z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
           {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} />)}
         </div>,
         document.body

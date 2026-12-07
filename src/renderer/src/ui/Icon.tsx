@@ -9,5 +9,12 @@ interface IconProps extends Omit<LucideProps, 'size' | 'strokeWidth'> {
 }
 
 export function Icon({ as: Glyph, size = 'md', checkmark = false, ...props }: IconProps) {
-  return <Glyph size={sizes[size]} strokeWidth={size === 'xs' || checkmark ? 2 : 1.75} aria-hidden="true" {...props} />
+  return (
+    <Glyph
+      size={sizes[size]}
+      strokeWidth={size === 'xs' || checkmark ? 2 : 1.75}
+      aria-hidden="true"
+      {...props}
+    />
+  )
 }

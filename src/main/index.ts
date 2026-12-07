@@ -29,6 +29,7 @@ import type {
   ConflictResolution,
   FloatingAlertPayload,
   FocusTimerState,
+  FocusTimerKind,
   GitAuthType,
   GitConfigUpdate,
   ImportProgress,
@@ -44,6 +45,7 @@ import type {
   ThemeMode,
   WidgetState
 } from '../shared/types'
+import { focusSessionOutcome } from '../shared/focusSession'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { PluginStore } from './plugins/pluginStore'
 import { VaultDatabase } from './core/database'
@@ -108,10 +110,15 @@ let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let widgetCompact = false
 let widgetAnchoredToTray = false
 let widgetTransitioning = false
-let widgetOpenedFromMainWindow = false
+let widgetRequestedVisible = false
+let widgetIdleTimer: ReturnType<typeof setTimeout> | null = null
+let widgetShortcutOk = false
+let registeredWidgetShortcut: string | null = null
+let trayReminderCounts = { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
 let trayFocusBadgeText = ''
 let floatingAlertQueue: FloatingAlertPayload[] = []
 let focusState: FocusTimerState = {
+  kind: 'focus',
   running: false,
   presetMinutes: 25,
   remainingSeconds: 25 * 60,
@@ -422,7 +429,7 @@ function completeFocusSession(): void {
   clearFocusTimers()
   const finishedMins = focusState.presetMinutes
   const topic = focusState.label.trim()
-  const shouldLog = focusState.logToDaily
+  const outcome = focusSessionOutcome(focusState.kind, finishedMins, topic, focusState.logToDaily)
 
   focusState = {
     ...focusState,
@@ -434,24 +441,19 @@ function completeFocusSession(): void {
   refreshTrayMenu()
   broadcastFocusState()
 
-  const summaryMsg =
-    finishedMins === 5
-      ? '短暂休息结束，准备好开启下一轮专注吧'
-      : `已完成 ${finishedMins} 分钟专注${topic ? `：${topic}` : ''}！`
-
   deliverNotification(
     {
       id: `focus-${Date.now()}`,
       kind: 'focus',
-      title: 'MarkVault 专注计时完成',
-      body: summaryMsg,
+      title: outcome.title,
+      body: outcome.message,
       timeLabel: formatTimeNowHm()
     },
     () => openWidgetWindow({ forceCompact: false })
   )
 
-  if (shouldLog && finishedMins >= 5 && activeDb) {
-    const memoLine = `完成 ${finishedMins} 分钟专注${topic ? `：${topic}` : ''}`
+  if (outcome.memo && activeDb) {
+    const memoLine = outcome.memo
     void runDbWrite(() => requireDb().appendDailyMemo(memoLine))
       .then((res) => {
         activeSync?.notifyLocalChange()
@@ -469,6 +471,7 @@ function formatTimeNowHm(): string {
 }
 
 function startFocusTimer(options?: {
+  kind?: FocusTimerKind
   presetMinutes?: number
   label?: string
   logToDaily?: boolean
@@ -489,6 +492,7 @@ function startFocusTimer(options?: {
 
   const endAt = Date.now() + secs * 1000
   focusState = {
+    kind: options?.kind === 'focus' || options?.kind === 'break' ? options.kind : focusState.kind,
     running: true,
     presetMinutes: preset,
     remainingSeconds: secs,
@@ -515,7 +519,7 @@ function startFocusTimer(options?: {
       return
     }
     trayFocusBadgeText = formatFocusClock(left)
-    refreshTrayMenu()
+    updateTrayTitle()
   }, 1000)
 
   return broadcastFocusState()
@@ -553,6 +557,7 @@ function resetFocusTimer(presetMinutes?: number): FocusTimerState {
 }
 
 function updateFocusConfig(patch: {
+  kind?: FocusTimerKind
   presetMinutes?: number
   label?: string
   logToDaily?: boolean
@@ -563,6 +568,7 @@ function updateFocusConfig(patch: {
       : focusState.presetMinutes
   focusState = {
     ...focusState,
+    kind: !focusState.running && (patch.kind === 'focus' || patch.kind === 'break') ? patch.kind : focusState.kind,
     presetMinutes: nextPreset,
     remainingSeconds:
       patch.presetMinutes !== undefined && !focusState.running
@@ -580,21 +586,21 @@ function formatReminderClock(ts: number): string {
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-const WIDGET_DEFAULT_WIDTH = 384
+const WIDGET_DEFAULT_WIDTH = 380
 const WIDGET_DEFAULT_HEIGHT = 560
-const WIDGET_MIN_WIDTH = 344
-const WIDGET_MIN_HEIGHT = 440
-const WIDGET_MAX_WIDTH = 500
-const WIDGET_MAX_HEIGHT = 780
-const WIDGET_COMPACT_WIDTH = 284
-const WIDGET_COMPACT_HEIGHT = 46
+const WIDGET_MIN_WIDTH = 340
+const WIDGET_MIN_HEIGHT = 420
+const WIDGET_MAX_WIDTH = 480
+const WIDGET_MAX_HEIGHT = 760
+const WIDGET_COMPACT_WIDTH = 288
+const WIDGET_COMPACT_HEIGHT = 44
 
 function buildTrayContextMenu(): Menu {
   const counts = activeDb
     ? activeDb.getReminderBadgeCounts()
     : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
   const upcoming = activeDb ? activeDb.listReminders({ includeDone: false }).slice(0, 5) : []
-  const widgetOpen = Boolean(widgetWindow && !widgetWindow.isDestroyed())
+  const widgetOpen = widgetRequestedVisible && !!widgetWindow && !widgetWindow.isDestroyed()
   const enabledPlugins = pluginStore ? pluginStore.listPlugins().filter((p) => p.enabled) : []
   const orderedPlugins = [
     ...enabledPlugins.filter((p) => p.pinned),
@@ -605,8 +611,8 @@ function buildTrayContextMenu(): Menu {
 
   const menuTemplate: Electron.MenuItemConstructorOptions[] = [
     {
-      label: widgetOpen ? '收起到顶部栏（释放内存）' : '打开桌面小工具',
-      accelerator: 'Alt+Shift+Space',
+      label: widgetOpen ? '隐藏桌面小工具' : '打开桌面小工具',
+      accelerator: configStore.getWidgetBounds().shortcut,
       click: () => toggleWidgetWindow()
     },
     ...(widgetOpen
@@ -706,21 +712,16 @@ function buildTrayContextMenu(): Menu {
   return Menu.buildFromTemplate(menuTemplate)
 }
 
+function updateTrayTitle(): void {
+  if (!appTray || appTray.isDestroyed() || process.platform !== 'darwin') return
+  appTray.setTitle(trayFocusBadgeText ? ` ${trayFocusBadgeText}` : trayReminderCounts.dueCount ? ` ${trayReminderCounts.dueCount}` : '')
+}
+
 function refreshTrayMenu(): void {
   if (!appTray || appTray.isDestroyed()) return
-  const counts = activeDb
-    ? activeDb.getReminderBadgeCounts()
-    : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
-
-  if (process.platform === 'darwin') {
-    if (trayFocusBadgeText) {
-      appTray.setTitle(` ${trayFocusBadgeText}`)
-    } else if (counts.dueCount > 0) {
-      appTray.setTitle(` ${counts.dueCount}`)
-    } else {
-      appTray.setTitle('')
-    }
-  }
+  trayReminderCounts = activeDb ? activeDb.getReminderBadgeCounts() : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+  const counts = trayReminderCounts
+  updateTrayTitle()
   appTray.setToolTip(
     trayFocusBadgeText
       ? `MarkVault · 专注计时 ${trayFocusBadgeText}（左键切换小工具，右键菜单）`
@@ -787,11 +788,34 @@ function fireDueReminderNotifications(items: ReminderItem[]): void {
   sendToAllWindows('reminders:changed')
 }
 
+function registerWidgetShortcut(accelerator: string): void {
+  if (registeredWidgetShortcut) globalShortcut.unregister(registeredWidgetShortcut)
+  registeredWidgetShortcut = null
+  widgetShortcutOk = false
+  try {
+    widgetShortcutOk = globalShortcut.register(accelerator, () => toggleWidgetWindow())
+    if (widgetShortcutOk) registeredWidgetShortcut = accelerator
+  } catch { widgetShortcutOk = false }
+}
+
+function updateWidgetPreferences(patch: { shortcut?: string; autoHide?: boolean }): WidgetState {
+  if (typeof patch.autoHide === 'boolean') configStore.updateWidgetBounds({ autoHide: patch.autoHide })
+  if (typeof patch.shortcut === 'string') {
+    const accelerator = patch.shortcut.trim()
+    if (!accelerator || accelerator.length > 80 || !/^(?:(?:CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super)\+)+[A-Za-z0-9]+$/.test(accelerator)) throw new Error('请填写带修饰键的全局快捷键，例如 Alt+Shift+Space')
+    configStore.updateWidgetBounds({ shortcut: accelerator })
+    registerWidgetShortcut(accelerator)
+    buildAppMenu()
+  }
+  return broadcastWidgetState()
+}
+
 function getWidgetState(): WidgetState {
   const saved = configStore.getWidgetBounds()
-  const open = Boolean(widgetWindow && !widgetWindow.isDestroyed())
+  const open = widgetRequestedVisible && !!widgetWindow && !widgetWindow.isDestroyed()
   return {
     ...saved,
+    shortcutOk: widgetShortcutOk,
     compact: open ? widgetCompact : saved.compact,
     anchoredToTray: open ? widgetAnchoredToTray : saved.anchoredToTray,
     open
@@ -890,9 +914,8 @@ interface OpenWidgetOptions {
 }
 
 function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
-  widgetOpenedFromMainWindow = Boolean(
-    mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
-  )
+  widgetRequestedVisible = true
+  if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
       setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
@@ -950,11 +973,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     hasShadow: true,
     alwaysOnTop: saved.alwaysOnTop,
     title: 'MarkVault 桌面小工具',
-    backgroundColor: isMac
-      ? '#00000000'
-      : nativeTheme.shouldUseDarkColors
-        ? '#20252e'
-        : '#fafafa',
+    backgroundColor: '#00000000',
+    transparent: !isMac,
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
@@ -1003,12 +1023,18 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetWindow.on('moved', () => persistBoundsDebounced(true))
   widgetWindow.on('resized', () => persistBoundsDebounced(false))
   widgetWindow.once('ready-to-show', () => {
+    if (!widgetRequestedVisible) return
     widgetWindow?.show()
     widgetWindow?.focus()
     refreshTrayMenu()
     broadcastWidgetState()
   })
+  widgetWindow.on('blur', () => {
+    if (widgetRequestedVisible && widgetAnchoredToTray && !configStore.getWidgetBounds().alwaysOnTop && configStore.getWidgetBounds().autoHide && !widgetTransitioning) closeWidgetWindow()
+  })
   widgetWindow.on('closed', () => {
+    widgetRequestedVisible = false
+    if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
     if (widgetSaveBoundsTimer) {
       clearTimeout(widgetSaveBoundsTimer)
       widgetSaveBoundsTimer = null
@@ -1038,8 +1064,10 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     return { action: 'deny' }
   })
 
-  const baseEntry = rendererEntryUrl.split('#', 1)[0]
-  void widgetWindow.loadURL(`${baseEntry}#widget`)
+  const entry = new URL(rendererEntryUrl.split('#', 1)[0])
+  const parameters = new URLSearchParams({ theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', compact: String(startCompact) })
+  entry.hash = `widget?${parameters}`
+  void widgetWindow.loadURL(entry.href)
   return broadcastWidgetState()
 }
 
@@ -1063,24 +1091,22 @@ function closeWidgetWindow(): WidgetState {
         anchoredToTray: widgetAnchoredToTray
       })
     }
-    const shouldSuppressMainWindowPopup =
-      process.platform === 'darwin' && !widgetOpenedFromMainWindow
+    widgetRequestedVisible = false
     widgetWindow.hide()
-    if (shouldSuppressMainWindowPopup) {
-      // Prevent macOS from promoting mainWindow to the foreground when closing the floating widget
-      if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isFocused()) {
-        mainWindow.hide()
-      }
-      app.hide()
-    }
-    widgetWindow.close()
+    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== widgetWindow && window.isVisible())) app.hide()
+    if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
+    const hiddenWindow = widgetWindow
+    widgetIdleTimer = setTimeout(() => {
+      widgetIdleTimer = null
+      if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
+    }, 5 * 60_000)
   }
   refreshTrayMenu()
-  return getWidgetState()
+  return broadcastWidgetState()
 }
 
 function toggleWidgetWindow(): WidgetState {
-  if (widgetWindow && !widgetWindow.isDestroyed()) {
+  if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
     return closeWidgetWindow()
   }
   return openWidgetWindow({ forceCompact: false })
@@ -1094,7 +1120,7 @@ function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
         ? appTray.getBounds()
         : undefined
 
-  if (!widgetWindow || widgetWindow.isDestroyed()) {
+  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) {
     return openWidgetWindow({ anchorToTrayBounds: effectiveBounds, forceCompact: false })
   }
   if (widgetCompact) {
@@ -1172,7 +1198,7 @@ function setWidgetCompact(
     widgetWindow.setMaximumSize(WIDGET_COMPACT_WIDTH, WIDGET_COMPACT_HEIGHT)
     widgetWindow.setBounds(
       { x: targetPos.x, y: targetPos.y, width: WIDGET_COMPACT_WIDTH, height: WIDGET_COMPACT_HEIGHT },
-      true
+      false
     )
   } else {
     widgetWindow.setMinimumSize(WIDGET_MIN_WIDTH, WIDGET_MIN_HEIGHT)
@@ -1180,7 +1206,7 @@ function setWidgetCompact(
     widgetWindow.setResizable(true)
     widgetWindow.setBounds(
       { x: targetPos.x, y: targetPos.y, width: targetW, height: targetH },
-      true
+      false
     )
   }
 
@@ -1198,7 +1224,7 @@ function setWidgetCompact(
 
 function dockWidgetToTray(): WidgetState {
   const trayBounds = appTray && !appTray.isDestroyed() ? appTray.getBounds() : null
-  if (!widgetWindow || widgetWindow.isDestroyed()) {
+  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) {
     return openWidgetWindow({ anchorToTrayBounds: trayBounds, forceCompact: false })
   }
   const b = widgetWindow.getBounds()
@@ -1228,7 +1254,7 @@ function setTrayFocusBadge(text: string): boolean {
   const clean = String(text || '').trim().slice(0, 10)
   if (clean === trayFocusBadgeText) return true
   trayFocusBadgeText = clean
-  refreshTrayMenu()
+  updateTrayTitle()
   return true
 }
 
@@ -1396,7 +1422,7 @@ function buildAppMenu(): void {
         },
         {
           label: '桌面悬浮小工具',
-          accelerator: 'Alt+Shift+Space',
+          accelerator: configStore.getWidgetBounds().shortcut,
           click: () => toggleWidgetWindow()
         },
         {
@@ -2518,6 +2544,7 @@ function registerIpcHandlers(): void {
   })
 
   handle('widget:get-state', () => getWidgetState())
+  handle('widget:update-settings', (_event, patch: { shortcut?: string; autoHide?: boolean }) => updateWidgetPreferences(patch))
   handle('widget:open', () => openWidgetWindow({ forceCompact: false }))
   handle('widget:close', () => closeWidgetWindow())
   handle('widget:toggle', () => toggleWidgetWindow())
@@ -2599,12 +2626,12 @@ function registerIpcHandlers(): void {
   handle('focus:get-state', () => getFocusTimerState())
   handle(
     'focus:start',
-    (_e, options?: { presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
+    (_e, options?: { kind?: FocusTimerKind; presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
       startFocusTimer(options)
   )
   handle('focus:pause', () => pauseFocusTimer())
   handle('focus:reset', (_e, presetMinutes?: number) => resetFocusTimer(presetMinutes))
-  handle('focus:update-config', (_e, patch: { presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
+  handle('focus:update-config', (_e, patch: { kind?: FocusTimerKind; presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
     updateFocusConfig(patch)
   )
 
@@ -2886,14 +2913,17 @@ app.whenReady().then(() => {
   createWindow()
   setupAppTray()
 
-  // Global desktop shortcut for Desktop Floating Widget (non-conflicting across macOS & Windows)
-  try {
-    globalShortcut.register('Alt+Shift+Space', () => {
-      toggleWidgetWindow()
-    })
-  } catch {
-    // ignore if unavailable
+  registerWidgetShortcut(configStore.getWidgetBounds().shortcut)
+  const repositionWidget = () => {
+    if (!widgetWindow || widgetWindow.isDestroyed()) return
+    const bounds = widgetWindow.getBounds()
+    const position = clampWidgetPosition(bounds.x, bounds.y, bounds.width, bounds.height)
+    beginWidgetTransitionGuard()
+    widgetWindow.setPosition(position.x, position.y)
+    configStore.updateWidgetBounds(position)
   }
+  screen.on('display-removed', repositionWidget)
+  screen.on('display-metrics-changed', repositionWidget)
 
   // System wake & unlock triggers (B2 + missed reminders catch-up)
   powerMonitor.on('resume', () => {

@@ -61,7 +61,7 @@ export function FocusTimerPill() {
   }
   const seconds = state?.running && state.endAt ? Math.max(0, Math.ceil((state.endAt - clock) / 1000)) : state?.remainingSeconds ?? work * 60
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
-  const resting = state?.label === '休息'
+  const resting = state?.kind === 'break'
   const paused = !!state && state.remainingSeconds < state.presetMinutes * 60
   const preset = work === 25 && rest === 5 ? '25' : work === 50 && rest === 10 ? '50' : 'custom'
   const [custom, setCustom] = useState(false)
@@ -80,14 +80,14 @@ export function FocusTimerPill() {
         <div className="py-2 text-center text-doc-title font-semibold tabular-nums tracking-tight text-primary">{time}</div>
         <div className="grid grid-cols-2 gap-2">
           <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={15}/> : <Play size={15}/>} onClick={() => void execute(() =>
-            state?.running ? window.api.pauseFocusTimer() : paused ? window.api.startFocusTimer() : window.api.startFocusTimer({ presetMinutes: work, label: '专注', logToDaily: true }))}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
+            state?.running ? window.api.pauseFocusTimer() : paused ? window.api.startFocusTimer() : window.api.startFocusTimer({ kind: 'focus', presetMinutes: work, label: '专注' }))}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
           <Button disabled={pending || !state} icon={<RotateCcw size={15}/>} onClick={() => void execute(async () => {
             await window.api.pauseFocusTimer()
             await window.api.resetFocusTimer(work)
-            return window.api.updateFocusConfig({ presetMinutes: work, label: '专注', logToDaily: true })
+            return window.api.updateFocusConfig({ kind: 'focus', presetMinutes: work, label: '专注' })
           })}>重置</Button>
         </div>
-        <Button className="w-full" disabled={pending || !!state?.running} icon={<Coffee size={15}/>} onClick={() => void execute(() => window.api.startFocusTimer({ presetMinutes: rest, label: '休息', logToDaily: false }))}>开始休息 · {rest} 分钟</Button>
+        <Button className="w-full" disabled={pending || !!state?.running} icon={<Coffee size={15}/>} onClick={() => void execute(() => window.api.startFocusTimer({ kind: 'break', presetMinutes: rest, label: '休息' }))}>开始休息 · {rest} 分钟</Button>
         <div className="border-t border-separator pt-3">
           <SegmentedControl label="番茄钟时长" fullWidth value={custom ? 'custom' : preset} options={[{value:'25',label:'25 / 5'},{value:'50',label:'50 / 10'},{value:'custom',label:'自定义'}]}
             onChange={(value) => {
@@ -95,14 +95,14 @@ export function FocusTimerPill() {
               setCustom(false)
               const minutes = Number(value)
               setWork(minutes); setRest(minutes === 25 ? 5 : 10)
-              if (!state?.running) void execute(() => window.api.updateFocusConfig({ presetMinutes: minutes, label: '专注', logToDaily: true }))
+              if (!state?.running) void execute(() => window.api.updateFocusConfig({ kind: 'focus', presetMinutes: minutes, label: '专注', logToDaily: true }))
             }}/>
           {(custom || preset === 'custom') && <div className="mt-2 grid grid-cols-2 gap-2 text-caption text-secondary">
             <label>专注（分钟）<input type="number" aria-label="专注时长" min={1} max={180} className="mv-pref-input mt-1" value={work} onChange={(event) => {
               const value = Number(event.target.value)
               if (Number.isInteger(value) && value >= 1 && value <= 180) {
                 setWork(value)
-                if (!state?.running) void execute(() => window.api.updateFocusConfig({ presetMinutes: value, label: '专注', logToDaily: true }))
+                if (!state?.running) void execute(() => window.api.updateFocusConfig({ kind: 'focus', presetMinutes: value, label: '专注', logToDaily: true }))
               }
             }}/></label>
             <label>休息（分钟）<input type="number" aria-label="休息时长" min={1} max={60} className="mv-pref-input mt-1" value={rest} onChange={(event) => {

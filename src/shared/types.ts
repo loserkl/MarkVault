@@ -362,6 +362,9 @@ export interface WidgetState {
   alwaysOnTop: boolean
   compact: boolean
   anchoredToTray: boolean
+  shortcut: string
+  shortcutOk?: boolean
+  autoHide: boolean
   x?: number
   y?: number
   width?: number
@@ -384,7 +387,10 @@ export interface FloatingAlertPayload {
   noteId?: string | null
 }
 
+export type FocusTimerKind = 'focus' | 'break'
+
 export interface FocusTimerState {
+  kind: FocusTimerKind
   running: boolean
   presetMinutes: number
   remainingSeconds: number

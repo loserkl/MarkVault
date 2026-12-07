@@ -54,6 +54,7 @@ const readers = {
   pasteTypography: enabled,
   typewriterMode: enabled,
   paragraphFocus: enabled,
+  widgetDefaultTab: choices(['tasks', 'memo', 'focus'] as const, 'tasks'),
   focusWorkMinutes: number(1, 180, 25),
   focusBreakMinutes: number(1, 60, 5)
 }

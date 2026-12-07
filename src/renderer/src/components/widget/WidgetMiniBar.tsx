@@ -1,0 +1,69 @@
+import { Maximize2, Pause, Play, X } from 'lucide-react'
+import { Icon, IconButton, Tooltip } from '../../ui'
+import { formatFriendlyRemindTime } from '../SmartTimePicker'
+import type { WidgetController } from './useWidget'
+
+export function WidgetMiniBar({ controller }: { controller: WidgetController }) {
+  const { focus, time, paused, reminders, now, loading, failed, setCompact, startPause, close } = controller
+  const pending = reminders.filter((item) => !item.isDone)
+  const due = pending.filter((item) => item.remindAt !== null && item.remindAt <= now).length
+  const next = pending
+    .filter((item) => item.remindAt !== null && item.remindAt > now)
+    .sort((a, b) => a.remindAt! - b.remindAt!)[0]
+  const label =
+    focus.running || paused
+      ? `${paused ? '⏸' : focus.kind === 'break' ? '休息中' : '专注中'} · ${time}${
+          focus.label ? ` · ${focus.label}` : ''
+        }`
+      : loading
+      ? '正在加载…'
+      : failed
+      ? '加载失败'
+      : due
+      ? `${due} 项提醒已到期`
+      : next
+      ? `${formatFriendlyRemindTime(next.remindAt!, now)} ${next.title}`
+      : `${pending.length} 项待办`
+  return (
+    <div
+      className="mv-widget-mini titlebar-drag flex h-full items-center gap-2 px-2.5 rounded-xl bg-window border border-separator-strong shadow-card"
+      onDoubleClick={(event) => {
+        if (!(event.target as Element).closest('button')) void setCompact(false)
+      }}
+    >
+      <span
+        className={`h-2 w-2 rounded-full shrink-0 ${
+          focus.running || paused ? 'bg-accent' : due ? 'bg-danger' : 'bg-success'
+        }`}
+      />
+      <Tooltip label={label}>
+        <div
+          className="min-w-0 flex-1 truncate text-footnote font-medium tabular-nums titlebar-no-drag"
+          onDoubleClick={() => void setCompact(false)}
+        >
+          {label}
+        </div>
+      </Tooltip>
+      <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
+        <IconButton
+          size="xs"
+          label={focus.running ? '暂停专注计时' : paused ? '继续专注计时' : '开始专注计时'}
+          onClick={() => void startPause()}
+        >
+          <Icon as={focus.running ? Pause : Play} size="sm" />
+        </IconButton>
+        <IconButton
+          size="xs"
+          label="展开小工具"
+          shortcut="Mod+Shift+M"
+          onClick={() => void setCompact(false)}
+        >
+          <Icon as={Maximize2} size="sm" />
+        </IconButton>
+        <IconButton size="xs" label="关闭小工具" shortcut="Esc" onClick={close}>
+          <Icon as={X} size="sm" />
+        </IconButton>
+      </div>
+    </div>
+  )
+}

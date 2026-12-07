@@ -4,8 +4,15 @@ import { Icon } from './Icon'
 import { IconButton, type IconButtonProps } from './IconButton'
 import { Tooltip } from './Tooltip'
 
-export function CloseButton({ label = '关闭', ...props }: Omit<IconButtonProps, 'label' | 'children' | 'size' | 'danger'> & { label?: string }) {
-  return <IconButton label={label} shortcut="Esc" size="sm" {...props}><Icon as={X} /></IconButton>
+export function CloseButton({
+  label = '关闭',
+  ...props
+}: Omit<IconButtonProps, 'label' | 'children' | 'size' | 'danger'> & { label?: string }) {
+  return (
+    <IconButton label={label} shortcut="Esc" size="sm" {...props}>
+      <Icon as={X} />
+    </IconButton>
+  )
 }
 
 interface TabCloseButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -13,22 +20,67 @@ interface TabCloseButtonProps extends React.ButtonHTMLAttributes<HTMLButtonEleme
   active?: boolean
   dirty?: boolean
 }
-export function TabCloseButton({ label, dirty = false, active = false, className = '', ...props }: TabCloseButtonProps) {
-  return <Tooltip label={label}>
-    <button type="button" aria-label={label} {...props}
-      className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'} ${className}`}>
-      {dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent" />}
-      <Icon as={X} size="xs" className={dirty ? 'mv-tab-dirty-close' : undefined}/>
+export function TabCloseButton({
+  label,
+  dirty = false,
+  active = false,
+  className = '',
+  ...props
+}: TabCloseButtonProps) {
+  return (
+    <Tooltip label={label}>
+      <button
+        type="button"
+        aria-label={label}
+        {...props}
+        className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${
+          active
+            ? 'opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+        } ${className}`}
+      >
+        {dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent" />}
+        <Icon as={X} size="xs" className={dirty ? 'mv-tab-dirty-close' : undefined} />
+      </button>
+    </Tooltip>
+  )
+}
+
+export function FilterChip({
+  active = false,
+  count,
+  children,
+  className = '',
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; count?: number }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      {...props}
+      className={`mv-button h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-caption font-medium ${
+        active ? 'bg-ink text-on-ink' : 'text-secondary hover:bg-subtle hover:text-primary'
+      } ${className}`}
+    >
+      {children}
+      {count !== undefined && <span className="tabular-nums opacity-70">{count}</span>}
     </button>
-  </Tooltip>
+  )
 }
 
-export function FilterChip({ active = false, count, children, className = '', ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { active?: boolean; count?: number }) {
-  return <button type="button" aria-pressed={active} {...props} className={`mv-button h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-caption font-medium ${active ? 'bg-ink text-on-ink' : 'text-secondary hover:bg-subtle hover:text-primary'} ${className}`}>
-    {children}{count !== undefined && <span className="tabular-nums opacity-70">{count}</span>}
-  </button>
-}
-
-export function ToolbarGroup({ children, separated = false, className = '' }: { children: React.ReactNode; separated?: boolean; className?: string }) {
-  return <>{separated && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-separator" />}<div className={`flex items-center gap-0.5 ${className}`}>{children}</div></>
+export function ToolbarGroup({
+  children,
+  separated = false,
+  className = ''
+}: {
+  children: React.ReactNode
+  separated?: boolean
+  className?: string
+}) {
+  return (
+    <>
+      {separated && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-separator" />}
+      <div className={`flex items-center gap-0.5 ${className}`}>{children}</div>
+    </>
+  )
 }

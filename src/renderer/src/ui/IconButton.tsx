@@ -12,17 +12,37 @@ export interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLBut
 
 const sizes = { xs: 'w-6 h-6', sm: 'w-7 h-7', md: 'w-8 h-8' }
 
-export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton({
-  label, shortcut, active = false, danger = false, size = 'sm', tooltipSide = 'bottom',
-  className = '', type = 'button', children, ...rest
-}, ref) {
-  const stateClass = active ? 'bg-accent-soft text-accent' : danger
+export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+  {
+    label,
+    shortcut,
+    active = false,
+    danger = false,
+    size = 'sm',
+    tooltipSide = 'bottom',
+    className = '',
+    type = 'button',
+    children,
+    ...rest
+  },
+  ref
+) {
+  const stateClass = active
+    ? 'bg-accent-soft text-accent'
+    : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
     : 'text-secondary hover:bg-subtle hover:text-primary'
   return (
     <Tooltip label={label} shortcut={shortcut} side={tooltipSide}>
-      <button ref={ref} type={type} aria-label={label} data-active={active || undefined} data-size={size}
-        className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 ${sizes[size]} ${stateClass} ${className}`} {...rest}>
+      <button
+        ref={ref}
+        type={type}
+        aria-label={label}
+        data-active={active || undefined}
+        data-size={size}
+        className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 ${sizes[size]} ${stateClass} ${className}`}
+        {...rest}
+      >
         {children}
       </button>
     </Tooltip>

@@ -13,7 +13,9 @@ export class UndoStack {
     return entry
   }
 
-  clear() { this.entries = [] }
+  clear() {
+    this.entries = []
+  }
 
   async undo(entry?: UndoEntry): Promise<boolean> {
     if (this.running) return false
@@ -31,8 +33,18 @@ export class UndoStack {
   }
 }
 
-export function neighborAfterDelete(order: string[], current: string, removed: ReadonlySet<string>): string | undefined {
+export function neighborAfterDelete(
+  order: string[],
+  current: string,
+  removed: ReadonlySet<string>
+): string | undefined {
   const index = order.indexOf(current)
   if (index < 0) return order.find((id) => !removed.has(id))
-  return order.slice(index + 1).find((id) => !removed.has(id)) ?? order.slice(0, index).reverse().find((id) => !removed.has(id))
+  return (
+    order.slice(index + 1).find((id) => !removed.has(id)) ??
+    order
+      .slice(0, index)
+      .reverse()
+      .find((id) => !removed.has(id))
+  )
 }

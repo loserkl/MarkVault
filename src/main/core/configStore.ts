@@ -54,6 +54,8 @@ interface PersistedAppConfig {
     alwaysOnTop: boolean
     compact?: boolean
     anchoredToTray?: boolean
+    shortcut?: string
+    autoHide?: boolean
   }
   notificationPrefs?: NotificationPreferences
   aiConfig?: {
@@ -195,6 +197,8 @@ export class ConfigStore {
       alwaysOnTop: this.data.widgetBounds?.alwaysOnTop ?? true,
       compact: this.data.widgetBounds?.compact ?? false,
       anchoredToTray: this.data.widgetBounds?.anchoredToTray ?? false,
+      shortcut: this.data.widgetBounds?.shortcut ?? 'Alt+Shift+Space',
+      autoHide: this.data.widgetBounds?.autoHide ?? true,
       x: this.data.widgetBounds?.x,
       y: this.data.widgetBounds?.y,
       width: this.data.widgetBounds?.width,
