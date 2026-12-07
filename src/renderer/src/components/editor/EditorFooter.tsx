@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
+import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import { usePresence } from '../../hooks/usePresence'
 
 interface EditorFooterProps {
@@ -41,7 +42,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     )
     const popRef = useRef<HTMLDivElement | null>(null)
 
-    const readingMinutes = Math.max(1, Math.ceil((wordCount || 1) / 350))
+    const readingMinutes = calculateReadingMinutes(wordCount)
     const goalPct = wordGoal > 0 ? Math.min(100, Math.round((wordCount / wordGoal) * 100)) : 0
 
     // Compute fine-grained stats ONLY when user opens the popover (zero typing overhead!)

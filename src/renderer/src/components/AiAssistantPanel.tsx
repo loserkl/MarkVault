@@ -44,6 +44,7 @@ export interface AiSelectionTarget {
 
 export interface AiAssistantPanelProps {
   note: Note | null
+  embedded?: boolean
   selectionRequest?: AiSelectionContext | null
   onClearSelectionRequest?: () => void
   onClose: () => void
@@ -400,6 +401,7 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
+  embedded = false,
   selectionRequest,
   onClearSelectionRequest,
   onClose,
@@ -758,16 +760,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [messages])
 
   return (
-    <aside className="w-[360px] h-full border-l border-separator/55 bg-list/45 dark:bg-sidebar/30 flex flex-col select-none">
+    <aside className={`h-full min-w-0 bg-list/45 dark:bg-sidebar/30 flex flex-col select-none ${embedded ? 'w-full' : 'w-[360px] border-l border-separator/55'}`}>
       {/* Clean Minimal Header */}
       <div className="h-10 px-3.5 border-b border-separator/50 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-6 h-6 rounded-lg bg-elevated border border-separator flex items-center justify-center text-primary shrink-0 shadow-xs">
+          {!embedded && <><span className="w-6 h-6 rounded-lg bg-elevated border border-separator flex items-center justify-center text-primary shrink-0 shadow-xs">
             <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />
           </span>
           <span className="text-body font-semibold text-primary tracking-tight shrink-0">
             AI 助手
-          </span>
+          </span></>}
           <button
             type="button"
             onClick={onOpenSettings}
@@ -787,9 +789,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <IconButton label="AI 模型设置" onClick={onOpenSettings}>
             <Settings2 className="w-3.5 h-3.5" strokeWidth={1.85} />
           </IconButton>
-          <IconButton label="关闭 AI 助手" shortcut="Mod+J" onClick={onClose}>
+          {!embedded && <IconButton label="关闭 AI 助手" shortcut="Mod+J" onClick={onClose}>
             <X className="w-4 h-4" strokeWidth={1.85} />
-          </IconButton>
+          </IconButton>}
         </div>
       </div>
 

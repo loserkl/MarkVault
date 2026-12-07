@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react'
 import {
-  ListTree,
+  PanelRight,
   Share,
   MoreHorizontal,
   Copy,
@@ -143,9 +143,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
       <div onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
           <div className="relative shrink-0">
-            <IconButton label="文档目录与反向链接" active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
-              <ListTree className="w-4 h-4" strokeWidth={1.75} />
-              <span className="mv-editor-action-label">大纲</span>
+            <IconButton label="检查器" shortcut="Mod+Alt+I" active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
+              <PanelRight className="w-4 h-4" strokeWidth={1.75} />
+              <span className="mv-editor-action-label">检查器</span>
             </IconButton>
             {backlinksCount > 0 && !showOutline && (
               <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />

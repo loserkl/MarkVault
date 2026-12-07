@@ -38,7 +38,8 @@ import {
 import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
 import { FormatBar } from './editor/FormatBar'
-import { OutlinePanel, type TocHeading } from './editor/OutlinePanel'
+import type { TocHeading } from './editor/OutlinePanel'
+import { InspectorPanel } from './editor/InspectorPanel'
 import { EditorFooter } from './editor/EditorFooter'
 import { commitFocusedNodeViewDraft } from './editor/nodeViewDraft'
 import {
@@ -166,20 +167,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 }) => {
   // Keep the floating formatting controls visible unless explicitly collapsed.
   const [showFormatBar, setShowFormatBar] = usePref('formatBar')
-  const [showOutline, setShowOutline] = useState<boolean>(
-    () => localStorage.getItem('mv:showOutline') === '1'
-  )
-  const [outlineEverOpened, setOutlineEverOpened] = useState<boolean>(
-    () => localStorage.getItem('mv:showOutline') === '1'
-  )
-  const [outlineWidth, setOutlineWidth] = useState<number>(() => {
-    const saved = Number(localStorage.getItem('mv:outlineW'))
-    return Number.isFinite(saved) && saved >= 200 && saved <= 280 ? saved : 220
-  })
+  const [inspectorOpen, setInspectorOpen] = usePref('showInspector')
+  const [inspectorTab] = usePref('inspectorTab')
+  const showOutline = inspectorOpen && inspectorTab === 'outline'
+  const [outlineEverOpened, setOutlineEverOpened] = useState(inspectorOpen)
+  const [storedWidth, setOutlineWidth] = usePref('inspectorWidth')
+  const outlineWidth = inspectorTab === 'ai' && localStorage.getItem('mv:inspectorWidth') === null ? 360 : storedWidth
   const [draggingOutline, setDraggingOutline] = useState(false)
   const outlineDragRef = useRef<{ startX: number; startWidth: number }>({
     startX: 0,
-    startWidth: 220
+    startWidth: 260
   })
   const [activeHeadingIdx, setActiveHeadingIdx] = useState(-1)
   const [addingTag, setAddingTag] = useState(false)
@@ -215,15 +212,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const isRichMode = viewMode === 'edit'
 
   useEffect(() => {
-    if (showAiPanel) {
-      setAiEverOpened(true)
-      setShowOutline(false)
-    }
+    if (showAiPanel) setAiEverOpened(true)
   }, [showAiPanel])
-
   useEffect(() => {
-    if (showOutline) setOutlineEverOpened(true)
-  }, [showOutline])
+    if (inspectorOpen) setOutlineEverOpened(true)
+  }, [inspectorOpen])
 
   const handleRichHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
     setRichHeadingsState({ noteId, items })
@@ -331,10 +324,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }, [tagInput, addingTag])
 
   useEffect(() => {
-    localStorage.setItem('mv:showOutline', showOutline ? '1' : '0')
-  }, [showOutline])
-
-  useEffect(() => {
     if (!lightboxSrc) return
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setLightboxSrc(null)
@@ -349,7 +338,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     let pendingWidth = outlineDragRef.current.startWidth
     const onMove = (e: MouseEvent) => {
       const delta = outlineDragRef.current.startX - e.clientX
-      pendingWidth = Math.max(200, Math.min(280, Math.round(outlineDragRef.current.startWidth + delta)))
+      pendingWidth = Math.max(220, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
@@ -363,7 +352,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         rafId = null
       }
       setOutlineWidth(pendingWidth)
-      localStorage.setItem('mv:outlineW', String(pendingWidth))
       setDraggingOutline(false)
     }
     document.body.style.cursor = 'col-resize'
@@ -375,7 +363,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
-  }, [draggingOutline])
+  }, [draggingOutline, setOutlineWidth])
 
   const handleJumpHeading = useCallback(
     (h: TocHeading, idxOverride?: number) => {
@@ -588,28 +576,42 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [handleInsertMarkdownFromAi, isRichMode, note, onToast, viewMode]
   )
 
-  const renderAiDrawer = () => (
-    <SatinDrawer open={Boolean(showAiPanel)} widthPx={360} side="right" unmountOnExit={false} className="mv-editor-inspector mv-ai-inspector">
-      {aiEverOpened && (
-        <Suspense fallback={<div className="w-[360px] h-full border-l border-separator bg-sidebar" />}>
-          <AiAssistantPanel
-            note={note}
-            selectionRequest={aiSelectionRequest}
-            onClearSelectionRequest={() => setAiSelectionRequest(null)}
-            onClose={() => onToggleAiPanel?.()}
-            onOpenSettings={() => onOpenAiSettings?.()}
-            onInsertToNote={handleInsertMarkdownFromAi}
-            onReplaceSelection={handleReplaceSelectionFromAi}
-            onCreateNoteFromAi={async (title, md) => {
-              if (onCreateNoteFromAi) {
-                await onCreateNoteFromAi(title, md)
-              }
-            }}
-            onToast={onToast}
-          />
-        </Suspense>
+  const renderInspector = () => (
+    <>
+      {inspectorOpen && (
+        <div role="separator" aria-label="调整检查器宽度" aria-orientation="vertical" tabIndex={0}
+          onKeyDown={(event) => {
+            if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+              event.preventDefault()
+              setOutlineWidth(Math.max(220, Math.min(420, outlineWidth + (event.key === 'ArrowLeft' ? 10 : -10))))
+            }
+          }}
+          onMouseDown={(event) => {
+            event.preventDefault()
+            outlineDragRef.current = { startX: event.clientX, startWidth: outlineWidth }
+            setDraggingOutline(true)
+          }} className={`pane-resizer mv-v3-inspector-resizer ${draggingOutline ? 'dragging' : ''}`} />
       )}
-    </SatinDrawer>
+      <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
+        {outlineEverOpened && (
+          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
+            activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
+            onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
+            onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
+            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
+            onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
+              <Suspense fallback={<div className="h-full bg-window" />}>
+                <AiAssistantPanel embedded note={note} selectionRequest={aiSelectionRequest}
+                  onClearSelectionRequest={() => setAiSelectionRequest(null)} onClose={() => setInspectorOpen(false)}
+                  onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
+                  onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {
+                    await onCreateNoteFromAi?.(title, md)
+                  }} onToast={onToast} />
+              </Suspense>
+            ) : null} />
+        )}
+      </SatinDrawer>
+    </>
   )
 
   const documentShellClass = 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
@@ -673,7 +675,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             </div>
           </div>
         </div>
-        {renderAiDrawer()}
+        {renderInspector()}
       </main>
     )
   }
@@ -964,7 +966,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         sidebarCollapsed={sidebarCollapsed}
         viewMode={viewMode}
         showFormatBar={showFormatBar}
-        showOutline={showOutline}
+        showOutline={inspectorOpen}
         showAiPanel={showAiPanel}
         plugins={plugins}
         backlinksCount={backlinks.length}
@@ -975,10 +977,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleSidebar={onToggleSidebar}
         onToggleFormatBar={() => setShowFormatBar((v) => !v)}
         onViewModeChange={onViewModeChange}
-        onToggleOutline={() => {
-          if (!showOutline && showAiPanel) onToggleAiPanel?.()
-          setShowOutline((v) => !v)
-        }}
+        onToggleOutline={() => setInspectorOpen((visible) => !visible)}
         onToggleAiPanel={onToggleAiPanel}
         onOpenPlugin={onOpenPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
@@ -1134,47 +1133,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           </div>
         </div>
 
-        {showOutline && (
-          <div
-            title="拖拽调整大纲宽度"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              outlineDragRef.current = { startX: e.clientX, startWidth: outlineWidth }
-              setDraggingOutline(true)
-            }}
-            className={`pane-resizer mv-inspector-resizer ${draggingOutline ? 'dragging' : ''}`}
-          />
-        )}
-
-        <SatinDrawer
-          open={showOutline}
-          widthPx={outlineWidth}
-          side="right"
-          dragging={draggingOutline}
-          unmountOnExit={false}
-          className="mv-editor-inspector mv-outline-inspector"
-        >
-          {outlineEverOpened && (
-            <OutlinePanel
-              noteId={note.id}
-              noteTitle={note.title}
-              wordCount={note.wordCount}
-              headings={headings}
-              activeHeadingIndex={activeHeadingIdx}
-              backlinks={backlinks}
-              onJumpHeading={handleJumpHeading}
-              onSelectNote={onSelectNote}
-              onClose={() => setShowOutline(false)}
-              onCopyWikiLink={
-                onCopyWikiLink
-                  ? () => onCopyWikiLink(note.title || '无标题笔记')
-                  : undefined
-              }
-            />
-          )}
-        </SatinDrawer>
-
-        {renderAiDrawer()}
+        {renderInspector()}
       </div>
 
       <EditorFooter

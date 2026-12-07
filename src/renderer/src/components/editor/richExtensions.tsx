@@ -1,3 +1,4 @@
+import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
@@ -1431,26 +1432,6 @@ export const DetailsBlockExtension = Node.create({
 
 // ==================== 6. WikiLink Chip + Hover Preview Card ====================
 
-const wikiPreviewCache = new Map<string, { data: NoteSummary | null; fetchedAt: number }>()
-const WIKI_PREVIEW_TTL_MS = 15_000
-
-async function fetchWikiPreview(title: string): Promise<NoteSummary | null> {
-  const key = title.trim().toLowerCase()
-  if (!key) return null
-  const cached = wikiPreviewCache.get(key)
-  if (cached && Date.now() - cached.fetchedAt < WIKI_PREVIEW_TTL_MS) {
-    return cached.data
-  }
-  try {
-    const res = await window.api?.previewNoteByTitle?.(title)
-    const data = res ?? null
-    wikiPreviewCache.set(key, { data, fetchedAt: Date.now() })
-    return data
-  } catch {
-    return null
-  }
-}
-
 const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<NodeViewProps> => {
   const WikiLinkView: React.FC<NodeViewProps> = ({ node }) => {
     const title = String(node.attrs.title || '')
@@ -1492,7 +1473,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
         const above = rect.bottom + 150 > window.innerHeight && rect.top > 150
         const y = above ? rect.top - 8 : rect.bottom + 8
         setHoverCard({ x, y, above, loading: true, preview: null })
-        void fetchWikiPreview(title).then((preview) => {
+        void fetchWikiPreview(title).catch(() => null).then((preview) => {
           if (!mountedRef.current) return
           setHoverCard((prev) => (prev ? { ...prev, loading: false, preview } : null))
         })

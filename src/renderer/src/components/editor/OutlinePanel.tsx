@@ -9,6 +9,7 @@ import {
   Search,
   X
 } from 'lucide-react'
+import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import type { NoteSummary } from '@shared/types'
 import {
   buildOutlineTree,
@@ -32,6 +33,7 @@ interface OutlinePanelProps {
   backlinks: NoteSummary[]
   onJumpHeading: (heading: TocHeading, index: number) => void
   onSelectNote: (noteId: string) => void
+  hideBacklinks?: boolean
   onClose?: () => void
   onCopyWikiLink?: () => void
 }
@@ -69,6 +71,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     backlinks,
     onJumpHeading,
     onSelectNote,
+    hideBacklinks = false,
     onClose,
     onCopyWikiLink
   }) => {
@@ -167,7 +170,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         ? Math.min(100, Math.round(((activeHeadingIndex + 1) / headings.length) * 100))
         : 0
 
-    const readingMinutes = Math.max(1, Math.ceil((wordCount || 1) / 350))
+    const readingMinutes = calculateReadingMinutes(wordCount)
 
     return (
       <aside className="mv-outline-panel w-full h-full flex flex-col border-l border-separator bg-window select-none overflow-hidden">
@@ -401,7 +404,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         </div>
 
         {/* Quiet Borderless Backlinks Footer Dock */}
-        <div className="shrink-0 border-t border-separator bg-transparent">
+        {!hideBacklinks && <div className="shrink-0 border-t border-separator bg-transparent">
           <div className="h-8 px-3 flex items-center justify-between gap-1">
             <button
               type="button"
@@ -460,7 +463,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               )}
             </div>
           )}
-        </div>
+        </div>}
       </aside>
     )
   }

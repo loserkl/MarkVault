@@ -41,7 +41,8 @@ import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
-import { getPref, usePref } from './utils/prefs'
+import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
+import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
 import { TagManagerSheet } from './components/TagManagerSheet'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
@@ -142,7 +143,9 @@ export default function App() {
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [aiPanelOpen, setAiPanelOpen] = useState(false)
+  const [inspectorOpen] = usePref('showInspector')
+  const [inspectorTab] = usePref('inspectorTab')
+  const aiPanelOpen = inspectorOpen && inspectorTab === 'ai'
   const [dailyHubOpen, setDailyHubOpen] = useState(false)
   const [dailyHubLinkCurrent, setDailyHubLinkCurrent] = useState(false)
   const [insightsOpen, setInsightsOpen] = useState(false)
@@ -525,12 +528,25 @@ export default function App() {
     [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
   )
 
-  const handleToggleAiPanel = useCallback(() => {
-    setAiPanelOpen((v) => !v)
-  }, [])
-
   const handleOpenAiPanel = useCallback(() => {
-    setAiPanelOpen(true)
+    setPref('inspectorTab', 'ai')
+    setPref('showInspector', true)
+  }, [])
+  const handleToggleAiPanel = useCallback(() => {
+    if (getPref('showInspector') && getPref('inspectorTab') === 'ai') setPref('showInspector', false)
+    else handleOpenAiPanel()
+  }, [handleOpenAiPanel])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return
+      if (event.altKey && event.code === 'KeyI') {
+        event.preventDefault()
+        setPref('showInspector', !getPref('showInspector'))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   const handleOpenAiSettings = useCallback(() => {
@@ -996,6 +1012,7 @@ export default function App() {
   }, [confirm, flushPendingSave, refreshVaultLists, setActiveNote, setFilterText, toast])
   const handleSwitchVault = useCallback(async () => {
     if (!(await flushPendingSave())) return
+    clearWikiPreviewCache()
     clearCodeHighlightCache()
     clearMermaidCache()
     await window.api.closeVault()
@@ -1740,6 +1757,7 @@ export default function App() {
     isDark,
     handleCreateNote,
     handleToggleAiPanel,
+    handleOpenAiPanel,
     handleOpenDailyNote,
     handleOpenInsights,
     plugins,
@@ -1845,7 +1863,7 @@ export default function App() {
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') setSidebarOpen((v) => !v)
-      else if (action === 'toggle-ai') setAiPanelOpen((v) => !v)
+      else if (action === 'toggle-ai') handleOpenAiPanel()
       else if (action === 'view-edit') setViewMode('edit')
       else if (action === 'view-split') setViewMode('split')
       else if (action === 'view-preview') setViewMode('preview')
@@ -1900,7 +1918,7 @@ export default function App() {
         setSearchOpen((v) => !v)
       } else if (key === 'j' && !e.shiftKey) {
         e.preventDefault()
-        setAiPanelOpen((v) => !v)
+        handleOpenAiPanel()
       } else if (key === 's' && e.shiftKey) {
         e.preventDefault()
         void handleSyncNow()
@@ -1929,7 +1947,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [vaultPath, appConfig?.platform, handleCreateNote, openSettings, handleSyncNow, handleOpenDailyNote, setViewMode])
+  }, [vaultPath, appConfig?.platform, handleCreateNote, openSettings, handleSyncNow, handleOpenDailyNote, handleOpenAiPanel, setViewMode])
 
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />

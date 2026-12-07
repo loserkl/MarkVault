@@ -1069,3 +1069,18 @@
 }
 
 .mv-batch-bar button { width: 24px; height: 26px; }
+
+@media (max-width: 1099px) {
+  .mv-v3-inspector {
+    position: absolute;
+    inset: 0 0 0 auto;
+    z-index: 50;
+    max-width: calc(100% - 24px);
+  }
+
+  .mv-v3-inspector[aria-hidden="false"] { box-shadow: var(--mv-shadow-popover); }
+  .mv-v3-inspector-resizer { display: none; }
+}
+
+.mv-v3-inspector .mv-outline-panel { border-left: 0; }
+.mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 5px; }
