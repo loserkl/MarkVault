@@ -17,3 +17,4 @@ export { TagPill } from './TagPill'
 export { Skeleton, useDelayedLoading } from './Skeleton'
 
 export { Icon } from "./Icon"
+export { CloseButton, TabCloseButton, FilterChip, ToolbarGroup } from './ControlButtons'

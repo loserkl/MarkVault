@@ -61,6 +61,7 @@
   --mv-text-hud: #fafafa;
 
   --mv-text-on-ink: #ffffff;
+  --mv-text-on-danger: #ffffff;
 
   --mv-fill-important: #6d5bd0;
   --mv-fill-important-soft: rgba(109, 91, 208, 0.09);
@@ -160,6 +161,7 @@
   --mv-text-hud: #f1f5f9;
 
   --mv-text-on-ink: #1e1e43;
+  --mv-text-on-danger: #29151a;
 
   /* Luminous Brand Accent & Balanced Semantic Status */
   --mv-fill-important: #a78bfa;

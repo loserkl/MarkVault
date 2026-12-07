@@ -613,11 +613,7 @@
   background-color: color-mix(in srgb, var(--mv-fill-accent) 22%, transparent);
 }
 
-:is(.mv-toolbar-actions button, .mv-format-bar button):focus-visible {
-  box-shadow: none;
-  outline: 2px solid var(--mv-fill-accent);
-  outline-offset: -2px;
-}
+
 
 .mv-tabs {
   height: var(--mv-tab-height);
@@ -893,7 +889,6 @@
   box-shadow: inset 2px 0 var(--mv-fill-accent);
 }
 
-.mv-keyboard-focus:focus-visible,
 .mv-note-tab:focus-visible,
 .mv-palette-row:focus-visible {
   outline: 2px solid var(--mv-fill-accent);
@@ -1044,7 +1039,6 @@
   transition: opacity 120ms;
 }
 
-.mv-note-row-actions button { width: 24px; height: 24px; }
 
 .mv-note-card:is(:hover, :focus-within) .mv-note-row-actions {
   opacity: 1;
@@ -1068,7 +1062,6 @@
   box-shadow: var(--mv-shadow-popover);
 }
 
-.mv-batch-bar button { width: 24px; height: 26px; }
 
 @media (max-width: 1099px) {
   .mv-v3-inspector {
@@ -1126,7 +1119,6 @@
 .mv-goal-ring::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--mv-bg-window); }
 
 .mv-block-handle { color: var(--mv-text-tertiary); }
-.mv-block-handle button { width: 19px; height: 22px; }
 .mv-block-handle button:hover { background: var(--mv-bg-subtle-hover); color: var(--mv-text-primary); }
 
 .mv-image-tools > span, .mv-image-tools > button {

@@ -64,6 +64,7 @@ module.exports = {
         'ink-hover': withAlpha('--mv-btn-ink-hover'),
         'on-ink': withAlpha('--mv-text-on-ink'),
         danger: withAlpha('--mv-fill-danger'),
+        'on-danger': withAlpha('--mv-text-on-danger'),
         'danger-hover': withAlpha('--mv-fill-danger-hover'),
         'danger-soft': withAlpha('--mv-fill-danger-soft'),
         warning: withAlpha('--mv-fill-warning'),

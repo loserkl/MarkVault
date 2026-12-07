@@ -969,12 +969,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
                               {isTrashView ? (
-                                <IconButton label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
+                                <IconButton size="xs" label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
                               ) : (
                                 <>
-                                  <IconButton label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
-                                  <IconButton label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
-                                  <IconButton label="更多笔记操作" onClick={(event) => {
+                                  <IconButton size="xs" label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
+                                  <IconButton size="xs" label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
+                                  <IconButton size="xs" label="更多笔记操作" onClick={(event) => {
                                     const rect = event.currentTarget.getBoundingClientRect()
                                     setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
                                   }}><MoreHorizontal size={14} /></IconButton>
@@ -1019,15 +1019,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         {selectedRows.length >= 2 && !isTrashView && (
           <div className="mv-batch-bar" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
             <span className="min-w-0 flex-1 truncate text-caption">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
-            <IconButton label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} /></IconButton>
-            <IconButton label="批量加标签" disabled={batchBusy} onClick={(event) => {
+            <IconButton size="xs" label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} /></IconButton>
+            <IconButton size="xs" label="批量加标签" disabled={batchBusy} onClick={(event) => {
               setBatchTag('')
               setBatchPopup({ type: 'tag', anchor: event.currentTarget })
             }}><Hash size={15} /></IconButton>
-            <IconButton label="批量固定" disabled={batchBusy} onClick={() => void runBatch({ type: 'pin', value: selectedRows.some((note) => !note.isPinned) })}><Pin size={15} /></IconButton>
-            <IconButton label="批量收藏" disabled={batchBusy} onClick={() => void runBatch({ type: 'favorite', value: selectedRows.some((note) => !note.isFavorite) })}><Star size={15} /></IconButton>
-            <IconButton label="批量删除" danger disabled={batchBusy} onClick={() => void runBatch({ type: 'delete' })}><Trash2 size={15} /></IconButton>
-            <IconButton label="取消多选" disabled={batchBusy} onClick={() => setMultiSelection(multi.clear())}><X size={15} /></IconButton>
+            <IconButton size="xs" label="批量固定" disabled={batchBusy} onClick={() => void runBatch({ type: 'pin', value: selectedRows.some((note) => !note.isPinned) })}><Pin size={15} /></IconButton>
+            <IconButton size="xs" label="批量收藏" disabled={batchBusy} onClick={() => void runBatch({ type: 'favorite', value: selectedRows.some((note) => !note.isFavorite) })}><Star size={15} /></IconButton>
+            <IconButton size="xs" label="批量删除" danger disabled={batchBusy} onClick={() => void runBatch({ type: 'delete' })}><Trash2 size={15} /></IconButton>
+            <IconButton size="xs" label="取消多选" disabled={batchBusy} onClick={() => setMultiSelection(multi.clear())}><X size={15} /></IconButton>
           </div>
         )}
         <PortalMenu open={batchPopup?.type === 'move'} anchorEl={batchPopup?.anchor} onClose={() => setBatchPopup(null)}>

@@ -1673,3 +1673,23 @@
 }
 
 :is(.mv-rich-prosemirror, .markdown-preview) > p { margin-block: 0 var(--mv-doc-para-gap); }
+
+/* Shared control sizing, focus and tactile feedback. */
+:is(.mv-button, .mv-icon-button, .mv-tab-close) {
+  transition: color var(--mv-dur-fast) var(--mv-ease-out), background-color var(--mv-dur-fast) var(--mv-ease-out), border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out), transform var(--mv-dur-fast) var(--mv-ease-out), opacity var(--mv-dur-fast) var(--mv-ease-out);
+}
+.mv-button:enabled:active { transform: scale(0.97); }
+:is(.mv-icon-button, .mv-tab-close):enabled:active { transform: scale(0.92); }
+:is(.mv-button, .mv-icon-button, .mv-tab-close):disabled { opacity: 0.4; pointer-events: none; }
+:is(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 1px var(--mv-bg-window), 0 0 0 3px var(--mv-focus-ring);
+}
+.mv-icon-button > svg { width: 16px; height: 16px; flex-shrink: 0; }
+.mv-icon-button[data-size='xs'] > svg { width: 14px; height: 14px; }
+.mv-button-icon > svg { width: 14px; height: 14px; }
+.mv-button[data-size='xs'] .mv-button-icon > svg { width: 12px; height: 12px; }
+.mv-button:is([data-size='md'],[data-size='lg']) .mv-button-icon > svg { width: 16px; height: 16px; }
+@media (prefers-reduced-motion: reduce) {
+  button { transform: none !important; scale: none !important; }
+}
