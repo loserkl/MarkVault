@@ -1,7 +1,7 @@
 import { Checkbox } from '../../ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowRight, CalendarDays, ChevronDown, FileText, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
-import type { DailySummary, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
+import type { DailySummary, HeatmapDay, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
 import { Button, Card, IconButton, Kbd, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import { usePref } from '../../utils/prefs'
@@ -13,6 +13,8 @@ import { PluginToolbarMenu } from '../editor/PluginToolbarMenu'
 import { MemoryStatusPill } from '../MemoryStatusPill'
 import { Heatmap } from './Heatmap'
 
+const EMPTY_DAYS: HeatmapDay[] = []
+
 interface HomeData {
   daily: DailySummary | null
   reminders: ReminderItem[]
@@ -22,7 +24,7 @@ interface HomeData {
   pinned: NoteSummary[]
 }
 
-export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'), onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi, plugins = [], onOpenPlugin, onOpenPluginCenter, onInstallPluginFromFile }: {
+export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac'), onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi, plugins = [], onOpenPlugin, onOpenPluginCenter, onInstallPluginFromFile, onOpenStorageSettings }: {
   vaultPath: string
   listVisible: boolean
   currentNote?: Pick<NoteSummary, 'id' | 'title'> | null
@@ -43,6 +45,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInstallPluginFromFile?: () => void
+  onOpenStorageSettings?: () => void
 }) {
   const toast = useToast()
   const [nickname] = usePref('nickname')
@@ -58,9 +61,16 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
   const [busyReminders, setBusyReminders] = useState<Set<string>>(new Set())
   const [pendingTasks, setPendingTasks] = useState<Set<string>>(new Set())
   const sequence = useRef(0)
+  const lastReloadAtRef = useRef(0)
+  const scheduledReloadRef = useRef<number | undefined>(undefined)
   const skeleton = useDelayedLoading(loading)
   const reload = useCallback(async () => {
+    if (scheduledReloadRef.current !== undefined) {
+      window.clearTimeout(scheduledReloadRef.current)
+      scheduledReloadRef.current = undefined
+    }
     const request = ++sequence.current
+    lastReloadAtRef.current = Date.now()
     setLoading(true)
     setFailed(false)
     try {
@@ -71,6 +81,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
         window.api.listNotes({ pinnedOnly: true, limit: 8 })
       ])
       if (request !== sequence.current) return
+      lastReloadAtRef.current = Date.now()
       setData({ daily, reminders, tasks, insights, recent, pinned })
     } catch (error) {
       if (request !== sequence.current) return
@@ -83,16 +94,20 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
   useEffect(() => {
     setData(null)
     void reload()
-    let timer: number | undefined
     const schedule = () => {
-      if (timer !== undefined) return
-      timer = window.setTimeout(() => { timer = undefined; void reload() }, 2000)
+      // Suppress duplicate 6-IPC reloads triggered immediately by our own local mutations
+      if (Date.now() - lastReloadAtRef.current < 1800) return
+      if (scheduledReloadRef.current !== undefined) return
+      scheduledReloadRef.current = window.setTimeout(() => {
+        scheduledReloadRef.current = undefined
+        void reload()
+      }, 2000)
     }
     const stopReminders = window.api.onRemindersChanged(schedule)
     const stopVault = window.api.onVaultReloaded(schedule)
     window.addEventListener('mv:note-saved', schedule)
     const clock = window.setInterval(() => {
-      setNow(new Date())
+      if (!document.hidden) setNow(new Date())
     }, 30_000)
     return () => {
       sequence.current++
@@ -100,7 +115,10 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
       stopVault()
       window.removeEventListener('mv:note-saved', schedule)
       window.clearInterval(clock)
-      if (timer !== undefined) window.clearTimeout(timer)
+      if (scheduledReloadRef.current !== undefined) {
+        window.clearTimeout(scheduledReloadRef.current)
+        scheduledReloadRef.current = undefined
+      }
     }
   }, [reload, vaultPath])
 
@@ -191,7 +209,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
         {!listVisible && <div className="titlebar-no-drag flex gap-1"><IconButton label="展开侧边栏" onClick={onToggleList}><PanelLeftOpen size={16}/></IconButton><IconButton label="打开全库搜索" onClick={onSearch}><Search size={15}/></IconButton></div>}
         <House size={15}/><span>首页 / 今天</span>
         <div className="titlebar-no-drag ml-auto flex items-center gap-1.5">
-          <MemoryStatusPill />
+          <MemoryStatusPill tooltipSide="bottom" onOpenStorageSettings={onOpenStorageSettings} />
           {onOpenPlugin && onOpenPluginCenter && (
             <PluginToolbarMenu
               plugins={plugins}
@@ -240,7 +258,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
           {failed && <div className="mb-4 flex items-center justify-between rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
           <div className="mv-home-grid">
             <Card title="今日日记" action={<Button variant="link" size="xs" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></Button>}>
-              <form className="mb-3 flex min-w-0 items-center gap-1 rounded-lg bg-subtle px-2" onSubmit={(event) => { event.preventDefault(); void append() }}>
+              <form className="mb-3 flex min-w-0 items-center gap-1 rounded-lg border border-separator bg-subtle px-2 transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/20" onSubmit={(event) => { event.preventDefault(); void append() }}>
                 <input className="min-w-0 flex-1 bg-transparent py-2 text-body outline-none" aria-label="记一条闪念" placeholder="记一条闪念…" value={memo} onChange={(event) => setMemo(event.target.value)} />
                 <Button variant="plain" size="sm" type="submit" disabled={!memo.trim() || memoBusy} loading={memoBusy}>↵ 追加</Button>
               </form>
@@ -270,7 +288,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
             </Card>
             <Card title="写作统计" action={<IconButton label="查看写作统计" onClick={onInsights}><ArrowRight size={14}/></IconButton>}>
               {!data ? skeletonRows : <>
-                <div className="cursor-pointer" onClick={onInsights}><Heatmap days={insights?.heatmap ?? []}/></div>
+                <button type="button" data-composite-row className="mv-keyboard-focus block w-full cursor-pointer rounded-md text-left" onClick={onInsights}><Heatmap days={insights?.heatmap ?? EMPTY_DAYS}/></button>
                 <p className="mt-3 text-footnote text-secondary">本周 {insights?.wordsThisWeek.toLocaleString() ?? 0} 字 · {insights?.notesThisWeek ?? 0} 篇 · 最长 {insights?.longestStreak ?? 0} 天</p>
               </>}
             </Card>
@@ -278,7 +296,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
           {!!recent.length && <section className="mt-6">
             <div className="mb-3 flex items-center justify-between"><h2 className="text-headline font-semibold">最近编辑</h2><Button variant="link" onClick={onAllNotes}>查看全部 <ArrowRight size={14}/></Button></div>
             <div className="mv-home-recent">
-              {recent.map((note) => <button key={note.id} type="button" className="mv-card mv-keyboard-focus min-w-0 p-3 text-left hover:border-accent" onClick={() => onOpenNote(note.id)}>
+              {recent.map((note) => <button key={note.id} type="button" className="mv-card mv-card-interactive mv-keyboard-focus min-w-0 p-3 text-left" onClick={() => onOpenNote(note.id)}>
                 <h3 className="truncate text-body font-semibold">{note.title || '无标题笔记'}</h3>
                 <p className="my-1.5 min-h-8 line-clamp-2 text-caption text-secondary">{note.summary || '暂无正文'}</p>
                 <div className="flex min-w-0 flex-wrap items-center gap-1">{note.tags.slice(0, 1).map((tag) => <TagPill key={tag.id} tag={tag}/>)}<span className="ml-auto text-caption text-tertiary">{formatRelativeTime(note.updatedAt)}</span></div>

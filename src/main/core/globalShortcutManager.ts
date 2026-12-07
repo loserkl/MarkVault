@@ -333,12 +333,15 @@ export class GlobalShortcutManager {
     const prev = this.lastTriggerAt.get(id) ?? 0
     if (now - prev < 180) return
     this.lastTriggerAt.set(id, now)
+    // Always execute the user's hotkey action FIRST with zero synchronous menu/IPC overhead
+    this.deps.onTrigger(id)
     const def = DEFINITION_MAP.get(id)
     if (def) {
       this.lastTriggered = { id, label: def.label, engine, at: now }
-      this.deps.onChanged?.(this.getState())
+      setImmediate(() => {
+        this.deps.onChanged?.(this.getState())
+      })
     }
-    this.deps.onTrigger(id)
   }
 
   private unregisterElectronInternal(): void {

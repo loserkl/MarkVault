@@ -889,7 +889,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           const endCoords = view.coordsAtPos(to)
           const centerX = (startCoords.left + endCoords.right) / 2
           const clampedX = Math.max(170, Math.min(window.innerWidth - 170, centerX))
-          const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
+          const wrapEl = editorWrapRef.current
+          const formatRowH = wrapEl?.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
+          const safeTop = (wrapEl?.getBoundingClientRect().top ?? 76) + (formatRowH > 0 ? formatRowH + 14 : 8)
+          const topY = startCoords.top - 48 >= safeTop ? startCoords.top - 44 : endCoords.bottom + 8
           const nextBubble = { x: clampedX, y: topY }
           if (!samePoint(bubblePosRef.current, nextBubble)) {
             setBubblePos(nextBubble)
@@ -1197,13 +1200,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           }
           return
         }
-        const wrapTop = wrapEl.getBoundingClientRect().top + 84
+        const formatRowH = wrapEl.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
+        const wrapTop = wrapEl.getBoundingClientRect().top + formatRowH + 84
+        const atBottom = wrapEl.scrollTop + wrapEl.clientHeight >= wrapEl.scrollHeight - 4
         let activeIdx = 0
-        for (let i = 0; i < allHeadings.length; i++) {
-          if (allHeadings[i].getBoundingClientRect().top <= wrapTop) {
-            activeIdx = i
-          } else {
-            break
+        if (atBottom && wrapEl.scrollTop > 0) {
+          activeIdx = allHeadings.length - 1
+        } else {
+          for (let i = 0; i < allHeadings.length; i++) {
+            if (allHeadings[i].getBoundingClientRect().top <= wrapTop) {
+              activeIdx = i
+            } else {
+              break
+            }
           }
         }
         if (forceActiveSync || lastActiveHeadingIdxRef.current !== activeIdx) {
@@ -2131,11 +2140,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
 
           {/* Scoped ProseMirror Find & Replace Bar (0px flow height overlay — zero document layout jump!) */}
           {findPresence.present && (
-            <div className="sticky top-3 h-0 overflow-visible z-editor-float flex justify-end px-6 pointer-events-none">
+            <div className="mv-find-row sticky h-0 overflow-visible z-editor-popover flex justify-end px-6 pointer-events-none">
               <div
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
-                className={`mv-find-bar pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
+                className={`mv-find-bar max-w-[calc(100%-24px)] pointer-events-auto self-start flex flex-col gap-1.5 px-2.5 py-1.5 rounded-xl mv-glass border border-separator-strong ${
                   findPresence.phase === 'closing' ? 'mv-animate-out' : 'mv-slide-down'
                 }`}
               >

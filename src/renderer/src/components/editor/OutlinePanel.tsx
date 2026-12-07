@@ -193,8 +193,10 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
 
             <div className="flex items-center gap-0.5 shrink-0">
               {headings.length >= 5 && (
-                <Button variant="plain" size="sm"
+                <IconButton
+                  size="xs"
                   type="button"
+                  active={manualSearchOpen || isFiltering}
                   onClick={() => {
                     setManualSearchOpen((v) => {
                       const next = !v
@@ -206,31 +208,25 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       return next
                     })
                   }}
-                  aria-label="筛选大纲"
-                  title="筛选大纲标题"
-                  className={`w-6 h-6 rounded-md flex items-center justify-center transition-colors ${
-                    manualSearchOpen || isFiltering
-                      ? 'bg-accent-soft text-accent'
-                      : 'text-tertiary hover:text-primary hover:bg-subtle'
-                  }`}
+                  label="筛选大纲标题"
                 >
                   <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </Button>
+                </IconButton>
               )}
 
               {hasFoldable && (
-                <Button variant="plain" size="xs"
+                <IconButton
+                  size="xs"
                   type="button"
                   onClick={handleToggleFoldAll}
-                  aria-label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
-                  title={allFolded ? '展开全部大纲' : '一键折叠全部大纲'}
+                  label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
                 >
                   {allFolded ? (
                     <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
                   ) : (
                     <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
-                </Button>
+                </IconButton>
               )}
 
               {onClose && (
@@ -247,7 +243,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
 
           {/* On-Demand Compact Filter Capsule */}
           {showSearchBar && (
-            <div className="px-3 pb-2 mv-slide-down">
+            <div className="pb-2 mv-slide-down">
               <div className="relative flex items-center">
                 <Search
                   className="w-3.5 h-3.5 text-tertiary absolute left-2.5 pointer-events-none"
@@ -326,7 +322,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     data-active={isActive}
                     className="mv-outline-row group relative flex items-start gap-1"
                   >
-                    {/* Subtle depth dot OR interactive disclosure triangle */}
+                    {/* Subtle depth dot OR interactive disclosure triangle (uniform 20px lane for zero zigzag) */}
                     {node.hasChildren && !isFiltering ? (
                       <Button variant="plain" size="xs"
                         type="button"
@@ -335,7 +331,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                           e.stopPropagation()
                           toggleNodeCollapse(node.index)
                         }}
-                        className="!w-6 !h-6 !p-0 mt-[2px] rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+                        className="!w-5 !h-5 !p-0 rounded-sm shrink-0 flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
                       >
                         <ChevronRight
                           data-open={!isCollapsed}
@@ -344,15 +340,16 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                         />
                       </Button>
                     ) : (
-                      <span className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="w-5 h-5 shrink-0" aria-hidden="true" />
                     )}
 
                     {/* Main clickable heading label */}
                     <button
                       type="button"
+                      data-composite-row
                       title={node.heading.text}
                       onClick={() => onJumpHeading(node.heading, node.index)}
-                      className="flex-1 min-w-0 text-left flex items-start gap-1.5"
+                      className="mv-keyboard-focus rounded-sm flex-1 min-w-0 text-left flex items-start gap-1.5"
                     >
                       {node.taskState !== 'none' && (
                         <span

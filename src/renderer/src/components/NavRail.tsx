@@ -196,7 +196,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       <div className="mv-rail-group mv-rail-footer">
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
-        {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" shortcut="Mod+/" onClick={onOpenHelp} />}
+        {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" onClick={onOpenHelp} />}
         <RailButton icon={railLabels ? <PanelLeftClose /> : <PanelLeftOpen />} label={railLabels ? '收起导航文字' : '显示导航文字'} expanded={railLabels} onClick={() => setRailLabels(!railLabels)} />
         <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
         {homeActive && (
@@ -295,55 +295,53 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                     return (
                       <div
                         key={tag.id}
-                        className="group flex items-center gap-0.5 pr-1 rounded-md hover:bg-subtle"
+                        className="group flex items-center gap-1 pr-1 rounded-md hover:bg-subtle"
                       >
                         <button
                           type="button"
+                          data-composite-row
                           onClick={() => {
                             onSelectNav(
                               isSelected ? { type: 'tree' } : { type: 'tag', tagId: tag.id }
                             )
                             setTagMenuOpen(false)
                           }}
-                          className="flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 text-footnote text-left text-primary"
+                          className="mv-keyboard-focus flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 rounded-md text-footnote text-left text-primary"
                         >
-                          <Hash className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                           <span className="truncate flex-1"><TagPill tag={tag}/></span>
-                          <span className="text-caption tabular-nums text-tertiary">
-                            {tag.noteCount ?? 0}
-                          </span>
                           {isSelected && (
                             <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                           )}
                         </button>
-                        {onRenameTag && (
-                          <IconButton size="xs"
+                        <span className="group-hover:hidden group-focus-within:hidden pr-1.5 text-caption tabular-nums text-tertiary shrink-0">
+                          {tag.noteCount ?? 0}
+                        </span>
+                        <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
+                          {onRenameTag && (
+                            <IconButton size="xs"
+                              type="button"
+                              label={`重命名标签 ${tag.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                setRenamingTagId(tag.id)
+                                setRenameTagText(tag.name)
+                              }}
+                            >
+                              <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                            </IconButton>
+                          )}
+                          <IconButton size="xs" danger
                             type="button"
-
-                            label={`重命名标签 ${tag.name}`}
+                            label={`删除标签 ${tag.name}`}
                             onClick={(e) => {
                               e.stopPropagation()
-                              setRenamingTagId(tag.id)
-                              setRenameTagText(tag.name)
+                              setTagMenuOpen(false)
+                              void onDeleteTag(tag.id)
                             }}
-                            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                           >
-                            <Pencil className="w-3 h-3" strokeWidth={1.75} />
+                            <Trash2 className="w-3 h-3" strokeWidth={1.75} />
                           </IconButton>
-                        )}
-                        <IconButton size="xs" danger
-                          type="button"
-
-                          label={`删除标签 ${tag.name}`}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setTagMenuOpen(false)
-                            void onDeleteTag(tag.id)
-                          }}
-                          className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                        >
-                          <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                        </IconButton>
+                        </div>
                       </div>
                     )
                   })}

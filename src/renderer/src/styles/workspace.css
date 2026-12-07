@@ -466,6 +466,22 @@
   scroll-padding-top: 56px;
 }
 
+.mv-find-row {
+  top: 12px;
+}
+
+.mv-rich-scroll:has(.mv-format-row) .mv-find-row {
+  top: 54px;
+}
+
+.mv-workspace[data-focus="true"] .mv-find-row {
+  top: 82px;
+}
+
+.mv-workspace[data-focus="true"] .mv-rich-scroll:has(.mv-format-row) .mv-find-row {
+  top: 128px;
+}
+
 @container document (max-width: 639px) {
   .mv-format-bar .mv-format-direct-insert,
   .mv-format-bar .mv-format-plus {
@@ -607,6 +623,23 @@
 
 .mv-tab-strip {
   align-self: stretch;
+  scrollbar-width: none;
+}
+
+.mv-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.mv-tab-strip[data-fade-left='true'][data-fade-right='true'] {
+  mask-image: linear-gradient(to right, transparent 0, black 18px, black calc(100% - 18px), transparent 100%);
+}
+
+.mv-tab-strip[data-fade-left='true']:not([data-fade-right='true']) {
+  mask-image: linear-gradient(to right, transparent 0, black 18px, black 100%);
+}
+
+.mv-tab-strip[data-fade-right='true']:not([data-fade-left='true']) {
+  mask-image: linear-gradient(to right, black 0, black calc(100% - 18px), transparent 100%);
 }
 
 .mv-vault-mark,
@@ -985,15 +1018,24 @@
 
 .mv-note-row-actions {
   position: absolute;
-  inset: 2px 4px auto auto;
+  top: calc(var(--mv-card-py) - 3px);
+  right: 6px;
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 6px;
+  padding: 1px;
+  border-radius: 7px;
+  border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-shadow-card);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 120ms;
+  transition: opacity 120ms ease;
+}
+
+.mv-note-card[data-mode="title"] .mv-note-row-actions {
+  top: 50%;
+  transform: translateY(-50%);
 }
 
 
@@ -1163,7 +1205,7 @@
   .mv-editor-footer .mv-sync-label, .mv-editor-footer .mv-footer-reading { display: none; }
   .mv-editor-footer-actions { gap: 4px; }
 }
-@container editor (max-width: 400px) {
+@container editor (max-width: 460px) {
   .mv-toolbar { overflow-x: auto; }
   .mv-editor-footer { padding-inline: 6px; }
 }

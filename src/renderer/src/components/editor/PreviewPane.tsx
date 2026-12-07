@@ -153,12 +153,17 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           return
         }
         const threshold = container.getBoundingClientRect().top + 92
+        const atBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 4
         let current = 0
-        for (let i = 0; i < headingEls.length; i++) {
-          if (headingEls[i].getBoundingClientRect().top <= threshold) {
-            current = i
-          } else {
-            break
+        if (atBottom && container.scrollTop > 0) {
+          current = headingEls.length - 1
+        } else {
+          for (let i = 0; i < headingEls.length; i++) {
+            if (headingEls[i].getBoundingClientRect().top <= threshold) {
+              current = i
+            } else {
+              break
+            }
           }
         }
         if (force || current !== lastActiveIdxRef.current) {

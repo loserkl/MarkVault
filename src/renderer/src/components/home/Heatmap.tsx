@@ -1,7 +1,6 @@
 import React from 'react'
 import type { HeatmapDay } from '@shared/types'
 import { heatmapLevel } from '../../utils/heatmapLevel'
-import { Tooltip } from '../../ui'
 
 export const Heatmap = React.memo(function Heatmap({ days }: { days: HeatmapDay[] }) {
   const visible = days.slice(-112)
@@ -12,9 +11,15 @@ export const Heatmap = React.memo(function Heatmap({ days }: { days: HeatmapDay[
       {slots.map((day, index) => {
         const color = day ? heatmapLevel(day.words, maximum) : 0
         const label = day ? `${day.dateKey} · ${day.words.toLocaleString()} 字` : '无记录'
-        return <Tooltip key={day?.dateKey ?? index} label={label}>
-          <button type="button" className="mv-heatmap-cell mv-keyboard-focus" data-level={color} aria-label={label} />
-        </Tooltip>
+        return (
+          <span
+            key={day?.dateKey ?? index}
+            className="mv-heatmap-cell"
+            data-level={color}
+            title={label}
+            aria-label={label}
+          />
+        )
       })}
     </div>
   )

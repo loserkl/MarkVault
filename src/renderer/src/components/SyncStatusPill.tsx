@@ -52,8 +52,14 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
 
   useEffect(() => {
     if (!status.lastSyncedAt && status.state !== 'backoff') return
-    const timer = window.setInterval(() => setNowMs(Date.now()), 10_000)
-    return () => window.clearInterval(timer)
+    const intervalMs = status.state === 'backoff' ? 10_000 : 60_000
+    const tick = () => { if (!document.hidden) setNowMs(Date.now()) }
+    const timer = window.setInterval(tick, intervalMs)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [status.lastSyncedAt, status.state])
   useEffect(() => {
     if (!anchor) return

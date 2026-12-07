@@ -109,33 +109,35 @@ export function WidgetMemos({
               .map((memo, index) => (
                 <div
                   key={`${memo.time}-${index}`}
-                  className="group flex items-start gap-2 p-2.5 rounded-md border border-separator"
+                  className="group space-y-1 p-2.5 rounded-md border border-separator bg-window transition-colors hover:border-separator-strong"
                 >
-                  <span className="text-caption tabular-nums text-tertiary pt-0.5">{memo.time}</span>
-                  <p className="min-w-0 flex-1 text-body whitespace-pre-line break-words">{memo.text}</p>
-                  <div className="flex shrink-0 gap-0.5">
-                    <IconButton
-                      size="xs"
-                      label="复制闪念"
-                      onClick={() =>
-                        void run('复制闪念', () => navigator.clipboard.writeText(memo.text), '已复制')
-                      }
-                    >
-                      <Icon as={Copy} size="sm" />
-                    </IconButton>
-                    <IconButton size="xs" label="在日记中打开" onClick={() => void openToday()}>
-                      <Icon as={CalendarDays} size="sm" />
-                    </IconButton>
-                    <IconButton
-                      size="xs"
-                      label="设为提醒"
-                      onClick={() =>
-                        openDraft({ title: memo.text.slice(0, 80), remindAt: Date.now() + 30 * 60000 })
-                      }
-                    >
-                      <Icon as={BellPlus} size="sm" />
-                    </IconButton>
+                  <div className="flex items-center justify-between gap-2 min-h-5">
+                    <span className="text-caption tabular-nums text-tertiary">{memo.time}</span>
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+                      <IconButton
+                        size="xs"
+                        label="复制闪念"
+                        onClick={() =>
+                          void run('复制闪念', () => navigator.clipboard.writeText(memo.text), '已复制')
+                        }
+                      >
+                        <Icon as={Copy} size="sm" />
+                      </IconButton>
+                      <IconButton size="xs" label="在日记中打开" onClick={() => void openToday()}>
+                        <Icon as={CalendarDays} size="sm" />
+                      </IconButton>
+                      <IconButton
+                        size="xs"
+                        label="设为提醒"
+                        onClick={() =>
+                          openDraft({ title: memo.text.slice(0, 80), remindAt: Date.now() + 30 * 60000 })
+                        }
+                      >
+                        <Icon as={BellPlus} size="sm" />
+                      </IconButton>
+                    </div>
                   </div>
+                  <p className="min-w-0 text-body whitespace-pre-line break-words">{memo.text}</p>
                 </div>
               ))}
           </div>

@@ -662,7 +662,7 @@ const WIDGET_MIN_WIDTH = 340
 const WIDGET_MIN_HEIGHT = 420
 const WIDGET_MAX_WIDTH = 480
 const WIDGET_MAX_HEIGHT = 760
-const WIDGET_COMPACT_WIDTH = 312
+const WIDGET_COMPACT_WIDTH = 348
 const WIDGET_COMPACT_HEIGHT = 44
 
 function buildTrayContextMenu(): Menu {
@@ -928,7 +928,21 @@ function fireDueReminderNotifications(items: ReminderItem[]): void {
   sendToAllWindows('reminders:changed')
 }
 
+let lastGlobalShortcutMenuSignature = ''
+
 function syncExternalGlobalShortcutState(state: GlobalShortcutsState): void {
+  // Always push tiny telemetry/status payload so Settings modal live-updates lastTriggered
+  sendToAllWindows('shortcuts:global-changed', state)
+
+  // Skip heavy OS menu rebuild, tray SQLite query & screenshot IPC broadcast when only lastTriggered changed
+  const signature = `${state.paused ? 1 : 0}|${state.engine}|${state.items
+    .map((i) => `${i.id}:${i.accelerator}:${i.enabled ? 1 : 0}:${i.registered ? 1 : 0}`)
+    .join(',')}`
+  if (signature === lastGlobalShortcutMenuSignature) {
+    return
+  }
+  lastGlobalShortcutMenuSignature = signature
+
   const widgetEntry = state.items.find((i) => i.id === 'toggleWidget')
   if (widgetEntry) {
     const nextOk = widgetEntry.enabled ? widgetEntry.registered : false
@@ -955,7 +969,6 @@ function syncExternalGlobalShortcutState(state: GlobalShortcutsState): void {
     })
   }
 
-  sendToAllWindows('shortcuts:global-changed', state)
   buildAppMenu()
   refreshTrayMenu()
 }
@@ -1421,10 +1434,11 @@ function setWidgetCompact(
   const cur = widgetWindow.getBounds()
   const saved = configStore.getWidgetBounds()
 
-  // Preserve current expanded dimensions before collapsing into mini capsule
-  if (compact && !widgetCompact && cur.width >= WIDGET_MIN_WIDTH && cur.height >= WIDGET_MIN_HEIGHT) {
-    configStore.updateWidgetBounds({ width: cur.width, height: cur.height })
-  }
+  // Preserve current expanded dimensions in one coalesced config write when collapsing into mini capsule
+  const preservedDims =
+    compact && !widgetCompact && cur.width >= WIDGET_MIN_WIDTH && cur.height >= WIDGET_MIN_HEIGHT
+      ? { width: cur.width, height: cur.height }
+      : {}
 
   const expandedW = Math.max(
     WIDGET_MIN_WIDTH,
@@ -1477,6 +1491,7 @@ function setWidgetCompact(
   }
 
   configStore.updateWidgetBounds({
+    ...preservedDims,
     x: targetPos.x,
     y: targetPos.y,
     compact,
@@ -3654,7 +3669,6 @@ app.whenReady().then(() => {
   })
 
   registerIpcHandlers()
-  buildAppMenu()
 
   // Auto-open last used vault if it still exists on disk
   const lastVault = configStore.getAppConfig().currentVaultPath
@@ -3677,8 +3691,8 @@ app.whenReady().then(() => {
     }
   }, 2500)
 
+  // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
   globalShortcutManager.registerAll()
-  refreshTrayMenu()
   const repositionWidget = () => {
     screenshotService?.repositionAllPinsOnDisplayChange()
     if (!widgetWindow || widgetWindow.isDestroyed()) return

@@ -131,6 +131,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
       style={{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
+        visibility: clampedPos ? 'visible' : 'hidden',
         transform: 'translateX(-50%)'
       }}
       onMouseDown={(e) => {
@@ -138,7 +139,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-editor-popover max-w-[calc(100vw-24px)] px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-hairline flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-editor-popover max-w-[calc(100vw-24px)] overflow-x-auto mv-thin-scroll px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-hairline flex items-center gap-0.5 select-none mv-animate-in"
     >
       {mode === 'ai' && onAiAction ? (
         <>
@@ -242,6 +243,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
           </BubbleBtn>
           <BubbleBtn
             label="下划线"
+            shortcutKeys="Mod+U"
             active={active?.underline}
             onClick={() => (onToggleUnderline ? onToggleUnderline() : onWrap?.('<u>', '</u>'))}
           >

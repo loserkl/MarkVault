@@ -36,30 +36,33 @@ export default defineConfig({
       minify: 'esbuild',
       rollupOptions: {
         output: {
-          manualChunks: {
-            'vendor-tiptap': [
-              '@tiptap/core',
-              '@tiptap/react',
-              '@tiptap/starter-kit',
-              '@tiptap/pm/state',
-              '@tiptap/pm/view',
-              '@tiptap/pm/model',
-              '@tiptap/extension-highlight',
-              '@tiptap/extension-image',
-              '@tiptap/extension-table',
-              '@tiptap/extension-task-list',
-              '@tiptap/extension-task-item'
-            ],
-            'vendor-codemirror': [
-              '@codemirror/state',
-              '@codemirror/view',
-              '@codemirror/commands',
-              '@codemirror/search',
-              '@codemirror/lang-markdown',
-              '@codemirror/language'
-            ],
-            'vendor-katex': ['katex'],
-            'vendor-markdown': ['markdown-it', 'markdown-it-task-lists', 'sanitize-html']
+          manualChunks(id) {
+            const norm = id.replace(/\\/g, '/')
+            if (
+              norm.includes('commonjsHelpers') ||
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/scheduler/')
+            ) {
+              return 'vendor-react'
+            }
+            if (norm.includes('/node_modules/@tiptap/') || norm.includes('/node_modules/prosemirror-')) {
+              return 'vendor-tiptap'
+            }
+            if (norm.includes('/node_modules/@codemirror/') || norm.includes('/node_modules/@lezer/')) {
+              return 'vendor-codemirror'
+            }
+            if (norm.includes('/node_modules/katex/')) {
+              return 'vendor-katex'
+            }
+            if (
+              norm.includes('/node_modules/markdown-it/') ||
+              norm.includes('/node_modules/markdown-it-task-lists/') ||
+              norm.includes('/node_modules/sanitize-html/')
+            ) {
+              return 'vendor-markdown'
+            }
+            return undefined
           }
         }
       }

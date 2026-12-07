@@ -331,6 +331,16 @@ export class VaultDatabase {
 
     if (noteCountRow.cnt > 0 && ftsCountRow.cnt === 0) {
       this.rebuildFtsIndex()
+    } else if (ftsCountRow.cnt > 0) {
+      // One-time lightweight backfill of note_fts_map for O(log N) rowid deletes on legacy vaults
+      const mapCount = (
+        this.searchDb.prepare(`SELECT COUNT(*) AS cnt FROM note_fts_map`).get() as { cnt: number }
+      ).cnt
+      if (mapCount === 0) {
+        this.searchDb
+          .prepare(`INSERT OR IGNORE INTO note_fts_map (note_id, fts_rowid) SELECT note_id, rowid FROM notes_fts`)
+          .run()
+      }
     }
 
     // Seed a welcome note only for brand new empty vaults (no snapshot and no notes/folders at all)
@@ -1579,17 +1589,56 @@ flowchart LR
 
     const escapedOld = cleanOld.replace(/[\\%_]/g, '\\$&')
     const pattern = `%[[%${escapedOld}%]]%`
-    const candidates = this.db
-      .prepare(
-        `SELECT id, title, content_md, revision FROM notes
-         WHERE is_deleted = 0 AND id != ? AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
-      )
-      .all(renamedNoteId, pattern) as Array<{
+
+    // Narrow candidates via FTS5 trigram index when title has >= 3 chars (avoids full content_md scan!)
+    let candidateIds: string[] | null = null
+    if (Array.from(cleanOld).length >= 3) {
+      try {
+        const ftsToken = `"${cleanOld.replace(/"/g, '""')}"`
+        const ftsRows = this.searchDb
+          .prepare(`SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 500`)
+          .all(ftsToken) as Array<{ note_id: string }>
+        if (ftsRows.length < 500) {
+          candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== renamedNoteId)
+        }
+      } catch {
+        candidateIds = null
+      }
+    }
+
+    let candidates: Array<{
       id: string
       title: string
       content_md: string
       revision: number
     }>
+    if (candidateIds !== null) {
+      if (candidateIds.length === 0) return []
+      const ph = candidateIds.map(() => '?').join(',')
+      candidates = this.db
+        .prepare(
+          `SELECT id, title, content_md, revision FROM notes
+           WHERE is_deleted = 0 AND id IN (${ph}) AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
+        )
+        .all(...candidateIds, pattern) as Array<{
+        id: string
+        title: string
+        content_md: string
+        revision: number
+      }>
+    } else {
+      candidates = this.db
+        .prepare(
+          `SELECT id, title, content_md, revision FROM notes
+           WHERE is_deleted = 0 AND id != ? AND LOWER(content_md) LIKE LOWER(?) ESCAPE '\\'`
+        )
+        .all(renamedNoteId, pattern) as Array<{
+        id: string
+        title: string
+        content_md: string
+        revision: number
+      }>
+    }
 
     if (candidates.length === 0) return []
 
@@ -1702,11 +1751,16 @@ flowchart LR
 
   public deleteTag(tagId: string): void {
     const now = Date.now()
+    const affected = this.db
+      .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
+      .all(tagId) as Array<{ note_id: string }>
     this.db.prepare(`UPDATE tags SET is_deleted = 1, updated_at = ? WHERE id = ?`).run(now, tagId)
     this.db
       .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE tag_id = ?`)
       .run(now, tagId)
-    this.rebuildFtsIndex()
+    for (const row of affected) {
+      this.upsertNoteFts(row.note_id)
+    }
     this.bumpDataVersion()
   }
 
@@ -1714,6 +1768,9 @@ flowchart LR
     const trimmed = newName.trim()
     if (!trimmed) throw new Error('标签名不能为空')
     const now = Date.now()
+    const affected = this.db
+      .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
+      .all(tagId) as Array<{ note_id: string }>
     if (color) {
       this.db
         .prepare(`UPDATE tags SET name = ?, color = ?, updated_at = ? WHERE id = ?`)
@@ -1723,7 +1780,9 @@ flowchart LR
         .prepare(`UPDATE tags SET name = ?, updated_at = ? WHERE id = ?`)
         .run(trimmed, now, tagId)
     }
-    this.rebuildFtsIndex()
+    for (const row of affected) {
+      this.upsertNoteFts(row.note_id)
+    }
     this.bumpDataVersion()
     const row = this.db.prepare(`SELECT * FROM tags WHERE id = ?`).get(tagId) as TagRow
     return {
@@ -1948,6 +2007,19 @@ flowchart LR
 
   // ==================== FTS5 Full-Text Search (Chinese + English) ====================
 
+  private deleteFtsRowInTx(noteId: string): void {
+    const mapped = this.searchDb
+      .prepare(`SELECT fts_rowid FROM note_fts_map WHERE note_id = ?`)
+      .get(noteId) as { fts_rowid: number } | undefined
+    if (mapped) {
+      // O(log N) rowid B-tree delete instead of O(N) linear FTS5 scan
+      this.searchDb.prepare(`DELETE FROM notes_fts WHERE rowid = ?`).run(mapped.fts_rowid)
+      this.searchDb.prepare(`DELETE FROM note_fts_map WHERE note_id = ?`).run(noteId)
+    } else {
+      this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+    }
+  }
+
   public rebuildFtsIndex(): void {
     const notes = this.db
       .prepare(`SELECT id, title, content_md FROM notes WHERE is_deleted = 0`)
@@ -1956,12 +2028,17 @@ flowchart LR
     const tagsMap = this.getTagsMapForNotes(notes.map((n) => n.id))
     const tx = this.searchDb.transaction(() => {
       this.searchDb.prepare(`DELETE FROM notes_fts`).run()
+      this.searchDb.prepare(`DELETE FROM note_fts_map`).run()
       const ins = this.searchDb.prepare(
         `INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`
       )
+      const insMap = this.searchDb.prepare(
+        `INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`
+      )
       for (const n of notes) {
         const tagsText = (tagsMap.get(n.id) || []).map((t) => t.name).join(' ')
-        ins.run(n.id, n.title, n.content_md, tagsText)
+        const info = ins.run(n.id, n.title, n.content_md, tagsText)
+        insMap.run(n.id, Number(info.lastInsertRowid))
       }
     })
     tx()
@@ -1988,7 +2065,7 @@ flowchart LR
         | { id: string; title: string; content_md: string; is_deleted: number }
         | undefined
       if (!row || row.is_deleted) {
-        this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+        this.deleteNoteFromFts(noteId)
         return
       }
       title = row.title
@@ -2000,18 +2077,24 @@ flowchart LR
     }
 
     const tx = this.searchDb.transaction(() => {
-      this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+      this.deleteFtsRowInTx(noteId)
       if (!isDeleted) {
-        this.searchDb
+        const info = this.searchDb
           .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
           .run(noteId, title, contentMd, tagsText)
+        this.searchDb
+          .prepare(`INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`)
+          .run(noteId, Number(info.lastInsertRowid))
       }
     })
     tx()
   }
 
   private deleteNoteFromFts(noteId: string): void {
-    this.searchDb.prepare(`DELETE FROM notes_fts WHERE note_id = ?`).run(noteId)
+    const tx = this.searchDb.transaction(() => {
+      this.deleteFtsRowInTx(noteId)
+    })
+    tx()
   }
 
   private searchNoteIds(query: string): string[] {

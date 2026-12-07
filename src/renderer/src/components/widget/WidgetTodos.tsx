@@ -166,39 +166,49 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     (id: string) => void run('打开笔记', () => window.api.showMainWindow(id)),
     [run]
   )
-  const dayStart = new Date(now)
-  dayStart.setHours(0, 0, 0, 0)
-  const tomorrow = new Date(dayStart)
-  tomorrow.setDate(tomorrow.getDate() + 1)
-  const afterTomorrow = new Date(tomorrow)
-  afterTomorrow.setDate(afterTomorrow.getDate() + 1)
-  const active = reminders
-    .filter((item) => !item.isDone)
-    .sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity))
-  const groups = [
-    { label: '已到期', items: active.filter((item) => item.remindAt !== null && item.remindAt <= now) },
-    {
-      label: '今天',
-      items: active.filter(
-        (item) => item.remindAt === null || (item.remindAt > now && item.remindAt < tomorrow.getTime())
-      )
-    },
-    {
-      label: '明天',
-      items: active.filter(
-        (item) =>
-          item.remindAt !== null &&
-          item.remindAt >= tomorrow.getTime() &&
-          item.remindAt < afterTomorrow.getTime()
-      )
-    },
-    {
-      label: '以后',
-      items: active.filter((item) => item.remindAt !== null && item.remindAt >= afterTomorrow.getTime())
+  // Quantize reminder buckets to 15s so 1s focus countdown ticks don't re-sort or re-render every ReminderRow
+  const nowBucket = Math.floor(now / 15_000) * 15_000
+  const minuteBucket = Math.floor(now / 60_000) * 60_000
+  const { active, groups, completed, historical } = useMemo(() => {
+    const dayStart = new Date(nowBucket)
+    dayStart.setHours(0, 0, 0, 0)
+    const tomorrow = new Date(dayStart)
+    tomorrow.setDate(tomorrow.getDate() + 1)
+    const afterTomorrow = new Date(tomorrow)
+    afterTomorrow.setDate(afterTomorrow.getDate() + 1)
+    const tomorrowMs = tomorrow.getTime()
+    const afterTomorrowMs = afterTomorrow.getTime()
+    const active = reminders
+      .filter((item) => !item.isDone)
+      .sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity))
+    return {
+      active,
+      groups: [
+        { label: '已到期', items: active.filter((item) => item.remindAt !== null && item.remindAt <= nowBucket) },
+        {
+          label: '今天',
+          items: active.filter(
+            (item) => item.remindAt === null || (item.remindAt > nowBucket && item.remindAt < tomorrowMs)
+          )
+        },
+        {
+          label: '明天',
+          items: active.filter(
+            (item) =>
+              item.remindAt !== null &&
+              item.remindAt >= tomorrowMs &&
+              item.remindAt < afterTomorrowMs
+          )
+        },
+        {
+          label: '以后',
+          items: active.filter((item) => item.remindAt !== null && item.remindAt >= afterTomorrowMs)
+        }
+      ],
+      completed: reminders.filter((item) => item.isDone && item.doneAt && sameDay(item.doneAt, nowBucket)),
+      historical: reminders.filter((item) => item.isDone && (!item.doneAt || !sameDay(item.doneAt, nowBucket)))
     }
-  ]
-  const completed = reminders.filter((item) => item.isDone && item.doneAt && sameDay(item.doneAt, now))
-  const historical = reminders.filter((item) => item.isDone && (!item.doneAt || !sameDay(item.doneAt, now)))
+  }, [reminders, nowBucket])
   const done = summary?.completedTodayCount ?? completed.length
   const total = done + groups[0].items.length + groups[1].items.length
   const progress = total ? Math.round((done / total) * 100) : 0
@@ -207,9 +217,9 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       key={item.id}
       item={item}
       now={
-        item.remindAt && !item.isDone && item.remindAt > now && item.remindAt - now < 86_400_000
-          ? now
-          : Math.floor(now / 60000) * 60000
+        item.remindAt && !item.isDone && item.remindAt > nowBucket && item.remindAt - nowBucket < 86_400_000
+          ? nowBucket
+          : minuteBucket
       }
       busy={busy.has(item.id)}
       onToggle={toggle}

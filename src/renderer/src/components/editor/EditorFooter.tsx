@@ -6,6 +6,7 @@ import { FocusTimerPill } from './FocusTimerPill'
 import { usePref } from '../../utils/prefs'
 import { useToast, Tooltip } from '../../ui'
 import { usePresence } from '../../hooks/usePresence'
+import { shortcut } from '../../data/shortcuts'
 
 interface EditorFooterProps {
   focusMode?: boolean
@@ -52,18 +53,52 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     const [wordGoal, setWordGoal] = usePref(`goal:${noteId}`)
     const [goalReached, setGoalReached] = usePref(`goalReached:${noteId}`)
     const [selectedWords, setSelectedWords] = useState(0)
+    const selectedWordsRef = useRef(0)
+    selectedWordsRef.current = selectedWords
     const toast = useToast()
     useEffect(() => {
+      let timer: number | null = null
       const onSelection = () => {
         const selection = document.getSelection()
-        const element = selection?.anchorNode?.parentElement
-        const text = element?.closest('.mv-rich-prosemirror, .markdown-preview, .cm-content') ? selection?.toString().trim() ?? '' : ''
-        const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g)?.length ?? 0
-        const latin = text.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').trim().split(/\s+/).filter(Boolean).length
-        setSelectedWords(cjk + latin)
+        if (!selection || selection.isCollapsed) {
+          if (timer !== null) {
+            window.clearTimeout(timer)
+            timer = null
+          }
+          if (selectedWordsRef.current !== 0) setSelectedWords(0)
+          return
+        }
+        if (timer !== null) window.clearTimeout(timer)
+        timer = window.setTimeout(() => {
+          timer = null
+          const cur = document.getSelection()
+          if (!cur || cur.isCollapsed) {
+            if (selectedWordsRef.current !== 0) setSelectedWords(0)
+            return
+          }
+          const element = cur.anchorNode?.parentElement
+          const text = element?.closest('.mv-rich-prosemirror, .markdown-preview, .cm-content')
+            ? cur.toString().trim()
+            : ''
+          if (!text) {
+            if (selectedWordsRef.current !== 0) setSelectedWords(0)
+            return
+          }
+          const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g)?.length ?? 0
+          const latin = text
+            .replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ')
+            .trim()
+            .split(/\s+/)
+            .filter(Boolean).length
+          const next = cjk + latin
+          if (next !== selectedWordsRef.current) setSelectedWords(next)
+        }, 80)
       }
       document.addEventListener('selectionchange', onSelection)
-      return () => document.removeEventListener('selectionchange', onSelection)
+      return () => {
+        if (timer !== null) window.clearTimeout(timer)
+        document.removeEventListener('selectionchange', onSelection)
+      }
     }, [noteId])
     const popRef = useRef<HTMLDivElement | null>(null)
 
@@ -218,39 +253,47 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         </div>
 
         {/* Right: Active Writing Aids + Quick Reminder + Focus Mode + Save Status */}
-        <div className="mv-editor-footer-actions flex min-w-0 shrink-0 items-center gap-1.5">
+        <div className="mv-editor-footer-actions flex min-w-0 shrink-0 items-center gap-1">
           {!focusMode && typewriterMode && onToggleTypewriter && (
-            <Button variant="secondary" size="xs"
-              type="button"
-              onClick={onToggleTypewriter}
-              aria-label="关闭打字机滚动"
-            >
-              <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.75} />
-              <span className="mv-footer-action-label hidden md:inline">打字机</span>
-            </Button>
+            <Tooltip label="关闭打字机滚动" side="top">
+              <Button variant="plain" size="xs"
+                type="button"
+                pressed
+                onClick={onToggleTypewriter}
+                aria-label="关闭打字机滚动"
+              >
+                <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.75} />
+                <span className="mv-footer-action-label hidden md:inline">打字机</span>
+              </Button>
+            </Tooltip>
           )}
           {!focusMode && paragraphFocus && onToggleParagraphFocus && (
-            <Button variant="secondary" size="xs"
-              type="button"
-              onClick={onToggleParagraphFocus}
-              aria-label="关闭段落聚焦"
-            >
-              <Focus className="w-3 h-3" strokeWidth={1.75} />
-              <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
-            </Button>
+            <Tooltip label="关闭段落聚焦" side="top">
+              <Button variant="plain" size="xs"
+                type="button"
+                pressed
+                onClick={onToggleParagraphFocus}
+                aria-label="关闭段落聚焦"
+              >
+                <Focus className="w-3 h-3" strokeWidth={1.75} />
+                <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
+              </Button>
+            </Tooltip>
           )}
           {!focusMode && onOpenNoteReminder && (
-            <Button variant="secondary" size="xs"
-              type="button"
-              onClick={onOpenNoteReminder}
-              aria-label="为当前笔记设置提醒"
-            >
-              <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
-            </Button>
+            <Tooltip label="为当前笔记设置提醒" side="top">
+              <Button variant="plain" size="xs"
+                type="button"
+                onClick={onOpenNoteReminder}
+                aria-label="为当前笔记设置提醒"
+              >
+                <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
+              </Button>
+            </Tooltip>
           )}
           {!focusMode && onToggleFocus && (
-            <Tooltip label="专注模式" shortcut="Mod+Shift+Enter">
+            <Tooltip label="专注模式" shortcut={shortcut('focus')} side="top">
               <Button variant="plain" size="xs" type="button" aria-label="进入专注模式" onClick={onToggleFocus}>
                 <Maximize2 size={13}/><span className="mv-footer-action-label hidden sm:inline">专注</span>
               </Button>

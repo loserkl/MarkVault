@@ -262,52 +262,57 @@ export function WidgetShell() {
             <div
               role="toolbar"
               aria-label="常用快捷操作"
-              className="flex h-8 shrink-0 items-center justify-between gap-1 border-b border-separator bg-subtle px-2"
+              className="grid h-8 shrink-0 grid-cols-5 items-center gap-0.5 border-b border-separator bg-subtle px-1.5"
             >
               <Button
                 variant="plain"
                 size="xs"
+                className="min-w-0 !px-1"
                 title="立即区域截图（支持标注与贴屏）"
                 icon={<Icon as={Camera} size="sm" />}
                 onClick={() => void handleQuickCapture()}
               >
-                截图
+                <span className="truncate">截图</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
+                className="min-w-0 !px-1"
                 title="剪贴板图片直接贴屏"
                 icon={<Icon as={ClipboardPaste} size="sm" />}
                 onClick={() => void handleQuickPinClipboard()}
               >
-                贴屏
+                <span className="truncate">贴屏</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
+                className="min-w-0 !px-1"
                 title="唤起主窗口并全库搜索"
                 icon={<Icon as={Search} size="sm" />}
                 onClick={handleQuickSearchInMain}
               >
-                搜索
+                <span className="truncate">搜索</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
+                className="min-w-0 !px-1"
                 title="唤起主窗口快速新建笔记"
                 icon={<Icon as={FilePlus2} size="sm" />}
                 onClick={handleQuickNewNoteInMain}
               >
-                新笔记
+                <span className="truncate">新笔记</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
+                className="min-w-0 !px-1"
                 title="回到 MarkVault 主窗口"
                 icon={<Icon as={ExternalLink} size="sm" />}
                 onClick={handleShowMainWindow}
               >
-                主窗口
+                <span className="truncate">主窗口</span>
               </Button>
             </div>
           )}

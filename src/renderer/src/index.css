@@ -392,7 +392,12 @@
   font-weight: 500;
   cursor: pointer;
   border: 1px solid var(--mv-separator);
-  transition: all 120ms ease;
+  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.markdown-preview .code-copy-btn:focus-visible {
+  outline: 2px solid var(--mv-focus-ring);
+  outline-offset: 1px;
 }
 
 .markdown-preview .code-copy-btn:hover {

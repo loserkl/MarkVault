@@ -1,5 +1,5 @@
 import { CloseButton } from '../ui'
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import {
   GitBranch,
   Database,
@@ -60,6 +60,7 @@ import {
   Sheet,
   Switch,
   TextField,
+  Tooltip,
   useConfirm
 } from '../ui'
 
@@ -100,6 +101,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const confirm = useConfirm()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const contentScrollRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (contentScrollRef.current) {
+      contentScrollRef.current.scrollTop = 0
+    }
+  }, [tab])
   const [gitCfg, setGitCfg] = useState<GitConfig | null>(null)
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null)
   const [tokenInput, setTokenInput] = useState('')
@@ -551,29 +558,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               const Icon = item.icon
               const active = tab === item.id
               return (
-                <button data-composite-row
-                  key={item.id}
-                  type="button"
-                  aria-label={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => {
-                    setTab(item.id)
-                    if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
-                      void loadAll()
-                    }
-                  }}
-                  className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
-                    active
-                      ? 'bg-accent-soft text-accent font-medium'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-primary' : 'text-tertiary'}`}
-                    strokeWidth={1.75}
-                  />
-                  <span className="hidden sm:inline truncate">{item.label}</span>
-                </button>
+                <Tooltip key={item.id} label={item.label} side="right">
+                  <button data-composite-row
+                    type="button"
+                    aria-label={item.label}
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => {
+                      setTab(item.id)
+                      if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
+                        void loadAll()
+                      }
+                    }}
+                    className={`mv-keyboard-focus w-full h-8 px-0 sm:px-2.5 rounded-lg flex items-center justify-center sm:justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
+                      active
+                        ? 'bg-accent-soft text-accent font-medium'
+                        : 'text-secondary hover:bg-subtle hover:text-primary'
+                    }`}
+                  >
+                    <Icon
+                      className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
+                      strokeWidth={1.75}
+                    />
+                    <span className="hidden sm:inline truncate">{item.label}</span>
+                  </button>
+                </Tooltip>
               )
             })}
           </div>
@@ -590,7 +598,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <CloseButton label="关闭偏好设置" onClick={onClose} />
           </div>
 
-          <div className="flex-1 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
+          <div ref={contentScrollRef} className="flex-1 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
             <div key={tab} className="space-y-5 mv-view-enter">
             {/* 1. General */}
             {tab === 'general' && (
@@ -741,7 +749,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           aria-pressed={active}
                           onClick={() => void handleThemeChange(opt.id)}
-                          className={`group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
+                          className={`mv-keyboard-focus group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
                             active
                               ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20 shadow-card'
                               : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'

@@ -71,7 +71,7 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <Button variant="secondary" size="md" onClick={reset} title={confirmReset ? '再次点击确认重置' : '重置计时器'} icon={<Icon as={RotateCcw} size="sm" />}>
+        <Button variant={confirmReset ? 'danger' : 'secondary'} size="md" onClick={reset} title={confirmReset ? '再次点击确认重置' : '重置计时器'} icon={<Icon as={RotateCcw} size="sm" />}>
           {confirmReset ? '确认' : '重置'}
         </Button>
         <Button

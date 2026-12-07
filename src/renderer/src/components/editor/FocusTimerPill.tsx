@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Coffee, Pause, Play, RotateCcw, Timer } from 'lucide-react'
 import type { FocusTimerState } from '@shared/types'
-import { Button, Popover, SegmentedControl, useToast } from '../../ui'
+import { Button, Popover, SegmentedControl, Tooltip, useToast } from '../../ui'
 import { usePref } from '../../utils/prefs'
 
 export function FocusTimerPill() {
@@ -31,15 +31,20 @@ export function FocusTimerPill() {
       generation.current++
       setState(value)
       setClock(Date.now())
-      void refreshCompleted()
     })
     void window.api.getFocusState().then((value) => {
       if (current && initial === generation.current) setState(value)
     }).catch(() => undefined)
-    const stopReminders = window.api.onRemindersChanged(() => void refreshCompleted())
+    return () => { current = false; stop() }
+  }, [])
+
+  // Only query daily focus completion count while the popover is actually open
+  useEffect(() => {
+    if (!anchor) return
     void refreshCompleted()
-    return () => { current = false; stop(); stopReminders() }
-  }, [refreshCompleted])
+    const stopReminders = window.api.onRemindersChanged(() => void refreshCompleted())
+    return () => stopReminders()
+  }, [anchor, refreshCompleted])
 
   useEffect(() => {
     if (!state?.running) return
@@ -73,11 +78,13 @@ export function FocusTimerPill() {
   const [custom, setCustom] = useState(false)
 
   return <>
-    <Button variant="plain" size="xs" type="button" className={`mv-keyboard-focus flex shrink-0 items-center gap-1 rounded-sm px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'hover:bg-subtle bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
-      aria-label="专注计时器" aria-expanded={!!anchor} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
-      {resting ? <Coffee size={13}/> : <Timer size={13}/>}
-      <span className="tabular-nums">{state?.running || paused ? time : '开始专注'}</span>
-    </Button>
+    <Tooltip label={resting ? '休息计时' : '专注计时'} side="top">
+      <Button variant="plain" size="xs" type="button" className={`mv-keyboard-focus flex shrink-0 items-center gap-1 rounded-sm px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'hover:bg-subtle bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
+        aria-label="专注计时器" aria-expanded={!!anchor} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
+        {resting ? <Coffee size={13}/> : <Timer size={13}/>}
+        <span className="tabular-nums">{state?.running || paused ? time : '开始专注'}</span>
+      </Button>
+    </Tooltip>
     <Popover label="专注计时" open={!!anchor} anchorEl={anchor} align="right" widthClass="w-[300px]" onClose={() => setAnchor(null)}>
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between text-body font-semibold">

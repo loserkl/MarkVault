@@ -85,12 +85,23 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     useEffect(() => {
       const strip = stripRef.current
       if (!strip) return
-      const update = () => setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+      const update = () => {
+        setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+        const leftFade = strip.scrollLeft > 2
+        const rightFade = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2
+        strip.dataset.fadeLeft = leftFade ? 'true' : 'false'
+        strip.dataset.fadeRight = rightFade ? 'true' : 'false'
+      }
+      const onScroll = () => update()
       const observer = new ResizeObserver(update)
       observer.observe(strip)
       for (const child of Array.from(strip.children)) observer.observe(child)
+      strip.addEventListener('scroll', onScroll, { passive: true })
       update()
-      return () => observer.disconnect()
+      return () => {
+        observer.disconnect()
+        strip.removeEventListener('scroll', onScroll)
+      }
     }, [tabs, pinnedTabs])
 
     const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
@@ -133,7 +144,15 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           ref={stripRef}
           role="tablist"
           aria-label="已打开的笔记标签"
-          className="mv-tab-strip titlebar-no-drag mv-thin-scroll min-w-0 flex items-end gap-1 overflow-x-auto"
+          onWheel={(e) => {
+            const el = stripRef.current
+            if (!el || el.scrollWidth <= el.clientWidth) return
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              e.preventDefault()
+              el.scrollLeft += e.deltaY
+            }
+          }}
+          className="mv-tab-strip titlebar-no-drag min-w-0 flex items-end gap-1 overflow-x-auto"
         >
           {tabs.map((t, idx) => {
             const active = t.id === activeNoteId
@@ -209,7 +228,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDragged(null)
                   setDropTarget(null)
                 }}
-                title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
+                title={pinned ? `${t.title || '无标题笔记'}（右键查看更多标签操作）` : undefined}
                 className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
                 <FileText
@@ -218,7 +237,14 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   }`}
                   strokeWidth={1.75}
                 />
-                {!pinned && <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>}
+                {!pinned && (
+                  <span
+                    title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
+                    className="text-footnote truncate [font-weight:inherit]"
+                  >
+                    {t.title || '无标题笔记'}
+                  </span>
+                )}
                 {!pinned && <TabCloseButton label={`关闭标签 ${t.title}`} active={active} dirty={active && dirty} onClick={(event) => { event.stopPropagation(); onCloseTab(t.id) }} />}
                 {pinned && active && dirty && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"/>}
               </div>
@@ -250,7 +276,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           </IconButton>
         )}
 
-        <div className="titlebar-no-drag min-w-6 flex-1 self-stretch" onDoubleClick={() => onCreateNote?.()} aria-hidden="true" />
+        <div className="min-w-8 flex-1 self-stretch" aria-hidden="true" />
         {/* Tab Right-Click Context Menu */}
         <PortalMenu
           open={Boolean(ctxMenu)}

@@ -353,11 +353,6 @@ export default function PinnedScreenshotWindow() {
       onWheel={handleWheel}
       onDoubleClick={handleDoubleClick}
       onContextMenu={handleContextMenu}
-      title={
-        detail.collapsed
-          ? '双击展开贴图 · 拖动移动 · 点击右上角或中键关闭 · 右键更多操作'
-          : '拖动移动 · 滚轮缩放 · Alt+滚轮调透明度 · 双击折叠 · 右键菜单 · Esc 或中键关闭'
-      }
       className={`group relative flex h-full w-full select-none items-center justify-center overflow-hidden rounded-lg border bg-window shadow-floating-bar ${
         detail.clickThrough
           ? 'border-dashed border-warning/80'
@@ -385,7 +380,7 @@ export default function PinnedScreenshotWindow() {
             aria-label="关闭贴图"
             title="关闭贴图 (Esc)"
             onClick={handleClose}
-            className="absolute right-0.5 top-0.5 z-popover flex h-4 w-4 items-center justify-center rounded-full bg-hud/90 text-hud-text opacity-0 shadow-card transition-opacity hover:bg-danger hover:text-on-danger group-hover:opacity-100"
+            className="absolute right-0.5 top-0.5 z-popover flex h-4 w-4 items-center justify-center rounded-full bg-hud/90 text-hud-text opacity-0 shadow-card transition-opacity hover:bg-danger hover:text-on-danger group-hover:opacity-100 focus-visible:opacity-100"
           >
             <X className="h-2.5 w-2.5" strokeWidth={2} />
           </button>
@@ -409,10 +404,10 @@ export default function PinnedScreenshotWindow() {
           </button>
 
           {/* Compact bottom-center hover action dock (never collides with close button) */}
-          <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 z-panel flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <div className="pointer-events-none absolute inset-x-1.5 bottom-1.5 z-panel flex justify-center opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100">
             <div
               data-pin-control="true"
-              className="pointer-events-auto mv-floating-dock flex items-center gap-0.5 rounded-lg border border-separator-strong/80 px-1 py-0.5 shadow-floating-bar"
+              className="pointer-events-auto mv-floating-dock max-w-full overflow-x-auto mv-thin-scroll flex items-center gap-0.5 rounded-lg border border-separator-strong/80 px-1 py-0.5 shadow-floating-bar"
             >
               <button
                 type="button"
@@ -420,7 +415,7 @@ export default function PinnedScreenshotWindow() {
                 data-composite-row="true"
                 onClick={() => void handleResetZoom()}
                 title="点击还原 100% 缩放"
-                className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-caption font-medium tabular-nums text-primary hover:bg-subtle"
+                className="mv-keyboard-focus inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-caption font-medium tabular-nums text-primary hover:bg-subtle"
               >
                 <span>{Math.round(detail.zoom * 100)}%</span>
                 {detail.opacity < 0.99 && (
@@ -428,10 +423,11 @@ export default function PinnedScreenshotWindow() {
                 )}
               </button>
 
-              <div className="mx-0.5 h-3.5 w-px bg-separator-strong" />
+              <div className="mx-0.5 h-3.5 w-px shrink-0 bg-separator-strong" />
 
               <IconButton
                 size="xs"
+                tooltipSide="top"
                 label={`复制图片 (${MOD_LABEL}C)`}
                 onClick={() => void handleCopy()}
               >
@@ -439,6 +435,7 @@ export default function PinnedScreenshotWindow() {
               </IconButton>
               <IconButton
                 size="xs"
+                tooltipSide="top"
                 label="在工作台标注编辑 (E)"
                 onClick={() => void handleEditInWorkbench()}
               >
@@ -448,6 +445,7 @@ export default function PinnedScreenshotWindow() {
                 <>
                   <IconButton
                     size="xs"
+                    tooltipSide="top"
                     label="插入当前笔记"
                     onClick={() => void handleInsertToNote()}
                   >
@@ -455,6 +453,7 @@ export default function PinnedScreenshotWindow() {
                   </IconButton>
                   <IconButton
                     size="xs"
+                    tooltipSide="top"
                     label="顺时针旋转 90° (R)"
                     onClick={() => void handleRotate()}
                   >
@@ -462,6 +461,7 @@ export default function PinnedScreenshotWindow() {
                   </IconButton>
                   <IconButton
                     size="xs"
+                    tooltipSide="top"
                     label="切换透明度（或 Alt+滚轮）"
                     onClick={() => void handleCycleOpacity()}
                   >
@@ -469,6 +469,7 @@ export default function PinnedScreenshotWindow() {
                   </IconButton>
                   <IconButton
                     size="xs"
+                    tooltipSide="top"
                     label={`保存为 PNG (${MOD_LABEL}S)`}
                     onClick={() => void handleSave()}
                   >
@@ -478,6 +479,7 @@ export default function PinnedScreenshotWindow() {
               )}
               <IconButton
                 size="xs"
+                tooltipSide="top"
                 label="折叠为缩略图（双击）"
                 onClick={() => void handleToggleCollapse()}
               >

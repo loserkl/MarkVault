@@ -1561,7 +1561,7 @@ export default function App() {
         return { stack: nextStack, index: nextStack.length - 1 }
       })
     }
-  }, [activeNote?.id, activeNote?.title, activeNote?.isDeleted, activeNote?.updatedAt])
+  }, [activeNote?.id, activeNote?.title, activeNote?.isDeleted])
 
   const handleCloseTab = useCallback(
     async (noteId: string) => {
@@ -1659,6 +1659,7 @@ export default function App() {
   }, [selectNote])
 
   const paletteCommands = useMemo<PaletteCommandItem[]>(() => {
+    if (!searchOpen) return []
     const mac = appConfig?.platform === 'darwin'
     const items: PaletteCommandItem[] = [
       {
@@ -1987,8 +1988,11 @@ export default function App() {
     }
     return items
   }, [
+    searchOpen,
     appConfig?.platform,
-    activeNote,
+    activeNote?.id,
+    activeNote?.title,
+    activeNote?.isDeleted,
     aiPanelOpen,
     sidebarOpen,
     isDark,
@@ -2481,7 +2485,8 @@ export default function App() {
             plugins={plugins}
             onOpenPlugin={handleOpenPlugin}
             onOpenPluginCenter={handleOpenPluginCenter}
-            onInstallPluginFromFile={() => void handleInstallPluginFromFile()} />
+            onInstallPluginFromFile={() => void handleInstallPluginFromFile()}
+            onOpenStorageSettings={() => openSettings('storage')} />
   )
 
   return (

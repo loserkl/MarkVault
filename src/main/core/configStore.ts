@@ -131,13 +131,18 @@ export class ConfigStore {
   }
 
   private save(): void {
-    const tempDir = fs.mkdtempSync(path.join(path.dirname(this.filePath), '.markvault-config-'))
+    const dir = path.dirname(this.filePath)
+    const tempFile = path.join(dir, `.markvault-config-${process.pid}.tmp`)
     try {
-      const tempFile = path.join(tempDir, 'config.json')
       fs.writeFileSync(tempFile, JSON.stringify(this.data, null, 2), { encoding: 'utf8', mode: 0o600 })
       fs.renameSync(tempFile, this.filePath)
-    } finally {
-      fs.rmSync(tempDir, { recursive: true, force: true })
+    } catch (err) {
+      try {
+        if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile)
+      } catch {
+        // ignore temp cleanup failure
+      }
+      throw err
     }
   }
 

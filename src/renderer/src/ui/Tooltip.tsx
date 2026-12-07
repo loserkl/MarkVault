@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Kbd } from './Kbd'
 
@@ -10,6 +10,14 @@ interface TooltipProps {
   children: React.ReactElement
 }
 
+interface TooltipCoords {
+  triggerCenterX: number
+  x: number
+  y: number
+  actualSide: 'top' | 'bottom' | 'right'
+  measured: boolean
+}
+
 export const Tooltip: React.FC<TooltipProps> = ({
   label,
   shortcut,
@@ -17,11 +25,10 @@ export const Tooltip: React.FC<TooltipProps> = ({
   delayMs = 400,
   children
 }) => {
-  const [coords, setCoords] = useState<{ x: number; y: number; actualSide: 'top' | 'bottom' | 'right' } | null>(
-    null
-  )
+  const [coords, setCoords] = useState<TooltipCoords | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
+  const tooltipRef = useRef<HTMLDivElement | null>(null)
 
   const clear = () => {
     if (timerRef.current) {
@@ -33,21 +40,60 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   useEffect(() => clear, [])
 
+  // Measure actual rendered tooltip width so wide/edge-adjacent tooltips never clip off-screen
+  useLayoutEffect(() => {
+    if (!coords || coords.measured || !tooltipRef.current) return
+    const width = tooltipRef.current.offsetWidth
+    const pad = 8
+    if (coords.actualSide === 'right') {
+      const clampedX = Math.max(pad, Math.min(window.innerWidth - width - pad, coords.x))
+      setCoords((prev) => (prev ? { ...prev, x: clampedX, measured: true } : null))
+      return
+    }
+    const left = Math.max(
+      pad,
+      Math.min(window.innerWidth - width - pad, Math.round(coords.triggerCenterX - width / 2))
+    )
+    setCoords((prev) => (prev ? { ...prev, x: left, measured: true } : null))
+  }, [coords])
+
   const show = (el: HTMLElement) => {
     triggerRef.current = el
     if (timerRef.current) clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
       if (!triggerRef.current) return
+      // Ultra-short windows (e.g. 44px compact mini-bar) cannot fit floating tooltips cleanly
+      if (window.innerHeight < 64) return
       const rect = triggerRef.current.getBoundingClientRect()
       if (side === 'right') {
-        setCoords({ x: rect.right + 8, y: Math.max(22, Math.min(window.innerHeight - 22, rect.top + rect.height / 2)), actualSide: 'right' })
+        setCoords({
+          triggerCenterX: rect.right + 8,
+          x: rect.right + 8,
+          y: Math.max(22, Math.min(window.innerHeight - 22, rect.top + rect.height / 2)),
+          actualSide: 'right',
+          measured: false
+        })
         return
       }
-      const cx = Math.max(72, Math.min(window.innerWidth - 72, rect.left + rect.width / 2))
-      const preferBottom = side === 'bottom' && rect.bottom + 36 < window.innerHeight
-      const actualSide: 'top' | 'bottom' = preferBottom ? 'bottom' : 'top'
+      const centerX = rect.left + rect.width / 2
+      const canBottom = rect.bottom + 38 <= window.innerHeight
+      const canTop = rect.top >= 40
+      const actualSide: 'top' | 'bottom' =
+        side === 'bottom'
+          ? canBottom || !canTop
+            ? 'bottom'
+            : 'top'
+          : canTop || !canBottom
+            ? 'top'
+            : 'bottom'
       const y = actualSide === 'bottom' ? rect.bottom + 6 : rect.top - 6
-      setCoords({ x: cx, y, actualSide })
+      setCoords({
+        triggerCenterX: centerX,
+        x: Math.max(8, Math.min(window.innerWidth - 8, centerX)),
+        y,
+        actualSide,
+        measured: false
+      })
     }, delayMs)
   }
 
@@ -90,11 +136,18 @@ export const Tooltip: React.FC<TooltipProps> = ({
       {coords &&
         createPortal(
           <div
+            ref={tooltipRef}
             role="tooltip"
             style={{
               left: `${coords.x}px`,
               top: `${coords.y}px`,
-              transform: coords.actualSide === 'right' ? 'translateY(-50%)' : coords.actualSide === 'bottom' ? 'translateX(-50%)' : 'translate(-50%, -100%)'
+              visibility: coords.measured ? 'visible' : 'hidden',
+              transform:
+                coords.actualSide === 'right'
+                  ? 'translateY(-50%)'
+                  : coords.actualSide === 'bottom'
+                    ? undefined
+                    : 'translateY(-100%)'
             }}
             className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
           >

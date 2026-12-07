@@ -124,7 +124,18 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
       onMouseDown={(e) => e.preventDefault()}
       className="mv-format-row shrink-0 select-none"
     >
-      <div className="mv-format-bar flex items-center gap-0.5 max-w-full overflow-x-auto mv-thin-scroll" data-dimmed={dimmed && !openMenu}>
+      <div
+        onWheel={(e) => {
+          const el = e.currentTarget
+          if (el.scrollWidth <= el.clientWidth) return
+          if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+            e.preventDefault()
+            el.scrollLeft += e.deltaY
+          }
+        }}
+        className="mv-format-bar flex items-center gap-0.5 max-w-full overflow-x-auto mv-thin-scroll"
+        data-dimmed={dimmed && !openMenu}
+      >
         <IconButton label="撤销" shortcut={shortcut('undo')} onClick={onUndo}>
           <Undo2 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
@@ -209,7 +220,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         <PortalMenu
           open={openMenu === 'insert'}
           anchorEl={insertBtnRef.current}
-          align="left"
+          align="right"
           widthClass="w-56"
           onClose={() => setOpenMenu(null)}
         >

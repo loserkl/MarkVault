@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Editor } from '@tiptap/core'
 import { Fragment, type Node as ProseMirrorNode } from '@tiptap/pm/model'
@@ -35,10 +35,11 @@ function targetAt(editor: Editor, target: EventTarget | null): BlockTarget | nul
   let element: HTMLElement = target
   while (element.parentElement && element.parentElement !== root) element = element.parentElement
   if (element.parentElement !== root) return null
-  const index = [...root.childNodes].indexOf(element)
-  if (index < 0) return null
   try {
-    const pos = editor.view.posAtDOM(root, index)
+    // O(1) ProseMirror DOM->doc lookup (avoids O(N) [...root.childNodes].indexOf on every mousemove)
+    const rawPos = editor.view.posAtDOM(element, 0)
+    const $pos = editor.state.doc.resolve(rawPos)
+    const pos = $pos.depth >= 1 ? $pos.before(1) : rawPos
     const node = editor.state.doc.nodeAt(pos)
     return node ? { pos, node, element } : null
   } catch {
@@ -46,19 +47,56 @@ function targetAt(editor: Editor, target: EventTarget | null): BlockTarget | nul
   }
 }
 
-export function BlockHandle({ editor, disabled }: { editor: Editor | null; disabled: boolean }) {
+interface HandlePosition {
+  visible: boolean
+  left: number
+  top: number
+}
+
+function measureHandlePosition(editor: Editor, block: BlockTarget | null): HandlePosition {
+  if (!block || !block.element.isConnected) {
+    return { visible: false, left: 4, top: 56 }
+  }
+  const rect = block.element.getBoundingClientRect()
+  const hostRect = editor.view.dom.closest('.mv-rich-scroll')?.getBoundingClientRect() ?? null
+  const minLeft = hostRect ? hostRect.left + 4 : 4
+  const minTop = hostRect ? hostRect.top + 6 : 56
+  const maxBottom = hostRect ? hostRect.bottom - 16 : window.innerHeight - 16
+  const visible = rect.bottom >= minTop && rect.top <= maxBottom
+  return {
+    visible,
+    left: Math.max(minLeft, rect.left - 52),
+    top: Math.max(minTop, rect.top + 2)
+  }
+}
+
+export const BlockHandle = memo(function BlockHandle({
+  editor,
+  disabled
+}: {
+  editor: Editor | null
+  disabled: boolean
+}) {
   const [hover, setHover] = useState<BlockTarget | null>(null)
+  const [handlePos, setHandlePos] = useState<HandlePosition>({ visible: false, left: 4, top: 56 })
   const [menu, setMenu] = useState<{ block: BlockTarget; anchor: HTMLButtonElement } | null>(null)
   const [indicator, setIndicator] = useState<{ left: number; top: number; width: number } | null>(null)
   const drag = useRef<BlockTarget | null>(null)
   const hoverRef = useRef<BlockTarget | null>(null)
   const handleRef = useRef<HTMLDivElement | null>(null)
   const hideTimer = useRef<number>(0)
+  const moveRaf = useRef<number | null>(null)
+  const lastMoveTarget = useRef<EventTarget | null>(null)
   const typingUntil = useRef(0)
   const toast = useToast()
   const updateHover = (target: BlockTarget | null) => {
     hoverRef.current = target
     setHover(target)
+    if (editor && !editor.isDestroyed && target) {
+      setHandlePos(measureHandlePosition(editor, target))
+    } else {
+      setHandlePos((prev) => (prev.visible ? { ...prev, visible: false } : prev))
+    }
   }
 
   const isCurrent = (block: BlockTarget) => editor && !editor.isDestroyed &&
@@ -93,20 +131,38 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
       drag.current = null
       setIndicator(null)
     }
+    let pendingTarget: EventTarget | null = null
     const mouseMove = (event: MouseEvent) => {
       window.clearTimeout(hideTimer.current)
       if (performance.now() < typingUntil.current || event.buttons !== 0 || menu || drag.current) return
-      const block = targetAt(editor, event.target)
-      if (block?.pos !== hoverRef.current?.pos || block?.node !== hoverRef.current?.node) updateHover(block)
+      if (event.target === lastMoveTarget.current && hoverRef.current) return
+      pendingTarget = event.target
+      if (moveRaf.current !== null) return
+      moveRaf.current = window.requestAnimationFrame(() => {
+        moveRaf.current = null
+        if (performance.now() < typingUntil.current || menu || drag.current) return
+        const target = pendingTarget
+        lastMoveTarget.current = target
+        const block = targetAt(editor, target)
+        if (
+          block?.pos !== hoverRef.current?.pos ||
+          block?.node !== hoverRef.current?.node ||
+          block?.element !== hoverRef.current?.element
+        ) {
+          updateHover(block)
+        }
+      })
     }
     const mouseLeave = () => {
+      lastMoveTarget.current = null
       hideTimer.current = window.setTimeout(() => {
         if (!handleRef.current?.matches(':hover') && !menu && !drag.current) updateHover(null)
       }, 160)
     }
     const keyDown = () => {
+      lastMoveTarget.current = null
       typingUntil.current = performance.now() + 800
-      updateHover(null)
+      if (hoverRef.current) updateHover(null)
     }
     const dragOver = (event: DragEvent) => {
       if (!drag.current || !event.dataTransfer?.types.includes(dragType)) return
@@ -141,30 +197,33 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
     root.addEventListener('dragover', dragOver, true)
     root.addEventListener('drop', drop, true)
     window.addEventListener('dragend', clear)
-    const onScroll = () => { if (!menu && !drag.current) updateHover(null) }
-    root.closest('.mv-rich-scroll')?.addEventListener('scroll', onScroll)
+    const onScroll = () => {
+      lastMoveTarget.current = null
+      if (!menu && !drag.current && hoverRef.current) updateHover(null)
+    }
+    const scrollHost = root.closest('.mv-rich-scroll')
+    scrollHost?.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       window.clearTimeout(hideTimer.current)
+      if (moveRaf.current !== null) {
+        window.cancelAnimationFrame(moveRaf.current)
+        moveRaf.current = null
+      }
       root.removeEventListener('mousemove', mouseMove)
       root.removeEventListener('mouseleave', mouseLeave)
       root.removeEventListener('keydown', keyDown)
       root.removeEventListener('dragover', dragOver, true)
       root.removeEventListener('drop', drop, true)
       window.removeEventListener('dragend', clear)
-      root.closest('.mv-rich-scroll')?.removeEventListener('scroll', onScroll)
+      scrollHost?.removeEventListener('scroll', onScroll)
     }
   }, [editor, disabled, !!menu])
 
   if (!editor || disabled || !editor.isEditable) return null
   const current = menu?.block ?? hover
-  const rect = current?.element.isConnected ? current.element.getBoundingClientRect() : null
-  const hostRect = editor.view.dom.closest('.mv-rich-scroll')?.getBoundingClientRect() ?? null
-  const minLeft = hostRect ? hostRect.left + 4 : 4
-  const minTop = hostRect ? hostRect.top + 6 : 56
-  const maxBottom = hostRect ? hostRect.bottom - 16 : window.innerHeight - 16
-  const handleVisible = Boolean(rect && current && rect.bottom >= minTop && rect.top <= maxBottom)
-  const handleLeft = rect ? Math.max(minLeft, rect.left - 52) : minLeft
-  const handleTop = rect ? Math.max(minTop, rect.top + 2) : minTop
+  const handleVisible = Boolean(current && handlePos.visible)
+  const handleLeft = handlePos.left
+  const handleTop = handlePos.top
 
   const insertAfter = (block: BlockTarget) => {
     if (!isCurrent(block)) return
@@ -239,4 +298,4 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
       </PortalMenu>
     </>, document.body
   )
-}
+})

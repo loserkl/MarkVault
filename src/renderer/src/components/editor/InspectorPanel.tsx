@@ -1,7 +1,7 @@
 import { CloseButton, PortalMenu } from '../../ui'
 import { NoteMenuItems } from '../NoteMenu'
 import { Checkbox } from '../../ui'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Copy, Link2, MoreHorizontal, X } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
@@ -14,7 +14,10 @@ import { usePref } from '../../utils/prefs'
 import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, Tooltip, useConfirm, useDelayedLoading, useToast } from '../../ui'
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
 
+const EMPTY_BACKLINKS: NoteSummary[] = []
+
 interface InspectorProps {
+  open?: boolean
   note: Note | null
   folders: Folder[]
   tags: Tag[]
@@ -210,7 +213,8 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
   )
 }
 
-export function InspectorPanel(props: InspectorProps) {
+export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps) {
+  const isOpen = props.open ?? true
   const [tab, setTab] = usePref('inspectorTab')
   const moreButton = useRef<HTMLButtonElement>(null)
   const [showMenu, setShowMenu] = useState(false)
@@ -238,11 +242,11 @@ export function InspectorPanel(props: InspectorProps) {
           remind: props.onOpenReminder, remove: () => void props.onDelete(props.note!.id)
         }} />}
       </PortalMenu>
-      {tab === 'outline' && <OutlinePanel noteId={props.note?.id} noteTitle={props.note?.title || ''} wordCount={props.note?.wordCount || 0}
-        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} backlinks={[]} onJumpHeading={props.onJumpHeading} onSelectNote={props.onSelectNote} hideBacklinks />}
-      {tab === 'links' && <LinkList {...props} />}
-      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
+      {isOpen && tab === 'outline' && <OutlinePanel noteId={props.note?.id} noteTitle={props.note?.title || ''} wordCount={props.note?.wordCount || 0}
+        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} backlinks={EMPTY_BACKLINKS} onJumpHeading={props.onJumpHeading} onSelectNote={props.onSelectNote} hideBacklinks />}
+      {isOpen && tab === 'links' && <LinkList {...props} />}
+      {isOpen && tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>
   )
-}
+})

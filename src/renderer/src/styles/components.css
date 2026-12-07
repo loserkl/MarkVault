@@ -144,7 +144,7 @@
 .mv-menu-row:focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: -2px; background: var(--mv-bg-subtle); }
 .mv-menu-icon > svg { width: 14px; height: 14px; }
 .mv-keyboard-focus:not(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 1px; }
-.mv-library-list:focus-within [data-kb-cursor='true'] { box-shadow: inset 0 0 0 2px var(--mv-fill-accent); }
+.mv-library-list:focus-visible [data-kb-cursor='true'] { box-shadow: inset 0 0 0 2px var(--mv-fill-accent); }
 .mv-drag-count { position: fixed; top: -100px; left: 0; padding: 8px 12px; background: var(--mv-bg-elevated); border: 1px solid var(--mv-separator-strong); border-radius: var(--mv-radius-lg); color: var(--mv-text-primary); box-shadow: var(--mv-shadow-card); }
 html[data-widget='true'], html[data-widget='true'] body, html[data-widget='true'] #root,
 html[data-pin='true'], html[data-pin='true'] body, html[data-pin='true'] #root,

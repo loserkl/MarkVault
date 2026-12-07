@@ -108,6 +108,7 @@ CREATE TABLE IF NOT EXISTS reminders (
   updated_by TEXT NOT NULL DEFAULT ''
 );
 
+CREATE INDEX IF NOT EXISTS idx_notes_title_nocase ON notes(is_deleted, title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(is_deleted, is_done, remind_at);
 `
 
@@ -118,6 +119,11 @@ CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
   content_md,
   tags_text,
   tokenize = 'trigram'
+);
+
+CREATE TABLE IF NOT EXISTS note_fts_map (
+  note_id TEXT PRIMARY KEY,
+  fts_rowid INTEGER NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS sync_logs (
@@ -144,6 +150,7 @@ CREATE TABLE IF NOT EXISTS note_versions (
 );
 
 CREATE INDEX IF NOT EXISTS idx_note_versions_note ON note_versions(note_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_note_versions_created ON note_versions(created_at DESC);
 `
 
 export const VAULT_GITIGNORE_CONTENT = `# MarkVault local runtime files (never commit to Git)

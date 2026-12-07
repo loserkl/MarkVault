@@ -677,7 +677,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     className={`group h-8 px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-[var(--mv-dur-fast)] select-none ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
-                        : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
+                        : 'text-primary/90 hover:bg-subtle'
                     }`}
                   >
                     <button data-composite-row
@@ -740,46 +740,65 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   </div>
                 )}
 
-                <div className="mv-accordion" data-open={isExp} inert={!isExp}>
-                  <div className="mv-accordion-inner">
-                    <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
-                      {creatingParentId === folder.id && (
-                        <div className="flex items-center gap-1 py-0.5">
-                          <input
-                            autoFocus
-                            placeholder="子文件夹名称"
-                            value={newFolderName}
-                            onChange={(e) => setNewFolderName(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                              if (e.key === 'Enter') void submitCreateFolder()
-                              if (e.key === 'Escape') setCreatingParentId(undefined)
-                            }}
-                            className="flex-1 min-w-0 h-7 text-caption px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
-                          />
-                          <IconButton label="确认" onClick={() => void submitCreateFolder()}>
-                            <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                          </IconButton>
-                        </div>
-                      )}
+                {(isExp || creatingParentId === folder.id) && (
+                  <div className="mv-accordion" data-open={isExp}>
+                    <div className="mv-accordion-inner">
+                      <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
+                        {creatingParentId === folder.id && (
+                          <div className="flex items-center gap-1 py-0.5">
+                            <input
+                              autoFocus
+                              placeholder="子文件夹名称"
+                              value={newFolderName}
+                              onChange={(e) => setNewFolderName(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                                if (e.key === 'Enter') void submitCreateFolder()
+                                if (e.key === 'Escape') {
+                                  setCreatingParentId(undefined)
+                                  setNewFolderName('')
+                                }
+                              }}
+                              onBlur={(e) => {
+                                if (e.relatedTarget && e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) return
+                                if (newFolderName.trim()) void submitCreateFolder()
+                                else setCreatingParentId(undefined)
+                              }}
+                              className="flex-1 min-w-0 h-7 text-caption px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
+                            />
+                            <IconButton label="确认" onClick={() => void submitCreateFolder()}>
+                              <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
+                            </IconButton>
+                            <IconButton
+                              label="取消"
+                              onClick={() => {
+                                setCreatingParentId(undefined)
+                                setNewFolderName('')
+                              }}
+                            >
+                              <X className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.75} />
+                            </IconButton>
+                          </div>
+                        )}
 
-                      {renderTreeBranch(folder.id)}
+                        {isExp && renderTreeBranch(folder.id)}
 
-                      {folderNotes.map((n) => renderTreeNoteRow(n))}
+                        {isExp && folderNotes.map((n) => renderTreeNoteRow(n))}
 
-                      {isEmptyFolder && (
-                        <Button variant="plain" size="sm"
-                          type="button"
-                          onClick={() => onCreateNote(folder.id)}
-                          className="w-full"
-                        >
-                          <Plus className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                          <span>新建笔记</span>
-                        </Button>
-                      )}
+                        {isExp && isEmptyFolder && (
+                          <Button variant="plain" size="sm"
+                            type="button"
+                            onClick={() => onCreateNote(folder.id)}
+                            className="w-full"
+                          >
+                            <Plus className="w-3 h-3 shrink-0" strokeWidth={1.75} />
+                            <span>新建笔记</span>
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             )
           })}
@@ -875,7 +894,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </div>
             )}
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
-              <div className="mt-2.5 flex items-center justify-between gap-1 px-1 text-caption">
+              <div className="mt-2.5 flex items-center justify-between gap-1 px-3 pb-2 text-caption">
                 <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
                 <Button variant="link" size="sm" type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
                   {emptyingTrash ? '清空中…' : '清空废纸篓'}

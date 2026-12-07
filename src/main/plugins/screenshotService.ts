@@ -520,6 +520,7 @@ export class ScreenshotService {
     clipboardPinShortcutOk?: boolean
   }): void {
     let diskChanged = false
+    let statusChanged = false
     if (
       typeof patch.capturePinShortcut === 'string' &&
       patch.capturePinShortcut.trim() &&
@@ -536,16 +537,26 @@ export class ScreenshotService {
       this.config.clipboardPinShortcut = patch.clipboardPinShortcut.trim()
       diskChanged = true
     }
-    if (typeof patch.capturePinShortcutOk === 'boolean') {
+    if (
+      typeof patch.capturePinShortcutOk === 'boolean' &&
+      patch.capturePinShortcutOk !== this.capturePinShortcutOk
+    ) {
       this.capturePinShortcutOk = patch.capturePinShortcutOk
+      statusChanged = true
     }
-    if (typeof patch.clipboardPinShortcutOk === 'boolean') {
+    if (
+      typeof patch.clipboardPinShortcutOk === 'boolean' &&
+      patch.clipboardPinShortcutOk !== this.clipboardPinShortcutOk
+    ) {
       this.clipboardPinShortcutOk = patch.clipboardPinShortcutOk
+      statusChanged = true
     }
     if (diskChanged) {
       this.writeConfig()
     }
-    this.broadcastState()
+    if (diskChanged || statusChanged) {
+      this.broadcastState()
+    }
   }
 
   registerShortcuts(): void {
@@ -1410,7 +1421,9 @@ export class ScreenshotService {
       height: logicalH,
       createdAt
     })
-    this.broadcastState()
+    if (input.action !== 'pin') {
+      this.broadcastState()
+    }
 
     if (input.action === 'copy') {
       const ok = await this.copyDataUrlToClipboard(input.dataUrl)
@@ -1427,6 +1440,7 @@ export class ScreenshotService {
         dataUrl: input.dataUrl,
         width: logicalW,
         height: logicalH,
+        skipHistory: true,
         exactPosition: {
           x: Math.round(windowBounds.x + input.rect.x),
           y: Math.round(windowBounds.y + input.rect.y)
@@ -1682,6 +1696,7 @@ export class ScreenshotService {
     width?: number
     height?: number
     updatePinId?: string
+    skipHistory?: boolean
     exactPosition?: { x: number; y: number }
   }): PinnedScreenshotSummary | null {
     if (!input.dataUrl || !input.dataUrl.startsWith('data:image/')) return null
@@ -1803,18 +1818,19 @@ export class ScreenshotService {
       createdAt: Date.now()
     }
     this.pins.set(id, entry)
-    this.pushHistory({
-      id: `hist-${id}`,
-      dataUrl: input.dataUrl,
-      width: logicalW,
-      height: logicalH,
-      createdAt: entry.createdAt
-    })
+    if (!input.skipHistory) {
+      this.pushHistory({
+        id: `hist-${id}`,
+        dataUrl: input.dataUrl,
+        width: logicalW,
+        height: logicalH,
+        createdAt: entry.createdAt
+      })
+    }
 
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return
       win.showInactive()
-      this.broadcastState()
     })
 
     win.on('resized', () => {
@@ -1986,9 +2002,24 @@ export class ScreenshotService {
 
   async copyDataUrlToClipboard(dataUrl: string): Promise<boolean> {
     try {
-      const img = nativeImage.createFromBuffer(dataUrlToBuffer(dataUrl))
-      if (img.isEmpty()) return false
-      const pngBuf = img.toPNG()
+      const rawBuf = dataUrlToBuffer(dataUrl)
+      if (rawBuf.length === 0) return false
+      // Fast path: already PNG bytes — skip redundant decode + PNG re-encode!
+      const isPng =
+        dataUrl.startsWith('data:image/png;base64,') &&
+        rawBuf.length >= 8 &&
+        rawBuf[0] === 0x89 &&
+        rawBuf[1] === 0x50 &&
+        rawBuf[2] === 0x4e &&
+        rawBuf[3] === 0x47
+      let pngBuf: Buffer
+      if (isPng) {
+        pngBuf = rawBuf
+      } else {
+        const img = nativeImage.createFromBuffer(rawBuf)
+        if (img.isEmpty()) return false
+        pngBuf = img.toPNG()
+      }
       const blob = new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
       await clipboard.write([new ClipboardItem({ 'image/png': blob })])
       return true

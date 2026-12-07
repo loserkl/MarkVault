@@ -149,6 +149,12 @@ export function useCodeMirror(params: {
   const slashCmdsRef = useRef(slashCommands)
   slashCmdsRef.current = slashCommands
 
+  const cachedSourceLineNodesRef = useRef<{
+    container: HTMLElement | null
+    firstChild: ChildNode | null
+    items: Array<{ el: HTMLElement; line: number }>
+  }>({ container: null, firstChild: null, items: [] })
+
   const syncPreviewToEditorScroll = (view: EditorView) => {
     const previewEl = previewRef.current
     if (!previewEl) return
@@ -163,37 +169,51 @@ export function useCodeMirror(params: {
 
     const topBlock = view.lineBlockAtHeight(scroller.scrollTop)
     const topLine = view.state.doc.lineAt(topBlock.from).number - 1
-    const nodes = Array.from(previewEl.querySelectorAll<HTMLElement>('[data-source-line]'))
-    if (nodes.length === 0) {
+
+    const cache = cachedSourceLineNodesRef.current
+    if (cache.container !== previewEl || cache.firstChild !== previewEl.firstChild) {
+      const els = previewEl.querySelectorAll<HTMLElement>('[data-source-line]')
+      const items: Array<{ el: HTMLElement; line: number }> = []
+      for (let i = 0; i < els.length; i++) {
+        items.push({ el: els[i], line: parseInt(els[i].getAttribute('data-source-line') || '0', 10) })
+      }
+      cachedSourceLineNodesRef.current = {
+        container: previewEl,
+        firstChild: previewEl.firstChild,
+        items
+      }
+    }
+    const items = cachedSourceLineNodesRef.current.items
+    if (items.length === 0) {
       const ratio = scroller.scrollTop / maxEditorScroll
       previewEl.scrollTop = ratio * (previewEl.scrollHeight - previewEl.clientHeight)
       return
     }
 
-    let prevNode: HTMLElement | null = null
-    let prevLine = 0
-    let nextNode: HTMLElement | null = null
-    let nextLine = 0
-
-    for (const el of nodes) {
-      const l = parseInt(el.getAttribute('data-source-line') || '0', 10)
-      if (l <= topLine) {
-        prevNode = el
-        prevLine = l
+    // Binary search last element with line <= topLine
+    let lo = 0
+    let hi = items.length - 1
+    let idx = -1
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1
+      if (items[mid].line <= topLine) {
+        idx = mid
+        lo = mid + 1
       } else {
-        nextNode = el
-        nextLine = l
-        break
+        hi = mid - 1
       }
     }
 
-    if (prevNode && nextNode && nextLine > prevLine) {
-      const fraction = (topLine - prevLine) / (nextLine - prevLine)
+    const prevItem = idx >= 0 ? items[idx] : null
+    const nextItem = idx + 1 < items.length ? items[idx + 1] : null
+
+    if (prevItem && nextItem && nextItem.line > prevItem.line) {
+      const fraction = (topLine - prevItem.line) / (nextItem.line - prevItem.line)
       const targetTop =
-        prevNode.offsetTop + fraction * (nextNode.offsetTop - prevNode.offsetTop) - 24
+        prevItem.el.offsetTop + fraction * (nextItem.el.offsetTop - prevItem.el.offsetTop) - 24
       previewEl.scrollTop = Math.max(0, targetTop)
-    } else if (prevNode) {
-      previewEl.scrollTop = Math.max(0, prevNode.offsetTop - 24)
+    } else if (prevItem) {
+      previewEl.scrollTop = Math.max(0, prevItem.el.offsetTop - 24)
     } else {
       previewEl.scrollTop = 0
     }
@@ -260,6 +280,19 @@ export function useCodeMirror(params: {
     ])
 
     let pointerDragging = false
+    let emitTimer: number | null = null
+    let pendingEmitMd: string | null = null
+    const flushPendingEmit = () => {
+      if (emitTimer !== null) {
+        window.clearTimeout(emitTimer)
+        emitTimer = null
+      }
+      if (pendingEmitMd !== null) {
+        const md = pendingEmitMd
+        pendingEmitMd = null
+        onChangeRef.current(md)
+      }
+    }
 
     const computeSelectionBubble = (view: EditorView) => {
       if (pointerDragging || note.isDeleted) {
@@ -301,7 +334,9 @@ export function useCodeMirror(params: {
           if (update.docChanged) {
             const nextMd = update.state.doc.toString()
             lastEmittedMdRef.current = nextMd
-            onChangeRef.current(nextMd)
+            pendingEmitMd = nextMd
+            if (emitTimer !== null) window.clearTimeout(emitTimer)
+            emitTimer = window.setTimeout(flushPendingEmit, 160)
           }
 
           if (update.docChanged || update.selectionSet) {
@@ -464,6 +499,7 @@ export function useCodeMirror(params: {
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      flushPendingEmit()
       cancelAnimationFrame(restoreFrame)
       viewStates.current.set(note.id, { scrollTop: view.scrollDOM.scrollTop, anchor: view.state.selection.main.anchor, head: view.state.selection.main.head })
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf)

@@ -58,6 +58,8 @@ import {
 } from './editor/RichMarkdownEditor'
 import type { SelectionPluginOption } from './editor/SelectionBubble'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
+
+const codeCopyTimers = new WeakMap<HTMLButtonElement, number>()
 import type { PreviewPaneHandle } from './editor/PreviewPane'
 import type { AiSelectionContext } from './AiAssistantPanel'
 
@@ -486,7 +488,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   }, [focusTrigger, isRichMode])
 
   const headings = useMemo<TocHeading[]>(() => {
-    if (!note || !outlineEverOpened) return []
+    if (!note || !inspectorOpen || inspectorTab !== 'outline') return []
     if (viewMode === 'edit') {
       if (richHeadingsState.noteId === note.id) return richHeadingsState.items
       return extractHeadingsFromMarkdown(note.contentMd || '')
@@ -495,7 +497,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     return extractHeadingsFromMarkdown(note.contentMd || '')
   }, [
     note,
-    outlineEverOpened,
+    inspectorOpen,
+    inspectorTab,
     viewMode,
     richHeadingsState,
     previewHeadingsState
@@ -620,15 +623,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       if (copyBtn) {
         const encoded = copyBtn.getAttribute('data-copy-code')
         if (encoded) {
-          await navigator.clipboard.writeText(decodeURIComponent(encoded))
-          const prev = copyBtn.textContent
-          copyBtn.textContent = '已复制'
-          copyBtn.classList.add('copied')
-          setTimeout(() => {
-            if (!copyBtn.isConnected) return
-            copyBtn.textContent = prev || '复制'
-            copyBtn.classList.remove('copied')
-          }, 1600)
+          try {
+            await navigator.clipboard.writeText(decodeURIComponent(encoded))
+            const prevTimer = codeCopyTimers.get(copyBtn)
+            if (prevTimer !== undefined) window.clearTimeout(prevTimer)
+            copyBtn.textContent = '已复制'
+            copyBtn.classList.add('copied')
+            const timer = window.setTimeout(() => {
+              codeCopyTimers.delete(copyBtn)
+              if (!copyBtn.isConnected) return
+              copyBtn.textContent = '复制'
+              copyBtn.classList.remove('copied')
+            }, 1600)
+            codeCopyTimers.set(copyBtn, timer)
+          } catch {
+            onToast('复制代码失败，请重试', 'error')
+          }
         }
         return
       }
@@ -657,7 +667,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         if (src) setLightboxSrc(src)
       }
     },
-    [note, onChangeContent, onOpenWikiLink]
+    [note, onChangeContent, onOpenWikiLink, onToast]
   )
 
   const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
@@ -798,7 +808,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
-          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
+          <InspectorPanel open={inspectorOpen} note={note} folders={folders} tags={allTags} headings={headings}
             activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}

@@ -418,7 +418,10 @@ export class PluginStore {
     }
   }
 
+  private cachedPlugins: InstalledPluginRecord[] | null = null
+
   private writeStateFile(data: PluginStateFile): void {
+    this.cachedPlugins = null
     fs.mkdirSync(this.rootDir, { recursive: true })
     const tmp = `${this.statePath}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
@@ -464,6 +467,9 @@ export class PluginStore {
   }
 
   listPlugins(): InstalledPluginRecord[] {
+    if (this.cachedPlugins) {
+      return this.cachedPlugins.map((entry) => ({ ...entry }))
+    }
     const stateFile = this.readStateFile()
     const builtins: InstalledPluginRecord[] = BUILTIN_PLUGIN_MANIFESTS.map((manifest) => {
       const st = stateFile.states[manifest.id]
@@ -487,7 +493,8 @@ export class PluginStore {
       }
     })
 
-    return [...builtins, ...externals]
+    this.cachedPlugins = [...builtins, ...externals]
+    return this.cachedPlugins.map((entry) => ({ ...entry }))
   }
 
   setPluginState(
@@ -521,6 +528,7 @@ export class PluginStore {
     const tmp = `${filePath}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf8')
     fs.renameSync(tmp, filePath)
+    this.cachedPlugins = null
 
     const stateFile = this.readStateFile()
     stateFile.states[manifest.id] = { enabled: true, pinned: true }
@@ -672,6 +680,7 @@ export class PluginStore {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
     }
+    this.cachedPlugins = null
     const stateFile = this.readStateFile()
     if (stateFile.states[id]) {
       delete stateFile.states[id]

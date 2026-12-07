@@ -356,6 +356,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       else inputRef.current?.focus()
     } else if (!inPreview && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
+      pointerActiveRef.current = false
       setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
     } else if (event.key === 'Enter' && (event.target === inputRef.current || inPreview || mod) && row) {
       event.preventDefault()
@@ -363,6 +364,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     }
   }
 
+  const pointerActiveRef = useRef(true)
   const { present } = usePresence(open, 190)
   if (!present) return null
   const filters = [...parsed.tags.map((name) => `#${name}`), ...(parsed.folder ? [`/${parsed.folder}`] : []), ...[...parsed.flags].map((flag) => `is:${flag}`)]
@@ -396,21 +398,32 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[35%] flex-wrap gap-1 sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
-          {query && <IconButton label="清空输入" onClick={clearInput}><X size={14}/></IconButton>}
+          {query && (
+            <>
+              <Button variant="plain" size="xs" type="button" onClick={clearInput}>
+                清除
+              </Button>
+              <span aria-hidden="true" className="h-4 w-px shrink-0 bg-separator" />
+            </>
+          )}
           <CloseButton onClick={onClose} />
         </div>
-        <div className="flex h-8 shrink-0 items-center gap-1 border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
+        <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto mv-thin-scroll border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
           {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
         </div>
         <div className="flex min-h-0 flex-1">
-          <div ref={listRef} className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-2">
+          <div
+            ref={listRef}
+            onMouseMove={() => { pointerActiveRef.current = true }}
+            className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-2"
+          >
             {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <Button variant="link" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {rows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-subtle"
-                onMouseEnter={() => setActiveIndex(index)} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
+                onMouseEnter={() => { if (pointerActiveRef.current) setActiveIndex(index) }} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
                 <span className="shrink-0 text-accent">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={16}/> : item.kind === 'tag' ? <TagIcon size={16}/> : item.kind === 'create' ? <FilePlus2 size={16}/> : <FileText size={16}/>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>

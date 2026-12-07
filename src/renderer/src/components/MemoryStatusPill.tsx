@@ -5,6 +5,7 @@ const MemoryMonitorCard = lazy(() => import('./MemoryMonitorCard').then((module)
 
 interface MemoryStatusPillProps {
   onOpenStorageSettings?: () => void
+  tooltipSide?: 'top' | 'bottom'
 }
 
 function formatCompactMb(bytes: number): string {
@@ -17,7 +18,8 @@ function formatCompactMb(bytes: number): string {
  * - Right-click immediately executes 1-click deep memory release without opening any popup
  */
 export const MemoryStatusPill = React.memo(function MemoryStatusPill({
-  onOpenStorageSettings
+  onOpenStorageSettings,
+  tooltipSide = 'top'
 }: MemoryStatusPillProps) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [stats, setStats] = useState<AppMemoryStats | null>(null)
@@ -91,7 +93,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
 
   return (
     <>
-      <Tooltip label={`应用内存 ${label}（左键查看可视化监控 · 右键一键释放）`} side="top">
+      <Tooltip label={`应用内存 ${label}（左键查看可视化监控 · 右键一键释放）`} side={tooltipSide}>
         <Button
           variant="plain"
           size="xs"

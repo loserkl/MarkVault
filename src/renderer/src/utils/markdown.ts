@@ -17,6 +17,10 @@ import {
   renderMermaidBlocksInContainer,
   renderMermaidSvg
 } from './mermaidRenderer'
+import { BoundedCache } from './boundedCache'
+
+const hljsPreviewCache = new BoundedCache<string, string>(160, 1024 * 1024)
+const katexPreviewCache = new BoundedCache<string, string>(240, 512 * 1024)
 
 export type { TocHeading }
 export {
@@ -146,27 +150,40 @@ function mathPlugin(md: MarkdownIt): void {
 
   md.renderer.rules.math_block = (tokens, idx) => {
     const lineAttr = tokens[idx].map ? ` data-source-line="${tokens[idx].map![0]}"` : ''
+    const expr = tokens[idx].content
+    const cacheKey = `B:${expr}`
+    const cached = katexPreviewCache.get(cacheKey)
+    if (cached !== undefined) {
+      return `<div class="math-block"${lineAttr}>${cached}</div>\n`
+    }
     try {
-      const rendered = katex.renderToString(tokens[idx].content, {
+      const rendered = katex.renderToString(expr, {
         displayMode: true,
         throwOnError: false,
         strict: false
       })
+      katexPreviewCache.set(cacheKey, rendered, rendered.length * 2)
       return `<div class="math-block"${lineAttr}>${rendered}</div>\n`
     } catch {
-      return `<pre class="math-error"${lineAttr}>${md.utils.escapeHtml(tokens[idx].content)}</pre>\n`
+      return `<pre class="math-error"${lineAttr}>${md.utils.escapeHtml(expr)}</pre>\n`
     }
   }
 
   md.renderer.rules.math_inline = (tokens, idx) => {
+    const expr = tokens[idx].content
+    const cacheKey = `I:${expr}`
+    const cached = katexPreviewCache.get(cacheKey)
+    if (cached !== undefined) return cached
     try {
-      return katex.renderToString(tokens[idx].content, {
+      const rendered = katex.renderToString(expr, {
         displayMode: false,
         throwOnError: false,
         strict: false
       })
+      katexPreviewCache.set(cacheKey, rendered, rendered.length * 2)
+      return rendered
     } catch {
-      return `<code>${md.utils.escapeHtml(tokens[idx].content)}</code>`
+      return `<code>${md.utils.escapeHtml(expr)}</code>`
     }
   }
 }
@@ -383,10 +400,17 @@ function getPreviewMarkdownIt(): MarkdownIt {
 
     let highlighted = ''
     if (lang && hljs.getLanguage(lang)) {
-      try {
-        highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
-      } catch {
-        highlighted = md.utils.escapeHtml(code)
+      const cacheKey = `${lang}\u0000${code}`
+      const cached = hljsPreviewCache.get(cacheKey)
+      if (cached !== undefined) {
+        highlighted = cached
+      } else {
+        try {
+          highlighted = hljs.highlight(code, { language: lang, ignoreIllegals: true }).value
+          hljsPreviewCache.set(cacheKey, highlighted, highlighted.length * 2)
+        } catch {
+          highlighted = md.utils.escapeHtml(code)
+        }
       }
     } else {
       highlighted = md.utils.escapeHtml(code)
