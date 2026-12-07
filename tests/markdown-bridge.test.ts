@@ -57,7 +57,7 @@ const TestWikiLink = Node.create({
 })
 const TestImage = Image.extend({
   addAttributes() {
-    return { ...this.parent?.(), rawSrc: { default: null } }
+    return { ...this.parent?.(), rawSrc: { default: null }, alignment: { default: null } }
   }
 }).configure({ inline: true })
 const TestHeader = TableHeader.extend({
@@ -293,4 +293,18 @@ describe('Lossless Markdown <-> ProseMirror Bridge', () => {
       [3, '第二篇笔记', 'heading-0']
     ])
   })
+})
+
+it('preserves aligned image metadata and aliased wiki links in markdown', () => {
+  const doc = schema.node('doc', null, [schema.node('paragraph', null, [
+    schema.node('image', { src: 'assets/example.png', rawSrc: 'assets/example.png', alt: '示例', width: '75%', alignment: 'center' }),
+    schema.node('wikiLink', { title: '原笔记|别名' })
+  ])])
+  const md = serializeProseMirrorDocToMarkdown(doc)
+  expect(md).toContain('data-align="center"')
+  expect(md).toContain('[[原笔记|别名]]')
+  expect(markdownToTiptapHtml(md)).toContain('data-align="center"')
+  const { html } = renderMarkdownWithToc(md)
+  expect(html).toContain('data-align="center"')
+  expect(html).toContain('data-wikilink="原笔记">别名')
 })

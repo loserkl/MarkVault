@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Compartment, EditorState } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { getPref, usePref } from '../../utils/prefs'
+import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
@@ -11,7 +11,7 @@ import { GFM } from '@lezer/markdown'
 import { syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
-import type { SlashCommandItem } from './slashCommands'
+import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
 
 export interface SlashMenuState {
   from: number
@@ -341,15 +341,7 @@ export function useCodeMirror(params: {
             if (event.isComposing || event.keyCode === 229) return false
             const menu = slashMenuRef.current
             if (!menu) return false
-            const q = menu.query.trim().toLowerCase()
-            const list = q
-              ? slashCmdsRef.current.filter(
-                  (c) =>
-                    c.label.toLowerCase().includes(q) ||
-                    c.keywords.toLowerCase().includes(q) ||
-                    c.desc.toLowerCase().includes(q)
-                )
-              : slashCmdsRef.current
+            const list = groupSlashCommands(slashCmdsRef.current, menu.query, getPref('recentSlash')).flatMap((group) => group.commands)
             if (list.length === 0) {
               if (event.key === 'Escape') setSlashMenu(null)
               return false
@@ -374,6 +366,7 @@ export function useCodeMirror(params: {
               event.preventDefault()
               const chosen = list[Math.min(menu.activeIdx, list.length - 1)]
               if (chosen) {
+                rememberPrefItem('recentSlash', chosen.id, 3)
                 chosen.action(view, menu.from, view.state.selection.main.head)
                 setSlashMenu(null)
               }

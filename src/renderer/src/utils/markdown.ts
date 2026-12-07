@@ -208,8 +208,10 @@ function richInlinePlugin(md: MarkdownIt): void {
     return true
   })
   md.renderer.rules.wikilink = (tokens, idx) => {
-    const title = tokens[idx].content
-    return `<a href="#" class="md-wikilink" data-wikilink="${escapeAttr(title)}">${md.utils.escapeHtml(title)}</a>`
+    const [rawTitle, ...alias] = tokens[idx].content.split('|')
+    const title = rawTitle.trim()
+    const label = alias.join('|').trim() || title
+    return `<a href="#" class="md-wikilink" data-wikilink="${escapeAttr(title)}">${md.utils.escapeHtml(label)}</a>`
   }
 
   // ^superscript^

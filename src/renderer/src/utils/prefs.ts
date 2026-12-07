@@ -56,8 +56,8 @@ const readers = {
   paragraphFocus: enabled
 }
 
-type PrefKey = keyof typeof readers | `goal:${string}`
-type PrefValue<K extends PrefKey> = K extends keyof typeof readers ? ReturnType<(typeof readers)[K]> : number
+type PrefKey = keyof typeof readers | `goal:${string}` | `goalReached:${string}`
+type PrefValue<K extends PrefKey> = K extends keyof typeof readers ? ReturnType<(typeof readers)[K]> : K extends `goalReached:${string}` ? boolean : number
 const cache = new Map<PrefKey, { raw: string | null; value: unknown }>()
 const listeners = new Map<PrefKey, Set<() => void>>()
 const goalReader = number(1, Number.MAX_SAFE_INTEGER, 0)
@@ -67,7 +67,7 @@ export function getPref<K extends PrefKey>(key: K): PrefValue<K> {
     (key === 'showInspector' ? localStorage.getItem('mv:showOutline') : null)
   const cached = cache.get(key)
   if (cached?.raw === raw) return cached.value as PrefValue<K>
-  const value = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : goalReader)(raw)
+  const value = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : key.startsWith('goalReached:') ? enabled : goalReader)(raw)
   cache.set(key, { raw, value })
   return value as PrefValue<K>
 }

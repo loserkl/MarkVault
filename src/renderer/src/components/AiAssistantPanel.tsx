@@ -43,6 +43,7 @@ export interface AiSelectionTarget {
 }
 
 export interface AiAssistantPanelProps {
+  recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
   embedded?: boolean
   selectionRequest?: AiSelectionContext | null
@@ -402,6 +403,7 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
   embedded = false,
+  recipeRequest,
   selectionRequest,
   onClearSelectionRequest,
   onClose,
@@ -725,6 +727,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     }
     void sendPrompt(prompt, { promptLabel: `${recipe.label} · 《${note?.title || '当前笔记'}》` })
   }
+
+  const handledRecipe = useRef(0)
+  useEffect(() => {
+    if (!recipeRequest || recipeRequest.noteId !== note?.id || !aiConfig || handledRecipe.current === recipeRequest.id) return
+    handledRecipe.current = recipeRequest.id
+    const recipe = QUICK_RECIPES.find((entry) => entry.id === recipeRequest.recipe)
+    if (recipe) handleRecipeClick(recipe)
+  }, [recipeRequest, note?.id, aiConfig, handleRecipeClick])
 
   const handleClearChat = () => {
     if (activeReqIdRef.current) handleStop()

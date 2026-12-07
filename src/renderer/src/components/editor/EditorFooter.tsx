@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
+import { usePref } from '../../utils/prefs'
+import { useToast, Tooltip } from '../../ui'
 import { usePresence } from '../../hooks/usePresence'
 
 interface EditorFooterProps {
+  noteId: string
   wordCount: number
   contentMd?: string
   saving: boolean
@@ -22,6 +25,7 @@ const GOAL_OPTIONS = [0, 500, 1000, 2000, 3000]
 
 export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
   ({
+    noteId,
     wordCount,
     contentMd = '',
     saving,
@@ -37,13 +41,33 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
   }) => {
     const [statsOpen, setStatsOpen] = useState(false)
     const statsPresence = usePresence(statsOpen, 145)
-    const [wordGoal, setWordGoal] = useState<number>(
-      () => Number(localStorage.getItem('mv:wordGoal')) || 0
-    )
+    const [wordGoal, setWordGoal] = usePref(`goal:${noteId}`)
+    const [goalReached, setGoalReached] = usePref(`goalReached:${noteId}`)
+    const [selectedWords, setSelectedWords] = useState(0)
+    const toast = useToast()
+    useEffect(() => {
+      const onSelection = () => {
+        const selection = document.getSelection()
+        const element = selection?.anchorNode?.parentElement
+        const text = element?.closest('.mv-rich-prosemirror, .markdown-preview, .cm-content') ? selection?.toString().trim() ?? '' : ''
+        const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g)?.length ?? 0
+        const latin = text.replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ').trim().split(/\s+/).filter(Boolean).length
+        setSelectedWords(cjk + latin)
+      }
+      document.addEventListener('selectionchange', onSelection)
+      return () => document.removeEventListener('selectionchange', onSelection)
+    }, [noteId])
     const popRef = useRef<HTMLDivElement | null>(null)
 
     const readingMinutes = calculateReadingMinutes(wordCount)
     const goalPct = wordGoal > 0 ? Math.min(100, Math.round((wordCount / wordGoal) * 100)) : 0
+
+    useEffect(() => {
+      if (wordGoal > 0 && wordCount >= wordGoal && !goalReached) {
+        setGoalReached(true)
+        toast({ kind: 'success', message: '🎉 达成今日写作目标' })
+      }
+    }, [wordGoal, wordCount, goalReached, setGoalReached, toast])
 
     // Compute fine-grained stats ONLY when user opens the popover (zero typing overhead!)
     const detailStats = useMemo(() => {
@@ -81,7 +105,6 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
     const handleSelectGoal = (g: number) => {
       setWordGoal(g)
-      localStorage.setItem('mv:wordGoal', String(g))
     }
 
     return (
@@ -98,21 +121,14 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 : 'hover:bg-subtle hover:text-primary'
             }`}
           >
-            <span className="font-medium text-secondary">{wordCount.toLocaleString()} 字</span>
+            <span className="font-medium text-secondary">{selectedWords > 0 ? `已选 ${selectedWords.toLocaleString()} 字 / 共 ` : ''}{wordCount.toLocaleString()} 字</span>
             <span className="opacity-45">·</span>
             <span>约 {readingMinutes} 分钟阅读</span>
             {wordGoal > 0 && (
               <>
                 <span className="opacity-45">·</span>
                 <span className="inline-flex items-center gap-1.5">
-                  <span className="w-12 h-1.5 rounded-full bg-subtle overflow-hidden inline-block align-middle">
-                    <span
-                      style={{ width: `${goalPct}%` }}
-                      className={`block h-full rounded-full transition-all duration-300 ${
-                        goalPct >= 100 ? 'bg-success' : 'bg-accent'
-                      }`}
-                    />
-                  </span>
+                  <span className="mv-goal-ring" role="progressbar" aria-label="写作目标完成度" aria-valuemin={0} aria-valuemax={100} aria-valuenow={goalPct} style={{ '--goal-progress': `${goalPct}%` } as React.CSSProperties} />
                   <span className={goalPct >= 100 ? 'text-success font-medium' : 'text-accent font-medium'}>
                     {goalPct}%
                   </span>

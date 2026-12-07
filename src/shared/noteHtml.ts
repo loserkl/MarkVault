@@ -33,7 +33,7 @@ export function sanitizeNoteHtml(
       h4: ['id'],
       h5: ['id'],
       h6: ['id'],
-      img: ['src', 'alt', 'width', 'height', 'data-raw-src'],
+      img: ['src', 'alt', 'width', 'height', 'data-raw-src', 'data-align'],
       input: ['type', 'checked', 'disabled', 'id', 'data-task-index'],
       label: ['for'],
       li: ['data-type', 'data-checked'],
@@ -83,6 +83,7 @@ export function sanitizeNoteHtml(
         return { tagName: 'a', attribs: attrs }
       },
       img: (_tag, attrs) => {
+        if (!['left', 'center', 'right'].includes(attrs['data-align'] || '')) delete attrs['data-align']
         if (attrs.src) {
           const raw = attrs.src.trim()
           const src = options.resolveImageSrc

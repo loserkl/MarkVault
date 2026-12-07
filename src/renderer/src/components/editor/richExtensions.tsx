@@ -1,3 +1,4 @@
+import { TagPill } from '../../ui'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -36,7 +37,11 @@ import {
   Wand2,
   WrapText,
   CornerDownLeft,
-  Braces
+  Braces,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  FolderOpen
 } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
@@ -343,12 +348,12 @@ const createCodeBlockCardView = (
     }
 
     return (
-      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-[12px] border overflow-hidden">
+      <NodeViewWrapper className="mv-rich-code-card group relative my-4 rounded-[10px] border overflow-hidden">
         {/* Clean Modern IDE Header Bar */}
         <div
           contentEditable={false}
           onMouseDown={(e) => e.preventDefault()}
-          className="mv-rich-code-header h-9 flex items-center justify-between gap-2 px-3 border-b select-none"
+          className="mv-rich-code-header h-8 flex items-center justify-between gap-2 px-3 border-b select-none"
         >
           <div className="flex items-center gap-2 min-w-0">
             <DropdownSelect
@@ -424,6 +429,8 @@ const createCodeBlockCardView = (
 
             <button
               type="button"
+              aria-label={wordWrap ? '关闭自动换行' : '开启自动换行'}
+              aria-pressed={wordWrap}
               title={wordWrap ? '关闭自动换行' : '开启自动换行'}
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
@@ -441,6 +448,7 @@ const createCodeBlockCardView = (
 
             <button
               type="button"
+              aria-label="复制代码"
               title="复制代码"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleCopy}
@@ -1434,7 +1442,10 @@ export const DetailsBlockExtension = Node.create({
 
 const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<NodeViewProps> => {
   const WikiLinkView: React.FC<NodeViewProps> = ({ node }) => {
-    const title = String(node.attrs.title || '')
+    const rawTitle = String(node.attrs.title || '')
+    const [targetTitle, ...aliasParts] = rawTitle.split('|')
+    const title = targetTitle.trim()
+    const displayTitle = aliasParts.join('|').trim() || title
     const chipRef = useRef<HTMLSpanElement | null>(null)
     const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const mountedRef = useRef(true)
@@ -1444,6 +1455,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
       above: boolean
       loading: boolean
       preview: NoteSummary | null
+      folder?: string
     } | null>(null)
 
     useEffect(() => {
@@ -1469,13 +1481,26 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
         const el = chipRef.current
         if (!el || !mountedRef.current) return
         const rect = el.getBoundingClientRect()
-        const x = Math.max(156, Math.min(window.innerWidth - 156, rect.left + rect.width / 2))
+        const x = Math.max(168, Math.min(window.innerWidth - 168, rect.left + rect.width / 2))
         const above = rect.bottom + 150 > window.innerHeight && rect.top > 150
         const y = above ? rect.top - 8 : rect.bottom + 8
         setHoverCard({ x, y, above, loading: true, preview: null })
         void fetchWikiPreview(title).catch(() => null).then((preview) => {
           if (!mountedRef.current) return
           setHoverCard((prev) => (prev ? { ...prev, loading: false, preview } : null))
+          if (preview?.folderId) void window.api.listFolders().then((folders) => {
+            const labels: string[] = []
+            const visited = new Set<string>()
+            let id = preview.folderId
+            while (id && !visited.has(id)) {
+              visited.add(id)
+              const folder = folders.find((item) => item.id === id)
+              if (!folder) break
+              labels.unshift(folder.name)
+              id = folder.parentId
+            }
+            if (mountedRef.current) setHoverCard((previous) => previous?.preview?.id === preview.id ? { ...previous, folder: labels.join(' / ') } : previous)
+          }).catch(() => undefined)
         })
       }, 240)
     }
@@ -1488,6 +1513,13 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
       >
         <span
           ref={chipRef}
+          role="link"
+          tabIndex={0}
+          onFocus={handleMouseEnter}
+          onBlur={clearHover}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); clearHover(); onOpenWikiLink(title) }
+          }}
           onMouseEnter={handleMouseEnter}
           onMouseLeave={clearHover}
           onClick={(e: React.MouseEvent) => {
@@ -1500,7 +1532,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
           className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-sm bg-accent-soft text-accent text-footnote font-medium cursor-pointer hover:opacity-85 align-baseline select-none transition-opacity"
         >
           <FileSymlink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-          <span>{title}</span>
+          <span>{displayTitle}</span>
         </span>
         {hoverCard &&
           typeof document !== 'undefined' &&
@@ -1511,14 +1543,14 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                 top: `${hoverCard.y}px`,
                 transform: hoverCard.above ? 'translate(-50%, -100%)' : 'translateX(-50%)'
               }}
-              className="fixed z-[55] w-72 p-3 rounded-xl mv-glass border border-separator-strong pointer-events-none mv-animate-in"
+              className="fixed z-[55] w-[320px] p-3 rounded-xl mv-glass border border-separator-strong pointer-events-none mv-animate-in"
             >
               {hoverCard.loading ? (
                 <div className="text-caption text-tertiary">正在加载笔记预览…</div>
               ) : hoverCard.preview ? (
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <span className="text-footnote font-semibold text-primary line-clamp-1">
+                    <span className="text-[15px] font-semibold text-primary line-clamp-1">
                       {hoverCard.preview.title}
                     </span>
                     <span className="text-caption text-tertiary tabular-nums shrink-0">
@@ -1530,26 +1562,22 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                   </p>
                   <div className="pt-1 flex items-center justify-between gap-2 text-caption text-tertiary">
                     <span className="truncate">
-                      {formatRelativeTime(hoverCard.preview.updatedAt)}编辑
+                      {hoverCard.folder ? `${hoverCard.folder} · ` : ''}{formatRelativeTime(hoverCard.preview.updatedAt)}编辑
                     </span>
                     {hoverCard.preview.tags.length > 0 && (
                       <div className="flex items-center gap-1 shrink-0">
                         {hoverCard.preview.tags.slice(0, 2).map((t) => (
-                          <span
-                            key={t.id}
-                            className="px-1.5 py-0.25 rounded-sm bg-subtle text-secondary text-[10.5px]"
-                          >
-                            #{t.name}
-                          </span>
+                          <TagPill key={t.id} tag={t} />
                         ))}
                       </div>
                     )}
                   </div>
+                  <div className="border-t border-separator pt-2 text-caption text-tertiary">↵ 打开 · ⌘点击 在新标签页打开</div>
                 </div>
               ) : (
                 <div className="space-y-1">
                   <div className="text-footnote font-semibold text-primary truncate">{title}</div>
-                  <div className="text-caption text-accent">尚未创建 · 点击将自动新建该笔记</div>
+                  <div className="text-caption text-accent">笔记不存在 · 点击创建</div>
                 </div>
               )}
             </div>,
@@ -1610,7 +1638,7 @@ export function createWikiLinkExtension(onOpenWikiLink: (title: string) => void)
 
 // ==================== 7. Vault Image Card (Width Presets + Editable Caption) ====================
 
-const IMAGE_WIDTH_PRESETS = ['50%', '75%', '100%'] as const
+const IMAGE_WIDTH_PRESETS = [{ label: '小', value: '50%' }, { label: '中', value: '75%' }, { label: '大', value: '100%' }, { label: '原始', value: null }] as const
 
 function isAutoImageFilename(alt: string): boolean {
   const trimmed = alt.trim()
@@ -1641,7 +1669,8 @@ const createVaultImageView = (
     const widthAttr = sanitizeImageWidthAttr(
       typeof node.attrs.width === 'string' ? node.attrs.width : null
     )
-    const activeWidth = widthAttr || '100%'
+    const activeWidth = widthAttr
+    const alignment = ['left', 'center', 'right'].includes(node.attrs.alignment) ? node.attrs.alignment : null
     const isEditable = editor.isEditable
 
     const [editingCaption, setEditingCaption] = useState(false)
@@ -1672,7 +1701,8 @@ const createVaultImageView = (
       <NodeViewWrapper
         as="span"
         contentEditable={false}
-        style={widthAttr && widthAttr !== '100%' ? { width: widthAttr } : undefined}
+        style={widthAttr ? { width: widthAttr } : undefined}
+        data-align={alignment || undefined}
         className={`mv-rich-image-wrap group relative inline-block max-w-full my-2 align-middle ${
           selected ? 'ring-2 ring-accent rounded-xl' : ''
         }`}
@@ -1686,25 +1716,27 @@ const createVaultImageView = (
             onOpenImageLightbox(resolvedSrc)
           }}
           className={`${
-            widthAttr && widthAttr !== '100%' ? 'w-full' : 'max-w-full'
+            widthAttr ? 'w-full' : 'max-w-full'
           } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-sm transition-colors duration-200`}
         />
         <span
           onMouseDown={(e) => e.preventDefault()}
           className={`${
             selected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-          } absolute top-2 right-2 flex items-center gap-1 transition-opacity`}
+          } mv-image-tools absolute top-2 right-2 flex max-w-full flex-wrap justify-end items-center gap-1 transition-opacity`}
         >
           {isEditable && (
             <span className="inline-flex items-center p-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md shadow-sm">
-              {IMAGE_WIDTH_PRESETS.map((preset) => (
+              {IMAGE_WIDTH_PRESETS.map(({ label, value: preset }) => (
                 <button
-                  key={preset}
+                  key={label}
                   type="button"
-                  title={`图片宽度 ${preset}`}
+                  aria-label={`图片宽度 ${label}`}
+                  aria-pressed={activeWidth === preset}
+                  title={`图片宽度 ${label}`}
                   onClick={(e) => {
                     e.stopPropagation()
-                    updateAttributes({ width: preset === '100%' ? null : preset })
+                    updateAttributes({ width: preset })
                   }}
                   className={`px-1.5 py-0.5 rounded text-[11px] tabular-nums transition-colors ${
                     activeWidth === preset
@@ -1712,10 +1744,26 @@ const createVaultImageView = (
                       : 'text-hud-text/80 hover:text-white'
                   }`}
                 >
-                  {preset}
+                  {label}
                 </button>
               ))}
             </span>
+          )}
+          {isEditable && <span className="inline-flex rounded-md bg-hud text-hud-text p-0.5">
+            {(['left', 'center', 'right'] as const).map((value, index) => {
+              const Icon = [AlignLeft, AlignCenter, AlignRight][index]
+              return <button key={value} type="button" aria-label={['图片左对齐','图片居中','图片右对齐'][index]} aria-pressed={alignment === value}
+                className={`h-6 w-6 rounded-md grid place-items-center ${alignment === value ? 'bg-accent text-on-accent' : 'hover:bg-white/10'}`}
+                onClick={(event) => { event.stopPropagation(); updateAttributes({ alignment: alignment === value ? null : value }) }}><Icon size={14}/></button>
+            })}
+          </span>}
+          {isEditable && /^assets\//.test(rawSrc) && !rawSrc.split('/').some((part) => part === '..' || part === '.') && !rawSrc.includes('\\') && (
+            <button type="button" aria-label="在文件管理器中显示图片" title="在文件管理器中显示图片"
+              className="inline-flex h-7 items-center gap-1 rounded-md bg-hud px-1.5 text-hud-text"
+              onClick={(event) => {
+                event.stopPropagation()
+                void window.api.getAppConfig().then((config) => config.currentVaultPath ? window.api.showItemInFolder(`${config.currentVaultPath}/${rawSrc}`) : false).catch(() => undefined)
+              }}><FolderOpen size={13}/></button>
           )}
           {isEditable && (
             <button
@@ -1818,6 +1866,14 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
             stripVaultAssetPrefix(el.getAttribute('src') || ''),
           renderHTML: (attrs) =>
             attrs.rawSrc ? { 'data-raw-src': attrs.rawSrc } : {}
+        },
+        alignment: {
+          default: null,
+          parseHTML: (el) => {
+            const value = el.getAttribute('data-align')
+            return value && ['left', 'center', 'right'].includes(value) ? value : null
+          },
+          renderHTML: (attrs) => ['left', 'center', 'right'].includes(attrs.alignment) ? { 'data-align': attrs.alignment } : {}
         },
         width: {
           default: null,

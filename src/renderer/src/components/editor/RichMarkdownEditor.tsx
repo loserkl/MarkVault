@@ -41,9 +41,10 @@ import {
   AlignRight,
   FileSymlink,
   ChevronRight,
-  Replace
+  Replace,
+  Sparkles
 } from 'lucide-react'
-import { getPref, usePref } from '../../utils/prefs'
+import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import type { Note, NoteSummary } from '@shared/types'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
@@ -72,6 +73,9 @@ import {
 import type { TocHeading } from '../../utils/markdownLight'
 import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
+import { BlockHandle } from './BlockHandle'
+import { SlashMenu, filterSlashGroups } from './SlashMenu'
+import type { SlashRecipe } from './slashCommands'
 import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
 
 export interface SelectionAiPayload {
@@ -165,6 +169,7 @@ interface RichMarkdownEditorProps {
   onActiveFormatChange?: (state: ActiveFormatState) => void
   onActiveHeadingChange?: (index: number) => void
   onHeadingsChange?: (noteId: string, headings: TocHeading[]) => void
+  onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -285,6 +290,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       onActiveFormatChange,
       onActiveHeadingChange,
       onHeadingsChange,
+      onAiRecipe,
       onAskAiWithSelection,
       onToast
     },
@@ -1371,6 +1377,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
       }
       return [
+        { id: 'paragraph', label: '正文', desc: '普通文本段落', keywords: 'paragraph text', icon: <AlignLeft size={16}/>, run: () => { editor.chain().focus().setParagraph().run() } },
+        { id: 'wikilink', label: '双链笔记', desc: '关联仓库中的其他笔记', keywords: 'wiki link', icon: <FileSymlink size={16}/>, run: () => {
+          ensureWikiCandidates(); setWikiInput(''); setWikiPromptIdx(0); setWikiPromptOpen(true)
+        } },
+        { id: 'toc', label: '目录 TOC', desc: '从当前标题生成目录', keywords: 'toc 目录', icon: <List size={16}/>, run: () => {
+          const items = collectLiveDocHeadings(editor.state.doc).headings
+          const md = '## 目录\n\n' + items.map((heading) => `- ${heading.text}`).join('\n')
+          editor.chain().focus().insertContent(markdownToTiptapHtml(md)).run()
+        } },
+        ...((onAiRecipe ? [
+          { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
+        ] : []) as Array<{ id: SlashRecipe; label: string }>).map(({ id, label }) => ({
+          id: `ai-${id}`, label, desc: '在 AI 检查器中执行', keywords: 'ai', icon: <Sparkles size={16}/>, run: () => onAiRecipe?.(id)
+        })),
         {
           id: 'h1',
           label: '一级标题',
@@ -1533,19 +1553,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
           run: () => editor.chain().focus().insertContent(nowStr()).run()
         }
       ]
-    }, [editor, onPickImage])
+    }, [editor, onPickImage, onAiRecipe, ensureWikiCandidates])
 
-    const filteredSlashItems = useMemo(() => {
-      if (!slashMenu) return []
-      const q = slashMenu.query.trim().toLowerCase()
-      if (!q) return slashItems
-      return slashItems.filter(
-        (c) =>
-          c.label.toLowerCase().includes(q) ||
-          c.keywords.toLowerCase().includes(q) ||
-          c.desc.toLowerCase().includes(q)
-      )
-    }, [slashMenu, slashItems])
+    const slashGroups = useMemo(() => slashMenu ? filterSlashGroups(slashItems, slashMenu.query) : [], [slashMenu, slashItems])
+    const filteredSlashItems = useMemo(() => slashGroups.flatMap((group) => group.commands), [slashGroups])
 
     const filteredSlashRef = useRef(filteredSlashItems)
     filteredSlashRef.current = filteredSlashItems
@@ -1554,6 +1565,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       (item: RichSlashItem) => {
         const menu = slashMenuRef.current
         if (!editor || !menu) return
+        rememberPrefItem('recentSlash', item.id, 3)
         editor.chain().focus().deleteRange({ from: menu.from, to: menu.to }).run()
         setSlashMenu(null)
         item.run()
@@ -1568,7 +1580,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         if (e.isComposing || e.keyCode === 229) return
         const list = filteredSlashRef.current
         if (list.length === 0) {
-          if (e.key === 'Escape') setSlashMenu(null)
+          if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setSlashMenu(null) }
           return
         }
         if (e.key === 'ArrowDown') {
@@ -1628,8 +1640,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             summary: n.summary || '（空白笔记）'
           }))
 
-        const exactExists = ranked.some((n) => n.title.trim().toLowerCase() === q)
-        if (rawQuery.trim() && !exactExists) {
+        if (rawQuery.trim()) {
           items.push({
             title: rawQuery.trim(),
             summary: '新建并链接这篇双链笔记',
@@ -1918,11 +1929,6 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       }
       setLinkPopover(null)
     }
-
-    const clampedSlashIdx =
-      slashMenu && filteredSlashItems.length > 0
-        ? Math.min(slashMenu.activeIdx, filteredSlashItems.length - 1)
-        : 0
 
     const clampedWikiIdx =
       wikiMenu && filteredWikiItems.length > 0
@@ -2343,57 +2349,10 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               document.body
             )}
 
-          {/* Slash Command Menu Portal (z-50) */}
-          {slashMenu &&
-            filteredSlashItems.length > 0 &&
-            createPortal(
-              <div
-                ref={slashMenuElRef}
-                style={{ left: `${slashMenu.x}px`, top: `${slashMenu.y}px` }}
-                onMouseDown={(e) => {
-                  e.preventDefault()
-                  e.stopPropagation()
-                }}
-                onClick={(e) => e.stopPropagation()}
-                className="fixed z-[50] w-64 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
-              >
-                <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
-                  <span>插入内容块</span>
-                  <span className="font-mono text-tertiary">↑↓ · ↵</span>
-                </div>
-                {filteredSlashItems.map((cmd, idx) => {
-                  const isActive = idx === clampedSlashIdx
-                  return (
-                    <button
-                      key={cmd.id}
-                      type="button"
-                      onMouseEnter={() =>
-                        setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))
-                      }
-                      onClick={() => executeSlashItem(cmd)}
-                      className={`w-full flex items-center gap-2.5 px-2 py-1.5 rounded-md text-left transition-colors ${
-                        isActive ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
-                      }`}
-                    >
-                      <span
-                        className={`w-7 h-7 rounded-sm flex items-center justify-center shrink-0 transition-colors ${
-                          isActive ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'
-                        }`}
-                      >
-                        {cmd.icon}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-body font-medium truncate">{cmd.label}</span>
-                        <span className="block text-caption text-secondary truncate">
-                          {cmd.desc}
-                        </span>
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>,
-              document.body
-            )}
+          <BlockHandle editor={editor} disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)} />
+          <SlashMenu menu={slashMenu} groups={slashGroups} menuRef={slashMenuElRef}
+            renderIcon={(command) => command.icon} onSelect={executeSlashItem}
+            onHoverIdx={(index) => setSlashMenu((previous) => previous ? { ...previous, activeIdx: index } : null)} />
 
           {/* Floating `[[` WikiLink Autocomplete Menu Portal (z-51) */}
           {wikiMenu &&
@@ -2445,7 +2404,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="block text-body font-medium truncate">
-                          {item.isNew ? `创建「${item.title}」` : item.title}
+                          {item.isNew ? `+ 新建「${item.title}」` : item.title}
                         </span>
                         <span className="block text-caption text-secondary truncate">
                           {item.summary}

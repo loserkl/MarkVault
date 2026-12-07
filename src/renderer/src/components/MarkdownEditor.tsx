@@ -39,6 +39,7 @@ import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './edito
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
 import { FormatBar } from './editor/FormatBar'
 import type { TocHeading } from './editor/OutlinePanel'
+import type { SlashRecipe } from './editor/slashCommands'
 import { InspectorPanel } from './editor/InspectorPanel'
 import { EditorFooter } from './editor/EditorFooter'
 import { commitFocusedNodeViewDraft } from './editor/nodeViewDraft'
@@ -184,6 +185,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [tagHighlightIdx, setTagHighlightIdx] = useState(0)
   const [aiEverOpened, setAiEverOpened] = useState(Boolean(showAiPanel))
   const [aiSelectionRequest, setAiSelectionRequest] = useState<AiSelectionContext | null>(null)
+  const [aiRecipeRequest, setAiRecipeRequest] = useState<{ id: number; noteId: string; recipe: SlashRecipe } | null>(null)
+  const aiRecipeSeq = useRef(0)
+  const handleAiRecipe = useCallback((recipe: SlashRecipe) => {
+    if (!note || note.isDeleted) return
+    setAiSelectionRequest(null)
+    setAiRecipeRequest({ id: ++aiRecipeSeq.current, noteId: note.id, recipe })
+    onOpenAiPanel?.()
+  }, [note?.id, note?.isDeleted, onOpenAiPanel])
   const aiSelectionSeqRef = useRef(0)
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
@@ -601,7 +610,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<div className="h-full bg-window" />}>
-                <AiAssistantPanel embedded note={note} selectionRequest={aiSelectionRequest}
+                <AiAssistantPanel embedded note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)} onClose={() => setInspectorOpen(false)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {
@@ -1085,6 +1094,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 onPickImage={() => void handlePickImage()}
                 onOpenTableModal={() => setTableModalOpen(true)}
                 onActiveFormatChange={setActiveFormat}
+                onAiRecipe={handleAiRecipe}
                 onAskAiWithSelection={(payload) => handleAskAiWithSelection('rich', payload)}
                 onToast={onToast}
               />
@@ -1100,6 +1110,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   onOpenTableModal={() => setTableModalOpen(true)}
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
+                  onAiRecipe={handleAiRecipe}
                   onAskAiWithSelection={(payload) => handleAskAiWithSelection('split', payload)}
                   onToast={onToast}
                 />
@@ -1137,6 +1148,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       </div>
 
       <EditorFooter
+        noteId={note.id}
         wordCount={note.wordCount}
         contentMd={note.contentMd}
         saving={saving}

@@ -915,6 +915,8 @@ export const UnifiedBlockKeymapExtension = Extension.create({
         return false
       },
       'Mod-Enter': () => handleContainerModEnter(this.editor),
+      'Mod-Shift-ArrowUp': () => moveCurrentBlock(this.editor, 'up'),
+      'Mod-Shift-ArrowDown': () => moveCurrentBlock(this.editor, 'down'),
       'Alt-ArrowUp': () => moveCurrentBlock(this.editor, 'up'),
       'Alt-ArrowDown': () => moveCurrentBlock(this.editor, 'down'),
       Backspace: () => {

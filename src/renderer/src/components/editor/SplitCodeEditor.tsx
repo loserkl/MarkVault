@@ -5,8 +5,9 @@ import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
 import { SelectionBubble, type SelectionAiAction } from './SelectionBubble'
 import type { SelectionAiPayload } from './RichMarkdownEditor'
-import { SlashMenu } from './SlashMenu'
-import { createSlashCommands, type SlashCommandItem } from './slashCommands'
+import { rememberPrefItem } from '../../utils/prefs'
+import { SlashMenu, filterSlashGroups } from './SlashMenu'
+import { createSlashCommands, type SlashCommandItem, type SlashRecipe } from './slashCommands'
 import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
 
 export interface SplitCodeEditorHandle {
@@ -28,6 +29,7 @@ interface SplitCodeEditorProps {
   onOpenTableModal: () => void
   onPickImage: (replaceFrom?: number, replaceTo?: number) => void
   onChangeContent: (contentMd: string) => void
+  onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -41,6 +43,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onOpenTableModal,
       onPickImage,
       onChangeContent,
+      onAiRecipe,
       onAskAiWithSelection,
       onToast
     },
@@ -52,11 +55,14 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
     const onPickImageRef = useRef(onPickImage)
     onPickImageRef.current = onPickImage
 
+    const aiRecipeRef = useRef(onAiRecipe)
+    aiRecipeRef.current = onAiRecipe
     const slashCommands = useMemo(
       () =>
         createSlashCommands({
           onOpenTableModal: () => onOpenTableModalRef.current(),
-          onPickImage: (f, t) => onPickImageRef.current(f, t)
+          onPickImage: (f, t) => onPickImageRef.current(f, t),
+          onAiRecipe: (recipe) => aiRecipeRef.current?.(recipe)
         }),
       []
     )
@@ -73,17 +79,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onToast
     })
 
-    const filteredSlashCommands = useMemo(() => {
-      if (!slashMenu) return []
-      const q = slashMenu.query.trim().toLowerCase()
-      if (!q) return slashCommands
-      return slashCommands.filter(
-        (c) =>
-          c.label.toLowerCase().includes(q) ||
-          c.keywords.toLowerCase().includes(q) ||
-          c.desc.toLowerCase().includes(q)
-      )
-    }, [slashMenu, slashCommands])
+    const slashGroups = useMemo(() => slashMenu ? filterSlashGroups(slashCommands, slashMenu.query) : [], [slashMenu, slashCommands])
 
     const cmWrap = (before: string, after = '', placeholderText = '') => {
       if (!viewRef.current) return
@@ -104,6 +100,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
     const executeSlashCommand = (cmd: SlashCommandItem) => {
       const view = viewRef.current
       if (!view || !slashMenu) return
+      rememberPrefItem('recentSlash', cmd.id, 3)
       cmd.action(view, slashMenu.from, view.state.selection.main.head)
       setSlashMenu(null)
       view.focus()
@@ -183,7 +180,8 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
         />
         <SlashMenu
           menu={slashMenu}
-          commands={filteredSlashCommands}
+          groups={slashGroups}
+          renderIcon={(cmd) => <cmd.icon className="w-4 h-4" strokeWidth={1.75} />}
           onSelect={executeSlashCommand}
           onHoverIdx={(idx) =>
             setSlashMenu((prev) => (prev ? { ...prev, activeIdx: idx } : null))

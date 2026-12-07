@@ -11,6 +11,7 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
+import { Tooltip } from '../../ui'
 import type { SelectionBubbleState } from './useCodeMirror'
 import type { ActiveFormatState } from './RichMarkdownEditor'
 
@@ -47,9 +48,8 @@ const BubbleBtn: React.FC<{
   onClick: () => void
   children: React.ReactNode
 }> = ({ label, active, onClick, children }) => (
-  <button
+  <Tooltip label={label}><button
     type="button"
-    title={label}
     aria-label={label}
     onClick={onClick}
     className={`w-7 h-7 rounded-md transition-colors flex items-center justify-center ${
@@ -59,7 +59,7 @@ const BubbleBtn: React.FC<{
     }`}
   >
     {children}
-  </button>
+  </button></Tooltip>
 )
 
 export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
@@ -97,7 +97,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[50] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-[50] px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center gap-0.5 select-none mv-animate-in"
     >
       {aiMode && onAiAction ? (
         <>

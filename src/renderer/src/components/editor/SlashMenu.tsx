@@ -1,64 +1,51 @@
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import type { SlashCommandItem } from './slashCommands'
+import { type SlashMetadata, groupSlashCommands, slashHints } from './slashCommands'
+import { getPref } from '../../utils/prefs'
 import type { SlashMenuState } from './useCodeMirror'
 
-interface SlashMenuProps {
+interface SlashMenuProps<T extends SlashMetadata> {
   menu: SlashMenuState | null
-  commands: SlashCommandItem[]
-  onSelect: (cmd: SlashCommandItem) => void
+  groups: Array<{ title: string; commands: T[] }>
+  onSelect: (cmd: T) => void
   onHoverIdx: (idx: number) => void
+  renderIcon: (cmd: T) => React.ReactNode
+  menuRef?: React.Ref<HTMLDivElement>
 }
 
-export const SlashMenu: React.FC<SlashMenuProps> = ({ menu, commands, onSelect, onHoverIdx }) => {
-  if (!menu || commands.length === 0) return null
-
-  const activeIdx = Math.min(menu.activeIdx, commands.length - 1)
-
+export function SlashMenu<T extends SlashMetadata>({ menu, groups, onSelect, onHoverIdx, renderIcon, menuRef }: SlashMenuProps<T>) {
+  const activeRef = useRef<HTMLButtonElement | null>(null)
+  const items = groups.flatMap((group) => group.commands)
+  const activeIdx = menu ? Math.min(menu.activeIdx, items.length - 1) : -1
+  useEffect(() => {
+    activeRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [activeIdx])
+  if (!menu) return null
+  let index = -1
   return createPortal(
-    <div
-      style={{ left: `${menu.x}px`, top: `${menu.y}px` }}
-      className="fixed z-[50] w-[268px] max-h-72 overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 mv-animate-in"
-    >
-      <div className="px-2.5 pt-1 pb-1.5 text-caption font-medium text-tertiary flex items-center justify-between select-none">
-        <span>插入内容块</span>
-        <span className="font-mono text-[10px]">↑↓ · ↵</span>
-      </div>
-      {commands.map((cmd, idx) => {
-        const Icon = cmd.icon
-        const active = idx === activeIdx
-        return (
-          <button
-            key={cmd.id}
-            type="button"
-            onMouseDown={(e) => {
-              e.preventDefault()
-              onSelect(cmd)
-            }}
-            onMouseEnter={() => onHoverIdx(idx)}
-            className={`w-full text-left px-2 py-1.5 rounded-lg flex items-center gap-2.5 transition-colors ${
-              active ? 'bg-selected text-primary' : 'text-primary hover:bg-subtle'
-            }`}
-          >
-            <span
-              className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                active
-                  ? 'bg-accent-soft text-accent border border-accent/20'
-                  : 'bg-subtle text-secondary border border-separator/80'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="text-body font-medium truncate leading-snug">{cmd.label}</div>
-              <div className="text-caption truncate leading-snug text-secondary">
-                {cmd.desc}
-              </div>
-            </div>
+    <div ref={menuRef} role="listbox" aria-label="插入内容块" style={{
+      left: Math.max(8, Math.min(menu.x, window.innerWidth - 328)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 385))
+    }}
+      onMouseDown={(event) => { event.preventDefault(); event.stopPropagation() }} onClick={(event) => event.stopPropagation()}
+      className="mv-slash-menu fixed z-[58] max-h-[380px] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in">
+      {!items.length && <div className="px-3 py-4 text-body text-tertiary">没有匹配的命令</div>}
+      {groups.map((group) => <section key={group.title}>
+        <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{group.title}</h3>
+        {group.commands.map((cmd) => {
+          const idx = ++index
+          const active = idx === activeIdx
+          return <button key={cmd.id} ref={active ? activeRef : null} type="button" role="option" aria-selected={active}
+            onClick={() => onSelect(cmd)} onMouseEnter={() => onHoverIdx(idx)} className={`mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left hover:bg-subtle ${active ? 'bg-selected' : ''}`}>
+            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${active ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'}`}>{renderIcon(cmd)}</span>
+            <span className="min-w-0 flex-1"><span className="block truncate text-body font-medium">{cmd.label}</span><span className="block truncate text-caption text-tertiary">{cmd.desc}</span></span>
+            {slashHints[cmd.id] && <span className="shrink-0 font-mono text-caption text-tertiary">{slashHints[cmd.id]}</span>}
           </button>
-        )
-      })}
-    </div>,
-    document.body
+        })}
+      </section>)}
+    </div>, document.body
   )
+}
+
+export function filterSlashGroups<T extends SlashMetadata>(commands: T[], query: string) {
+  return groupSlashCommands(commands, query, getPref('recentSlash'))
 }

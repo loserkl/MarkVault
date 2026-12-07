@@ -530,10 +530,13 @@ function serializeInline(parent: PMNode, inTableCell = false, singleLine = false
         const rawAlt = String(child.attrs.alt || '')
         const rawWidth = typeof child.attrs.width === 'string' ? child.attrs.width.trim() : ''
         const hasCustomWidth =
-          Boolean(rawWidth) && rawWidth !== '100%' && /^\d{1,4}(?:%|px)$/.test(rawWidth)
-        if (hasCustomWidth) {
+          Boolean(rawWidth) && /^\d{1,4}(?:%|px)$/.test(rawWidth)
+        const alignment = ['left', 'center', 'right'].includes(child.attrs.alignment) ? String(child.attrs.alignment) : ''
+        if (hasCustomWidth || alignment) {
           const titleAttr = child.attrs.title ? ` title="${escapeHtml(String(child.attrs.title))}"` : ''
-          out += `<img src="${escapeHtml(rawSrc)}" alt="${escapeHtml(rawAlt)}" width="${escapeHtml(rawWidth)}"${titleAttr} />`
+          const widthAttr = hasCustomWidth ? ` width="${escapeHtml(rawWidth)}"` : ''
+          const alignAttr = alignment ? ` data-align="${alignment}"` : ''
+          out += `<img src="${escapeHtml(rawSrc)}" alt="${escapeHtml(rawAlt)}"${widthAttr}${alignAttr}${titleAttr} />`
         } else {
           const alt = rawAlt.replace(/\]/g, '\\]')
           const title = child.attrs.title ? ` "${String(child.attrs.title)}"` : ''

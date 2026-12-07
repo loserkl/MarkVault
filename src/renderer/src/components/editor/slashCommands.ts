@@ -13,14 +13,76 @@ import {
   ChevronsUpDown,
   FileSymlink,
   Image as ImageIcon,
-  Calendar
+  Calendar,
+  Pilcrow,
+  Quote,
+  List,
+  ListOrdered,
+  Minus,
+  ListTree,
+  Sparkles
 } from 'lucide-react'
 
-export interface SlashCommandItem {
+export type SlashRecipe = 'continue' | 'summary' | 'tasks'
+
+export interface SlashMetadata {
   id: string
   label: string
-  keywords: string
   desc: string
+  keywords: string | readonly string[]
+}
+
+const slashGroups = [
+  { title: '基础', ids: ['paragraph', 'h1', 'h2', 'h3', 'quote', 'hr'] },
+  { title: '列表', ids: ['ul', 'ol', 'todo'] },
+  { title: '媒体', ids: ['image', 'table', 'code'] },
+  { title: '高级', ids: ['callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc'] },
+  { title: 'AI', ids: ['ai-continue', 'ai-summary', 'ai-tasks'] }
+] as const
+
+const aliases: Record<string, string> = {
+  paragraph: 'zw zhengwen text body', h1: 'yjbt bt', h2: 'ejbt bt', h3: 'sjbt bt',
+  quote: 'yy yinyong', hr: 'fgx divider', ul: 'wxlb lb', ol: 'yxlb lb',
+  todo: 'db dbqd', image: 'tp tupian', table: 'bg biaoge', code: 'dm daima',
+  callout: 'ts tskp', math: 'gs sxgs', mermaid: 'lct', details: 'zd zdxqk',
+  wikilink: 'sl shuanglian', date: 'rq sj rq sj', toc: 'ml mulu',
+  'ai-continue': 'xx xuxie', 'ai-summary': 'zy zongjie', 'ai-tasks': 'tqdb'
+}
+
+export const slashHints: Record<string, string> = {
+  h1: '#', h2: '##', h3: '###', quote: '>', hr: '---', ul: '-', ol: '1.',
+  todo: '- [ ]', code: '```', image: '![]()', wikilink: '[[ ]]', math: '$$', toc: '## 目录'
+}
+
+export function matchSlashCommand(query: string, command: SlashMetadata): boolean {
+  const lower = query.trim().toLocaleLowerCase()
+  if (!lower) return true
+  const values = [command.label, command.desc, ...(typeof command.keywords === 'string' ? command.keywords.split(/\s+/) : command.keywords), aliases[command.id] ?? '']
+  return lower.split(/\s+/).every((word) => values.some((value) => value.toLocaleLowerCase().includes(word)))
+}
+
+export function groupSlashCommands<T extends SlashMetadata>(commands: T[], query: string, recent: readonly string[]): Array<{ title: string; commands: T[] }> {
+  const matching = commands.filter((command) => matchSlashCommand(query, command))
+  const groups: Array<{ title: string; commands: T[] }> = []
+  const used = new Set<string>()
+  if (!query.trim()) {
+    const items = recent.slice(0, 3).map((id) => matching.find((command) => command.id === id)).filter((command): command is T => !!command)
+    if (items.length) groups.push({ title: '最近使用', commands: items })
+    items.forEach((command) => used.add(command.id))
+  }
+  for (const group of slashGroups) {
+    const items = group.ids.map((id) => matching.find((command) => command.id === id && !used.has(id))).filter((command): command is T => !!command)
+    if (items.length) groups.push({ title: group.title, commands: items })
+    items.forEach((command) => used.add(command.id))
+  }
+  const remaining = matching.filter((command) => !used.has(command.id))
+  if (remaining.length) groups.push({ title: '其他', commands: remaining })
+  return groups
+}
+
+export interface SlashCommandItem extends SlashMetadata {
+  id: string
+  label: string
   icon: React.FC<{ className?: string; strokeWidth?: number }>
   action: (view: EditorView, from: number, to: number) => void
 }
@@ -28,8 +90,35 @@ export interface SlashCommandItem {
 export function createSlashCommands(callbacks: {
   onOpenTableModal: () => void
   onPickImage: (from: number, to: number) => void
+  onAiRecipe?: (recipe: SlashRecipe) => void
 }): SlashCommandItem[] {
+  const simple = (id: string, label: string, keywords: string, desc: string, icon: SlashCommandItem['icon'], text: string): SlashCommandItem => ({
+    id, label, keywords, desc, icon,
+    action: (view, from, to) => view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+  })
   return [
+    simple('paragraph', '正文', 'paragraph text', '普通文本段落', Pilcrow, ''),
+    simple('quote', '引用块', 'quote 引用', '引用段落', Quote, '> '),
+    simple('hr', '分割线', 'divider', '插入水平分割线', Minus, '---\n'),
+    simple('ul', '无序列表', 'bullet list', '项目符号列表', List, '- '),
+    simple('ol', '有序列表', 'ordered list', '数字编号列表', ListOrdered, '1. '),
+    {
+      id: 'toc', label: '目录 TOC', keywords: 'toc 目录', desc: '从当前笔记标题生成目录', icon: ListTree,
+      action: (view, from, to) => {
+        const lines = view.state.doc.toString().split('\n').filter((line) => /^#{1,6}\s+/.test(line))
+        const text = '## 目录\n\n' + lines.map((line) => '- ' + line.replace(/^#+\s+/, '')).join('\n') + '\n'
+        view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+      }
+    },
+    ...(callbacks.onAiRecipe ? ([
+      { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
+    ] as const).map(({ id, label }): SlashCommandItem => ({
+      id: `ai-${id}`, label, keywords: 'ai', desc: '在 AI 检查器中执行', icon: Sparkles,
+      action: (view, from, to) => {
+        view.dispatch({ changes: { from, to, insert: '' } })
+        callbacks.onAiRecipe?.(id)
+      }
+    })) : []),
     {
       id: 'h1',
       label: '一级标题',
