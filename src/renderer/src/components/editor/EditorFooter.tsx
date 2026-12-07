@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
+import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
+import { FocusTimerPill } from './FocusTimerPill'
 import { usePref } from '../../utils/prefs'
 import { useToast, Tooltip } from '../../ui'
 import { usePresence } from '../../hooks/usePresence'
 
 interface EditorFooterProps {
+  focusMode?: boolean
+  onToggleFocus?: () => void
+  syncControl?: React.ReactNode
   noteId: string
   wordCount: number
   contentMd?: string
@@ -25,6 +29,9 @@ const GOAL_OPTIONS = [0, 500, 1000, 2000, 3000]
 
 export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
   ({
+    focusMode = false,
+    onToggleFocus,
+    syncControl,
     noteId,
     wordCount,
     contentMd = '',
@@ -211,7 +218,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
         {/* Right: Active Writing Aids + Quick Reminder + Focus Mode + Save Status */}
         <div className="mv-editor-footer-actions flex items-center gap-1.5">
-          {typewriterMode && onToggleTypewriter && (
+          {!focusMode && typewriterMode && onToggleTypewriter && (
             <button
               type="button"
               onClick={onToggleTypewriter}
@@ -222,7 +229,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <span className="mv-footer-action-label hidden md:inline">打字机</span>
             </button>
           )}
-          {paragraphFocus && onToggleParagraphFocus && (
+          {!focusMode && paragraphFocus && onToggleParagraphFocus && (
             <button
               type="button"
               onClick={onToggleParagraphFocus}
@@ -233,7 +240,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
             </button>
           )}
-          {onOpenNoteReminder && (
+          {!focusMode && onOpenNoteReminder && (
             <button
               type="button"
               onClick={onOpenNoteReminder}
@@ -244,31 +251,21 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
             </button>
           )}
-          {onToggleSidebar && (
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              title={sidebarCollapsed ? '退出专注写作 (⌘\\)' : '沉浸专注写作 (⌘\\)'}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-all duration-150 active:scale-[0.97] ${
-                sidebarCollapsed
-                  ? 'bg-accent-soft text-accent font-medium ring-1 ring-accent/20'
-                  : 'hover:bg-subtle hover:text-primary'
-              }`}
-            >
-              {sidebarCollapsed ? (
-                <Minimize2 className="w-3 h-3" strokeWidth={1.85} />
-              ) : (
-                <Maximize2 className="w-3 h-3" strokeWidth={1.85} />
-              )}
-              <span className="mv-footer-action-label hidden sm:inline">{sidebarCollapsed ? '退出专注' : '专注'}</span>
-            </button>
+          {!focusMode && onToggleFocus && (
+            <Tooltip label="专注模式" shortcut="Mod+Shift+Enter">
+              <button type="button" aria-label="进入专注模式" className="mv-keyboard-focus inline-flex h-6 items-center gap-1 rounded-md px-1.5 hover:bg-subtle" onClick={onToggleFocus}>
+                <Maximize2 size={13}/><span className="mv-footer-action-label hidden sm:inline">专注</span>
+              </button>
+            </Tooltip>
           )}
-
+          <FocusTimerPill />
+          {!focusMode && syncControl}
+          {!focusMode && <>
           <span className="w-px h-3.5 bg-separator mx-0.5" />
 
           <div className="inline-flex items-center gap-1.5 pl-0.5">
             {saving ? (
-              <span aria-hidden="true" className="w-1.5 h-1.5 rounded-full bg-warning mv-pulse-dot" />
+              <Loader2 size={12} className="animate-spin text-warning shrink-0" aria-hidden="true" />
             ) : saveFailed ? (
               <AlertTriangle className="w-3 h-3 text-danger" aria-hidden="true" />
             ) : (
@@ -284,6 +281,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               </span>
             )}
           </div>
+          </>}
         </div>
       </footer>
     )

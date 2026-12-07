@@ -1558,7 +1558,7 @@ function buildAppMenu(): void {
       label: '窗口',
       submenu: [
         { role: 'minimize', label: '最小化' },
-        { role: 'close', label: '关闭窗口' }
+        { role: 'close', label: '关闭窗口', accelerator: 'CmdOrCtrl+Shift+W' }
       ]
     },
     {

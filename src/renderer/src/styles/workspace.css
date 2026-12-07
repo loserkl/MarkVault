@@ -1141,3 +1141,50 @@
 :is(.mv-rich-image-wrap, .markdown-preview img)[data-align="left"] { margin-inline: 0 auto; }
 :is(.mv-rich-image-wrap, .markdown-preview img)[data-align="center"] { margin-inline: auto; }
 :is(.mv-rich-image-wrap, .markdown-preview img)[data-align="right"] { margin-inline: auto 0; }
+
+.mv-note-tab[data-pinned="true"] { width: 36px; justify-content: center; padding-inline: 0; }
+.mv-note-tab[data-dragging="true"] { opacity: 0.45; }
+.mv-note-tab[data-drop]::after { content: ''; position: absolute; inset-block: 3px; width: 2px; background: var(--mv-fill-accent); border-radius: 2px; }
+.mv-note-tab[data-drop="before"]::after { left: 0; }
+.mv-note-tab[data-drop="after"]::after { right: 0; }
+.mv-tab-dirty-close { display: none; }
+.mv-note-tab:hover .mv-tab-dirty-close, .mv-note-tab:focus-within .mv-tab-dirty-close { display: block; }
+.mv-note-tab:hover .mv-tab-dirty, .mv-note-tab:focus-within .mv-tab-dirty { display: none; }
+.mv-nav-rail .mv-rail-sync .mv-rail-label { display: none; }
+:root[data-rail-labels="true"] .mv-nav-rail .mv-rail-sync { width: calc(100% - 16px); justify-content: start; padding-inline: 12px; gap: 8px; }
+:root[data-rail-labels="true"] .mv-nav-rail .mv-rail-sync .mv-rail-label { display: block; }
+
+.mv-workspace[data-focus="true"] .mv-nav-rail,
+.mv-workspace[data-focus="true"] .mv-note-list-shell,
+.mv-workspace[data-focus="true"] .mv-list-resizer,
+.mv-workspace[data-focus="true"] .mv-v3-inspector,
+.mv-workspace[data-focus="true"] .mv-v3-inspector-resizer,
+.mv-workspace[data-focus="true"] .mv-tabs { display: none; }
+
+.mv-focus-strip {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 34px;
+  z-index: 65;
+  background: var(--mv-bg-window);
+  box-shadow: var(--mv-shadow-floating-bar);
+  transition: opacity 160ms var(--mv-ease-out);
+}
+
+.mv-workspace[data-focus="true"] .mv-toolbar {
+  position: absolute;
+  inset: 34px 0 auto;
+  z-index: 60;
+  transition: opacity 160ms var(--mv-ease-out);
+}
+
+.mv-workspace[data-focus="true"] .mv-format-row {
+  top: 82px;
+}
+
+.mv-workspace[data-focus="true"]:not([data-focus-controls="true"]) :is(.mv-focus-strip, .mv-toolbar, .mv-format-bar):not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mv-workspace[data-focus="true"] .mv-document-column { padding-top: 20px; }

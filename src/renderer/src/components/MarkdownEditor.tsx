@@ -8,6 +8,9 @@ import {
   AlertTriangle,
   RotateCcw,
   NotebookPen,
+  Focus,
+  AlignVerticalJustifyCenter,
+  Minimize2,
   GitCompare,
   Sparkles
 } from 'lucide-react'
@@ -64,6 +67,9 @@ const TableBuilderModal = lazy(() =>
 export type { EditorViewMode, EditorFontStyle }
 
 interface MarkdownEditorProps {
+  focusMode?: boolean
+  onToggleFocus?: () => void
+  syncControl?: React.ReactNode
   note: Note | null
   folders: Folder[]
   allTags?: Tag[]
@@ -116,6 +122,9 @@ interface MarkdownEditorProps {
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
+  focusMode = false,
+  onToggleFocus,
+  syncControl,
   note,
   folders,
   allTags = [],
@@ -970,6 +979,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   return (
     <main className={`${documentShellClass} flex flex-col`}>
       {tabsBar}
+      {focusMode && <div className="mv-focus-strip titlebar-no-drag flex items-center justify-center gap-2 text-footnote">
+        <Button size="sm" variant="plain" onClick={() => setParagraphFocus((value) => !value)} aria-pressed={paragraphFocus} className={paragraphFocus ? 'text-accent bg-accent-soft' : ''} icon={<Focus size={14}/>}>段落聚焦</Button>
+        <Button size="sm" variant="plain" onClick={() => setTypewriterMode((value) => !value)} aria-pressed={typewriterMode} className={typewriterMode ? 'text-accent bg-accent-soft' : ''} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
+        <Button size="sm" variant="plain" onClick={onToggleFocus} icon={<Minimize2 size={14}/>}>退出专注</Button>
+      </div>}
       <EditorHeader
         note={note}
         sidebarCollapsed={sidebarCollapsed}
@@ -1149,6 +1163,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
       <EditorFooter
         noteId={note.id}
+        focusMode={focusMode}
+        onToggleFocus={onToggleFocus}
+        syncControl={syncControl}
         wordCount={note.wordCount}
         contentMd={note.contentMd}
         saving={saving}

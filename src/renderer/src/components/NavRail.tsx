@@ -185,6 +185,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" shortcut="Mod+/" onClick={onOpenHelp} />}
         <RailButton icon={<Settings />} label="偏好设置" shortcut="Mod+," onClick={() => onOpenSettings('general', false)} />
         <SyncStatusPill compact status={syncStatus} onSyncNow={onSyncNow} onResumeSync={onResumeSync}
+          onOpenConflicts={() => onSelectNav({ type: 'conflicts' })}
           onOpenSyncSettings={issue => onOpenSettings('sync', issue)}
           onOpenSyncLogs={() => onOpenSyncLogs ? onOpenSyncLogs() : onOpenSettings('sync', false)} />
       </div>

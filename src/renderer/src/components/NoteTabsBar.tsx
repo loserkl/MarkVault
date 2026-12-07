@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, FileText, Link2, PanelLeft, Plus, Search, X } from 'lucide-react'
-import { formatShortcut, IconButton, MenuItem, MenuSeparator, PortalMenu } from '../ui'
+import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Link2, PanelLeft, Plus, Search, X } from 'lucide-react'
+import { shortcut } from '../data/shortcuts'
+import { usePref } from '../utils/prefs'
+import { formatShortcut, IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
 
 export interface OpenNoteTab {
   id: string
@@ -10,6 +12,9 @@ export interface OpenNoteTab {
 interface NoteTabsBarProps {
   tabs: OpenNoteTab[]
   activeNoteId: string | null
+  dirty?: boolean
+  onReorder: (source: string, target: string, after: boolean) => void
+  onTogglePinned: (id: string) => void
   isMac?: boolean
   listVisible?: boolean
   onToggleList?: () => void
@@ -36,6 +41,9 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
   ({
     tabs,
     activeNoteId,
+    dirty = false,
+    onReorder,
+    onTogglePinned,
     isMac = true,
     listVisible = true,
     onToggleList,
@@ -52,6 +60,14 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     onGoBack,
     onGoForward
   }) => {
+    const [pinnedTabs] = usePref('pinnedTabs')
+    const stripRef = useRef<HTMLDivElement>(null)
+    const [overflow, setOverflow] = useState(false)
+    const [overflowAnchor, setOverflowAnchor] = useState<HTMLButtonElement | null>(null)
+    const [overflowQuery, setOverflowQuery] = useState('')
+    const [dragged, setDragged] = useState<string | null>(null)
+    const [dropTarget, setDropTarget] = useState<{ id: string; after: boolean } | null>(null)
+    const dragIdRef = useRef<string | null>(null)
     const activeTabRef = useRef<HTMLDivElement | null>(null)
     const [ctxMenu, setCtxMenu] = useState<{
       tab: OpenNoteTab
@@ -61,18 +77,28 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
 
     useEffect(() => {
       activeTabRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    }, [activeNoteId, tabs.length])
+    }, [activeNoteId, tabs, pinnedTabs])
+    useEffect(() => {
+      const strip = stripRef.current
+      if (!strip) return
+      const update = () => setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+      const observer = new ResizeObserver(update)
+      observer.observe(strip)
+      for (const child of Array.from(strip.children)) observer.observe(child)
+      update()
+      return () => observer.disconnect()
+    }, [tabs, pinnedTabs])
 
-    const backShortcut = formatShortcut('Mod+[', isMac)
-    const forwardShortcut = formatShortcut('Mod+]', isMac)
-    const newNoteShortcut = formatShortcut('Mod+N', isMac)
+    const backShortcut = formatShortcut(shortcut('back'), isMac)
+    const forwardShortcut = formatShortcut(shortcut('forward'), isMac)
+    const newNoteShortcut = formatShortcut(shortcut('newNote'), isMac)
 
     return (
       <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-2 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
           <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton label="展开侧边栏" shortcut="Mod+\\" onClick={onToggleList}><PanelLeft className="w-4 h-4" strokeWidth={1.75} /></IconButton>
-            <IconButton label="打开全库搜索" shortcut="Mod+K" onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           </div>
         )}
         {/* Clean Borderless Back / Forward Navigation */}
@@ -101,12 +127,14 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
 
         {/* Architectural Lightweight Tab Strip */}
         <div
+          ref={stripRef}
           role="tablist"
           aria-label="已打开的笔记标签"
           className="mv-tab-strip titlebar-no-drag mv-thin-scroll min-w-0 flex items-end gap-1 overflow-x-auto"
         >
           {tabs.map((t, idx) => {
             const active = t.id === activeNoteId
+            const pinned = pinnedTabs.includes(t.id)
             return (
               <div
                 key={t.id}
@@ -124,11 +152,50 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   e.preventDefault()
                   setCtxMenu({ tab: t, index: idx, point: { x: e.clientX, y: e.clientY } })
                 }}
-                onMouseDown={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault()
+                draggable
+                data-pinned={pinned}
+                data-dragging={dragged === t.id}
+                data-drop={dropTarget?.id === t.id ? dropTarget.after ? 'after' : 'before' : undefined}
+                aria-label={t.title || '无标题笔记'}
+                onAuxClick={(event) => {
+                  if (event.button === 1) {
+                    event.preventDefault()
                     onCloseTab(t.id)
                   }
+                }}
+                onMouseDown={(event) => { if (event.button === 1) event.preventDefault() }}
+                onDragStart={(event) => {
+                  if ((event.target as Element).closest('button')) { event.preventDefault(); return }
+                  dragIdRef.current = t.id
+                  setDragged(t.id)
+                  event.dataTransfer.setData('application/x-markvault-tab', t.id)
+                  event.dataTransfer.effectAllowed = 'move'
+                }}
+                onDragOver={(event) => {
+                  const source = dragIdRef.current
+                  if (!source || source === t.id || pinnedTabs.includes(source) !== pinned) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setDropTarget({ id: t.id, after: event.clientX >= rect.left + rect.width / 2 })
+                }}
+                onDrop={(event) => {
+                  const source = dragIdRef.current
+                  if (!source) return
+                  event.preventDefault()
+                  event.stopPropagation()
+                  if (pinnedTabs.includes(source) === pinned) {
+                    const rect = event.currentTarget.getBoundingClientRect()
+                    onReorder(source, t.id, event.clientX >= rect.left + rect.width / 2)
+                  }
+                  dragIdRef.current = null
+                  setDragged(null)
+                  setDropTarget(null)
+                }}
+                onDragEnd={() => {
+                  dragIdRef.current = null
+                  setDragged(null)
+                  setDropTarget(null)
                 }}
                 title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
                 className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-150"
@@ -139,8 +206,8 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   }`}
                   strokeWidth={1.8}
                 />
-                <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>
-                <button
+                {!pinned && <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>}
+                {!pinned && <button
                   type="button"
                   aria-label={`关闭标签 ${t.title}`}
                   onClick={(e) => {
@@ -153,12 +220,26 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                       : 'opacity-0 group-hover:opacity-75 focus-visible:opacity-100 hover:opacity-100 hover:bg-subtle-hover text-secondary hover:text-primary'
                   }`}
                 >
-                  <X className="w-2.5 h-2.5" strokeWidth={2.2} />
-                </button>
+                  {active && dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent"/>}
+                  <X className={`w-2.5 h-2.5 ${active && dirty ? 'mv-tab-dirty-close' : ''}`} strokeWidth={2.2} />
+                </button>}
+                {pinned && active && dirty && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"/>}
               </div>
             )
           })}
         </div>
+
+        {overflow && <IconButton label="所有标签页" className="titlebar-no-drag" onClick={(event) => {
+          setOverflowQuery('')
+          setOverflowAnchor(overflowAnchor ? null : event.currentTarget)
+        }}><ChevronDown size={15}/></IconButton>}
+        <Popover label="所有标签页" open={!!overflowAnchor} anchorEl={overflowAnchor} onClose={() => setOverflowAnchor(null)} widthClass="w-60">
+          <div className="p-1">
+            <input className="mv-pref-input mb-2 w-full" aria-label="搜索已打开标签页" placeholder="搜索标签页" value={overflowQuery} onChange={(event) => setOverflowQuery(event.target.value)} />
+            {tabs.filter((tab) => tab.title.toLowerCase().includes(overflowQuery.trim().toLowerCase())).map((tab) =>
+              <MenuItem key={tab.id} label={tab.title || '无标题笔记'} icon={pinnedTabs.includes(tab.id) ? <Pin size={14}/> : <FileText size={14}/>} checked={activeNoteId === tab.id} onSelect={() => { setOverflowAnchor(null); onSelectTab(tab.id) }} />)}
+          </div>
+        </Popover>
 
         {onCreateNote && (
           <button
@@ -172,6 +253,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           </button>
         )}
 
+        <div className="titlebar-no-drag min-w-6 flex-1 self-stretch" onDoubleClick={onCreateNote} aria-hidden="true" />
         {/* Tab Right-Click Context Menu */}
         <PortalMenu
           open={Boolean(ctxMenu)}
@@ -181,16 +263,18 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         >
           {ctxMenu && (
             <>
+              <MenuItem label={pinnedTabs.includes(ctxMenu.tab.id) ? '取消固定标签页' : '固定标签页'} icon={<Pin size={14}/>} onSelect={() => onTogglePinned(ctxMenu.tab.id)}/>
+              <MenuSeparator/>
               <MenuItem
                 icon={<X className="w-3.5 h-3.5" strokeWidth={1.85} />}
                 label="关闭当前标签"
-                shortcut="Mod+W"
+                shortcut={shortcut('tabClose')}
                 onSelect={() => onCloseTab(ctxMenu.tab.id)}
               />
               {onCloseOtherTabs && (
                 <MenuItem
                   label="关闭其他标签"
-                  disabled={tabs.length <= 1}
+                  disabled={!tabs.some((tab) => tab.id !== ctxMenu.tab.id && !pinnedTabs.includes(tab.id))}
                   onSelect={() => onCloseOtherTabs(ctxMenu.tab.id)}
                 />
               )}

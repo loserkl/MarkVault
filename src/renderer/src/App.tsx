@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useStat
 import {
   Tags,
   House,
+  Focus,
   Activity,
   Bell,
   BookOpen,
@@ -42,9 +43,12 @@ import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
+import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
+import { SyncStatusPill } from './components/SyncStatusPill'
+import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import { TagManagerSheet } from './components/TagManagerSheet'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
@@ -118,6 +122,7 @@ export default function App() {
   const [isDark, setIsDark] = useState(false)
 
   // Workspace layout
+  const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
   const startupView = useRef(getPref('startupView'))
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
@@ -165,6 +170,8 @@ export default function App() {
   const [activeTransformPluginId, setActiveTransformPluginId] = useState<string | null>(null)
   const [activeWebPluginId, setActiveWebPluginId] = useState<string | null>(null)
   const [openTabs, setOpenTabs] = useState<OpenNoteTab[]>([])
+  const [, setPinnedTabs] = usePref('pinnedTabs')
+  const [restoredTabVault, setRestoredTabVault] = useState<string | null>(null)
   const openTabsRef = useRef(openTabs)
   openTabsRef.current = openTabs
   const [navHistory, setNavHistory] = useState<{ stack: string[]; index: number }>({
@@ -309,6 +316,53 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey)
   }, [handleOpenHome])
 
+  const toggleFocusMode = useCallback(() => {
+    if (!activeNoteRef.current) return
+    setMainView('editor')
+    setFocusMode((value) => !value)
+  }, [setMainView])
+
+  useEffect(() => {
+    if (mainView === 'home' || !activeNote) setFocusMode(false)
+  }, [mainView, activeNote?.id])
+
+  useEffect(() => {
+    const workspace = document.querySelector<HTMLElement>('.mv-workspace')
+    if (!focusMode || !workspace) return
+    let shown = false
+    const update = (event: MouseEvent) => {
+      const target = event.target as Element | null
+      const reveal = event.clientY < 56 || !!target?.closest('.mv-focus-strip, .mv-toolbar, .mv-format-bar')
+      if (shown !== reveal) {
+        shown = reveal
+        workspace.dataset.focusControls = String(reveal)
+      }
+    }
+    window.addEventListener('mousemove', update, { passive: true })
+    return () => {
+      window.removeEventListener('mousemove', update)
+      delete workspace.dataset.focusControls
+    }
+  }, [focusMode])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.defaultPrevented) return
+      const dialogOpen = hasOpenPortalMenu() || !!document.querySelector('[role="dialog"]:not([inert]), .mv-slash-menu, .mv-image-lightbox, [role="listbox"]:not([inert])')
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.shiftKey && event.key === 'Enter' && !dialogOpen) {
+        event.preventDefault()
+        toggleFocusMode()
+      } else if (focusMode && event.key === 'Escape' && !dialogOpen) {
+        const active = document.activeElement
+        if (active?.closest('.mv-rich-code-card textarea, .mv-rich-math-card textarea, .mv-rich-mermaid-card textarea') || active?.matches('input, textarea')) return
+        event.preventDefault()
+        setFocusMode(false)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [focusMode, toggleFocusMode])
+
   // Stable refs prevent callbacks & IPC listeners from churning on every keystroke/note edit
   const activeNoteRef = useRef<Note | null>(activeNote)
   activeNoteRef.current = activeNote
@@ -338,6 +392,14 @@ export default function App() {
     }
     if (selection.type !== 'tree' && selection.type !== 'all') return
     autoSelectedVault.current = vaultPath
+    const pinned = getPref('pinnedTabs')
+    const order = getPref('tabOrder')
+    const restored = order.map((id) => notes.find((item) => item.id === id))
+      .filter((note): note is NoteSummary => !!note && !note.isDeleted)
+      .map((note) => ({ id: note.id, title: note.title }))
+      .sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
+    setOpenTabs(restored)
+    setRestoredTabVault(vaultPath)
     if (startupView.current === 'home' || !notes.length) {
       setMainView('home')
       return
@@ -1065,6 +1127,7 @@ export default function App() {
     const fresh = await window.api.getAppConfig()
     setAppConfig(fresh)
     setActiveNote(null)
+    setRestoredTabVault(null)
     setOpenTabs([])
     setNavHistory({ stack: [], index: -1 })
     setRecentNotes([])
@@ -1360,6 +1423,25 @@ export default function App() {
   }, [flushPendingSave, setActiveNote, refreshVaultLists, setMainView, toast])
   const handleOpenDailyNoteCb = useCallback(() => void handleOpenDailyNote(), [handleOpenDailyNote])
 
+  useEffect(() => {
+    if (vaultPath && restoredTabVault === vaultPath) setPref('tabOrder', openTabs.map((tab) => tab.id))
+  }, [openTabs, restoredTabVault, vaultPath])
+
+  const handleTogglePinnedTab = useCallback((id: string) => {
+    const current = getPref('pinnedTabs')
+    const next = current.includes(id) ? current.filter((item) => item !== id) : [...current, id]
+    setPinnedTabs(next)
+    setOpenTabs((tabs) => [...tabs].sort((a, b) => Number(next.includes(b.id)) - Number(next.includes(a.id))))
+  }, [setPinnedTabs])
+
+  const handleReorderTabs = useCallback((source: string, target: string, after: boolean) => {
+    setOpenTabs((tabs) => {
+      const pinned = getPref('pinnedTabs')
+      if (pinned.includes(source) !== pinned.includes(target)) return tabs
+      return moveSibling(tabs, tabs.findIndex((tab) => tab.id === source), tabs.findIndex((tab) => tab.id === target), after)
+    })
+  }, [])
+
   // Sync lightweight Tabs, History Stack & Recent Notes whenever activeNote changes (0 extra editors!)
   useEffect(() => {
     if (!activeNote) return
@@ -1376,7 +1458,8 @@ export default function App() {
         return next
       }
       const next = [...prev, { id: activeNote.id, title: activeNote.title }]
-      return next.length > 12 ? next.slice(next.length - 12) : next
+      const pinned = getPref('pinnedTabs')
+      return next.sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     })
     setRecentNotes((prev) => {
       const rest = prev.filter((r) => r.id !== activeNote.id)
@@ -1412,14 +1495,15 @@ export default function App() {
         }
       }
       setOpenTabs((prev) => prev.filter((tab) => tab.id !== noteId))
+      setPinnedTabs((previous) => previous.filter((id) => id !== noteId))
     },
-    [flushPendingSave, selectNote, setActiveNote]
+    [flushPendingSave, selectNote, setActiveNote, setPinnedTabs]
   )
 
   const handleCloseOtherTabs = useCallback(
     async (keepNoteId: string) => {
       if (activeNoteRef.current?.id !== keepNoteId && !(await selectNote(keepNoteId))) return
-      setOpenTabs((prev) => prev.filter((t) => t.id === keepNoteId))
+      setOpenTabs((prev) => prev.filter((t) => t.id === keepNoteId || getPref('pinnedTabs').includes(t.id)))
     },
     [selectNote]
   )
@@ -1433,7 +1517,7 @@ export default function App() {
       if (tabs.findIndex((tab) => tab.id === activeId) > pivot && !(await selectNote(pivotNoteId))) return
       setOpenTabs((prev) => {
         const idx = prev.findIndex((t) => t.id === pivotNoteId)
-        return idx === -1 ? prev : prev.slice(0, idx + 1)
+        return idx === -1 ? prev : prev.filter((tab, index) => index <= idx || getPref('pinnedTabs').includes(tab.id))
       })
     },
     [selectNote]
@@ -1442,8 +1526,9 @@ export default function App() {
   const handleCloseAllTabs = useCallback(async () => {
     if (!(await flushPendingSave())) return
     setOpenTabs([])
+    setPinnedTabs([])
     setActiveNote(null)
-  }, [flushPendingSave, setActiveNote])
+  }, [flushPendingSave, setActiveNote, setPinnedTabs])
 
   const handleNavBack = useCallback(() => {
     setNavHistory((prev) => {
@@ -1490,6 +1575,14 @@ export default function App() {
       }
       const mod = e.metaKey || e.ctrlKey
       if (mod && !e.altKey && e.shiftKey) {
+        if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
+          if (openTabs.length < 2) return
+          e.preventDefault()
+          const current = openTabs.findIndex((tab) => tab.id === activeNoteRef.current?.id)
+          const offset = e.code === 'BracketLeft' ? -1 : 1
+          void selectNote(openTabs[(Math.max(0, current) + offset + openTabs.length) % openTabs.length].id)
+          return
+        }
         const lower = e.key.toLowerCase()
         if (lower === 'j') {
           e.preventDefault()
@@ -1524,7 +1617,7 @@ export default function App() {
       } else if (e.key === ']') {
         e.preventDefault()
         handleNavForward()
-      } else if (e.key.toLowerCase() === 'w' && openTabs.length >= 2 && activeNoteRef.current) {
+      } else if (e.key.toLowerCase() === 'w' && openTabs.length >= 1 && activeNoteRef.current) {
         e.preventDefault()
         handleCloseTab(activeNoteRef.current.id)
       }
@@ -1735,6 +1828,16 @@ export default function App() {
         run: () => setShortcutsOpen(true)
       },
       {
+        id: 'focus-mode',
+        category: '笔记与编辑',
+        label: focusMode ? '退出专注模式' : '进入专注模式',
+        description: '沉浸式写作与番茄钟',
+        keywords: 'focus zen 专注 沉浸',
+        shortcut: formatShortcut(shortcut('focus'), mac),
+        icon: <Focus size={15}/>,
+        run: toggleFocusMode
+      },
+      {
         id: 'home',
         category: '笔记与编辑',
         label: '首页 · 今天',
@@ -1826,6 +1929,8 @@ export default function App() {
     setViewMode,
     handleSyncNow,
     handleOpenVaultInOs,
+    focusMode,
+    toggleFocusMode,
     handleOpenHome,
     openTagManager,
     openSettings,
@@ -2077,6 +2182,7 @@ export default function App() {
         if (dragDepthRef.current === 0) setGlobalDragOver(false)
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
+      data-focus={focusMode}
       className="mv-workspace h-full w-full flex flex-col relative overflow-hidden"
     >
       <div className="mv-workspace-body flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
@@ -2163,6 +2269,11 @@ export default function App() {
         )}
         <div className={`min-w-0 h-full flex-1 ${mainView === 'home' || (!activeNote && !aiPanelOpen) ? 'hidden' : 'flex'}`}>
         <MarkdownEditor
+          focusMode={focusMode}
+          onToggleFocus={toggleFocusMode}
+          syncControl={<SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
+            onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={(issue) => openSettings('sync', issue)}
+            onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />}
           note={activeNote}
           folders={folders}
           allTags={tags}
@@ -2196,6 +2307,9 @@ export default function App() {
           tabsBar={
             <NoteTabsBar
               tabs={openTabs}
+              dirty={saving || saveFailed}
+              onReorder={handleReorderTabs}
+              onTogglePinned={handleTogglePinnedTab}
               activeNoteId={activeNote?.id ?? null}
               isMac={isMac}
               listVisible={sidebarOpen}

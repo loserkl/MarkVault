@@ -53,7 +53,9 @@ const readers = {
   autoPair: defaultOn,
   pasteTypography: enabled,
   typewriterMode: enabled,
-  paragraphFocus: enabled
+  paragraphFocus: enabled,
+  focusWorkMinutes: number(1, 180, 25),
+  focusBreakMinutes: number(1, 60, 5)
 }
 
 type PrefKey = keyof typeof readers | `goal:${string}` | `goalReached:${string}`
