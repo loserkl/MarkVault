@@ -239,7 +239,7 @@ export const Sheet: React.FC<SheetProps> = ({
           isMax ? 'max-w-none h-full' : `${widthClass} ${heightClass}`
         } flex flex-col overflow-hidden transition-[box-shadow,transform] duration-150 ${
           backdropNudge ? 'ring-2 ring-accent/45 scale-[1.003]' : ''
-        } ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
+        } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
         {!hideHeader && (
           <div

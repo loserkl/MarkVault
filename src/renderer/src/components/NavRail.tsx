@@ -6,6 +6,8 @@ import {
   Sparkles, Star, Table as TableIcon, Tags, Terminal, Trash2, Upload, Wand2, X,
   ArrowLeftRight
 } from 'lucide-react'
+import { shortcut } from '../data/shortcuts'
+import { TagPill, useToast } from '../ui'
 import type { PluginIconName } from '@shared/types'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip, useConfirm } from '../ui'
 import { SyncStatusPill } from './SyncStatusPill'
@@ -88,6 +90,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   onToggleWidget, onOpenSettings, onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder
 }) => {
   const confirm = useConfirm()
+  const toast = useToast()
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
   const [toolboxOpen, setToolboxOpen] = useState(false)
@@ -139,7 +142,12 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       return
     }
     const trimmed = renameTagText.trim()
-    if (trimmed) await onRenameTag(renamingTagId, trimmed)
+    if (trimmed) {
+      try { await onRenameTag(renamingTagId, trimmed) } catch (error) {
+        toast({ kind: 'error', message: `重命名标签失败：${String(error)}，请重试` })
+        return
+      }
+    }
     setRenamingTagId(null)
     setRenameTagText('')
   }
@@ -160,7 +168,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">
-          <RailButton icon={<House />} label="首页" shortcut="Mod+0" active={homeActive} onClick={onOpenHome} />
+          <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive} onClick={onOpenHome} />
           <RailButton icon={<LibraryBig />} label="全部笔记" active={!homeActive && selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
           <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
           <RailButton icon={<Star />} label="收藏夹" active={!homeActive && selection.type === 'favorites'} onClick={() => onSelectNav({ type: 'favorites' })} />
@@ -168,8 +176,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="日程与统计">
-          {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut="Mod+Shift+D" onClick={onOpenDailyNote} />}
-          {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut="Mod+Shift+T" count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
+          {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut={shortcut('daily')} onClick={onOpenDailyNote} />}
+          {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut={shortcut('reminders')} count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
           {onOpenTasks && <RailButton icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
           {onOpenInsights && <RailButton icon={<Activity />} label="写作统计" onClick={onOpenInsights} />}
         </div>
@@ -183,7 +191,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
         {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" shortcut="Mod+/" onClick={onOpenHelp} />}
-        <RailButton icon={<Settings />} label="偏好设置" shortcut="Mod+," onClick={() => onOpenSettings('general', false)} />
+        <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
         <SyncStatusPill compact status={syncStatus} onSyncNow={onSyncNow} onResumeSync={onResumeSync}
           onOpenConflicts={() => onSelectNav({ type: 'conflicts' })}
           onOpenSyncSettings={issue => onOpenSettings('sync', issue)}
@@ -203,7 +211,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={renderSidebarPluginIcon(rec.manifest.icon)} label={rec.manifest.name} shortcut={rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id)} />)}
           {onOpenPluginCenter && <MenuItem icon={<Puzzle className="w-4 h-4" />} label="插件中心" shortcut="Mod+Shift+P" onSelect={onOpenPluginCenter} />}
         </>}
-        {onToggleWidget && <><MenuSeparator /><MenuSection title="其他" /><MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut="Alt+Shift+Space" onSelect={onToggleWidget} /></>}
+        {onToggleWidget && <><MenuSeparator /><MenuSection title="其他" /><MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut={shortcut('widget')} onSelect={onToggleWidget} /></>}
       </PortalMenu>
 
         {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}
@@ -293,7 +301,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                           className="flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 text-footnote text-left text-primary"
                         >
                           <Hash className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
-                          <span className="truncate flex-1">{tag.name}</span>
+                          <span className="truncate flex-1"><TagPill tag={tag}/></span>
                           <span className="text-caption tabular-nums text-tertiary">
                             {tag.noteCount ?? 0}
                           </span>
@@ -353,7 +361,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                     >
                       <span className="flex-1 min-w-0 h-7 px-2 flex items-center gap-1.5 text-caption text-tertiary">
                         <Hash className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                        <span className="truncate flex-1">{tag.name}</span>
+                        <span className="truncate flex-1"><TagPill tag={tag}/></span>
                       </span>
                       <button
                         type="button"

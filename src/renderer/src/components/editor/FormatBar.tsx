@@ -29,6 +29,7 @@ import {
   FileSymlink,
   Calendar
 } from 'lucide-react'
+import { shortcut } from '../../data/shortcuts'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
 import type { ActiveFormatState } from './RichMarkdownEditor'
 
@@ -123,10 +124,10 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
       className="mv-format-row shrink-0 select-none"
     >
       <div className="mv-format-bar flex items-center gap-0.5 max-w-full overflow-x-auto mv-thin-scroll" data-dimmed={dimmed && !openMenu}>
-        <IconButton label="撤销" shortcut="Mod+Z" onClick={onUndo}>
+        <IconButton label="撤销" shortcut={shortcut('undo')} onClick={onUndo}>
           <Undo2 className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
-        <IconButton label="重做" shortcut="Mod+Shift+Z" onClick={onRedo}>
+        <IconButton label="重做" shortcut={shortcut('redo')} onClick={onRedo}>
           <Redo2 className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
 
@@ -144,10 +145,10 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
 
         <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
-        <IconButton label="加粗" shortcut="Mod+B" active={active?.bold} onClick={onToggleBold}>
+        <IconButton label="加粗" shortcut={shortcut('bold')} active={active?.bold} onClick={onToggleBold}>
           <Bold className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
-        <IconButton label="斜体" shortcut="Mod+I" active={active?.italic} onClick={onToggleItalic}>
+        <IconButton label="斜体" shortcut={shortcut('italic')} active={active?.italic} onClick={onToggleItalic}>
           <Italic className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
         <IconButton label="下划线" shortcut="Mod+U" active={active?.underline} onClick={onToggleUnderline}>
@@ -155,7 +156,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         </IconButton>
         <IconButton
           label="高亮"
-          shortcut="Mod+Shift+H"
+          shortcut={shortcut('highlight')}
           active={active?.highlight}
           onClick={onToggleHighlight}
         >
@@ -163,13 +164,13 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         </IconButton>
         <IconButton
           label="删除线"
-          shortcut="Mod+Shift+X"
+          shortcut={shortcut('strike')}
           active={active?.strike}
           onClick={onToggleStrike}
         >
           <Strikethrough className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
-        <IconButton label="行内代码" shortcut="Mod+E" active={active?.code} onClick={onToggleCode}>
+        <IconButton label="行内代码" shortcut={shortcut('inlineCode')} active={active?.code} onClick={onToggleCode}>
           <Code className="w-4 h-4" strokeWidth={1.85} />
         </IconButton>
 
@@ -186,7 +187,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         </IconButton>
         <IconButton
           label="待办清单"
-          shortcut="Mod+L"
+          shortcut={shortcut('task')}
           active={active?.taskList}
           onClick={onToggleTaskList}
         >
@@ -196,7 +197,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         <div className="mv-format-direct-insert flex items-center gap-0.5">
           <IconButton label="插入表格" onClick={onOpenTableModal}><TableIcon className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           <IconButton label="插入图片" onClick={onPickImage}><ImageIcon className="w-4 h-4" strokeWidth={1.75} /></IconButton>
-          <IconButton label="插入代码块" shortcut="Mod+Shift+C" onClick={onInsertCodeBlock}><FileCode className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+          <IconButton label="插入代码块" shortcut={shortcut('codeBlock')} onClick={onInsertCodeBlock}><FileCode className="w-4 h-4" strokeWidth={1.75} /></IconButton>
         </div>
         <IconButton ref={insertBtnRef} label="插入更多内容块" active={openMenu === 'insert'} aria-expanded={openMenu === 'insert'} onClick={() => setOpenMenu(m => m ? null : 'insert')}>
           <Plus className="mv-format-plus w-4 h-4" strokeWidth={1.75} />
@@ -217,7 +218,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           <MenuItem
             icon={<FileCode className="w-4 h-4" strokeWidth={1.75} />}
             label="代码块"
-            shortcut="Mod+Shift+C"
+            shortcut={shortcut('codeBlock')}
             onSelect={onInsertCodeBlock}
           />
           <MenuItem

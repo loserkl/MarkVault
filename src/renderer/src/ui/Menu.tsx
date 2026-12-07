@@ -84,12 +84,14 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
 
   useLayoutEffect(() => {
     if (!open) return
-    const next = computeMenuCoords(anchorEl, point, align, placement, menuRef.current)
-    setPos((prev) =>
-      prev && Math.abs(prev.left - next.left) < 1 && Math.abs(prev.top - next.top) < 1
-        ? prev
-        : next
-    )
+    const update = () => {
+      const next = computeMenuCoords(anchorEl, point, align, placement, menuRef.current)
+      setPos((prev) => prev && Math.abs(prev.left - next.left) < 1 && Math.abs(prev.top - next.top) < 1 ? prev : next)
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    if (menuRef.current) observer.observe(menuRef.current)
+    return () => observer.disconnect()
   }, [open, anchorEl, point, align, placement])
 
   useEffect(() => {

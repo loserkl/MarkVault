@@ -1246,7 +1246,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     useEffect(() => {
       if (!editor) return
       const onWindowKeyDown = (e: KeyboardEvent) => {
-        if (e.isComposing || e.keyCode === 229) return
+        if (e.isComposing || e.keyCode === 229 ||
+            !editorWrapRef.current?.getClientRects().length ||
+            document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])')) return
         const mod = e.metaKey || e.ctrlKey
         const key = e.key.toLowerCase()
         if (mod && !e.shiftKey && !e.altKey && key === 'f') {
@@ -1970,6 +1972,15 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
               x: e.clientX,
               y: e.clientY,
               startedInEmptySpace
+            }
+          }}
+          onClickCapture={(event) => {
+            if (!editor?.isEditable || event.detail === 0) return
+            const target = event.target as HTMLElement
+            if (target.closest('.mv-rich-prosemirror input[type="checkbox"]')) {
+              requestAnimationFrame(() => {
+                if (!editor.isDestroyed) focusViewWithoutScroll(editor.view)
+              })
             }
           }}
           onClick={(e) => {

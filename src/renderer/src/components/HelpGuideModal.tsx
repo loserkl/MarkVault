@@ -10,7 +10,8 @@ import {
   Upload,
   GitBranch
 } from 'lucide-react'
-import { Button, Kbd, SegmentedControl, Sheet } from '../ui'
+import { ShortcutList } from './ShortcutSheet'
+import { Button, SegmentedControl, Sheet } from '../ui'
 
 export type HelpTab = 'quickstart' | 'syntax' | 'shortcuts' | 'safety'
 
@@ -27,7 +28,7 @@ const SYNTAX_EXAMPLES = [
   {
     name: '各级标题',
     syntax: '# 一级标题\n## 二级标题\n### 三级标题',
-    desc: '左侧文档目录面板会自动生成可点击大纲',
+    desc: '右侧检查器会自动生成可点击大纲',
     snippet: '\n## 新章节标题\n\n在这里书写内容…\n'
   },
   {
@@ -77,53 +78,6 @@ const SYNTAX_EXAMPLES = [
     syntax: '输入 [[ 自动联想，悬停预览，改标题自动同步',
     desc: '输入 [[ 触发笔记联想，悬停双链胶囊预览摘要，重命名笔记自动更新全库引用',
     snippet: '\n参考 [[欢迎使用 MarkVault]] 查看说明。\n'
-  }
-]
-
-const SHORTCUT_GROUPS: Array<{ title: string; items: Array<[string, string]> }> = [
-  {
-    title: '全局与效率',
-    items: [
-      ['新建笔记', 'Mod+N'],
-      ['全库搜索 / 命令面板', 'Mod+K'],
-      ['AI 写作助手', 'Mod+J'],
-      ['打开今日日记', 'Mod+Shift+D'],
-      ['日程与定时提醒', 'Mod+Shift+T'],
-      ['呼出 / 收起桌面小工具', 'Alt+Shift+Space'],
-      ['立即同步到 Git', 'Mod+Shift+S'],
-      ['偏好设置', 'Mod+,'],
-      ['快捷键与使用指南', 'Mod+/']
-    ]
-  },
-  {
-    title: '视图、标签与导航',
-    items: [
-      ['写作视图（所见即所得）', 'Mod+1'],
-      ['源码分栏视图', 'Mod+2'],
-      ['纯净阅读视图', 'Mod+3'],
-      ['专注模式（隐藏 / 显示侧边栏）', 'Mod+\\'],
-      ['后退到上一篇笔记', 'Mod+['],
-      ['前进到下一篇笔记', 'Mod+]'],
-      ['切换上一个 / 下一个标签', 'Ctrl+Tab'],
-      ['关闭当前标签', 'Mod+W']
-    ]
-  },
-  {
-    title: '写作与编辑',
-    items: [
-      ['页内查找', 'Mod+F'],
-      ['页内查找并替换', 'Mod+Alt+F'],
-      ['加粗', 'Mod+B'],
-      ['斜体', 'Mod+I'],
-      ['行内代码', 'Mod+E'],
-      ['插入代码块', 'Mod+Shift+C'],
-      ['插入 / 编辑超链接', 'Mod+Shift+K'],
-      ['高亮文字', 'Mod+Shift+H'],
-      ['删除线', 'Mod+Shift+X'],
-      ['插入待办清单', 'Mod+L'],
-      ['上移当前段落 / 列表项', 'Alt+↑'],
-      ['下移当前段落 / 列表项', 'Alt+↓']
-    ]
   }
 ]
 
@@ -235,32 +189,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
           </div>
         )}
 
-        {tab === 'shortcuts' && (
-          <div className="space-y-4">
-            <div className="flex items-center gap-1.5 text-secondary text-caption">
-              <Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>全局、导航与编辑器常用快捷键</span>
-            </div>
-            {SHORTCUT_GROUPS.map((group) => (
-              <div key={group.title} className="space-y-2">
-                <div className="text-caption font-semibold text-tertiary uppercase tracking-wider">
-                  {group.title}
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {group.items.map(([label, keys]) => (
-                    <div
-                      key={`${group.title}:${label}`}
-                      className="px-3 py-2 rounded-md bg-list border border-separator flex items-center justify-between gap-2"
-                    >
-                      <span className="text-body text-primary truncate">{label}</span>
-                      <Kbd keys={keys} isMac={isMac} />
-                    </div>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === 'shortcuts' && <ShortcutList searchable />}
 
         {tab === 'safety' && (
           <div className="p-4 rounded-lg bg-list border border-separator space-y-3 text-primary">

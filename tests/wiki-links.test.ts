@@ -9,3 +9,8 @@ it('extracts unique wiki targets with aliases and ignores example code', () => {
     { title: '文档', alias: null }
   ])
 })
+
+it('skips fenced examples nested in a quotation or list', () => {
+  const md = '> ```md\n> [[quotation example]]\n> ```\n\n- 项目\n\n  ```md\n  [[list example]]\n  ```\n\n[[正确链接]]'
+  expect(extractWikiLinks(md)).toEqual([{ title: '正确链接', alias: null }])
+})

@@ -899,7 +899,7 @@ export default function App() {
     async (tagId: string, newName: string, color?: string) => {
       const trimmed = newName.trim()
       if (!trimmed) return
-      if (!(await flushPendingSave())) return
+      if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
       await window.api.renameTag(tagId, trimmed, color)
       await refreshVaultLists()
       const curNote = activeNoteRef.current
@@ -1723,7 +1723,7 @@ export default function App() {
         label: '日程与定时提醒',
         description: '管理桌面提醒、重复习惯与关联笔记提醒',
         keywords: 'reminder alarm notification 提醒 日程 通知',
-        shortcut: formatShortcut(shortcut('templates'), mac),
+        shortcut: formatShortcut(shortcut('reminders'), mac),
         icon: <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: handleOpenDailyHub
       },
@@ -1733,7 +1733,7 @@ export default function App() {
         label: '呼出 / 收起桌面悬浮小工具',
         description: '随时悬浮记事、查看待办与专注计时',
         keywords: 'widget floating mini 小工具 悬浮 番茄 专注',
-        shortcut: formatShortcut('Alt+Shift+Space', mac),
+        shortcut: formatShortcut(shortcut('widget'), mac),
         icon: <PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
         run: handleToggleWidget
       },
@@ -1959,6 +1959,7 @@ export default function App() {
   // IPC subscriptions (vault:reloaded & native menu bar actions) — stable deps, zero keystroke churn!
   useEffect(() => {
     const unsubReload = window.api.onVaultReloaded((payload) => {
+      clearWikiPreviewCache()
       void refreshVaultLists()
       void handleVaultReloaded(payload)
       if (payload?.conflictCount && payload.conflictCount > 0) {
@@ -2155,6 +2156,18 @@ export default function App() {
     }
   }
 
+  const homeDashboard = (
+    <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} onToggleList={toggleSidebar}
+            onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
+            onOpenNote={handleSelectNoteCb} onAllNotes={() => handleSelectNav({ type: 'all' })}
+            onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
+            beforeWrite={flushPendingSave} onChanged={async () => {
+              await refreshVaultLists()
+              await handleVaultReloaded()
+              clearWikiPreviewCache()
+            }} onOpenAi={handleOpenAiPanel} />
+  )
+
   return (
     <div
       onDragEnter={(e) => {
@@ -2256,19 +2269,10 @@ export default function App() {
           onOpenHelp={handleOpenHelp}
         />
 
-        {(mainView === 'home' || (!activeNote && !aiPanelOpen)) && (
-          <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} onToggleList={toggleSidebar}
-            onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
-            onOpenNote={handleSelectNoteCb} onAllNotes={() => handleSelectNav({ type: 'all' })}
-            onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
-            beforeWrite={flushPendingSave} onChanged={async () => {
-              await refreshVaultLists()
-              await handleVaultReloaded()
-              clearWikiPreviewCache()
-            }} onOpenAi={handleOpenAiPanel} />
-        )}
-        <div className={`min-w-0 h-full flex-1 ${mainView === 'home' || (!activeNote && !aiPanelOpen) ? 'hidden' : 'flex'}`}>
+        {activeNote && mainView === 'home' && homeDashboard}
+        <div className={`min-w-0 h-full flex-1 ${activeNote && mainView === 'home' ? 'hidden' : 'flex'}`}>
         <MarkdownEditor
+          emptyView={!activeNote ? homeDashboard : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
           syncControl={<SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
@@ -2360,6 +2364,7 @@ export default function App() {
             const res = await window.api.openOrCreateNoteByTitle(title, activeNote?.folderId ?? null)
             setActiveNote(res.note)
             if (res.created) {
+              clearWikiPreviewCache()
               await refreshVaultLists()
               toast({ kind: 'info', message: `已新建双链笔记「${res.note.title}」` })
             }

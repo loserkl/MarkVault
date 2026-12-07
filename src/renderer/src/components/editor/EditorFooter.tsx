@@ -115,13 +115,13 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     }
 
     return (
-      <footer className="mv-editor-footer relative shrink-0 px-4 flex items-center justify-between text-caption text-tertiary select-none">
+      <footer className="mv-editor-footer relative shrink-0 gap-2 px-3 flex items-center justify-between text-caption text-tertiary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
-        <div ref={popRef} className="relative flex items-center gap-2">
+        <div ref={popRef} className="mv-footer-stats relative flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={() => setStatsOpen((v) => !v)}
-            title="点击查看详细字数统计与写作目标"
+            aria-label="查看详细字数统计与写作目标"
             className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-all duration-150 active:scale-[0.98] tabular-nums ${
               statsOpen
                 ? 'bg-subtle text-primary'
@@ -129,8 +129,8 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             }`}
           >
             <span className="font-medium text-secondary">{selectedWords > 0 ? `已选 ${selectedWords.toLocaleString()} 字 / 共 ` : ''}{wordCount.toLocaleString()} 字</span>
-            <span className="opacity-45">·</span>
-            <span>约 {readingMinutes} 分钟阅读</span>
+            <span className="mv-footer-reading opacity-45">·</span>
+            <span className="mv-footer-reading whitespace-nowrap">约 {readingMinutes} 分钟阅读</span>
             {wordGoal > 0 && (
               <>
                 <span className="opacity-45">·</span>
@@ -217,12 +217,12 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         </div>
 
         {/* Right: Active Writing Aids + Quick Reminder + Focus Mode + Save Status */}
-        <div className="mv-editor-footer-actions flex items-center gap-1.5">
+        <div className="mv-editor-footer-actions flex min-w-0 shrink-0 items-center gap-1.5">
           {!focusMode && typewriterMode && onToggleTypewriter && (
             <button
               type="button"
               onClick={onToggleTypewriter}
-              title="关闭打字机滚动（当前输入行始终居中）"
+              aria-label="关闭打字机滚动"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.85} />
@@ -233,7 +233,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             <button
               type="button"
               onClick={onToggleParagraphFocus}
-              title="关闭段落聚焦（仅高亮当前段落）"
+              aria-label="关闭段落聚焦"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
               <Focus className="w-3 h-3" strokeWidth={1.85} />
@@ -244,7 +244,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             <button
               type="button"
               onClick={onOpenNoteReminder}
-              title="为当前笔记设置提醒"
+              aria-label="为当前笔记设置提醒"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-subtle hover:text-primary transition-all duration-150 active:scale-[0.97]"
             >
               <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />

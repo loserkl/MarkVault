@@ -43,6 +43,8 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
   const [memoBusy, setMemoBusy] = useState(false)
   const [editing, setEditing] = useState<ReminderItem | 'create' | null>(null)
   const [snooze, setSnooze] = useState<{ reminder: ReminderItem; anchor: HTMLButtonElement } | null>(null)
+  const pendingReminders = useRef(new Set<string>())
+  const [busyReminders, setBusyReminders] = useState<Set<string>>(new Set())
   const [pendingTasks, setPendingTasks] = useState<Set<string>>(new Set())
   const sequence = useRef(0)
   const skeleton = useDelayedLoading(loading)
@@ -112,6 +114,9 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
   }
 
   const completeReminder = async (item: ReminderItem) => {
+    if (pendingReminders.current.has(item.id)) return
+    pendingReminders.current.add(item.id)
+    setBusyReminders(new Set(pendingReminders.current))
     try {
       await window.api.toggleReminderDone(item.id, true)
       await reload()
@@ -121,6 +126,9 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
       } })
     } catch (error) {
       handleError('完成提醒', error)
+    } finally {
+      pendingReminders.current.delete(item.id)
+      setBusyReminders(new Set(pendingReminders.current))
     }
   }
 
@@ -188,7 +196,7 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
             <Card title={`提醒${data ? ` · ${reminders.length}` : ''}`} action={<button className="text-caption text-accent hover:underline" onClick={onReminders}>全部</button>}>
               {!data ? skeletonRows : reminders.length ? reminders.slice(0, 5).map((item) => (
                 <div key={item.id} className="flex min-h-9 items-center gap-2 border-b border-separator/60 last:border-0">
-                  <input type="checkbox" aria-label={`完成提醒 ${item.title}`} checked={false} onChange={() => void completeReminder(item)}/>
+                  <input type="checkbox" aria-label={`完成提醒 ${item.title}`} checked={false} disabled={busyReminders.has(item.id)} onChange={() => void completeReminder(item)}/>
                   <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(item)}><span className="block truncate text-body">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt) : '无具体时间'}</span></button>
                   {item.remindAt && item.remindAt <= now.getTime() && <span className="shrink-0 rounded bg-danger-soft px-1 py-0.5 text-caption text-danger">已到期</span>}
                   <Button size="sm" variant="plain" onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}>稍后 <ChevronDown size={12}/></Button>

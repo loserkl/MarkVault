@@ -5,6 +5,7 @@ import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { getPref, rememberPrefItem } from '../utils/prefs'
+import { hasUnfinishedTask } from '../utils/markdownTasks'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
 import { EmptyState, IconButton, Kbd, Skeleton, TagPill, useDelayedLoading } from '../ui'
@@ -176,11 +177,24 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       try {
         const [results, tasks] = await Promise.all([
           parsed.text ? window.api.searchNotes(parsed.text) : window.api.listNotes({}).then((notes) => notes.map((note) => ({ note, snippet: note.summary }))),
-          parsed.flags.has('task') ? window.api.listNoteTasks({ includeDone: false, limit: 5000 }) : Promise.resolve([])
+          parsed.flags.has('task') ? window.api.listNoteTasks({ includeDone: false, limit: 500 }) : Promise.resolve([])
         ])
         if (sequence.current !== request) return
         const taskIds = new Set(tasks.filter((task) => !task.checked).map((task) => task.noteId))
-        setSearch({ query: queryKey, results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)), failed: false })
+        if (parsed.flags.has('task')) {
+          const otherFilters = { ...parsed, flags: new Set([...parsed.flags].filter((flag) => flag !== 'task')) }
+          const candidates = results.filter(({ note }) => !taskIds.has(note.id) && matchNoteFilters(note, otherFilters, folders))
+          // The aggregate task IPC caps the number of scanned notes. Check the remaining
+          // candidates in bounded batches to keep the is:task filter correct in large vaults.
+          for (let index = 0; index < candidates.length; index += 20) {
+            if (sequence.current !== request) return
+            await Promise.all(candidates.slice(index, index + 20).map(async ({ note }) => {
+              const full = await window.api.getNote(note.id)
+              if (full && hasUnfinishedTask(full.contentMd)) taskIds.add(note.id)
+            }))
+          }
+        }
+        if (sequence.current === request) setSearch({ query: queryKey, results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)), failed: false })
       } catch {
         if (sequence.current === request) setSearch({ query: queryKey, results: [], failed: true })
       }
@@ -196,20 +210,30 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     const empty = !query.trim()
     const cmdQuery = parsed.text.toLocaleLowerCase()
     if (!parsed.commandOnly && (filter === 'all' || filter === 'notes')) {
-      if (empty) {
+      if (empty && filter === 'notes') {
+        for (const note of allNotes) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
+      } else if (empty) {
         const ids = [...new Set([...getPref('recentNotes'), ...recentNotes.map((note) => note.id)])]
         const matching = ids.map((id) => allNotes.find((note) => note.id === id)).filter((note): note is NoteSummary => Boolean(note)).slice(0, 8)
         for (const note of matching) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '最近打开' })
       } else for (const found of currentSearch?.results ?? []) result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
     }
     if ((parsed.commandOnly || filter === 'commands' || filter === 'all') && (!hasFilters || filter === 'commands')) {
-      const matches = commands.filter((command) => !cmdQuery || `${command.label} ${command.keywords} ${command.category} ${command.description ?? ''}`.toLocaleLowerCase().includes(cmdQuery))
+      const rank = (command: PaletteCommandItem) => {
+        if (!cmdQuery) return 1
+        const label = command.label.toLocaleLowerCase()
+        if (label === cmdQuery) return 5
+        if (label.startsWith(cmdQuery)) return 4
+        if (label.includes(cmdQuery)) return 3
+        if (`${command.keywords} ${command.category}`.toLocaleLowerCase().includes(cmdQuery)) return 2
+        return command.description?.toLocaleLowerCase().includes(cmdQuery) ? 1 : 0
+      }
       const recentIds = getPref('recentCommands')
-      const ordered = [...matches].sort((a, b) => {
-        const ar = recentIds.indexOf(a.id)
-        const br = recentIds.indexOf(b.id)
-        return (ar === -1 ? 999 : ar) - (br === -1 ? 999 : br)
-      })
+      const ordered = commands.map((command) => ({ command, rank: rank(command) })).filter((item) => item.rank > 0).sort((a, b) => {
+        const ar = recentIds.indexOf(a.command.id)
+        const br = recentIds.indexOf(b.command.id)
+        return b.rank - a.rank || (ar === -1 ? 999 : ar) - (br === -1 ? 999 : br)
+      }).map((item) => item.command)
       const shown = empty && filter === 'all' && !parsed.commandOnly ? ordered.slice(0, 5) : ordered
       for (const cmd of shown) result.push({ kind: 'command', key: `cmd-${cmd.id}`, cmd, group: empty && filter === 'all' ? '常用命令' : '命令' })
     }
@@ -229,6 +253,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   const row = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
   const noteId = row?.kind === 'note' ? row.result.note.id : null
+  const showPreviewSkeleton = useDelayedLoading(!!noteId && preview?.key !== noteId)
   useEffect(() => {
     setActiveIndex((current) => Math.min(current, Math.max(0, rows.length - 1)))
   }, [rows.length])
@@ -334,7 +359,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           </div>
           {wide && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
             {row?.kind === 'note' ? preview?.key === row.result.note.id && preview.note ? <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
-              : preview?.failed ? <p className="text-danger">预览加载失败</p> : <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div>
+              : preview?.failed ? <p className="text-danger">预览加载失败</p> : showPreviewSkeleton ? <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div> : null
               : row?.kind === 'command' ? <><h2 className="mb-2 text-[16px] font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
               : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
               : row?.kind === 'folder' ? <h2 className="text-headline">{folderNameById[row.folder.id] || row.folder.name}</h2>

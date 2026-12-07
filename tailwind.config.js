@@ -73,7 +73,7 @@ module.exports = {
       fontSize: {
         caption: ['11px', { lineHeight: '14px', fontWeight: '400' }],
         footnote: ['12px', { lineHeight: '16px', fontWeight: '400' }],
-        body: ['13px', { lineHeight: '18px', fontWeight: '400' }],
+        body: ['var(--mv-ui-font)', { lineHeight: '18px', fontWeight: '400' }],
         callout: ['14px', { lineHeight: '20px', fontWeight: '500' }],
         headline: ['15px', { lineHeight: '20px', fontWeight: '600' }],
         title: ['22px', { lineHeight: '28px', fontWeight: '700' }],

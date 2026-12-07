@@ -8,7 +8,7 @@ export const Heatmap = React.memo(function Heatmap({ days }: { days: HeatmapDay[
   const maximum = Math.max(0, ...visible.map((day) => day.words))
   const slots = [...Array.from({ length: 112 - visible.length }, () => null), ...visible]
   return (
-    <div className="mv-home-heatmap" aria-label="最近 16 周写作热力图">
+    <div className="mv-home-heatmap" data-empty={maximum === 0} aria-label="最近 16 周写作热力图">
       {slots.map((day, index) => {
         const color = day ? heatmapLevel(day.words, maximum) : 0
         const label = day ? `${day.dateKey} · ${day.words.toLocaleString()} 字` : '无记录'

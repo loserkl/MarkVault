@@ -1090,6 +1090,12 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     }
   }, [activeCode, isDark])
 
+  // An invalid draft may finish rendering while the card is still being edited.
+  // Finishing that draft keeps the same activeCode, so the render effect does not run again.
+  useEffect(() => {
+    if (!editing && renderError) setSvgHtml('')
+  }, [editing, renderError])
+
   const save = () => {
     if (draft !== code) {
       updateAttributes({ code: draft })

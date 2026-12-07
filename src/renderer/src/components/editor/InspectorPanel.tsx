@@ -198,9 +198,9 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
       {!note.isDeleted && <div className="mt-3 flex flex-col items-start gap-1 border-t border-separator pt-3">
         <Button size="sm" variant="plain" onClick={() => void attempt(() => onDuplicate(note.id))}>创建副本</Button>
         {onSaveTemplate && <Button size="sm" variant="plain" onClick={() => void attempt(() => onSaveTemplate(note.id))}>存为模板</Button>}
-        <Button size="sm" variant="plain" className="text-danger" onClick={() => void attempt(async () => {
+        <button type="button" className="mv-keyboard-focus rounded-md px-3 py-1.5 text-footnote text-danger hover:bg-danger-soft" onClick={() => void attempt(async () => {
           if (await confirm({ title: '移到废纸篓？', message: note.title, confirmText: '移到废纸篓', destructive: true })) await onDelete(note.id)
-        })}>移到废纸篓</Button>
+        })}>移到废纸篓</button>
       </div>}
     </div>
   )

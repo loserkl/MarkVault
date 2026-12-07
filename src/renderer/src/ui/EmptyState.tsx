@@ -21,20 +21,20 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
     }`}
   >
     <div
-      className={`inline-flex items-center justify-center bg-subtle border border-separator/80 text-tertiary ${
-        compact ? 'w-11 h-11 rounded-xl' : 'w-14 h-14 rounded-2xl'
+      className={`inline-flex items-center justify-center text-tertiary ${
+        'w-12 h-12 [&_svg]:w-10 [&_svg]:h-10'
       }`}
     >
       {icon}
     </div>
     <div className="space-y-1 max-w-xs">
-      <div className={compact ? 'text-body font-medium text-primary' : 'text-headline text-primary'}>
+      <div className="text-headline font-semibold text-primary">
         {title}
       </div>
       {description && (
-        <p className="text-footnote text-secondary leading-relaxed">{description}</p>
+        <p className="text-body text-tertiary leading-relaxed">{description}</p>
       )}
     </div>
-    {actions && <div className="pt-1 flex items-center justify-center gap-2">{actions}</div>}
+    {actions && <div className="pt-1 flex flex-wrap items-center justify-center gap-2">{actions}</div>}
   </div>
 )

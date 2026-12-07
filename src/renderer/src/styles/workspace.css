@@ -1188,3 +1188,44 @@
 }
 
 .mv-workspace[data-focus="true"] .mv-document-column { padding-top: 20px; }
+
+.mv-side-sheet {
+  border-radius: 14px 0 0 14px;
+}
+.mv-side-sheet.mv-sheet-in { animation: mv-side-enter 220ms var(--mv-ease-apple) both; }
+.mv-side-sheet.mv-sheet-out { animation: mv-side-exit 160ms var(--mv-ease-out) both; }
+@keyframes mv-side-enter { from { translate: 100% 0; } to { translate: 0 0; } }
+@keyframes mv-side-exit { from { translate: 0 0; } to { translate: 100% 0; } }
+
+.mv-editor-footer .mv-footer-stats > button { min-width: 0; overflow: hidden; white-space: nowrap; }
+.mv-editor-footer .mv-footer-stats > button span:first-child { overflow: hidden; text-overflow: ellipsis; }
+@container editor (max-width: 640px) {
+  .mv-editor-footer .mv-sync-label, .mv-editor-footer .mv-footer-reading { display: none; }
+  .mv-editor-footer-actions { gap: 4px; }
+}
+@container editor (max-width: 400px) {
+  .mv-toolbar { overflow-x: auto; }
+  .mv-editor-footer { padding-inline: 6px; }
+}
+@media (min-width: 1100px) {
+  @container editor (min-width: 740px) {
+    .mv-v3-inspector { position: static; box-shadow: none !important; }
+    .mv-v3-inspector, .mv-v3-inspector .mv-satin-drawer-inner { max-width: calc(100cqw - 480px); }
+  }
+  @container editor (max-width: 739px) {
+    .mv-v3-inspector { position: absolute; inset: 0 0 0 auto; z-index: 50; }
+    .mv-v3-inspector-resizer { display: none; }
+  }
+}
+@media (max-width: 1099px) {
+  .mv-v3-inspector .mv-satin-drawer-inner { max-width: calc(100cqw - 24px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mv-side-sheet.mv-sheet-in, .mv-side-sheet.mv-sheet-out { animation: none !important; }
+  .mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox']:checked { animation: none !important; }
+  .mv-workspace button, .mv-workspace .mv-format-bar { transform: none !important; scale: none !important; }
+}
+
+:root:not(.dark) .mv-home-heatmap:not([data-empty="true"]) .mv-heatmap-cell[data-level="0"] {
+  background: color-mix(in srgb, var(--mv-fill-accent) 8%, transparent);
+}

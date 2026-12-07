@@ -1,3 +1,4 @@
+import { shortcut } from '../../data/shortcuts'
 import React, { useRef, useState } from 'react'
 import {
   PanelRight,
@@ -143,7 +144,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
       <div onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
           <div className="relative shrink-0">
-            <IconButton label="检查器" shortcut="Mod+Alt+I" active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
+            <IconButton label="检查器" shortcut={shortcut('inspector')} active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
               <PanelRight className="w-4 h-4" strokeWidth={1.75} />
               <span className="mv-editor-action-label">检查器</span>
             </IconButton>
@@ -152,7 +153,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             )}
           </div>
           {onToggleAiPanel && (
-            <IconButton label="AI 写作助手" shortcut="Mod+J" className="mv-editor-action" active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
+            <IconButton label="AI 写作助手" shortcut={shortcut('ai')} className="mv-editor-action" active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
               <Sparkles className="w-4 h-4" strokeWidth={1.85} />
               <span>AI</span>
             </IconButton>
@@ -348,7 +349,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           <MenuItem
             icon={<Search className="w-4 h-4" strokeWidth={1.75} />}
             label="查找与替换"
-            shortcut="Mod+F"
+            shortcut={shortcut('find')}
             onSelect={onOpenFind}
           />
         )}

@@ -87,7 +87,7 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
         className={compact ? 'mv-rail-sync mv-keyboard-focus titlebar-no-drag' : 'mv-keyboard-focus flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption hover:bg-subtle'}
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
         {status.state === 'syncing' && !compact ? <RefreshCw size={12} className="shrink-0 animate-spin text-accent"/> : <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/>}
-        {!compact && <span className="truncate">{label}</span>}
+        {!compact && <span className="mv-sync-label truncate">{label}</span>}
         {compact && <span className="mv-rail-label">{label}</span>}
       </button>
     </Tooltip>

@@ -177,6 +177,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [quickFilter, setQuickFilter] = useState('all')
     const [groupDate, setGroupDate] = useState(() => new Date().setHours(0, 0, 0, 0))
     useEffect(() => setQuickFilter('all'), [selection])
+    useEffect(() => setMultiSelection(multi.clear()), [quickFilter])
     useEffect(() => {
       if (!visible) return
       const update = () => setGroupDate(new Date().setHours(0, 0, 0, 0))
@@ -379,7 +380,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       scrollAreaRef.current?.focus({ preventScroll: true })
       setKeyboardNoteId(id)
       if (!isTrashView && !event.altKey && (event.metaKey || event.ctrlKey)) {
-        setMultiSelection((previous) => multi.toggle(previous, id))
+        setMultiSelection((previous) => {
+          const anchor = previous.anchor
+          const initial = previous.ids.size || !anchor || anchor === id || !visibleIds.includes(anchor)
+            ? previous
+            : { ...previous, ids: new Set([anchor]) }
+          return multi.toggle(initial, id)
+        })
       } else if (!isTrashView && event.shiftKey) {
         setMultiSelection((previous) => multi.range({ ...previous, anchor: previous.anchor ?? selectedNoteId }, visibleIds, id))
       } else {
@@ -918,7 +925,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                           <div
                             data-note-id={note.id}
                             data-selected={isSelected || multiSelection.ids.has(note.id)}
-          data-multi-selected={multiSelection.ids.has(note.id) || undefined}
+                            data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             draggable={!isTrashView}
                             onDragStart={(e) => {
                               e.dataTransfer.setData('application/x-markvault-note', note.id)
@@ -1092,7 +1099,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   onSortByChange(key)
                   setSortMenuOpen(false)
                 }}
-                className={`w-full h-[30px] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors select-none ${
+                className={`w-full h-[var(--mv-row-h)] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors select-none ${
                   active
                     ? 'bg-accent-soft text-accent font-medium'
                     : 'text-primary hover:bg-subtle'

@@ -103,6 +103,9 @@ export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recent
 }
 
 export function bindAppearancePreferences() {
+  window.addEventListener('storage', (event) => {
+    if (event.key?.startsWith('mv:')) listeners.get(event.key.slice(3) as PrefKey)?.forEach((listener) => listener())
+  })
   const root = document.documentElement
   for (const key of ['accent', 'density', 'docWidth', 'lineHeight', 'paraSpacing', 'railLabels'] as const) {
     const sync = () => {

@@ -1328,7 +1328,7 @@
 }
 
 .mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox']:checked {
-  animation: mv-check-pop 240ms var(--mv-ease-spring);
+  animation: mv-check-pop 120ms var(--mv-ease-out);
 }
 
 .mv-rich-prosemirror ul[data-type='taskList'] li > div {

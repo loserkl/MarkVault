@@ -221,8 +221,8 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                 <button
                   type="button"
                   onClick={handleToggleFoldAll}
-                  aria-label={allFolded ? '展开全部大纲' : '折叠子章节'}
-                  title={allFolded ? '展开全部大纲' : '一键折叠子章节'}
+                  aria-label={allFolded ? '展开全部大纲' : '折叠全部大纲'}
+                  title={allFolded ? '展开全部大纲' : '一键折叠全部大纲'}
                   className="w-6 h-6 rounded-[7px] flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-colors"
                 >
                   {allFolded ? (
@@ -301,10 +301,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
         <div ref={listScrollRef} className="mv-outline-list flex-1 min-h-0 overflow-y-auto mv-thin-scroll">
           {headings.length === 0 ? (
             <div className="px-2.5 py-6 text-center space-y-1">
-              <div className="text-footnote text-secondary">暂无标题目录</div>
-              <div className="text-caption text-tertiary">
-                在正文输入 <code className="px-1 py-0.5 rounded bg-subtle font-mono">#</code> 创建章节
-              </div>
+              <div className="text-footnote text-tertiary">添加 ## 标题后，这里会生成大纲</div>
             </div>
           ) : visibleNodes.length === 0 ? (
             <div className="px-2.5 py-6 text-center space-y-1.5">

@@ -83,7 +83,8 @@ export function FocusTimerPill() {
             state?.running ? window.api.pauseFocusTimer() : paused ? window.api.startFocusTimer() : window.api.startFocusTimer({ presetMinutes: work, label: '专注', logToDaily: true }))}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
           <Button disabled={pending || !state} icon={<RotateCcw size={15}/>} onClick={() => void execute(async () => {
             await window.api.pauseFocusTimer()
-            return window.api.resetFocusTimer(work)
+            await window.api.resetFocusTimer(work)
+            return window.api.updateFocusConfig({ presetMinutes: work, label: '专注', logToDaily: true })
           })}>重置</Button>
         </div>
         <Button className="w-full" disabled={pending || !!state?.running} icon={<Coffee size={15}/>} onClick={() => void execute(() => window.api.startFocusTimer({ presetMinutes: rest, label: '休息', logToDaily: false }))}>开始休息 · {rest} 分钟</Button>

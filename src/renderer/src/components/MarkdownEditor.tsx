@@ -67,6 +67,7 @@ const TableBuilderModal = lazy(() =>
 export type { EditorViewMode, EditorFontStyle }
 
 interface MarkdownEditorProps {
+  emptyView?: React.ReactNode
   focusMode?: boolean
   onToggleFocus?: () => void
   syncControl?: React.ReactNode
@@ -122,6 +123,7 @@ interface MarkdownEditorProps {
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
+  emptyView,
   focusMode = false,
   onToggleFocus,
   syncControl,
@@ -635,6 +637,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const documentShellClass = 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
 
   if (!note) {
+    if (emptyView) {
+      return <main className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</main>
+    }
     return (
       <main className={`${documentShellClass} flex mv-ambient-hero`}>
         <div className="flex-1 min-w-0 h-full flex flex-col">
@@ -1205,7 +1210,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         createPortal(
           <div
             onClick={() => setLightboxSrc(null)}
-            className={`fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
+            className={`mv-image-lightbox fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
               lightboxPresence.phase === 'closing' ? 'mv-backdrop-out' : 'mv-backdrop-in'
             }`}
           >
