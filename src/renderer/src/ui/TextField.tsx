@@ -13,7 +13,7 @@ interface TextFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
 export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(function TextField({ label, hint, error, controlSize = 'md', className = '', id, ...rest }, ref) {
   const generatedId = React.useId()
   const inputId = id ?? generatedId
-  const field = <input {...rest} id={inputId} ref={ref} aria-invalid={!!error || undefined}
+  const field = <input {...rest} id={inputId} ref={ref} aria-invalid={error ? true : rest['aria-invalid']}
     aria-describedby={error || hint ? `${inputId}-hint` : rest['aria-describedby']}
     className={`${fieldClass} ${controlSize === 'sm' ? 'h-7 px-2.5 text-footnote' : 'h-8 px-3'} ${error ? 'border-danger focus:border-danger focus:ring-danger/20' : ''} ${className}`}/>
   if (!label && !hint && !error) return field

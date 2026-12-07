@@ -13,6 +13,7 @@ import taskLists from 'markdown-it-task-lists'
 import hljs from '../../shared/hljsCore'
 import { cjkFriendlyEmphasisPlugin } from '../../shared/markdownCjk'
 import { sanitizeNoteHtml } from '../../shared/noteHtml'
+import { tableLayoutPlugin } from '../../shared/tableLayout'
 import {
   BorderStyle,
   Document,
@@ -596,6 +597,7 @@ function createMarkdownRenderer(): MarkdownIt {
   })
   md.use(cjkFriendlyEmphasisPlugin)
   md.use(taskLists, { enabled: false, label: true })
+  md.use(tableLayoutPlugin)
   return md
 }
 
@@ -1605,6 +1607,7 @@ export function renderNoteToStandaloneHtml(db: VaultDatabase, noteId: string): {
       margin: 1.2em 0;
       font-size: 14px;
     }
+    .mv-table-scroll { overflow-x: auto; }
     th, td {
       border: 1px solid #d1d5db;
       padding: 8px 12px;

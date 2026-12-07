@@ -14,7 +14,8 @@ import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
+import { TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
+import { NoteTable } from './noteTable'
 import { Placeholder } from '@tiptap/extensions'
 import {
   NodeViewContent,
@@ -1978,7 +1979,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     createVaultImageExtension(callbacks.onOpenImageLightbox),
     TaskList,
     TaskItem.configure({ nested: true }),
-    Table.configure({ resizable: false }),
+    NoteTable,
     TableRow,
     AlignedTableHeader,
     AlignedTableCell,

@@ -566,6 +566,13 @@
 }
 
 /* Refined Tables */
+.markdown-preview .mv-table-scroll,
+.mv-rich-prosemirror .tableWrapper {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .markdown-preview table {
   width: 100%;
   border-collapse: separate;
@@ -1591,6 +1598,26 @@
   box-shadow: var(--mv-shadow-card);
 }
 
+.mv-rich-prosemirror table[data-mv-table-position] {
+  width: max-content;
+}
+
+.mv-rich-prosemirror table[data-mv-table-position='center'] { margin-inline: auto; }
+.mv-rich-prosemirror table[data-mv-table-position='right'] { margin-inline: auto 0; }
+
+.mv-rich-prosemirror table[data-mv-table-widths] { table-layout: fixed; }
+
+.mv-rich-prosemirror.resize-cursor { cursor: col-resize; }
+
+.mv-rich-prosemirror .column-resize-handle {
+  position: absolute;
+  inset: 0 -1px 0 auto;
+  width: 3px;
+  background: var(--mv-fill-accent);
+  z-index: 1;
+  pointer-events: none;
+}
+
 .mv-rich-prosemirror tbody tr {
   transition: background-color 120ms ease;
 }
@@ -1632,6 +1659,13 @@
 .mv-rich-prosemirror td p,
 .mv-rich-prosemirror th p {
   margin: 0;
+}
+
+.mv-rich-prosemirror th,
+.mv-rich-prosemirror td,
+.markdown-preview th,
+.markdown-preview td {
+  overflow-wrap: anywhere;
 }
 
 /* ==================== Paragraph Focus Mode (Zero-React-Rerender Active Block Dimming) ==================== */

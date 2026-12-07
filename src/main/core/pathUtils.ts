@@ -1,6 +1,7 @@
 import path from 'path'
 import crypto from 'crypto'
 import fs from 'fs'
+import { stripTableLayoutComments } from '../../shared/tableLayout'
 
 const windowsDeviceName = /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i
 
@@ -106,7 +107,7 @@ export function extFromMimeType(mime: string): string {
  * Extract Markdown plain-text summary (first ~180 chars) and word/character count (CJK + Latin aware).
  */
 export function extractSummaryAndWordCount(md: string): { summary: string; wordCount: number } {
-  const plain = md
+  const plain = stripTableLayoutComments(md)
     .replace(/^---[\s\S]*?---\n?/, '') // Strip frontmatter
     .replace(/```[\s\S]*?```/g, ' ') // Strip fenced code
     .replace(/`[^`]*`/g, ' ') // Strip inline code

@@ -5,6 +5,7 @@ import katex from 'katex'
 import 'katex/dist/katex.min.css'
 import hljs from '@shared/hljsCore'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
+import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
   extractHeadingsFromMarkdown,
@@ -344,6 +345,7 @@ function getPreviewMarkdownIt(): MarkdownIt {
       return orig(tokens, idx, options, env, self)
     }
   }
+  md.use(tableLayoutPlugin)
 
   // Headings with TOC extraction + source line mapping (reads per-render env, zero closure leaks)
   const defaultHeadingOpen =

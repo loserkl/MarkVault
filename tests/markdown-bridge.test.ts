@@ -5,7 +5,9 @@ import Highlight from '@tiptap/extension-highlight'
 import Image from '@tiptap/extension-image'
 import TaskList from '@tiptap/extension-task-list'
 import TaskItem from '@tiptap/extension-task-item'
-import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
+import { TableRow, TableHeader, TableCell } from '@tiptap/extension-table'
+import { NoteTable } from '../src/renderer/src/components/editor/noteTable'
+import { buildTableMarkdown, parseTableDraft } from '../src/renderer/src/components/editor/tableDraft'
 import {
   looksLikeMarkdown,
   markdownToTiptapHtml,
@@ -77,7 +79,7 @@ const schema = getSchema([
   TestImage,
   TaskList,
   TaskItem,
-  Table,
+  NoteTable,
   TableRow,
   TestHeader,
   TestCell,
@@ -90,6 +92,52 @@ const schema = getSchema([
 ])
 
 describe('Lossless Markdown <-> ProseMirror Bridge', () => {
+  it('keeps table layout and editable GFM content across the builder, editor and preview', () => {
+    const draft = {
+      position: 'center' as const,
+      columns: [
+        { label: '**项目**', align: 'center' as const, width: '180' },
+        { label: '备注', align: 'right' as const, width: '' }
+      ],
+      rows: [['A|B', '一<br>二']]
+    }
+    const markdown = buildTableMarkdown(draft)
+    expect(markdown).toContain('| :---: | ---: |')
+    expect(parseTableDraft(markdown)).toEqual(draft)
+    expect(markdownToTiptapHtml(markdown)).toContain('<col width="180" />')
+    const preview = renderMarkdownWithToc(markdown).html
+    expect(preview).toContain('data-mv-table-position="center"')
+    expect(preview).toContain('margin-left:auto;margin-right:auto')
+    expect(preview).toContain('<col width="180" />')
+    expect(preview).toContain('text-align:right')
+    expect(preview).not.toContain('markvault:table')
+
+    const table = schema.node('table', { tablePosition: 'right' }, [
+      schema.node('tableRow', null, [
+        schema.node('tableHeader', { colwidth: [200], textAlign: 'center' }, [
+          schema.node('paragraph', null, schema.text('调整过的字段'))
+        ])
+      ])
+    ])
+    const saved = serializeProseMirrorDocToMarkdown(schema.node('doc', null, [table]))
+    expect(parseTableDraft(saved)).toEqual({
+      position: 'right',
+      columns: [{ label: '调整过的字段', align: 'center', width: '200' }],
+      rows: []
+    })
+  })
+
+  it('only applies validated layout to the adjacent table', () => {
+    const table = '| 列 | 第二列 |\n| --- | --- |\n| A | B |'
+    const invalid = '<!-- markvault:table {"position":"bottom","widths":[10,"new",900]} -->'
+    const detached = '<!-- markvault:table {"position":"center","widths":[200]} -->\n\n正文'
+
+    for (const marker of [invalid, detached]) {
+      const html = markdownToTiptapHtml(`${marker}\n${table}`)
+      expect(html).not.toContain('data-mv-table-position')
+      expect(html).not.toContain('<colgroup>')
+    }
+  })
   it('parses all rich Markdown constructs into clean Tiptap semantic HTML without syntax leakage', () => {
     const md = [
       '# 一级标题',

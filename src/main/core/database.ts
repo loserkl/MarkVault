@@ -53,6 +53,7 @@ import {
   toPosixPath
 } from './pathUtils'
 import { rewriteWikiLinksInMarkdown } from '../../shared/wikiLinks'
+import { stripTableLayoutComments } from '../../shared/tableLayout'
 
 export interface VaultPaths {
   root: string
@@ -945,7 +946,7 @@ flowchart LR
       id: row.id,
       folderId: row.folder_id,
       title: row.title,
-      summary: row.summary,
+      summary: row.summary.replace(/<! markvault:table \{[^}]*(?:\} *|$)/g, '').trim(),
       wordCount: row.word_count,
       isPinned: Boolean(row.is_pinned),
       isFavorite: Boolean(row.is_favorite),
@@ -2078,7 +2079,9 @@ flowchart LR
     for (const id of ids) {
       const row = byId.get(id)
       if (!row) continue
-      const lowerContent = row.content_md.toLowerCase()
+      const note = this.mapNoteSummary(row, tagsMap.get(id) || [])
+      const displayContent = stripTableLayoutComments(row.content_md)
+      const lowerContent = displayContent.toLowerCase()
       let idx = lowerContent.indexOf(lowerQ)
       let matchLen = trimmed.length
       if (idx < 0 && tokens.length > 1) {
@@ -2091,19 +2094,16 @@ flowchart LR
           }
         }
       }
-      let snippet = row.summary
+      let snippet = note.summary
       if (idx >= 0) {
         const start = Math.max(0, idx - 40)
-        const end = Math.min(row.content_md.length, idx + matchLen + 80)
+        const end = Math.min(displayContent.length, idx + matchLen + 80)
         snippet =
           (start > 0 ? '...' : '') +
-          row.content_md.slice(start, end).replace(/\s+/g, ' ') +
-          (end < row.content_md.length ? '...' : '')
+          displayContent.slice(start, end).replace(/\s+/g, ' ') +
+          (end < displayContent.length ? '...' : '')
       }
-      results.push({
-        note: this.mapNoteSummary(row, tagsMap.get(id) || []),
-        snippet
-      })
+      results.push({ note, snippet })
     }
     return results
   }

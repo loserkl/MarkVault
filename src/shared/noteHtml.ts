@@ -26,6 +26,7 @@ export function sanitizeNoteHtml(
       a: ['href', 'target', 'rel', 'data-wikilink'],
       button: ['type', 'data-copy-code'],
       details: ['open'],
+      col: ['width'],
       div: ['data-type', 'data-kind', 'data-latex', 'data-summary', 'data-code', 'data-mermaid'],
       h1: ['id'],
       h2: ['id'],
@@ -39,6 +40,7 @@ export function sanitizeNoteHtml(
       li: ['data-type', 'data-checked'],
       ol: ['start'],
       span: ['style', 'aria-hidden', 'data-type', 'data-title', 'data-latex'],
+      table: ['style', 'data-mv-table-position'],
       td: ['style', 'align', 'colspan', 'rowspan'],
       th: ['style', 'align', 'colspan', 'rowspan'],
       ul: ['data-type'],
@@ -68,6 +70,12 @@ export function sanitizeNoteHtml(
         'padding-left': [dimension],
         'border-bottom-width': [dimension],
         color: [/^(?:#[a-f\d]{3,8}|[a-z]+)$/i]
+      },
+      table: {
+        width: [dimension, /^max-content$/],
+        'margin-left': [dimension, /^auto$/],
+        'margin-right': [dimension, /^auto$/],
+        'table-layout': [/^fixed$/]
       }
     },
     allowedSchemes: ['http', 'https', 'mailto'],

@@ -10,7 +10,7 @@ import React, {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ViewStateCache } from '../../utils/noteViewState'
-import { Button, Sheet, TextField } from '../../ui'
+import { Button, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
@@ -56,7 +56,8 @@ import {
   looksLikeMarkdown,
   markdownToTiptapHtml,
   resolveVaultAssetUrl,
-  serializeProseMirrorDocToMarkdown
+  serializeProseMirrorDocToMarkdown,
+  serializeTable
 } from './markdownBridge'
 import {
   activeBlockFocusPluginKey,
@@ -87,6 +88,18 @@ export interface SelectionAiPayload {
   from: number
   to: number
 }
+
+export interface TableEditRequest {
+  markdown: string
+  save: (markdown: string) => boolean
+}
+
+const TABLE_TOOLBAR_MAX_WIDTH = 560
+const TABLE_ALIGNMENTS = [
+  { value: 'left', label: '当前列左对齐', Icon: AlignLeft },
+  { value: 'center', label: '当前列居中对齐', Icon: AlignCenter },
+  { value: 'right', label: '当前列右对齐', Icon: AlignRight }
+] as const
 
 export interface ActiveFormatState {
   h1: boolean
@@ -169,6 +182,7 @@ interface RichMarkdownEditorProps {
   onOpenImageLightbox: (src: string) => void
   onPickImage: () => void
   onOpenTableModal: () => void
+  onEditTable: (request: TableEditRequest) => void
   onActiveFormatChange?: (state: ActiveFormatState) => void
   onActiveHeadingChange?: (index: number) => void
   onHeadingsChange?: (noteId: string, headings: TocHeading[]) => void
@@ -290,6 +304,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       onOpenImageLightbox,
       onPickImage,
       onOpenTableModal,
+      onEditTable,
       onActiveFormatChange,
       onActiveHeadingChange,
       onHeadingsChange,
@@ -730,6 +745,28 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     })
     editorRef.current = editor
 
+    const openTableEditor = () => {
+      if (!editor || editor.isDestroyed || !editor.isEditable) return
+      const { $from } = editor.state.selection
+      for (let depth = $from.depth; depth > 0; depth--) {
+        const table = $from.node(depth)
+        if (table.type.name !== 'table') continue
+        const from = $from.before(depth)
+        const noteId = loadedNoteIdRef.current
+        onEditTable({
+          markdown: serializeTable(table),
+          save: (markdown) => {
+            if (editor.isDestroyed || !editor.isEditable || loadedNoteIdRef.current !== noteId ||
+                from >= editor.state.doc.content.size || !editor.state.doc.nodeAt(from)?.eq(table)) return false
+            return editor.chain().focus(null, { scrollIntoView: false })
+              .insertContentAt({ from, to: from + table.nodeSize }, markdownToTiptapHtml(markdown))
+              .run()
+          }
+        })
+        return
+      }
+    }
+
     const computeTableToolbarPos = useCallback((): { x: number; y: number } | null => {
       if (!editor || editor.isDestroyed || !editor.isEditable || !editor.isActive('table')) {
         return null
@@ -747,10 +784,12 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         const rect = tableEl.getBoundingClientRect()
         if (rect.bottom < 56 || rect.top > window.innerHeight - 20) return null
         const topY = Math.max(60, rect.top - 40)
-        const centerX = Math.max(
-          220,
-          Math.min(window.innerWidth - 220, rect.left + rect.width / 2)
-        )
+        const wrapper = tableEl.closest('.tableWrapper')?.getBoundingClientRect() ?? rect
+        const visibleLeft = Math.max(rect.left, wrapper.left, 0)
+        const visibleRight = Math.min(rect.right, wrapper.right, window.innerWidth)
+        if (visibleRight <= visibleLeft) return null
+        const margin = Math.min(TABLE_TOOLBAR_MAX_WIDTH / 2 + 12, window.innerWidth / 2)
+        const centerX = Math.max(margin, Math.min(window.innerWidth - margin, (visibleLeft + visibleRight) / 2))
         return { x: centerX, y: topY }
       } catch {
         return null
@@ -2208,140 +2247,59 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             }
           />
 
-          {/* Floating Visual Table Controls (z-45: below modals z-70) */}
           {tableToolbarPos &&
             editor &&
             createPortal(
               <div
+                role="group"
+                aria-label="表格操作"
                 style={{
-                  left: `${tableToolbarPos.x}px`,
-                  top: `${tableToolbarPos.y}px`,
-                  transform: 'translateX(-50%)'
+                  left: tableToolbarPos.x,
+                  top: tableToolbarPos.y,
+                  maxWidth: `min(${TABLE_TOOLBAR_MAX_WIDTH}px, calc(100vw - 24px))`
                 }}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-editor-popover px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
+                className="fixed z-editor-popover flex w-max -translate-x-1/2 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-separator-strong px-1.5 py-1 text-caption select-none mv-glass mv-animate-in"
               >
-                <Button variant="plain" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().addRowBefore().run()}
-                >
-                  <Plus className="w-3 h-3" strokeWidth={2} />
-                  <span>上行</span>
+                <Button variant="secondary" size="xs" onClick={openTableEditor} icon={<TableIcon strokeWidth={1.75} />}>
+                  编辑表格
                 </Button>
-                <Button variant="plain" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().addRowAfter().run()}
-                >
-                  <Plus className="w-3 h-3" strokeWidth={2} />
-                  <span>下行</span>
-                </Button>
-                <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <Button variant="plain" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().addColumnBefore().run()}
-                >
-                  <Plus className="w-3 h-3" strokeWidth={2} />
-                  <span>左列</span>
-                </Button>
-                <Button variant="plain" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().addColumnAfter().run()}
-                >
-                  <Plus className="w-3 h-3" strokeWidth={2} />
-                  <span>右列</span>
-                </Button>
-                <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <Button variant="plain" size="sm"
-                  type="button"
-                  title="当前列左对齐"
-                  aria-label="当前列左对齐"
-                  onClick={() => {
-                    const next = tableAlign === 'left' ? null : 'left'
-                    setTableColumnAlignment(editor, next)
-                    setTableAlign(next)
-                  }}
-                  className={`p-1 rounded-sm transition-colors ${
-                    tableAlign === 'left'
-                      ? 'bg-accent-soft text-accent'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
-                  }`}
-                >
-                  <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </Button>
-                <Button variant="plain" size="sm"
-                  type="button"
-                  title="当前列居中对齐"
-                  aria-label="当前列居中对齐"
-                  onClick={() => {
-                    const next = tableAlign === 'center' ? null : 'center'
-                    setTableColumnAlignment(editor, next)
-                    setTableAlign(next)
-                  }}
-                  className={`p-1 rounded-sm transition-colors ${
-                    tableAlign === 'center'
-                      ? 'bg-accent-soft text-accent'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
-                  }`}
-                >
-                  <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </Button>
-                <Button variant="plain" size="sm"
-                  type="button"
-                  title="当前列右对齐"
-                  aria-label="当前列右对齐"
-                  onClick={() => {
-                    const next = tableAlign === 'right' ? null : 'right'
-                    setTableColumnAlignment(editor, next)
-                    setTableAlign(next)
-                  }}
-                  className={`p-1 rounded-sm transition-colors ${
-                    tableAlign === 'right'
-                      ? 'bg-accent-soft text-accent'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
-                  }`}
-                >
-                  <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </Button>
-                <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <Button variant="danger" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().deleteRow().run()}
-                >
-                  删行
-                </Button>
-                <Button variant="danger" size="sm"
-                  type="button"
-                  onClick={() => editor.chain().focus().deleteColumn().run()}
-                >
-                  删列
-                </Button>
-                <IconButton size="xs"
-                  type="button"
-                  label="在表格后继续编辑"
-
-                  onClick={() => handleContainerModEnter(editor)}
-                >
-                  <CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-                <Button variant="danger" size="sm"
-                  type="button"
-                  aria-label="删除表格"
-                  onClick={() => editor.chain().focus().deleteTable().run()}
-                >
-                  <Trash2 className="w-3 h-3" strokeWidth={1.75} />
-                  <span>删表</span>
-                </Button>
-                <div className="w-px h-3.5 bg-separator mx-0.5" />
-                <Button variant="plain" size="sm"
-                  type="button"
-                  onClick={onOpenTableModal}
-                >
-                  新建表格
-                </Button>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
+                  <Plus aria-hidden="true" size={12} strokeWidth={1.75} className="text-tertiary" />
+                  <Button variant="plain" size="xs" title="在上方插入一行" onClick={() => editor.chain().focus().addRowBefore().run()}>上行</Button>
+                  <Button variant="plain" size="xs" title="在下方插入一行" onClick={() => editor.chain().focus().addRowAfter().run()}>下行</Button>
+                  <Button variant="plain" size="xs" title="在左侧插入一列" onClick={() => editor.chain().focus().addColumnBefore().run()}>左列</Button>
+                  <Button variant="plain" size="xs" title="在右侧插入一列" onClick={() => editor.chain().focus().addColumnAfter().run()}>右列</Button>
+                </ToolbarGroup>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
+                  {TABLE_ALIGNMENTS.map(({ value, label, Icon }) => (
+                    <IconButton key={value} size="xs" label={label} active={tableAlign === value} onClick={() => {
+                      const next = tableAlign === value ? null : value
+                      if (setTableColumnAlignment(editor, next)) setTableAlign(next)
+                    }}>
+                      <Icon strokeWidth={1.75} />
+                    </IconButton>
+                  ))}
+                </ToolbarGroup>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
+                  <Button variant="danger" size="xs" title="删除当前行" onClick={() => editor.chain().focus().deleteRow().run()}>删行</Button>
+                  <Button variant="danger" size="xs" title="删除当前列" onClick={() => editor.chain().focus().deleteColumn().run()}>删列</Button>
+                  <IconButton size="xs" label="删除表格" danger onClick={() => editor.chain().focus().deleteTable().run()}>
+                    <Trash2 strokeWidth={1.75} />
+                  </IconButton>
+                </ToolbarGroup>
+                <ToolbarGroup className="border-l border-separator pl-1.5">
+                  <IconButton size="xs" label="在表格后继续编辑" onClick={() => handleContainerModEnter(editor)}>
+                    <CornerDownLeft strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton size="xs" label="新建表格" onClick={onOpenTableModal}>
+                    <Plus strokeWidth={1.75} />
+                  </IconButton>
+                </ToolbarGroup>
               </div>,
               document.body
             )}

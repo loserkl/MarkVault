@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
+import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
@@ -93,6 +94,7 @@ function createEditorMarkdownParser(): MarkdownIt {
     typographer: false
   })
   md.use(cjkFriendlyEmphasisPlugin)
+  md.use(tableLayoutPlugin, { editor: true })
 
   // 1. Block math: $$ ... $$
   md.block.ruler.after('fence', 'mv_math_block', (state, startLine, endLine, silent) => {
@@ -598,7 +600,7 @@ function serializeListItemChildren(item: PMNode, firstPrefix: string, contIndent
   return parts.join('\n')
 }
 
-function serializeTable(table: PMNode): string {
+export function serializeTable(table: PMNode): string {
   const rows: Array<Array<{ text: string; align: string | null }>> = []
 
   table.forEach((row) => {
@@ -642,7 +644,13 @@ function serializeTable(table: PMNode): string {
     return `| ${padded.map((c) => c.text).join(' | ')} |`
   })
 
-  return [headerLine, sepLine, ...bodyLines].join('\n')
+  const widths = Array.from({ length: colCount }, (_, index) =>
+    tableColumnWidth(table.firstChild?.maybeChild(index)?.attrs.colwidth?.[0])
+  )
+  return withTableLayout([headerLine, sepLine, ...bodyLines].join('\n'), {
+    position: tableAlignment(table.attrs.tablePosition),
+    widths
+  })
 }
 
 function serializeFencedCode(lang: string, code: string): string {

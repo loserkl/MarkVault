@@ -51,6 +51,33 @@ afterEach(() => {
 })
 
 describe('VaultDatabase: SQLite Vault, FTS5 Chinese Search, Snapshot & Orphan Cleanup', () => {
+  it('keeps table layout metadata in Markdown while omitting it from note and search previews', () => {
+    const db = new VaultDatabase(makeTempDir('table-preview'), 'MacBook-Pro')
+    const table = '| 项目 | 状态 |\n| --- | --- |\n| 客户端开发 | 完成 |'
+    const metadata = '<!-- markvault:table {"position":"center","widths":[160,120]} -->'
+    try {
+      const plain = db.createNote({ title: '默认布局', contentMd: table })
+      const formatted = db.createNote({ title: '自定义布局', contentMd: `${metadata}\n${table}` })
+      expect(formatted.contentMd).toContain(metadata)
+      expect(formatted.summary).toBe(plain.summary)
+      expect(formatted.wordCount).toBe(plain.wordCount)
+      const match = db.searchNotes('客户端开发').find((result) => result.note.id === formatted.id)
+      expect(match?.snippet).toContain('客户端开发')
+      expect(match?.snippet).not.toContain('markvault:table')
+
+      const legacyDb = new Database(db.paths.workingDb)
+      try {
+        legacyDb.prepare('UPDATE notes SET summary = ? WHERE id = ?')
+          .run('项目 <! markvault:table {"position":"center","widths":[160,120]} 完成', formatted.id)
+      } finally {
+        legacyDb.close()
+      }
+      expect(db.listNotes().find((note) => note.id === formatted.id)?.summary).toBe('项目 完成')
+    } finally {
+      db.close()
+    }
+  })
+
   it('clears trash permanently while preserving active notes and hiding old tombstones', () => {
     const db = new VaultDatabase(makeTempDir('empty-trash'), 'MacBook-Pro')
     try {

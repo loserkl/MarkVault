@@ -51,7 +51,8 @@ import {
   RichMarkdownEditor,
   type ActiveFormatState,
   type RichEditorHandle,
-  type SelectionAiPayload
+  type SelectionAiPayload,
+  type TableEditRequest
 } from './editor/RichMarkdownEditor'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
 import type { PreviewPaneHandle } from './editor/PreviewPane'
@@ -212,7 +213,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null)
   const lastLightboxSrcRef = useRef<string | null>(null)
   if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
-  const [tableModalOpen, setTableModalOpen] = useState(false)
+  const [tableModal, setTableModal] = useState<{ noteId: string; edit?: TableEditRequest } | null>(null)
+  const tableModalOpen = !!tableModal && tableModal.noteId === note?.id && !note.isDeleted
+  const openTableModal = () => { if (note && !note.isDeleted) setTableModal({ noteId: note.id }) }
+  useEffect(() => {
+    setTableModal((current) => current?.noteId === note?.id ? current : null)
+  }, [note?.id])
   const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
   const [richHeadingsState, setRichHeadingsState] = useState<{
     noteId: string
@@ -773,7 +779,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         if (isRichMode) richRef.current?.insertCodeBlock()
         else splitRef.current?.insertCodeBlock('ts')
       }}
-      onOpenTableModal={() => setTableModalOpen(true)}
+      onOpenTableModal={openTableModal}
       onPickImage={() => void handlePickImage()}
       onInsertCallout={() => {
         if (isRichMode) richRef.current?.insertCallout('tip')
@@ -1124,7 +1130,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 onOpenWikiLink={(title) => void onOpenWikiLink(title)}
                 onOpenImageLightbox={(src) => setLightboxSrc(src)}
                 onPickImage={() => void handlePickImage()}
-                onOpenTableModal={() => setTableModalOpen(true)}
+                onOpenTableModal={openTableModal}
+                onEditTable={(edit) => setTableModal({ noteId: note.id, edit })}
                 onActiveFormatChange={setActiveFormat}
                 onAiRecipe={handleAiRecipe}
                 onAskAiWithSelection={(payload) => handleAskAiWithSelection('rich', payload)}
@@ -1139,7 +1146,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   note={note}
                   isDark={isDark}
                   previewRef={previewRef}
-                  onOpenTableModal={() => setTableModalOpen(true)}
+                  onOpenTableModal={openTableModal}
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
                   onAiRecipe={handleAiRecipe}
@@ -1168,7 +1175,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   onActiveHeadingChange={setActiveHeadingIdx}
                   onClick={(e) => void handlePreviewClick(e)}
                   onOpenTemplates={onOpenTemplates}
-                  onOpenTableModal={() => setTableModalOpen(true)}
+                  onOpenTableModal={openTableModal}
                   onHeadingsChange={handlePreviewHeadingsChange}
                 />
               </Suspense>
@@ -1202,8 +1209,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         <Suspense fallback={null}>
           <TableBuilderModal
             open={tableModalOpen}
-            onClose={() => setTableModalOpen(false)}
+            initialMarkdown={tableModal?.edit?.markdown}
+            onClose={() => setTableModal(null)}
             onInsert={(mdTable) => {
+              if (!tableModalOpen) return false
+              if (tableModal?.edit) return tableModal.edit.save(mdTable)
               if (isRichMode && richRef.current) {
                 richRef.current.insertMarkdownBlock(mdTable)
                 return
