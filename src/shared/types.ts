@@ -680,6 +680,14 @@ export interface CaptureCompleteResult {
 export type AppMemoryLevel = 'healthy' | 'elevated' | 'high'
 export type MemoryReleaseMode = 'gentle' | 'deep'
 
+export interface AppMemorySample {
+  at: number
+  totalBytes: number
+  mainBytes: number
+  rendererBytes: number
+  gpuBytes: number
+}
+
 export interface AppMemoryStats {
   totalWorkingSetBytes: number
   mainRssBytes: number
@@ -693,9 +701,13 @@ export interface AppMemoryStats {
   screenshotHistoryBytes: number
   activePinCount: number
   level: AppMemoryLevel
+  elevatedThresholdBytes: number
+  highThresholdBytes: number
+  autoTrimThresholdBytes: number
   lastTrimAt: number | null
   lastFreedBytes: number
   autoTrimCount: number
+  history: AppMemorySample[]
 }
 
 export interface MemoryReleaseResult {

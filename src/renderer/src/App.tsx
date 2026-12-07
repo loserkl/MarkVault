@@ -57,6 +57,7 @@ import { shortcut } from './data/shortcuts'
 import { useHotkeys, isWorkspaceOverlayOpen, isConfirmDialogOpen } from './hooks/useHotkeys'
 import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
+import { MemoryStatusPill } from './components/MemoryStatusPill'
 import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
@@ -2443,9 +2444,14 @@ export default function App() {
           emptyView={!activeNote ? homeDashboard : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
-          syncControl={<SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
-            onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={(issue) => openSettings('sync', issue)}
-            onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />}
+          syncControl={
+            <div className="inline-flex items-center gap-1">
+              <MemoryStatusPill onOpenStorageSettings={() => openSettings('storage')} />
+              <SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
+                onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={(issue) => openSettings('sync', issue)}
+                onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />
+            </div>
+          }
           note={activeNote}
           folders={folders}
           allTags={tags}

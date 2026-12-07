@@ -745,7 +745,12 @@ function buildTrayContextMenu(): Menu {
       click: () => sendToRenderer('menu:action', 'sync-now')
     },
     {
-      label: '释放内存',
+      label: (() => {
+        const curMb = memoryManager
+          ? Math.round(memoryManager.getStats().totalWorkingSetBytes / (1024 * 1024))
+          : 0
+        return curMb > 0 ? `释放内存（当前 ${curMb} MB）` : '释放内存'
+      })(),
       click: () => {
         void memoryManager?.release('deep', 'manual').then((res) => {
           if (!res) return

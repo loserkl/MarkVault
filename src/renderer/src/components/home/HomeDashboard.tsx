@@ -9,6 +9,7 @@ import { formatRelativeTime } from '../../utils/format'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderEditorSheet } from '../ReminderEditorSheet'
 import { PluginToolbarMenu } from '../editor/PluginToolbarMenu'
+import { MemoryStatusPill } from '../MemoryStatusPill'
 import { Heatmap } from './Heatmap'
 
 interface HomeData {
@@ -185,6 +186,7 @@ export function HomeDashboard({ vaultPath, listVisible, isMac = typeof navigator
         {!listVisible && <div className="titlebar-no-drag flex gap-1"><IconButton label="展开侧边栏" onClick={onToggleList}><PanelLeftOpen size={16}/></IconButton><IconButton label="打开全库搜索" onClick={onSearch}><Search size={15}/></IconButton></div>}
         <House size={15}/><span>首页 / 今天</span>
         <div className="titlebar-no-drag ml-auto flex items-center gap-1.5">
+          <MemoryStatusPill />
           {onOpenPlugin && onOpenPluginCenter && (
             <PluginToolbarMenu
               plugins={plugins}

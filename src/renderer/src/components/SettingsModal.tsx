@@ -27,7 +27,6 @@ import {
   FolderOpen,
   PenLine,
   Keyboard,
-  Cpu,
   X
 } from 'lucide-react'
 import type {
@@ -48,6 +47,7 @@ import type {
 } from '@shared/types'
 import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
+import { MemoryMonitorCard } from './MemoryMonitorCard'
 import { ShortcutList } from './ShortcutSheet'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
@@ -114,7 +114,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [health, setHealth] = useState<HealthCheckReport | null>(null)
   const [backups, setBackups] = useState<LocalBackupInfo[]>([])
   const [memoryStats, setMemoryStats] = useState<AppMemoryStats | null>(null)
-  const [releasingMemory, setReleasingMemory] = useState(false)
   const [maintaining, setMaintaining] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
 
@@ -290,32 +289,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       await onStatsRefresh()
     } finally {
       setMaintaining(false)
-    }
-  }
-
-  const handleRefreshMemory = async () => {
-    try {
-      const mem = await window.api.getMemoryStats()
-      setMemoryStats(mem)
-    } catch {
-      // ignore
-    }
-  }
-
-  const handleReleaseMemory = async () => {
-    setReleasingMemory(true)
-    try {
-      const res = await window.api.releaseMemory('deep')
-      setMemoryStats(res.stats)
-      const freedText =
-        res.freedBytes > 512 * 1024
-          ? `共释放 ${formatBytes(res.freedBytes)}（当前 ${formatBytes(res.afterBytes)}）`
-          : `已完成缓存回收（当前 ${formatBytes(res.afterBytes)}）`
-      onToast(`内存优化完成：${freedText}`, 'success')
-    } catch (err) {
-      onToast(`释放内存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
-    } finally {
-      setReleasingMemory(false)
     }
   }
 
@@ -1346,61 +1319,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="内存管理与释放">
-                  <SettingsRow
-                    label="当前应用内存占用"
-                    description={
-                      memoryStats
-                        ? `总计 ${formatBytes(memoryStats.totalWorkingSetBytes)}（主进程 ${formatBytes(memoryStats.mainRssBytes)} · 界面 ${formatBytes(memoryStats.rendererBytes)} · GPU ${formatBytes(memoryStats.gpuBytes)} · ${memoryStats.processCount} 进程 / ${memoryStats.windowCount} 窗口）`
-                        : '点击刷新查看当前各进程实时内存占用'
-                    }
-                    control={
-                      <div className="flex items-center gap-2">
-                        {memoryStats && (
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-caption font-medium ${
-                              memoryStats.level === 'high'
-                                ? 'bg-danger-soft text-danger'
-                                : memoryStats.level === 'elevated'
-                                  ? 'bg-warning-soft text-warning'
-                                  : 'bg-success-soft text-success'
-                            }`}
-                          >
-                            {memoryStats.level === 'high'
-                              ? '较高'
-                              : memoryStats.level === 'elevated'
-                                ? '偏高'
-                                : '流畅'}
-                          </span>
-                        )}
-                        <IconButton
-                          label="刷新内存读数"
-                          onClick={() => void handleRefreshMemory()}
-                        >
-                          <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-                        </IconButton>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={releasingMemory}
-                          icon={<Cpu className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleReleaseMemory()}
-                        >
-                          立即释放内存
-                        </Button>
-                      </div>
-                    }
-                  />
-                  <SettingsRow
-                    label="自动内存回收"
-                    description={
-                      memoryStats
-                        ? `隐藏到托盘 2 分钟或内存偏高时自动回收 SQLite 页缓存、Chromium 资源缓存、图表/高亮缓存与空闲小工具进程（已自动优化 ${memoryStats.autoTrimCount} 次${memoryStats.screenshotHistoryCount > 0 ? ` · 截图历史缓存 ${memoryStats.screenshotHistoryCount} 张 / ${formatBytes(memoryStats.screenshotHistoryBytes)}` : ''}）`
-                        : '隐藏到托盘或高内存占用时自动回收缓存与空闲进程，不打断编辑也不关闭置顶贴图'
-                    }
-                    control={
-                      <span className="text-caption font-medium text-success">已启用</span>
-                    }
+                <SettingsGroup title="内存可视化监控与释放">
+                  <MemoryMonitorCard
+                    livePolling={open && tab === 'storage'}
+                    initialStats={memoryStats}
+                    onStatsChange={setMemoryStats}
+                    onToast={onToast}
                   />
                 </SettingsGroup>
               </div>
@@ -1709,44 +1633,121 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             {/* 5. About */}
             {tab === 'about' && (
-              <SettingsGroup title="关于 MarkVault">
-                <SettingsRow label="版本" control={<span className="text-body text-secondary">0.2.0</span>} />
-                <SettingsRow
-                  label="存储架构"
-                  control={<span className="text-body text-secondary">本地 SQLite (WAL) + Git 快照同步</span>}
-                />
-                <SettingsRow
-                  label="当前仓库路径"
-                  description={appConfig.currentVaultPath || '未打开'}
-                  control={
-                    appConfig.currentVaultPath ? (
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={async () => {
-                            await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
-                            onToast('仓库路径已复制', 'success')
-                          }}
-                        >
-                          复制
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void window.api.openVaultInOs()}
-                        >
-                          {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
-                        </Button>
+              <div className="space-y-5">
+                <SettingsGroup title="关于 MarkVault">
+                  <SettingsRow
+                    label="版本"
+                    description="本地优先、跨平台（macOS & Windows）Markdown 知识库与效率工作台"
+                    control={<span className="text-body font-medium text-primary tabular-nums">v0.2.0</span>}
+                  />
+                  <SettingsRow
+                    label="运行平台"
+                    control={
+                      <span className="text-body text-secondary">
+                        {appConfig.platform === 'darwin'
+                          ? 'macOS (Apple Silicon / Intel)'
+                          : appConfig.platform === 'win32'
+                            ? 'Windows (x64)'
+                            : appConfig.platform}
+                      </span>
+                    }
+                  />
+                  <SettingsRow
+                    label="当前仓库路径"
+                    description={appConfig.currentVaultPath || '未打开'}
+                    control={
+                      appConfig.currentVaultPath ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={async () => {
+                              await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
+                              onToast('仓库路径已复制', 'success')
+                            }}
+                          >
+                            复制
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void window.api.openVaultInOs()}
+                          >
+                            {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
+                          </Button>
+                        </div>
+                      ) : (
+                        <span className="text-caption text-tertiary">未打开</span>
+                      )
+                    }
+                  />
+                </SettingsGroup>
+
+                <SettingsGroup title="核心技术栈">
+                  <SettingsRow
+                    label="桌面运行时与进程隔离"
+                    description="Electron 45 · Sandbox + ContextIsolation + Preload 白名单 IPC · 多入口按需懒加载（主窗口 / 小工具 / 截图遮罩 / 贴图独立解耦）"
+                    control={<span className="text-caption font-mono text-secondary">Electron 45</span>}
+                  />
+                  <SettingsRow
+                    label="界面框架与双引擎编辑器"
+                    description="React 19 + TypeScript 5 + Tailwind CSS · 写作视图采用 Tiptap 3 (ProseMirror)，源码视图采用 CodeMirror 6，内置 KaTeX 公式、Mermaid 图表与 highlight.js 高亮"
+                    control={<span className="text-caption font-mono text-secondary">React 19 / PM</span>}
+                  />
+                  <SettingsRow
+                    label="本地存储与全文检索"
+                    description="better-sqlite3 (WAL 日志模式 + 独立 FTS5 中文分词搜索库) · 自定义安全协议 vault-asset:// 隔离渲染本地图片，支持 12 份滚动快照备份"
+                    control={<span className="text-caption font-mono text-secondary">SQLite + FTS5</span>}
+                  />
+                  <SettingsRow
+                    label="多格式离线转换"
+                    description="内置 Markdown / Word (.docx/.doc) / Excel (.xlsx) / PDF / HTML / ZIP 双向解析与导出，AI 写作助手兼容全系 OpenAI 流式协议"
+                    control={<span className="text-caption font-mono text-secondary">Offline I/O</span>}
+                  />
+                </SettingsGroup>
+
+                <SettingsGroup title="关键系统架构">
+                  <div className="p-4 space-y-3">
+                    {[
+                      {
+                        title: '1. 三路行级 SQLite + Git 无阻塞同步架构',
+                        detail:
+                          '通过 SyncWorker 子线程执行 VACUUM INTO 原子快照与 3-Way 行级合并；WriteGate 写门控与二阶段合并防止编辑期竞态，支持冲突副本保留、Push 冲突自动拉取重试与指数退避恢复。'
+                      },
+                      {
+                        title: '2. 跨平台原级截图与置顶贴图引擎',
+                        detail:
+                          'macOS 基于 screencapture + 非抢焦 panel 面板 + CoreGraphics 窗口识别实现零抖动直出；Windows 基于 desktopCapturer + PerMonitorV2 DPI 换算 + DwmGetWindowAttribute，配合零拷贝放大镜取色、元素检测、马赛克/模糊打码与多贴图协同。'
+                      },
+                      {
+                        title: '3. 内存可视化监控与 6 层主动回收机制',
+                        detail:
+                          'MemoryManager 实时汇总主进程 / 渲染进程 / GPU 工作集并维护 24 点趋势曲线；支持托盘空闲自动回收、高水位保护与一键深度释放（SQLite shrink_memory、空闲辅助进程销毁、渲染器缓存清空与 Chromium 会话缓存回收）。'
+                      },
+                      {
+                        title: '4. 零明文凭证与沙箱安全边界',
+                        detail:
+                          'Git Token 与 AI API Key 经系统原生 safeStorage（macOS Keychain / Windows DPAPI）加密存储；自定义插件脚本运行于隔离 Worker 沙箱并带超时强制终止；所有路径均做越权与 Windows 保留设备名校验。'
+                      },
+                      {
+                        title: '5. 双端一致体验与自动化质量防线',
+                        detail:
+                          '统一 CmdOrCtrl 快捷键与双端文案适配、Windows 单例锁与托盘常驻、子进程 windowsHide 零闪黑框，并由 43 组自动化测试持续守护核心存储、同步竞态、内存回收与 UI 规范。'
+                      }
+                    ].map((item) => (
+                      <div
+                        key={item.title}
+                        className="p-3 rounded-lg bg-subtle/60 border border-separator/70 space-y-1"
+                      >
+                        <div className="text-footnote font-semibold text-primary">{item.title}</div>
+                        <p className="text-caption text-secondary leading-relaxed">{item.detail}</p>
                       </div>
-                    ) : (
-                      <span className="text-caption text-tertiary">未打开</span>
-                    )
-                  }
-                />
-              </SettingsGroup>
+                    ))}
+                  </div>
+                </SettingsGroup>
+              </div>
             )}
             </div>
           </div>

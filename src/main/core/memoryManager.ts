@@ -1,5 +1,6 @@
 import type {
   AppMemoryLevel,
+  AppMemorySample,
   AppMemoryStats,
   MemoryReleaseMode,
   MemoryReleaseResult
@@ -34,6 +35,8 @@ export const MEMORY_AUTO_TRIM_THRESHOLD_BYTES = 620 * 1024 * 1024
 const MONITOR_INTERVAL_MS = 10 * 60_000
 const BACKGROUND_TRIM_DELAY_MS = 2 * 60_000
 const AUTO_TRIM_COOLDOWN_MS = 5 * 60_000
+const MAX_HISTORY_POINTS = 24
+const MIN_SAMPLE_GAP_MS = 10_000
 
 export function classifyMemoryLevel(totalBytes: number): AppMemoryLevel {
   if (totalBytes >= MEMORY_HIGH_BYTES) return 'high'
@@ -88,22 +91,48 @@ export class MemoryManager {
   private lastFreedBytes = 0
   private lastAutoTrimAt = 0
   private autoTrimCount = 0
+  private readonly history: AppMemorySample[] = []
 
   constructor(deps: MemoryManagerDeps) {
     this.deps = deps
   }
 
-  getStats(): AppMemoryStats {
+  private pushSample(sample: AppMemorySample, force = false): void {
+    const last = this.history[this.history.length - 1]
+    if (!force && last && sample.at - last.at < MIN_SAMPLE_GAP_MS) {
+      // Refresh latest point in-place when polled rapidly so chart stays crisp without duplicate timestamps
+      this.history[this.history.length - 1] = sample
+      return
+    }
+    this.history.push(sample)
+    if (this.history.length > MAX_HISTORY_POINTS) {
+      this.history.splice(0, this.history.length - MAX_HISTORY_POINTS)
+    }
+  }
+
+  getStats(recordForce = false): AppMemoryStats {
     const samples = this.deps.getAppMetrics()
     const summary = summarizeProcessMetrics(samples)
     const mem = this.deps.getProcessMemoryUsage()
     const shot = this.deps.getScreenshotMemoryStats()
     const totalWorkingSetBytes =
       summary.totalWorkingSetBytes > 0 ? summary.totalWorkingSetBytes : mem.rss
+    const mainRssBytes = summary.mainBytes > 0 ? summary.mainBytes : mem.rss
+
+    this.pushSample(
+      {
+        at: Date.now(),
+        totalBytes: totalWorkingSetBytes,
+        mainBytes: mainRssBytes,
+        rendererBytes: summary.rendererBytes,
+        gpuBytes: summary.gpuBytes
+      },
+      recordForce
+    )
 
     return {
       totalWorkingSetBytes,
-      mainRssBytes: summary.mainBytes > 0 ? summary.mainBytes : mem.rss,
+      mainRssBytes,
       mainHeapUsedBytes: mem.heapUsed,
       rendererBytes: summary.rendererBytes,
       gpuBytes: summary.gpuBytes,
@@ -114,9 +143,13 @@ export class MemoryManager {
       screenshotHistoryBytes: shot.historyBytes,
       activePinCount: shot.activePinCount,
       level: classifyMemoryLevel(totalWorkingSetBytes),
+      elevatedThresholdBytes: MEMORY_ELEVATED_BYTES,
+      highThresholdBytes: MEMORY_HIGH_BYTES,
+      autoTrimThresholdBytes: MEMORY_AUTO_TRIM_THRESHOLD_BYTES,
       lastTrimAt: this.lastTrimAt,
       lastFreedBytes: this.lastFreedBytes,
-      autoTrimCount: this.autoTrimCount
+      autoTrimCount: this.autoTrimCount,
+      history: this.history.slice()
     }
   }
 
@@ -127,7 +160,7 @@ export class MemoryManager {
     if (this.releasingPromise) return this.releasingPromise
 
     const run = (async (): Promise<MemoryReleaseResult> => {
-      const before = this.getStats()
+      const before = this.getStats(true)
       const actions: string[] = []
 
       // 1. Reclaim SQLite page caches & passive WAL checkpoint (safe while open)
@@ -190,7 +223,7 @@ export class MemoryManager {
       // Give Chromium a brief settle window to release reclaimed pages before re-measuring
       await new Promise((r) => setTimeout(r, 140))
 
-      const after = this.getStats()
+      const after = this.getStats(true)
       const freedBytes = Math.max(0, before.totalWorkingSetBytes - after.totalWorkingSetBytes)
       this.lastTrimAt = Date.now()
       this.lastFreedBytes = freedBytes
@@ -205,7 +238,12 @@ export class MemoryManager {
         afterBytes: after.totalWorkingSetBytes,
         freedBytes,
         actions,
-        stats: this.getStats()
+        stats: {
+          ...after,
+          lastTrimAt: this.lastTrimAt,
+          lastFreedBytes: this.lastFreedBytes,
+          autoTrimCount: this.autoTrimCount
+        }
       }
 
       if (reason !== 'manual') {
@@ -251,6 +289,11 @@ export class MemoryManager {
 
   start(): void {
     if (this.monitorTimer) return
+    try {
+      this.getStats(true)
+    } catch {
+      // ignore initial metric error
+    }
     this.monitorTimer = setInterval(() => {
       void this.checkPressureAndTrim('pressure').catch(() => undefined)
     }, MONITOR_INTERVAL_MS)

@@ -94,6 +94,9 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(res.stats.screenshotHistoryCount).toBe(0)
     expect(res.stats.activePinCount).toBe(1) // never closes active pins
     expect(res.actions.length).toBeGreaterThanOrEqual(4)
+    expect(res.stats.history.length).toBeGreaterThanOrEqual(2)
+    expect(res.stats.history.at(-1)?.totalBytes).toBe(res.afterBytes)
+    expect(res.stats.autoTrimThresholdBytes).toBe(MEMORY_AUTO_TRIM_THRESHOLD_BYTES)
   })
 
   it('auto-trims gently under memory pressure with cooldown protection', async () => {
