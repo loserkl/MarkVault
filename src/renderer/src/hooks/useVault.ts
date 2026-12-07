@@ -35,6 +35,7 @@ function compareNotes(
 export function useVault(vaultPath: string | null) {
   const [folders, setFolders] = useState<Folder[]>([])
   const [tags, setTags] = useState<Tag[]>([])
+  const [notesLoading, setNotesLoading] = useState(true)
   const [notes, setNotes] = useState<NoteSummary[]>([])
   const [stats, setStats] = useState<VaultStats | null>(null)
   const [selection, setSelection] = useState<NavSelection>({ type: 'all' })
@@ -98,19 +99,23 @@ export function useVault(vaultPath: string | null) {
   const refreshNotesList = useCallback(async (): Promise<NoteSummary[]> => {
     if (!vaultPath) return []
     const seq = ++listSeqRef.current
-    const list = await window.api.listNotes({
-      folderId: selection.type === 'folder' ? selection.folderId : undefined,
-      tagId: selection.type === 'tag' ? selection.tagId : undefined,
-      favoritesOnly: selection.type === 'favorites',
-      conflictsOnly: selection.type === 'conflicts',
-      trashOnly: selection.type === 'trash',
-      search: debouncedFilter || undefined,
-      sortBy,
-      sortDir
-    })
-    if (listSeqRef.current !== seq) return list
-    setNotes(list)
-    return list
+    setNotesLoading(true)
+    try {
+      const list = await window.api.listNotes({
+        folderId: selection.type === 'folder' ? selection.folderId : undefined,
+        tagId: selection.type === 'tag' ? selection.tagId : undefined,
+        favoritesOnly: selection.type === 'favorites',
+        conflictsOnly: selection.type === 'conflicts',
+        trashOnly: selection.type === 'trash',
+        search: debouncedFilter || undefined,
+        sortBy,
+        sortDir
+      })
+      if (listSeqRef.current === seq) setNotes(list)
+      return list
+    } finally {
+      if (listSeqRef.current === seq) setNotesLoading(false)
+    }
   }, [vaultPath, selection, debouncedFilter, sortBy, sortDir])
 
   /**
@@ -149,6 +154,11 @@ export function useVault(vaultPath: string | null) {
     })
   }, [])
 
+  const patchNoteFlags = useCallback((id: string, flags: Partial<Pick<NoteSummary, 'isPinned' | 'isFavorite'>>) => {
+    setNotes((previous) => previous.map((note) => note.id === id ? { ...note, ...flags } : note)
+      .sort((a, b) => compareNotes(a, b, sortByRef.current, sortDirRef.current)))
+  }, [])
+
   useEffect(() => {
     if (!vaultPath) {
       setFolders([])
@@ -184,6 +194,7 @@ export function useVault(vaultPath: string | null) {
     folders,
     tags,
     notes,
+    notesLoading,
     stats,
     selection,
     setSelection,
@@ -195,6 +206,7 @@ export function useVault(vaultPath: string | null) {
     activeListTitle,
     refreshMetadata,
     refreshNotesList,
-    patchNoteInList
+    patchNoteInList,
+    patchNoteFlags
   }
 }

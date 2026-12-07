@@ -13,7 +13,7 @@ import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 type NavRailProps = Pick<UnifiedSidebarProps,
   'isMac' | 'tags' | 'stats' | 'syncStatus' | 'selection' | 'onSelectNav' |
-  'onRenameTag' | 'onDeleteTag' | 'onSwitchVault' | 'onOpenVaultInOs' |
+  'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'onSwitchVault' | 'onOpenVaultInOs' |
   'onSyncNow' | 'onResumeSync' | 'onOpenSyncLogs' | 'onOpenHelp' |
   'dueReminderCount' | 'pendingReminderCount' | 'onOpenDailyNote' |
   'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' | 'pinnedPlugins' |
@@ -81,7 +81,7 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
 RailButton.displayName = 'RailButton'
 
 export const NavRail: React.FC<NavRailProps> = React.memo(({
-  isMac, tags, stats, syncStatus, selection, onSelectNav, onRenameTag, onDeleteTag,
+  isMac, tags, stats, syncStatus, selection, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
   onSwitchVault, onOpenVaultInOs, onSyncNow, onResumeSync, onOpenSyncLogs, onOpenHelp,
   dueReminderCount = 0, pendingReminderCount = 0, onOpenDailyNote, onOpenDailyHub,
   onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
@@ -371,6 +371,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
             </>
           )}
           </div>
+          <MenuSeparator />
+          <MenuItem icon={<Tags size={16} />} label="管理标签…" onSelect={onManageTags} />
         </PortalMenu>
 
         {/* Portal: Vault Menu */}

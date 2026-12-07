@@ -28,7 +28,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   PanelLeftClose,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Hash
 } from 'lucide-react'
 import type {
   Folder,
@@ -36,6 +37,10 @@ import type {
 } from '@shared/types'
 import type { NoteSortBy } from '../hooks/useVault'
 import { formatRelativeTime } from '../utils/format'
+import { usePref } from '../utils/prefs'
+import { shortcut } from '../data/shortcuts'
+import { resolveTagColor } from '../utils/tagColor'
+import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import {
@@ -47,10 +52,15 @@ import {
   MenuSection,
   MenuSeparator,
   PortalMenu,
+  Popover,
+  Skeleton,
+  TagPill,
+  useDelayedLoading,
+  useToast,
   useConfirm
 } from '../ui'
 
-import type { UnifiedSidebarProps } from './UnifiedSidebar'
+import type { NoteBatchAction, UnifiedSidebarProps } from './UnifiedSidebar'
 
 const SORT_LABELS: Record<NoteSortBy, string> = {
   updated_at: '按修改时间',
@@ -63,7 +73,7 @@ type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' |
   'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' |
   'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
-  'onImportAny' | 'onImportFolder' | 'onImportZipFolder'>
+  'onImportAny' | 'onImportFolder' | 'onImportZipFolder' | 'onManageTags'>
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({
@@ -75,6 +85,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     folders,
     tags,
     notes,
+    notesLoading,
+    onBatchNotes,
     stats,
     selection,
     selectedNoteId,
@@ -104,6 +116,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     emptyingTrash = false,
   }) => {
     const confirm = useConfirm()
+    const toast = useToast()
+    const showSkeleton = useDelayedLoading(notesLoading)
+    const [listMode, setListMode] = usePref('listMode')
+    const [multiSelection, setMultiSelection] = useState(multi.clear)
+    const [batchBusy, setBatchBusy] = useState(false)
+    const batchLock = useRef(false)
+    const [batchPopup, setBatchPopup] = useState<{ type: 'move' | 'tag'; anchor: HTMLButtonElement } | null>(null)
+    const [batchTag, setBatchTag] = useState('')
+    useEffect(() => {
+      setMultiSelection(multi.clear())
+      setBatchPopup(null)
+    }, [selection, filterText])
 
     const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>(() => {
       try {
@@ -324,6 +348,46 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setRenameText('')
     }
 
+    const visibleIds = useMemo(() => visibleOrderedNotes.map((note) => note.id), [visibleOrderedNotes])
+    const selectedRows = visibleOrderedNotes.filter((note) => multiSelection.ids.has(note.id))
+    const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
+    useEffect(() => setKeyboardNoteId(null), [selection, selectedNoteId])
+
+    const runBatch = async (action: NoteBatchAction, rows = selectedRows) => {
+      if (!rows.length || batchLock.current) return
+      batchLock.current = true
+      try {
+        if (action.type === 'delete' && !await confirm({
+          title: `将 ${rows.length} 篇笔记移到废纸篓？`,
+          message: '之后可以从废纸篓恢复。',
+          confirmText: '移到废纸篓',
+          destructive: true
+        })) return
+        setBatchPopup(null)
+        setBatchBusy(true)
+        await onBatchNotes(rows.map((note) => note.id), action)
+        setMultiSelection(multi.clear())
+      } catch (error) {
+        toast({ kind: 'error', message: `批量操作失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+      } finally {
+        batchLock.current = false
+        setBatchBusy(false)
+      }
+    }
+
+    const selectRow = (event: React.MouseEvent, id: string) => {
+      scrollAreaRef.current?.focus({ preventScroll: true })
+      setKeyboardNoteId(id)
+      if (!isTrashView && !event.altKey && (event.metaKey || event.ctrlKey)) {
+        setMultiSelection((previous) => multi.toggle(previous, id))
+      } else if (!isTrashView && event.shiftKey) {
+        setMultiSelection((previous) => multi.range({ ...previous, anchor: previous.anchor ?? selectedNoteId }, visibleIds, id))
+      } else {
+        setMultiSelection({ ...multi.clear(), anchor: id })
+        onSelectNote(id)
+      }
+    }
+
     const handleFolderDrop = async (e: React.DragEvent, folderId: string | null) => {
       e.preventDefault()
       e.stopPropagation()
@@ -331,7 +395,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setDragOverRoot(false)
       const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
       if (draggedNoteId) {
-        await onMoveNoteToFolder(draggedNoteId, folderId)
+        if (selectedRows.length > 1 && multiSelection.ids.has(draggedNoteId)) {
+          await runBatch({ type: 'move', folderId })
+        } else {
+          await onMoveNoteToFolder(draggedNoteId, folderId)
+        }
         if (folderId) expandFolder(folderId)
         return
       }
@@ -343,46 +411,48 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }
 
-    const handleListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-      if (e.target instanceof Element && e.target.closest('input, textarea, button, [role=button]')) return
-      if (visibleOrderedNotes.length === 0) return
-      const idx = visibleOrderedNotes.findIndex((n) => n.id === selectedNoteId)
-
-      if (e.key === 'ArrowDown') {
-        e.preventDefault()
-        const nextIdx = Math.min(visibleOrderedNotes.length - 1, idx + 1)
-        const next = visibleOrderedNotes[nextIdx]
-        if (next) {
-          onSelectNote(next.id)
-          scrollAreaRef.current
-            ?.querySelector<HTMLElement>(`[data-note-id="${next.id}"]`)
-            ?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        const prevIdx = Math.max(0, idx - 1)
-        const prev = visibleOrderedNotes[prevIdx]
-        if (prev) {
-          onSelectNote(prev.id)
-          scrollAreaRef.current
-            ?.querySelector<HTMLElement>(`[data-note-id="${prev.id}"]`)
-            ?.scrollIntoView({ block: 'nearest' })
-        }
-      } else if (e.key === 'Enter' && selectedNoteId) {
-        e.preventDefault()
-        onFocusEditor()
-      } else if (
-        (e.metaKey || e.ctrlKey) &&
-        (e.key === 'Delete' || e.key === 'Backspace') &&
-        selectedNoteId &&
-        !isTrashView
-      ) {
-        const curr = visibleOrderedNotes[idx]
-        if (curr) {
-          e.preventDefault()
-          onDeleteNote(curr)
-        }
+    const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+      if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, button, [role=button]')) return
+      const mod = event.metaKey || event.ctrlKey
+      const key = event.key.toLowerCase()
+      if (!isTrashView && mod && key === 'a') {
+        event.preventDefault()
+        setMultiSelection(multi.selectAll(visibleIds))
+        return
+      }
+      if (key === 'escape' && multiSelection.ids.size) {
+        event.preventDefault()
+        setMultiSelection(multi.clear())
+        return
+      }
+      const index = visibleIds.indexOf(keyboardNoteId ?? selectedNoteId ?? '')
+      const current = visibleOrderedNotes[Math.max(index, 0)]
+      if (!current) return
+      if (key === 'arrowdown' || key === 'arrowup') {
+        event.preventDefault()
+        const step = key === 'arrowdown' ? 1 : -1
+        const next = visibleOrderedNotes[Math.max(0, Math.min(visibleIds.length - 1, index + step))]
+        setKeyboardNoteId(next.id)
+        if (!selectedRows.length) onSelectNote(next.id)
+        scrollAreaRef.current
+          ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(next.id)}"]`)
+          ?.scrollIntoView({ block: 'nearest' })
+      } else if (key === 'enter' || key === ' ') {
+        event.preventDefault()
+        setMultiSelection(multi.clear())
+        onSelectNote(current.id)
+        if (key === 'enter') onFocusEditor()
+      } else if (!isTrashView && (key === 'backspace' || key === 'delete')) {
+        event.preventDefault()
+        if (selectedRows.length > 1) void runBatch({ type: 'delete' })
+        else onDeleteNote(current)
+      } else if (!isTrashView && !mod && key === 'p') {
+        event.preventDefault()
+        onTogglePin(current)
+      } else if (!isTrashView && !mod && key === 's') {
+        event.preventDefault()
+        onToggleFavorite(current)
       }
     }
 
@@ -393,14 +463,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         <div
           key={note.id}
           data-note-id={note.id}
-          data-selected={isSelected}
+          data-selected={isSelected || multiSelection.ids.has(note.id)}
+          data-multi-selected={multiSelection.ids.has(note.id) || undefined}
           title={note.title || '无标题笔记'}
           draggable={!isTrashView}
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-markvault-note', note.id)
             e.dataTransfer.effectAllowed = 'move'
           }}
-          onClick={() => onSelectNote(note.id)}
+          onClick={(event) => selectRow(event, note.id)}
           onDoubleClick={() => onFocusEditor()}
           onContextMenu={(e) => {
             e.preventDefault()
@@ -626,7 +697,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 {selection.type === 'tree' ? '文件目录' : title}
                 <span className="mv-list-count"> · {displayedNotes.length}</span>
               </h2>
-              <IconButton label="收起侧边栏" shortcut="Mod+\\" className="titlebar-no-drag" onClick={onToggleList}>
+              <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
                 <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
               <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen(v => !v)}>
@@ -665,7 +736,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 />
                 <div className="mv-list-search-actions">
                   {filterText && <button type="button" aria-label="清除搜索" onClick={() => onFilterTextChange('')} className="p-0.5 rounded-sm text-tertiary hover:text-primary"><X className="w-3.5 h-3.5" /></button>}
-                  <button type="button" aria-label="打开全库搜索" onClick={onOpenGlobalSearch} className="mv-keyboard-focus rounded-sm"><Kbd keys="Mod+K" isMac={isMac} /></button>
+                  <button type="button" aria-label="打开全库搜索" onClick={onOpenGlobalSearch} className="mv-keyboard-focus rounded-sm"><Kbd keys={shortcut('search')} isMac={isMac} /></button>
                 </div>
               </div>
             </div>
@@ -707,7 +778,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             onKeyDown={handleListKeyDown}
             className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
           >
-            {isTreeView ? (
+            {showSkeleton ? (
+              <div className="space-y-2 px-2 pt-2" aria-label="正在加载笔记" aria-busy="true">
+                {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-12" />)}
+              </div>
+            ) : notesLoading && !notes.length ? null : isTreeView ? (
               rootFolders.length === 0 &&
               rootNotes.length === 0 &&
               creatingParentId === undefined ? (
@@ -809,23 +884,21 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <EmptyState
                 compact
                 icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
-                title={
-                  filterText.trim() || effectiveQuickFilter !== 'all'
-                    ? '没有匹配的笔记'
-                    : isTrashView
-                      ? '废纸篓为空'
-                      : selection.type === 'favorites'
-                        ? '暂无收藏笔记'
-                        : '暂无笔记'
-                }
-                description={filterText.trim() || effectiveQuickFilter !== 'all' ? '调整筛选条件试试' : undefined}
-                actions={
-                  !isTrashView && !filterText.trim() && effectiveQuickFilter === 'all' ? (
-                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>
-                      新建笔记
-                    </Button>
-                  ) : undefined
-                }
+                title={filterText.trim() ? `没有找到「${filterText.trim()}」`
+                  : effectiveQuickFilter !== 'all' ? '没有匹配的笔记'
+                  : isTrashView ? '废纸篓是空的'
+                  : selection.type === 'favorites' ? '收藏的笔记会出现在这里'
+                  : selection.type === 'tag' ? `没有带 ${title} 标签的笔记`
+                  : selection.type === 'conflicts' ? '没有同步冲突'
+                  : '还没有笔记'}
+                actions={filterText.trim() ? (
+                  <Button size="sm" onClick={onOpenGlobalSearch}>在全库搜索 <Kbd keys={shortcut('search')} /></Button>
+                ) : selection.type === 'all' && effectiveQuickFilter === 'all' ? (
+                  <>
+                    <Button variant="primary" size="sm" onClick={() => onCreateNote()}>新建笔记</Button>
+                    <Button size="sm" onClick={onOpenTemplates}>从模板创建</Button>
+                  </>
+                ) : undefined}
               />
             ) : (
               <div
@@ -844,19 +917,21 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         <div key={note.id} className="mv-note-item">
                           <div
                             data-note-id={note.id}
-                            data-selected={isSelected}
+                            data-selected={isSelected || multiSelection.ids.has(note.id)}
+          data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             draggable={!isTrashView}
                             onDragStart={(e) => {
                               e.dataTransfer.setData('application/x-markvault-note', note.id)
                               e.dataTransfer.effectAllowed = 'move'
                             }}
-                            onClick={() => onSelectNote(note.id)}
+                            onClick={(event) => selectRow(event, note.id)}
                             onDoubleClick={() => onFocusEditor()}
                             onContextMenu={(e) => {
                               e.preventDefault()
                               setCtxMenu({ note, x: e.clientX, y: e.clientY })
                             }}
                             className="mv-sidebar-note mv-note-card relative cursor-pointer select-none"
+                            data-mode={listMode}
                           >
                             <div className="flex items-center gap-1.5 min-w-0">
                               {note.isPinned && (
@@ -880,18 +955,37 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                   strokeWidth={1.75}
                                 />
                               )}
-                              <span className="shrink-0 tabular-nums text-[11px] text-tertiary">
-                                {formatRelativeTime(sortBy === 'created_at' ? note.createdAt : note.updatedAt)}
+                              <span className="mv-note-card-time shrink-0 tabular-nums text-[11px] text-tertiary">
+                                {isTrashView ? `${formatRelativeTime(note.deletedAt)}删除` : formatRelativeTime(sortBy === 'created_at' ? note.createdAt : note.updatedAt)}
                               </span>
                             </div>
 
-                            {hasSummary && (
+                            <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
+                              {isTrashView ? (
+                                <IconButton label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
+                              ) : (
+                                <>
+                                  <IconButton label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
+                                  <IconButton label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
+                                  <IconButton label="更多笔记操作" onClick={(event) => {
+                                    const rect = event.currentTarget.getBoundingClientRect()
+                                    setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
+                                  }}><MoreHorizontal size={14} /></IconButton>
+                                </>
+                              )}
+                            </div>
+                            {listMode === 'compact' && (
+                              <div className="flex h-3 items-center gap-1">
+                                {note.tags.slice(0, 3).map((tag) => <span key={tag.id} className="mv-tag-dot" aria-label={tag.name} style={{ background: resolveTagColor(tag) }} />)}
+                              </div>
+                            )}
+                            {listMode === 'card' && hasSummary && (
                               <p className="mv-note-card-summary truncate">
                                 {note.summary}
                               </p>
                             )}
 
-                            {hasSummary && (folderName || note.tags.length > 0) && (
+                            {listMode === 'card' && (folderName || note.tags.length > 0) && (
                               <div className="mv-note-card-meta flex items-center gap-1.5 overflow-hidden text-caption">
                                 {folderName && (
                                   <span className="mv-note-card-chip inline-flex items-center gap-1 truncate max-w-[112px]">
@@ -900,12 +994,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                   </span>
                                 )}
                                 {note.tags.slice(0, 2).map((t) => (
-                                  <span
-                                    key={t.id}
-                                    className="mv-note-card-chip truncate max-w-[92px]"
-                                  >
-                                    #{t.name}
-                                  </span>
+                                  <TagPill key={t.id} tag={t} />
                                 ))}
                               </div>
                             )}
@@ -919,6 +1008,36 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </div>
             )}
           </div>
+
+        {selectedRows.length >= 2 && !isTrashView && (
+          <div className="mv-batch-bar" role="toolbar" aria-label="批量操作" aria-busy={batchBusy}>
+            <span className="min-w-0 flex-1 truncate text-caption">{batchBusy ? '处理中…' : `已选 ${selectedRows.length} 篇`}</span>
+            <IconButton label="批量移动" disabled={batchBusy} onClick={(event) => setBatchPopup({ type: 'move', anchor: event.currentTarget })}><FolderIcon size={15} /></IconButton>
+            <IconButton label="批量加标签" disabled={batchBusy} onClick={(event) => {
+              setBatchTag('')
+              setBatchPopup({ type: 'tag', anchor: event.currentTarget })
+            }}><Hash size={15} /></IconButton>
+            <IconButton label="批量固定" disabled={batchBusy} onClick={() => void runBatch({ type: 'pin', value: selectedRows.some((note) => !note.isPinned) })}><Pin size={15} /></IconButton>
+            <IconButton label="批量收藏" disabled={batchBusy} onClick={() => void runBatch({ type: 'favorite', value: selectedRows.some((note) => !note.isFavorite) })}><Star size={15} /></IconButton>
+            <IconButton label="批量删除" danger disabled={batchBusy} onClick={() => void runBatch({ type: 'delete' })}><Trash2 size={15} /></IconButton>
+            <IconButton label="取消多选" disabled={batchBusy} onClick={() => setMultiSelection(multi.clear())}><X size={15} /></IconButton>
+          </div>
+        )}
+        <PortalMenu open={batchPopup?.type === 'move'} anchorEl={batchPopup?.anchor} onClose={() => setBatchPopup(null)}>
+          <MenuSection title="移动到文件夹" />
+          <MenuItem label="根目录" onSelect={() => void runBatch({ type: 'move', folderId: null })} />
+          {folderHierarchy.map(({ folder, pathLabel }) => <MenuItem key={folder.id} label={pathLabel} onSelect={() => void runBatch({ type: 'move', folderId: folder.id })} />)}
+        </PortalMenu>
+        <Popover label="为所选笔记添加标签" open={batchPopup?.type === 'tag'} anchorEl={batchPopup?.anchor} onClose={() => setBatchPopup(null)}>
+          <form className="flex flex-col gap-2 p-1" onSubmit={(event) => {
+            event.preventDefault()
+            if (batchTag.trim()) void runBatch({ type: 'tag', name: batchTag.trim() })
+          }}>
+            <input className="mv-pref-input" list="mv-batch-tags" value={batchTag} aria-label="标签名称" placeholder="选取或新建标签" onChange={(event) => setBatchTag(event.target.value)} />
+            <datalist id="mv-batch-tags">{tags.map((tag) => <option key={tag.id} value={tag.name} />)}</datalist>
+            <Button type="submit" variant="primary" size="sm" disabled={!batchTag.trim()}>添加标签</Button>
+          </form>
+        </Popover>
 
         {/* Portal: Compose / Folder / Template / Import Menu */}
         <PortalMenu
@@ -955,6 +1074,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           onClose={() => setSortMenuOpen(false)}
         >
           <MenuItem icon={<Crosshair className="w-4 h-4" />} label="定位当前笔记" disabled={!selectedNoteId} onSelect={locateActiveNote} />
+          <MenuSeparator />
+          <MenuSection title="列表显示" />
+          {([{ id: 'card', label: '卡片' }, { id: 'compact', label: '紧凑' }, { id: 'title', label: '仅标题' }] as const).map(({ id, label }) => (
+            <MenuItem key={id} label={label} checked={listMode === id} onSelect={() => setListMode(id)} />
+          ))}
           <MenuSeparator />
           <MenuSection title="排序方式（再点切换升降序）" />
           {(['updated_at', 'created_at', 'title'] as const).map((key) => {

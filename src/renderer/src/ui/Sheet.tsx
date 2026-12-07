@@ -46,6 +46,7 @@ function isEditableElement(el: Element | null): boolean {
 
 interface SheetProps {
   open: boolean
+  side?: 'center' | 'right'
   title?: string
   subtitle?: string
   icon?: React.ReactNode
@@ -69,6 +70,7 @@ interface SheetProps {
 
 export const Sheet: React.FC<SheetProps> = ({
   open,
+  side = 'center',
   title,
   subtitle,
   icon,
@@ -225,8 +227,8 @@ export const Sheet: React.FC<SheetProps> = ({
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
-      className={`fixed inset-0 ${zIndexClass} bg-overlay backdrop-blur-md flex items-center justify-center transition-[padding] duration-150 ${
-        isMax ? 'p-2.5' : 'p-4'
+      className={`fixed inset-0 ${zIndexClass} bg-overlay backdrop-blur-[2px] flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-150 ${
+        isMax ? 'p-2.5' : side === 'right' ? 'p-0' : 'p-4'
       } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
     >
       <div

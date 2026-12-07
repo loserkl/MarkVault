@@ -4,6 +4,13 @@ import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'
 import { NavRail } from './NavRail'
 import { NoteListPanel } from './NoteListPanel'
 
+export type NoteBatchAction =
+  | { type: 'move'; folderId: string | null }
+  | { type: 'tag'; name: string }
+  | { type: 'pin'; value: boolean }
+  | { type: 'favorite'; value: boolean }
+  | { type: 'delete' }
+
 export interface UnifiedSidebarProps {
   width: number
   narrowWidth: number
@@ -17,6 +24,9 @@ export interface UnifiedSidebarProps {
   folders: Folder[]
   tags: Tag[]
   notes: NoteSummary[]
+  notesLoading: boolean
+  onBatchNotes: (ids: string[], action: NoteBatchAction) => Promise<void>
+  onManageTags: () => void
   stats: VaultStats | null
   syncStatus: SyncStatus
   selection: NavSelection
@@ -75,7 +85,7 @@ export interface UnifiedSidebarProps {
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
     width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus,
-    onSelectNav, onRenameTag, onDeleteTag, onSwitchVault, onOpenVaultInOs, onSyncNow,
+    onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs, onSyncNow,
     onResumeSync, onOpenSyncLogs, onOpenHelp, dueReminderCount, pendingReminderCount,
     onOpenDailyNote, onOpenDailyHub, onOpenInsights, onOpenTasks, pinnedPlugins,
     onOpenPluginCenter, onOpenPlugin, onToggleWidget, onOpenSettings,
@@ -85,7 +95,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
   return (
     <>
       <NavRail isMac={isMac} stats={stats} selection={selection} tags={tags} syncStatus={syncStatus}
-        onSelectNav={onSelectNav} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
+        onSelectNav={onSelectNav} onManageTags={onManageTags} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
         onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onSyncNow={onSyncNow}
         onResumeSync={onResumeSync} onOpenSyncLogs={onOpenSyncLogs} onOpenHelp={onOpenHelp}
         dueReminderCount={dueReminderCount} pendingReminderCount={pendingReminderCount}

@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Tags,
   Activity,
   Bell,
   BookOpen,
@@ -42,6 +43,8 @@ import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearch
 import type { InsightsTab } from './components/VaultInsightsModal'
 import { getPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
+import { TagManagerSheet } from './components/TagManagerSheet'
+import type { NoteBatchAction } from './components/UnifiedSidebar'
 import { ShortcutSheet } from './components/ShortcutSheet'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
@@ -173,6 +176,8 @@ export default function App() {
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [tagManagerOpen, setTagManagerOpen] = useState(false)
+  const openTagManager = useCallback(() => setTagManagerOpen(true), [])
   const [helpTab, setHelpTab] = useState<HelpTab>('quickstart')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
@@ -189,6 +194,7 @@ export default function App() {
     folders,
     tags,
     notes,
+    notesLoading,
     stats,
     selection,
     setSelection,
@@ -200,6 +206,7 @@ export default function App() {
     activeListTitle,
     refreshMetadata,
     refreshNotesList,
+    patchNoteFlags,
     patchNoteInList
   } = useVault(vaultPath)
 
@@ -239,6 +246,9 @@ export default function App() {
   const refreshVaultLists = useCallback(async () => {
     await Promise.all([refreshMetadata(), refreshNotesList()])
   }, [refreshMetadata, refreshNotesList])
+
+  const refreshListsRef = useRef(refreshVaultLists)
+  refreshListsRef.current = refreshVaultLists
 
   const handleOpenConflictCopy = useCallback(
     (copyId: string) => {
@@ -762,38 +772,42 @@ export default function App() {
     [flushPendingSave, isDescendantFolder, setSelection, refreshVaultLists, setActiveNote]
   )
   const handleRenameTag = useCallback(
-    async (tagId: string, newName: string) => {
+    async (tagId: string, newName: string, color?: string) => {
       const trimmed = newName.trim()
       if (!trimmed) return
       if (!(await flushPendingSave())) return
-      await window.api.renameTag(tagId, trimmed)
+      await window.api.renameTag(tagId, trimmed, color)
       await refreshVaultLists()
       const curNote = activeNoteRef.current
       if (curNote) {
         const fresh = await window.api.getNote(curNote.id)
         setActiveNote(fresh)
       }
-      toast({ kind: 'success', message: `标签已重命名为 #${trimmed}` })
+      if (!color) toast({ kind: 'success', message: `标签已重命名为 #${trimmed}` })
     },
     [flushPendingSave, refreshVaultLists, setActiveNote, toast]
   )
-  const handleDeleteTag = useCallback(
-    async (tagId: string) => {
-      if (!(await flushPendingSave())) return
-      await window.api.deleteTag(tagId)
-      const curSel = selectionRef.current
-      if (curSel.type === 'tag' && curSel.tagId === tagId) {
-        setSelection({ type: 'all' })
-      }
-      await refreshVaultLists()
-      const curNote = activeNoteRef.current
-      if (curNote) {
-        const fresh = await window.api.getNote(curNote.id)
-        setActiveNote(fresh)
-      }
-    },
-    [flushPendingSave, setSelection, refreshVaultLists, setActiveNote]
-  )
+  const handleDeleteTags = useCallback(async (ids: string[]) => {
+    if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
+    const currentTags = ids.length > 1 ? await window.api.listTags() : null
+    const removed: string[] = []
+    for (const id of ids) {
+      if (currentTags && currentTags.find((tag) => tag.id === id)?.noteCount) continue
+      if (await window.api.deleteTag(id)) removed.push(id)
+    }
+    const selected = selectionRef.current
+    if (selected.type === 'tag' && removed.includes(selected.tagId)) setSelection({ type: 'all' })
+    await refreshListsRef.current()
+    await handleVaultReloaded()
+    if (removed.length < ids.length) throw new Error(`已删除 ${removed.length} 个标签，部分标签的状态已改变`)
+  }, [flushPendingSave, handleVaultReloaded, setSelection])
+  const handleDeleteTag = useCallback(async (tagId: string) => {
+    try {
+      await handleDeleteTags([tagId])
+    } catch (error) {
+      toast({ kind: 'error', message: `删除标签失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+    }
+  }, [handleDeleteTags, toast])
   const handleCopyWikiLink = useCallback(
     async (title: string) => {
       const link = `[[${title.trim() || '无标题笔记'}]]`
@@ -818,24 +832,88 @@ export default function App() {
     },
     [setSelection, setFilterText]
   )
-  const handleTogglePin = useCallback(
-    async (note: NoteSummary) => {
+  const flagWrites = useRef(new Set<string>())
+  const toggleNoteFlag = useCallback(async (note: NoteSummary, field: 'isPinned' | 'isFavorite') => {
+    if (flagWrites.current.has(note.id)) return
+    flagWrites.current.add(note.id)
+    try {
       if (!(await flushPendingSave())) return
-      const updated = await window.api.updateNote(note.id, { isPinned: !note.isPinned })
-      if (activeNoteRef.current?.id === note.id) setActiveNote(updated)
-      await refreshVaultLists()
-    },
-    [flushPendingSave, setActiveNote, refreshVaultLists]
-  )
-  const handleToggleFavorite = useCallback(
-    async (note: NoteSummary) => {
-      if (!(await flushPendingSave())) return
-      const updated = await window.api.updateNote(note.id, { isFavorite: !note.isFavorite })
-      if (activeNoteRef.current?.id === note.id) setActiveNote(updated)
-      await refreshVaultLists()
-    },
-    [flushPendingSave, setActiveNote, refreshVaultLists]
-  )
+      const change = { [field]: !note[field] }
+      patchNoteFlags(note.id, change)
+      setActiveNote((active) => active?.id === note.id ? { ...active, ...change } : active)
+      await window.api.updateNote(note.id, change)
+      await refreshListsRef.current()
+      await handleVaultReloaded({ changedNoteIds: [note.id] })
+    } catch (error) {
+      patchNoteFlags(note.id, { [field]: note[field] })
+      setActiveNote((active) => active?.id === note.id ? { ...active, [field]: note[field] } : active)
+      toast({ kind: 'error', message: `更新笔记失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+    } finally {
+      flagWrites.current.delete(note.id)
+    }
+  }, [flushPendingSave, handleVaultReloaded, patchNoteFlags, setActiveNote, toast])
+  const handleTogglePin = useCallback((note: NoteSummary) => void toggleNoteFlag(note, 'isPinned'), [toggleNoteFlag])
+  const handleToggleFavorite = useCallback((note: NoteSummary) => void toggleNoteFlag(note, 'isFavorite'), [toggleNoteFlag])
+
+  const handleBatchNotes = useCallback(async (ids: string[], action: NoteBatchAction) => {
+    if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
+    const completed: string[] = []
+    for (const id of ids) {
+      try {
+        if (action.type === 'delete') {
+          if (!await window.api.deleteNote(id)) continue
+        } else if (action.type === 'tag') {
+          await window.api.createAndAttachTag(id, action.name)
+        } else {
+          const patch = action.type === 'move' ? { folderId: action.folderId }
+            : action.type === 'pin' ? { isPinned: action.value } : { isFavorite: action.value }
+          await window.api.updateNote(id, patch)
+        }
+        completed.push(id)
+      } catch (error) {
+        console.warn('批量处理笔记失败', id, error)
+      }
+    }
+
+    await refreshListsRef.current()
+    if (action.type === 'delete') {
+      const removed = new Set(completed)
+      setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
+      setRecentNotes((recent) => recent.filter((note) => !removed.has(note.id)))
+      setNavHistory((previous) => {
+        const stack = previous.stack.filter((id) => !removed.has(id))
+        return { stack, index: Math.min(previous.index, stack.length - 1) }
+      })
+      if (activeNoteRef.current && removed.has(activeNoteRef.current.id)) setActiveNote(null)
+    } else if (completed.length) {
+      await handleVaultReloaded({ changedNoteIds: completed })
+    }
+
+    const failures = ids.length - completed.length
+    toast({
+      kind: failures ? 'warning' : 'success',
+      message: failures ? `成功 ${completed.length} 篇，失败 ${failures} 篇。请刷新后重试`
+        : action.type === 'delete' ? `已将 ${completed.length} 篇笔记移到废纸篓` : `已更新 ${completed.length} 篇笔记`,
+      action: action.type === 'delete' && completed.length ? {
+        label: '撤销',
+        onClick: () => {
+          void (async () => {
+            let restored = 0
+            for (const id of completed) {
+              try {
+                if (await window.api.restoreNote(id)) restored++
+              } catch (error) {
+                console.warn('恢复笔记失败', id, error)
+              }
+            }
+            await refreshListsRef.current()
+            toast({ kind: restored === completed.length ? 'success' : 'warning', message: `已恢复 ${restored} / ${completed.length} 篇笔记` })
+          })().catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请刷新后重试` }))
+        }
+      } : undefined
+    })
+  }, [flushPendingSave, handleVaultReloaded, setActiveNote, toast])
+
   const handleDuplicateNote = useCallback(
     async (id: string) => {
       if (!(await flushPendingSave())) return
@@ -1593,6 +1671,15 @@ export default function App() {
         run: () => setShortcutsOpen(true)
       },
       {
+        id: 'tag-manager',
+        category: '仓库与设置',
+        label: '管理标签',
+        description: '调整标签名称、颜色和未使用标签',
+        keywords: 'tags 标签 颜色 分类',
+        icon: <Tags size={15} />,
+        run: openTagManager
+      },
+      {
         id: 'settings',
         category: '仓库与设置',
         label: '打开偏好设置',
@@ -1664,7 +1751,7 @@ export default function App() {
     setViewMode,
     handleSyncNow,
     handleOpenVaultInOs,
-    handleOpenHelp,
+    openTagManager,
     openSettings,
     flushPendingSave,
     handleSaveAsTemplate,
@@ -1930,6 +2017,9 @@ export default function App() {
           folders={folders}
           tags={tags}
           notes={notes}
+          notesLoading={notesLoading}
+          onBatchNotes={handleBatchNotes}
+          onManageTags={openTagManager}
           stats={stats}
           syncStatus={syncStatus}
           selection={selection}
@@ -2136,6 +2226,11 @@ export default function App() {
         </Suspense>
       </LazyPresence>
 
+      <TagManagerSheet open={tagManagerOpen} tags={tags} onClose={() => setTagManagerOpen(false)}
+        onSelect={(id) => {
+          setTagManagerOpen(false)
+          handleSelectTagFromEditor(id)
+        }} onRename={handleRenameTag} onDelete={handleDeleteTags} />
       <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} onHelp={() => {
         setShortcutsOpen(false)
         handleOpenHelp()

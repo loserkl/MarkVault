@@ -1,3 +1,4 @@
+import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -847,37 +848,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           </span>
 
           {note.tags.map((tag) => (
-            <span
-              key={tag.id}
-              className="mv-document-tag inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-subtle text-secondary transition-colors"
-            >
-              {onSelectTag ? (
-                <button
-                  type="button"
-                  title={`按标签 #${tag.name} 筛选侧边栏`}
-                  onClick={() => onSelectTag(tag.id)}
-                  className="inline-flex items-center gap-0.5 hover:text-accent transition-colors"
-                >
-                  <span className="text-tertiary">#</span>
-                  <span>{tag.name}</span>
-                </button>
-              ) : (
-                <>
-                  <span className="text-tertiary">#</span>
-                  <span>{tag.name}</span>
-                </>
-              )}
-              {!note.isDeleted && (
-                <button
-                  type="button"
-                  aria-label={`移除标签 ${tag.name}`}
-                  onClick={() => void onRemoveTag(note.id, tag.id)}
-                  className="text-tertiary hover:text-danger transition-colors"
-                >
-                  <X className="w-3 h-3" strokeWidth={1.75} />
-                </button>
-              )}
-            </span>
+            <TagPill key={tag.id} tag={tag}
+              onSelect={onSelectTag ? () => onSelectTag(tag.id) : undefined}
+              onRemove={!note.isDeleted ? () => void onRemoveTag(note.id, tag.id) : undefined} />
           ))}
 
           {!note.isDeleted &&
