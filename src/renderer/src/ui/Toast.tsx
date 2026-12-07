@@ -86,7 +86,7 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
   )
 }
 
-export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const ToastProvider: React.FC<{ children: React.ReactNode; compact?: boolean }> = ({ children, compact = false }) => {
   const [items, setItems] = useState<ToastItem[]>([])
   const idRef = useRef(0)
   const dismiss = useCallback((id: number) => {
@@ -95,9 +95,10 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [])
   const showToast = useCallback<ShowToastFn>((input) => {
     const item = { ...(typeof input === 'string' ? { message: input } : input), id: ++idRef.current, createdAt: Date.now() }
+    if (compact && !item.action && item.kind === 'success') item.durationMs ??= 2200
     setItems((previous) => {
       if (!item.action && previous.some((existing) => existing.message === item.message && item.createdAt - existing.createdAt < 2000)) return previous
-      const next = [...previous.filter((existing) => !existing.closing), item]
+      const next = [...previous.filter((existing) => !existing.closing && (!compact || item.action || existing.action || existing.kind === 'error')), item]
       while (next.length > 3) {
         const ordinary = next.findIndex((existing) => !existing.action)
         if (ordinary < 0) break
@@ -105,7 +106,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       return next
     })
-  }, [])
+  }, [compact])
 
   return (
     <ToastContext.Provider value={showToast}>

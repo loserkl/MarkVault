@@ -1,8 +1,9 @@
 import { SHORTCUTS } from '../../data/shortcuts'
 import { useEffect, useState } from 'react'
-import { ArrowUpToLine, BellRing, ExternalLink, Settings2 } from 'lucide-react'
-import { Button, Card, DropdownSelect, Icon, Kbd, Switch, TextField } from '../../ui'
+import { ArrowLeft, ArrowUpToLine, BellRing, ExternalLink, Keyboard, Settings2 } from 'lucide-react'
+import { Button, Card, DropdownSelect, Icon, Kbd, Switch, TextField, formatShortcut } from '../../ui'
 import { usePref } from '../../utils/prefs'
+import { keyboardEventToAccelerator } from '../../utils/screenshotAnnotation'
 import type { NotificationPreferences } from '@shared/types'
 import type { WidgetController } from './useWidget'
 
@@ -18,7 +19,30 @@ export function WidgetSettings({
   const { state, prefs, updatePrefs, updateWidget, run } = controller
   const [defaultTab, setDefaultTab] = usePref('widgetDefaultTab')
   const [shortcut, setShortcut] = useState(state?.shortcut ?? 'Alt+Shift+Space')
+  const [recording, setRecording] = useState(false)
   useEffect(() => setShortcut(state?.shortcut ?? 'Alt+Shift+Space'), [state?.shortcut])
+  useEffect(() => {
+    if (!recording) return
+    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.preventDefault()
+      event.stopPropagation()
+      if (event.key === 'Escape' || event.code === 'Escape') {
+        setRecording(false)
+        return
+      }
+      const accel = keyboardEventToAccelerator(event, IS_MAC)
+      if (!accel) return
+      setRecording(false)
+      setShortcut(accel)
+      void updateWidget({ shortcut: accel })
+    }
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+    }
+  }, [recording, updateWidget])
   const notificationRows: Array<{ key: keyof NotificationPreferences; label: string; description: string }> =
     [
       { key: 'systemNotification', label: '系统通知', description: '使用系统通知中心提醒' },
@@ -26,105 +50,119 @@ export function WidgetSettings({
       { key: 'soundEnabled', label: '提醒声音', description: '播放通知提示音' }
     ]
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3 mv-view-enter">
-      <div className="flex items-center justify-between">
+    <div className="flex-1 min-h-0 flex flex-col mv-view-enter">
+      <div className="shrink-0 flex items-center justify-between border-b border-separator px-3 py-2">
         <h2 className="text-headline">小工具设置</h2>
-        <Button variant="link" onClick={onClose}>
-          完成
+        <Button variant="plain" icon={<Icon as={ArrowLeft} size="sm" />} onClick={onClose}>
+          返回
         </Button>
       </div>
-      <Card className="mv-widget-capture p-3 space-y-3" title="提醒与通知">
-        {notificationRows.map((row) => (
-          <div key={row.key} className="flex items-center justify-between gap-2">
-            <div>
-              <div className="text-body font-medium">{row.label}</div>
-              <div className="text-caption text-tertiary">{row.description}</div>
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
+        <Card className="mv-widget-capture p-3 space-y-3" title="提醒与通知">
+          {notificationRows.map((row) => (
+            <div key={row.key} className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-body font-medium">{row.label}</div>
+                <div className="text-caption text-tertiary">{row.description}</div>
+              </div>
+              <Switch
+                ariaLabel={row.label}
+                checked={prefs[row.key]}
+                onChange={(value) => void updatePrefs({ [row.key]: value })}
+              />
             </div>
-            <Switch
-              ariaLabel={row.label}
-              checked={prefs[row.key]}
-              onChange={(value) => void updatePrefs({ [row.key]: value })}
+          ))}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              icon={<Icon as={BellRing} size="sm" />}
+              onClick={() => void run('测试提醒', () => window.api.testNotification(), '已发送测试提醒')}
+            >
+              测试弹窗通知
+            </Button>
+            <Button
+              variant="plain"
+              icon={<Icon as={Settings2} size="sm" />}
+              onClick={() => void run('打开系统通知设置', () => window.api.openOsNotificationSettings())}
+            >
+              系统通知权限
+            </Button>
+          </div>
+        </Card>
+        <Card title="窗口与快捷键" className="mv-widget-capture p-3 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-body shrink-0">默认打开页签</span>
+            <DropdownSelect
+              size="sm"
+              value={defaultTab}
+              ariaLabel="默认打开页签"
+              className="!w-28 shrink-0"
+              align="right"
+              options={[
+                { value: 'tasks', label: '待办' },
+                { value: 'memo', label: '闪念' },
+                { value: 'focus', label: '专注' }
+              ]}
+              onChange={(value) => setDefaultTab(value as typeof defaultTab)}
             />
           </div>
-        ))}
-        <div className="flex flex-wrap gap-2">
-          <Button
-            icon={<Icon as={BellRing} size="sm" />}
-            onClick={() => void run('测试提醒', () => window.api.testNotification(), '已发送测试提醒')}
-          >
-            测试弹窗通知
-          </Button>
-          <Button
-            variant="plain"
-            icon={<Icon as={Settings2} size="sm" />}
-            onClick={() => void run('打开系统通知设置', () => window.api.openOsNotificationSettings())}
-          >
-            系统通知权限
-          </Button>
-        </div>
-      </Card>
-      <Card title="窗口与快捷键" className="mv-widget-capture p-3 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-body">默认打开页签</span>
-          <DropdownSelect
-            size="sm"
-            value={defaultTab}
-            className="w-28"
-            options={[
-              { value: 'tasks', label: '待办' },
-              { value: 'memo', label: '闪念' },
-              { value: 'focus', label: '专注' }
-            ]}
-            onChange={(value) => setDefaultTab(value as typeof defaultTab)}
-          />
-        </div>
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <p className="text-body">失焦自动隐藏</p>
-            <p className="text-caption text-tertiary">从托盘打开且窗口未固定时生效</p>
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <p className="text-body">失焦自动隐藏</p>
+              <p className="text-caption text-tertiary">从托盘打开且窗口未固定时生效</p>
+            </div>
+            <Switch
+              ariaLabel="失焦自动隐藏"
+              checked={state?.autoHide ?? true}
+              onChange={(value) => void updateWidget({ autoHide: value })}
+            />
           </div>
-          <Switch
-            ariaLabel="失焦自动隐藏"
-            checked={state?.autoHide ?? true}
-            onChange={(value) => void updateWidget({ autoHide: value })}
-          />
-        </div>
-        <div>
-          <TextField
-            label="全局快捷键"
-            value={shortcut}
-            onChange={(event) => setShortcut(event.target.value)}
-            error={state?.shortcutOk === false ? '快捷键被占用或不可用，请更换组合' : undefined}
-          />
-          <Button className="mt-2" variant="secondary" onClick={() => void updateWidget({ shortcut })}>
-            应用快捷键
-          </Button>
-        </div>
-        <div className="flex flex-wrap gap-1">
-          <Button
-            variant="plain"
-            icon={<Icon as={ArrowUpToLine} size="sm" />}
-            onClick={async () => {
-              await run('贴靠托盘', () => window.api.dockWidgetToTray())
-              onClose()
-            }}
-          >
-            {IS_MAC ? '贴靠顶栏' : '贴靠托盘'}
-          </Button>
-          <Button
-            variant="plain"
-            icon={<Icon as={ExternalLink} size="sm" />}
-            onClick={() => void run('显示主窗口', () => window.api.showMainWindow())}
-          >
-            显示主窗口
-          </Button>
-        </div>
-      </Card>
-      <Card title="快捷键" className="mv-widget-capture p-3 space-y-2 text-footnote text-secondary">
-        {SHORTCUTS.filter((item) => item.group === '小工具').map(({id, label, keys}) => (
-          <div key={id} className="flex items-center justify-between gap-1"><span>{label}</span><Kbd keys={keys} /></div>
-        ))}
-      </Card>
+          <div data-hotkey-recording={recording ? 'true' : undefined}>
+            <TextField
+              label="全局快捷键"
+              value={shortcut}
+              onChange={(event) => setShortcut(event.target.value)}
+              error={state?.shortcutOk === false ? '快捷键被占用或不可用，请更换组合' : undefined}
+            />
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button
+                variant={recording ? 'primary' : 'secondary'}
+                size="sm"
+                icon={<Icon as={Keyboard} size="sm" />}
+                onClick={() => setRecording((v) => !v)}
+              >
+                {recording ? '请按下组合键（Esc 取消）' : `点击录制（${formatShortcut(shortcut, IS_MAC)}）`}
+              </Button>
+              <Button variant="secondary" size="sm" onClick={() => void updateWidget({ shortcut })}>
+                应用
+              </Button>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <Button
+              variant="plain"
+              icon={<Icon as={ArrowUpToLine} size="sm" />}
+              onClick={async () => {
+                await run('贴靠托盘', () => window.api.dockWidgetToTray())
+                onClose()
+              }}
+            >
+              {IS_MAC ? '贴靠顶栏' : '贴靠托盘'}
+            </Button>
+            <Button
+              variant="plain"
+              icon={<Icon as={ExternalLink} size="sm" />}
+              onClick={() => void run('显示主窗口', () => window.api.showMainWindow())}
+            >
+              打开主窗口
+            </Button>
+          </div>
+        </Card>
+        <Card title="快捷键" className="mv-widget-capture p-3 space-y-2 text-footnote text-secondary">
+          {SHORTCUTS.filter((item) => item.group === '小工具').map(({id, label, keys}) => (
+            <div key={id} className="flex items-center justify-between gap-1"><span>{label}</span><Kbd keys={keys} /></div>
+          ))}
+        </Card>
+      </div>
     </div>
   )
 }

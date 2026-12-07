@@ -2,6 +2,9 @@ import { useEffect, useRef } from 'react'
 import { shortcut, type ShortcutId } from '../data/shortcuts'
 import { hasOpenPortalMenu } from '../ui/Menu'
 import { isModalOpen } from '../ui/Sheet'
+import { matchesHotkey } from '../utils/hotkeyMatch'
+
+export { matchesHotkey }
 
 export type Hotkey = {
   id: ShortcutId
@@ -10,34 +13,9 @@ export type Hotkey = {
   when?: () => boolean
   run: () => void
 }
-const keyNames: Record<string, string> = {
-  Space: ' ',
-  '↑': 'ArrowUp',
-  '↓': 'ArrowDown',
-  '[': 'BracketLeft',
-  ']': 'BracketRight',
-  '\\': 'Backslash',
-  '/': 'Slash'
-}
 
-export function matchesHotkey(event: KeyboardEvent, keys: string): boolean {
-  const parts = keys.split('+')
-  const name = parts.at(-1)!
-  const mod = parts.includes('Mod')
-  const ctrl = parts.includes('Ctrl')
-  if (
-    (mod ? !(event.metaKey || event.ctrlKey) : event.metaKey || event.ctrlKey !== ctrl) ||
-    event.altKey !== parts.includes('Alt') ||
-    event.shiftKey !== parts.includes('Shift')
-  )
-    return false
-  const normal = keyNames[name] ?? name
-  return (
-    event.key.toLowerCase() === normal.toLowerCase() ||
-    event.code === normal ||
-    (/^[0-9]$/.test(name) && event.code === `Digit${name}`) ||
-    (/^[A-Z]$/.test(name) && event.code === `Key${name}`)
-  )
+export function isHotkeyRecordingActive(): boolean {
+  return !!document.querySelector('[data-hotkey-recording="true"]')
 }
 
 export function isConfirmDialogOpen(): boolean {
@@ -59,8 +37,15 @@ export function useHotkeys(bindings: Hotkey[], enabled = true) {
   current.current = bindings
   useEffect(() => {
     if (!enabled) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+
+    const dispatch = (event: KeyboardEvent, capturePhase: boolean) => {
+      if (event.defaultPrevented) return
+      if (isHotkeyRecordingActive()) return
+      const hasCommandModifier = event.metaKey || event.ctrlKey || event.altKey
+      // High-priority capture phase handles all command-modifier hotkeys BEFORE editors/inputs can swallow them;
+      // bubble phase handles plain single-key shortcuts (Space/Enter/Escape/P/S/Backspace) after inputs/menus.
+      if (capturePhase !== hasCommandModifier) return
+      if (!hasCommandModifier && (event.isComposing || event.keyCode === 229)) return
       const overlay = isWorkspaceOverlayOpen()
       const binding = current.current.find(
         (item) =>
@@ -72,9 +57,20 @@ export function useHotkeys(bindings: Hotkey[], enabled = true) {
       )
       if (!binding) return
       event.preventDefault()
+      if (capturePhase) {
+        event.stopPropagation()
+      }
       binding.run()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+
+    const onCaptureKey = (event: KeyboardEvent) => dispatch(event, true)
+    const onBubbleKey = (event: KeyboardEvent) => dispatch(event, false)
+
+    window.addEventListener('keydown', onCaptureKey, true)
+    window.addEventListener('keydown', onBubbleKey, false)
+    return () => {
+      window.removeEventListener('keydown', onCaptureKey, true)
+      window.removeEventListener('keydown', onBubbleKey, false)
+    }
   }, [enabled])
 }

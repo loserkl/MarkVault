@@ -382,7 +382,7 @@ export interface NotificationPreferences {
 
 export interface FloatingAlertPayload {
   id: string
-  kind: 'reminder' | 'focus' | 'test'
+  kind: 'reminder' | 'focus' | 'test' | 'system'
   title: string
   body: string
   timeLabel?: string
@@ -655,11 +655,15 @@ export interface CaptureDetectedWindow {
 
 export interface CaptureOverlaySession {
   id: string
-  /** Zero-base64 binary image buffer (BMP/PNG) transferred directly over Electron IPC */
+  /** Zero-copy local protocol URL (capture-frame://frame/<id>) avoiding multi-MB IPC cloning */
+  imageUrl?: string
+  /** Optional binary image buffer fallback (BMP/PNG) */
   imageBytes?: Uint8Array
   imageMime?: string
   /** Legacy fallback dataUrl when binary bytes are not provided */
   dataUrl?: string
+  /** Active OS theme so pre-warmed overlay windows stay synced across light/dark switches */
+  theme?: 'dark' | 'light'
   displayBounds: { x: number; y: number; width: number; height: number }
   windowBounds: { x: number; y: number; width: number; height: number }
   pixelWidth: number
@@ -724,4 +728,60 @@ export interface MemoryReleaseResult {
   freedBytes: number
   actions: string[]
   stats: AppMemoryStats
+}
+
+// ==================== Unified Global Shortcuts ====================
+
+export type GlobalShortcutId =
+  | 'screenshotCapture'
+  | 'screenshotPinClipboard'
+  | 'toggleWidget'
+  | 'quickSearch'
+  | 'newNote'
+  | 'openJsonTool'
+  | 'openSqlTool'
+  | 'openDevToolbox'
+
+export type GlobalShortcutPrefix =
+  | 'Alt+Shift'
+  | 'Control+Alt'
+  | 'Control+Shift'
+  | 'Command+Control'
+  | 'Command+Shift'
+
+export type GlobalShortcutEngine = 'event-tap' | 'electron'
+
+export interface GlobalShortcutLastTrigger {
+  id: GlobalShortcutId
+  label: string
+  engine: GlobalShortcutEngine
+  at: number
+}
+
+export interface GlobalShortcutEntry {
+  id: GlobalShortcutId
+  label: string
+  description: string
+  accelerator: string
+  defaultAccelerator: string
+  enabled: boolean
+  registered: boolean
+  conflictWith?: string | null
+  error?: string | null
+}
+
+export interface GlobalShortcutsState {
+  items: GlobalShortcutEntry[]
+  paused: boolean
+  platform: NodeJS.Platform
+  engine: GlobalShortcutEngine
+  highPrioritySupported: boolean
+  highPriorityEnabled: boolean
+  accessibilityTrusted: boolean
+  lastTriggered?: GlobalShortcutLastTrigger | null
+}
+
+export interface GlobalShortcutUpdatePatch {
+  accelerator?: string
+  enabled?: boolean
 }

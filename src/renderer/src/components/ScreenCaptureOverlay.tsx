@@ -100,6 +100,11 @@ function readSessionIdFromHash(): string {
   return new URLSearchParams(query).get('id') ?? ''
 }
 
+function isWarmModeFromHash(): boolean {
+  const [, query = ''] = window.location.hash.split('?', 2)
+  return new URLSearchParams(query).get('warm') === '1'
+}
+
 function getHandleCenter(sel: PinBounds, handle: HandleId): { x: number; y: number } {
   const cx = sel.x + sel.width / 2
   const cy = sel.y + sel.height / 2
@@ -133,8 +138,12 @@ function pointInRect(r: PinBounds, x: number, y: number): boolean {
 }
 
 export default function ScreenCaptureOverlay() {
-  const sessionId = useMemo(() => readSessionIdFromHash(), [])
+  const initialSessionId = useMemo(() => readSessionIdFromHash(), [])
+  const isWarmMode = useMemo(() => isWarmModeFromHash(), [])
   const [session, setSession] = useState<CaptureOverlaySession | null>(null)
+  const activeSessionId = session?.id ?? initialSessionId
+  const activeSessionIdRef = useRef<string>(activeSessionId)
+  activeSessionIdRef.current = activeSessionId
   const [imageEl, setImageEl] = useState<HTMLImageElement | ImageBitmap | null>(null)
   const [viewport, setViewport] = useState(() => ({
     width: window.innerWidth,
@@ -195,7 +204,7 @@ export default function ScreenCaptureOverlay() {
   const drawRafRef = useRef<number | null>(null)
   const samplerRafRef = useRef<number | null>(null)
   const submittingRef = useRef(false)
-  const revealedRef = useRef(false)
+  const revealedSessionIdRef = useRef<string>('')
 
   // Keep liveSelectionRef synchronized whenever React selection state changes (e.g. keyboard nudge, fullscreen, right-click reset)
   liveSelectionRef.current = dragRef.current ? liveSelectionRef.current : selection
@@ -227,7 +236,7 @@ export default function ScreenCaptureOverlay() {
    */
   const drawLiveOverlay = useCallback(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !sessionRef.current) return
     const { width: vw, height: vh } = viewportRef.current
     const dpr = window.devicePixelRatio || 1
     const targetW = Math.max(1, Math.round(vw * dpr))
@@ -491,22 +500,105 @@ export default function ScreenCaptureOverlay() {
     })
   }, [drawLiveOverlay])
 
-  // Fetch frozen capture session (auto-exit on any IPC error so overlay can never lock the screen)
+  const clearCanvasBackingStores = useCallback(() => {
+    for (const c of [bgCanvasRef.current, committedCanvasRef.current, canvasRef.current]) {
+      if (c) {
+        c.width = 0
+        c.height = 0
+      }
+    }
+    if (sampleCanvasRef.current) {
+      sampleCanvasRef.current.width = 0
+      sampleCanvasRef.current.height = 0
+      sampleCanvasRef.current = null
+    }
+    surfaceRef.current = null
+  }, [])
+
+  const resetInteractionState = useCallback(() => {
+    if (hudTimerRef.current !== null) {
+      window.clearTimeout(hudTimerRef.current)
+      hudTimerRef.current = null
+    }
+    if (drawRafRef.current !== null) {
+      window.cancelAnimationFrame(drawRafRef.current)
+      drawRafRef.current = null
+    }
+    if (samplerRafRef.current !== null) {
+      window.cancelAnimationFrame(samplerRafRef.current)
+      samplerRafRef.current = null
+    }
+    dragRef.current = null
+    cursorPosRef.current = null
+    liveSelectionRef.current = null
+    liveDraftRef.current = null
+    snapCandidatesRef.current = []
+    snapIndexRef.current = 0
+    draggingRef.current = false
+    lastColorStrRef.current = ''
+    lastSnapBucketRef.current = ''
+    submittingRef.current = false
+    revealedSessionIdRef.current = ''
+    surfaceRef.current = null
+    setSelection(null)
+    setDragging(false)
+    setActiveTool(null)
+    setStepCounter(1)
+    setAnnotations([])
+    setRedoStack([])
+    setPendingText(null)
+    setHudToast(null)
+  }, [])
+
+  const applyIncomingSession = useCallback(
+    (next: CaptureOverlaySession) => {
+      if (sessionRef.current?.id === next.id) return
+      if (next.theme) {
+        document.documentElement.classList.toggle('dark', next.theme === 'dark')
+      }
+      resetInteractionState()
+      setImageEl(null)
+      const nextW = Math.max(1, Math.round(next.windowBounds?.width || window.innerWidth))
+      const nextH = Math.max(1, Math.round(next.windowBounds?.height || window.innerHeight))
+      setViewport({ width: nextW, height: nextH })
+      setSession(next)
+    },
+    [resetInteractionState]
+  )
+
+  // Fetch initial session (or register warm-window standby IPC listeners for instant <150ms reuse)
   useEffect(() => {
     let active = true
+    const offStart = window.api.onCaptureStartSession((incoming) => {
+      if (!active || !incoming) return
+      applyIncomingSession(incoming)
+    })
+    const offReset = window.api.onCaptureReset(() => {
+      if (!active) return
+      resetInteractionState()
+      setImageEl(null)
+      setSession(null)
+      clearCanvasBackingStores()
+    })
     void window.api
-      .getCaptureSession(sessionId)
+      .getCaptureSession(initialSessionId || undefined)
       .then((res) => {
         if (!active) return
         if (!res) {
-          void window.api.cancelInteractiveCapture(sessionId)
+          if (isWarmMode) {
+            // Pre-warm capture-frame:// Mojo protocol pipe during idle startup (saves ~35ms on first capture)
+            void fetch('capture-frame://frame/__warmup', { cache: 'no-store' }).catch(() => undefined)
+          } else if (initialSessionId) {
+            void window.api.cancelInteractiveCapture(initialSessionId)
+          }
           return
         }
-        setViewport({ width: window.innerWidth, height: window.innerHeight })
-        setSession(res)
+        applyIncomingSession(res)
       })
       .catch(() => {
-        void window.api.cancelInteractiveCapture(sessionId).catch(() => undefined)
+        if (!isWarmMode && initialSessionId) {
+          void window.api.cancelInteractiveCapture(initialSessionId).catch(() => undefined)
+        }
       })
     const offWindows = window.api.onCaptureWindowsUpdated((windows) => {
       setSession((prev) => (prev ? { ...prev, windows } : prev))
@@ -516,11 +608,14 @@ export default function ScreenCaptureOverlay() {
       }
     })
     const onResize = () => {
+      if (!sessionRef.current) return
       setViewport({ width: window.innerWidth, height: window.innerHeight })
     }
     window.addEventListener('resize', onResize)
     return () => {
       active = false
+      offStart()
+      offReset()
       offWindows()
       window.removeEventListener('resize', onResize)
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
@@ -532,34 +627,53 @@ export default function ScreenCaptureOverlay() {
         window.cancelAnimationFrame(samplerRafRef.current)
         samplerRafRef.current = null
       }
-      for (const c of [bgCanvasRef.current, committedCanvasRef.current, canvasRef.current]) {
-        if (c) {
-          c.width = 0
-          c.height = 0
-        }
-      }
-      if (sampleCanvasRef.current) {
-        sampleCanvasRef.current.width = 0
-        sampleCanvasRef.current.height = 0
-        sampleCanvasRef.current = null
-      }
-      surfaceRef.current = null
+      clearCanvasBackingStores()
     }
-  }, [scheduleLiveDraw, sessionId])
+  }, [
+    applyIncomingSession,
+    clearCanvasBackingStores,
+    initialSessionId,
+    isWarmMode,
+    resetInteractionState,
+    scheduleLiveDraw
+  ])
 
-  // Decode frozen screenshot off the main thread via createImageBitmap (zero base64 overhead!)
+  // Decode frozen screenshot off the main thread directly from capture-frame:// stream via img.decode()
+  // (avoids 22MB+ IPC clone AND avoids creating an intermediate JS Blob!)
   useEffect(() => {
-    if (!session) return
+    if (!session) {
+      setImageEl(null)
+      return
+    }
     let cancelled = false
     let decodedBitmap: ImageBitmap | null = null
+    let decodedImg: HTMLImageElement | null = null
+    const targetSessionId = session.id
 
-    if (session.imageBytes && session.imageBytes.byteLength > 0) {
+    if (session.imageUrl) {
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.decoding = 'async'
+      img.src = session.imageUrl
+      decodedImg = img
+      void img
+        .decode()
+        .then(() => {
+          if (cancelled) {
+            img.src = ''
+            return
+          }
+          setImageEl(img)
+        })
+        .catch(() => {
+          if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
+        })
+    } else if (session.imageBytes && session.imageBytes.byteLength > 0) {
       const mime = session.imageMime || 'image/bmp'
       const raw = session.imageBytes
       const copy = new Uint8Array(raw.byteLength)
       copy.set(raw)
-      const blob = new Blob([copy], { type: mime })
-      void createImageBitmap(blob)
+      void createImageBitmap(new Blob([copy], { type: mime }))
         .then((bmp) => {
           if (cancelled) {
             bmp.close()
@@ -569,15 +683,16 @@ export default function ScreenCaptureOverlay() {
           setImageEl(bmp)
         })
         .catch(() => {
-          if (!cancelled) void window.api.cancelInteractiveCapture(sessionId)
+          if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
         })
     } else if (session.dataUrl) {
       const img = new Image()
+      decodedImg = img
       img.onload = () => {
         if (!cancelled) setImageEl(img)
       }
       img.onerror = () => {
-        if (!cancelled) void window.api.cancelInteractiveCapture(sessionId)
+        if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
       }
       img.src = session.dataUrl
     }
@@ -588,8 +703,12 @@ export default function ScreenCaptureOverlay() {
         decodedBitmap.close()
         decodedBitmap = null
       }
+      if (decodedImg) {
+        decodedImg.src = ''
+        decodedImg = null
+      }
     }
-  }, [session?.imageBytes, session?.imageMime, session?.dataUrl, sessionId])
+  }, [session?.id, session?.imageUrl, session?.imageBytes, session?.imageMime, session?.dataUrl])
 
   // Compute exact pixel crop matching windowBounds inside displayBounds (handles macOS menu bar/notch cleanly)
   const sourceCrop = useMemo(() => {
@@ -611,7 +730,8 @@ export default function ScreenCaptureOverlay() {
   // then warm up the offscreen PixelSurface asynchronously on the next frame (0ms reveal block!)
   useEffect(() => {
     const bgCanvas = bgCanvasRef.current
-    if (!bgCanvas || !imageEl) return
+    if (!bgCanvas || !imageEl || !session) return
+    const curSessionId = session.id
     const dpr = window.devicePixelRatio || 1
     const vw = viewport.width
     const vh = viewport.height
@@ -645,15 +765,16 @@ export default function ScreenCaptureOverlay() {
     drawLiveOverlay()
 
     // Reveal the window right after Frame 1 commits on GPU (zero flash, zero pop!)
-    if (!revealedRef.current) {
-      revealedRef.current = true
+    if (curSessionId && revealedSessionIdRef.current !== curSessionId) {
+      revealedSessionIdRef.current = curSessionId
       window.requestAnimationFrame(() => {
+        if (activeSessionIdRef.current !== curSessionId) return
         void window.api
-          .markCaptureReady(sessionId)
+          .markCaptureReady(curSessionId)
           .then((actualBounds) => {
-            if (!actualBounds) return
+            if (!actualBounds || activeSessionIdRef.current !== curSessionId) return
             setSession((prev) => {
-              if (!prev) return prev
+              if (!prev || prev.id !== curSessionId) return prev
               const cur = prev.windowBounds
               if (
                 cur.x === actualBounds.x &&
@@ -674,6 +795,7 @@ export default function ScreenCaptureOverlay() {
     if (samplerRafRef.current !== null) window.cancelAnimationFrame(samplerRafRef.current)
     samplerRafRef.current = window.requestAnimationFrame(() => {
       samplerRafRef.current = null
+      if (activeSessionIdRef.current !== curSessionId) return
       const sampler = document.createElement('canvas')
       sampler.width = Math.max(1, vw)
       sampler.height = Math.max(1, vh)
@@ -710,12 +832,12 @@ export default function ScreenCaptureOverlay() {
       lastSnapBucketRef.current = ''
       if (cursorPosRef.current) scheduleLiveDraw()
     })
-  }, [drawLiveOverlay, imageEl, scheduleLiveDraw, sessionId, sourceCrop, viewport.height, viewport.width])
+  }, [drawLiveOverlay, imageEl, scheduleLiveDraw, session?.id, sourceCrop, viewport.height, viewport.width])
 
   // Layer 2 (GPU Committed Annotations): redrawn ONLY when committed selection or annotations array changes!
   useEffect(() => {
     const committedCanvas = committedCanvasRef.current
-    if (!committedCanvas) return
+    if (!committedCanvas || !session) return
     const dpr = window.devicePixelRatio || 1
     const vw = viewport.width
     const vh = viewport.height
@@ -741,12 +863,13 @@ export default function ScreenCaptureOverlay() {
       }
       cctx.restore()
     }
-  }, [annotations, selection, viewport.height, viewport.width])
+  }, [annotations, selection, session, viewport.height, viewport.width])
 
   // Re-paint Layer 3 whenever low-frequency React state changes (selection commit, snapMode, colorFormat, dragging toggle)
   useEffect(() => {
+    if (!session) return
     scheduleLiveDraw()
-  }, [colorFormat, dragging, scheduleLiveDraw, selection, snapMode, viewport])
+  }, [colorFormat, dragging, scheduleLiveDraw, selection, session, snapMode, viewport])
 
   useEffect(() => {
     if (pendingText) {
@@ -776,10 +899,11 @@ export default function ScreenCaptureOverlay() {
   )
 
   const handleCancel = useCallback(() => {
-    if (submittingRef.current) return
+    const curId = activeSessionIdRef.current
+    if (submittingRef.current || !curId) return
     submittingRef.current = true
-    void window.api.cancelInteractiveCapture(sessionId)
-  }, [sessionId])
+    void window.api.cancelInteractiveCapture(curId)
+  }, [])
 
   const commitPendingText = useCallback(() => {
     setPendingText((cur) => {
@@ -835,14 +959,19 @@ export default function ScreenCaptureOverlay() {
         submittingRef.current = false
         return
       }
+      const curId = activeSessionIdRef.current
+      if (!curId) {
+        submittingRef.current = false
+        return
+      }
       await window.api.completeInteractiveCapture({
-        sessionId,
+        sessionId: curId,
         action,
         dataUrl,
         rect: targetRect
       })
     },
-    [annotations, color, imageEl, pendingText, selection, sessionId, sourceCrop, strokeWidth, viewport]
+    [annotations, color, imageEl, pendingText, selection, sourceCrop, strokeWidth, viewport]
   )
 
   const handleUndo = useCallback(() => {
@@ -900,6 +1029,7 @@ export default function ScreenCaptureOverlay() {
   useEffect(() => {
     let shiftTapPending = false
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!sessionRef.current) return
       if (e.key === 'Shift') {
         if (!selection && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
           shiftTapPending = true
@@ -982,6 +1112,7 @@ export default function ScreenCaptureOverlay() {
       }
     }
     const onKeyUp = (e: KeyboardEvent) => {
+      if (!sessionRef.current) return
       if (e.key === 'Shift' && shiftTapPending && !selection && !pendingText) {
         shiftTapPending = false
         handleCycleColorFormat()
@@ -1039,7 +1170,7 @@ export default function ScreenCaptureOverlay() {
 
         if (pointInRect(selection, x, y)) {
           if (activeTool === 'text') {
-            void window.api.focusCaptureWindow(sessionId)
+            void window.api.focusCaptureWindow(activeSessionIdRef.current)
             setPendingText({ x, y, value: '' })
             return
           }
@@ -1123,7 +1254,6 @@ export default function ScreenCaptureOverlay() {
       pendingText,
       scheduleLiveDraw,
       selection,
-      sessionId,
       stepCounter,
       strokeWidth,
       viewport
@@ -1470,7 +1600,7 @@ export default function ScreenCaptureOverlay() {
             <IconButton
               size="xs"
               label="管理贴图与快捷键"
-              onClick={() => void window.api.openScreenshotManagerFromCapture(sessionId)}
+              onClick={() => void window.api.openScreenshotManagerFromCapture(activeSessionIdRef.current)}
             >
               <Settings2 strokeWidth={1.75} />
             </IconButton>

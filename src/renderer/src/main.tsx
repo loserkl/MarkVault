@@ -48,7 +48,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <PinnedScreenshotWindow />
         </Suspense>
       ) : isWidgetMode ? (
-        <ToastProvider><ConfirmProvider>
+        <ToastProvider compact><ConfirmProvider>
           <Suspense fallback={<div className="h-full w-full rounded-xl bg-window p-3 space-y-3"><Skeleton className="h-7"/><Skeleton className="h-14"/><Skeleton className="h-12"/></div>}>
             <DesktopWidget />
           </Suspense>

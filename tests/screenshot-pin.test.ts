@@ -251,6 +251,17 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(mainSrc).toContain('widgetWindow.setMenu(null)')
     expect(mainSrc).toContain('alertWindow.setMenu(null)')
 
+    expect(mainSrc).toContain("scheme: 'capture-frame'")
+    expect(mainSrc).toContain("protocol.handle('capture-frame'")
+    expect(mainSrc).toContain('hideWidgetForCapture')
+    expect(mainSrc).toContain('restoreWidgetAfterCapture')
+    expect(mainSrc).toContain('prewarmCaptureOverlay')
+    expect(mainSrc).toContain('destroyWarmCaptureWindow')
+
+    const viteCfgSrc = fs.readFileSync(path.join(process.cwd(), 'electron.vite.config.ts'), 'utf8')
+    expect(viteCfgSrc).toMatch(/img-src[^"]*capture-frame:/)
+    expect(viteCfgSrc).toMatch(/connect-src[^"]*capture-frame:/)
+
     const serviceSrc = fs.readFileSync(
       path.join(process.cwd(), 'src/main/plugins/screenshotService.ts'),
       'utf8'
@@ -263,7 +274,12 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(serviceSrc).toContain('win.setMenu(null)')
     expect(serviceSrc).toContain('MAX_HISTORY_TOTAL_BYTES')
     expect(serviceSrc).toContain('notifyPinMetaChanged')
-    expect(serviceSrc).toContain('cur.imageBytes = null')
+    expect(serviceSrc).toContain('capture-frame://frame/')
+    expect(serviceSrc).toContain('readImageHeaderFromFile')
+    expect(serviceSrc).toContain('cur.memoryBuffer = null')
+    expect(serviceSrc).toContain('cleanupTempFile')
+    expect(serviceSrc).toContain('parkCaptureWindow')
+    expect(serviceSrc).toContain('hideWidgetForCapture')
     expect(serviceSrc).toContain('readImageHeaderSize')
     expect(serviceSrc).toContain('wrapBgraAsBmp')
 

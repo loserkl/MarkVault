@@ -1,0 +1,349 @@
+import { spawn, type ChildProcessByStdio } from 'child_process'
+import type { Readable, Writable } from 'stream'
+import fs from 'fs'
+import path from 'path'
+import type { GlobalShortcutId } from '../../shared/types'
+
+export interface MacEventTapBinding {
+  id: GlobalShortcutId
+  keyCode: number
+  cmd: boolean
+  ctrl: boolean
+  alt: boolean
+  shift: boolean
+}
+
+export interface MacEventTapStatus {
+  available: boolean
+  trusted: boolean
+  active: boolean
+  paused: boolean
+  count: number
+}
+
+// Standard macOS ANSI virtual key codes (HIToolbox/Events.h)
+const MAC_VIRTUAL_KEYCODES: Record<string, number> = {
+  A: 0,
+  S: 1,
+  D: 2,
+  F: 3,
+  H: 4,
+  G: 5,
+  Z: 6,
+  X: 7,
+  C: 8,
+  V: 9,
+  B: 11,
+  Q: 12,
+  W: 13,
+  E: 14,
+  R: 15,
+  Y: 16,
+  T: 17,
+  '1': 18,
+  '2': 19,
+  '3': 20,
+  '4': 21,
+  '6': 22,
+  '5': 23,
+  '=': 24,
+  '9': 25,
+  '7': 26,
+  '-': 27,
+  '8': 28,
+  '0': 29,
+  ']': 30,
+  O: 31,
+  U: 32,
+  '[': 33,
+  I: 34,
+  P: 35,
+  ENTER: 36,
+  RETURN: 36,
+  L: 37,
+  J: 38,
+  "'": 39,
+  K: 40,
+  ';': 41,
+  '\\': 42,
+  ',': 43,
+  '/': 44,
+  N: 45,
+  M: 46,
+  '.': 47,
+  TAB: 48,
+  SPACE: 49,
+  '`': 50,
+  BACKSPACE: 51,
+  ESCAPE: 53,
+  ESC: 53,
+  F5: 96,
+  F6: 97,
+  F7: 98,
+  F3: 99,
+  F8: 100,
+  F9: 101,
+  F11: 103,
+  F10: 109,
+  F12: 111,
+  HOME: 115,
+  PAGEUP: 116,
+  DELETE: 117,
+  F4: 118,
+  END: 119,
+  F2: 120,
+  PAGEDOWN: 121,
+  F1: 122,
+  LEFT: 123,
+  RIGHT: 124,
+  DOWN: 125,
+  UP: 126
+}
+
+/**
+ * Converts a normalized Electron accelerator (e.g. "Control+Alt+K", "Command+Control+Space")
+ * into a physical macOS CGEventTap binding specification.
+ */
+export function acceleratorToMacEventTapSpec(
+  id: GlobalShortcutId,
+  accelerator: string
+): MacEventTapBinding | null {
+  const tokens = accelerator
+    .split('+')
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (tokens.length === 0) return null
+
+  const mainRaw = tokens[tokens.length - 1]
+  const keyCode = MAC_VIRTUAL_KEYCODES[mainRaw.toUpperCase()]
+  if (keyCode === undefined) return null
+
+  let cmd = false
+  let ctrl = false
+  let alt = false
+  let shift = false
+
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const mod = tokens[i].toLowerCase()
+    if (mod === 'command' || mod === 'cmd' || mod === 'commandorcontrol' || mod === 'cmdorctrl' || mod === 'mod' || mod === 'super') {
+      cmd = true
+    } else if (mod === 'control' || mod === 'ctrl') {
+      ctrl = true
+    } else if (mod === 'alt' || mod === 'option') {
+      alt = true
+    } else if (mod === 'shift') {
+      shift = true
+    } else {
+      return null
+    }
+  }
+
+  return { id, keyCode, cmd, ctrl, alt, shift }
+}
+
+export function resolveMacEventTapHelperPath(options: {
+  isPackaged: boolean
+  resourcesPath?: string
+  appPath: string
+}): string | null {
+  if (process.platform !== 'darwin') return null
+  const candidates = options.isPackaged
+    ? [
+        options.resourcesPath
+          ? path.join(options.resourcesPath, 'bin', 'markvault-hotkey-tap')
+          : ''
+      ]
+    : [
+        path.join(options.appPath, 'build', 'mac', 'markvault-hotkey-tap'),
+        path.resolve(options.appPath, '..', '..', 'build', 'mac', 'markvault-hotkey-tap'),
+        path.join(process.cwd(), 'build', 'mac', 'markvault-hotkey-tap')
+      ]
+
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return candidate
+    }
+  }
+  return null
+}
+
+export interface MacEventTapBridgeDeps {
+  helperPath: string | null
+  onTriggered: (id: GlobalShortcutId) => void
+  onStatusChanged: (status: MacEventTapStatus) => void
+}
+
+export class MacEventTapBridge {
+  private proc: ChildProcessByStdio<Writable, Readable, null> | null = null
+  private stdoutBuffer = ''
+  private lastBindings: MacEventTapBinding[] = []
+  private paused = false
+  private stopped = false
+  private status: MacEventTapStatus
+
+  constructor(private readonly deps: MacEventTapBridgeDeps) {
+    this.status = {
+      available: Boolean(deps.helperPath && fs.existsSync(deps.helperPath)),
+      trusted: false,
+      active: false,
+      paused: false,
+      count: 0
+    }
+  }
+
+  getStatus(): MacEventTapStatus {
+    return { ...this.status }
+  }
+
+  private updateStatus(next: Partial<MacEventTapStatus>): void {
+    const merged: MacEventTapStatus = { ...this.status, ...next }
+    const changed =
+      merged.available !== this.status.available ||
+      merged.trusted !== this.status.trusted ||
+      merged.active !== this.status.active ||
+      merged.paused !== this.status.paused ||
+      merged.count !== this.status.count
+    this.status = merged
+    if (changed) {
+      this.deps.onStatusChanged({ ...this.status })
+    }
+  }
+
+  private ensureRunning(): boolean {
+    if (this.stopped) return false
+    if (!this.deps.helperPath || !fs.existsSync(this.deps.helperPath)) {
+      this.updateStatus({ available: false, active: false, count: 0 })
+      return false
+    }
+    if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
+      return true
+    }
+
+    try {
+      const child = spawn(this.deps.helperPath, [], {
+        stdio: ['pipe', 'pipe', 'ignore']
+      })
+      this.proc = child
+      this.stdoutBuffer = ''
+
+      child.stdout.setEncoding('utf8')
+      child.stdout.on('data', (chunk: string) => {
+        this.stdoutBuffer += chunk
+        let idx = this.stdoutBuffer.indexOf('\n')
+        while (idx !== -1) {
+          const line = this.stdoutBuffer.slice(0, idx).trim()
+          this.stdoutBuffer = this.stdoutBuffer.slice(idx + 1)
+          if (line) this.handleLine(line)
+          idx = this.stdoutBuffer.indexOf('\n')
+        }
+      })
+
+      child.on('exit', () => {
+        if (this.proc === child) {
+          this.proc = null
+        }
+        this.updateStatus({ active: false, count: 0 })
+      })
+
+      child.on('error', () => {
+        if (this.proc === child) {
+          this.proc = null
+        }
+        this.updateStatus({ active: false, count: 0 })
+      })
+
+      return true
+    } catch {
+      this.updateStatus({ available: false, active: false, count: 0 })
+      return false
+    }
+  }
+
+  private handleLine(line: string): void {
+    try {
+      const msg = JSON.parse(line) as {
+        type?: string
+        id?: GlobalShortcutId
+        trusted?: boolean
+        active?: boolean
+        paused?: boolean
+        count?: number
+      }
+      if (msg.type === 'triggered' && msg.id) {
+        this.deps.onTriggered(msg.id)
+      } else if (msg.type === 'ready' || msg.type === 'status') {
+        this.updateStatus({
+          available: true,
+          trusted: Boolean(msg.trusted),
+          active: Boolean(msg.active),
+          paused: Boolean(msg.paused),
+          count: typeof msg.count === 'number' ? msg.count : 0
+        })
+      }
+    } catch {
+      // ignore malformed output lines
+    }
+  }
+
+  private sendCommand(payload: Record<string, unknown>): void {
+    if (!this.ensureRunning() || !this.proc || !this.proc.stdin.writable) return
+    try {
+      this.proc.stdin.write(`${JSON.stringify(payload)}\n`)
+    } catch {
+      // ignore broken pipe
+    }
+  }
+
+  configure(bindings: MacEventTapBinding[]): void {
+    this.lastBindings = bindings
+    if (!this.ensureRunning()) return
+    this.sendCommand({ cmd: 'configure', bindings })
+    if (this.paused) {
+      this.sendCommand({ cmd: 'pause' })
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused
+    if (!this.proc) return
+    this.sendCommand({ cmd: paused ? 'pause' : 'resume' })
+  }
+
+  reclaim(): void {
+    if (!this.ensureRunning()) return
+    this.sendCommand({ cmd: 'configure', bindings: this.lastBindings })
+    this.sendCommand({ cmd: 'reclaim' })
+    if (this.paused) {
+      this.sendCommand({ cmd: 'pause' })
+    }
+  }
+
+  refreshStatus(): void {
+    if (!this.ensureRunning()) return
+    this.sendCommand({ cmd: 'status' })
+  }
+
+  stop(): void {
+    this.stopped = true
+    if (this.proc) {
+      try {
+        if (this.proc.stdin.writable) {
+          this.proc.stdin.write('{"cmd":"quit"}\n')
+          this.proc.stdin.end()
+        }
+      } catch {
+        // ignore
+      }
+      const child = this.proc
+      this.proc = null
+      setTimeout(() => {
+        try {
+          if (child.exitCode === null) child.kill('SIGTERM')
+        } catch {
+          // ignore
+        }
+      }, 200)
+    }
+    this.updateStatus({ active: false, count: 0 })
+  }
+}

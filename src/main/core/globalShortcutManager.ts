@@ -1,0 +1,642 @@
+import fs from 'fs'
+import path from 'path'
+import type {
+  GlobalShortcutEngine,
+  GlobalShortcutEntry,
+  GlobalShortcutId,
+  GlobalShortcutLastTrigger,
+  GlobalShortcutPrefix,
+  GlobalShortcutsState,
+  GlobalShortcutUpdatePatch
+} from '../../shared/types'
+import {
+  acceleratorToMacEventTapSpec,
+  type MacEventTapBinding,
+  type MacEventTapStatus
+} from './macEventTapBridge'
+
+export interface GlobalShortcutDefinition {
+  id: GlobalShortcutId
+  label: string
+  description: string
+  defaultKey: string
+  defaultAccelerator: string
+}
+
+export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = [
+  {
+    id: 'screenshotCapture',
+    label: '全局区域截图',
+    description: '任意软件界面冻结选区，支持标注、复制、贴屏与插笔记',
+    defaultKey: 'A',
+    defaultAccelerator: 'Alt+Shift+A'
+  },
+  {
+    id: 'screenshotPinClipboard',
+    label: '剪贴板图片贴屏',
+    description: '将剪贴板中的图片或文本直接置顶贴在屏幕最前',
+    defaultKey: 'V',
+    defaultAccelerator: 'Alt+Shift+V'
+  },
+  {
+    id: 'toggleWidget',
+    label: '桌面悬浮小工具',
+    description: '随时唤起或隐藏待办、闪念与番茄专注悬浮窗',
+    defaultKey: 'Space',
+    defaultAccelerator: 'Alt+Shift+Space'
+  },
+  {
+    id: 'quickSearch',
+    label: '唤起搜索与命令面板',
+    description: '从后台一键唤出 MarkVault 并打开全库检索',
+    defaultKey: 'K',
+    defaultAccelerator: 'Alt+Shift+K'
+  },
+  {
+    id: 'newNote',
+    label: '后台快速新建笔记',
+    description: '从任意软件切入 MarkVault 并立即创建一篇新笔记',
+    defaultKey: 'N',
+    defaultAccelerator: 'Alt+Shift+N'
+  },
+  {
+    id: 'openJsonTool',
+    label: '打开 JSON 工具',
+    description: '一键呼出 JSON 格式化、修复与节点树工作台',
+    defaultKey: 'J',
+    defaultAccelerator: 'Alt+Shift+J'
+  },
+  {
+    id: 'openSqlTool',
+    label: '打开 SQL 转义工具',
+    description: '一键呼出 SQL IN / 批量列转义工作台',
+    defaultKey: 'E',
+    defaultAccelerator: 'Alt+Shift+E'
+  },
+  {
+    id: 'openDevToolbox',
+    label: '打开开发工具箱',
+    description: '一键呼出时间戳、编解码、正则与文本 Diff 工具箱',
+    defaultKey: 'U',
+    defaultAccelerator: 'Alt+Shift+U'
+  }
+] as const
+
+const DEFINITION_MAP = new Map<GlobalShortcutId, GlobalShortcutDefinition>(
+  GLOBAL_SHORTCUT_DEFINITIONS.map((d) => [d.id, d])
+)
+
+interface PersistedShortcutItem {
+  accelerator: string
+  enabled: boolean
+}
+
+interface PersistedShortcutsFile {
+  version: 1
+  highPriorityEnabled?: boolean
+  items: Partial<Record<GlobalShortcutId, PersistedShortcutItem>>
+}
+
+const MODIFIER_CANONICAL: Record<string, string> = {
+  commandorcontrol: 'CommandOrControl',
+  cmdorctrl: 'CommandOrControl',
+  mod: 'CommandOrControl',
+  command: 'Command',
+  cmd: 'Command',
+  control: 'Control',
+  ctrl: 'Control',
+  alt: 'Alt',
+  option: 'Alt',
+  shift: 'Shift',
+  super: 'Super'
+}
+
+const MODIFIER_ORDER = ['CommandOrControl', 'Command', 'Control', 'Alt', 'Shift', 'Super']
+
+const SPECIAL_KEY_CANONICAL: Record<string, string> = {
+  space: 'Space',
+  tab: 'Tab',
+  enter: 'Enter',
+  return: 'Return',
+  escape: 'Escape',
+  esc: 'Escape',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  insert: 'Insert',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+  up: 'Up',
+  down: 'Down',
+  left: 'Left',
+  right: 'Right',
+  plus: 'Plus',
+  minus: '-',
+  equal: '=',
+  comma: ',',
+  period: '.',
+  slash: '/',
+  backslash: '\\',
+  bracketleft: '[',
+  bracketright: ']'
+}
+
+const VALID_PREFIXES = new Set<GlobalShortcutPrefix>([
+  'Alt+Shift',
+  'Control+Alt',
+  'Control+Shift',
+  'Command+Control',
+  'Command+Shift'
+])
+
+/**
+ * Validates and normalizes an Electron globalShortcut accelerator string.
+ * Throws a user-friendly Chinese Error if invalid.
+ */
+export function normalizeGlobalAccelerator(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 80) {
+    throw new Error('快捷键不能为空，请按下组合键（如 Control+Alt+A 或 Command+Control+K）')
+  }
+  const tokens = trimmed
+    .split('+')
+    .map((t) => t.trim())
+    .filter(Boolean)
+  if (tokens.length === 0) {
+    throw new Error('快捷键格式无效，请按下修饰键 + 主键组合')
+  }
+
+  const mods = new Set<string>()
+  let mainKey: string | null = null
+
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i]
+    const lower = token.toLowerCase()
+    const mod = MODIFIER_CANONICAL[lower]
+    if (mod && i < tokens.length - 1) {
+      mods.add(mod)
+      continue
+    }
+    if (mod && i === tokens.length - 1) {
+      throw new Error('请同时按下主键（不能只有修饰键），例如 Control+Alt+A')
+    }
+    if (mainKey !== null) {
+      throw new Error(`快捷键「${trimmed}」包含多个主键，请只保留一个主键`)
+    }
+    if (/^[a-zA-Z0-9]$/.test(token)) {
+      mainKey = token.toUpperCase()
+    } else if (/^f([1-9]|1[0-2])$/i.test(token)) {
+      mainKey = token.toUpperCase()
+    } else if (SPECIAL_KEY_CANONICAL[lower]) {
+      mainKey = SPECIAL_KEY_CANONICAL[lower]
+    } else if (/^[,./\\\[\];'`=-]$/.test(token)) {
+      mainKey = token
+    } else {
+      throw new Error(`不支持的按键「${token}」，请使用字母、数字、空格或 F1-F12`)
+    }
+  }
+
+  if (!mainKey) {
+    throw new Error('请按下完整快捷键组合，例如 Control+Alt+A')
+  }
+
+  const isFunctionKey = /^F([1-9]|1[0-2])$/.test(mainKey)
+  if (mods.size === 0 && !isFunctionKey) {
+    throw new Error('全局快捷键必须包含修饰键（如 Control+Alt / Command+Control）或使用 F1-F12')
+  }
+
+  const orderedMods = MODIFIER_ORDER.filter((m) => mods.has(m))
+  return orderedMods.length > 0 ? [...orderedMods, mainKey].join('+') : mainKey
+}
+
+/**
+ * Canonical comparison key so `CmdOrCtrl+A` / `Command+A` (mac) / `Control+A` (win) compare accurately.
+ */
+function acceleratorKeyForPlatform(accelerator: string, platform: NodeJS.Platform): string {
+  const normalized = accelerator.split('+').map((part) => {
+    if (part === 'CommandOrControl') return platform === 'darwin' ? 'Command' : 'Control'
+    return part
+  })
+  const mainKey = normalized[normalized.length - 1] ?? ''
+  const mods = MODIFIER_ORDER.filter((m) => normalized.slice(0, -1).includes(m))
+  return [...mods, mainKey].join('+').toLowerCase()
+}
+
+export interface HighPriorityTapAdapter {
+  getStatus: () => MacEventTapStatus
+  configure: (bindings: MacEventTapBinding[]) => void
+  setPaused: (paused: boolean) => void
+  reclaim: () => void
+  refreshStatus: () => void
+  stop: () => void
+}
+
+export interface GlobalShortcutManagerDeps {
+  userDataDir: string
+  platform?: NodeJS.Platform
+  initialOverrides?: Partial<Record<GlobalShortcutId, string>>
+  registerAccelerator: (accelerator: string, callback: () => void) => boolean
+  unregisterAccelerator: (accelerator: string) => void
+  onTrigger: (id: GlobalShortcutId) => void
+  onChanged?: (state: GlobalShortcutsState) => void
+  isAccessibilityTrusted?: () => boolean
+  highPriorityTap?: HighPriorityTapAdapter
+}
+
+export class GlobalShortcutManager {
+  private readonly filePath: string
+  private readonly platform: NodeJS.Platform
+  private readonly items = new Map<GlobalShortcutId, PersistedShortcutItem>()
+  private readonly registeredAccelerators = new Map<GlobalShortcutId, string>()
+  private readonly statusMap = new Map<
+    GlobalShortcutId,
+    { registered: boolean; conflictWith: string | null; error: string | null }
+  >()
+  private readonly lastTriggerAt = new Map<GlobalShortcutId, number>()
+  private lastTriggered: GlobalShortcutLastTrigger | null = null
+  private highPriorityEnabled: boolean
+  private paused = false
+  private lastTapSnapshot = ''
+
+  constructor(private readonly deps: GlobalShortcutManagerDeps) {
+    this.platform = deps.platform ?? process.platform
+    this.filePath = path.join(deps.userDataDir, 'global-shortcuts.json')
+    this.highPriorityEnabled = this.platform === 'darwin'
+    this.loadFromDisk(deps.initialOverrides)
+  }
+
+  private loadFromDisk(initialOverrides?: Partial<Record<GlobalShortcutId, string>>): void {
+    let parsed: PersistedShortcutsFile | null = null
+    try {
+      if (fs.existsSync(this.filePath)) {
+        parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as PersistedShortcutsFile
+      }
+    } catch {
+      parsed = null
+    }
+
+    if (typeof parsed?.highPriorityEnabled === 'boolean') {
+      this.highPriorityEnabled = parsed.highPriorityEnabled
+    }
+
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      const saved = parsed?.items?.[def.id]
+      let accelerator = def.defaultAccelerator
+      let enabled = true
+      if (saved && typeof saved.accelerator === 'string') {
+        try {
+          accelerator = normalizeGlobalAccelerator(saved.accelerator)
+        } catch {
+          accelerator = def.defaultAccelerator
+        }
+        enabled = typeof saved.enabled === 'boolean' ? saved.enabled : true
+      } else if (initialOverrides?.[def.id]) {
+        try {
+          accelerator = normalizeGlobalAccelerator(initialOverrides[def.id]!)
+        } catch {
+          accelerator = def.defaultAccelerator
+        }
+      }
+      this.items.set(def.id, { accelerator, enabled })
+      this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
+    }
+  }
+
+  private saveToDisk(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.filePath), { recursive: true })
+      const payload: PersistedShortcutsFile = {
+        version: 1,
+        highPriorityEnabled: this.highPriorityEnabled,
+        items: {}
+      }
+      for (const [id, item] of this.items.entries()) {
+        payload.items[id] = { accelerator: item.accelerator, enabled: item.enabled }
+      }
+      const tmp = `${this.filePath}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8')
+      fs.renameSync(tmp, this.filePath)
+    } catch {
+      // ignore persistence errors in read-only edge cases
+    }
+  }
+
+  private isTapActive(): boolean {
+    if (!this.highPriorityEnabled || !this.deps.highPriorityTap) return false
+    const st = this.deps.highPriorityTap.getStatus()
+    return st.available && st.trusted && st.active && !this.paused
+  }
+
+  private dispatchTrigger(id: GlobalShortcutId, engine: GlobalShortcutEngine): void {
+    const now = Date.now()
+    const prev = this.lastTriggerAt.get(id) ?? 0
+    if (now - prev < 180) return
+    this.lastTriggerAt.set(id, now)
+    const def = DEFINITION_MAP.get(id)
+    if (def) {
+      this.lastTriggered = { id, label: def.label, engine, at: now }
+      this.deps.onChanged?.(this.getState())
+    }
+    this.deps.onTrigger(id)
+  }
+
+  private unregisterElectronInternal(): void {
+    for (const accel of this.registeredAccelerators.values()) {
+      try {
+        this.deps.unregisterAccelerator(accel)
+      } catch {
+        // ignore
+      }
+    }
+    this.registeredAccelerators.clear()
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
+    }
+  }
+
+  private collectTapBindings(): {
+    bindings: MacEventTapBinding[]
+    duplicates: Map<GlobalShortcutId, GlobalShortcutDefinition>
+    unmapped: Set<GlobalShortcutId>
+  } {
+    const claimedKeys = new Map<string, GlobalShortcutDefinition>()
+    const duplicates = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+    const unmapped = new Set<GlobalShortcutId>()
+    const bindings: MacEventTapBinding[] = []
+
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      const item = this.items.get(def.id)
+      if (!item || !item.enabled || !item.accelerator) continue
+      const cmpKey = acceleratorKeyForPlatform(item.accelerator, this.platform)
+      const dup = claimedKeys.get(cmpKey)
+      if (dup) {
+        duplicates.set(def.id, dup)
+        continue
+      }
+      claimedKeys.set(cmpKey, def)
+      const spec = acceleratorToMacEventTapSpec(def.id, item.accelerator)
+      if (spec) {
+        bindings.push(spec)
+      } else {
+        unmapped.add(def.id)
+      }
+    }
+    return { bindings, duplicates, unmapped }
+  }
+
+  private syncRegistrations(recreateTap = false): GlobalShortcutsState {
+    this.unregisterElectronInternal()
+
+    if (this.paused) {
+      this.deps.highPriorityTap?.setPaused(true)
+      const state = this.getState()
+      this.deps.onChanged?.(state)
+      return state
+    }
+
+    const tap = this.deps.highPriorityTap
+    const { bindings, duplicates, unmapped } = this.collectTapBindings()
+
+    if (tap) {
+      if (this.highPriorityEnabled) {
+        tap.setPaused(false)
+        tap.configure(bindings)
+        if (recreateTap) {
+          tap.reclaim()
+        }
+      } else {
+        tap.configure([])
+        tap.setPaused(true)
+      }
+    }
+
+    const useTap = this.isTapActive()
+    const claimedKeys = new Map<string, GlobalShortcutDefinition>()
+
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      const item = this.items.get(def.id)
+      if (!item || !item.enabled || !item.accelerator) {
+        this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
+        continue
+      }
+
+      const dup = duplicates.get(def.id)
+      if (dup) {
+        this.statusMap.set(def.id, {
+          registered: false,
+          conflictWith: dup.label,
+          error: `与「${dup.label}」冲突`
+        })
+        continue
+      }
+
+      if (useTap && !unmapped.has(def.id)) {
+        this.statusMap.set(def.id, { registered: true, conflictWith: null, error: null })
+        continue
+      }
+
+      const cmpKey = acceleratorKeyForPlatform(item.accelerator, this.platform)
+      const duplicateOwner = claimedKeys.get(cmpKey)
+      if (duplicateOwner) {
+        this.statusMap.set(def.id, {
+          registered: false,
+          conflictWith: duplicateOwner.label,
+          error: `与「${duplicateOwner.label}」冲突`
+        })
+        continue
+      }
+
+      let ok = false
+      let errMsg: string | null = null
+      try {
+        ok = this.deps.registerAccelerator(item.accelerator, () => {
+          this.dispatchTrigger(def.id, 'electron')
+        })
+      } catch (err) {
+        ok = false
+        errMsg = err instanceof Error ? err.message : String(err)
+      }
+
+      if (ok) {
+        claimedKeys.set(cmpKey, def)
+        this.registeredAccelerators.set(def.id, item.accelerator)
+        this.statusMap.set(def.id, { registered: true, conflictWith: null, error: null })
+      } else {
+        this.statusMap.set(def.id, {
+          registered: false,
+          conflictWith: null,
+          error: errMsg || '可能被其他软件或系统占用，请更换组合键'
+        })
+      }
+    }
+
+    const state = this.getState()
+    this.deps.onChanged?.(state)
+    return state
+  }
+
+  registerAll(): GlobalShortcutsState {
+    return this.syncRegistrations(false)
+  }
+
+  /**
+   * Actively re-claims top priority: recreates CGEventTap at kCGHeadInsertEventTap on macOS
+   * and re-registers Electron globalShortcut fallback (useful after wake/unlock or app launches).
+   */
+  reclaimAll(): GlobalShortcutsState {
+    return this.syncRegistrations(true)
+  }
+
+  handleTapTriggered(id: GlobalShortcutId): void {
+    if (this.paused) return
+    this.dispatchTrigger(id, 'event-tap')
+  }
+
+  handleTapStatusChanged(): GlobalShortcutsState {
+    const st = this.deps.highPriorityTap?.getStatus()
+    const snap = st ? `${st.available}:${st.trusted}:${st.active}` : ''
+    if (snap === this.lastTapSnapshot) {
+      return this.getState()
+    }
+    this.lastTapSnapshot = snap
+    return this.syncRegistrations(false)
+  }
+
+  refreshHighPriorityStatus(): void {
+    this.deps.highPriorityTap?.refreshStatus()
+  }
+
+  setHighPriorityEnabled(enabled: boolean): GlobalShortcutsState {
+    this.highPriorityEnabled = Boolean(enabled)
+    this.saveToDisk()
+    return this.syncRegistrations(this.highPriorityEnabled)
+  }
+
+  getState(): GlobalShortcutsState {
+    const tapStatus = this.deps.highPriorityTap?.getStatus()
+    const highPrioritySupported = Boolean(this.platform === 'darwin' && tapStatus?.available)
+    const accessibilityTrusted = Boolean(
+      this.deps.isAccessibilityTrusted?.() ?? tapStatus?.trusted ?? false
+    )
+    const engine: GlobalShortcutEngine = this.isTapActive() ? 'event-tap' : 'electron'
+
+    const entries: GlobalShortcutEntry[] = GLOBAL_SHORTCUT_DEFINITIONS.map((def) => {
+      const item = this.items.get(def.id) ?? {
+        accelerator: def.defaultAccelerator,
+        enabled: true
+      }
+      const st = this.statusMap.get(def.id) ?? {
+        registered: false,
+        conflictWith: null,
+        error: null
+      }
+      return {
+        id: def.id,
+        label: def.label,
+        description: def.description,
+        accelerator: item.accelerator,
+        defaultAccelerator: def.defaultAccelerator,
+        enabled: item.enabled,
+        registered: st.registered,
+        conflictWith: st.conflictWith,
+        error: st.error
+      }
+    })
+    return {
+      items: entries,
+      paused: this.paused,
+      platform: this.platform,
+      engine,
+      highPrioritySupported,
+      highPriorityEnabled: this.highPriorityEnabled,
+      accessibilityTrusted,
+      lastTriggered: this.lastTriggered
+    }
+  }
+
+  getEntry(id: GlobalShortcutId): GlobalShortcutEntry | undefined {
+    return this.getState().items.find((item) => item.id === id)
+  }
+
+  updateItem(id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch): GlobalShortcutsState {
+    if (!DEFINITION_MAP.has(id)) {
+      throw new Error(`未知全局快捷键项：${id}`)
+    }
+    const prev = this.items.get(id)!
+    const nextAccelerator =
+      patch.accelerator !== undefined
+        ? normalizeGlobalAccelerator(patch.accelerator)
+        : prev.accelerator
+    const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled
+
+    if (nextEnabled) {
+      const nextKey = acceleratorKeyForPlatform(nextAccelerator, this.platform)
+      for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+        if (def.id === id) continue
+        const other = this.items.get(def.id)
+        if (other && other.enabled) {
+          if (acceleratorKeyForPlatform(other.accelerator, this.platform) === nextKey) {
+            throw new Error(`该快捷键已被「${def.label}」使用，请换一个组合键`)
+          }
+        }
+      }
+    }
+
+    this.items.set(id, { accelerator: nextAccelerator, enabled: nextEnabled })
+    this.saveToDisk()
+    return this.syncRegistrations(false)
+  }
+
+  syncExternalAccelerator(id: GlobalShortcutId, accelerator: string): GlobalShortcutsState {
+    return this.updateItem(id, { accelerator, enabled: true })
+  }
+
+  applyPrefixPreset(prefix: GlobalShortcutPrefix): GlobalShortcutsState {
+    if (!VALID_PREFIXES.has(prefix)) {
+      throw new Error(`不支持的快捷键前缀：${prefix}`)
+    }
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      const prev = this.items.get(def.id)
+      const enabled = prev ? prev.enabled : true
+      this.items.set(def.id, {
+        accelerator: `${prefix}+${def.defaultKey}`,
+        enabled
+      })
+    }
+    this.saveToDisk()
+    return this.syncRegistrations(false)
+  }
+
+  resetDefaults(): GlobalShortcutsState {
+    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      this.items.set(def.id, {
+        accelerator: def.defaultAccelerator,
+        enabled: true
+      })
+    }
+    this.saveToDisk()
+    return this.syncRegistrations(false)
+  }
+
+  setPaused(paused: boolean): GlobalShortcutsState {
+    const next = Boolean(paused)
+    if (this.paused === next) {
+      return this.getState()
+    }
+    this.paused = next
+    return this.syncRegistrations(false)
+  }
+
+  trigger(id: GlobalShortcutId): boolean {
+    if (!DEFINITION_MAP.has(id)) return false
+    this.deps.onTrigger(id)
+    return true
+  }
+
+  destroy(): void {
+    this.paused = true
+    this.unregisterElectronInternal()
+    this.deps.highPriorityTap?.stop()
+  }
+}

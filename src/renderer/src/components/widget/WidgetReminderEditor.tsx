@@ -28,7 +28,7 @@ function buildQuickTimePresets(): Array<{ label: string; compute: () => number |
     { label: '15分后', compute: () => Date.now() + 15 * 60_000 },
     { label: '1小时后', compute: () => Date.now() + 60 * 60_000 },
     {
-      label: '今晚 20:00',
+      label: new Date().getHours() >= 20 ? '明晚 20:00' : '今晚 20:00',
       compute: () => {
         const d = new Date()
         d.setHours(20, 0, 0, 0)
@@ -114,6 +114,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
           variant="plain"
           size="sm"
           icon={<Icon as={ArrowLeft} size="sm" />}
+          disabled={saving}
           onClick={onCancel}
         >
           返回
@@ -132,7 +133,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
         </Button>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2.5">
         {error && <p role="alert" className="rounded-md border border-danger/20 bg-danger-soft p-2 text-footnote text-danger">{error}</p>}
         <Card className="mv-widget-capture p-2.5 space-y-2.5">
           <TextField

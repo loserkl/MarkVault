@@ -1,6 +1,6 @@
 import { shortcut } from '../../data/shortcuts'
-import { Camera, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
-import { Icon, IconButton, Tooltip } from '../../ui'
+import { Camera, ExternalLink, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
+import { Button, Icon, IconButton } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import type { WidgetController } from './useWidget'
 
@@ -43,14 +43,9 @@ export function WidgetMiniBar({
           focus.running || paused ? 'bg-accent' : due ? 'bg-danger' : 'bg-success'
         }`}
       />
-      <Tooltip label={label}>
-        <div
-          className="min-w-0 flex-1 truncate text-footnote font-medium tabular-nums titlebar-no-drag"
-          onDoubleClick={() => void setCompact(false)}
-        >
-          {label}
-        </div>
-      </Tooltip>
+      <Button variant="plain" size="xs" title={label} aria-label="展开完整面板" className="min-w-0 flex-1 !justify-start !px-0 titlebar-no-drag tabular-nums" onClick={() => void setCompact(false)}>
+        <span className="truncate">{label}</span>
+      </Button>
       <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
         {onQuickAdd && (
           <IconButton size="xs" label="快速新建待办" shortcut={shortcut('widgetAdd')} onClick={onQuickAdd}>
@@ -64,6 +59,13 @@ export function WidgetMiniBar({
           onClick={() => void window.api.startInteractiveCapture({ restoreMainAfter: false })}
         >
           <Icon as={Camera} size="sm" />
+        </IconButton>
+        <IconButton
+          size="xs"
+          label="回到主窗口"
+          onClick={() => void window.api.showMainWindow()}
+        >
+          <Icon as={ExternalLink} size="sm" />
         </IconButton>
         <IconButton
           size="xs"

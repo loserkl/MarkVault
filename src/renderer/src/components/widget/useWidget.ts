@@ -178,7 +178,7 @@ export function useWidget() {
   )
   useEffect(() => {
     if (!state?.open) return
-    const timer = window.setInterval(() => setNow(Date.now()), focus.running || nearReminder ? 1000 : 60_000)
+    const timer = window.setInterval(() => setNow(Date.now()), focus.running ? 1000 : nearReminder ? 15_000 : 60_000)
     return () => window.clearInterval(timer)
   }, [focus.running, nearReminder, state?.open])
 
@@ -196,7 +196,6 @@ export function useWidget() {
       resizeLock.current = true
       setResizing(true)
       try {
-        await new Promise((resolve) => window.setTimeout(resolve, 120))
         const updated = await window.api.setWidgetCompact(next)
         setState(updated)
       } catch (error) {

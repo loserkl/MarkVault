@@ -6,8 +6,9 @@
   "author": "MarkVault",
   "license": "MIT",
   "scripts": {
-    "dev": "node scripts/run-dev.mjs",
-    "build": "npm run typecheck && electron-vite build && node scripts/check-css.mjs --built",
+    "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs",
+    "dev": "npm run build:hotkey-helper && node scripts/run-dev.mjs",
+    "build": "npm run typecheck && npm run build:hotkey-helper && electron-vite build && node scripts/check-css.mjs --built",
     "preview": "electron-vite preview",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",

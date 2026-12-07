@@ -1,0 +1,276 @@
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  GLOBAL_SHORTCUT_DEFINITIONS,
+  GlobalShortcutManager,
+  normalizeGlobalAccelerator,
+  type HighPriorityTapAdapter
+} from '../src/main/core/globalShortcutManager'
+import { acceleratorToMacEventTapSpec } from '../src/main/core/macEventTapBridge'
+import { matchesHotkey } from '../src/renderer/src/utils/hotkeyMatch'
+import { keyboardEventToAccelerator } from '../src/renderer/src/utils/screenshotAnnotation'
+import type { GlobalShortcutId } from '../src/shared/types'
+
+const tempDirs: string[] = []
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `mv-shortcuts-${prefix}-`))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()!
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
+  it('normalizes valid global accelerators and rejects invalid combinations', () => {
+    expect(normalizeGlobalAccelerator('option+shift+a')).toBe('Alt+Shift+A')
+    expect(normalizeGlobalAccelerator('ctrl+alt+k')).toBe('Control+Alt+K')
+    expect(normalizeGlobalAccelerator('cmd+ctrl+space')).toBe('Command+Control+Space')
+    expect(normalizeGlobalAccelerator('f1')).toBe('F1')
+
+    expect(() => normalizeGlobalAccelerator('')).toThrow()
+    expect(() => normalizeGlobalAccelerator('Alt+Shift')).toThrow()
+    expect(() => normalizeGlobalAccelerator('A')).toThrow()
+    expect(() => normalizeGlobalAccelerator('Alt+A+B')).toThrow()
+  })
+
+  it('registers all 8 global shortcuts, triggers actions, persists updates, and rejects duplicates', () => {
+    const dir = makeTempDir('manager')
+    const registered = new Map<string, () => void>()
+    const triggered: GlobalShortcutId[] = []
+
+    const createManager = () =>
+      new GlobalShortcutManager({
+        userDataDir: dir,
+        platform: 'darwin',
+        registerAccelerator: (accel, cb) => {
+          if (registered.has(accel)) return false
+          registered.set(accel, cb)
+          return true
+        },
+        unregisterAccelerator: (accel) => {
+          registered.delete(accel)
+        },
+        onTrigger: (id) => {
+          triggered.push(id)
+        }
+      })
+
+    const manager = createManager()
+    const initial = manager.registerAll()
+    expect(initial.items).toHaveLength(GLOBAL_SHORTCUT_DEFINITIONS.length)
+    expect(initial.items.every((item) => item.enabled && item.registered)).toBe(true)
+    expect(registered.size).toBe(8)
+
+    // Trigger via OS callback
+    registered.get('Alt+Shift+K')?.()
+    registered.get('Alt+Shift+J')?.()
+    expect(triggered).toEqual(['quickSearch', 'openJsonTool'])
+
+    // Reject duplicate accelerator against another enabled shortcut
+    expect(() => manager.updateItem('newNote', { accelerator: 'Alt+Shift+K' })).toThrow(/冲突|已被/)
+
+    // Apply Control+Alt prefix preset across all 8 shortcuts
+    const switched = manager.applyPrefixPreset('Control+Alt')
+    expect(switched.items.find((i) => i.id === 'screenshotCapture')?.accelerator).toBe('Control+Alt+A')
+    expect(switched.items.find((i) => i.id === 'toggleWidget')?.accelerator).toBe('Control+Alt+Space')
+    expect(switched.items.find((i) => i.id === 'quickSearch')?.accelerator).toBe('Control+Alt+K')
+    expect(registered.has('Control+Alt+K')).toBe(true)
+    expect(registered.has('Alt+Shift+K')).toBe(false)
+
+    // Pause during key recording unregisters all OS hotkeys; resume restores them
+    const paused = manager.setPaused(true)
+    expect(paused.paused).toBe(true)
+    expect(registered.size).toBe(0)
+
+    const resumed = manager.setPaused(false)
+    expect(resumed.paused).toBe(false)
+    expect(registered.size).toBe(8)
+
+    // Reload from disk preserves custom preset & disabled state
+    manager.updateItem('openSqlTool', { enabled: false })
+    manager.destroy()
+    expect(registered.size).toBe(0)
+
+    const reloaded = createManager()
+    const reloadedState = reloaded.registerAll()
+    expect(reloadedState.items.find((i) => i.id === 'quickSearch')?.accelerator).toBe('Control+Alt+K')
+    expect(reloadedState.items.find((i) => i.id === 'openSqlTool')?.enabled).toBe(false)
+    expect(reloadedState.items.find((i) => i.id === 'openSqlTool')?.registered).toBe(false)
+    reloaded.destroy()
+  })
+
+  it('reports OS-occupied accelerators cleanly without blocking remaining shortcuts', () => {
+    const dir = makeTempDir('conflict')
+    const manager = new GlobalShortcutManager({
+      userDataDir: dir,
+      platform: 'darwin',
+      registerAccelerator: (accel) => accel !== 'Alt+Shift+A',
+      unregisterAccelerator: () => undefined,
+      onTrigger: () => undefined
+    })
+    const state = manager.registerAll()
+    const capture = state.items.find((i) => i.id === 'screenshotCapture')
+    const search = state.items.find((i) => i.id === 'quickSearch')
+    expect(capture?.registered).toBe(false)
+    expect(capture?.error).toBeTruthy()
+    expect(search?.registered).toBe(true)
+    manager.destroy()
+  })
+
+  it('matches in-app hotkeys via physical KeyboardEvent.code under Chinese IME (Sogou) and macOS Option symbols', () => {
+    const makeEvt = (init: Partial<KeyboardEvent>) =>
+      ({
+        key: '',
+        code: '',
+        metaKey: false,
+        ctrlKey: false,
+        altKey: false,
+        shiftKey: false,
+        ...init
+      }) as KeyboardEvent
+
+    // Sogou Pinyin fullwidth comma: Cmd+, -> key === '，', code === 'Comma'
+    expect(matchesHotkey(makeEvt({ key: '，', code: 'Comma', metaKey: true }), 'Mod+,')).toBe(true)
+    // Sogou Pinyin fullwidth slash: Cmd+/ -> key === '、', code === 'Slash'
+    expect(matchesHotkey(makeEvt({ key: '、', code: 'Slash', metaKey: true }), 'Mod+/')).toBe(true)
+    // Sogou Pinyin fullwidth backslash: Cmd+\ -> key === '、', code === 'Backslash'
+    expect(matchesHotkey(makeEvt({ key: '、', code: 'Backslash', metaKey: true }), 'Mod+\\')).toBe(true)
+    // Sogou Pinyin fullwidth bracket: Cmd+[ -> key === '【', code === 'BracketLeft'
+    expect(matchesHotkey(makeEvt({ key: '【', code: 'BracketLeft', metaKey: true }), 'Mod+[')).toBe(true)
+    // macOS Option+I -> key === 'ˆ', code === 'KeyI'
+    expect(matchesHotkey(makeEvt({ key: 'ˆ', code: 'KeyI', metaKey: true, altKey: true }), 'Mod+Alt+I')).toBe(true)
+    // macOS non-breaking space
+    expect(matchesHotkey(makeEvt({ key: '\u00a0', code: 'Space' }), 'Space')).toBe(true)
+  })
+
+  it('records Electron accelerators cleanly even when Chinese IME emits key="Process"', () => {
+    expect(
+      keyboardEventToAccelerator(
+        { key: 'Process', code: 'KeyK', ctrlKey: true, altKey: true },
+        true
+      )
+    ).toBe('Control+Alt+K')
+    expect(
+      keyboardEventToAccelerator({ key: 'Process', code: 'F1' }, true)
+    ).toBe('F1')
+    expect(
+      keyboardEventToAccelerator({ key: 'Process', code: 'ShiftLeft', shiftKey: true }, true)
+    ).toBeNull()
+  })
+
+  it('maps accelerators to macOS CGEventTap physical virtual keyCodes accurately', () => {
+    expect(acceleratorToMacEventTapSpec('screenshotCapture', 'Control+Alt+A')).toEqual({
+      id: 'screenshotCapture',
+      keyCode: 0,
+      cmd: false,
+      ctrl: true,
+      alt: true,
+      shift: false
+    })
+    expect(acceleratorToMacEventTapSpec('toggleWidget', 'Command+Control+Space')).toEqual({
+      id: 'toggleWidget',
+      keyCode: 49,
+      cmd: true,
+      ctrl: true,
+      alt: false,
+      shift: false
+    })
+    expect(acceleratorToMacEventTapSpec('quickSearch', 'F1')).toEqual({
+      id: 'quickSearch',
+      keyCode: 122,
+      cmd: false,
+      ctrl: false,
+      alt: false,
+      shift: false
+    })
+  })
+
+  it('upgrades to macOS CGEventTap highest-priority engine without double-registering Electron globalShortcut, and falls back seamlessly', () => {
+    const dir = makeTempDir('tap-engine')
+    const electronRegistered = new Set<string>()
+    const triggered: GlobalShortcutId[] = []
+    let tapTrusted = false
+    let tapActive = false
+    let tapPaused = false
+    let tapBindingsCount = 0
+    let reclaimCalls = 0
+
+    const mockTap: HighPriorityTapAdapter = {
+      getStatus: () => ({
+        available: true,
+        trusted: tapTrusted,
+        active: tapActive && !tapPaused,
+        paused: tapPaused,
+        count: tapActive && !tapPaused ? tapBindingsCount : 0
+      }),
+      configure: (bindings) => {
+        tapBindingsCount = bindings.length
+        tapActive = tapTrusted && bindings.length > 0
+      },
+      setPaused: (paused) => {
+        tapPaused = paused
+      },
+      reclaim: () => {
+        reclaimCalls++
+        tapActive = tapTrusted && tapBindingsCount > 0
+      },
+      refreshStatus: () => undefined,
+      stop: () => {
+        tapActive = false
+      }
+    }
+
+    const manager = new GlobalShortcutManager({
+      userDataDir: dir,
+      platform: 'darwin',
+      registerAccelerator: (accel) => {
+        electronRegistered.add(accel)
+        return true
+      },
+      unregisterAccelerator: (accel) => {
+        electronRegistered.delete(accel)
+      },
+      onTrigger: (id) => triggered.push(id),
+      isAccessibilityTrusted: () => tapTrusted,
+      highPriorityTap: mockTap
+    })
+
+    // Without Accessibility permission: seamlessly falls back to Electron globalShortcut
+    const fallbackState = manager.registerAll()
+    expect(fallbackState.engine).toBe('electron')
+    expect(fallbackState.highPrioritySupported).toBe(true)
+    expect(fallbackState.accessibilityTrusted).toBe(false)
+    expect(electronRegistered.size).toBe(8)
+
+    // User grants Accessibility -> reclaim upgrades to CGEventTap & clears duplicate Electron registrations
+    tapTrusted = true
+    const upgradedState = manager.reclaimAll()
+    expect(reclaimCalls).toBe(1)
+    expect(upgradedState.engine).toBe('event-tap')
+    expect(upgradedState.accessibilityTrusted).toBe(true)
+    expect(upgradedState.items.every((i) => i.registered)).toBe(true)
+    expect(electronRegistered.size).toBe(0)
+
+    // Command+Control preset applies cleanly
+    const ccState = manager.applyPrefixPreset('Command+Control')
+    expect(ccState.items.find((i) => i.id === 'quickSearch')?.accelerator).toBe('Command+Control+K')
+
+    // Deduplicates rapid double-triggers within 180ms
+    manager.handleTapTriggered('quickSearch')
+    manager.handleTapTriggered('quickSearch')
+    expect(triggered).toEqual(['quickSearch'])
+
+    // Disabling high-priority mode falls back to Electron cleanly
+    const standardState = manager.setHighPriorityEnabled(false)
+    expect(standardState.engine).toBe('electron')
+    expect(electronRegistered.size).toBe(8)
+    manager.destroy()
+  })
+})

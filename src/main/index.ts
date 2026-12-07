@@ -19,6 +19,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
   Tray
 } from 'electron'
 import { pathToFileURL } from 'url'
@@ -33,6 +34,10 @@ import type {
   FocusTimerKind,
   GitAuthType,
   GitConfigUpdate,
+  GlobalShortcutId,
+  GlobalShortcutPrefix,
+  GlobalShortcutsState,
+  GlobalShortcutUpdatePatch,
   ImportProgress,
   ImportResult,
   MemoryReleaseMode,
@@ -49,6 +54,8 @@ import type {
 } from '../shared/types'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { GlobalShortcutManager } from './core/globalShortcutManager'
+import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
 import { MemoryManager } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
 import { ScreenshotService } from './plugins/screenshotService'
@@ -94,13 +101,23 @@ if (!gotSingleInstanceLock) {
   app.quit()
 }
 
-// Register custom asset protocol before app is ready so Markdown preview can securely load local Vault images
+// Register custom asset & zero-copy capture frame protocols before app is ready
 protocol.registerSchemesAsPrivileged([
   {
     scheme: 'vault-asset',
     privileges: {
       standard: true,
       secure: true
+    }
+  },
+  {
+    scheme: 'capture-frame',
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true
     }
   }
 ])
@@ -113,6 +130,7 @@ let rendererEntryUrl = ''
 let configStore: ConfigStore
 let pluginStore: PluginStore
 let screenshotService: ScreenshotService | null = null
+let globalShortcutManager: GlobalShortcutManager | null = null
 let memoryManager: MemoryManager | null = null
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
@@ -120,6 +138,7 @@ let activeReminderScheduler: ReminderScheduler | null = null
 let activeWriteGate: WriteGate = new WriteGate()
 let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
 let startupBackupTimer: ReturnType<typeof setTimeout> | null = null
+let capturePrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let widgetSaveBoundsTimer: ReturnType<typeof setTimeout> | null = null
 let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let widgetCompact = false
@@ -128,7 +147,6 @@ let widgetTransitioning = false
 let widgetRequestedVisible = false
 let widgetIdleTimer: ReturnType<typeof setTimeout> | null = null
 let widgetShortcutOk = false
-let registeredWidgetShortcut: string | null = null
 let trayReminderCounts = { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
 let trayFocusBadgeText = ''
 let floatingAlertQueue: FloatingAlertPayload[] = []
@@ -205,22 +223,52 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   }
 }
 
+function isWidgetFocused(): boolean {
+  return Boolean(widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isFocused())
+}
+
+function sendToWidget(action: string): boolean {
+  if (!isWidgetFocused() || !widgetWindow || widgetWindow.isDestroyed()) return false
+  widgetWindow.webContents.send('menu:action', action)
+  return true
+}
+
 function ensureMainWindow(focus = true): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow()
   }
   if (focus && mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
-    if (process.platform === 'darwin') {
-      app.focus({ steal: true })
+    const alreadyFront =
+      mainWindow.isVisible() &&
+      !mainWindow.isMinimized() &&
+      mainWindow.isFocused() &&
+      !(process.platform === 'darwin' && app.isHidden())
+    if (!alreadyFront) {
+      if (process.platform === 'darwin') {
+        if (app.isHidden()) app.show()
+        app.focus({ steal: true })
+      }
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore()
+      }
+      mainWindow.show()
+      mainWindow.moveTop()
+      mainWindow.focus()
+      if (process.platform === 'darwin') {
+        app.focus({ steal: true })
+      }
     }
   }
   return mainWindow!
 }
 
 function sendMenuActionToMainWindow(action: string): void {
+  const wasHiddenOrMinimized =
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    mainWindow.isMinimized() ||
+    !mainWindow.isVisible() ||
+    (process.platform === 'darwin' && app.isHidden())
   const win = ensureMainWindow(true)
   if (!win || win.isDestroyed()) return
   const deliver = () => {
@@ -232,6 +280,9 @@ function sendMenuActionToMainWindow(action: string): void {
     win.webContents.once('did-finish-load', () => {
       setTimeout(deliver, 260)
     })
+  } else if (wasHiddenOrMinimized) {
+    // Wait briefly for macOS unminimize animation & compositor wakeup so modals paint cleanly
+    setTimeout(deliver, 120)
   } else {
     deliver()
   }
@@ -605,13 +656,13 @@ function formatReminderClock(ts: number): string {
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-const WIDGET_DEFAULT_WIDTH = 380
-const WIDGET_DEFAULT_HEIGHT = 560
+const WIDGET_DEFAULT_WIDTH = 400
+const WIDGET_DEFAULT_HEIGHT = 600
 const WIDGET_MIN_WIDTH = 340
 const WIDGET_MIN_HEIGHT = 420
 const WIDGET_MAX_WIDTH = 480
 const WIDGET_MAX_HEIGHT = 760
-const WIDGET_COMPACT_WIDTH = 288
+const WIDGET_COMPACT_WIDTH = 312
 const WIDGET_COMPACT_HEIGHT = 44
 
 function buildTrayContextMenu(): Menu {
@@ -631,13 +682,12 @@ function buildTrayContextMenu(): Menu {
   const menuTemplate: Electron.MenuItemConstructorOptions[] = [
     {
       label: widgetOpen ? '隐藏桌面小工具' : '打开桌面小工具',
-      accelerator: configStore.getWidgetBounds().shortcut,
       click: () => toggleWidgetWindow()
     },
     ...(widgetOpen
       ? [
           {
-            label: widgetCompact ? '展开完整小工具面板' : '缩小为迷你悬浮胶囊',
+            label: widgetCompact ? '展开小工具' : '缩成迷你条',
             click: () => setWidgetCompact(!widgetCompact)
           },
           {
@@ -647,7 +697,7 @@ function buildTrayContextMenu(): Menu {
         ]
       : [
           {
-            label: '以迷你悬浮胶囊打开',
+            label: '打开迷你小工具',
             click: () => openWidgetWindow({ forceCompact: true })
           }
         ]),
@@ -806,6 +856,10 @@ function setupAppTray(): void {
   if (appTray && !appTray.isDestroyed()) return
   try {
     appTray = new Tray(createMarkVaultTrayIcon())
+    if (process.platform === 'darwin') {
+      // Prevent macOS from delaying/dropping rapid single-clicks on the top menu bar icon
+      appTray.setIgnoreDoubleClickEvents(true)
+    }
     // Left-click toggles the popover widget anchored near tray; on Windows debounce briefly so double-click opens main window cleanly without flashing widget
     appTray.on('click', (_event, bounds) => {
       if (process.platform === 'win32') {
@@ -874,23 +928,70 @@ function fireDueReminderNotifications(items: ReminderItem[]): void {
   sendToAllWindows('reminders:changed')
 }
 
-function registerWidgetShortcut(accelerator: string): void {
-  if (registeredWidgetShortcut) globalShortcut.unregister(registeredWidgetShortcut)
-  registeredWidgetShortcut = null
-  widgetShortcutOk = false
-  try {
-    widgetShortcutOk = globalShortcut.register(accelerator, () => toggleWidgetWindow())
-    if (widgetShortcutOk) registeredWidgetShortcut = accelerator
-  } catch { widgetShortcutOk = false }
+function syncExternalGlobalShortcutState(state: GlobalShortcutsState): void {
+  const widgetEntry = state.items.find((i) => i.id === 'toggleWidget')
+  if (widgetEntry) {
+    const nextOk = widgetEntry.enabled ? widgetEntry.registered : false
+    const prevShortcut = configStore.getWidgetBounds().shortcut
+    const shortcutChanged = widgetEntry.accelerator !== prevShortcut
+    if (shortcutChanged) {
+      configStore.updateWidgetBounds({ shortcut: widgetEntry.accelerator })
+    }
+    const statusChanged = widgetShortcutOk !== nextOk
+    widgetShortcutOk = nextOk
+    if (shortcutChanged || statusChanged) {
+      broadcastWidgetState()
+    }
+  }
+
+  const captureEntry = state.items.find((i) => i.id === 'screenshotCapture')
+  const clipEntry = state.items.find((i) => i.id === 'screenshotPinClipboard')
+  if (screenshotService && (captureEntry || clipEntry)) {
+    screenshotService.syncExternalShortcuts({
+      capturePinShortcut: captureEntry?.accelerator,
+      clipboardPinShortcut: clipEntry?.accelerator,
+      capturePinShortcutOk: captureEntry ? (captureEntry.enabled ? captureEntry.registered : false) : undefined,
+      clipboardPinShortcutOk: clipEntry ? (clipEntry.enabled ? clipEntry.registered : false) : undefined
+    })
+  }
+
+  sendToAllWindows('shortcuts:global-changed', state)
+  buildAppMenu()
+  refreshTrayMenu()
+}
+
+function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
+  if (id === 'screenshotCapture') {
+    void screenshotService?.triggerGlobalCapture()
+  } else if (id === 'screenshotPinClipboard') {
+    void screenshotService?.triggerGlobalPinClipboard()
+  } else if (id === 'toggleWidget') {
+    toggleWidgetWindow()
+  } else if (id === 'quickSearch') {
+    sendMenuActionToMainWindow('global:quick-search')
+  } else if (id === 'newNote') {
+    sendMenuActionToMainWindow('global:new-note')
+  } else if (id === 'openJsonTool') {
+    sendMenuActionToMainWindow('global:open-plugin:builtin.json-workbench')
+  } else if (id === 'openSqlTool') {
+    sendMenuActionToMainWindow('global:open-plugin:builtin.sql-escape')
+  } else if (id === 'openDevToolbox') {
+    sendMenuActionToMainWindow('global:open-plugin:builtin.dev-toolbox')
+  }
 }
 
 function updateWidgetPreferences(patch: { shortcut?: string; autoHide?: boolean }): WidgetState {
   if (typeof patch.autoHide === 'boolean') configStore.updateWidgetBounds({ autoHide: patch.autoHide })
   if (typeof patch.shortcut === 'string') {
     const accelerator = patch.shortcut.trim()
-    if (!accelerator || accelerator.length > 80 || !/^(?:(?:CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super)\+)+[A-Za-z0-9]+$/.test(accelerator)) throw new Error('请填写带修饰键的全局快捷键，例如 Alt+Shift+Space')
-    configStore.updateWidgetBounds({ shortcut: accelerator })
-    registerWidgetShortcut(accelerator)
+    if (globalShortcutManager) {
+      globalShortcutManager.syncExternalAccelerator('toggleWidget', accelerator)
+    } else {
+      if (!accelerator || accelerator.length > 80 || !/^(?:(?:CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super)\+)+[A-Za-z0-9]+$/.test(accelerator)) {
+        throw new Error('请填写带修饰键的全局快捷键，例如 Alt+Shift+Space')
+      }
+      configStore.updateWidgetBounds({ shortcut: accelerator })
+    }
     buildAppMenu()
   }
   return broadcastWidgetState()
@@ -1001,6 +1102,7 @@ interface OpenWidgetOptions {
 
 function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetRequestedVisible = true
+  beginWidgetTransitionGuard()
   if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
@@ -1013,8 +1115,21 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
       configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
     }
+    if (process.platform === 'darwin') {
+      if (app.isHidden()) app.show()
+      const keepTop = configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray
+      widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
+      widgetWindow.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+    }
     widgetWindow.show()
+    widgetWindow.moveTop()
     widgetWindow.focus()
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
     refreshTrayMenu()
     return broadcastWidgetState()
   }
@@ -1058,6 +1173,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     skipTaskbar: true,
     hasShadow: true,
     alwaysOnTop: saved.alwaysOnTop,
+    acceptFirstMouse: true,
     title: 'MarkVault 桌面小工具',
     backgroundColor: '#00000000',
     transparent: !isMac,
@@ -1072,15 +1188,22 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false
     }
   })
 
   if (!isMac) {
     widgetWindow.setMenu(null)
   }
-  if (isMac && saved.alwaysOnTop) {
-    widgetWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  if (isMac) {
+    if (app.isHidden()) app.show()
+    const keepTop = saved.alwaysOnTop || widgetAnchoredToTray
+    widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
+    widgetWindow.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
   }
 
   const persistBoundsDebounced = (fromUserMove: boolean) => {
@@ -1114,12 +1237,21 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetWindow.once('ready-to-show', () => {
     if (!widgetRequestedVisible) return
     widgetWindow?.show()
+    widgetWindow?.moveTop()
     widgetWindow?.focus()
+    if (process.platform === 'darwin') {
+      app.focus({ steal: true })
+    }
     refreshTrayMenu()
     broadcastWidgetState()
   })
   widgetWindow.on('blur', () => {
     if (widgetRequestedVisible && widgetAnchoredToTray && !configStore.getWidgetBounds().alwaysOnTop && configStore.getWidgetBounds().autoHide && !widgetTransitioning) closeWidgetWindow()
+  })
+  widgetWindow.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    closeWidgetWindow()
   })
   widgetWindow.on('closed', () => {
     widgetRequestedVisible = false
@@ -1143,6 +1275,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   })
 
   widgetWindow.webContents.on('will-navigate', (event) => event.preventDefault())
+  attachWidgetWindowInputShortcuts(widgetWindow)
   widgetWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
   widgetWindow.webContents.on('will-redirect', (event) => event.preventDefault())
   widgetWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1161,7 +1294,12 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
 }
 
 function closeWidgetWindow(): WidgetState {
-  if (widgetWindow && !widgetWindow.isDestroyed()) {
+  if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
+    beginWidgetTransitionGuard()
+    if (widgetSaveBoundsTimer) {
+      clearTimeout(widgetSaveBoundsTimer)
+      widgetSaveBoundsTimer = null
+    }
     const b = widgetWindow.getBounds()
     if (widgetCompact) {
       configStore.updateWidgetBounds({
@@ -1182,7 +1320,7 @@ function closeWidgetWindow(): WidgetState {
     }
     widgetRequestedVisible = false
     widgetWindow.hide()
-    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== widgetWindow && window.isVisible())) app.hide()
+    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== widgetWindow && window.isVisible() && !window.isMinimized())) app.hide()
     if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
     const hiddenWindow = widgetWindow
     widgetIdleTimer = setTimeout(() => {
@@ -1192,6 +1330,45 @@ function closeWidgetWindow(): WidgetState {
   }
   refreshTrayMenu()
   return broadcastWidgetState()
+}
+
+function hideWidgetForCapture(): { wasVisible: boolean; shouldRestore: boolean } {
+  if (!widgetWindow || widgetWindow.isDestroyed() || !widgetWindow.isVisible()) {
+    return { wasVisible: false, shouldRestore: false }
+  }
+  const saved = configStore.getWidgetBounds()
+  const isTransientPopover = widgetAnchoredToTray && !saved.alwaysOnTop && saved.autoHide && !widgetCompact
+  beginWidgetTransitionGuard()
+  if (isTransientPopover) {
+    // Transient tray popover: dismiss cleanly without triggering app.hide() so capture panel opens smoothly
+    widgetRequestedVisible = false
+    widgetWindow.hide()
+    if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
+    const hiddenWindow = widgetWindow
+    widgetIdleTimer = setTimeout(() => {
+      widgetIdleTimer = null
+      if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
+    }, 5 * 60_000)
+    refreshTrayMenu()
+    broadcastWidgetState()
+    return { wasVisible: true, shouldRestore: false }
+  }
+  // Pinned / floating desktop widget or mini-bar: hide during capture and restore unobtrusively afterwards
+  widgetWindow.hide()
+  return { wasVisible: true, shouldRestore: true }
+}
+
+function restoreWidgetAfterCapture(): void {
+  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
+  beginWidgetTransitionGuard()
+  const keepTop = configStore.getWidgetBounds().alwaysOnTop || widgetCompact
+  if (process.platform === 'darwin') {
+    widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
+  }
+  widgetWindow.showInactive()
+  if (keepTop) {
+    widgetWindow.moveTop()
+  }
 }
 
 function toggleWidgetWindow(): WidgetState {
@@ -1331,9 +1508,14 @@ function dockWidgetToTray(): WidgetState {
 function setWidgetAlwaysOnTop(pinned: boolean): WidgetState {
   configStore.updateWidgetBounds({ alwaysOnTop: pinned })
   if (widgetWindow && !widgetWindow.isDestroyed()) {
-    widgetWindow.setAlwaysOnTop(pinned)
     if (process.platform === 'darwin') {
-      widgetWindow.setVisibleOnAllWorkspaces(pinned, { visibleOnFullScreen: pinned })
+      widgetWindow.setAlwaysOnTop(pinned, pinned ? 'pop-up-menu' : 'normal')
+      widgetWindow.setVisibleOnAllWorkspaces(pinned || widgetAnchoredToTray, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+    } else {
+      widgetWindow.setAlwaysOnTop(pinned)
     }
   }
   return broadcastWidgetState()
@@ -1466,6 +1648,92 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
   }
 }
 
+function formatAcceleratorHint(accel: string): string {
+  const isMac = process.platform === 'darwin'
+  return accel
+    .replace(/(?:CommandOrControl|CmdOrCtrl|Mod)\+/gi, isMac ? '⌘' : 'Ctrl+')
+    .replace(/(?:Command|Cmd)\+/gi, isMac ? '⌘' : 'Win+')
+    .replace(/Super\+/gi, isMac ? '⌘' : 'Win+')
+    .replace(/(?:Control|Ctrl)\+/gi, isMac ? '⌃' : 'Ctrl+')
+    .replace(/Shift\+/gi, isMac ? '⇧' : 'Shift+')
+    .replace(/(?:Alt|Option)\+/gi, isMac ? '⌥' : 'Alt+')
+}
+
+function getPluginGlobalHint(pluginId: string): string {
+  const map: Record<string, GlobalShortcutId> = {
+    'builtin.json-workbench': 'openJsonTool',
+    'builtin.sql-escape': 'openSqlTool',
+    'builtin.dev-toolbox': 'openDevToolbox',
+    'builtin.screenshot-pin': 'screenshotCapture'
+  }
+  const gid = map[pluginId]
+  if (!gid || !globalShortcutManager) return ''
+  const entry = globalShortcutManager.getEntry(gid)
+  if (!entry || !entry.enabled) return ''
+  return `（全局 ${formatAcceleratorHint(entry.accelerator)}）`
+}
+
+function attachMainWindowInputShortcuts(win: BrowserWindow): void {
+  const isMac = process.platform === 'darwin'
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return
+    if (globalShortcutManager?.getState().paused) return
+    const mod = isMac ? input.meta && !input.control : input.control && !input.meta
+    if (!mod) return
+    const code = input.code
+    let action: string | null = null
+    if (input.shift && !input.alt) {
+      if (code === 'KeyJ') action = 'open-plugin:builtin.json-workbench'
+      else if (code === 'KeyE') action = 'open-plugin:builtin.sql-escape'
+      else if (code === 'KeyU') action = 'open-plugin:builtin.dev-toolbox'
+      else if (code === 'KeyA') action = 'open-plugin:builtin.screenshot-pin'
+      else if (code === 'KeyP') action = 'open-plugin-center'
+      else if (code === 'KeyD') action = 'open-daily-note'
+      else if (code === 'KeyS') action = 'sync-now'
+    } else if (!input.shift && !input.alt) {
+      if (code === 'KeyK') action = 'quick-search'
+      else if (code === 'KeyN') action = 'new-note'
+      else if (code === 'Comma') action = 'open-settings'
+      else if (code === 'Slash') action = 'open-shortcuts'
+      else if (code === 'Backslash') action = 'toggle-zen'
+      else if (code === 'KeyJ') action = 'toggle-ai'
+      else if (code === 'Digit1') action = 'view-edit'
+      else if (code === 'Digit2') action = 'view-split'
+      else if (code === 'Digit3') action = 'view-preview'
+    } else if (!input.shift && input.alt) {
+      if (code === 'KeyD') action = 'open-daily-hub'
+      else if (code === 'KeyT') action = 'new-from-template'
+    }
+    if (!action) return
+    event.preventDefault()
+    win.webContents.send('menu:action', action)
+  })
+}
+
+function attachWidgetWindowInputShortcuts(win: BrowserWindow): void {
+  const isMac = process.platform === 'darwin'
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return
+    if (globalShortcutManager?.getState().paused) return
+    const mod = isMac ? input.meta && !input.control : input.control && !input.meta
+    if (!mod || input.alt) return
+    const code = input.code
+    let action: string | null = null
+    if (!input.shift) {
+      if (code === 'Digit1') action = 'widget-tab-tasks'
+      else if (code === 'Digit2') action = 'widget-tab-memo'
+      else if (code === 'Digit3') action = 'widget-tab-focus'
+      else if (code === 'KeyN') action = 'widget-quick-add'
+    } else {
+      if (code === 'KeyP') action = 'widget-toggle-pin'
+      else if (code === 'KeyM') action = 'widget-toggle-mini'
+    }
+    if (!action) return
+    event.preventDefault()
+    win.webContents.send('menu:action', action)
+  })
+}
+
 function buildAppMenu(): void {
   const isMac = process.platform === 'darwin'
   const template: Electron.MenuItemConstructorOptions[] = [
@@ -1479,7 +1747,7 @@ function buildAppMenu(): void {
               {
                 label: '偏好设置…',
                 accelerator: 'CmdOrCtrl+,',
-                click: () => sendToRenderer('menu:action', 'open-settings')
+                click: () => sendMenuActionToMainWindow('open-settings')
               },
               { type: 'separator' as const },
               { role: 'hide' as const, label: '隐藏 MarkVault' },
@@ -1497,45 +1765,48 @@ function buildAppMenu(): void {
         {
           label: '新建笔记',
           accelerator: 'CmdOrCtrl+N',
-          click: () => sendToRenderer('menu:action', 'new-note')
+          click: () => {
+            if (!sendToWidget('widget-quick-add')) {
+              sendMenuActionToMainWindow('new-note')
+            }
+          }
         },
         {
           label: '今日日记',
           accelerator: 'CmdOrCtrl+Shift+D',
-          click: () => sendToRenderer('menu:action', 'open-daily-note')
+          click: () => sendMenuActionToMainWindow('open-daily-note')
         },
         {
           label: '日程与提醒',
           accelerator: 'CmdOrCtrl+Alt+D',
-          click: () => sendToRenderer('menu:action', 'open-daily-hub')
+          click: () => sendMenuActionToMainWindow('open-daily-hub')
         },
         {
           label: '桌面悬浮小工具',
-          accelerator: configStore.getWidgetBounds().shortcut,
           click: () => toggleWidgetWindow()
         },
         {
           label: '从模板新建…',
           accelerator: 'CmdOrCtrl+Alt+T',
-          click: () => sendToRenderer('menu:action', 'new-from-template')
+          click: () => sendMenuActionToMainWindow('new-from-template')
         },
         {
           label: '全库搜索',
           accelerator: 'CmdOrCtrl+K',
-          click: () => sendToRenderer('menu:action', 'quick-search')
+          click: () => sendMenuActionToMainWindow('quick-search')
         },
         { type: 'separator' },
         {
           label: '导入文件…',
-          click: () => sendToRenderer('menu:action', 'import-any')
+          click: () => sendMenuActionToMainWindow('import-any')
         },
         {
           label: '导入 Markdown 文件夹…',
-          click: () => sendToRenderer('menu:action', 'import-md-folder')
+          click: () => sendMenuActionToMainWindow('import-md-folder')
         },
         {
           label: '导入 ZIP 文件夹…',
-          click: () => sendToRenderer('menu:action', 'import-zip-folder')
+          click: () => sendMenuActionToMainWindow('import-zip-folder')
         },
         { type: 'separator' },
         {
@@ -1543,15 +1814,15 @@ function buildAppMenu(): void {
           submenu: [
             {
               label: '导出 Markdown (.md)…',
-              click: () => sendToRenderer('menu:action', 'export-md')
+              click: () => sendMenuActionToMainWindow('export-md')
             },
             {
               label: '导出 Word (.docx)…',
-              click: () => sendToRenderer('menu:action', 'export-docx')
+              click: () => sendMenuActionToMainWindow('export-docx')
             },
             {
               label: '导出 PDF (.pdf)…',
-              click: () => sendToRenderer('menu:action', 'export-pdf')
+              click: () => sendMenuActionToMainWindow('export-pdf')
             }
           ]
         },
@@ -1561,7 +1832,7 @@ function buildAppMenu(): void {
               {
                 label: '设置…',
                 accelerator: 'CmdOrCtrl+,',
-                click: () => sendToRenderer('menu:action', 'open-settings')
+                click: () => sendMenuActionToMainWindow('open-settings')
               },
               { role: 'quit' as const, label: '退出' }
             ]
@@ -1586,32 +1857,44 @@ function buildAppMenu(): void {
         {
           label: '写作视图',
           accelerator: 'CmdOrCtrl+1',
-          click: () => sendToRenderer('menu:action', 'view-edit')
+          click: () => {
+            if (!sendToWidget('widget-tab-tasks')) {
+              sendMenuActionToMainWindow('view-edit')
+            }
+          }
         },
         {
           label: '源码视图',
           accelerator: 'CmdOrCtrl+2',
-          click: () => sendToRenderer('menu:action', 'view-split')
+          click: () => {
+            if (!sendToWidget('widget-tab-memo')) {
+              sendMenuActionToMainWindow('view-split')
+            }
+          }
         },
         {
           label: '阅读视图',
           accelerator: 'CmdOrCtrl+3',
-          click: () => sendToRenderer('menu:action', 'view-preview')
+          click: () => {
+            if (!sendToWidget('widget-tab-focus')) {
+              sendMenuActionToMainWindow('view-preview')
+            }
+          }
         },
         { type: 'separator' },
         {
           label: '收起 / 展开侧边栏',
           accelerator: 'CmdOrCtrl+\\',
-          click: () => sendToRenderer('menu:action', 'toggle-zen')
+          click: () => sendMenuActionToMainWindow('toggle-zen')
         },
         {
           label: 'AI 写作助手',
           accelerator: 'CmdOrCtrl+J',
-          click: () => sendToRenderer('menu:action', 'toggle-ai')
+          click: () => sendMenuActionToMainWindow('toggle-ai')
         },
         {
           label: '切换浅色 / 深色外观',
-          click: () => sendToRenderer('menu:action', 'toggle-theme')
+          click: () => sendMenuActionToMainWindow('toggle-theme')
         },
         { type: 'separator' },
         { role: 'resetZoom', label: '实际大小', accelerator: 'CmdOrCtrl+Shift+0' },
@@ -1632,7 +1915,7 @@ function buildAppMenu(): void {
               .listPlugins()
               .filter((p) => p.enabled)
               .map<Electron.MenuItemConstructorOptions>((p) => ({
-                label: p.manifest.name,
+                label: `${p.manifest.name}${getPluginGlobalHint(p.manifest.id)}`,
                 accelerator: p.manifest.shortcut
                   ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
                   : undefined,
@@ -1643,7 +1926,11 @@ function buildAppMenu(): void {
         {
           label: '插件中心（管理与在线市场）…',
           accelerator: 'CmdOrCtrl+Shift+P',
-          click: () => sendMenuActionToMainWindow('open-plugin-center')
+          click: () => {
+            if (!sendToWidget('widget-toggle-pin')) {
+              sendMenuActionToMainWindow('open-plugin-center')
+            }
+          }
         },
         {
           label: '从本地安装插件 (.json / .js)…',
@@ -1657,16 +1944,16 @@ function buildAppMenu(): void {
         {
           label: '立即同步',
           accelerator: 'CmdOrCtrl+Shift+S',
-          click: () => sendToRenderer('menu:action', 'sync-now')
+          click: () => sendMenuActionToMainWindow('sync-now')
         },
         {
           label: '暂停 / 恢复同步',
-          click: () => sendToRenderer('menu:action', 'toggle-sync-pause')
+          click: () => sendMenuActionToMainWindow('toggle-sync-pause')
         },
         { type: 'separator' },
         {
           label: '查看同步日志…',
-          click: () => sendToRenderer('menu:action', 'open-sync-logs')
+          click: () => sendMenuActionToMainWindow('open-sync-logs')
         }
       ]
     },
@@ -1683,11 +1970,11 @@ function buildAppMenu(): void {
         {
           label: '快捷键说明',
           accelerator: 'CmdOrCtrl+/',
-          click: () => sendToRenderer('menu:action', 'open-shortcuts')
+          click: () => sendMenuActionToMainWindow('open-shortcuts')
         },
         {
           label: '使用指南',
-          click: () => sendToRenderer('menu:action', 'open-help')
+          click: () => sendMenuActionToMainWindow('open-help')
         }
       ]
     }
@@ -1706,6 +1993,7 @@ function createWindow(): void {
     minHeight: 620,
     show: false,
     title: 'MarkVault',
+    acceptFirstMouse: true,
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#242933' : '#ffffff',
     ...(isMac
       ? {
@@ -1719,7 +2007,8 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      backgroundThrottling: false
     }
   })
 
@@ -1731,6 +2020,7 @@ function createWindow(): void {
   mainWindow.on('focus', () => {
     activeSync?.notifyWindowFocus()
     memoryManager?.cancelBackgroundTrim()
+    globalShortcutManager?.refreshHighPriorityStatus()
   })
   mainWindow.on('show', () => {
     memoryManager?.cancelBackgroundTrim()
@@ -1768,6 +2058,7 @@ function createWindow(): void {
     console.error('Renderer failed to load:', errorCode, errorDesc)
     mainWindow?.show()
   })
+  attachMainWindowInputShortcuts(mainWindow)
 
   mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
     const devEntry = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
@@ -3086,6 +3377,46 @@ function registerIpcHandlers(): void {
     if (!isAppRenderer(e)) return
     screenshotService?.movePinWindow(id, x, y)
   })
+
+  // Unified System Global Shortcuts
+  const requireGlobalShortcuts = (): GlobalShortcutManager => {
+    if (!globalShortcutManager) throw new Error('全局快捷键服务尚未初始化')
+    return globalShortcutManager
+  }
+  handle('shortcuts:get-global', () => requireGlobalShortcuts().getState())
+  handle(
+    'shortcuts:update-global',
+    (_e, id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch) =>
+      requireGlobalShortcuts().updateItem(id, patch)
+  )
+  handle('shortcuts:apply-prefix', (_e, prefix: GlobalShortcutPrefix) =>
+    requireGlobalShortcuts().applyPrefixPreset(prefix)
+  )
+  handle('shortcuts:reset-global', () => requireGlobalShortcuts().resetDefaults())
+  handle('shortcuts:set-paused', (_e, paused: boolean) =>
+    requireGlobalShortcuts().setPaused(paused)
+  )
+  handle('shortcuts:trigger-global', (_e, id: GlobalShortcutId) =>
+    requireGlobalShortcuts().trigger(id)
+  )
+  handle('shortcuts:set-high-priority', (_e, enabled: boolean) =>
+    requireGlobalShortcuts().setHighPriorityEnabled(enabled)
+  )
+  handle('shortcuts:reclaim-global', () => requireGlobalShortcuts().reclaimAll())
+  handle('shortcuts:request-accessibility', async () => {
+    if (process.platform === 'darwin') {
+      try {
+        systemPreferences.isTrustedAccessibilityClient(true)
+      } catch {
+        // ignore
+      }
+      await shell
+        .openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility')
+        .catch(() => undefined)
+      globalShortcutManager?.refreshHighPriorityStatus()
+    }
+    return requireGlobalShortcuts().getState()
+  })
 }
 
 if (gotSingleInstanceLock) {
@@ -3136,7 +3467,64 @@ app.whenReady().then(() => {
         deliver()
       }
     },
-    onOpenManager: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager')
+    onOpenManager: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager'),
+    hideWidgetForCapture: () => hideWidgetForCapture(),
+    restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
+    manageGlobalShortcuts: false,
+    onShortcutConfigChanged: (patch) => {
+      if (!globalShortcutManager) return
+      if (patch.capturePinShortcut) {
+        globalShortcutManager.syncExternalAccelerator('screenshotCapture', patch.capturePinShortcut)
+      }
+      if (patch.clipboardPinShortcut) {
+        globalShortcutManager.syncExternalAccelerator('screenshotPinClipboard', patch.clipboardPinShortcut)
+      }
+    },
+    onNotify: (title, body) => {
+      deliverNotification({
+        id: `shot-${Date.now()}`,
+        kind: 'system',
+        title,
+        body,
+        timeLabel: formatTimeNowHm()
+      })
+    }
+  })
+
+  const initialShotCfg = screenshotService.getConfig()
+  const macTapHelperPath = resolveMacEventTapHelperPath({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath()
+  })
+  const macEventTap =
+    process.platform === 'darwin'
+      ? new MacEventTapBridge({
+          helperPath: macTapHelperPath,
+          onTriggered: (id) => globalShortcutManager?.handleTapTriggered(id),
+          onStatusChanged: () => {
+            globalShortcutManager?.handleTapStatusChanged()
+          }
+        })
+      : undefined
+
+  globalShortcutManager = new GlobalShortcutManager({
+    userDataDir: app.getPath('userData'),
+    platform: process.platform,
+    initialOverrides: {
+      screenshotCapture: initialShotCfg.capturePinShortcut,
+      screenshotPinClipboard: initialShotCfg.clipboardPinShortcut,
+      toggleWidget: configStore.getWidgetBounds().shortcut
+    },
+    registerAccelerator: (accelerator, callback) => globalShortcut.register(accelerator, callback),
+    unregisterAccelerator: (accelerator) => globalShortcut.unregister(accelerator),
+    onTrigger: (id) => triggerGlobalShortcutAction(id),
+    onChanged: (state) => syncExternalGlobalShortcutState(state),
+    isAccessibilityTrusted: () =>
+      process.platform === 'darwin'
+        ? systemPreferences.isTrustedAccessibilityClient(false)
+        : false,
+    highPriorityTap: macEventTap
   })
 
   memoryManager = new MemoryManager({
@@ -3175,6 +3563,9 @@ app.whenReady().then(() => {
         alertWindow.destroy()
         destroyed = true
       }
+      if (screenshotService?.destroyWarmCaptureWindow()) {
+        destroyed = true
+      }
       return destroyed
     },
     trimScreenshotHistory: (maxItems) =>
@@ -3185,6 +3576,51 @@ app.whenReady().then(() => {
   })
   memoryManager.start()
   nativeTheme.themeSource = configStore.getAppConfig().theme
+
+  // Serve active capture frame zero-copy via capture-frame://frame/<sessionId>
+  protocol.handle('capture-frame', async (request) => {
+    try {
+      const url = new URL(request.url)
+      if (url.host !== 'frame' || request.method !== 'GET') {
+        return new Response('Forbidden', { status: 403 })
+      }
+      const sessionId = decodeURIComponent(url.pathname.slice(1))
+      if (sessionId === '__warmup') {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Cache-Control': 'no-store'
+          }
+        })
+      }
+      const resource = screenshotService?.getCaptureFrameResource(sessionId)
+      if (!resource) {
+        return new Response('Capture frame not found', { status: 404 })
+      }
+      const headers: Record<string, string> = {
+        'Content-Type': resource.mime,
+        'Access-Control-Allow-Origin': '*',
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'no-store'
+      }
+      if (resource.filePath) {
+        const file = await net.fetch(pathToFileURL(resource.filePath).href)
+        return new Response(file.body, { status: file.status, headers })
+      }
+      if (resource.buffer) {
+        const body = new Uint8Array(
+          resource.buffer.buffer as ArrayBuffer,
+          resource.buffer.byteOffset,
+          resource.buffer.byteLength
+        )
+        return new Response(body, { status: 200, headers })
+      }
+      return new Response('Capture frame empty', { status: 404 })
+    } catch {
+      return new Response('Forbidden', { status: 403 })
+    }
+  })
 
   // Serve local Vault assets securely via vault-asset://vault/assets/2026/12/xxx.png
   protocol.handle('vault-asset', async (request) => {
@@ -3233,8 +3669,15 @@ app.whenReady().then(() => {
   createWindow()
   setupAppTray()
 
-  registerWidgetShortcut(configStore.getWidgetBounds().shortcut)
-  screenshotService.registerShortcuts()
+  // Pre-warm hidden standby capture overlay once main UI settles (eliminates ~400ms first-capture cold boot)
+  capturePrewarmTimer = setTimeout(() => {
+    capturePrewarmTimer = null
+    if (!isQuitting) {
+      screenshotService?.prewarmCaptureOverlay()
+    }
+  }, 2500)
+
+  globalShortcutManager.registerAll()
   refreshTrayMenu()
   const repositionWidget = () => {
     screenshotService?.repositionAllPinsOnDisplayChange()
@@ -3253,15 +3696,17 @@ app.whenReady().then(() => {
   screen.on('display-removed', repositionWidget)
   screen.on('display-metrics-changed', repositionWidget)
 
-  // System wake & unlock triggers (B2 + missed reminders catch-up + pressure trim check)
+  // System wake & unlock triggers (B2 + missed reminders catch-up + pressure trim + reclaim hotkeys)
   powerMonitor.on('resume', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
+    globalShortcutManager?.reclaimAll()
     void memoryManager?.checkPressureAndTrim('resume')
   })
   powerMonitor.on('unlock-screen', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
+    globalShortcutManager?.reclaimAll()
   })
 
   // Periodic online state monitor (30s): transition offline -> online triggers immediate sync
@@ -3277,11 +3722,10 @@ app.whenReady().then(() => {
   }, 30_000)
 
   app.on('activate', () => {
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      createWindow()
-    } else {
-      ensureMainWindow(true)
-    }
+    // A tray panel can activate the app when opened, focused or hidden. It has
+    // its own window lifecycle and must never restore the main editor then.
+    if (widgetRequestedVisible || widgetTransitioning) return
+    ensureMainWindow(true)
   })
 })
 
@@ -3334,8 +3778,13 @@ app.on('before-quit', (event) => {
     clearTimeout(trayClickTimer)
     trayClickTimer = null
   }
+  if (capturePrewarmTimer) {
+    clearTimeout(capturePrewarmTimer)
+    capturePrewarmTimer = null
+  }
   closeFloatingAlertWindow()
   memoryManager?.stop()
+  globalShortcutManager?.destroy()
   screenshotService?.destroy()
   if (onlineWatcherTimer) {
     clearInterval(onlineWatcherTimer)
@@ -3349,7 +3798,12 @@ app.on('will-quit', () => {
     clearTimeout(trayClickTimer)
     trayClickTimer = null
   }
+  if (capturePrewarmTimer) {
+    clearTimeout(capturePrewarmTimer)
+    capturePrewarmTimer = null
+  }
   memoryManager?.stop()
+  globalShortcutManager?.destroy()
   screenshotService?.destroy()
   globalShortcut.unregisterAll()
   if (appTray && !appTray.isDestroyed()) {

@@ -20,6 +20,9 @@ asarUnpack:
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity
+  extraResources:
+    - from: build/mac/markvault-hotkey-tap
+      to: bin/markvault-hotkey-tap
   target:
     - target: dmg
       arch:

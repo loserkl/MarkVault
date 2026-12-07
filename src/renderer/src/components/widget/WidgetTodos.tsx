@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, ChevronDown, Plus, X } from 'lucide-react'
+import { Bell, ChevronDown, Plus, X, CalendarClock } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
@@ -13,28 +13,38 @@ export interface ReminderDraft {
   remindAt?: number | null
   ignoreNatural?: boolean
   repeatRule?: ReminderRepeatRule
+  fromQuick?: boolean
 }
+export interface QuickReminderInput {
+  text: string
+  ignoreNatural: boolean
+  pickedTime: number | null
+}
+export const emptyQuickReminder: QuickReminderInput = { text: '', ignoreNatural: false, pickedTime: null }
 interface Props {
   controller: WidgetController
   openDraft: (draft: ReminderDraft) => void
   inputRef: React.RefObject<HTMLInputElement | null>
-  resetToken: number
+  quickDraft: QuickReminderInput
+  setQuickDraft: React.Dispatch<React.SetStateAction<QuickReminderInput>>
+  saving: boolean
+  setSaving: (saving: boolean) => void
 }
 
 function sameDay(left: number, right: number) {
   return new Date(left).toDateString() === new Date(right).toDateString()
 }
-export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Props) {
+export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQuickDraft, saving, setSaving }: Props) {
   const { reminders, now, summary, reload, report, toast, run } = controller
-  const [quick, setQuick] = useState('')
-  const [ignored, setIgnored] = useState(false)
-  const [pickedTime, setPickedTime] = useState<number | null>(null)
+  const { text: quick, ignoreNatural: ignored, pickedTime } = quickDraft
+  const refocusAfterSave = useRef(false)
   useEffect(() => {
-    setQuick('')
-    setIgnored(false)
-    setPickedTime(null)
-  }, [resetToken])
-  const [saving, setSaving] = useState(false)
+    if (!saving && refocusAfterSave.current) {
+      refocusAfterSave.current = false
+      inputRef.current?.focus()
+    }
+  }, [saving, inputRef])
+  const setPickedTime = (value: number | null) => setQuickDraft((previous) => ({ ...previous, pickedTime: value }))
   const [completedOpen, setCompletedOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const busyRef = useRef(new Set<string>())
@@ -61,10 +71,11 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
   }
   const details = () => {
     openDraft({
-      title: !pickedTime && natural?.remindAt ? natural.cleanTitle || quick : quick,
+      title: natural?.remindAt ? natural.cleanTitle || quick : quick,
       remindAt: suggestedTime,
       repeatRule: natural?.repeatRule,
-      ignoreNatural: ignored
+      ignoreNatural: ignored,
+      fromQuick: true
     })
   }
   const save = async () => {
@@ -72,16 +83,15 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
     setSaving(true)
     try {
       await window.api.createReminder({
-        title: !pickedTime && natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
+        title: natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
         remindAt: suggestedTime,
         repeatRule: suggestedTime ? natural?.repeatRule ?? 'none' : 'none',
         priority: 0
       })
-      setQuick('')
-      setIgnored(false)
-      setPickedTime(null)
+      setQuickDraft(emptyQuickReminder)
       await reload()
       toast({ kind: 'success', message: '已添加待办' })
+      refocusAfterSave.current = true
     } catch (error) {
       report('添加提醒', error)
     } finally {
@@ -116,7 +126,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
     (item: ReminderItem, minutes: number) =>
       void mutate(item, '稍后提醒', async () => {
         await window.api.snoozeReminder(item.id, minutes)
-        toast({ kind: 'success', message: `已延后 ${minutes} 分钟` })
+        toast({ kind: 'success', message: `将在 ${minutes} 分钟后提醒` })
       }),
     [mutate, toast]
   )
@@ -211,66 +221,74 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
   )
   return (
     <div className="flex-1 min-h-0 flex flex-col">
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-2 space-y-3">
-        <Card className="mv-widget-capture p-2.5">
-          <TextField
-            ref={inputRef}
-            aria-label="快速添加待办"
-            placeholder="明天下午3点 提交周报"
-            value={quick}
-            onChange={(event) => {
-              setQuick(event.target.value)
-              setIgnored(false)
-            }}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.key !== 'Enter') return
-              event.preventDefault()
-              event.metaKey || event.ctrlKey ? details() : void save()
-            }}
-          />
-          {suggestedTime !== null ? (
-            <div className="flex items-center gap-1 mt-2">
-              <Button
-                variant="plain"
-                size="xs"
-                className="rounded-full bg-accent-soft text-accent"
-                onClick={details}
-              >
-                {formatFriendlyRemindTime(suggestedTime, now)}
-              </Button>
-              <IconButton
-                label="清除提醒时间"
-                size="xs"
-                onClick={() => {
-                  setPickedTime(null)
-                  setIgnored(true)
-                }}
-              >
-                <Icon as={X} size="sm" />
-              </IconButton>
-            </div>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1 mt-2">
-              <FilterChip onClick={() => pickQuickPreset('15m')}>+15分</FilterChip>
-              <FilterChip onClick={() => pickQuickPreset('1h')}>+1小时</FilterChip>
-              <FilterChip onClick={() => pickQuickPreset('tonight')}>今晚</FilterChip>
-              <FilterChip onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
-            </div>
-          )}
-          <div className="flex items-center justify-end gap-1 mt-2">
-            <Button variant="plain" onClick={details}>
-              详情
-            </Button>
-            <Button variant="primary" loading={saving} disabled={!quick.trim()} onClick={() => void save()}>
+      <div className="shrink-0 px-3 pt-3 pb-2 border-b border-separator">
+        <Card className="mv-widget-capture">
+          <div className="flex items-center gap-2">
+            <TextField
+              ref={inputRef}
+              aria-label="快速添加待办"
+              placeholder="输入待办，例如明天9点开会"
+              className="min-w-0 flex-1"
+              value={quick}
+              disabled={saving}
+              onChange={(event) => {
+                const text = event.target.value
+                setQuickDraft((previous) => ({ ...previous, text, ignoreNatural: false }))
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+                event.preventDefault()
+                event.metaKey || event.ctrlKey ? details() : void save()
+              }}
+            />
+            <Button size="md" variant="primary" icon={<Icon as={Plus} size="sm" />} loading={saving} disabled={!quick.trim()} onClick={() => void save()}>
               添加
             </Button>
           </div>
+          <div className="flex flex-wrap items-center gap-1 mt-2">
+            {suggestedTime !== null ? (
+              <div className="flex min-w-0 items-center gap-1">
+                <Button
+                  variant="plain"
+                  size="xs"
+                  disabled={saving}
+                  pressed
+                  icon={<Icon as={CalendarClock} size="xs" />}
+                  onClick={details}
+                >
+                  {formatFriendlyRemindTime(suggestedTime, now)}
+                </Button>
+                <IconButton
+                  label="清除提醒时间"
+                  size="xs"
+                  disabled={saving}
+                  onClick={() => setQuickDraft((previous) => ({ ...previous, pickedTime: null, ignoreNatural: true }))}
+                >
+                  <Icon as={X} size="sm" />
+                </IconButton>
+              </div>
+            ) : (
+              <>
+                <Icon as={CalendarClock} size="xs" className="text-tertiary shrink-0" />
+                <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>15分钟</FilterChip>
+                <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>1小时</FilterChip>
+                <FilterChip disabled={saving} onClick={() => pickQuickPreset('tonight')}>{new Date(now).getHours() >= 20 ? '明晚' : '今晚'}</FilterChip>
+                <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
+              </>
+            )}
+            <Button variant="plain" size="xs" className="ml-auto" disabled={saving} onClick={details}>
+              详情
+            </Button>
+          </div>
         </Card>
+      </div>
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
         {!active.length && (
           <EmptyState
             compact
             icon={<Icon as={Bell} size="lg" />}
-            title="今天没有待办 ✓"
+            title="暂无待办"
+            description="在上方输入内容后直接添加"
             actions={
               <Button
                 variant="primary"
@@ -314,23 +332,30 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
           </section>
         )}
       </div>
-      <footer className="shrink-0 border-t border-separator bg-chrome px-4 py-3">
-        <div className="flex items-center justify-between text-footnote font-medium mb-1.5">
-          <span>
-            今日完成 {done}/{total}
-          </span>
-          <span className="tabular-nums text-secondary">{progress}%</span>
-        </div>
-        <div
-          className="h-1 rounded-full bg-subtle overflow-hidden"
-          role="progressbar"
-          aria-label="今日待办进度"
-          aria-valuenow={progress}
-          aria-valuemin={0}
-          aria-valuemax={100}
-        >
-          <div className="h-full rounded-full bg-accent" style={{ width: `${progress}%` }} />
-        </div>
+      <footer className="shrink-0 border-t border-separator px-4 py-2.5">
+        {total > 0 ? (
+          <>
+            <div className="flex items-center justify-between text-footnote font-medium mb-1.5">
+              <span>今日完成 {done}/{total}</span>
+              <span className="tabular-nums text-secondary">{progress}%</span>
+            </div>
+            <div
+              className="h-1 rounded-full bg-subtle overflow-hidden"
+              role="progressbar"
+              aria-label="今日待办进度"
+              aria-valuenow={progress}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
+              <div className="h-full rounded-full bg-accent" style={{ width: `${progress}%` }} />
+            </div>
+          </>
+        ) : (
+          <div className="flex justify-between text-footnote text-tertiary">
+            <span>今天暂无待办</span>
+            <span>{active.length} 项待处理</span>
+          </div>
+        )}
       </footer>
     </div>
   )

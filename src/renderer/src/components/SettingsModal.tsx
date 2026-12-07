@@ -811,7 +811,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
-            {tab === 'shortcuts' && <ShortcutList searchable />}
+            {tab === 'shortcuts' && <ShortcutList searchable onToast={onToast} />}
 
             {/* 3. Sync (B7 4-card Apple grouped layout) */}
             {tab === 'sync' && gitCfg && (

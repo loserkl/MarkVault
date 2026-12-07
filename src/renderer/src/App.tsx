@@ -54,7 +54,12 @@ import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
-import { useHotkeys, isWorkspaceOverlayOpen, isConfirmDialogOpen } from './hooks/useHotkeys'
+import {
+  useHotkeys,
+  isWorkspaceOverlayOpen,
+  isConfirmDialogOpen,
+  isHotkeyRecordingActive
+} from './hooks/useHotkeys'
 import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
 import { MemoryStatusPill } from './components/MemoryStatusPill'
@@ -200,6 +205,9 @@ export default function App() {
   pluginInputRef.current = pluginInput
   const searchOpenRef = useRef(searchOpen)
   searchOpenRef.current = searchOpen
+  const settingsOpenRef = useRef(settingsOpen)
+  settingsOpenRef.current = settingsOpen
+  const shortcutsOpenRef = useRef(false)
   const anyPluginModalOpenRef = useRef(false)
   anyPluginModalOpenRef.current =
     pluginCenterOpen ||
@@ -234,6 +242,7 @@ export default function App() {
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  shortcutsOpenRef.current = shortcutsOpen
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
   const openTagManager = useCallback(() => setTagManagerOpen(true), [])
   const [helpTab, setHelpTab] = useState<HelpTab>('quickstart')
@@ -605,7 +614,13 @@ export default function App() {
       if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(location ? { type: 'folder', folderId: location } : { type: 'all' }); setFilterText('') } } })
     } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
   }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
-  const handleCreateNote = useCallback((folderId?: string | null) => createAndOpen({ folderId }), [createAndOpen])
+  const handleCreateNote = useCallback(
+    (folderId?: string | null) =>
+      createAndOpen({
+        folderId: typeof folderId === 'string' || folderId === null ? folderId : undefined
+      }),
+    [createAndOpen]
+  )
   const handleCreateNoteWithTitle = useCallback((title: string) => createAndOpen({ title }), [createAndOpen])
   const handleCreateFromTemplate = useCallback((tpl: NoteTemplate) => createAndOpen({ title: tpl.defaultTitle, contentMd: tpl.contentMd, tags: tpl.tags, message: `已从「${tpl.name}」创建笔记` }), [createAndOpen])
 
@@ -2052,22 +2067,74 @@ export default function App() {
       void selectNote(noteId)
     })
 
-    const unsubMenu = window.api.onMenuAction((action) => {
-      if (isConfirmDialogOpen()) return
+    const dismissNonConfirmModals = () => {
+      closeAllPluginModals(false)
+      setSettingsOpen(false)
+      setShortcutsOpen(false)
+      setHelpOpen(false)
+      setDailyHubOpen(false)
+      setTemplatesOpen(false)
+      setTagManagerOpen(false)
+      setInsightsOpen(false)
+      setHistoryOpen(false)
+      setSearchOpen(false)
+    }
+
+    const unsubMenu = window.api.onMenuAction((rawAction) => {
+      if (isConfirmDialogOpen() || isHotkeyRecordingActive()) return
+      const fromGlobalShortcut = rawAction.startsWith('global:')
+      const action = fromGlobalShortcut ? rawAction.slice('global:'.length) : rawAction
       if (!claimGlobalAction(action)) return
-      const overlayOpen = isWorkspaceOverlayOpen()
+      if (fromGlobalShortcut) {
+        dismissNonConfirmModals()
+      }
+      const overlayOpen = fromGlobalShortcut ? false : isWorkspaceOverlayOpen()
       if (action === 'quick-search') {
         if (!vaultPath) return
-        if (!overlayOpen || searchOpenRef.current) setSearchOpen((v) => !v)
+        if (fromGlobalShortcut) {
+          setSearchOpen(true)
+        } else if (shortcutsOpenRef.current) {
+          setShortcutsOpen(false)
+          setSearchOpen(true)
+        } else if (!overlayOpen || searchOpenRef.current) {
+          setSearchOpen((v) => !v)
+        }
         return
       }
-      const canSwitchPlugin = !overlayOpen || (anyPluginModalOpenRef.current && !hasOpenPortalMenu())
+      if (action === 'open-shortcuts') {
+        if (shortcutsOpenRef.current) {
+          setShortcutsOpen(false)
+          return
+        }
+        if (!overlayOpen) setShortcutsOpen(true)
+        return
+      }
+      if (action === 'open-settings') {
+        if (!vaultPath) return
+        if (settingsOpenRef.current) {
+          setSettingsOpen(false)
+          return
+        }
+        if (!overlayOpen) openSettings('general', false, false)
+        return
+      }
+      const canSwitchPlugin =
+        fromGlobalShortcut ||
+        !overlayOpen ||
+        shortcutsOpenRef.current ||
+        (anyPluginModalOpenRef.current && !hasOpenPortalMenu())
       if (action === 'open-plugin-center') {
-        if (canSwitchPlugin) handleOpenPluginCenter()
+        if (canSwitchPlugin) {
+          if (shortcutsOpenRef.current) setShortcutsOpen(false)
+          handleOpenPluginCenter()
+        }
         return
       }
       if (action.startsWith('open-plugin:')) {
-        if (canSwitchPlugin) handleOpenPlugin(action.slice('open-plugin:'.length))
+        if (canSwitchPlugin) {
+          if (shortcutsOpenRef.current) setShortcutsOpen(false)
+          handleOpenPlugin(action.slice('open-plugin:'.length))
+        }
         return
       }
       if (action.startsWith('memory-released:')) {
@@ -2077,10 +2144,6 @@ export default function App() {
       if (overlayOpen) return
       if (action === 'toggle-theme') {
         void window.api.setTheme(isDarkRef.current ? 'light' : 'dark').then(setAppConfig)
-        return
-      }
-      if (action === 'open-shortcuts') {
-        setShortcutsOpen(true)
         return
       }
       if (action === 'open-help') {
@@ -2099,7 +2162,6 @@ export default function App() {
       else if (action === 'open-daily-note') void handleOpenDailyNote()
       else if (action === 'open-daily-hub') setDailyHubOpen(true)
       else if (action === 'new-from-template') setTemplatesOpen(true)
-      else if (action === 'open-settings') openSettings('general', false, false)
       else if (action === 'open-sync-logs') openSettings('sync', false, true)
       else if (action === 'sync-now') void handleSyncNow()
       else if (action === 'toggle-sync-pause') {
@@ -2163,11 +2225,13 @@ export default function App() {
     const index = tabs.findIndex((tab) => tab.id === activeNoteRef.current?.id)
     void selectNote(tabs[(Math.max(0, index) + step + tabs.length) % tabs.length].id)
   }
-  const nonMac = () => appConfig?.platform !== 'darwin'
+  // Run renderer hotkey matching on BOTH macOS and Windows (deduplicated via claimGlobalAction within 150ms)
+  // so Chinese IMEs (e.g. Sogou Pinyin fullwidth punctuation) or macOS menu focus quirks never swallow shortcuts.
   const canSwitchPluginHotkey = () =>
-    nonMac() &&
     !isConfirmDialogOpen() &&
-    (!isWorkspaceOverlayOpen() || (anyPluginModalOpenRef.current && !hasOpenPortalMenu()))
+    (!isWorkspaceOverlayOpen() ||
+      shortcutsOpenRef.current ||
+      (anyPluginModalOpenRef.current && !hasOpenPortalMenu()))
   useHotkeys([
     { id: 'home', scope: 'global', run: handleOpenHome },
     { id: 'inspector', scope: 'editor', run: () => setPref('showInspector', !getPref('showInspector')) },
@@ -2181,24 +2245,109 @@ export default function App() {
     { id: 'back', scope: 'tabs', run: handleNavBack },
     { id: 'forward', scope: 'tabs', run: handleNavForward },
     { id: 'listUndo', scope: 'list', when: () => !!document.activeElement?.closest('.mv-library-list') && !document.activeElement?.matches('input, textarea, [contenteditable]'), run: () => void undoStack.current.undo().catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}` })) },
-    { id: 'newNote', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('new-note')) void handleCreateNote() } },
-    { id: 'settings', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-settings')) openSettings('general') } },
-    { id: 'search', scope: 'global', allowInOverlay: true, when: () => nonMac() && !isConfirmDialogOpen() && (!isWorkspaceOverlayOpen() || searchOpenRef.current), run: () => { if (claimGlobalAction('quick-search')) setSearchOpen((v) => !v) } },
-    { id: 'plugins', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin-center')) handleOpenPluginCenter() } },
-    { id: 'json', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.json-workbench')) handleOpenPlugin('builtin.json-workbench') } },
-    { id: 'sql', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.sql-escape')) handleOpenPlugin('builtin.sql-escape') } },
-    { id: 'toolbox', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.dev-toolbox')) handleOpenPlugin('builtin.dev-toolbox') } },
-    { id: 'screenshot', scope: 'global', allowInOverlay: true, when: canSwitchPluginHotkey, run: () => { if (claimGlobalAction('open-plugin:builtin.screenshot-pin')) handleOpenPlugin('builtin.screenshot-pin') } },
-    { id: 'ai', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('toggle-ai')) handleOpenAiPanel() } },
-    { id: 'sync', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('sync-now')) void handleSyncNow() } },
-    { id: 'daily', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-daily-note')) void handleOpenDailyNote() } },
-    { id: 'reminders', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
-    { id: 'templates', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('new-from-template')) handleOpenTemplates() } },
-    { id: 'list', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('toggle-zen')) toggleSidebar() } },
-    { id: 'write', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-edit')) setViewMode('edit') } },
-    { id: 'source', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-split')) setViewMode('split') } },
-    { id: 'read', scope: 'editor', when: nonMac, run: () => { if (claimGlobalAction('view-preview')) setViewMode('preview') } },
-    { id: 'shortcuts', scope: 'global', when: nonMac, run: () => { if (claimGlobalAction('open-shortcuts')) setShortcutsOpen(true) } },
+    { id: 'newNote', scope: 'global', run: () => { if (claimGlobalAction('new-note')) void handleCreateNote() } },
+    {
+      id: 'settings',
+      scope: 'global',
+      allowInOverlay: true,
+      when: () => !isConfirmDialogOpen() && (!isWorkspaceOverlayOpen() || settingsOpenRef.current),
+      run: () => {
+        if (!claimGlobalAction('open-settings')) return
+        if (settingsOpenRef.current) setSettingsOpen(false)
+        else openSettings('general')
+      }
+    },
+    {
+      id: 'search',
+      scope: 'global',
+      allowInOverlay: true,
+      when: () =>
+        !isConfirmDialogOpen() &&
+        (!isWorkspaceOverlayOpen() || searchOpenRef.current || shortcutsOpenRef.current),
+      run: () => {
+        if (!claimGlobalAction('quick-search')) return
+        if (shortcutsOpenRef.current) {
+          setShortcutsOpen(false)
+          setSearchOpen(true)
+        } else {
+          setSearchOpen((v) => !v)
+        }
+      }
+    },
+    {
+      id: 'plugins',
+      scope: 'global',
+      allowInOverlay: true,
+      when: canSwitchPluginHotkey,
+      run: () => {
+        if (!claimGlobalAction('open-plugin-center')) return
+        if (shortcutsOpenRef.current) setShortcutsOpen(false)
+        handleOpenPluginCenter()
+      }
+    },
+    {
+      id: 'json',
+      scope: 'global',
+      allowInOverlay: true,
+      when: canSwitchPluginHotkey,
+      run: () => {
+        if (!claimGlobalAction('open-plugin:builtin.json-workbench')) return
+        if (shortcutsOpenRef.current) setShortcutsOpen(false)
+        handleOpenPlugin('builtin.json-workbench')
+      }
+    },
+    {
+      id: 'sql',
+      scope: 'global',
+      allowInOverlay: true,
+      when: canSwitchPluginHotkey,
+      run: () => {
+        if (!claimGlobalAction('open-plugin:builtin.sql-escape')) return
+        if (shortcutsOpenRef.current) setShortcutsOpen(false)
+        handleOpenPlugin('builtin.sql-escape')
+      }
+    },
+    {
+      id: 'toolbox',
+      scope: 'global',
+      allowInOverlay: true,
+      when: canSwitchPluginHotkey,
+      run: () => {
+        if (!claimGlobalAction('open-plugin:builtin.dev-toolbox')) return
+        if (shortcutsOpenRef.current) setShortcutsOpen(false)
+        handleOpenPlugin('builtin.dev-toolbox')
+      }
+    },
+    {
+      id: 'screenshot',
+      scope: 'global',
+      allowInOverlay: true,
+      when: canSwitchPluginHotkey,
+      run: () => {
+        if (!claimGlobalAction('open-plugin:builtin.screenshot-pin')) return
+        if (shortcutsOpenRef.current) setShortcutsOpen(false)
+        handleOpenPlugin('builtin.screenshot-pin')
+      }
+    },
+    { id: 'ai', scope: 'editor', run: () => { if (claimGlobalAction('toggle-ai')) handleOpenAiPanel() } },
+    { id: 'sync', scope: 'global', run: () => { if (claimGlobalAction('sync-now')) void handleSyncNow() } },
+    { id: 'daily', scope: 'global', run: () => { if (claimGlobalAction('open-daily-note')) void handleOpenDailyNote() } },
+    { id: 'reminders', scope: 'global', run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
+    { id: 'templates', scope: 'global', run: () => { if (claimGlobalAction('new-from-template')) handleOpenTemplates() } },
+    { id: 'list', scope: 'global', run: () => { if (claimGlobalAction('toggle-zen')) toggleSidebar() } },
+    { id: 'write', scope: 'editor', run: () => { if (claimGlobalAction('view-edit')) setViewMode('edit') } },
+    { id: 'source', scope: 'editor', run: () => { if (claimGlobalAction('view-split')) setViewMode('split') } },
+    { id: 'read', scope: 'editor', run: () => { if (claimGlobalAction('view-preview')) setViewMode('preview') } },
+    {
+      id: 'shortcuts',
+      scope: 'global',
+      allowInOverlay: true,
+      when: () => !isConfirmDialogOpen() && (!isWorkspaceOverlayOpen() || shortcutsOpenRef.current),
+      run: () => {
+        if (!claimGlobalAction('open-shortcuts')) return
+        setShortcutsOpen((v) => !v)
+      }
+    },
     {
       id: 'escapeFocus',
       scope: 'editor',
@@ -2631,10 +2780,22 @@ export default function App() {
       </LazyPresence>
       <LazyPresence open={shortcutsOpen}>
         <Suspense fallback={null}>
-          <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} onHelp={() => {
-            setShortcutsOpen(false)
-            handleOpenHelp()
-          }} />
+          <ShortcutSheet
+            open={shortcutsOpen}
+            onClose={() => setShortcutsOpen(false)}
+            onHelp={() => {
+              setShortcutsOpen(false)
+              handleOpenHelp()
+            }}
+            onOpenSettings={
+              vaultPath
+                ? () => {
+                    setShortcutsOpen(false)
+                    openSettings('shortcuts', false, false)
+                  }
+                : undefined
+            }
+          />
         </Suspense>
       </LazyPresence>
       <LazyPresence open={helpOpen}>

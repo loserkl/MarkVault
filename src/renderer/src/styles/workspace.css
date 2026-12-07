@@ -367,6 +367,8 @@
 }
 
 .mv-toolbar {
+  position: relative;
+  z-index: var(--mv-z-sticky);
   display: flex;
   align-items: center;
   gap: 10px;
@@ -570,6 +572,8 @@
 
 
 .mv-tabs {
+  position: relative;
+  z-index: var(--mv-z-sticky);
   height: var(--mv-tab-height);
   background: var(--mv-bg-chrome);
   border-bottom: 1px solid var(--mv-separator);

@@ -620,15 +620,19 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
   const applyShortcutConfig = useCallback(
     async (patch: { capturePinShortcut?: string; clipboardPinShortcut?: string }) => {
-      const next = await window.api.updateScreenshotConfig(patch)
-      syncState(next)
-      const ok =
-        (patch.capturePinShortcut === undefined || next.config.capturePinShortcutOk) &&
-        (patch.clipboardPinShortcut === undefined || next.config.clipboardPinShortcutOk)
-      if (ok) {
-        onToast?.('全局快捷键已生效，可在任意应用中随时呼出', 'success')
-      } else {
-        onToast?.('该快捷键可能已被系统或其他软件占用，请换一个组合键', 'error')
+      try {
+        const next = await window.api.updateScreenshotConfig(patch)
+        syncState(next)
+        const ok =
+          (patch.capturePinShortcut === undefined || next.config.capturePinShortcutOk) &&
+          (patch.clipboardPinShortcut === undefined || next.config.clipboardPinShortcutOk)
+        if (ok) {
+          onToast?.('全局快捷键已生效，可在任意应用中随时呼出', 'success')
+        } else {
+          onToast?.('该快捷键可能已被系统或其他软件占用，请换一个组合键', 'error')
+        }
+      } catch (err) {
+        onToast?.(err instanceof Error ? err.message : String(err), 'error')
       }
     },
     [onToast, syncState]
@@ -641,13 +645,14 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     })
   }, [applyShortcutConfig, captureShortcutInput, clipboardShortcutInput])
 
-  // Live hotkey recorder when user clicks "点击录制"
+  // Live hotkey recorder when user clicks "点击录制" (pauses OS global shortcuts while capturing)
   useEffect(() => {
     if (!open || !recordingField) return
+    void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' || e.code === 'Escape') {
         setRecordingField(null)
         return
       }
@@ -664,7 +669,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       }
     }
     window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true)
+      void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
+    }
   }, [applyShortcutConfig, open, recordingField])
 
   const handleToggleHideMain = useCallback(
@@ -992,7 +1000,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
               </div>
 
               {shortcutEditorOpen && (
-                <div className="space-y-3 rounded-lg border border-separator bg-subtle/40 p-3">
+                <div
+                  data-hotkey-recording={recordingField ? 'true' : undefined}
+                  className="space-y-3 rounded-lg border border-separator bg-subtle/40 p-3"
+                >
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-caption text-secondary">

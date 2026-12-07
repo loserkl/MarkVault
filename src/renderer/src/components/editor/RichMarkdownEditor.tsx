@@ -1303,39 +1303,45 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     useEffect(() => {
       if (!editor) return
       const onWindowKeyDown = (e: KeyboardEvent) => {
-        if (e.isComposing || e.keyCode === 229 ||
-            !editorWrapRef.current?.getClientRects().length ||
-            document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])')) return
+        if (
+          document.activeElement?.closest('[data-hotkey-recording="true"]') ||
+          !editorWrapRef.current?.getClientRects().length ||
+          document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])')
+        )
+          return
         const mod = e.metaKey || e.ctrlKey
+        if (!mod && (e.isComposing || e.keyCode === 229)) return
         const key = e.key.toLowerCase()
-        if (mod && !e.shiftKey && !e.altKey && key === 'f') {
+        const isKeyF = key === 'f' || e.code === 'KeyF'
+        const isKeyH = key === 'h' || e.code === 'KeyH'
+        if (mod && !e.shiftKey && !e.altKey && isKeyF) {
           e.preventDefault()
           openFindBar(false)
         } else if (
-          (mod && e.altKey && !e.shiftKey && key === 'f') ||
-          (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && key === 'h')
+          (mod && e.altKey && !e.shiftKey && isKeyF) ||
+          (e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey && isKeyH)
         ) {
           e.preventDefault()
           openFindBar(true)
         }
       }
       const onWrapKeyDown = (e: KeyboardEvent) => {
-        if (e.isComposing || e.keyCode === 229) return
-        const target = e.target as HTMLElement | null
-        if (target?.closest('input, textarea, select')) return
         const mod = e.metaKey || e.ctrlKey
         if (!mod || !editor.isEditable) return
+        if (document.activeElement?.closest('[data-hotkey-recording="true"]')) return
+        const target = e.target as HTMLElement | null
+        if (target?.closest('input, textarea, select')) return
         const key = e.key.toLowerCase()
-        if (e.shiftKey && key === 'c') {
+        if (e.shiftKey && (key === 'c' || e.code === 'KeyC')) {
           e.preventDefault()
           editor.chain().focus().setCodeBlock().run()
-        } else if (e.shiftKey && key === 'h') {
+        } else if (e.shiftKey && (key === 'h' || e.code === 'KeyH')) {
           e.preventDefault()
           editor.chain().focus().toggleHighlight().run()
-        } else if (e.shiftKey && key === 'k') {
+        } else if (e.shiftKey && (key === 'k' || e.code === 'KeyK')) {
           e.preventDefault()
           openLinkEditorRef.current()
-        } else if (!e.shiftKey && key === 'l') {
+        } else if (!e.shiftKey && (key === 'l' || e.code === 'KeyL')) {
           e.preventDefault()
           applyScopedBlockFormat(editor, 'taskList')
         }

@@ -250,7 +250,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           </IconButton>
         )}
 
-        <div className="titlebar-no-drag min-w-6 flex-1 self-stretch" onDoubleClick={onCreateNote} aria-hidden="true" />
+        <div className="titlebar-no-drag min-w-6 flex-1 self-stretch" onDoubleClick={() => onCreateNote?.()} aria-hidden="true" />
         {/* Tab Right-Click Context Menu */}
         <PortalMenu
           open={Boolean(ctxMenu)}

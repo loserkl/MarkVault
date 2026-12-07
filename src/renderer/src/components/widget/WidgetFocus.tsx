@@ -51,7 +51,7 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
       return window.api.updateFocusConfig({ kind, presetMinutes: kind === 'break' ? rest : work })
     })
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-3 space-y-3">
+    <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
       <div className="flex justify-center py-1">
         <div
           className="mv-widget-focus-ring"
@@ -70,17 +70,18 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
           </div>
         </div>
       </div>
-      <div className="grid grid-cols-3 gap-2">
-        <Button variant="secondary" size="md" onClick={reset} icon={<Icon as={RotateCcw} size="sm" />}>
-          {confirmReset ? '再点一次确认' : '重置'}
+      <div className="flex items-center gap-2">
+        <Button variant="secondary" size="md" onClick={reset} title={confirmReset ? '再次点击确认重置' : '重置计时器'} icon={<Icon as={RotateCcw} size="sm" />}>
+          {confirmReset ? '确认' : '重置'}
         </Button>
         <Button
           variant="primary"
           size="md"
+          className="flex-1"
           onClick={() => void startPause()}
           icon={<Icon as={focus.running ? Pause : Play} size="sm" />}
         >
-          {focus.running ? '暂停' : paused ? '继续' : '开始'}
+          {focus.running ? '暂停' : paused ? '继续' : focus.kind === 'break' ? '开始休息' : '开始专注'}
         </Button>
         <Button variant="secondary" size="md" onClick={skip} icon={<Icon as={SkipForward} size="sm" />}>
           跳过
@@ -92,8 +93,8 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
         label="专注时长预设"
         value={custom ? 'custom' : preset}
         options={[
-          { value: '25', label: '25/5' },
-          { value: '50', label: '50/10' },
+          { value: '25', label: '25 分钟' },
+          { value: '50', label: '50 分钟' },
           { value: 'custom', label: '自定义' }
         ]}
         onChange={(value) => {
@@ -150,16 +151,12 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
           if (topic !== focus.label) void updateFocus(() => window.api.updateFocusConfig({ label: topic }))
         }}
       />
-      <Card className="mv-widget-capture p-3">
-        <div className="flex items-center justify-between gap-2 text-body font-medium">
-          <span>
-            今日专注 {minutes} 分钟 · {logs.length} 个番茄
-          </span>
-          <span aria-hidden="true">{logs.length > 0 ? '🍅'.repeat(Math.min(3, logs.length)) : '🍅'}</span>
-        </div>
-      </Card>
-      <Card className="mv-widget-capture p-3">
+      <Card className="mv-widget-capture space-y-2">
         <div className="flex items-center justify-between gap-2 text-footnote">
+          <span className="font-medium">今日专注</span>
+          <span className="text-secondary tabular-nums">{minutes} 分钟 · {logs.length} 次</span>
+        </div>
+        <div className="flex items-center justify-between gap-2 text-footnote border-t border-separator pt-2">
           <span>结束后写入今日日记</span>
           <Switch
             ariaLabel="结束后写入今日日记"

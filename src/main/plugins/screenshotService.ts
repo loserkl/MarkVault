@@ -3,6 +3,7 @@ import os from 'os'
 import path from 'path'
 import { execFile } from 'child_process'
 import {
+  app,
   BrowserWindow,
   clipboard,
   ClipboardItem,
@@ -57,6 +58,10 @@ const DEFAULT_CONFIG: PersistedScreenshotConfig = {
 const MAX_HISTORY_ITEMS = 8
 const MAX_HISTORY_TOTAL_BYTES = 18 * 1024 * 1024
 const MAX_ACTIVE_PINS = 16
+/** Auto-recycle idle standby capture window after 3 minutes so it uses 0 MB when screenshots aren't used */
+const WARM_CAPTURE_IDLE_MS = 3 * 60_000
+/** Minimal compositor settle delay (~3 frames at 60Hz) after hiding main/widget windows before screen grab */
+const HIDE_SETTLE_DELAY_MS = 55
 
 interface ManagedPin {
   id: string
@@ -77,7 +82,8 @@ interface ManagedPin {
 
 interface ActiveCaptureSession {
   id: string
-  imageBytes: Uint8Array | null
+  tmpFilePath: string | null
+  memoryBuffer: Buffer | null
   imageMime: string
   displayBounds: PinBounds
   windowBounds: PinBounds
@@ -85,6 +91,7 @@ interface ActiveCaptureSession {
   pixelHeight: number
   scaleFactor: number
   restoreMainWindow: boolean
+  restoreWidget: boolean
   rendererHydrated: boolean
   shown: boolean
   fallbackShowTimer: ReturnType<typeof setTimeout> | null
@@ -104,6 +111,16 @@ export interface ScreenshotServiceDeps {
   onInsertMarkdownToMain?: (markdown: string) => void
   onEditInWorkbench?: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
   onOpenManager?: () => void
+  /** Hide the desktop widget immediately before capture; returns whether it was visible and whether to restore after */
+  hideWidgetForCapture?: () => { wasVisible: boolean; shouldRestore: boolean }
+  restoreWidgetAfterCapture?: () => void
+  /** Set false when GlobalShortcutManager owns OS-level registration to prevent double registration */
+  manageGlobalShortcuts?: boolean
+  onShortcutConfigChanged?: (patch: {
+    capturePinShortcut?: string
+    clipboardPinShortcut?: string
+  }) => void
+  onNotify?: (title: string, body: string) => void
 }
 
 function dataUrlToBuffer(dataUrl: string): Buffer {
@@ -135,6 +152,36 @@ function readImageHeaderSize(buf: Buffer, mime: string): { width: number; height
     if (width > 0 && height > 0) return { width, height }
   }
   return null
+}
+
+/**
+ * Read pixel dimensions directly from the first 54 bytes of a BMP/PNG file on disk (~0.05ms, 0 MB heap)
+ * instead of loading the entire 20MB+ Retina capture into Node memory.
+ */
+function readImageHeaderFromFile(
+  filePath: string,
+  mime: string
+): { width: number; height: number } | null {
+  let fd: number | null = null
+  try {
+    const stat = fs.statSync(filePath)
+    if (!stat.isFile() || stat.size < 26) return null
+    fd = fs.openSync(filePath, 'r')
+    const header = Buffer.allocUnsafe(54)
+    const bytesRead = fs.readSync(fd, header, 0, Math.min(54, stat.size), 0)
+    if (bytesRead < 24) return null
+    return readImageHeaderSize(header.subarray(0, bytesRead), mime)
+  } catch {
+    return null
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd)
+      } catch {
+        // ignore close failure
+      }
+    }
+  }
 }
 
 /**
@@ -396,6 +443,10 @@ export class ScreenshotService {
   private readonly pins = new Map<string, ManagedPin>()
   private readonly history: ScreenshotHistoryItem[] = []
   private activeCapture: ActiveCaptureSession | null = null
+  private warmCaptureWin: BrowserWindow | null = null
+  private warmCaptureReady = false
+  private warmIdleTimer: ReturnType<typeof setTimeout> | null = null
+  private destroyed = false
   private captureEscRegistered = false
   private capturing = false
   private seq = 0
@@ -448,12 +499,62 @@ export class ScreenshotService {
     }
   }
 
+  async triggerGlobalCapture(): Promise<void> {
+    const res = await this.startInteractiveCapture({ restoreMainAfter: false })
+    if (!res.started && res.error) {
+      this.deps.onNotify?.('MarkVault 截图提示', res.error)
+    }
+  }
+
+  async triggerGlobalPinClipboard(): Promise<void> {
+    const res = await this.pinFromClipboard()
+    if (res.error) {
+      this.deps.onNotify?.('MarkVault 贴图提示', res.error)
+    }
+  }
+
+  syncExternalShortcuts(patch: {
+    capturePinShortcut?: string
+    clipboardPinShortcut?: string
+    capturePinShortcutOk?: boolean
+    clipboardPinShortcutOk?: boolean
+  }): void {
+    let diskChanged = false
+    if (
+      typeof patch.capturePinShortcut === 'string' &&
+      patch.capturePinShortcut.trim() &&
+      patch.capturePinShortcut.trim() !== this.config.capturePinShortcut
+    ) {
+      this.config.capturePinShortcut = patch.capturePinShortcut.trim()
+      diskChanged = true
+    }
+    if (
+      typeof patch.clipboardPinShortcut === 'string' &&
+      patch.clipboardPinShortcut.trim() &&
+      patch.clipboardPinShortcut.trim() !== this.config.clipboardPinShortcut
+    ) {
+      this.config.clipboardPinShortcut = patch.clipboardPinShortcut.trim()
+      diskChanged = true
+    }
+    if (typeof patch.capturePinShortcutOk === 'boolean') {
+      this.capturePinShortcutOk = patch.capturePinShortcutOk
+    }
+    if (typeof patch.clipboardPinShortcutOk === 'boolean') {
+      this.clipboardPinShortcutOk = patch.clipboardPinShortcutOk
+    }
+    if (diskChanged) {
+      this.writeConfig()
+    }
+    this.broadcastState()
+  }
+
   registerShortcuts(): void {
+    if (this.deps.manageGlobalShortcuts === false) return
     this.unregisterShortcuts()
     if (this.config.capturePinShortcut) {
       try {
         this.capturePinShortcutOk = globalShortcut.register(this.config.capturePinShortcut, () => {
-          void this.startInteractiveCapture({ restoreMainAfter: false })
+          void this.triggerGlobalCapture()
         })
         if (this.capturePinShortcutOk) {
           this.registeredCaptureShortcut = this.config.capturePinShortcut
@@ -465,7 +566,7 @@ export class ScreenshotService {
     if (this.config.clipboardPinShortcut) {
       try {
         this.clipboardPinShortcutOk = globalShortcut.register(this.config.clipboardPinShortcut, () => {
-          void this.pinFromClipboard()
+          void this.triggerGlobalPinClipboard()
         })
         if (this.clipboardPinShortcutOk) {
           this.registeredClipboardShortcut = this.config.clipboardPinShortcut
@@ -477,6 +578,7 @@ export class ScreenshotService {
   }
 
   unregisterShortcuts(): void {
+    if (this.deps.manageGlobalShortcuts === false) return
     if (this.registeredCaptureShortcut) {
       try {
         globalShortcut.unregister(this.registeredCaptureShortcut)
@@ -498,6 +600,7 @@ export class ScreenshotService {
   }
 
   updateConfig(patch: Partial<PersistedScreenshotConfig>): ScreenshotState {
+    const shortcutPatch: { capturePinShortcut?: string; clipboardPinShortcut?: string } = {}
     let shortcutsChanged = false
     if (typeof patch.hideMainWindow === 'boolean') {
       this.config.hideMainWindow = patch.hideMainWindow
@@ -508,17 +611,28 @@ export class ScreenshotService {
     if (typeof patch.capturePinShortcut === 'string') {
       const next = patch.capturePinShortcut.trim()
       if (next && next !== this.config.capturePinShortcut) {
-        this.config.capturePinShortcut = next
+        shortcutPatch.capturePinShortcut = next
         shortcutsChanged = true
       }
     }
     if (typeof patch.clipboardPinShortcut === 'string') {
       const next = patch.clipboardPinShortcut.trim()
       if (next && next !== this.config.clipboardPinShortcut) {
-        this.config.clipboardPinShortcut = next
+        shortcutPatch.clipboardPinShortcut = next
         shortcutsChanged = true
       }
     }
+    if (shortcutsChanged && this.deps.manageGlobalShortcuts === false && this.deps.onShortcutConfigChanged) {
+      // Delegate shortcut validation & registration first so invalid/conflicting combos throw before mutating
+      this.deps.onShortcutConfigChanged(shortcutPatch)
+      if (shortcutPatch.capturePinShortcut) this.config.capturePinShortcut = shortcutPatch.capturePinShortcut
+      if (shortcutPatch.clipboardPinShortcut) this.config.clipboardPinShortcut = shortcutPatch.clipboardPinShortcut
+      this.writeConfig()
+      this.broadcastState()
+      return this.getState()
+    }
+    if (shortcutPatch.capturePinShortcut) this.config.capturePinShortcut = shortcutPatch.capturePinShortcut
+    if (shortcutPatch.clipboardPinShortcut) this.config.clipboardPinShortcut = shortcutPatch.clipboardPinShortcut
     this.writeConfig()
     if (shortcutsChanged) {
       this.registerShortcuts()
@@ -670,9 +784,18 @@ export class ScreenshotService {
   }
 
   /**
-   * Authorizes IPC calls originating from the capture overlay or any floating pin window.
+   * Authorizes IPC calls originating from the capture overlay (including standby warm window)
+   * or any floating pin window.
    */
   isOwnedWebContents(sender: Electron.WebContents, frame: Electron.WebFrameMain): boolean {
+    if (
+      this.warmCaptureWin &&
+      !this.warmCaptureWin.isDestroyed() &&
+      sender === this.warmCaptureWin.webContents &&
+      frame === this.warmCaptureWin.webContents.mainFrame
+    ) {
+      return true
+    }
     if (
       this.activeCapture &&
       !this.activeCapture.win.isDestroyed() &&
@@ -691,6 +814,257 @@ export class ScreenshotService {
       }
     }
     return false
+  }
+
+  private cleanupTempFile(filePath: string | null): void {
+    if (!filePath) return
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath)
+    } catch {
+      // ignore temp cleanup errors
+    }
+  }
+
+  private clearWarmIdleTimer(): void {
+    if (this.warmIdleTimer) {
+      clearTimeout(this.warmIdleTimer)
+      this.warmIdleTimer = null
+    }
+  }
+
+  private scheduleWarmCaptureIdleDestroy(): void {
+    this.clearWarmIdleTimer()
+    if (this.destroyed || !this.warmCaptureWin || this.warmCaptureWin.isDestroyed()) return
+    this.warmIdleTimer = setTimeout(() => {
+      this.warmIdleTimer = null
+      if (!this.activeCapture) {
+        this.destroyWarmCaptureWindow()
+      }
+    }, WARM_CAPTURE_IDLE_MS)
+  }
+
+  private createCaptureBrowserWindow(displayRect: PinBounds): BrowserWindow {
+    const isMac = process.platform === 'darwin'
+    const win = new BrowserWindow({
+      x: displayRect.x,
+      y: displayRect.y,
+      width: displayRect.width,
+      height: displayRect.height,
+      show: false,
+      opacity: 0,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      enableLargerThanScreen: true,
+      alwaysOnTop: true,
+      acceptFirstMouse: true,
+      transparent: isMac,
+      backgroundColor: isMac ? '#00000000' : '#000000',
+      ...(isMac
+        ? { type: 'panel', roundedCorners: false, hiddenInMissionControl: true }
+        : {}),
+      title: 'MarkVault 截图',
+      webPreferences: {
+        preload: this.deps.preloadPath,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false
+      }
+    })
+
+    if (!isMac) {
+      win.setMenu(null)
+    }
+    win.setAlwaysOnTop(true, 'screen-saver')
+    if (isMac) {
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+    }
+
+    // Main-process safety net: Escape (before hydrate or with Shift), Cmd/Ctrl+W ALWAYS exits cleanly
+    win.webContents.on('before-input-event', (event, input) => {
+      const cur = this.activeCapture
+      if (!cur || cur.win !== win || input.type !== 'keyDown') return
+      const isCloseShortcut = (input.meta || input.control) && input.key.toLowerCase() === 'w'
+      const isForceEsc = input.key === 'Escape' && (!cur.rendererHydrated || input.shift)
+      if (isCloseShortcut || isForceEsc) {
+        event.preventDefault()
+        this.cancelInteractiveCapture(cur.id)
+      }
+    })
+
+    const handleFatalLoadError = () => {
+      if (this.warmCaptureWin === win) {
+        this.clearWarmIdleTimer()
+        this.warmCaptureWin = null
+        this.warmCaptureReady = false
+      }
+      if (this.activeCapture?.win === win) {
+        this.cancelInteractiveCapture(this.activeCapture.id)
+      }
+      if (!win.isDestroyed()) {
+        win.destroy()
+      }
+    }
+    win.webContents.on('did-fail-load', handleFatalLoadError)
+    win.webContents.on('render-process-gone', handleFatalLoadError)
+
+    win.on('closed', () => {
+      if (this.warmCaptureWin === win) {
+        this.clearWarmIdleTimer()
+        this.warmCaptureWin = null
+        this.warmCaptureReady = false
+      }
+      const cur = this.activeCapture
+      if (cur && cur.win === win) {
+        this.unregisterCaptureEscShortcut()
+        if (cur.fallbackShowTimer) {
+          clearTimeout(cur.fallbackShowTimer)
+          cur.fallbackShowTimer = null
+        }
+        this.cleanupTempFile(cur.tmpFilePath)
+        cur.tmpFilePath = null
+        cur.memoryBuffer = null
+        this.activeCapture = null
+        if (cur.restoreWidget) {
+          this.deps.restoreWidgetAfterCapture?.()
+        }
+        if (cur.restoreMainWindow) {
+          const mainWin = this.deps.getMainWindow()
+          if (mainWin && !mainWin.isDestroyed()) mainWin.show()
+        }
+      }
+    })
+
+    win.webContents.on('will-navigate', (event) => event.preventDefault())
+    win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+    win.webContents.on('will-redirect', (event) => event.preventDefault())
+
+    const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
+    const urlObj = new URL(baseUrl)
+    const params = new URLSearchParams({
+      warm: '1',
+      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+    })
+    urlObj.hash = `capture?${params.toString()}`
+    void win.loadURL(urlObj.href)
+
+    return win
+  }
+
+  private ensureWarmCaptureWindow(displayRect: PinBounds): BrowserWindow {
+    this.clearWarmIdleTimer()
+    if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
+      return this.warmCaptureWin
+    }
+    this.warmCaptureReady = false
+    const win = this.createCaptureBrowserWindow(displayRect)
+    this.warmCaptureWin = win
+    return win
+  }
+
+  /**
+   * Pre-warm a hidden, 0-bitmap capture overlay renderer after startup so first screenshot
+   * skips the ~400ms BrowserWindow/Chromium cold boot. Auto-destroys after 3 min idle.
+   */
+  prewarmCaptureOverlay(): void {
+    if (this.destroyed || this.activeCapture || this.capturing) return
+    if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) return
+    const entryUrl = this.deps.getRendererEntryUrl()
+    if (!entryUrl) return
+    try {
+      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+      const b = display.bounds
+      this.ensureWarmCaptureWindow({
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        width: Math.round(b.width),
+        height: Math.round(b.height)
+      })
+      this.scheduleWarmCaptureIdleDestroy()
+    } catch {
+      // ignore on unready display
+    }
+  }
+
+  /** Destroy idle standby capture overlay window (called on 3-min idle timer or memory pressure). */
+  destroyWarmCaptureWindow(): boolean {
+    this.clearWarmIdleTimer()
+    if (this.activeCapture) return false
+    const win = this.warmCaptureWin
+    this.warmCaptureWin = null
+    this.warmCaptureReady = false
+    if (win && !win.isDestroyed()) {
+      win.destroy()
+      return true
+    }
+    return false
+  }
+
+  private parkCaptureWindow(win: BrowserWindow): void {
+    if (this.destroyed || win.isDestroyed()) {
+      if (!win.isDestroyed()) win.destroy()
+      return
+    }
+    if (this.warmCaptureWin !== win) {
+      win.destroy()
+      return
+    }
+    try {
+      win.setOpacity(0)
+      win.setIgnoreMouseEvents(true)
+      win.hide()
+      if (!win.webContents.isDestroyed()) {
+        win.webContents.send('capture:reset')
+      }
+      this.scheduleWarmCaptureIdleDestroy()
+    } catch {
+      this.warmCaptureWin = null
+      this.warmCaptureReady = false
+      if (!win.isDestroyed()) win.destroy()
+    }
+  }
+
+  private buildCaptureOverlayPayload(cur: ActiveCaptureSession): CaptureOverlaySession {
+    return {
+      id: cur.id,
+      imageUrl: `capture-frame://frame/${encodeURIComponent(cur.id)}`,
+      imageMime: cur.imageMime,
+      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+      displayBounds: cur.displayBounds,
+      windowBounds: cur.windowBounds,
+      pixelWidth: cur.pixelWidth,
+      pixelHeight: cur.pixelHeight,
+      scaleFactor: cur.scaleFactor,
+      hasActiveVault: Boolean(this.deps.hasActiveVault?.()),
+      windows: cur.windows
+    }
+  }
+
+  /**
+   * Serve the active capture session's frozen frame over custom capture-frame:// protocol
+   * without reading 20MB+ into Node heap or structured-cloning across IPC.
+   */
+  getCaptureFrameResource(
+    sessionId: string
+  ): { filePath?: string; buffer?: Buffer; mime: string } | null {
+    const cur = this.activeCapture
+    if (!cur || !sessionId || cur.id !== sessionId) return null
+    if (cur.tmpFilePath) {
+      return { filePath: cur.tmpFilePath, mime: cur.imageMime }
+    }
+    if (cur.memoryBuffer && cur.memoryBuffer.length > 0) {
+      return { buffer: cur.memoryBuffer, mime: cur.imageMime }
+    }
+    return null
   }
 
   /**
@@ -722,18 +1096,29 @@ export class ScreenshotService {
         mainWin.isVisible()
     )
     const restoreMainWindow = Boolean(options?.restoreMainAfter && shouldHideMain)
+    let restoreWidget = false
     const tmpBase = path.join(os.tmpdir(), `markvault-freeze-${Date.now()}-${++this.seq}`)
     const tmpBmp = `${tmpBase}.bmp`
     const tmpPng = `${tmpBase}.png`
+    let retainedTmpFile: string | null = null
 
     try {
+      // Always hide desktop widget immediately so it never obstructs or appears inside the screenshot
+      const widgetHide = this.deps.hideWidgetForCapture?.() ?? {
+        wasVisible: false,
+        shouldRestore: false
+      }
+      restoreWidget = widgetHide.shouldRestore
+
       const delayMs = options?.delayMs ?? 0
       if (delayMs > 0) {
         await new Promise((r) => setTimeout(r, Math.min(800, delayMs)))
       }
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.hide()
-        await new Promise((r) => setTimeout(r, 140))
+      }
+      if (shouldHideMain || widgetHide.wasVisible) {
+        await new Promise((r) => setTimeout(r, HIDE_SETTLE_DELAY_MS))
       }
 
       const cursor = screen.getCursorScreenPoint()
@@ -747,37 +1132,43 @@ export class ScreenshotService {
         height: Math.round(b.height)
       }
 
-      // Run screen grab & OS window enumeration fully in parallel (never block capture open on window list!)
+      // Ensure warm capture window (overlapping cold boot with screencapture!) & enumerate windows in parallel
+      const win = this.ensureWarmCaptureWindow(displayRect)
       const windowsPromise = detectOnScreenWindows(displayRect, sf)
 
-      let buf: Buffer | null = null
+      let tmpFilePath: string | null = null
+      let memoryBuffer: Buffer | null = null
       let imageMime = 'image/bmp'
       let pixelSize: { width: number; height: number } | null = null
 
       if (process.platform === 'darwin') {
+        const isSingleDisplay = screen.getAllDisplays().length === 1
         const rectArg = `${displayRect.x},${displayRect.y},${displayRect.width},${displayRect.height}`
-        // Uncompressed lossless BMP skips ~340ms of PNG zlib compression on Retina MacBooks!
-        await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'bmp', '-R', rectArg, tmpBmp])
-        if (fs.existsSync(tmpBmp)) {
-          const read = fs.readFileSync(tmpBmp)
-          if (read.length > 54) {
-            buf = read
-            imageMime = 'image/bmp'
-          }
-        }
-        if (!buf) {
-          await execFileAsync('/usr/sbin/screencapture', ['-x', '-t', 'png', '-R', rectArg, tmpPng])
-          if (fs.existsSync(tmpPng)) {
-            const read = fs.readFileSync(tmpPng)
-            if (read.length > 0) {
-              buf = read
-              imageMime = 'image/png'
-            }
+        // Uncompressed lossless BMP skips ~300ms PNG compression; omitting -R on single-display saves ~30ms more
+        const bmpArgs = isSingleDisplay
+          ? ['-x', '-t', 'bmp', tmpBmp]
+          : ['-x', '-t', 'bmp', '-R', rectArg, tmpBmp]
+        await execFileAsync('/usr/sbin/screencapture', bmpArgs)
+        const bmpHeader = readImageHeaderFromFile(tmpBmp, 'image/bmp')
+        if (bmpHeader) {
+          tmpFilePath = tmpBmp
+          imageMime = 'image/bmp'
+          pixelSize = bmpHeader
+        } else {
+          const pngArgs = isSingleDisplay
+            ? ['-x', '-t', 'png', tmpPng]
+            : ['-x', '-t', 'png', '-R', rectArg, tmpPng]
+          await execFileAsync('/usr/sbin/screencapture', pngArgs)
+          const pngHeader = readImageHeaderFromFile(tmpPng, 'image/png')
+          if (pngHeader) {
+            tmpFilePath = tmpPng
+            imageMime = 'image/png'
+            pixelSize = pngHeader
           }
         }
       }
 
-      if (!buf) {
+      if (!tmpFilePath) {
         const sources = await desktopCapturer.getSources({
           types: ['screen'],
           thumbnailSize: {
@@ -790,94 +1181,65 @@ export class ScreenshotService {
           const sz = matched.thumbnail.getSize()
           const bgra = matched.thumbnail.toBitmap()
           if (sz.width > 0 && sz.height > 0 && bgra.length >= sz.width * sz.height * 4) {
-            buf = wrapBgraAsBmp(bgra, sz.width, sz.height)
+            memoryBuffer = wrapBgraAsBmp(bgra, sz.width, sz.height)
             imageMime = 'image/bmp'
             pixelSize = sz
           } else {
-            buf = matched.thumbnail.toPNG()
+            memoryBuffer = matched.thumbnail.toPNG()
             imageMime = 'image/png'
             pixelSize = sz
           }
         }
       }
 
-      if (!buf || buf.length === 0) {
+      if ((!tmpFilePath && (!memoryBuffer || memoryBuffer.length === 0)) || !pixelSize) {
+        if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
         if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+        this.scheduleWarmCaptureIdleDestroy()
         return {
           started: false,
           error: '未能获取屏幕画面，请在「系统设置 → 隐私与安全性 → 屏幕录制」中授权 MarkVault'
         }
       }
 
-      // Fast 0.01ms header size check (skips redundant ~180ms full image decode!)
-      if (!pixelSize) {
-        pixelSize = readImageHeaderSize(buf, imageMime)
-      }
-      if (!pixelSize) {
-        const img = nativeImage.createFromBuffer(buf)
-        if (img.isEmpty()) {
-          if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
-          return { started: false, error: '无法解析屏幕截图画面' }
-        }
-        pixelSize = img.getSize()
+      if (win.isDestroyed()) {
+        if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+        if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+        return { started: false, error: '截图窗口初始化中断，请重试' }
       }
 
       const id = `cap-${Date.now().toString(36)}-${++this.seq}`
       const isMac = process.platform === 'darwin'
 
-      const win = new BrowserWindow({
-        x: Math.round(b.x),
-        y: Math.round(b.y),
-        width: Math.round(b.width),
-        height: Math.round(b.height),
-        show: false,
-        opacity: 0,
-        frame: false,
-        resizable: false,
-        movable: false,
-        minimizable: false,
-        maximizable: false,
-        fullscreenable: false,
-        skipTaskbar: true,
-        hasShadow: false,
-        enableLargerThanScreen: true,
-        alwaysOnTop: true,
-        acceptFirstMouse: true,
-        transparent: isMac,
-        backgroundColor: isMac ? '#00000000' : '#000000',
-        ...(isMac
-          ? { type: 'panel', roundedCorners: false, hiddenInMissionControl: true }
-          : {}),
-        title: 'MarkVault 截图',
-        webPreferences: {
-          preload: this.deps.preloadPath,
-          sandbox: true,
-          contextIsolation: true,
-          nodeIntegration: false
-        }
-      })
-
-      if (!isMac) {
-        win.setMenu(null)
-      }
+      // Pre-settle macOS/Windows final bounds while completely invisible (opacity = 0)
+      // so Frame 1 renders with 100% final windowBounds (eliminates notch/menu-bar shake & handles monitor switches).
+      win.setOpacity(0)
+      win.setIgnoreMouseEvents(true)
       win.setAlwaysOnTop(true, 'screen-saver')
       if (isMac) {
         win.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true
         })
+        if (app.isHidden()) {
+          app.show()
+        }
       }
-
-      // Pre-settle macOS/Windows final bounds while completely invisible (opacity = 0)
-      // so Frame 1 renders with 100% final windowBounds (eliminates the 38px notch/menu-bar screen shake!).
-      win.setIgnoreMouseEvents(true)
+      win.setResizable(true)
       win.setBounds(displayRect, false)
       win.showInactive()
+      const firstBounds = win.getBounds()
+      if (firstBounds.x !== displayRect.x || firstBounds.width !== displayRect.width) {
+        win.setBounds(displayRect, false)
+      }
+      win.setResizable(false)
       const settledWinBounds = win.getBounds()
 
+      retainedTmpFile = tmpFilePath
       const session: ActiveCaptureSession = {
         id,
-        imageBytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength),
+        tmpFilePath,
+        memoryBuffer,
         imageMime,
         displayBounds: displayRect,
         windowBounds: settledWinBounds,
@@ -885,6 +1247,7 @@ export class ScreenshotService {
         pixelHeight: pixelSize.height,
         scaleFactor: sf,
         restoreMainWindow,
+        restoreWidget,
         rendererHydrated: false,
         shown: false,
         fallbackShowTimer: null,
@@ -900,101 +1263,49 @@ export class ScreenshotService {
           !win.isDestroyed()
         ) {
           this.activeCapture.windows = lateWindows
-          if (this.activeCapture.rendererHydrated) {
+          if (this.activeCapture.rendererHydrated || this.warmCaptureReady) {
             win.webContents.send('capture:windows-updated', lateWindows)
           }
         }
       })
 
-      // Wait for renderer canvas to finish painting the frozen screenshot before showing (zero flash/pop!)
-      win.webContents.once('did-finish-load', () => {
-        if (session.shown || win.isDestroyed()) return
-        session.fallbackShowTimer = setTimeout(() => {
-          session.fallbackShowTimer = null
-          if (!session.shown && this.activeCapture?.id === id && !win.isDestroyed()) {
-            this.revealCaptureWindow(id)
-          }
-        }, 1200)
-      })
-
-      // Main-process safety net: Escape (before hydrate or with Shift), Cmd/Ctrl+W, or load crash ALWAYS exits cleanly
-      win.webContents.on('before-input-event', (event, input) => {
-        if (input.type !== 'keyDown') return
-        const isCloseShortcut = (input.meta || input.control) && input.key.toLowerCase() === 'w'
-        const isForceEsc = input.key === 'Escape' && (!session.rendererHydrated || input.shift)
-        if (isCloseShortcut || isForceEsc) {
-          event.preventDefault()
-          this.cancelInteractiveCapture(id)
+      const isWarmReady = this.warmCaptureReady && !win.webContents.isLoading()
+      session.fallbackShowTimer = setTimeout(() => {
+        session.fallbackShowTimer = null
+        if (!session.shown && this.activeCapture?.id === id && !win.isDestroyed()) {
+          this.revealCaptureWindow(id)
         }
-      })
-      win.webContents.on('did-fail-load', () => {
-        this.cancelInteractiveCapture(id)
-      })
-      win.webContents.on('render-process-gone', () => {
-        this.cancelInteractiveCapture(id)
-      })
+      }, isWarmReady ? 900 : 1800)
 
-      win.on('closed', () => {
-        this.unregisterCaptureEscShortcut()
-        if (session.fallbackShowTimer) {
-          clearTimeout(session.fallbackShowTimer)
-          session.fallbackShowTimer = null
-        }
-        if (this.activeCapture?.id === id) {
-          this.activeCapture = null
-        }
-      })
-
-      win.webContents.on('will-navigate', (event) => event.preventDefault())
-      win.webContents.on('will-frame-navigate', (event) => event.preventDefault())
-      win.webContents.on('will-redirect', (event) => event.preventDefault())
-
-      const baseUrl = this.deps.getRendererEntryUrl().split('#', 1)[0]
-      const urlObj = new URL(baseUrl)
-      const params = new URLSearchParams({
-        id,
-        theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
-      })
-      urlObj.hash = `capture?${params.toString()}`
-      void win.loadURL(urlObj.href)
+      if (isWarmReady) {
+        session.rendererHydrated = true
+        win.webContents.send('capture:start-session', this.buildCaptureOverlayPayload(session))
+      }
 
       return { started: true }
     } catch (err) {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) mainWin.show()
+      this.scheduleWarmCaptureIdleDestroy()
       return { started: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
       this.capturing = false
       for (const f of [tmpBmp, tmpPng]) {
-        try {
-          if (fs.existsSync(f)) fs.unlinkSync(f)
-        } catch {
-          // ignore temp cleanup
+        if (f !== retainedTmpFile) {
+          this.cleanupTempFile(f)
         }
       }
     }
   }
 
   getCaptureSession(sessionId?: string): CaptureOverlaySession | null {
+    this.warmCaptureReady = true
     const cur = this.activeCapture
     if (!cur || cur.win.isDestroyed()) return null
     if (sessionId && cur.id !== sessionId) return null
     cur.rendererHydrated = true
     cur.windowBounds = cur.win.getBounds()
-    const payload: CaptureOverlaySession = {
-      id: cur.id,
-      imageBytes: cur.imageBytes ?? undefined,
-      imageMime: cur.imageMime,
-      displayBounds: cur.displayBounds,
-      windowBounds: cur.windowBounds,
-      pixelWidth: cur.pixelWidth,
-      pixelHeight: cur.pixelHeight,
-      scaleFactor: cur.scaleFactor,
-      hasActiveVault: Boolean(this.deps.hasActiveVault?.()),
-      windows: cur.windows
-    }
-    // Release multi-MB raw screen buffer from main-process heap immediately after handing to overlay renderer
-    cur.imageBytes = null
-    return payload
+    return this.buildCaptureOverlayPayload(cur)
   }
 
   revealCaptureWindow(sessionId?: string): PinBounds | null {
@@ -1009,11 +1320,12 @@ export class ScreenshotService {
       cur.shown = true
       // Window was already pre-settled at opacity: 0 — reveal in-place with ZERO bounds jump & ZERO shake!
       cur.win.setIgnoreMouseEvents(false)
+      cur.win.setAlwaysOnTop(true, 'screen-saver')
       cur.win.setOpacity(1)
+      cur.win.moveTop()
       const mainWin = this.deps.getMainWindow()
       const mainAlreadyFocused = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isFocused())
       if (process.platform !== 'darwin') {
-        cur.win.setAlwaysOnTop(true, 'screen-saver')
         cur.win.focus()
       } else if (mainAlreadyFocused) {
         cur.win.focus()
@@ -1052,8 +1364,12 @@ export class ScreenshotService {
       cur.fallbackShowTimer = null
     }
     this.activeCapture = null
-    if (!cur.win.isDestroyed()) {
-      cur.win.destroy()
+    this.cleanupTempFile(cur.tmpFilePath)
+    cur.tmpFilePath = null
+    cur.memoryBuffer = null
+    this.parkCaptureWindow(cur.win)
+    if (cur.restoreWidget) {
+      this.deps.restoreWidgetAfterCapture?.()
     }
     if (cur.restoreMainWindow) {
       const mainWin = this.deps.getMainWindow()
@@ -1071,15 +1387,17 @@ export class ScreenshotService {
     }
     const windowBounds = cur.win.isDestroyed() ? cur.windowBounds : cur.win.getBounds()
     const restoreMainWindow = cur.restoreMainWindow
+    const restoreWidget = cur.restoreWidget
     this.unregisterCaptureEscShortcut()
     if (cur.fallbackShowTimer) {
       clearTimeout(cur.fallbackShowTimer)
       cur.fallbackShowTimer = null
     }
     this.activeCapture = null
-    if (!cur.win.isDestroyed()) {
-      cur.win.destroy()
-    }
+    this.cleanupTempFile(cur.tmpFilePath)
+    cur.tmpFilePath = null
+    cur.memoryBuffer = null
+    this.parkCaptureWindow(cur.win)
 
     const logicalW = Math.max(1, Math.round(input.rect.width))
     const logicalH = Math.max(1, Math.round(input.rect.height))
@@ -1096,6 +1414,7 @@ export class ScreenshotService {
 
     if (input.action === 'copy') {
       const ok = await this.copyDataUrlToClipboard(input.dataUrl)
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (restoreMainWindow) {
         const mainWin = this.deps.getMainWindow()
         if (mainWin && !mainWin.isDestroyed()) mainWin.show()
@@ -1113,11 +1432,13 @@ export class ScreenshotService {
           y: Math.round(windowBounds.y + input.rect.y)
         }
       })
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       return { ok: Boolean(pinned), action: 'pin', pinId: pinned?.id }
     }
 
     if (input.action === 'save') {
       const saved = await this.saveDataUrlAsPng(input.dataUrl)
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (restoreMainWindow) {
         const mainWin = this.deps.getMainWindow()
         if (mainWin && !mainWin.isDestroyed()) mainWin.show()
@@ -1126,6 +1447,7 @@ export class ScreenshotService {
     }
 
     if (input.action === 'insert') {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (!this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) {
         return { ok: false, action: 'insert', error: '请先打开笔记仓库' }
       }
@@ -1139,6 +1461,7 @@ export class ScreenshotService {
     }
 
     if (input.action === 'workbench') {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (this.deps.onEditInWorkbench) {
         this.deps.ensureMainWindow(true)
         this.deps.onEditInWorkbench({
@@ -1150,6 +1473,7 @@ export class ScreenshotService {
       return { ok: true, action: 'workbench' }
     }
 
+    if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
     return { ok: false, action: input.action }
   }
 
@@ -1176,12 +1500,21 @@ export class ScreenshotService {
         mainWin.isVisible()
     )
     const restoreMain = options?.restoreMainAfter ?? shouldHideMain
+    let restoreWidget = false
 
     const tmpFile = path.join(os.tmpdir(), `markvault-shot-${Date.now()}-${++this.seq}.png`)
     try {
+      const widgetHide = this.deps.hideWidgetForCapture?.() ?? {
+        wasVisible: false,
+        shouldRestore: false
+      }
+      restoreWidget = widgetHide.shouldRestore
+
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.hide()
-        await new Promise((r) => setTimeout(r, 180))
+      }
+      if (shouldHideMain || widgetHide.wasVisible) {
+        await new Promise((r) => setTimeout(r, HIDE_SETTLE_DELAY_MS))
       }
 
       if (process.platform === 'darwin') {
@@ -1260,6 +1593,9 @@ export class ScreenshotService {
         if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
       } catch {
         // ignore temp cleanup failure
+      }
+      if (restoreWidget) {
+        this.deps.restoreWidgetAfterCapture?.()
       }
       if (restoreMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.show()
@@ -1837,8 +2173,10 @@ export class ScreenshotService {
   }
 
   destroy(): void {
+    this.destroyed = true
     this.unregisterShortcuts()
     this.cancelInteractiveCapture()
+    this.destroyWarmCaptureWindow()
     this.closeAllPins()
   }
 }

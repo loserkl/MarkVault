@@ -29,12 +29,11 @@ export const ReminderRow = React.memo(function ReminderRow({
     !item.isDone && item.remindAt !== null && item.remindAt > now && item.remindAt - now <= 5 * 60_000
   return (
     <div
-      className={`group mv-widget-reminder flex min-w-0 items-start gap-2 rounded-lg border px-3 py-2 ${
-        overdue ? 'border-danger/25 bg-elevated' : 'border-separator bg-elevated hover:bg-subtle'
+      className={`group mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 ${
+        overdue ? 'border-danger/25 bg-elevated' : 'border-separator bg-window hover:bg-subtle'
       }`}
     >
       <Checkbox
-        round
         className="mt-1"
         aria-label={`${item.isDone ? '恢复' : '完成'}提醒 ${item.title}`}
         checked={item.isDone}
@@ -49,7 +48,7 @@ export const ReminderRow = React.memo(function ReminderRow({
           }`}
           onClick={() => onEdit(item)}
         >
-          <span className="truncate text-body font-medium">{item.title}</span>
+          <span className="min-w-0 break-words text-body font-medium">{item.title}</span>
         </Button>
         {item.detail && (
           <p className="text-caption text-tertiary line-clamp-2 mt-0.5 break-words">{item.detail}</p>
@@ -57,7 +56,7 @@ export const ReminderRow = React.memo(function ReminderRow({
         <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-caption text-tertiary">
           {item.remindAt !== null && (
             <span
-              className={`rounded-full ${
+              className={`rounded-sm ${
                 overdue
                   ? 'bg-danger-soft text-danger px-2 py-0.5'
                   : soon
@@ -83,27 +82,21 @@ export const ReminderRow = React.memo(function ReminderRow({
           {overdue && (
             <div className="inline-flex items-center gap-1">
               <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 15)}>
-                +15分
+                15分后
               </Button>
               <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 60)}>
-                +1时
+                1小时后
               </Button>
             </div>
           )}
+          {!item.isDone && !overdue && (
+            <Button size="xs" variant="plain" className="!h-5 !px-1" title="改为 15 分钟后提醒" disabled={busy} onClick={() => onSnooze(item, 15)}>
+              15分后
+            </Button>
+          )}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-        {!item.isDone && !overdue && (
-          <Button
-            size="xs"
-            variant="plain"
-            title="延后 15 分钟提醒"
-            disabled={busy}
-            onClick={() => onSnooze(item, 15)}
-          >
-            +15m
-          </Button>
-        )}
+      <div className="flex shrink-0 items-center gap-0.5">
         <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
           <Icon as={Pencil} size="sm" />
         </IconButton>

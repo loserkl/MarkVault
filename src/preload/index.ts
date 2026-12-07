@@ -24,6 +24,10 @@ import type {
   GitAuthType,
   GitConfig,
   GitConfigUpdate,
+  GlobalShortcutId,
+  GlobalShortcutPrefix,
+  GlobalShortcutsState,
+  GlobalShortcutUpdatePatch,
   HealthCheckReport,
   ImportProgress,
   ImportResult,
@@ -536,6 +540,19 @@ export const api = {
   closeAllPinWindows: (): Promise<number> => ipcRenderer.invoke('pin:close-all'),
   toggleAllPinWindowsVisible: (): Promise<boolean> =>
     ipcRenderer.invoke('pin:toggle-all-visible'),
+  onCaptureStartSession: (
+    callback: (session: CaptureOverlaySession) => void
+  ): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, session: CaptureOverlaySession) =>
+      callback(session)
+    ipcRenderer.on('capture:start-session', handler)
+    return () => ipcRenderer.removeListener('capture:start-session', handler)
+  },
+  onCaptureReset: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('capture:reset', handler)
+    return () => ipcRenderer.removeListener('capture:reset', handler)
+  },
   onCaptureWindowsUpdated: (
     callback: (windows: CaptureDetectedWindow[]) => void
   ): (() => void) => {
@@ -574,6 +591,33 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, mode: MemoryReleaseMode) => callback(mode)
     ipcRenderer.on('app:memory-trim', handler)
     return () => ipcRenderer.removeListener('app:memory-trim', handler)
+  },
+
+  // Unified System Global Shortcuts
+  getGlobalShortcuts: (): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:get-global'),
+  updateGlobalShortcut: (
+    id: GlobalShortcutId,
+    patch: GlobalShortcutUpdatePatch
+  ): Promise<GlobalShortcutsState> => ipcRenderer.invoke('shortcuts:update-global', id, patch),
+  applyGlobalShortcutPrefix: (prefix: GlobalShortcutPrefix): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:apply-prefix', prefix),
+  resetGlobalShortcuts: (): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:reset-global'),
+  setGlobalShortcutsPaused: (paused: boolean): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:set-paused', paused),
+  triggerGlobalShortcut: (id: GlobalShortcutId): Promise<boolean> =>
+    ipcRenderer.invoke('shortcuts:trigger-global', id),
+  setGlobalShortcutsHighPriority: (enabled: boolean): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:set-high-priority', enabled),
+  reclaimGlobalShortcuts: (): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:reclaim-global'),
+  requestAccessibilityPermission: (): Promise<GlobalShortcutsState> =>
+    ipcRenderer.invoke('shortcuts:request-accessibility'),
+  onGlobalShortcutsChanged: (callback: (state: GlobalShortcutsState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: GlobalShortcutsState) => callback(state)
+    ipcRenderer.on('shortcuts:global-changed', handler)
+    return () => ipcRenderer.removeListener('shortcuts:global-changed', handler)
   }
 }
 

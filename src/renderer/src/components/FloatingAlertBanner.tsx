@@ -45,7 +45,7 @@ export const FloatingAlertBanner: React.FC = () => {
 
   useEffect(() => {
     if (!current || hovered) return
-    const ms = current.kind === 'test' ? 9000 : 20000
+    const ms = current.kind === 'test' || current.kind === 'system' ? 7500 : 20000
     const t = setTimeout(() => {
       void window.api.dismissAlert(current.id)
     }, ms)
@@ -80,13 +80,23 @@ export const FloatingAlertBanner: React.FC = () => {
   }
 
   const Icon =
-    current.kind === 'focus' ? Timer : current.kind === 'test' ? Sparkles : BellRing
+    current.kind === 'focus'
+      ? Timer
+      : current.kind === 'test' || current.kind === 'system'
+        ? Sparkles
+        : BellRing
   const badgeText =
-    current.kind === 'focus' ? '专注完成' : current.kind === 'test' ? '提醒测试' : '日程提醒'
+    current.kind === 'focus'
+      ? '专注完成'
+      : current.kind === 'test'
+        ? '提醒测试'
+        : current.kind === 'system'
+          ? '系统提示'
+          : '日程提醒'
   const badgeStyle =
     current.kind === 'focus'
       ? 'bg-success-soft text-success'
-      : current.kind === 'test'
+      : current.kind === 'test' || current.kind === 'system'
         ? 'bg-accent-soft text-accent'
         : 'bg-danger-soft text-danger'
 

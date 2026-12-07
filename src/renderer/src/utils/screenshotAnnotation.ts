@@ -562,11 +562,21 @@ export function stripDataUrlPrefix(dataUrl: string): string {
 }
 
 const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'OS'])
+const MODIFIER_CODES = new Set([
+  'ShiftLeft',
+  'ShiftRight',
+  'ControlLeft',
+  'ControlRight',
+  'AltLeft',
+  'AltRight',
+  'MetaLeft',
+  'MetaRight'
+])
 
 /**
  * Convert a DOM KeyboardEvent into an Electron globalShortcut accelerator string.
- * Uses `e.code` for letter/digit keys so macOS Option-key symbols (e.g. Option+A -> "å")
- * still record cleanly as "Alt+A".
+ * Uses `e.code` for letter/digit/function keys so macOS Option-key symbols (e.g. Option+A -> "å")
+ * and Chinese IME (e.g. Sogou Pinyin key="Process") still record cleanly as "Alt+A".
  */
 export function keyboardEventToAccelerator(
   e: {
@@ -579,17 +589,21 @@ export function keyboardEventToAccelerator(
   },
   isMac = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
 ): string | null {
-  if (MODIFIER_KEYS.has(e.key)) return null
-
   const code = e.code ?? ''
+  if (MODIFIER_KEYS.has(e.key) || MODIFIER_CODES.has(code)) return null
+
   let mainKey = ''
-  if (/^F([1-9]|1[0-2])$/.test(e.key)) {
+  if (/^F([1-9]|1[0-2])$/.test(code)) {
+    mainKey = code
+  } else if (/^F([1-9]|1[0-2])$/.test(e.key)) {
     mainKey = e.key
   } else if (/^Key[A-Z]$/.test(code)) {
     mainKey = code.slice(3)
   } else if (/^Digit[0-9]$/.test(code)) {
     mainKey = code.slice(5)
-  } else if (code === 'Space' || e.key === ' ') {
+  } else if (/^Numpad[0-9]$/.test(code)) {
+    mainKey = code.slice(6)
+  } else if (code === 'Space' || e.key === ' ' || e.key === '\u00a0') {
     mainKey = 'Space'
   } else if (e.key.length === 1 && /^[a-z0-9]$/i.test(e.key)) {
     mainKey = e.key.toUpperCase()
