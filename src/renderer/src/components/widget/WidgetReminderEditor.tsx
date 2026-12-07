@@ -78,16 +78,19 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
   )
   const [important, setImportant] = useState<boolean>((editingItem?.priority ?? 0) >= 1)
   const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
   const titleRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
-    window.setTimeout(() => titleRef.current?.focus(), 20)
+    const timer = window.setTimeout(() => titleRef.current?.focus(), 20)
+    return () => window.clearTimeout(timer)
   }, [])
 
   const submit = async () => {
     const clean = title.trim()
     if (!clean || saving) return
     setSaving(true)
+    setError('')
     try {
       await onSave({
         title: clean,
@@ -97,6 +100,8 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
         priority: important ? 1 : 0
       })
       onCancel()
+    } catch (error) {
+      setError(`保存失败：${error instanceof Error ? error.message : String(error)}`)
     } finally {
       setSaving(false)
     }
@@ -128,6 +133,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
+        {error && <p role="alert" className="rounded-md border border-danger/20 bg-danger-soft p-2 text-footnote text-danger">{error}</p>}
         <Card className="mv-widget-capture p-2.5 space-y-2.5">
           <TextField
             ref={titleRef}

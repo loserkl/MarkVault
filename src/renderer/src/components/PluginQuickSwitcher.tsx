@@ -47,7 +47,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
     const hasOverflow = overflowPlugins.length > 0
 
     return (
-      <div className="inline-flex items-center p-0.5 rounded-lg bg-subtle gap-0.5 shrink-0 max-w-full overflow-x-auto mv-thin-scroll">
+      <div role="group" aria-label="切换工具" className="mv-plugin-switcher inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-md bg-subtle p-0.5 mv-thin-scroll">
         {quickPills.map((rec) => {
           const isActive = rec.manifest.id === activeId
           const label = rec.manifest.shortName || rec.manifest.name
@@ -59,6 +59,8 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             >
               <Button variant="plain" size="sm"
                 type="button"
+                aria-label={label}
+                aria-pressed={isActive}
                 onClick={() => {
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
@@ -69,7 +71,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 }`}
               >
                 <PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={isActive} />
-                <span className="max-w-[78px] truncate">{label}</span>
+                <span className="mv-plugin-switcher-label max-w-[78px] truncate">{label}</span>
               </Button>
             </Tooltip>
           )
@@ -82,6 +84,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               size="sm"
               type="button"
               aria-label="插件中心"
+              aria-pressed={activeId === 'plugin-center'}
               onClick={() => {
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
@@ -92,7 +95,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               }`}
             >
               <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
-              <span className="hidden lg:inline">插件</span>
+              <span className="mv-plugin-switcher-label">插件</span>
             </Button>
           </Tooltip>
         )}

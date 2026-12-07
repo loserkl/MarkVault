@@ -344,7 +344,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
           <div className="flex items-center justify-between text-caption text-tertiary tabular-nums">
             <span className="inline-flex items-center gap-1 font-medium text-secondary">
               <Cpu className="w-3 h-3" strokeWidth={1.75} />
-              实时趋势（每 3 秒更新）
+              内存趋势（每 5 秒刷新）
             </span>
             <span>
               低 {formatMb(chart.minBytes)} · 峰 {formatMb(chart.peakBytes)}

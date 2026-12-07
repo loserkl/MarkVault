@@ -168,28 +168,28 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="实用工具">
-        {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
-          <RailButton
-            icon={<Camera />}
-            label="截图与贴图"
-            shortcut={shortcut('screenshotPin')}
-            current={false}
-            onClick={() => onOpenPlugin('builtin.screenshot-pin')}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              onOpenPlugin('builtin.screenshot-pin:manager')
-            }}
-          />
-        )}
-        {onOpenPlugin && (
-          <RailButton
-            icon={<Wrench />}
-            label="实用工具"
-            current={false}
-            onClick={() => onOpenPlugin('__last__')}
-          />
-        )}
-        <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="更多与导入" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
+          {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
+            <RailButton
+              icon={<Camera />}
+              label="立即截图"
+              shortcut={shortcut('screenshotPin')}
+              current={false}
+              onClick={() => onOpenPlugin('builtin.screenshot-pin')}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                onOpenPlugin('builtin.screenshot-pin:manager')
+              }}
+            />
+          )}
+          {onOpenPlugin && (
+            <RailButton
+              icon={<Wrench />}
+              label="实用工具"
+              current={false}
+              onClick={() => onOpenPlugin('__last__')}
+            />
+          )}
+          <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="更多与导入" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
         </div>
       </div>
       <div className="mv-rail-spacer" />
@@ -217,7 +217,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         {(onOpenPlugin || onOpenPluginCenter) && <>
           <MenuSeparator />
           <MenuSection title="插件" />
-          {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={<PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5 shrink-0" />} label={rec.manifest.name} shortcut={rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id)} />)}
+          {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={<PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5 shrink-0" />} label={rec.manifest.id === 'builtin.screenshot-pin' ? '管理截图与贴图' : rec.manifest.name} shortcut={rec.manifest.id === 'builtin.screenshot-pin' ? undefined : rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : rec.manifest.id)} />)}
           {onOpenPluginCenter && <MenuItem icon={<Puzzle className="w-4 h-4" />} label="插件中心" shortcut={shortcut('plugins')} onSelect={onOpenPluginCenter} />}
         </>}
         {onToggleWidget && <><MenuSeparator /><MenuSection title="其他" /><MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut={shortcut('widget')} onSelect={onToggleWidget} /></>}

@@ -374,7 +374,7 @@ export const Sheet: React.FC<SheetProps> = ({
               'h-[52px]'
             } shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3`}
           >
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {icon && (
                 <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0">
                   {icon}
@@ -389,7 +389,7 @@ export const Sheet: React.FC<SheetProps> = ({
                 )}
               </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex min-w-0 items-center gap-1.5">
               {headerExtra}
               {maximizable && (
                 <IconButton

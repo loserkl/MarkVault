@@ -211,7 +211,7 @@ export function HomeDashboard({ vaultPath, listVisible, currentNote, isMac = typ
               <p className="mt-1 text-body text-tertiary">{now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })} · {insights?.currentStreak ? `已连续写作 ${insights.currentStreak} 天 🔥` : '今天开始写点什么吧'}</p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="primary" size="md" icon={<Plus size={16}/>} onClick={onCreateNote}>新建笔记</Button>
+              <Button variant="primary" size="md" icon={<Plus size={16}/>} onClick={() => onCreateNote()}>新建笔记</Button>
               <Button size="md" icon={<CalendarDays size={16}/>} onClick={onOpenDaily}>今日日记</Button>
             </div>
           </header>

@@ -96,6 +96,12 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-text-on-ink) 10%, transparent);
 }
 
+.mv-dialog-heading { container: dialog-heading / inline-size; }
+@container dialog-heading (max-width: 680px) {
+  .mv-plugin-switcher .mv-plugin-switcher-label { display: none; }
+  .mv-plugin-switcher button { padding-inline: 7px; }
+}
+
 .mv-ambient-hero {
   background-image: var(--mv-ambient-hero);
 }
