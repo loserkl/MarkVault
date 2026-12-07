@@ -304,7 +304,12 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   return (
     <PluginSheet
       pluginId="builtin.dev-toolbox"
-      onPrimary={() => { if (tab === 'codec') runCodec('encode') }}
+      onPrimary={() => {
+        if (tab === 'codec') runCodec('encode')
+        else if (tab === 'timestamp') void copyText(tsBatchText, '全部转换结果', 'ts-all')
+        else if (tab === 'regex') void copyText(regexResult.matches.join('\n'), '正则提取结果', 'regex-copy')
+        else void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
+      }}
       open={open}
       title="开发工具箱"
       subtitle="时间戳批量转换 · URL/Base64/Unicode 编解码 · 正则测试提取 · 文本 Diff"

@@ -622,17 +622,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
       const mod = e.metaKey || e.ctrlKey
       if (!mod || e.altKey) return
       const lower = e.key.toLowerCase()
-      if (!e.shiftKey && lower === 'f') {
-        e.preventDefault()
-        e.stopPropagation()
-        if (layout === 'tree') setLayout('split')
-        setSourceFindOpen(true)
-        requestAnimationFrame(() => {
-          sourceFindInputRef.current?.focus()
-          sourceFindInputRef.current?.select()
-        })
-        return
-      }
       if (!e.shiftKey && lower === 't') {
         e.preventDefault()
         e.stopPropagation()
@@ -970,7 +959,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     <PluginSheet
       pluginId="builtin.json-workbench"
       onPrimary={() => handleFormat()}
-      onFind={() => setSourceFindOpen(true)}
+      onFind={() => {
+        if (layout === 'tree') setLayout('split')
+        setSourceFindOpen(true)
+        requestAnimationFrame(() => { sourceFindInputRef.current?.focus(); sourceFindInputRef.current?.select() })
+      }}
       open={open}
       title="JSON 工具"
       subtitle="实时格式化、智能修复、去转义与交互式节点树"

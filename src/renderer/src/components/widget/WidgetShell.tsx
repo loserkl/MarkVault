@@ -1,3 +1,4 @@
+import { shortcut } from '../../data/shortcuts'
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Pin, Settings2, Minimize2, Bell } from 'lucide-react'
 import { Button, CloseButton, EmptyState, Icon, IconButton, SegmentedControl, Skeleton } from '../../ui'
@@ -64,11 +65,11 @@ export function WidgetShell() {
   const editable = () =>
     !!document.activeElement?.matches('input, textarea, [contenteditable="true"], button, [role="switch"]')
   useHotkeys([
-    { id: 'write', scope: 'global', run: () => chooseTab('tasks') },
-    { id: 'source', scope: 'global', run: () => chooseTab('memo') },
-    { id: 'read', scope: 'global', run: () => chooseTab('focus') },
+    { id: 'widgetTodo', scope: 'global', run: () => chooseTab('tasks') },
+    { id: 'widgetMemo', scope: 'global', run: () => chooseTab('memo') },
+    { id: 'widgetTimer', scope: 'global', run: () => chooseTab('focus') },
     {
-      id: 'newNote',
+      id: 'widgetAdd',
       scope: 'global',
       run: () => {
         chooseTab('tasks')
@@ -86,7 +87,7 @@ export function WidgetShell() {
     },
     { id: 'widgetPin', scope: 'global', run: () => void togglePinned() },
     {
-      id: 'escapeFocus',
+      id: 'widgetEscape',
       scope: 'global',
       run: () => {
         if (settingsOpen) setSettingsOpen(false)
@@ -123,7 +124,7 @@ export function WidgetShell() {
             <div className="titlebar-no-drag flex items-center gap-0.5 shrink-0">
               <IconButton
                 label={state?.alwaysOnTop ? '取消窗口固定' : '固定窗口'}
-                shortcut="Mod+Shift+P"
+                shortcut={shortcut('widgetPin')}
                 active={state?.alwaysOnTop}
                 onClick={() => void togglePinned()}
               >
@@ -138,7 +139,7 @@ export function WidgetShell() {
               </IconButton>
               <IconButton
                 label="缩成迷你条"
-                shortcut="Mod+Shift+M"
+                shortcut={shortcut('widgetMini')}
                 onClick={() => {
                   setDraft(null)
                   setSettingsOpen(false)

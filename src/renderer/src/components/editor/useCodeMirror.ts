@@ -1,3 +1,4 @@
+import { ViewStateCache } from '../../utils/noteViewState'
 import { useEffect, useRef, useState } from 'react'
 import { Compartment, EditorState } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
@@ -131,6 +132,7 @@ export function useCodeMirror(params: {
   const [tabIndent] = usePref('tabIndent')
   const [autoPair] = usePref('autoPair')
   const [inputOptions] = useState(() => new Compartment())
+  const viewStates = useRef(new ViewStateCache<{ scrollTop: number; anchor: number; head: number }>())
   const viewRef = useRef<EditorView | null>(null)
   const lastEmittedMdRef = useRef<string>(note?.contentMd ?? '')
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
@@ -422,6 +424,12 @@ export function useCodeMirror(params: {
     })
 
     const view = new EditorView({ state, parent: containerRef.current })
+    const remembered = viewStates.current.get(note.id)
+    let restoreFrame = 0
+    if (remembered) {
+      view.dispatch({ selection: { anchor: Math.min(remembered.anchor, state.doc.length), head: Math.min(remembered.head, state.doc.length) } })
+      restoreFrame = requestAnimationFrame(() => { view.scrollDOM.scrollTop = remembered.scrollTop })
+    }
     viewRef.current = view
     lastEmittedMdRef.current = note.contentMd
 
@@ -456,6 +464,8 @@ export function useCodeMirror(params: {
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      cancelAnimationFrame(restoreFrame)
+      viewStates.current.set(note.id, { scrollTop: view.scrollDOM.scrollTop, anchor: view.state.selection.main.anchor, head: view.state.selection.main.head })
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf)
       view.dom.removeEventListener('mousedown', onDomMouseDown)
       window.removeEventListener('mouseup', onWindowMouseUp, true)

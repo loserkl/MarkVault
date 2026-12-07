@@ -1,4 +1,5 @@
-import { FilterChip, SearchField } from '../ui'
+import { FilterChip } from '../ui'
+import { NoteMenuItems } from './NoteMenu'
 import { ViewStateCache } from '../utils/noteViewState'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -111,6 +112,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onCopyWikiLink,
     onSaveAsTemplate,
     onMoveNoteToFolder,
+    onMoveNotePicker,
+    onSetNoteReminder,
     onDropFilesToFolder,
     onDeleteNote,
     onRestoreNote,
@@ -157,8 +160,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [composeMenuOpen, setComposeMenuOpen] = useState(false)
     const [sortMenuOpen, setSortMenuOpen] = useState(false)
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
-    const [moveNotePopup, setMoveNotePopup] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
-    const [folderQuery, setFolderQuery] = useState('')
     const [folderCtxMenu, setFolderCtxMenu] = useState<{
       folder: Folder
       x: number
@@ -459,7 +460,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       } else if (key === 'enter' || key === ' ') {
         event.preventDefault()
         setMultiSelection(multi.clear())
-        onSelectNote(current.id)
+        onSelectNote(current.id, key === 'enter' && !mod)
         if (key === 'enter') onFocusEditor()
       } else if (!isTrashView && (key === 'backspace' || key === 'delete')) {
         event.preventDefault()
@@ -1189,58 +1190,23 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 <MenuItem label="批量删除" danger onSelect={() => void runBatch({type:'delete'})} />
               </>
             ) : (
-              <>
-                <MenuItem label="打开" shortcut={shortcut('listOpen')} onSelect={() => onSelectNote(ctxMenu.note.id)} />
-                <MenuSeparator />
-                <MenuItem
-                  icon={<Pin className="w-4 h-4" strokeWidth={1.75} />}
-                  label={ctxMenu.note.isPinned ? '取消固定' : '固定笔记'}
-                  shortcut={shortcut('listPin')}
-                  onSelect={() => onTogglePin(ctxMenu.note)}
-                />
-                <MenuItem
-                  icon={<Star className="w-4 h-4" strokeWidth={1.75} />}
-                  label={ctxMenu.note.isFavorite ? '取消收藏' : '收藏笔记'}
-                  shortcut={shortcut('listFavorite')}
-                  onSelect={() => onToggleFavorite(ctxMenu.note)}
-                />
-                {onCopyWikiLink && (
-                  <MenuItem
-                    icon={<FileSymlink className="w-4 h-4" strokeWidth={1.75} />}
-                    label="复制双链 [[标题]]"
-                    onSelect={() => onCopyWikiLink(ctxMenu.note)}
-                  />
-                )}
-                <MenuItem
-                  icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
-                  label="创建副本"
-                  onSelect={() => onDuplicateNote(ctxMenu.note.id)}
-                />
-                {onSaveAsTemplate && (
-                  <MenuItem
-                    icon={<BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />}
-                    label="存为我的模板"
-                    onSelect={() => onSaveAsTemplate(ctxMenu.note.id)}
-                  />
-                )}
-                <MenuSeparator />
-                <MenuItem label="移动到…" icon={<FolderIcon size={14}/>} onSelect={() => { setFolderQuery(''); setMoveNotePopup(ctxMenu) }} />
-                <MenuSeparator />
-                <MenuItem
-                  icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}
-                  label="移到废纸篓"
-                  danger
-                  onSelect={() => onDeleteNote(ctxMenu.note)}
-                />
-              </>
+              <NoteMenuItems note={ctxMenu.note} context={{
+                open: () => onSelectNote(ctxMenu.note.id, true),
+                openInTab: () => onSelectNote(ctxMenu.note.id),
+                pin: () => onTogglePin(ctxMenu.note),
+                favorite: () => onToggleFavorite(ctxMenu.note),
+                copyLink: onCopyWikiLink ? () => onCopyWikiLink(ctxMenu.note) : undefined,
+                duplicate: () => onDuplicateNote(ctxMenu.note.id),
+                saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(ctxMenu.note.id) : undefined,
+                move: onMoveNotePicker ? () => {
+                  const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(ctxMenu.note.id)}"]`)
+                  if (row) onMoveNotePicker(ctxMenu.note, row)
+                } : undefined,
+                remind: onSetNoteReminder ? () => onSetNoteReminder(ctxMenu.note.id) : undefined,
+                remove: () => onDeleteNote(ctxMenu.note)
+              }} />
             ))}
         </PortalMenu>
-
-        <Popover label="移动到文件夹" open={!!moveNotePopup} point={moveNotePopup ? {x:moveNotePopup.x,y:moveNotePopup.y} : null} onClose={() => setMoveNotePopup(null)}>
-          <div className="p-1"><SearchField aria-label="搜索文件夹" placeholder="搜索文件夹" value={folderQuery} onValueChange={setFolderQuery} controlSize="sm" /></div>
-          {(!folderQuery || '根目录'.includes(folderQuery)) && <MenuItem label="根目录" checked={!moveNotePopup?.note.folderId} onSelect={() => { if (moveNotePopup) void onMoveNoteToFolder(moveNotePopup.note.id, null) }} />}
-          {folderHierarchy.filter(({pathLabel}) => pathLabel.toLowerCase().includes(folderQuery.toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={moveNotePopup?.note.folderId === folder.id} onSelect={() => { if (moveNotePopup) { expandFolder(folder.id); void onMoveNoteToFolder(moveNotePopup.note.id, folder.id) } }} />)}
-        </Popover>
 
         {/* Portal: Folder Right-Click / More Context Menu */}
         <PortalMenu

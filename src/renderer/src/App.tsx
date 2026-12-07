@@ -65,7 +65,7 @@ import { clearMermaidCache } from './utils/mermaidRenderer'
 import { clearCodeHighlightCache } from './components/editor/codeHighlightPlugin'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { buildFolderHierarchy } from './utils/folders'
-import { formatShortcut, LazyPresence, useConfirm, useToast } from './ui'
+import { formatShortcut, LazyPresence, MenuItem, Popover, SearchField, useConfirm, useToast } from './ui'
 
 // Lazy-load secondary screens & modals so initial startup bundle stays lean
 const WelcomeScreen = lazy(() =>
@@ -204,6 +204,11 @@ export default function App() {
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
   const handleDismissImportProgress = useCallback(() => setImportProgress(null), [])
+  const [movePicker, setMovePicker] = useState<{ note: NoteSummary; anchor: HTMLElement } | null>(null)
+  const [moveQuery, setMoveQuery] = useState('')
+  const openMovePicker = useCallback((note: NoteSummary, anchor: HTMLElement) => {
+    setMoveQuery(''); setMovePicker({ note, anchor })
+  }, [])
   const [emptyingTrash, setEmptyingTrash] = useState(false)
   const emptyingTrashRef = useRef(false)
   const [globalDragOver, setGlobalDragOver] = useState(false)
@@ -248,6 +253,7 @@ export default function App() {
     setHelpOpen(true)
   }, [])
 
+  const moveFolderOptions = useMemo(() => buildFolderHierarchy(folders), [folders])
   const folderNameById = useMemo(() => {
     const map: Record<string, string> = {}
     for (const item of buildFolderHierarchy(folders)) {
@@ -307,6 +313,24 @@ export default function App() {
     return selected
   }, [selectNoteInternal, setMainView])
 
+  const selectNoteInCurrentTab = useCallback(async (id: string) => {
+    const previous = activeNoteRef.current?.id
+    const currentTabs = openTabsRef.current
+    if (!(await selectNote(id))) return false
+    if (!previous || previous === id || getPref('pinnedTabs').includes(previous) || currentTabs.some((tab) => tab.id === id)) return true
+    setOpenTabs((tabs) => {
+      const index = tabs.findIndex((tab) => tab.id === previous)
+      if (index < 0) return tabs
+      const target = tabs.find((tab) => tab.id === id) ?? {
+        id, title: notesRef.current.find((note) => note.id === id)?.title ?? '无标题笔记'
+      }
+      const next = tabs.filter((tab) => tab.id !== previous && tab.id !== id)
+      next.splice(Math.min(index, next.length), 0, target)
+      return next
+    })
+    return true
+  }, [selectNote])
+
   const handleOpenHome = useCallback(() => {
     void flushPendingSave().then((saved) => {
       if (saved) setMainView('home')
@@ -314,6 +338,7 @@ export default function App() {
   }, [flushPendingSave, setMainView])
 
   const focusHintShown = useRef(false)
+  const [focusHint, setFocusHint] = useState(false)
   const toggleFocusMode = useCallback(() => {
     if (!activeNoteRef.current) return
     setMainView('editor')
@@ -322,9 +347,11 @@ export default function App() {
   useEffect(() => {
     if (focusMode && !focusHintShown.current) {
       focusHintShown.current = true
-      toast({ message: '已进入专注模式 · Esc 退出 · 鼠标移到顶部显示工具栏', durationMs: 2000 })
+      setFocusHint(true)
+      const timer = window.setTimeout(() => setFocusHint(false), 2000)
+      return () => { window.clearTimeout(timer); setFocusHint(false) }
     }
-  }, [focusMode, toast])
+  }, [focusMode])
 
   useEffect(() => {
     if (mainView === 'home' || !activeNote) setFocusMode(false)
@@ -511,12 +538,16 @@ export default function App() {
     return false
   }, [])
 
-  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string }) => {
+  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string; copyId?: string; wikiTitle?: string }) => {
     if (!(await flushPendingSave())) return
     const current = selectionRef.current
     const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
     try {
-      const created = await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' })
+      const wiki = options.wikiTitle ? await window.api.openOrCreateNoteByTitle(options.wikiTitle, folderId) : null
+      if (wiki && !wiki.created) { setActiveNote(wiki.note); setMainView('editor'); return }
+      const created = wiki?.note ?? (options.copyId
+        ? await window.api.duplicateNote(options.copyId)
+        : await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' }))
       const tagNames = new Set(options.tags ?? [])
       if (current.type === 'tag') {
         const tag = (await window.api.listTags()).find((item) => item.id === current.tagId)
@@ -532,8 +563,9 @@ export default function App() {
       setMainView('editor')
       await refreshVaultLists()
       setTitleFocusTrigger((value) => value + 1)
-      const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== folderId)
-      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(folderId ? {type:'folder', folderId} : {type:'all'}); setFilterText('') } } })
+      const location = created.folderId
+      const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== location)
+      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(location ? { type: 'folder', folderId: location } : { type: 'all' }); setFilterText('') } } })
     } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
   }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
   const handleCreateNote = useCallback((folderId?: string | null) => createAndOpen({ folderId }), [createAndOpen])
@@ -656,7 +688,7 @@ export default function App() {
   }, [flushPendingSave, refreshVaultLists, refreshSyncStatus, toast, setSelection])
 
   const showUndo = useCallback((label: string, operation: () => Promise<void>) => {
-    const entry = undoStack.current.push({ label, undo: operation, expiresAt: Date.now() + 6000 })
+    const entry = undoStack.current.push({ label, undo: operation, expiresAt: Date.now() + 120_000 })
     toast({ kind: 'info', message: label, durationMs: 6000, action: { label: '撤销', onClick: () => void undoStack.current.undo(entry).catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请重试` })) } })
   }, [toast])
   const captureWorkspace = () => ({ tabs: openTabsRef.current.slice(), pinned: getPref('pinnedTabs'), history: { stack: navHistoryRef.current.stack.slice(), index: navHistoryRef.current.index }, activeId: activeNoteRef.current?.id, selection: selectionRef.current })
@@ -767,11 +799,11 @@ export default function App() {
   )
   const handleOpenGlobalSearch = useCallback(() => setSearchOpen(true), [])
   const handleSelectNoteCb = useCallback((id: string) => void selectNote(id), [selectNote])
-  const handleSelectListNote = useCallback((id: string) => {
-    void selectNote(id).then((selected) => {
+  const handleSelectListNote = useCallback((id: string, reuseTab = false) => {
+    void (reuseTab ? selectNoteInCurrentTab(id) : selectNote(id)).then((selected) => {
       if (selected && window.innerWidth < 860) setSidebarOpen(false)
     })
-  }, [selectNote])
+  }, [selectNote, selectNoteInCurrentTab])
   const handleFocusEditor = useCallback(() => setEditorFocusTrigger((c) => c + 1), [])
   const handleCreateNoteCb = useCallback(
     (folderId?: string | null) => void handleCreateNote(folderId),
@@ -809,9 +841,10 @@ export default function App() {
         setSelection({ type: 'all' })
       }
       await removeFromWorkspace(new Set(deletedNotes.map((note) => note.id)), order)
+      const restoredFolders = new Map<string, string>()
       showUndo('已删除文件夹及其中笔记', async () => {
-        const restoredFolders = new Map<string, string>()
         for (const folder of deletedFolders) {
+          if (restoredFolders.has(folder.id)) continue
           const parentId = folder.parentId ? (restoredFolders.get(folder.parentId) ?? folder.parentId) : null
           const restored = await window.api.createFolder(folder.name, parentId)
           restoredFolders.set(folder.id, restored.id)
@@ -965,17 +998,7 @@ export default function App() {
     if (failures) toast({ kind: 'warning', message: `成功 ${completed.length} 篇，失败 ${failures} 篇。请刷新后重试` })
   }, [flushPendingSave, handleVaultReloaded, setActiveNote, toast, showUndo, refreshVaultLists])
 
-  const handleDuplicateNote = useCallback(
-    async (id: string) => {
-      if (!(await flushPendingSave())) return
-      const copy = await window.api.duplicateNote(id)
-      setActiveNote(copy)
-      await refreshVaultLists()
-      setTitleFocusTrigger((value) => value + 1)
-      toast({ kind: 'success', message: `已创建副本「${copy.title}」` })
-    },
-    [flushPendingSave, setActiveNote, refreshVaultLists, toast]
-  )
+  const handleDuplicateNote = useCallback((id: string) => createAndOpen({ copyId: id, message: '已创建副本' }), [createAndOpen])
   const handleMoveNoteToFolder = useCallback(async (noteId: string, folderId: string | null) => {
     if (!(await flushPendingSave())) return
     try {
@@ -1072,6 +1095,9 @@ export default function App() {
     setDailyHubLinkCurrent(false)
     setDailyHubOpen(true)
   }, [])
+  const handleSetNoteReminder = useCallback((id: string) => {
+    void selectNote(id).then((selected) => { if (selected) { setDailyHubLinkCurrent(true); setDailyHubOpen(true) } })
+  }, [selectNote])
   const handleOpenNoteReminder = useCallback(() => {
     setDailyHubLinkCurrent(true)
     setDailyHubOpen(true)
@@ -1609,11 +1635,18 @@ export default function App() {
         run: handleToggleWidget
       },
       {
+        id: 'reopen-tab', category: '笔记与编辑', label: '重新打开已关闭标签页',
+        description: '恢复最近关闭的笔记标签及位置', keywords: 'reopen tab 重新打开 恢复 标签页',
+        shortcut: formatShortcut(shortcut('tabReopen'), mac), icon: <History size={14} strokeWidth={1.75} />,
+        run: () => void handleReopenTab()
+      },
+      {
         id: 'templates',
         category: '笔记与编辑',
         label: '打开模板配方库',
         description: '预览、使用内置模板新建或插入到当前笔记',
         keywords: 'template 模板 会议 周报 OKR 复盘',
+        shortcut: formatShortcut(shortcut('templates'), mac),
         icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenTemplates
       },
@@ -1797,6 +1830,7 @@ export default function App() {
     handleOpenDailyHub,
     handleToggleWidget,
     handleOpenTemplates,
+    handleReopenTab,
     setViewMode,
     handleSyncNow,
     handleOpenVaultInOs,
@@ -2104,6 +2138,8 @@ export default function App() {
           onCopyWikiLink={handleCopyWikiLinkFromSidebar}
           onSaveAsTemplate={handleSaveAsTemplate}
           onMoveNoteToFolder={handleMoveNoteToFolder}
+          onMoveNotePicker={openMovePicker}
+          onSetNoteReminder={handleSetNoteReminder}
           onDropFilesToFolder={handleDropFilesToFolder}
           onDeleteNote={handleDeleteNoteFromSidebar}
           onRestoreNote={handleRestoreNote}
@@ -2151,13 +2187,8 @@ export default function App() {
           onDirty={markDirty}
           onChangeTitle={handleChangeTitle}
           onChangeContent={handleChangeContent}
-          onChangeFolder={async (fid) => {
-            if (!activeNote) return
-            if (!(await flushPendingSave())) return
-            const updated = await window.api.updateNote(activeNote.id, { folderId: fid })
-            setActiveNote(updated)
-            await refreshVaultLists()
-          }}
+          onChangeFolder={async (id) => { if (activeNote) await handleMoveNoteToFolder(activeNote.id, id) }}
+          onMoveNotePicker={openMovePicker}
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
           onDuplicateNote={handleDuplicateNote}
@@ -2185,7 +2216,16 @@ export default function App() {
               onCloseRightTabs={handleCloseRightTabs}
               onCloseAllTabs={handleCloseAllTabs}
               onCreateNote={handleCreateNoteCb}
-              onCopyWikiLink={(title) => void handleCopyWikiLink(title)}
+              getNoteMenu={(id, anchor) => {
+                const note = activeNote?.id === id ? activeNote : notesRef.current.find((item) => item.id === id)
+                if (!note || note.isDeleted) return null
+                return { note, context: {
+                  open: () => void selectNote(id), pin: () => handleTogglePin(note), favorite: () => handleToggleFavorite(note),
+                  copyLink: () => void handleCopyWikiLink(note.title), duplicate: () => void handleDuplicateNote(id),
+                  saveTemplate: () => void handleSaveAsTemplate(id), move: anchor ? () => openMovePicker(note, anchor) : undefined,
+                  remind: () => handleSetNoteReminder(id), remove: () => void handleDeleteNoteWithUndo(id)
+                } }
+              }}
               onGoBack={handleNavBack}
               onGoForward={handleNavForward}
             />
@@ -2217,16 +2257,7 @@ export default function App() {
             toast({ kind: 'success', message: action === 'delete' ? '已删除冲突副本' : '已保留为独立笔记' })
           }}
           onRestoreNote={handleRestoreNote}
-          onOpenWikiLink={async (title) => {
-            if (!(await flushPendingSave())) return
-            const res = await window.api.openOrCreateNoteByTitle(title, activeNote?.folderId ?? null)
-            setActiveNote(res.note)
-            if (res.created) {
-              clearWikiPreviewCache()
-              await refreshVaultLists()
-              toast({ kind: 'info', message: `已新建双链笔记「${res.note.title}」` })
-            }
-          }}
+          onOpenWikiLink={(title) => createAndOpen({ wikiTitle: title, folderId: activeNote?.folderId ?? getCurrentTargetFolderId() })}
           onOpenHistory={() => {
             void flushPendingSave().then((saved) => { if (saved) setHistoryOpen(true) })
           }}
@@ -2265,6 +2296,13 @@ export default function App() {
         </div>
       </div>
 
+      {focusMode && focusHint && <div role="status" className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-toast rounded-lg bg-hud px-3 py-2 text-footnote text-hud-text shadow-popover mv-animate-in">已进入专注模式 · Esc 退出 · 鼠标移到顶部显示工具栏</div>}
+      <Popover label="移动到文件夹" open={!!movePicker} anchorEl={movePicker?.anchor} widthClass="w-60" onClose={() => setMovePicker(null)}>
+        <div className="p-1"><SearchField aria-label="搜索文件夹" placeholder="搜索文件夹" value={moveQuery} onValueChange={setMoveQuery} controlSize="sm" /></div>
+        {(!moveQuery || '根目录'.includes(moveQuery)) && <MenuItem label="根目录" checked={!movePicker?.note.folderId} onSelect={() => { if (movePicker) void handleMoveNoteToFolder(movePicker.note.id, null) }} />}
+        {moveFolderOptions.filter(({pathLabel}) => pathLabel.toLowerCase().includes(moveQuery.trim().toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={movePicker?.note.folderId === folder.id} onSelect={() => { if (movePicker) void handleMoveNoteToFolder(movePicker.note.id, folder.id) }} />)}
+      </Popover>
+
       <LazyPresence open={searchOpen}>
         <Suspense fallback={null}>
           <QuickSearchModal
@@ -2279,20 +2317,9 @@ export default function App() {
             commands={paletteCommands}
             onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
             onSelectNote={(id, newTab) => {
-              const previous = activeNoteRef.current?.id
-              const priorTabs = openTabsRef.current
-              setSelection({ type: 'tree' }); setFilterText('')
-              void selectNote(id).then((selected) => {
-                if (!selected || newTab || !previous || previous === id || getPref('pinnedTabs').includes(previous) || priorTabs.some((tab) => tab.id === id)) return
-                const index = priorTabs.findIndex((tab) => tab.id === previous)
-                if (index < 0) return
-                setOpenTabs((current) => {
-                  const target = current.find((tab) => tab.id === id)
-                  const next = current.filter((tab) => tab.id !== previous && tab.id !== id)
-                  if (target) next.splice(Math.min(index, next.length), 0, target)
-                  return next
-                })
-              })
+              setSelection({ type: 'tree' })
+              setFilterText('')
+              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id))
             }}
           />
         </Suspense>
@@ -2433,17 +2460,7 @@ export default function App() {
               handleChangeContent(`${curr.contentMd}${mdBlock}`)
               toast({ kind: 'success', message: '已将 SQL 转义结果插入当前笔记' })
             }}
-            onCreateNoteWithText={async (title, mdBlock) => {
-              await flushPendingSave()
-              const created = await window.api.createNote({
-                title,
-                contentMd: mdBlock,
-                folderId: activeNoteRef.current?.folderId ?? null
-              })
-              setActiveNote(created)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: `已另存为笔记「${created.title}」` })
-            }}
+            onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>
@@ -2466,17 +2483,7 @@ export default function App() {
               handleChangeContent(`${curr.contentMd}${mdBlock}`)
               toast({ kind: 'success', message: '已将插件转换结果插入当前笔记' })
             }}
-            onCreateNoteWithText={async (title, mdBlock) => {
-              await flushPendingSave()
-              const created = await window.api.createNote({
-                title,
-                contentMd: mdBlock,
-                folderId: activeNoteRef.current?.folderId ?? null
-              })
-              setActiveNote(created)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: `已另存为笔记「${created.title}」` })
-            }}
+            onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onExportPlugin={(id) => void handleExportPlugin(id)}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
@@ -2534,17 +2541,7 @@ export default function App() {
               handleChangeContent(`${curr.contentMd}${mdBlock}`)
               toast({ kind: 'success', message: '已将 JSON 代码块插入当前笔记' })
             }}
-            onCreateNoteWithJson={async (title, mdBlock) => {
-              await flushPendingSave()
-              const created = await window.api.createNote({
-                title,
-                contentMd: mdBlock,
-                folderId: activeNoteRef.current?.folderId ?? null
-              })
-              setActiveNote(created)
-              await refreshVaultLists()
-              toast({ kind: 'success', message: `已另存为笔记「${created.title}」` })
-            }}
+            onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
             onToast={(message, kind = 'info') => toast({ message, kind })}
           />
         </Suspense>

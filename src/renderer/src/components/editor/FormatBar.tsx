@@ -1,3 +1,4 @@
+import { ToolbarGroup } from '../../ui'
 import React, { useEffect, useRef, useState } from 'react'
 import {
   Undo2,
@@ -131,7 +132,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           <Redo2 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
-        <div className="w-px h-4 bg-separator mx-1 shrink-0" />
+        <ToolbarGroup separated />
 
         <IconButton label="一级标题" active={active?.h1} onClick={() => onToggleHeading(1)}>
           <Heading1 className="w-4 h-4" strokeWidth={1.75} />
@@ -143,7 +144,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           <Heading3 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
-        <div className="w-px h-4 bg-separator mx-1 shrink-0" />
+        <ToolbarGroup separated />
 
         <IconButton label="加粗" shortcut={shortcut('bold')} active={active?.bold} onClick={onToggleBold}>
           <Bold className="w-4 h-4" strokeWidth={1.75} />
@@ -174,7 +175,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           <Code className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
-        <div className="w-px h-4 bg-separator mx-1 shrink-0" />
+        <ToolbarGroup separated />
 
         <IconButton label="引用" active={active?.blockquote} onClick={onToggleBlockquote}>
           <Quote className="w-4 h-4" strokeWidth={1.75} />
@@ -193,12 +194,12 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         >
           <CheckSquare className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
-        <div className="w-px h-4 bg-separator mx-1 shrink-0" />
-        <div className="mv-format-direct-insert flex items-center gap-0.5">
+        <ToolbarGroup separated />
+        <ToolbarGroup className="mv-format-direct-insert">
           <IconButton label="插入表格" onClick={onOpenTableModal}><TableIcon className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           <IconButton label="插入图片" onClick={onPickImage}><ImageIcon className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           <IconButton label="插入代码块" shortcut={shortcut('codeBlock')} onClick={onInsertCodeBlock}><FileCode className="w-4 h-4" strokeWidth={1.75} /></IconButton>
-        </div>
+        </ToolbarGroup>
         <IconButton ref={insertBtnRef} label="插入更多内容块" active={openMenu === 'insert'} aria-expanded={openMenu === 'insert'} onClick={() => setOpenMenu(m => m ? null : 'insert')}>
           <Plus className="mv-format-plus w-4 h-4" strokeWidth={1.75} />
           <MoreHorizontal className="mv-format-more w-4 h-4" strokeWidth={1.75} />

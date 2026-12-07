@@ -1,5 +1,5 @@
 import { TagPill } from '../ui'
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Folder as FolderIcon,
   Plus,
@@ -87,6 +87,7 @@ interface MarkdownEditorProps {
   onChangeTitle: (title: string) => void
   onChangeContent: (contentMd: string) => void
   onChangeFolder: (folderId: string | null) => void
+  onMoveNotePicker?: (note: Note, anchor: HTMLElement) => void
   onTogglePin: (note: Note) => void
   onToggleFavorite: (note: Note) => void
   onDuplicateNote: (noteId: string) => Promise<void>
@@ -144,6 +145,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onChangeTitle,
   onChangeContent,
   onChangeFolder,
+  onMoveNotePicker,
   onTogglePin,
   onToggleFavorite,
   onDuplicateNote,
@@ -285,11 +287,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   )
 
   const titleRef = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (!titleFocusTrigger) return
-    const frame = requestAnimationFrame(() => { titleRef.current?.focus(); titleRef.current?.select() })
-    return () => cancelAnimationFrame(frame)
-  }, [titleFocusTrigger])
+  const handledTitleFocus = useRef(0)
+  useLayoutEffect(() => {
+    if (!titleFocusTrigger || handledTitleFocus.current === titleFocusTrigger) return
+    const focusTitle = () => {
+      const input = titleRef.current ?? document.querySelector<HTMLInputElement>('.mv-document-title')
+      if (!input?.isConnected || input.disabled || !input.getClientRects().length) return false
+      input.focus()
+      input.select()
+      if (document.activeElement !== input) return false
+      handledTitleFocus.current = titleFocusTrigger
+      return true
+    }
+    if (focusTitle()) return
+    const timeout = window.setTimeout(focusTitle, 180)
+    return () => window.clearTimeout(timeout)
+  }, [titleFocusTrigger, note?.id, viewMode])
   useEffect(() => {
     if (!focusTrigger) return
     if (isRichMode) {
@@ -616,7 +629,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
-            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
+            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onMoveNotePicker={onMoveNotePicker} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<div className="h-full bg-window" />}>
                 <AiAssistantPanel embedded note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
@@ -1040,6 +1053,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onSaveAsTemplate={onSaveAsTemplate ? () => void onSaveAsTemplate(note.id) : undefined}
         onOpenNoteReminder={onOpenNoteReminder}
         onDeleteNote={() => void onDeleteNote(note.id)}
+        onCopyNoteLink={onCopyWikiLink ? () => onCopyWikiLink(note.title) : undefined}
+        onMoveNotePicker={onMoveNotePicker ? (anchor) => onMoveNotePicker(note, anchor) : undefined}
       />
 
       <div className="mv-editor-body flex-1 min-h-0 flex overflow-hidden relative">

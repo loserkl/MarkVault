@@ -172,19 +172,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     }
   }, [autoCopyOnPaste, options, onToast])
 
-  useEffect(() => {
-    if (!open) return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
-      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && result.output) {
-        e.preventDefault()
-        void copyText(result.output, '转换结果', 'main')
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, result.output, copyText])
-
   const handleReverse = useCallback(() => {
     const target = rawInput.trim() || result.output.trim()
     if (!target) return
@@ -219,6 +206,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   return (
     <PluginSheet
       pluginId="builtin.sql-escape"
+      onPrimary={() => { if (result.output) void copyText(result.output, '转换结果', 'main') }}
       open={open}
       title="SQL IN / 列转义工具"
       subtitle="从 Excel / TXT 复制一列数据，一键转为可执行 SQL IN、去重、转义单引号与分批查询"

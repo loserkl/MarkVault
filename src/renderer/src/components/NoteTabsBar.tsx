@@ -1,4 +1,6 @@
 import { TabCloseButton } from '../ui'
+import type { NoteSummary } from '@shared/types'
+import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
 import React, { useEffect, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Link2, PanelLeft, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
@@ -28,7 +30,7 @@ interface NoteTabsBarProps {
   onCloseRightTabs?: (noteId: string) => void
   onCloseAllTabs?: () => void
   onCreateNote?: () => void
-  onCopyWikiLink?: (title: string) => void
+  getNoteMenu?: (id: string, anchor?: HTMLElement) => { note: NoteSummary; context: NoteMenuContext } | null
   onGoBack: () => void
   onGoForward: () => void
 }
@@ -57,7 +59,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     onCloseRightTabs,
     onCloseAllTabs,
     onCreateNote,
-    onCopyWikiLink,
+    getNoteMenu,
     onGoBack,
     onGoForward
   }) => {
@@ -73,6 +75,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     const [ctxMenu, setCtxMenu] = useState<{
       tab: OpenNoteTab
       index: number
+      anchor?: HTMLElement
       point: { x: number; y: number }
     } | null>(null)
 
@@ -90,6 +93,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
       return () => observer.disconnect()
     }, [tabs, pinnedTabs])
 
+    const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
     const backShortcut = formatShortcut(shortcut('back'), isMac)
     const forwardShortcut = formatShortcut(shortcut('forward'), isMac)
     const newNoteShortcut = formatShortcut(shortcut('newNote'), isMac)
@@ -153,12 +157,12 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   } else if (e.key === 'Delete') { e.preventDefault(); onCloseTab(t.id) }
                   else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
                     e.preventDefault(); const bounds = e.currentTarget.getBoundingClientRect()
-                    setCtxMenu({ tab: t, index: idx, point: {x:bounds.left, y:bounds.bottom} })
+                    setCtxMenu({ tab: t, index: idx, anchor: e.currentTarget, point: {x:bounds.left, y:bounds.bottom} })
                   }
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault()
-                  setCtxMenu({ tab: t, index: idx, point: { x: e.clientX, y: e.clientY } })
+                  setCtxMenu({ tab: t, index: idx, anchor: e.currentTarget, point: { x: e.clientX, y: e.clientY } })
                 }}
                 draggable
                 data-pinned={pinned}
@@ -284,16 +288,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   onSelect={() => onCloseAllTabs()}
                 />
               )}
-              {onCopyWikiLink && (
-                <>
-                  <MenuSeparator />
-                  <MenuItem
-                    icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    label="复制双链 [[标题]]"
-                    onSelect={() => onCopyWikiLink(ctxMenu.tab.title || '无标题笔记')}
-                  />
-                </>
-              )}
+              {noteMenu && <><MenuSeparator /><NoteMenuItems {...noteMenu} /></>}
             </>
           )}
         </PortalMenu>

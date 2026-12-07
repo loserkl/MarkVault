@@ -438,6 +438,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   return (
     <PluginSheet
       pluginId="center"
+      onPrimary={() => {
+        if (tab === 'create') void handleInstallCustom(true)
+        else if (tab === 'catalog') void loadAllRegistries(registries)
+        else setTab('catalog')
+      }}
+      onFind={() => { setTab('catalog'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[placeholder="搜索插件名称或功能…"]')?.focus()) }}
       open={open}
       title="插件中心"
       subtitle="内置常用开发工具，支持在线插件源、GitHub/Boop 社区 .js 脚本直装与在线 Web 工具接入"

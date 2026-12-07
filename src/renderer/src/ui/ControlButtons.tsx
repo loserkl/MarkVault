@@ -36,7 +36,7 @@ export function TabCloseButton({
         className={`mv-tab-close relative w-5 h-5 shrink-0 rounded-sm flex items-center justify-center text-secondary hover:text-primary hover:bg-subtle ${
           active
             ? 'opacity-100'
-            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
         } ${className}`}
       >
         {dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent" />}
@@ -73,14 +73,14 @@ export function ToolbarGroup({
   separated = false,
   className = ''
 }: {
-  children: React.ReactNode
+  children?: React.ReactNode
   separated?: boolean
   className?: string
 }) {
   return (
     <>
       {separated && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-separator" />}
-      <div className={`flex items-center gap-0.5 ${className}`}>{children}</div>
+      {children && <div className={`flex items-center gap-0.5 ${className}`}>{children}</div>}
     </>
   )
 }

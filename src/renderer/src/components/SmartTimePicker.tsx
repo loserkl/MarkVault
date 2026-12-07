@@ -1,4 +1,4 @@
-import { Button, IconButton } from '../ui'
+import { Button, IconButton, SegmentedControl } from '../ui'
 import React, { useMemo, useState } from 'react'
 import {
   Calendar,
@@ -565,25 +565,8 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
           <Repeat className="w-3 h-3" strokeWidth={2} />
           <span>重复</span>
         </span>
-        <div className="flex-1 grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle">
-          {REPEAT_OPTIONS.map((opt) => (
-            <Button variant="plain" size="sm"
-              key={opt.value}
-              type="button"
-              onClick={() => {
-                setRepeat(opt.value)
-                emitSelection(selectedDay, hour, minute, opt.value)
-              }}
-              className={`h-6 rounded-sm text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
-                repeat === opt.value
-                  ? 'bg-elevated text-primary font-medium shadow-card mv-sheen'
-                  : 'text-secondary hover:text-primary'
-              }`}
-            >
-              {opt.label}
-            </Button>
-          ))}
-        </div>
+        <SegmentedControl label="提醒重复频率" size="sm" fullWidth value={repeat} options={REPEAT_OPTIONS}
+          onChange={(value) => { setRepeat(value); emitSelection(selectedDay, hour, minute, value) }} />
       </div>
 
       {/* 4. Clean Popup Action Footer */}

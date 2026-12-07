@@ -39,10 +39,12 @@ export interface UnifiedSidebarProps {
   onSelectNav: (sel: NavSelection) => void
   onFilterTextChange: (val: string) => void
   onSortByChange: (val: NoteSortBy) => void
-  onSelectNote: (id: string) => void
+  onSelectNote: (id: string, reuseTab?: boolean) => void
   onFocusEditor: () => void
   onCreateNote: (folderId?: string | null) => void
   onOpenTemplates: () => void
+  onMoveNotePicker?: (note: NoteSummary, anchor: HTMLElement) => void
+  onSetNoteReminder?: (id: string) => void
   onImportAny: () => void
   onImportFolder: () => void
   onImportZipFolder?: () => void

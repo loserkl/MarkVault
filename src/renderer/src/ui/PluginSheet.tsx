@@ -1,5 +1,7 @@
 import React from 'react'
 import { Sheet, type SheetProps } from './Sheet'
+import { matchesHotkey } from '../hooks/useHotkeys'
+import { shortcut } from '../data/shortcuts'
 
 export function PluginSheet({
   pluginId,
@@ -19,9 +21,8 @@ export function PluginSheet({
       <div
         className="flex-1 min-h-0 flex flex-col overflow-hidden"
         onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing || !(event.metaKey || event.ctrlKey)) return
-          const operation =
-            event.key === 'Enter' ? onPrimary : event.key.toLowerCase() === 'f' ? onFind : undefined
+          if (event.nativeEvent.isComposing) return
+          const operation = matchesHotkey(event.nativeEvent, shortcut('pluginRun')) ? onPrimary : matchesHotkey(event.nativeEvent, shortcut('find')) ? onFind : undefined
           if (operation && !event.defaultPrevented) {
             event.preventDefault()
             event.stopPropagation()

@@ -1,3 +1,4 @@
+import { FilterChip } from '../ui'
 import { Button } from '../ui'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -1072,7 +1073,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             {QUICK_RECIPES.map((recipe) => {
               const Icon = recipe.icon
               return (
-                <Button variant="secondary" size="xs"
+                <FilterChip
                   key={recipe.id}
                   type="button"
                   onClick={() => handleRecipeClick(recipe)}
@@ -1080,7 +1081,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 >
                   <Icon className="w-3 h-3 opacity-80" strokeWidth={1.75} />
                   <span>{recipe.label}</span>
-                </Button>
+                </FilterChip>
               )
             })}
           </div>

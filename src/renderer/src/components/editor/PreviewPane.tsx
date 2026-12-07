@@ -1,3 +1,4 @@
+import { ViewStateCache } from '../../utils/noteViewState'
 import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
@@ -53,6 +54,13 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     // while keeping note switching and initial mount instantaneous!
     const [renderedMd, setRenderedMd] = useState(note.contentMd)
     const lastNoteIdRef = useRef(note.id)
+    const viewStates = useRef(new ViewStateCache<number>())
+    useEffect(() => {
+      const container = previewRef.current
+      if (!container || isSplit) return
+      const frame = requestAnimationFrame(() => { container.scrollTop = viewStates.current.get(note.id) ?? 0 })
+      return () => { cancelAnimationFrame(frame); viewStates.current.set(note.id, container.scrollTop) }
+    }, [note.id, isSplit, previewRef])
     const scrollSpyLockUntilRef = useRef(0)
     const lastActiveIdxRef = useRef(-1)
 

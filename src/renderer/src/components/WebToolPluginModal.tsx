@@ -55,6 +55,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   return (
     <PluginSheet
       pluginId={plugin.id}
+      onPrimary={() => setReloadKey((value) => value + 1)}
       open={open}
       title={plugin.name}
       subtitle={`${plugin.webUrl} · 在线 Web 工具插件（沙箱内嵌视图）`}

@@ -1,3 +1,4 @@
+import { NoteMenuItems } from '../NoteMenu'
 import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import React, { useRef, useState } from 'react'
@@ -80,6 +81,8 @@ interface EditorHeaderProps {
   onSaveAsTemplate?: () => void
   onOpenNoteReminder?: () => void
   onDeleteNote: () => void
+  onCopyNoteLink?: () => void
+  onMoveNotePicker?: (anchor: HTMLElement) => void
 }
 
 export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
@@ -119,7 +122,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onDuplicateNote,
   onSaveAsTemplate,
   onOpenNoteReminder,
-  onDeleteNote
+  onDeleteNote,
+  onCopyNoteLink,
+  onMoveNotePicker
 }) => {
   const [openMenu, setOpenMenu] = useState<'share' | 'more' | null>(null)
   const shareBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -366,47 +371,15 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           shortcut="Mod+\\"
           onSelect={onToggleSidebar}
         />
-        {!note.isDeleted && (
-          <>
-            <MenuSeparator />
-            <MenuItem
-              icon={<Pin className="w-4 h-4" strokeWidth={1.75} />}
-              label={note.isPinned ? '取消固定' : '固定笔记'}
-              onSelect={onTogglePin}
-            />
-            <MenuItem
-              icon={<Star className="w-4 h-4" strokeWidth={1.75} />}
-              label={note.isFavorite ? '取消收藏' : '加入收藏夹'}
-              onSelect={onToggleFavorite}
-            />
-            <MenuItem
-              icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
-              label="创建副本"
-              onSelect={onDuplicateNote}
-            />
-            {onSaveAsTemplate && (
-              <MenuItem
-                icon={<BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />}
-                label="存为我的模板"
-                onSelect={onSaveAsTemplate}
-              />
-            )}
-            {onOpenNoteReminder && (
-              <MenuItem
-                icon={<BellPlus className="w-4 h-4" strokeWidth={1.75} />}
-                label="为此笔记设提醒"
-                onSelect={onOpenNoteReminder}
-              />
-            )}
-            <MenuSeparator />
-            <MenuItem
-              icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}
-              label="移到废纸篓"
-              danger
-              onSelect={onDeleteNote}
-            />
-          </>
-        )}
+        {!note.isDeleted && <>
+          <MenuSeparator />
+          <NoteMenuItems note={note} context={{
+            pin: onTogglePin, favorite: onToggleFavorite, copyLink: onCopyNoteLink,
+            duplicate: onDuplicateNote, saveTemplate: onSaveAsTemplate, remind: onOpenNoteReminder,
+            move: onMoveNotePicker ? () => { if (moreBtnRef.current) onMoveNotePicker(moreBtnRef.current) } : undefined,
+            remove: onDeleteNote
+          }} />
+        </>}
       </PortalMenu>
     </header>
   )

@@ -976,8 +976,9 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
             setEditing(true)
           }}
           className="mv-keyboard-focus rounded-sm px-1 select-none hover:bg-subtle"
-          dangerouslySetInnerHTML={{ __html: html }}
-        />
+        >
+          <span dangerouslySetInnerHTML={{ __html: html }} />
+        </Button>
       ) : (
         <span className="px-1" dangerouslySetInnerHTML={{ __html: html }} />
       )}

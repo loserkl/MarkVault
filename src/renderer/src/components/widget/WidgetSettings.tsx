@@ -1,3 +1,4 @@
+import { SHORTCUTS } from '../../data/shortcuts'
 import { useEffect, useState } from 'react'
 import { ArrowUpToLine, BellRing, ExternalLink, Settings2 } from 'lucide-react'
 import { Button, Card, DropdownSelect, Icon, Kbd, Switch, TextField } from '../../ui'
@@ -118,18 +119,8 @@ export function WidgetSettings({
         </div>
       </Card>
       <Card title="快捷键" className="mv-widget-capture p-3 space-y-2 text-footnote text-secondary">
-        {[
-          ['切换页签', 'Mod+1 / 2 / 3'],
-          ['快速添加', 'Mod+N'],
-          ['开始 / 暂停', 'Space'],
-          ['迷你条', 'Mod+Shift+M'],
-          ['固定窗口', 'Mod+Shift+P'],
-          ['返回 / 隐藏', 'Esc']
-        ].map(([label, keys]) => (
-          <div key={label} className="flex items-center justify-between gap-1">
-            <span>{label}</span>
-            <Kbd keys={keys} />
-          </div>
+        {SHORTCUTS.filter((item) => item.group === '小工具').map(({id, label, keys}) => (
+          <div key={id} className="flex items-center justify-between gap-1"><span>{label}</span><Kbd keys={keys} /></div>
         ))}
       </Card>
     </div>

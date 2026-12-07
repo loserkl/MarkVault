@@ -1,3 +1,4 @@
+import { shortcut } from '../../data/shortcuts'
 import { Maximize2, Pause, Play, X } from 'lucide-react'
 import { Icon, IconButton, Tooltip } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
@@ -55,7 +56,7 @@ export function WidgetMiniBar({ controller }: { controller: WidgetController }) 
         <IconButton
           size="xs"
           label="展开小工具"
-          shortcut="Mod+Shift+M"
+          shortcut={shortcut('widgetMini')}
           onClick={() => void setCompact(false)}
         >
           <Icon as={Maximize2} size="sm" />
