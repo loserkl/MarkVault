@@ -47,6 +47,8 @@ import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
+import { useHotkeys, isWorkspaceOverlayOpen } from './hooks/useHotkeys'
+import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
 import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
@@ -148,6 +150,7 @@ export default function App() {
   const [draggingSidebar, setDraggingSidebar] = useState(false)
   const beginSidebarResize = useCallback(() => setDraggingSidebar(true), [])
   const [editorFocusTrigger, setEditorFocusTrigger] = useState(0)
+  const [titleFocusTrigger, setTitleFocusTrigger] = useState(0)
 
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
@@ -178,6 +181,10 @@ export default function App() {
     stack: [],
     index: -1
   })
+  const navHistoryRef = useRef(navHistory)
+  navHistoryRef.current = navHistory
+  const undoStack = useRef(new UndoStack())
+  const closedTabs = useRef<Array<{ tab: OpenNoteTab; index: number; pinned: boolean }>>([])
   const [recentNotes, setRecentNotes] = useState<RecentNoteRef[]>([])
   const navigatingHistoryRef = useRef(false)
   const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
@@ -203,6 +210,7 @@ export default function App() {
   const dragDepthRef = useRef(0)
 
   const vaultPath = appConfig?.currentVaultPath ?? null
+  useEffect(() => { undoStack.current.clear(); closedTabs.current = [] }, [vaultPath])
 
   const {
     folders,
@@ -305,22 +313,18 @@ export default function App() {
     })
   }, [flushPendingSave, setMainView])
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (!event.isComposing && !event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === 'Digit0') {
-        event.preventDefault()
-        handleOpenHome()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [handleOpenHome])
-
+  const focusHintShown = useRef(false)
   const toggleFocusMode = useCallback(() => {
     if (!activeNoteRef.current) return
     setMainView('editor')
     setFocusMode((value) => !value)
   }, [setMainView])
+  useEffect(() => {
+    if (focusMode && !focusHintShown.current) {
+      focusHintShown.current = true
+      toast({ message: '已进入专注模式 · Esc 退出 · 鼠标移到顶部显示工具栏', durationMs: 2000 })
+    }
+  }, [focusMode, toast])
 
   useEffect(() => {
     if (mainView === 'home' || !activeNote) setFocusMode(false)
@@ -344,24 +348,6 @@ export default function App() {
       delete workspace.dataset.focusControls
     }
   }, [focusMode])
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented) return
-      const dialogOpen = hasOpenPortalMenu() || !!document.querySelector('[role="dialog"]:not([inert]), .mv-slash-menu, .mv-image-lightbox, [role="listbox"]:not([inert])')
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.shiftKey && event.key === 'Enter' && !dialogOpen) {
-        event.preventDefault()
-        toggleFocusMode()
-      } else if (focusMode && event.key === 'Escape' && !dialogOpen) {
-        const active = document.activeElement
-        if (active?.closest('.mv-rich-code-card textarea, .mv-rich-math-card textarea, .mv-rich-mermaid-card textarea') || active?.matches('input, textarea')) return
-        event.preventDefault()
-        setFocusMode(false)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [focusMode, toggleFocusMode])
 
   // Stable refs prevent callbacks & IPC listeners from churning on every keystroke/note edit
   const activeNoteRef = useRef<Note | null>(activeNote)
@@ -525,75 +511,34 @@ export default function App() {
     return false
   }, [])
 
-  const handleCreateNote = useCallback(
-    async (explicitFolderId?: string | null) => {
-      if (!(await flushPendingSave())) return
-      const folderId =
-        explicitFolderId !== undefined ? explicitFolderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
-      const curSel = selectionRef.current
-      if (curSel.type === 'trash' || curSel.type === 'conflicts') {
-        setSelection({ type: 'tree' })
+  const createAndOpen = useCallback(async (options: { title?: string; contentMd?: string; folderId?: string | null; tags?: string[]; message?: string }) => {
+    if (!(await flushPendingSave())) return
+    const current = selectionRef.current
+    const folderId = options.folderId !== undefined ? options.folderId : getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
+    try {
+      const created = await window.api.createNote({ folderId, title: options.title?.trim() || '无标题笔记', contentMd: options.contentMd ?? '' })
+      const tagNames = new Set(options.tags ?? [])
+      if (current.type === 'tag') {
+        const tag = (await window.api.listTags()).find((item) => item.id === current.tagId)
+        if (tag) tagNames.add(tag.name)
       }
-      const created = await window.api.createNote({
-        folderId,
-        title: '无标题笔记',
-        contentMd: ''
-      })
-      setActiveNote(created)
+      for (const name of tagNames) {
+        try { await window.api.createAndAttachTag(created.id, name) }
+        catch (error) { toast({ kind: 'warning', message: `笔记已创建，添加标签失败：${String(error)}` }) }
+      }
+      const note = tagNames.size ? await window.api.getNote(created.id) : created
+      if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'all' })
+      setActiveNote(note ?? created)
+      setMainView('editor')
       await refreshVaultLists()
-      setEditorFocusTrigger((c) => c + 1)
-    },
-    [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists]
-  )
-
-  const handleCreateNoteWithTitle = useCallback(
-    async (title: string) => {
-      if (!(await flushPendingSave())) return
-      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
-      const curSel = selectionRef.current
-      if (curSel.type === 'trash' || curSel.type === 'conflicts') {
-        setSelection({ type: 'tree' })
-      }
-      const created = await window.api.createNote({
-        folderId,
-        title: title.trim() || '无标题笔记',
-        contentMd: ''
-      })
-      setActiveNote(created)
-      await refreshVaultLists()
-      setEditorFocusTrigger((c) => c + 1)
-      toast({ kind: 'success', message: `已创建笔记「${created.title}」` })
-    },
-    [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
-  )
-
-  const handleCreateFromTemplate = useCallback(
-    async (tpl: NoteTemplate) => {
-      if (!(await flushPendingSave())) return
-      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
-      const curSel = selectionRef.current
-      if (curSel.type === 'trash' || curSel.type === 'conflicts') {
-        setSelection({ type: 'tree' })
-      }
-      const created = await window.api.createNote({
-        folderId,
-        title: tpl.defaultTitle,
-        contentMd: tpl.contentMd
-      })
-      for (const tagName of tpl.tags) {
-        try {
-          await window.api.createAndAttachTag(created.id, tagName)
-        } catch {
-          // ignore
-        }
-      }
-      const loaded = await window.api.getNote(created.id)
-      setActiveNote(loaded)
-      await refreshVaultLists()
-      toast({ kind: 'success', message: `已从「${tpl.name}」创建笔记` })
-    },
-    [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
-  )
+      setTitleFocusTrigger((value) => value + 1)
+      const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== folderId)
+      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(folderId ? {type:'folder', folderId} : {type:'all'}); setFilterText('') } } })
+    } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
+  }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
+  const handleCreateNote = useCallback((folderId?: string | null) => createAndOpen({ folderId }), [createAndOpen])
+  const handleCreateNoteWithTitle = useCallback((title: string) => createAndOpen({ title }), [createAndOpen])
+  const handleCreateFromTemplate = useCallback((tpl: NoteTemplate) => createAndOpen({ title: tpl.defaultTitle, contentMd: tpl.contentMd, tags: tpl.tags, message: `已从「${tpl.name}」创建笔记` }), [createAndOpen])
 
   const handleInsertTemplateToCurrent = useCallback(
     async (tpl: NoteTemplate) => {
@@ -615,25 +560,7 @@ export default function App() {
     [handleChangeContent, refreshVaultLists, toast]
   )
 
-  const handleCreateNoteFromAi = useCallback(
-    async (title: string, contentMd: string) => {
-      if (!(await flushPendingSave())) return
-      const folderId = getPref('newNoteLocation') === 'root' ? null : getCurrentTargetFolderId()
-      const curSel = selectionRef.current
-      if (curSel.type === 'trash' || curSel.type === 'conflicts') {
-        setSelection({ type: 'tree' })
-      }
-      const created = await window.api.createNote({
-        folderId,
-        title: title.trim() || 'AI 写作整理',
-        contentMd
-      })
-      setActiveNote(created)
-      await refreshVaultLists()
-      toast({ kind: 'success', message: `已另存为新笔记「${created.title}」` })
-    },
-    [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, refreshVaultLists, toast]
-  )
+  const handleCreateNoteFromAi = useCallback((title: string, contentMd: string) => createAndOpen({ title: title.trim() || 'AI 写作整理', contentMd, message: '已另存为新笔记' }), [createAndOpen])
 
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')
@@ -644,18 +571,6 @@ export default function App() {
     if (getPref('showInspector') && getPref('inspectorTab') === 'ai') setPref('showInspector', false)
     else handleOpenAiPanel()
   }, [handleOpenAiPanel])
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.isComposing || event.defaultPrevented || !(event.metaKey || event.ctrlKey)) return
-      if (event.altKey && event.code === 'KeyI') {
-        event.preventDefault()
-        setPref('showInspector', !getPref('showInspector'))
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
 
   const handleOpenAiSettings = useCallback(() => {
     openSettings('ai', false)
@@ -725,65 +640,66 @@ export default function App() {
 
   const handleSyncNow = useCallback(async () => {
     if (!(await flushPendingSave())) return
-    const res = await window.api.syncNow()
-    await refreshVaultLists()
-    await refreshSyncStatus()
-
-    if (!res.ok) {
-      toast({ kind: 'error', message: res.message })
-    } else if (res.status === 'conflict_copies') {
-      toast({
-        kind: 'info',
-        message: `有 ${res.mergeReport?.conflictCopiesCreated ?? 1} 篇笔记存在冲突`,
-        action: { label: '查看', onClick: () => setSelection({ type: 'conflicts' }) },
-        durationMs: 6000
-      })
-    } else if (res.status !== 'noop') {
-      toast({ kind: 'success', message: res.message })
+    try {
+      const res = await window.api.syncNow()
+      await refreshVaultLists()
+      await refreshSyncStatus()
+      if (!res.ok) toast({ kind: 'error', message: res.message })
+      else if (res.status === 'conflict_copies') toast({ kind: 'info', message: `有 ${res.mergeReport?.conflictCopiesCreated ?? 1} 篇笔记存在冲突`, action: { label: '查看', onClick: () => setSelection({ type: 'conflicts' }) } })
+      else toast({ kind: 'success', message: res.status === 'noop' ? '已是最新' : res.message })
+      return { ok: res.ok, message: res.status === 'noop' ? '已是最新' : res.message }
+    } catch (error) {
+      const message = `同步失败：${String(error)}，请重试`
+      toast({ kind: 'error', message })
+      return { ok: false, message }
     }
   }, [flushPendingSave, refreshVaultLists, refreshSyncStatus, toast, setSelection])
 
-  const handleDeleteNoteWithUndo = useCallback(
-    async (noteId: string) => {
-      if (!(await flushPendingSave())) return
-      await window.api.deleteNote(noteId)
-      setOpenTabs((prev) => prev.filter((t) => t.id !== noteId))
-      setRecentNotes((prev) => prev.filter((r) => r.id !== noteId))
-      setNavHistory((prev) => {
-        const nextStack = prev.stack.filter((id) => id !== noteId)
-        return {
-          stack: nextStack,
-          index: Math.min(prev.index, nextStack.length - 1)
-        }
+  const showUndo = useCallback((label: string, operation: () => Promise<void>) => {
+    const entry = undoStack.current.push({ label, undo: operation, expiresAt: Date.now() + 6000 })
+    toast({ kind: 'info', message: label, durationMs: 6000, action: { label: '撤销', onClick: () => void undoStack.current.undo(entry).catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请重试` })) } })
+  }, [toast])
+  const captureWorkspace = () => ({ tabs: openTabsRef.current.slice(), pinned: getPref('pinnedTabs'), history: { stack: navHistoryRef.current.stack.slice(), index: navHistoryRef.current.index }, activeId: activeNoteRef.current?.id, selection: selectionRef.current })
+  const visibleOrder = () => Array.from(document.querySelectorAll<HTMLElement>('.mv-library-list [data-note-id]')).map((row) => row.dataset.noteId!).filter(Boolean)
+  const removeFromWorkspace = async (removed: Set<string>, order: string[]) => {
+    setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
+    setRecentNotes((recent) => recent.filter((item) => !removed.has(item.id)))
+    setPinnedTabs((ids) => ids.filter((id) => !removed.has(id)))
+    setNavHistory((prev) => { const stack = prev.stack.filter((id) => !removed.has(id)); return { stack, index: Math.min(prev.index, stack.length - 1) } })
+    await refreshVaultLists()
+    const current = activeNoteRef.current?.id
+    if (current && removed.has(current)) {
+      const next = neighborAfterDelete(order, current, removed)
+      setActiveNote(next ? await window.api.getNote(next) : null)
+    }
+    document.querySelector<HTMLElement>('.mv-library-list')?.focus({ preventScroll: true })
+  }
+  const restoreWorkspace = async (snapshot: ReturnType<typeof captureWorkspace>) => {
+    setOpenTabs((current) => [...snapshot.tabs, ...current.filter((tab) => !snapshot.tabs.some((prior) => prior.id === tab.id))])
+    setPinnedTabs(snapshot.pinned)
+    setNavHistory(snapshot.history)
+    setSelection(snapshot.selection)
+    if (snapshot.activeId) {
+      const restored = await window.api.getNote(snapshot.activeId)
+      if (restored && !restored.isDeleted) { navigatingHistoryRef.current = true; setActiveNote(restored) }
+    }
+    await refreshVaultLists()
+    document.querySelector<HTMLElement>('.mv-library-list')?.focus({ preventScroll: true })
+  }
+
+  const handleDeleteNoteWithUndo = useCallback(async (noteId: string) => {
+    if (!(await flushPendingSave())) return
+    const snapshot = captureWorkspace()
+    const order = visibleOrder()
+    try {
+      if (!await window.api.deleteNote(noteId)) return
+      await removeFromWorkspace(new Set([noteId]), order)
+      showUndo('已移到废纸篓', async () => {
+        if (!await window.api.restoreNote(noteId)) throw new Error('笔记已无法恢复')
+        await restoreWorkspace(snapshot)
       })
-      // Refresh vault lists BEFORE clearing activeNote so auto-select never re-opens the just-deleted note!
-      await refreshVaultLists()
-      if (activeNoteRef.current?.id === noteId) {
-        const nextNote = notesRef.current.find((n) => n.id !== noteId)
-        if (nextNote) {
-          const loaded = await window.api.getNote(nextNote.id)
-          setActiveNote(loaded)
-        } else {
-          setActiveNote(null)
-        }
-      }
-      toast({
-        kind: 'info',
-        message: '已移到废纸篓',
-        action: {
-          label: '撤销',
-          onClick: () => {
-            void window.api.restoreNote(noteId).then(async (restored) => {
-              if (restored) setActiveNote(restored)
-              await refreshVaultLists()
-            })
-          }
-        },
-        durationMs: 5000
-      })
-    },
-    [flushPendingSave, setActiveNote, refreshVaultLists, toast]
-  )
+    } catch (error) { toast({ kind: 'error', message: `删除笔记失败：${String(error)}，请重试` }) }
+  }, [flushPendingSave, refreshVaultLists, setActiveNote, showUndo, toast])
 
   const handleExportNote = useCallback(
     async (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
@@ -882,18 +798,34 @@ export default function App() {
   const handleDeleteFolder = useCallback(
     async (id: string) => {
       if (!(await flushPendingSave())) return
+      const snapshot = captureWorkspace()
+      const deletedFolders = buildFolderHierarchy(foldersRef.current).map(({ folder }) => folder).filter((folder) => isDescendantFolder(folder.id, id))
+      const folderIds = new Set(deletedFolders.map((folder) => folder.id))
+      const deletedNotes = (await window.api.listNotes({})).filter((note) => note.folderId && folderIds.has(note.folderId))
+      const order = visibleOrder()
       await window.api.deleteFolder(id)
       const curSel = selectionRef.current
       if (curSel.type === 'folder' && isDescendantFolder(curSel.folderId, id)) {
         setSelection({ type: 'all' })
       }
-      await refreshVaultLists()
-      const curNote = activeNoteRef.current
-      if (curNote?.folderId && isDescendantFolder(curNote.folderId, id)) {
-        setActiveNote(null)
-      }
+      await removeFromWorkspace(new Set(deletedNotes.map((note) => note.id)), order)
+      showUndo('已删除文件夹及其中笔记', async () => {
+        const restoredFolders = new Map<string, string>()
+        for (const folder of deletedFolders) {
+          const parentId = folder.parentId ? (restoredFolders.get(folder.parentId) ?? folder.parentId) : null
+          const restored = await window.api.createFolder(folder.name, parentId)
+          restoredFolders.set(folder.id, restored.id)
+        }
+        for (const note of deletedNotes) {
+          const restored = await window.api.restoreNote(note.id)
+          if (!restored) throw new Error(`笔记「${note.title}」无法恢复`)
+          await window.api.updateNote(note.id, { folderId: note.folderId ? restoredFolders.get(note.folderId) ?? null : null })
+        }
+        if (snapshot.selection.type === 'folder' && restoredFolders.has(snapshot.selection.folderId)) snapshot.selection = { type: 'folder', folderId: restoredFolders.get(snapshot.selection.folderId)! }
+        await restoreWorkspace(snapshot)
+      })
     },
-    [flushPendingSave, isDescendantFolder, setSelection, refreshVaultLists, setActiveNote]
+    [flushPendingSave, isDescendantFolder, setSelection, refreshVaultLists, setActiveNote, showUndo]
   )
   const handleRenameTag = useCallback(
     async (tagId: string, newName: string, color?: string) => {
@@ -913,18 +845,30 @@ export default function App() {
   )
   const handleDeleteTags = useCallback(async (ids: string[]) => {
     if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
-    const currentTags = ids.length > 1 ? await window.api.listTags() : null
-    const removed: string[] = []
-    for (const id of ids) {
-      if (currentTags && currentTags.find((tag) => tag.id === id)?.noteCount) continue
-      if (await window.api.deleteTag(id)) removed.push(id)
-    }
+    const [currentTags, notes] = await Promise.all([window.api.listTags(), window.api.listNotes({})])
+    const deleted = currentTags.filter((tag) => ids.includes(tag.id) && (ids.length === 1 || !tag.noteCount))
+    const removed = [] as typeof deleted
+    for (const tag of deleted) if (await window.api.deleteTag(tag.id)) removed.push(tag)
     const selected = selectionRef.current
-    if (selected.type === 'tag' && removed.includes(selected.tagId)) setSelection({ type: 'all' })
+    if (selected.type === 'tag' && removed.some((tag) => tag.id === selected.tagId)) setSelection({ type: 'all' })
     await refreshListsRef.current()
     await handleVaultReloaded()
+    if (removed.length) showUndo(removed.length === 1 ? '已删除标签' : `已删除 ${removed.length} 个标签`, async () => {
+      for (const tag of removed) {
+        const associated = notes.filter((note) => note.tags.some((item) => item.id === tag.id))
+        if (associated.length) {
+          for (const note of associated) await window.api.createAndAttachTag(note.id, tag.name, tag.color)
+        } else {
+          const available = (await window.api.listNotes({}))[0]
+          if (!available) throw new Error('当前仓库没有可用于恢复标签的笔记')
+          const created = await window.api.createAndAttachTag(available.id, tag.name, tag.color)
+          await window.api.detachTag(available.id, created.id)
+        }
+      }
+      await refreshListsRef.current(); await handleVaultReloaded()
+    })
     if (removed.length < ids.length) throw new Error(`已删除 ${removed.length} 个标签，部分标签的状态已改变`)
-  }, [flushPendingSave, handleVaultReloaded, setSelection])
+  }, [flushPendingSave, handleVaultReloaded, setSelection, showUndo])
   const handleDeleteTag = useCallback(async (tagId: string) => {
     try {
       await handleDeleteTags([tagId])
@@ -981,6 +925,9 @@ export default function App() {
 
   const handleBatchNotes = useCallback(async (ids: string[], action: NoteBatchAction) => {
     if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
+    const snapshot = captureWorkspace()
+    const order = visibleOrder()
+    const previousFolders = action.type === 'move' ? new Map((await Promise.all(ids.map((id) => window.api.getNote(id)))).filter((note): note is Note => !!note).map((note) => [note.id, note.folderId])) : new Map<string, string | null>()
     const completed: string[] = []
     for (const id of ids) {
       try {
@@ -999,44 +946,24 @@ export default function App() {
       }
     }
 
-    await refreshListsRef.current()
-    if (action.type === 'delete') {
-      const removed = new Set(completed)
-      setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
-      setRecentNotes((recent) => recent.filter((note) => !removed.has(note.id)))
-      setNavHistory((previous) => {
-        const stack = previous.stack.filter((id) => !removed.has(id))
-        return { stack, index: Math.min(previous.index, stack.length - 1) }
+    if (action.type === 'delete' && completed.length) {
+      await removeFromWorkspace(new Set(completed), order)
+      showUndo(`已将 ${completed.length} 篇笔记移到废纸篓`, async () => {
+        for (const id of completed) if (!await window.api.restoreNote(id)) throw new Error('部分笔记无法恢复')
+        await restoreWorkspace(snapshot)
       })
-      if (activeNoteRef.current && removed.has(activeNoteRef.current.id)) setActiveNote(null)
-    } else if (completed.length) {
-      await handleVaultReloaded({ changedNoteIds: completed })
+    } else {
+      await refreshListsRef.current()
+      if (completed.length) await handleVaultReloaded({ changedNoteIds: completed })
+      if (action.type === 'move' && completed.length) showUndo(`已移动 ${completed.length} 篇笔记`, async () => {
+        for (const id of completed) await window.api.updateNote(id, { folderId: previousFolders.get(id) ?? null })
+        await refreshVaultLists(); await handleVaultReloaded({ changedNoteIds: completed })
+      })
+      else if (completed.length && action.type === 'tag') toast({ kind: 'success', message: `已更新 ${completed.length} 篇笔记` })
     }
-
     const failures = ids.length - completed.length
-    toast({
-      kind: failures ? 'warning' : 'success',
-      message: failures ? `成功 ${completed.length} 篇，失败 ${failures} 篇。请刷新后重试`
-        : action.type === 'delete' ? `已将 ${completed.length} 篇笔记移到废纸篓` : `已更新 ${completed.length} 篇笔记`,
-      action: action.type === 'delete' && completed.length ? {
-        label: '撤销',
-        onClick: () => {
-          void (async () => {
-            let restored = 0
-            for (const id of completed) {
-              try {
-                if (await window.api.restoreNote(id)) restored++
-              } catch (error) {
-                console.warn('恢复笔记失败', id, error)
-              }
-            }
-            await refreshListsRef.current()
-            toast({ kind: restored === completed.length ? 'success' : 'warning', message: `已恢复 ${restored} / ${completed.length} 篇笔记` })
-          })().catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}，请刷新后重试` }))
-        }
-      } : undefined
-    })
-  }, [flushPendingSave, handleVaultReloaded, setActiveNote, toast])
+    if (failures) toast({ kind: 'warning', message: `成功 ${completed.length} 篇，失败 ${failures} 篇。请刷新后重试` })
+  }, [flushPendingSave, handleVaultReloaded, setActiveNote, toast, showUndo, refreshVaultLists])
 
   const handleDuplicateNote = useCallback(
     async (id: string) => {
@@ -1044,21 +971,27 @@ export default function App() {
       const copy = await window.api.duplicateNote(id)
       setActiveNote(copy)
       await refreshVaultLists()
+      setTitleFocusTrigger((value) => value + 1)
       toast({ kind: 'success', message: `已创建副本「${copy.title}」` })
     },
     [flushPendingSave, setActiveNote, refreshVaultLists, toast]
   )
-  const handleMoveNoteToFolder = useCallback(
-    async (noteId: string, folderId: string | null) => {
-      if (!(await flushPendingSave())) return
+  const handleMoveNoteToFolder = useCallback(async (noteId: string, folderId: string | null) => {
+    if (!(await flushPendingSave())) return
+    try {
+      const previous = await window.api.getNote(noteId)
+      if (!previous || previous.folderId === folderId) return
       const updated = await window.api.updateNote(noteId, { folderId })
       if (activeNoteRef.current?.id === noteId) setActiveNote(updated)
       await refreshVaultLists()
       const name = foldersRef.current.find((f) => f.id === folderId)?.name || '根目录'
-      toast({ kind: 'success', message: `已移至「${name}」` })
-    },
-    [flushPendingSave, setActiveNote, refreshVaultLists, toast]
-  )
+      showUndo(`已移动到「${name}」`, async () => {
+        const restored = await window.api.updateNote(noteId, { folderId: previous.folderId })
+        if (activeNoteRef.current?.id === noteId) setActiveNote(restored)
+        await refreshVaultLists()
+      })
+    } catch (error) { toast({ kind: 'error', message: `移动笔记失败：${String(error)}，请重试` }) }
+  }, [flushPendingSave, setActiveNote, refreshVaultLists, showUndo, toast])
   const handleDropFilesToFolder = useCallback(
     async (paths: string[], folderId: string | null) => {
       dragDepthRef.current = 0
@@ -1133,7 +1066,7 @@ export default function App() {
     setRecentNotes([])
   }, [flushPendingSave, setActiveNote])
   const handleOpenVaultInOs = useCallback(() => void window.api.openVaultInOs(), [])
-  const handleSyncNowCb = useCallback(() => void handleSyncNow(), [handleSyncNow])
+  const handleSyncNowCb = handleSyncNow
   const handleResumeSync = useCallback(() => void window.api.resumeSync(), [])
   const handleOpenDailyHub = useCallback(() => {
     setDailyHubLinkCurrent(false)
@@ -1494,15 +1427,31 @@ export default function App() {
           setActiveNote((current) => current?.id === noteId ? null : current)
         }
       }
+      closedTabs.current = [...closedTabs.current, { tab: tabs[idx], index: idx, pinned: getPref('pinnedTabs').includes(noteId) }].slice(-10)
       setOpenTabs((prev) => prev.filter((tab) => tab.id !== noteId))
       setPinnedTabs((previous) => previous.filter((id) => id !== noteId))
     },
     [flushPendingSave, selectNote, setActiveNote, setPinnedTabs]
   )
 
+  const handleReopenTab = useCallback(async () => {
+    while (closedTabs.current.length) {
+      const entry = closedTabs.current.pop()!
+      const note = await window.api.getNote(entry.tab.id)
+      if (!note || note.isDeleted) continue
+      if (!(await selectNote(note.id))) { closedTabs.current.push(entry); return }
+      setOpenTabs((tabs) => { const next = tabs.filter((tab) => tab.id !== note.id); next.splice(Math.min(entry.index, next.length), 0, { id: note.id, title: note.title }); return next })
+      if (entry.pinned) setPinnedTabs((ids) => [...new Set([...ids, note.id])])
+      return
+    }
+  }, [selectNote, setPinnedTabs])
+
   const handleCloseOtherTabs = useCallback(
     async (keepNoteId: string) => {
       if (activeNoteRef.current?.id !== keepNoteId && !(await selectNote(keepNoteId))) return
+      const tabs = openTabsRef.current
+      const removed = tabs.flatMap((tab, index) => tab.id !== keepNoteId && !getPref('pinnedTabs').includes(tab.id) ? [{tab, index, pinned:false}] : [])
+      closedTabs.current = [...closedTabs.current, ...removed].slice(-10)
       setOpenTabs((prev) => prev.filter((t) => t.id === keepNoteId || getPref('pinnedTabs').includes(t.id)))
     },
     [selectNote]
@@ -1515,6 +1464,8 @@ export default function App() {
       if (pivot < 0) return
       const activeId = activeNoteRef.current?.id
       if (tabs.findIndex((tab) => tab.id === activeId) > pivot && !(await selectNote(pivotNoteId))) return
+      const removed = tabs.flatMap((tab, index) => index > pivot && !getPref('pinnedTabs').includes(tab.id) ? [{tab, index, pinned:false}] : [])
+      closedTabs.current = [...closedTabs.current, ...removed].slice(-10)
       setOpenTabs((prev) => {
         const idx = prev.findIndex((t) => t.id === pivotNoteId)
         return idx === -1 ? prev : prev.filter((tab, index) => index <= idx || getPref('pinnedTabs').includes(tab.id))
@@ -1525,6 +1476,7 @@ export default function App() {
 
   const handleCloseAllTabs = useCallback(async () => {
     if (!(await flushPendingSave())) return
+    closedTabs.current = [...closedTabs.current, ...openTabsRef.current.map((tab, index) => ({tab, index, pinned: getPref('pinnedTabs').includes(tab.id)}))].slice(-10)
     setOpenTabs([])
     setPinnedTabs([])
     setActiveNote(null)
@@ -1556,87 +1508,6 @@ export default function App() {
     })
   }, [selectNote])
 
-  // Global cross-platform Back/Forward (⌘[/⌘]), Tab Close (⌘W), and Tab Cycle (Ctrl+Tab / Ctrl+Shift+Tab)
-  useEffect(() => {
-    if (!vaultPath) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.isComposing || e.keyCode === 229 ||
-          document.activeElement?.closest('[role="dialog"]')) return
-      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key === 'Tab' && openTabs.length >= 2) {
-        e.preventDefault()
-        const curIdx = openTabs.findIndex((t) => t.id === activeNoteRef.current?.id)
-        const base = curIdx >= 0 ? curIdx : 0
-        const nextIdx = e.shiftKey
-          ? (base - 1 + openTabs.length) % openTabs.length
-          : (base + 1) % openTabs.length
-        const target = openTabs[nextIdx]
-        if (target) void selectNote(target.id)
-        return
-      }
-      const mod = e.metaKey || e.ctrlKey
-      if (mod && !e.altKey && e.shiftKey) {
-        if (e.code === 'BracketLeft' || e.code === 'BracketRight') {
-          if (openTabs.length < 2) return
-          e.preventDefault()
-          const current = openTabs.findIndex((tab) => tab.id === activeNoteRef.current?.id)
-          const offset = e.code === 'BracketLeft' ? -1 : 1
-          void selectNote(openTabs[(Math.max(0, current) + offset + openTabs.length) % openTabs.length].id)
-          return
-        }
-        const lower = e.key.toLowerCase()
-        if (lower === 'j') {
-          e.preventDefault()
-          handleOpenPlugin('builtin.json-workbench')
-          return
-        }
-        if (lower === 'e') {
-          e.preventDefault()
-          handleOpenPlugin('builtin.sql-escape')
-          return
-        }
-        if (lower === 'u') {
-          e.preventDefault()
-          handleOpenPlugin('builtin.dev-toolbox')
-          return
-        }
-        if (lower === 'p') {
-          e.preventDefault()
-          if (pluginCenterOpen) {
-            setPluginCenterOpen(false)
-          } else {
-            handleOpenPluginCenter()
-          }
-          return
-        }
-      }
-      if (!mod || e.altKey || e.shiftKey) return
-      if (e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return
-      if (e.key === '[') {
-        e.preventDefault()
-        handleNavBack()
-      } else if (e.key === ']') {
-        e.preventDefault()
-        handleNavForward()
-      } else if (e.key.toLowerCase() === 'w' && openTabs.length >= 1 && activeNoteRef.current) {
-        e.preventDefault()
-        handleCloseTab(activeNoteRef.current.id)
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [
-    vaultPath,
-    openTabs,
-    pluginCenterOpen,
-    selectNote,
-    handleNavBack,
-    handleNavForward,
-    handleCloseTab,
-    handleOpenPlugin,
-    handleOpenPluginCenter
-  ])
-
-  // Rich Command Palette Actions (⌘K)
   const paletteCommands = useMemo<PaletteCommandItem[]>(() => {
     const mac = appConfig?.platform === 'darwin'
     const items: PaletteCommandItem[] = [
@@ -1980,6 +1851,7 @@ export default function App() {
     })
 
     const unsubMenu = window.api.onMenuAction((action) => {
+      if (isWorkspaceOverlayOpen()) return
       if (action === 'toggle-theme') {
         void window.api.setTheme(isDarkRef.current ? 'light' : 'dark').then(setAppConfig)
         return
@@ -2063,55 +1935,41 @@ export default function App() {
     setViewMode
   ])
 
-  // Fallback global shortcuts (non-macOS where native menu may be hidden; macOS uses Menu accelerators cleanly with zero double-trigger)
-  useEffect(() => {
-    if (!vaultPath || appConfig?.platform === 'darwin') return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return
-      const mod = e.metaKey || e.ctrlKey
-      if (!mod || e.altKey) return
-      const key = e.key.toLowerCase()
-      if (key === 'n' && !e.shiftKey) {
-        e.preventDefault()
-        void handleCreateNote()
-      } else if (key === ',' && !e.shiftKey) {
-        e.preventDefault()
-        openSettings('general', false, false)
-      } else if (key === 'k' && !e.shiftKey) {
-        e.preventDefault()
-        setSearchOpen((v) => !v)
-      } else if (key === 'j' && !e.shiftKey) {
-        e.preventDefault()
-        handleOpenAiPanel()
-      } else if (key === 's' && e.shiftKey) {
-        e.preventDefault()
-        void handleSyncNow()
-      } else if (key === 'd' && e.shiftKey) {
-        e.preventDefault()
-        void handleOpenDailyNote()
-      } else if (key === 't' && e.shiftKey) {
-        e.preventDefault()
-        setDailyHubOpen((v) => !v)
-      } else if (e.key === '\\' && !e.shiftKey) {
-        e.preventDefault()
-        setSidebarOpen((v) => !v)
-      } else if (e.key === '1' && !e.shiftKey) {
-        e.preventDefault()
-        setViewMode('edit')
-      } else if (e.key === '2' && !e.shiftKey) {
-        e.preventDefault()
-        setViewMode('split')
-      } else if (e.key === '3' && !e.shiftKey) {
-        e.preventDefault()
-        setViewMode('preview')
-      } else if (e.key === '/' && !e.shiftKey) {
-        e.preventDefault()
-        setShortcutsOpen(true)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [vaultPath, appConfig?.platform, handleCreateNote, openSettings, handleSyncNow, handleOpenDailyNote, handleOpenAiPanel, setViewMode])
+  const cycleTab = (step: number) => {
+    const tabs = openTabsRef.current
+    if (tabs.length < 2) return
+    const index = tabs.findIndex((tab) => tab.id === activeNoteRef.current?.id)
+    void selectNote(tabs[(Math.max(0, index) + step + tabs.length) % tabs.length].id)
+  }
+  const nonMac = () => appConfig?.platform !== 'darwin'
+  useHotkeys([
+    { id: 'home', scope: 'global', run: handleOpenHome },
+    { id: 'inspector', scope: 'editor', run: () => setPref('showInspector', !getPref('showInspector')) },
+    { id: 'focus', scope: 'editor', run: toggleFocusMode },
+    { id: 'tabCycle', scope: 'tabs', run: () => cycleTab(1) },
+    { id: 'tabCycleReverse', scope: 'tabs', run: () => cycleTab(-1) },
+    { id: 'tabPrev', scope: 'tabs', run: () => cycleTab(-1) },
+    { id: 'tabNext', scope: 'tabs', run: () => cycleTab(1) },
+    { id: 'tabClose', scope: 'tabs', when: () => !!activeNoteRef.current && openTabsRef.current.length > 0, run: () => void handleCloseTab(activeNoteRef.current!.id) },
+    { id: 'tabReopen', scope: 'tabs', run: () => void handleReopenTab() },
+    { id: 'back', scope: 'tabs', run: handleNavBack },
+    { id: 'forward', scope: 'tabs', run: handleNavForward },
+    { id: 'listUndo', scope: 'list', when: () => !!document.activeElement?.closest('.mv-library-list') && !document.activeElement?.matches('input, textarea, [contenteditable]'), run: () => void undoStack.current.undo().catch((error) => toast({ kind: 'error', message: `撤销失败：${String(error)}` })) },
+    { id: 'newNote', scope: 'global', when: nonMac, run: () => void handleCreateNote() },
+    { id: 'settings', scope: 'global', when: nonMac, run: () => openSettings('general') },
+    { id: 'search', scope: 'global', when: nonMac, run: () => setSearchOpen(true) },
+    { id: 'ai', scope: 'editor', when: nonMac, run: handleOpenAiPanel },
+    { id: 'sync', scope: 'global', when: nonMac, run: () => void handleSyncNow() },
+    { id: 'daily', scope: 'global', when: nonMac, run: () => void handleOpenDailyNote() },
+    { id: 'reminders', scope: 'global', when: nonMac, run: () => setDailyHubOpen(true) },
+    { id: 'templates', scope: 'global', when: nonMac, run: handleOpenTemplates },
+    { id: 'list', scope: 'global', when: nonMac, run: toggleSidebar },
+    { id: 'write', scope: 'editor', when: nonMac, run: () => setViewMode('edit') },
+    { id: 'source', scope: 'editor', when: nonMac, run: () => setViewMode('split') },
+    { id: 'read', scope: 'editor', when: nonMac, run: () => setViewMode('preview') },
+    { id: 'shortcuts', scope: 'global', when: nonMac, run: () => setShortcutsOpen(true) },
+    { id: 'escapeFocus', scope: 'editor', when: () => focusMode && !document.activeElement?.matches('input, textarea'), run: () => setFocusMode(false) }
+  ], !!vaultPath)
 
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />
@@ -2402,6 +2260,7 @@ export default function App() {
           onOpenAiSettings={handleOpenAiSettings}
           onCreateNoteFromAi={handleCreateNoteFromAi}
           focusTrigger={editorFocusTrigger}
+          titleFocusTrigger={titleFocusTrigger}
         />
         </div>
       </div>
@@ -2419,10 +2278,21 @@ export default function App() {
             folderNameById={folderNameById}
             commands={paletteCommands}
             onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
-            onSelectNote={(id) => {
-              setSelection({ type: 'tree' })
-              setFilterText('')
-              void selectNote(id)
+            onSelectNote={(id, newTab) => {
+              const previous = activeNoteRef.current?.id
+              const priorTabs = openTabsRef.current
+              setSelection({ type: 'tree' }); setFilterText('')
+              void selectNote(id).then((selected) => {
+                if (!selected || newTab || !previous || previous === id || getPref('pinnedTabs').includes(previous) || priorTabs.some((tab) => tab.id === id)) return
+                const index = priorTabs.findIndex((tab) => tab.id === previous)
+                if (index < 0) return
+                setOpenTabs((current) => {
+                  const target = current.find((tab) => tab.id === id)
+                  const next = current.filter((tab) => tab.id !== previous && tab.id !== id)
+                  if (target) next.splice(Math.min(index, next.length), 0, target)
+                  return next
+                })
+              })
             }}
           />
         </Suspense>

@@ -145,7 +145,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
     const onAncestorScroll = (e: Event) => {
       const target = e.target as Node | null
-      if (target && menuRef.current?.contains(target)) return
+      if (target && (menuRef.current?.contains(target) || menuRef.current?.contains(document.activeElement))) return
       onCloseRef.current()
     }
     const onResize = () => onCloseRef.current()

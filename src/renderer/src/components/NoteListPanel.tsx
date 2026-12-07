@@ -1,5 +1,6 @@
-import { FilterChip } from '../ui'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { FilterChip, SearchField } from '../ui'
+import { ViewStateCache } from '../utils/noteViewState'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   SquarePen,
   ChevronRight,
@@ -148,10 +149,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [renameText, setRenameText] = useState('')
     const [dragOverFolderId, setDragOverFolderId] = useState<string | null>(null)
     const [dragOverRoot, setDragOverRoot] = useState(false)
+    const dragExpandTimer = useRef<number | null>(null)
+    const dragFolder = useRef<string | null>(null)
+    const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
+    useEffect(() => { window.addEventListener('dragend', clearDrag); return () => { window.removeEventListener('dragend', clearDrag); if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current) } }, [clearDrag])
 
     const [composeMenuOpen, setComposeMenuOpen] = useState(false)
     const [sortMenuOpen, setSortMenuOpen] = useState(false)
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
+    const [moveNotePopup, setMoveNotePopup] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
+    const [folderQuery, setFolderQuery] = useState('')
     const [folderCtxMenu, setFolderCtxMenu] = useState<{
       folder: Folder
       x: number
@@ -161,6 +168,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+    const scrollStates = useRef(new ViewStateCache<number>())
+    const listViewKey = JSON.stringify(selection)
+    useLayoutEffect(() => {
+      if (!notesLoading && scrollAreaRef.current) scrollAreaRef.current.scrollTop = scrollStates.current.get(listViewKey) ?? 0
+    }, [listViewKey, notesLoading])
     const [locateRequest, setLocateRequest] = useState(0)
 
     useEffect(() => {
@@ -353,18 +365,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const visibleIds = useMemo(() => visibleOrderedNotes.map((note) => note.id), [visibleOrderedNotes])
     const selectedRows = visibleOrderedNotes.filter((note) => multiSelection.ids.has(note.id))
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
-    useEffect(() => setKeyboardNoteId(null), [selection, selectedNoteId])
+    useEffect(() => setKeyboardNoteId(null), [selection])
 
     const runBatch = async (action: NoteBatchAction, rows = selectedRows) => {
       if (!rows.length || batchLock.current) return
       batchLock.current = true
       try {
-        if (action.type === 'delete' && !await confirm({
-          title: `将 ${rows.length} 篇笔记移到废纸篓？`,
-          message: '之后可以从废纸篓恢复。',
-          confirmText: '移到废纸篓',
-          destructive: true
-        })) return
         setBatchPopup(null)
         setBatchBusy(true)
         await onBatchNotes(rows.map((note) => note.id), action)
@@ -399,8 +405,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const handleFolderDrop = async (e: React.DragEvent, folderId: string | null) => {
       e.preventDefault()
       e.stopPropagation()
-      setDragOverFolderId(null)
-      setDragOverRoot(false)
+      clearDrag()
       const draggedNoteId = e.dataTransfer.getData('application/x-markvault-note')
       if (draggedNoteId) {
         if (selectedRows.length > 1 && multiSelection.ids.has(draggedNoteId)) {
@@ -437,7 +442,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       const index = visibleIds.indexOf(keyboardNoteId ?? selectedNoteId ?? '')
       const current = visibleOrderedNotes[Math.max(index, 0)]
       if (!current) return
-      if (key === 'arrowdown' || key === 'arrowup') {
+      if ((event.shiftKey && key === 'f10') || key === 'contextmenu') {
+        event.preventDefault()
+        const row = scrollAreaRef.current?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(current.id)}"]`)
+        const bounds = row?.getBoundingClientRect()
+        if (bounds) setCtxMenu({ note: current, x: bounds.left + 12, y: bounds.bottom })
+      } else if (key === 'arrowdown' || key === 'arrowup') {
         event.preventDefault()
         const step = key === 'arrowdown' ? 1 : -1
         const next = visibleOrderedNotes[Math.max(0, Math.min(visibleIds.length - 1, index + step))]
@@ -470,6 +480,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       return (
         <div
           key={note.id}
+          id={`mv-note-option-${note.id}`}
+          role="option"
+          aria-selected={isSelected || multiSelection.ids.has(note.id)}
+          data-kb-cursor={(keyboardNoteId ?? selectedNoteId) === note.id || undefined}
           data-note-id={note.id}
           data-selected={isSelected || multiSelection.ids.has(note.id)}
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
@@ -478,6 +492,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           onDragStart={(e) => {
             e.dataTransfer.setData('application/x-markvault-note', note.id)
             e.dataTransfer.effectAllowed = 'move'
+            if (selectedRows.length > 1 && multiSelection.ids.has(note.id)) { const image = document.createElement('div'); image.className = 'mv-drag-count'; image.textContent = `${selectedRows.length} 篇笔记`; document.body.append(image); e.dataTransfer.setDragImage(image, 20, 16); requestAnimationFrame(() => image.remove()) }
           }}
           onClick={(event) => selectRow(event, note.id)}
           onDoubleClick={() => onFocusEditor()}
@@ -576,16 +591,21 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       e.preventDefault()
                       setDragOverFolderId(folder.id)
                       setDragOverRoot(false)
+                      if (dragFolder.current !== folder.id) {
+                        if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current)
+                        dragFolder.current = folder.id
+                        dragExpandTimer.current = window.setTimeout(() => expandFolder(folder.id), 600)
+                      }
                     }}
                     onDragLeave={(e) => {
                       if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                        setDragOverFolderId(null)
+                        clearDrag()
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
                     className={`group h-[34px] px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
                       isDragTarget
-                        ? 'bg-accent-soft ring-1 ring-accent/60 text-primary'
+                        ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'
                     }`}
                   >
@@ -594,6 +614,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       title={folder.name}
                       aria-label={folder.name}
                       aria-expanded={isExp}
+                      onKeyDown={(event) => {
+                        if (!(event.shiftKey && event.key === 'F10') && event.key !== 'ContextMenu') return
+                        event.preventDefault(); event.stopPropagation()
+                        const bounds = event.currentTarget.getBoundingClientRect()
+                        setFolderCtxMenu({ folder, x: bounds.left, y: bounds.bottom })
+                      }}
                       onClick={() => toggleFolderExpand(folder.id)}
                       className="mv-keyboard-focus flex items-center flex-1 min-w-0 gap-1.5 h-full rounded-md text-left"
                     >
@@ -781,8 +807,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           <div
             ref={scrollAreaRef}
             tabIndex={0}
+            role="listbox"
+            aria-label="笔记列表"
+            aria-multiselectable={!isTrashView}
+            aria-activedescendant={keyboardNoteId && visibleIds.includes(keyboardNoteId) ? `mv-note-option-${keyboardNoteId}` : selectedNoteId && visibleIds.includes(selectedNoteId) ? `mv-note-option-${selectedNoteId}` : undefined}
+            onScroll={(event) => { if (!notesLoading) scrollStates.current.set(listViewKey, event.currentTarget.scrollTop) }}
+            onDragOver={(event) => {
+              const bounds = event.currentTarget.getBoundingClientRect()
+              if (event.clientY < bounds.top + 40) event.currentTarget.scrollTop -= 12
+              else if (event.clientY > bounds.bottom - 40) event.currentTarget.scrollTop += 12
+            }}
             onKeyDown={handleListKeyDown}
-            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
+            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 mv-keyboard-focus"
           >
             {showSkeleton ? (
               <div className="space-y-2 px-2 pt-2" aria-label="正在加载笔记" aria-busy="true">
@@ -920,13 +956,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       return (
                         <div key={note.id} className="mv-note-item">
                           <div
-                            data-note-id={note.id}
+                            id={`mv-note-option-${note.id}`}
+          role="option"
+          aria-selected={isSelected || multiSelection.ids.has(note.id)}
+          data-kb-cursor={(keyboardNoteId ?? selectedNoteId) === note.id || undefined}
+          data-note-id={note.id}
                             data-selected={isSelected || multiSelection.ids.has(note.id)}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             draggable={!isTrashView}
                             onDragStart={(e) => {
                               e.dataTransfer.setData('application/x-markvault-note', note.id)
                               e.dataTransfer.effectAllowed = 'move'
+            if (selectedRows.length > 1 && multiSelection.ids.has(note.id)) { const image = document.createElement('div'); image.className = 'mv-drag-count'; image.textContent = `${selectedRows.length} 篇笔记`; document.body.append(image); e.dataTransfer.setDragImage(image, 20, 16); requestAnimationFrame(() => image.remove()) }
                             }}
                             onClick={(event) => selectRow(event, note.id)}
                             onDoubleClick={() => onFocusEditor()}
@@ -1137,16 +1178,30 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 label="放回原处"
                 onSelect={() => onRestoreNote(ctxMenu.note.id)}
               />
+            ) : selectedRows.length > 1 && multiSelection.ids.has(ctxMenu.note.id) ? (
+              <>
+                <MenuSection title={`已选 ${selectedRows.length} 篇`} />
+                <MenuItem label="批量移动" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量移动"]'); if (anchor) setBatchPopup({type:'move', anchor}) }} />
+                <MenuItem label="批量加标签" onSelect={() => { const anchor = document.querySelector<HTMLButtonElement>('.mv-batch-bar button[aria-label="批量加标签"]'); if (anchor) { setBatchTag(''); setBatchPopup({type:'tag', anchor}) } }} />
+                <MenuItem label="批量固定" onSelect={() => void runBatch({ type:'pin', value:selectedRows.some((note) => !note.isPinned) })} />
+                <MenuItem label="批量收藏" onSelect={() => void runBatch({ type:'favorite', value:selectedRows.some((note) => !note.isFavorite) })} />
+                <MenuSeparator />
+                <MenuItem label="批量删除" danger onSelect={() => void runBatch({type:'delete'})} />
+              </>
             ) : (
               <>
+                <MenuItem label="打开" shortcut={shortcut('listOpen')} onSelect={() => onSelectNote(ctxMenu.note.id)} />
+                <MenuSeparator />
                 <MenuItem
                   icon={<Pin className="w-4 h-4" strokeWidth={1.75} />}
-                  label={ctxMenu.note.isPinned ? '取消置顶' : '置顶笔记'}
+                  label={ctxMenu.note.isPinned ? '取消固定' : '固定笔记'}
+                  shortcut={shortcut('listPin')}
                   onSelect={() => onTogglePin(ctxMenu.note)}
                 />
                 <MenuItem
                   icon={<Star className="w-4 h-4" strokeWidth={1.75} />}
-                  label={ctxMenu.note.isFavorite ? '取消收藏' : '加入收藏夹'}
+                  label={ctxMenu.note.isFavorite ? '取消收藏' : '收藏笔记'}
+                  shortcut={shortcut('listFavorite')}
                   onSelect={() => onToggleFavorite(ctxMenu.note)}
                 />
                 {onCopyWikiLink && (
@@ -1168,28 +1223,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     onSelect={() => onSaveAsTemplate(ctxMenu.note.id)}
                   />
                 )}
-                {folderHierarchy.length > 0 && (
-                  <>
-                    <MenuSeparator />
-                    <MenuSection title="移动到文件夹" />
-                    <MenuItem
-                      label="根目录"
-                      checked={!ctxMenu.note.folderId}
-                      onSelect={() => void onMoveNoteToFolder(ctxMenu.note.id, null)}
-                    />
-                    {folderHierarchy.map(({ folder: f, pathLabel }) => (
-                      <MenuItem
-                        key={f.id}
-                        label={pathLabel}
-                        checked={ctxMenu.note.folderId === f.id}
-                        onSelect={() => {
-                          expandFolder(f.id)
-                          void onMoveNoteToFolder(ctxMenu.note.id, f.id)
-                        }}
-                      />
-                    ))}
-                  </>
-                )}
+                <MenuSeparator />
+                <MenuItem label="移动到…" icon={<FolderIcon size={14}/>} onSelect={() => { setFolderQuery(''); setMoveNotePopup(ctxMenu) }} />
                 <MenuSeparator />
                 <MenuItem
                   icon={<Trash2 className="w-4 h-4" strokeWidth={1.75} />}
@@ -1200,6 +1235,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </>
             ))}
         </PortalMenu>
+
+        <Popover label="移动到文件夹" open={!!moveNotePopup} point={moveNotePopup ? {x:moveNotePopup.x,y:moveNotePopup.y} : null} onClose={() => setMoveNotePopup(null)}>
+          <div className="p-1"><SearchField aria-label="搜索文件夹" placeholder="搜索文件夹" value={folderQuery} onValueChange={setFolderQuery} controlSize="sm" /></div>
+          {(!folderQuery || '根目录'.includes(folderQuery)) && <MenuItem label="根目录" checked={!moveNotePopup?.note.folderId} onSelect={() => { if (moveNotePopup) void onMoveNoteToFolder(moveNotePopup.note.id, null) }} />}
+          {folderHierarchy.filter(({pathLabel}) => pathLabel.toLowerCase().includes(folderQuery.toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={moveNotePopup?.note.folderId === folder.id} onSelect={() => { if (moveNotePopup) { expandFolder(folder.id); void onMoveNoteToFolder(moveNotePopup.note.id, folder.id) } }} />)}
+        </Popover>
 
         {/* Portal: Folder Right-Click / More Context Menu */}
         <PortalMenu

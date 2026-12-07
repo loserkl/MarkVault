@@ -371,7 +371,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <MenuSeparator />
             <MenuItem
               icon={<Pin className="w-4 h-4" strokeWidth={1.75} />}
-              label={note.isPinned ? '取消置顶' : '置顶笔记'}
+              label={note.isPinned ? '取消固定' : '固定笔记'}
               onSelect={onTogglePin}
             />
             <MenuItem

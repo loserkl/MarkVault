@@ -8,7 +8,7 @@ import { shortcut } from '../data/shortcuts'
 interface SyncStatusPillProps {
   status: SyncStatus
   compact?: boolean
-  onSyncNow: () => void
+  onSyncNow: () => Promise<{ ok: boolean; message: string } | undefined>
   onResumeSync: () => void
   onOpenSyncSettings: (highlightIssue?: boolean) => void
   onOpenSyncLogs: () => void
@@ -38,6 +38,15 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
   const [nowMs, setNowMs] = useState(Date.now())
   const [logs, setLogs] = useState<SyncLog[]>([])
   const [remote, setRemote] = useState('')
+  const [syncing, setSyncing] = useState(false)
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null)
+  const sync = async () => {
+    if (syncing) return
+    setSyncing(true); setResult(null)
+    try { setResult(await onSyncNow() ?? { ok: false, message: '请先保存当前笔记' }) }
+    catch (error) { setResult({ ok: false, message: String(error) }) }
+    finally { setSyncing(false) }
+  }
   const [failed, setFailed] = useState(false)
   const toast = useToast()
 
@@ -95,8 +104,9 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5 text-body font-semibold"><span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/><span className="truncate">{label}</span></span>
-          <Button size="sm" variant="primary" disabled={status.state === 'syncing'} onClick={() => closeAnd(status.state === 'unconfigured' ? () => onOpenSyncSettings(false) : onSyncNow)}>{status.state === 'unconfigured' ? '去设置' : '立即同步'}</Button>
+          <Button size="sm" variant="primary" loading={syncing || status.state === 'syncing'} onClick={() => status.state === 'unconfigured' ? closeAnd(() => onOpenSyncSettings(false)) : void sync()}>{status.state === 'unconfigured' ? '去设置' : '立即同步'}</Button>
         </div>
+        {result && <div role="status" className={`flex items-center justify-between gap-1 rounded-md p-2 text-caption ${result.ok ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}><span>{result.message}</span>{!result.ok && <Button variant="link" onClick={() => void sync()}>重试</Button>}</div>}
         {status.conflictCount > 0 && <Button variant="danger" size="xs" type="button" className="w-full text-left" onClick={() => closeAnd(() => onOpenConflicts ? onOpenConflicts() : onOpenSyncSettings(true))}><TriangleAlert size={14}/><span className="flex-1">有 {status.conflictCount} 个同步冲突 · 去处理</span><ChevronRight size={13}/></Button>}
         <div className="space-y-1 text-caption text-tertiary">
           <p>上次同步：{status.lastSyncedAt ? formatDateTime(status.lastSyncedAt) : '尚未同步'}</p>

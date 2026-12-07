@@ -329,14 +329,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                           onClick={(e) => {
                             e.stopPropagation()
                             setTagMenuOpen(false)
-                            void confirm({
-                              title: `删除标签「#${tag.name}」？`,
-                              message: '将从所有关联笔记中移除此标签，笔记正文不会受影响。',
-                              confirmText: '删除标签',
-                              destructive: true
-                            }).then((ok) => {
-                              if (ok) void onDeleteTag(tag.id)
-                            })
+                            void onDeleteTag(tag.id)
                           }}
                           className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                         >

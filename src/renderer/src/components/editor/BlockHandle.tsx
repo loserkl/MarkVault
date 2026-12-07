@@ -188,12 +188,12 @@ export function BlockHandle({ editor, disabled }: { editor: Editor | null; disab
     <>
       {rect && current && <div ref={handleRef}
         className="mv-block-handle fixed z-editor-float flex items-center rounded-md bg-window"
-        style={{ left: Math.max(4, rect.left - 40), top: Math.max(86, rect.top + 2) }}
+        style={{ left: Math.max(4, rect.left - 52), top: Math.max(86, rect.top + 2) }}
         onMouseEnter={() => window.clearTimeout(hideTimer.current)}
         onMouseLeave={() => { if (!menu && !drag.current) updateHover(null) }}
         onMouseDown={(event) => { if (!(event.target as Element).closest('[draggable="true"]')) event.preventDefault() }}>
-        <IconButton label="在下方插入内容块" onClick={() => insertAfter(current)}><Plus size={14}/></IconButton>
-        <IconButton label="块操作（可拖动）" draggable className="cursor-grab" onClick={(event) => setMenu({ block: current, anchor: event.currentTarget })}
+        <IconButton size="xs" label="在下方插入内容块" onClick={() => insertAfter(current)}><Plus size={14}/></IconButton>
+        <IconButton size="xs" label="块操作（可拖动）" draggable className="cursor-grab" onClick={(event) => setMenu({ block: current, anchor: event.currentTarget })}
           onDragStart={(event) => {
             if (!isCurrent(current)) { event.preventDefault(); return }
             drag.current = current

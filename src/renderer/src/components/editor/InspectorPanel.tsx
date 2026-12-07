@@ -1,5 +1,5 @@
 import { Checkbox } from '../../ui'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Copy, Link2, X } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
@@ -200,7 +200,7 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
         <Button size="sm" variant="plain" onClick={() => void attempt(() => onDuplicate(note.id))}>创建副本</Button>
         {onSaveTemplate && <Button size="sm" variant="plain" onClick={() => void attempt(() => onSaveTemplate(note.id))}>存为模板</Button>}
         <Button variant="danger" size="sm" type="button" onClick={() => void attempt(async () => {
-          if (await confirm({ title: '移到废纸篓？', message: note.title, confirmText: '移到废纸篓', destructive: true })) await onDelete(note.id)
+          await onDelete(note.id)
         })}>移到废纸篓</Button>
       </div>}
     </div>
@@ -209,8 +209,14 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
 
 export function InspectorPanel(props: InspectorProps) {
   const [tab, setTab] = usePref('inspectorTab')
+  const ref = useRef<HTMLElement>(null)
+  const positions = useRef(new Map<string, number>())
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { const scroll = Array.from(ref.current?.querySelectorAll<HTMLElement>('.overflow-y-auto') ?? []).find((el) => el.getClientRects().length); if (scroll) scroll.scrollTop = positions.current.get(tab) ?? 0 })
+    return () => cancelAnimationFrame(frame)
+  }, [tab])
   return (
-    <aside className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
+    <aside ref={ref} onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
       <div className="flex shrink-0 items-center gap-1 border-b border-separator p-2">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />

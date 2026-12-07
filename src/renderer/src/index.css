@@ -1716,3 +1716,5 @@
 .mv-toast-out { animation: mv-toast-out var(--mv-dur-base) var(--mv-ease-out) both; }
 @media (prefers-reduced-motion: reduce) { .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) both; } }
 .mv-keyboard-focus:not(.mv-button, .mv-icon-button, .mv-tab-close):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 1px; }
+.mv-library-list:focus-within [data-kb-cursor='true'] { box-shadow: inset 0 0 0 2px var(--mv-fill-accent); }
+.mv-drag-count { position: fixed; top: -100px; left: 0; padding: 8px 12px; background: var(--mv-bg-elevated); border: 1px solid var(--mv-separator-strong); border-radius: var(--mv-radius-lg); color: var(--mv-text-primary); box-shadow: var(--mv-shadow-card); }

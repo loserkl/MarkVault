@@ -9,6 +9,7 @@ import React, {
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
+import { ViewStateCache } from '../../utils/noteViewState'
 import { Button, Sheet, TextField } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
@@ -311,6 +312,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     const typewriterModeRef = useRef(typewriterMode)
     const trackActiveHeadingRef = useRef(trackActiveHeading)
     const lastActiveHeadingIdxRef = useRef<number>(-1)
+    const noteViewStates = useRef(new ViewStateCache<{ scrollTop: number; anchor: number; head: number }>())
     const lastEmittedHeadingsRef = useRef<{ noteId: string; items: TocHeading[] }>({
       noteId: '',
       items: []
@@ -1030,6 +1032,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
         hasPendingSerializeRef.current = false
         syncingExternalRef.current = true
         try {
+          if (noteChanged && loadedNoteIdRef.current) {
+            noteViewStates.current.set(loadedNoteIdRef.current, { scrollTop: editorWrapRef.current?.scrollTop ?? 0, anchor: editor.state.selection.anchor, head: editor.state.selection.head })
+          }
           loadedNoteIdRef.current = note.id
           recentEmittedMdRef.current = new Set([note.contentMd])
           lastEmittedMdRef.current = note.contentMd
@@ -1047,8 +1052,15 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                 editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
               )
             }
+            const remembered = noteViewStates.current.get(note.id)
+            if (remembered) {
+              const doc = editor.state.doc
+              const limit = doc.content.size
+              editor.view.dispatch(editor.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(remembered.anchor, limit)), doc.resolve(Math.min(remembered.head, limit)))))
+            }
             if (editorWrapRef.current) {
-              editorWrapRef.current.scrollTop = 0
+              editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0
+              requestAnimationFrame(() => { if (loadedNoteIdRef.current === note.id && editorWrapRef.current) editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0 })
             }
           }
           editor.setEditable(!note.isDeleted, false)
@@ -2211,7 +2223,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-editor-float px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
+                className="fixed z-editor-popover px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
               >
                 <Button variant="plain" size="sm"
                   type="button"

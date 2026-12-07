@@ -54,12 +54,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
   }
 
   const remove = async (items: Tag[]) => {
-    if (pending || !await confirm({
-      title: items.length > 1 ? `删除 ${items.length} 个未使用的标签？` : '删除此标签？',
-      message: '删除标签不会删除笔记。',
-      confirmText: '删除标签',
-      destructive: true
-    })) return
+    if (pending) return
     setPending(true)
     try {
       await onDelete(items.map((tag) => tag.id))

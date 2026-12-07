@@ -120,6 +120,7 @@ interface MarkdownEditorProps {
   onInstallPluginFromFile?: () => void
   tabsBar?: React.ReactNode
   focusTrigger?: number
+  titleFocusTrigger?: number
 }
 
 export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
@@ -175,7 +176,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   onOpenPluginCenter,
   onInstallPluginFromFile,
   tabsBar,
-  focusTrigger
+  focusTrigger,
+  titleFocusTrigger
 }) => {
   // Keep the floating formatting controls visible unless explicitly collapsed.
   const [showFormatBar, setShowFormatBar] = usePref('formatBar')
@@ -282,6 +284,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [isRichMode, note, onChangeContent]
   )
 
+  const titleRef = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (!titleFocusTrigger) return
+    const frame = requestAnimationFrame(() => { titleRef.current?.focus(); titleRef.current?.select() })
+    return () => cancelAnimationFrame(frame)
+  }, [titleFocusTrigger])
   useEffect(() => {
     if (!focusTrigger) return
     if (isRichMode) {
@@ -826,6 +834,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
         <input
           type="text"
+          ref={titleRef}
           aria-label="笔记标题"
           disabled={note.isDeleted}
           value={note.title}
@@ -974,9 +983,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     <main className={`${documentShellClass} flex flex-col`}>
       {tabsBar}
       {focusMode && <div className="mv-focus-strip titlebar-no-drag flex items-center justify-center gap-2 text-footnote">
-        <Button size="sm" variant="plain" onClick={() => setParagraphFocus((value) => !value)} aria-pressed={paragraphFocus} className={paragraphFocus ? 'text-accent bg-accent-soft' : ''} icon={<Focus size={14}/>}>段落聚焦</Button>
-        <Button size="sm" variant="plain" onClick={() => setTypewriterMode((value) => !value)} aria-pressed={typewriterMode} className={typewriterMode ? 'text-accent bg-accent-soft' : ''} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
-        <Button size="sm" variant="plain" onClick={onToggleFocus} icon={<Minimize2 size={14}/>}>退出专注</Button>
+        <Button size="sm" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
+        <Button size="sm" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
+        <Button size="sm" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
       </div>}
       <EditorHeader
         note={note}

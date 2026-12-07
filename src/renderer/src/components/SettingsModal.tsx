@@ -72,7 +72,7 @@ interface SettingsModalProps {
   syncStatus: SyncStatus
   onClose: () => void
   onAppConfigUpdated: (cfg: AppConfig) => void
-  onSyncNow: () => Promise<void>
+  onSyncNow: () => Promise<unknown>
   onPauseSync: () => Promise<void>
   onResumeSync: () => Promise<void>
   onStatsRefresh: () => Promise<void>

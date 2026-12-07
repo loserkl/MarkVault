@@ -34,7 +34,7 @@ export interface RecentNoteRef {
 interface QuickSearchModalProps {
   open: boolean
   onClose: () => void
-  onSelectNote: (noteId: string) => void
+  onSelectNote: (noteId: string, newTab?: boolean) => void
   onCreateNoteWithTitle?: (title: string) => void
   folderNameById?: Record<string, string>
   folders: Folder[]
@@ -280,11 +280,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     }
   }, [noteId, open, wide])
 
-  const execute = (selected: UnifiedRow) => {
+  const execute = (selected: UnifiedRow, newTab = false) => {
     onClose()
     switch (selected.kind) {
       case 'command': rememberPrefItem('recentCommands', selected.cmd.id, 5); selected.cmd.run(); break
-      case 'note': onSelectNote(selected.result.note.id); break
+      case 'note': onSelectNote(selected.result.note.id, newTab); break
       case 'create': onCreateNoteWithTitle?.(selected.title); break
       case 'tag': onSelectTag(selected.tag.id); break
       case 'folder': onSelectFolder(selected.folder.id); break
@@ -316,7 +316,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
     } else if (event.key === 'Enter' && (event.target === inputRef.current || event.metaKey || event.ctrlKey) && row) {
       event.preventDefault()
-      execute(row)
+      execute(row, event.metaKey || event.ctrlKey)
     }
   }
 
@@ -346,7 +346,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {rows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-subtle"
-                onMouseEnter={() => setActiveIndex(index)} onFocus={() => setActiveIndex(index)} onClick={() => execute(item)}>
+                onMouseEnter={() => setActiveIndex(index)} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
                 <span className="shrink-0 text-accent">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={16}/> : item.kind === 'tag' ? <TagIcon size={16}/> : item.kind === 'create' ? <FilePlus2 size={16}/> : <FileText size={16}/>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>

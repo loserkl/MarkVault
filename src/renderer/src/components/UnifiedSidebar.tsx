@@ -64,7 +64,7 @@ export interface UnifiedSidebarProps {
   emptyingTrash?: boolean
   onSwitchVault: () => void
   onOpenVaultInOs: () => void
-  onSyncNow: () => void
+  onSyncNow: () => Promise<{ ok: boolean; message: string } | undefined>
   onResumeSync: () => void
   onOpenSyncLogs?: () => void
   onOpenHelp?: () => void

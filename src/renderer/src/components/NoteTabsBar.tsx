@@ -139,13 +139,22 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 key={t.id}
                 ref={active ? activeTabRef : null}
                 role="tab"
-                tabIndex={0}
+                tabIndex={active || (!activeNoteId && idx === 0) ? 0 : -1}
                 aria-selected={active}
                 onClick={() => onSelectTab(t.id)}
                 onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return
-                  e.preventDefault()
-                  onSelectTab(t.id)
+                  if (e.target !== e.currentTarget) return
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectTab(t.id) }
+                  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+                    e.preventDefault()
+                    const target = (idx + (e.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length
+                    onSelectTab(tabs[target].id)
+                    stripRef.current?.querySelectorAll<HTMLElement>('[role="tab"]')[target]?.focus()
+                  } else if (e.key === 'Delete') { e.preventDefault(); onCloseTab(t.id) }
+                  else if ((e.shiftKey && e.key === 'F10') || e.key === 'ContextMenu') {
+                    e.preventDefault(); const bounds = e.currentTarget.getBoundingClientRect()
+                    setCtxMenu({ tab: t, index: idx, point: {x:bounds.left, y:bounds.bottom} })
+                  }
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault()

@@ -1391,7 +1391,7 @@ function buildAppMenu(): void {
         },
         {
           label: '日程与提醒',
-          accelerator: 'CmdOrCtrl+Shift+T',
+          accelerator: 'CmdOrCtrl+Alt+D',
           click: () => sendToRenderer('menu:action', 'open-daily-hub')
         },
         {
@@ -1401,6 +1401,7 @@ function buildAppMenu(): void {
         },
         {
           label: '从模板新建…',
+          accelerator: 'CmdOrCtrl+Alt+T',
           click: () => sendToRenderer('menu:action', 'new-from-template')
         },
         {
@@ -1498,7 +1499,7 @@ function buildAppMenu(): void {
           click: () => sendToRenderer('menu:action', 'toggle-theme')
         },
         { type: 'separator' },
-        { role: 'resetZoom', label: '实际大小' },
+        { role: 'resetZoom', label: '实际大小', accelerator: 'CmdOrCtrl+Shift+0' },
         { role: 'zoomIn', label: '放大' },
         { role: 'zoomOut', label: '缩小' },
         { type: 'separator' },
