@@ -92,7 +92,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
   )
 
   return (
-    <Sheet open={open} side="right" title="标签管理" widthClass="max-w-[420px]" heightClass="h-full" onClose={onClose}>
+    <Sheet open={open} side="right" title="标签管理" size="sm" heightClass="h-full" onClose={onClose}>
       <div className="flex items-center gap-2 border-b border-separator p-3">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-subtle px-2 py-1.5 text-tertiary">
           <Search size={14} /><input className="min-w-0 flex-1 bg-transparent text-body text-primary outline-none" aria-label="搜索标签" placeholder="搜索标签" value={query} onChange={(event) => setQuery(event.target.value)} />

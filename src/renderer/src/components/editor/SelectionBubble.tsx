@@ -98,7 +98,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-editor-popover px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-editor-popover px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-hairline flex items-center gap-0.5 select-none mv-animate-in"
     >
       {aiMode && onAiAction ? (
         <>

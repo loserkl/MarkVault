@@ -84,7 +84,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-sticky px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-sm text-footnote transition-colors duration-150 select-none active:scale-[0.97] ${
+            className={`mv-keyboard-focus relative z-sticky px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-sm text-footnote transition-colors duration-[var(--mv-dur-fast)] select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active

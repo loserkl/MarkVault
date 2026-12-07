@@ -135,7 +135,7 @@ export const TableBuilderModal: React.FC<TableBuilderModalProps> = ({
       title={initialMarkdown ? '编辑表格' : '插入表格'}
       subtitle="填写单元格，生成标准 Markdown 表格"
       icon={<TableIcon className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-2xl"
+      size="md"
       onClose={onClose}
       footer={
         <>

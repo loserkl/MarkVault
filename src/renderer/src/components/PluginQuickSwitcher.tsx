@@ -154,7 +154,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             <span className="text-caption tabular-nums opacity-80">+{enabledPlugins.length - quickPills.length}</span>
           )}
           <ChevronDown
-            className={`w-3 h-3 opacity-75 transition-transform duration-150 ${menuOpen ? 'rotate-180' : ''}`}
+            className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuOpen ? 'rotate-180' : ''}`}
             strokeWidth={2}
           />
         </Button>

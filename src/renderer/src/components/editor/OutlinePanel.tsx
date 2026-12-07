@@ -289,7 +289,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
           {/* Hairline Reading Progress Indicator */}
           <div className="h-[1.5px] w-full bg-separator/50 overflow-hidden">
             <div
-              className="h-full bg-accent/80 transition-[width] duration-200 ease-out"
+              className="h-full bg-accent/80 transition-[width] duration-[var(--mv-dur-base)] ease-out"
               style={{ width: `${progressPct}%` }}
             />
           </div>

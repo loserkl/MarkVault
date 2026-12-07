@@ -170,7 +170,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
   }, [open, anchorEl, dialogLabel])
 
-  const { present } = usePresence(open, 145)
+  const { present } = usePresence(open, 180)
 
   if (!present) return null
 

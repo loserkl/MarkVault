@@ -144,7 +144,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           <span className="truncate">{selected ? selected.label : placeholder}</span>
         </span>
         <ChevronDown
-          className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-150 ${
+          className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-[var(--mv-dur-fast)] ${
             open ? 'rotate-180 text-primary' : ''
           }`}
           strokeWidth={1.75}

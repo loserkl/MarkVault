@@ -123,7 +123,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
             type="button"
             onClick={() => setStatsOpen((v) => !v)}
             aria-label="查看详细字数统计与写作目标"
-            className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] tabular-nums ${
+            className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] tabular-nums ${
               statsOpen
                 ? 'bg-subtle text-primary'
                 : 'hover:bg-subtle hover:text-primary'
@@ -147,7 +147,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
           {statsPresence.present && detailStats && (
             <div
-              className={`absolute bottom-10 left-0 z-50 w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.07] space-y-3 ${
+              className={`absolute bottom-10 left-0 z-editor-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong ring-1 ring-hairline space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
                   : 'mv-animate-in'
@@ -202,7 +202,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                       key={g}
                       type="button"
                       onClick={() => handleSelectGoal(g)}
-                      className={`px-2.5 py-1 rounded-lg text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] tabular-nums ${
+                      className={`px-2.5 py-1 rounded-lg text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] tabular-nums ${
                         wordGoal === g
                           ? 'bg-ink text-on-ink font-medium shadow-sm'
                           : 'bg-subtle text-secondary hover:bg-subtle-hover hover:text-primary'

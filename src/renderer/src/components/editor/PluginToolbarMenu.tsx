@@ -69,7 +69,7 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
           aria-expanded={open}
           data-active={open || undefined}
           onClick={() => setOpen((v) => !v)}
-          className={`mv-plugin-toolbar-trigger h-7 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] shrink-0 ${
+          className={`mv-plugin-toolbar-trigger h-7 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] shrink-0 ${
             open
               ? 'bg-accent-soft text-accent ring-1 ring-accent/25'
               : 'bg-subtle/75 text-secondary hover:bg-subtle-hover hover:text-primary'
@@ -81,7 +81,7 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
           />
           <span className="mv-editor-action-label">插件</span>
           <ChevronDown
-            className={`w-3 h-3 opacity-70 transition-transform duration-150 ${
+            className={`w-3 h-3 opacity-70 transition-transform duration-[var(--mv-dur-fast)] ${
               open ? 'rotate-180' : ''
             }`}
             strokeWidth={2}

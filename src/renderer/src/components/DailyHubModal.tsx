@@ -172,7 +172,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined
         }
         icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
-        widthClass="max-w-xl"
+        size="md"
         headerExtra={
           <div className="flex items-center gap-1.5">
             <Button
@@ -213,7 +213,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       >
         <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1">
           {/* Elevated Apple Capture Card */}
-          <div className="rounded-xl bg-elevated shadow-card ring-1 ring-black/[0.05] dark:ring-white/[0.08] focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
+          <div className="rounded-xl bg-elevated shadow-card ring-1 ring-hairline focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
             <input
               value={quickInput}
               onChange={(e) => {
@@ -329,7 +329,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     className={`group px-3.5 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
                       overdue
                         ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
-                        : 'bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] hover:ring-accent/40'
+                        : 'bg-elevated shadow-card ring-1 ring-hairline hover:ring-accent/40'
                     }`}
                   >
                     <Checkbox aria-label={item.isDone ? '标为未完成' : '标为已完成'} checked={item.isDone} onChange={() => void window.api.toggleReminderDone(item.id)} className="mt-0.5" />

@@ -297,7 +297,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
     }
 
     return (
-      <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-200 group-hover:border-separator-strong">
+      <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-[var(--mv-dur-base)] group-hover:border-separator-strong">
         {/* Miniature Satin macOS Window Chrome */}
         <div className="h-4.5 px-2.5 py-1 border-b border-separator/70 bg-sidebar/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1">
@@ -407,7 +407,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
       title="模板配方库"
       subtitle="单击预览模板结构，双击或点击右侧按钮立即创建 / 插入到当前笔记"
       icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-5xl"
+      size="xl"
       onClose={onClose}
     >
       {/* Editorial Underline Category Tabs + Quick Search */}
@@ -420,7 +420,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`relative py-2.5 text-footnote transition-colors duration-150 shrink-0 select-none ${
+                className={`relative py-2.5 text-footnote transition-colors duration-[var(--mv-dur-fast)] shrink-0 select-none ${
                   active ? 'text-primary font-semibold' : 'text-secondary hover:text-primary'
                 }`}
               >
@@ -432,7 +432,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 )}
                 <span
                   aria-hidden="true"
-                  className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-200 ${
+                  className={`pointer-events-none absolute left-0 right-0 bottom-0 h-[2px] rounded-t-sm bg-ink transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-base)] ${
                     active ? 'opacity-100 scale-x-100' : 'opacity-0 scale-x-50'
                   }`}
                 />

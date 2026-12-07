@@ -533,7 +533,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       open={open}
       title="偏好设置"
       hideHeader
-      widthClass="max-w-[min(900px,90vw)]"
+      size="xl"
       heightClass="h-[620px] max-h-[90vh]"
       onClose={onClose}
     >
@@ -557,7 +557,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       void loadAll()
                     }
                   }}
-                  className={`mv-keyboard-focus w-full h-[34px] px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] select-none ${
+                  className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
                     active
                       ? 'bg-accent-soft text-accent font-medium'
                       : 'text-secondary hover:bg-subtle hover:text-primary'
@@ -736,7 +736,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           aria-pressed={active}
                           onClick={() => void handleThemeChange(opt.id)}
-                          className={`group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] ${
+                          className={`group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
                             active
                               ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20 shadow-card'
                               : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
@@ -1329,7 +1329,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             key={preset.id}
                             type="button"
                             onClick={() => handleSelectAiProvider(preset.id)}
-                            className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-150 active:scale-[0.97] ${
+                            className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
                               selected
                                 ? 'bg-ink text-on-ink border-ink shadow-xs'
                                 : 'bg-window hover:bg-subtle border-separator text-primary'

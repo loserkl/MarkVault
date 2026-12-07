@@ -48,7 +48,7 @@ export function ShortcutSheet({ open, onClose, onHelp }: {
   onHelp: () => void
 }) {
   return (
-    <Sheet open={open} title="快捷键速查" widthClass="max-w-[720px]" onClose={onClose}
+    <Sheet open={open} title="快捷键速查" size="lg" onClose={onClose}
       headerExtra={<Button variant="plain" size="sm" onClick={onHelp}>完整使用指南 <ArrowRight size={14} /></Button>}>
       <div className="min-h-0 overflow-y-auto p-5"><ShortcutList /></div>
     </Sheet>

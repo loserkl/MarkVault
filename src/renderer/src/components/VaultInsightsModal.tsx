@@ -149,7 +149,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       title="知识库看板与任务汇总"
       subtitle="按需即时统计 · 零后台常驻开销"
       icon={<Activity className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-2xl"
+      size="lg"
       headerExtra={
         <SegmentedControl<InsightsTab>
           value={tab}

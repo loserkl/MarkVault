@@ -77,7 +77,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
       title="冲突对比"
       subtitle={pair?.original ? pair.original.title : pair?.copy.title}
       icon={<GitCompare className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-5xl"
+      size="xl"
       heightClass="h-[640px] max-h-[88vh]"
       onClose={onClose}
       footer={

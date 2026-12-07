@@ -73,7 +73,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
       >
         <div
           key={progress.jobId}
-          className="mv-glass rounded-xl border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.08] p-4 mv-toast-in"
+          className="mv-glass rounded-xl border border-separator-strong ring-1 ring-hairline p-4 mv-toast-in"
         >
           {/* Header: Status Icon · Stage Label · Percentage / Close */}
           <div className="flex items-center gap-2 min-w-0">
@@ -125,7 +125,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                 style={{
                   width: `${Math.max(isActive ? 4 : 100, Math.min(100, progress.percent ?? 100))}%`
                 }}
-                className={`h-full rounded-full transition-[width,background-color] duration-150 ease-out ${barColorClass}`}
+                className={`h-full rounded-full transition-[width,background-color] duration-[var(--mv-dur-fast)] ease-out ${barColorClass}`}
               />
             )}
           </div>
@@ -206,7 +206,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                     <span>{warningsList.length} 条跳过 / 提示信息</span>
                   </span>
                   <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                    className={`w-3.5 h-3.5 transition-transform duration-[var(--mv-dur-fast)] ${
                       warningsExpanded ? 'rotate-180' : ''
                     }`}
                     strokeWidth={1.75}

@@ -206,7 +206,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDropTarget(null)
                 }}
                 title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}
-                className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-150"
+                className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
                 <FileText
                   className={`w-3.5 h-3.5 shrink-0 transition-colors ${

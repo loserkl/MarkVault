@@ -1,0 +1,421 @@
+@keyframes mv-skeleton-shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-skeleton { animation: none; }
+}
+
+/* ==================== Apple Sequoia Motion Primitives (100% GPU-Composited) ==================== */
+/* Uses independent scale/translate so inline transform: translateX(-50%) is NEVER overridden. */
+/* Never sets permanent will-change to avoid Chromium compositor VRAM bloat. */
+
+@keyframes mv-pop-in {
+  from {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -4px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes mv-sheet-enter {
+  from {
+    opacity: 0;
+    scale: 0.962;
+    translate: 0 12px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-toast-enter {
+  from {
+    opacity: 0;
+    scale: 0.93;
+    translate: 0 14px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-slide-down-enter {
+  from {
+    opacity: 0;
+    translate: 0 -7px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-slide-left-enter {
+  from {
+    opacity: 0;
+    translate: 14px 0;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-note-fade {
+  from {
+    opacity: 0;
+    translate: 0 5px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-view-fade {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-tab-enter {
+  from {
+    opacity: 0;
+    scale: 0.94;
+    translate: -4px 0;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-check-pop {
+  0%, 100% { scale: 1; }
+  50% { scale: 0.85; }
+}
+
+@keyframes mv-soft-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    scale: 1;
+  }
+  50% {
+    opacity: 0.5;
+    scale: 0.85;
+  }
+}
+
+@keyframes mv-progress-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(280%);
+  }
+}
+
+.mv-progress-indeterminate {
+  width: 38%;
+  animation: mv-progress-slide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes mv-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes mv-sheet-exit {
+  from {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    scale: 0.966;
+    translate: 0 10px;
+  }
+}
+
+@keyframes mv-pop-out {
+  from {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  to {
+    opacity: 0;
+    scale: 0.96;
+    translate: 0 -4px;
+  }
+}
+
+.mv-animate-in {
+  animation: mv-pop-in var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-animate-out {
+  animation: mv-pop-out var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-backdrop-in {
+  animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-backdrop-out {
+  animation: mv-fade-out var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-sheet-in {
+  animation: mv-sheet-enter var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-sheet-out {
+  animation: mv-sheet-exit var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-widget-exit {
+  animation: mv-sheet-exit var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+/* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift) */
+.mv-satin-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translate3d(0, -4px, 0);
+  transition:
+    grid-template-rows var(--mv-dur-slow) var(--mv-ease-out),
+    opacity var(--mv-dur-base) var(--mv-ease-out),
+    transform var(--mv-dur-slow) var(--mv-ease-out);
+}
+
+.mv-satin-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.mv-satin-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Satin Horizontal Drawer (Outline & AI Assistant Panel) */
+.mv-satin-drawer {
+  transition:
+    width var(--mv-dur-slow) var(--mv-ease-out),
+    opacity var(--mv-dur-base) var(--mv-ease-out);
+}
+
+.mv-satin-drawer[data-dragging='true'] {
+  transition: none;
+}
+
+.mv-satin-drawer-inner {
+  transition: transform var(--mv-dur-slow) var(--mv-ease-out);
+}
+
+/* Satin Recipe Showcase Card */
+.mv-satin-card {
+  background: var(--mv-bg-elevated);
+  border: 1px solid var(--mv-separator);
+  box-shadow: var(--mv-shadow-card);
+  transition:
+    transform var(--mv-dur-slow) var(--mv-ease-out),
+    border-color var(--mv-dur-base) var(--mv-ease-out),
+    box-shadow var(--mv-dur-slow) var(--mv-ease-out);
+}
+
+.mv-satin-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--mv-separator-strong);
+  box-shadow: var(--mv-shadow-card-hover);
+}
+
+.mv-satin-card:active {
+  transform: translateY(0) scale(0.992);
+}
+
+.mv-toast-in {
+  animation: mv-toast-enter var(--mv-dur-base) var(--mv-ease-spring) both;
+}
+
+.mv-slide-down {
+  animation: mv-slide-down-enter var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-slide-left {
+  animation: mv-slide-left-enter var(--mv-dur-slow) var(--mv-ease-out) both;
+}
+
+.mv-note-enter {
+  animation: mv-note-fade var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-view-enter {
+  animation: mv-view-fade var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-tab-in {
+  animation: mv-tab-enter var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
+.mv-check-pop {
+  animation: mv-check-pop var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-pulse-dot {
+  animation: mv-soft-pulse 2s ease-in-out infinite;
+}
+
+/* Cascading Stagger for Showcase Grids (capped at first 8 items, pure CSS, zero JS) */
+.mv-stagger > * {
+  animation: mv-view-fade var(--mv-dur-slow) var(--mv-ease-out) both;
+}
+.mv-stagger > *:nth-child(2) { animation-delay: calc(var(--mv-dur-fast) * 0.2); }
+.mv-stagger > *:nth-child(3) { animation-delay: calc(var(--mv-dur-fast) * 0.4); }
+.mv-stagger > *:nth-child(4) { animation-delay: calc(var(--mv-dur-fast) * 0.6); }
+.mv-stagger > *:nth-child(5) { animation-delay: calc(var(--mv-dur-fast) * 0.8); }
+.mv-stagger > *:nth-child(6) { animation-delay: calc(var(--mv-dur-fast) * 1.0); }
+.mv-stagger > *:nth-child(7) { animation-delay: calc(var(--mv-dur-fast) * 1.2); }
+.mv-stagger > *:nth-child(8) { animation-delay: calc(var(--mv-dur-fast) * 1.4); }
+
+/* Smooth CSS Grid Accordion (zero JS height measurement, zero ResizeObserver) */
+.mv-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--mv-dur-base) var(--mv-ease-out),
+    opacity var(--mv-dur-base) var(--mv-ease-out);
+}
+
+.mv-accordion[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.mv-accordion-inner {
+  overflow: hidden;
+  min-height: 0;
+  transition: visibility 0s linear var(--mv-dur-base);
+  visibility: hidden;
+}
+
+.mv-accordion[data-open='true'] > .mv-accordion-inner {
+  transition: visibility 0s linear 0s;
+  visibility: visible;
+}
+
+/* Smooth rotating disclosure chevron (0deg -> 90deg) */
+.mv-chevron {
+  transition: transform var(--mv-dur-base) var(--mv-ease-out);
+}
+
+.mv-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+/* Smooth Sidebar Collapse/Expand (disabled during manual drag resize for 120fps tracking) */
+.mv-sidebar-shell {
+  transition:
+    width var(--mv-dur-slow) var(--mv-ease-out),
+    opacity var(--mv-dur-slow) var(--mv-ease-out);
+}
+
+.mv-sidebar-shell[data-dragging='true'] {
+  transition: none;
+}
+
+/* Fluid macOS SegmentedControl Sliding Thumb */
+.mv-seg-thumb {
+  transition:
+    transform var(--mv-dur-slow) var(--mv-ease-out),
+    width var(--mv-dur-slow) var(--mv-ease-out),
+    opacity var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-animate-in,
+  .mv-animate-out,
+  .mv-backdrop-in,
+  .mv-backdrop-out,
+  .mv-sheet-in,
+  .mv-sheet-out,
+  .mv-widget-exit,
+  .mv-toast-in,
+  .mv-slide-down,
+  .mv-slide-left,
+  .mv-note-enter,
+  .mv-view-enter,
+  .mv-tab-in,
+  .mv-check-pop,
+  .mv-pulse-dot,
+  .mv-progress-indeterminate,
+  .mv-stagger > * {
+    animation: none !important;
+  }
+
+  .mv-accordion,
+  .mv-accordion-inner,
+  .mv-satin-collapse,
+  .mv-satin-drawer,
+  .mv-satin-drawer-inner,
+  .mv-satin-card,
+  .mv-chevron,
+  .mv-sidebar-shell,
+  .mv-seg-thumb,
+  .mv-card-interactive {
+    transition: none !important;
+  }
+
+  .mv-card-interactive:hover,
+  .mv-card-interactive:active,
+  .mv-satin-card:hover,
+  .mv-satin-card:active {
+    transform: none !important;
+  }
+}
+
+
+@keyframes mv-toast-out { to { opacity: 0; translate: 0 6px; } }
+.mv-toast-out { animation: mv-toast-out var(--mv-dur-base) var(--mv-ease-out) both; }
+@media (prefers-reduced-motion: reduce) { .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) both; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-animate-in, .mv-sheet-in, .mv-toast-in, .mv-view-enter, .mv-note-enter, .mv-tab-in { animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important; }
+  .mv-animate-out, .mv-sheet-out, .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) var(--mv-ease-out) both !important; }
+}

@@ -1713,7 +1713,7 @@ const createVaultImageView = (
           }}
           className={`${
             widthAttr ? 'w-full' : 'max-w-full'
-          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-sm transition-colors duration-200`}
+          } max-h-[520px] rounded-xl border border-separator hover:border-separator-strong object-contain cursor-zoom-in block shadow-sm transition-colors duration-[var(--mv-dur-base)]`}
         />
         <span
           onMouseDown={(e) => e.preventDefault()}

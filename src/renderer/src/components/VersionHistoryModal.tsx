@@ -114,7 +114,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
       open={open && Boolean(noteId)}
       title={`历史版本 · ${noteTitle}`}
       icon={<History className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-4xl"
+      size="lg"
       heightClass="h-[600px] max-h-[86vh]"
       headerExtra={
         <Button

@@ -67,7 +67,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       type={type}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
-      aria-pressed={pressed}
+      aria-pressed={pressed ?? rest['aria-pressed']}
       data-size={size}
       style={{ ...style, ...(loading && initialWidth.current ? { minWidth: initialWidth.current } : {}) }}
       className={`mv-button relative inline-flex items-center justify-center font-medium rounded-md select-none shrink-0 ${
@@ -77,7 +77,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       {icon && <span className="mv-button-icon inline-flex shrink-0">{loading ? spinner : icon}</span>}
       {loading && !icon ? (
         <>
-          <span className="invisible">{children}</span>
+          <span className="opacity-0">{children}</span>
           <span className="absolute inset-0 flex items-center justify-center">{spinner}</span>
         </>
       ) : (

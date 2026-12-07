@@ -1020,7 +1020,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     }
                   }}
                   title={`${tab.title}（双击重命名，右键更多操作）`}
-                  className={`group shrink-0 max-w-[190px] h-[27px] pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                  className={`group shrink-0 max-w-[190px] h-7 pl-2.5 pr-1.5 rounded-md border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     isActive
                       ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
                       : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
@@ -1532,7 +1532,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 setDraggingSplit(true)
               }}
               onDoubleClick={() => setSplitRatio(46)}
-              className="group relative w-[5px] -mx-[2px] shrink-0 cursor-col-resize z-10 flex items-center justify-center"
+              className="group relative w-[5px] -mx-[2px] shrink-0 cursor-col-resize z-sticky flex items-center justify-center"
             >
               <div
                 className={`w-px h-full transition-colors ${

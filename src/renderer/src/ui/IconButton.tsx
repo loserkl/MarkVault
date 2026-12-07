@@ -16,7 +16,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
   {
     label,
     shortcut,
-    active = false,
+    active,
     danger = false,
     size = 'sm',
     tooltipSide = 'bottom',
@@ -39,6 +39,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
         type={type}
         aria-label={label}
         data-active={active || undefined}
+        aria-pressed={active ?? rest['aria-pressed']}
         data-size={size}
         className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 ${sizes[size]} ${stateClass} ${className}`}
         {...rest}

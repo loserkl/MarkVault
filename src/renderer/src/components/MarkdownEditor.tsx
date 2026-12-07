@@ -922,7 +922,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   <div
                     role="listbox"
                     aria-label="已有标签建议"
-                    className="absolute left-0 top-full mt-1.5 z-40 w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/95 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
+                    className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/95 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
                   >
                     {tagPickerOptions.map((opt, idx) => {
                       const active = idx === tagHighlightIdx

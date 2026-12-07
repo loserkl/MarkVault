@@ -30,7 +30,7 @@ export function isModalOpen(): boolean {
 }
 
 const sheetWidths = {
-  sm: 'max-w-[400px]', md: 'max-w-[560px]', lg: 'max-w-[720px]', xl: 'max-w-[960px]',
+  sm: 'max-w-[400px]', md: 'max-w-[560px]', lg: 'max-w-[720px]', xl: 'max-w-[min(960px,90vw)]',
   workbench: 'max-w-[1120px] w-[92vw]'
 }
 
@@ -235,7 +235,7 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [open, sheetId, maximizable, preventEscInEditable, toggleMaximized])
 
-  const { present } = usePresence(open, 190)
+  const { present } = usePresence(open, 180)
 
   if (!present) return null
 
@@ -256,7 +256,7 @@ export const Sheet: React.FC<SheetProps> = ({
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
-      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-150 ${
+      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-[var(--mv-dur-fast)] ${
         isMax ? 'p-2.5' : side === 'right' ? 'p-0' : 'p-4'
       } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
     >
@@ -266,7 +266,7 @@ export const Sheet: React.FC<SheetProps> = ({
         onClick={(e) => e.stopPropagation()}
         className={`mv-dialog-surface w-full ${
           isMax || variant === 'lightbox' ? 'max-w-none h-full' : `${widthClass ?? sheetWidths[size]} ${heightClass ?? (size === 'workbench' ? 'h-[84vh]' : 'max-h-[86vh]')}`
-        } ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden transition-[box-shadow,transform] duration-150 ${
+        } ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden transition-[box-shadow,transform] duration-[var(--mv-dur-fast)] ${
           backdropNudge ? 'ring-2 ring-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >

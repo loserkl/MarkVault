@@ -500,7 +500,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className="mv-tree-item mv-sidebar-note group relative h-8 px-2.5 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-150 select-none"
+          className="mv-tree-item mv-sidebar-note group relative h-8 px-2.5 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-[var(--mv-dur-fast)] select-none"
         >
           {note.isPinned ? (
             <Pin
@@ -603,7 +603,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group h-[34px] px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-150 select-none ${
+                    className={`group h-8 px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-[var(--mv-dur-fast)] select-none ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-black/[0.04] dark:hover:bg-white/[0.05]'

@@ -100,7 +100,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       open={open}
       title="使用指南与快捷键"
       icon={<BookOpen className="w-4 h-4" strokeWidth={1.75} />}
-      widthClass="max-w-3xl"
+      size="lg"
       heightClass="h-[620px] max-h-[86vh]"
       onClose={onClose}
     >
