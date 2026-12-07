@@ -37,7 +37,6 @@ export default defineConfig({
       rollupOptions: {
         output: {
           manualChunks: {
-            'vendor-react': ['react', 'react-dom'],
             'vendor-tiptap': [
               '@tiptap/core',
               '@tiptap/react',
@@ -59,7 +58,8 @@ export default defineConfig({
               '@codemirror/lang-markdown',
               '@codemirror/language'
             ],
-            'vendor-katex': ['katex']
+            'vendor-katex': ['katex'],
+            'vendor-markdown': ['markdown-it', 'markdown-it-task-lists', 'sanitize-html']
           }
         }
       }

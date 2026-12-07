@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
-import { Clock3, Pencil, Trash2, Link2, Repeat, Flag } from 'lucide-react'
+import React from 'react'
+import { Pencil, Trash2, Link2, Repeat, Flag } from 'lucide-react'
 import type { ReminderItem } from '@shared/types'
-import { Button, Checkbox, Icon, IconButton, MenuItem, PortalMenu } from '../../ui'
+import { Button, Checkbox, Icon, IconButton } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 
 interface ReminderRowProps {
@@ -24,7 +24,6 @@ export const ReminderRow = React.memo(function ReminderRow({
   onSnooze,
   onOpenNote
 }: ReminderRowProps) {
-  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= now
   const soon =
     !item.isDone && item.remindAt !== null && item.remindAt > now && item.remindAt - now <= 5 * 60_000
@@ -81,18 +80,29 @@ export const ReminderRow = React.memo(function ReminderRow({
               关联笔记
             </Button>
           )}
+          {overdue && (
+            <div className="inline-flex items-center gap-1">
+              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 15)}>
+                +15分
+              </Button>
+              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 60)}>
+                +1时
+              </Button>
+            </div>
+          )}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100">
-        {!item.isDone && (
-          <IconButton
+        {!item.isDone && !overdue && (
+          <Button
             size="xs"
-            label="稍后"
+            variant="plain"
+            title="延后 15 分钟提醒"
             disabled={busy}
-            onClick={(event) => setAnchor(event.currentTarget)}
+            onClick={() => onSnooze(item, 15)}
           >
-            <Icon as={Clock3} size="sm" />
-          </IconButton>
+            +15m
+          </Button>
         )}
         <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
           <Icon as={Pencil} size="sm" />
@@ -101,21 +111,6 @@ export const ReminderRow = React.memo(function ReminderRow({
           <Icon as={Trash2} size="sm" />
         </IconButton>
       </div>
-      <PortalMenu
-        open={!!anchor}
-        anchorEl={anchor}
-        align="right"
-        widthClass="w-36"
-        onClose={() => setAnchor(null)}
-      >
-        {[5, 10, 15, 60].map((minutes) => (
-          <MenuItem
-            key={minutes}
-            label={minutes === 60 ? '1 小时后' : `${minutes} 分钟后`}
-            onSelect={() => onSnooze(item, minutes)}
-          />
-        ))}
-      </PortalMenu>
     </div>
   )
 })

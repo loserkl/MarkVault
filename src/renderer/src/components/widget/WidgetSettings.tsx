@@ -6,6 +6,8 @@ import { usePref } from '../../utils/prefs'
 import type { NotificationPreferences } from '@shared/types'
 import type { WidgetController } from './useWidget'
 
+const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
+
 export function WidgetSettings({
   controller,
   onClose
@@ -107,7 +109,7 @@ export function WidgetSettings({
               onClose()
             }}
           >
-            贴靠顶栏
+            {IS_MAC ? '贴靠顶栏' : '贴靠托盘'}
           </Button>
           <Button
             variant="plain"

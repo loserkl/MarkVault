@@ -1,10 +1,16 @@
 import { shortcut } from '../../data/shortcuts'
-import { Maximize2, Pause, Play, X } from 'lucide-react'
+import { Camera, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
 import { Icon, IconButton, Tooltip } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import type { WidgetController } from './useWidget'
 
-export function WidgetMiniBar({ controller }: { controller: WidgetController }) {
+export function WidgetMiniBar({
+  controller,
+  onQuickAdd
+}: {
+  controller: WidgetController
+  onQuickAdd?: () => void
+}) {
   const { focus, time, paused, reminders, now, loading, failed, setCompact, startPause, close } = controller
   const pending = reminders.filter((item) => !item.isDone)
   const due = pending.filter((item) => item.remindAt !== null && item.remindAt <= now).length
@@ -46,6 +52,19 @@ export function WidgetMiniBar({ controller }: { controller: WidgetController }) 
         </div>
       </Tooltip>
       <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
+        {onQuickAdd && (
+          <IconButton size="xs" label="快速新建待办" shortcut={shortcut('widgetAdd')} onClick={onQuickAdd}>
+            <Icon as={Plus} size="sm" />
+          </IconButton>
+        )}
+        <IconButton
+          size="xs"
+          label="立即截图"
+          shortcut={shortcut('screenshotPin')}
+          onClick={() => void window.api.startInteractiveCapture({ restoreMainAfter: false })}
+        >
+          <Icon as={Camera} size="sm" />
+        </IconButton>
         <IconButton
           size="xs"
           label={focus.running ? '暂停专注计时' : paused ? '继续专注计时' : '开始专注计时'}

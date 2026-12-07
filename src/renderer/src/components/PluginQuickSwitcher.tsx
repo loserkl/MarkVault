@@ -29,11 +29,11 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
         ...enabledPlugins.filter((p) => p.pinned),
         ...enabledPlugins.filter((p) => !p.pinned)
       ]
-      const base = ordered.slice(0, 4)
+      const base = ordered.slice(0, 5)
       if (activeId !== 'plugin-center') {
         const activeRec = ordered.find((p) => p.manifest.id === activeId)
         if (activeRec && !base.some((p) => p.manifest.id === activeId)) {
-          return [...base.slice(0, 3), activeRec]
+          return [...base.slice(0, 4), activeRec]
         }
       }
       return base
@@ -41,10 +41,13 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
 
     if (!onSwitchPlugin && !onOpenPluginCenter) return null
 
-    const hasOverflow = enabledPlugins.length > quickPills.length
+    const overflowPlugins = enabledPlugins.filter(
+      (p) => !quickPills.some((q) => q.manifest.id === p.manifest.id)
+    )
+    const hasOverflow = overflowPlugins.length > 0
 
     return (
-      <div className="hidden md:inline-flex items-center p-0.5 rounded-lg bg-subtle gap-0.5 shrink-0">
+      <div className="inline-flex items-center p-0.5 rounded-lg bg-subtle gap-0.5 shrink-0 max-w-full overflow-x-auto mv-thin-scroll">
         {quickPills.map((rec) => {
           const isActive = rec.manifest.id === activeId
           const label = rec.manifest.shortName || rec.manifest.name
@@ -72,69 +75,90 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
           )
         })}
 
-        <Tooltip label="切换其他插件或打开插件中心" shortcut={shortcut('plugins')}>
-          <Button variant="plain" size="sm"
-            ref={moreBtnRef}
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-expanded={menuOpen}
-            aria-label="切换其他插件或打开插件中心"
-            className={`h-6 px-1.5 rounded-md inline-flex items-center gap-0.5 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
-              activeId === 'plugin-center' || menuOpen
-                ? 'bg-window dark:bg-elevated text-accent shadow-card'
-                : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
-            }`}
-          >
-            <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
-            {hasOverflow && (
-              <span className="text-caption tabular-nums opacity-80">+{enabledPlugins.length - quickPills.length}</span>
-            )}
-            <ChevronDown
-              className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuOpen ? 'rotate-180' : ''}`}
-              strokeWidth={2}
-            />
-          </Button>
-        </Tooltip>
+        {onOpenPluginCenter && (
+          <Tooltip label="插件中心（管理与市场）" shortcut={shortcut('plugins')}>
+            <Button
+              variant="plain"
+              size="sm"
+              type="button"
+              aria-label="插件中心"
+              onClick={() => {
+                if (activeId !== 'plugin-center') onOpenPluginCenter()
+              }}
+              className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                activeId === 'plugin-center'
+                  ? 'bg-window dark:bg-elevated text-accent shadow-card'
+                  : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
+              }`}
+            >
+              <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
+              <span className="hidden lg:inline">插件</span>
+            </Button>
+          </Tooltip>
+        )}
 
-        <PortalMenu
-          open={menuOpen}
-          anchorEl={moreBtnRef.current}
-          align="right"
-          widthClass="w-60"
-          onClose={() => setMenuOpen(false)}
-        >
-          <MenuSection title={`快速切换插件 (${enabledPlugins.length})`} />
-          {enabledPlugins.length === 0 ? (
-            <div className="px-3 py-2 text-caption text-tertiary">暂无已启用插件</div>
-          ) : (
-            enabledPlugins.map((rec) => (
-              <MenuItem
-                key={rec.manifest.id}
-                icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
-                label={rec.manifest.name}
-                shortcut={rec.manifest.shortcut}
-                checked={rec.manifest.id === activeId}
-                onSelect={() => {
-                  if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
-                }}
-              />
-            ))
-          )}
-          {onOpenPluginCenter && (
-            <>
-              <MenuSeparator />
-              <MenuItem
-                icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                label="插件中心（管理与市场）…"
-                shortcut={shortcut('plugins')}
-                checked={activeId === 'plugin-center'}
-                onSelect={() => {
-                  if (activeId !== 'plugin-center') onOpenPluginCenter()
-                }}
-              />
-            </>
-          )}
-        </PortalMenu>
+        {hasOverflow && (
+          <>
+            <Tooltip label={`切换其余 ${overflowPlugins.length} 个插件`}>
+              <Button
+                variant="plain"
+                size="sm"
+                ref={moreBtnRef}
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-expanded={menuOpen}
+                aria-label="更多插件"
+                className={`h-6 px-1.5 rounded-md inline-flex items-center gap-0.5 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                  menuOpen
+                    ? 'bg-window dark:bg-elevated text-accent shadow-card'
+                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
+                }`}
+              >
+                <span className="text-caption tabular-nums opacity-85">+{overflowPlugins.length}</span>
+                <ChevronDown
+                  className={`w-3 h-3 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuOpen ? 'rotate-180' : ''}`}
+                  strokeWidth={2}
+                />
+              </Button>
+            </Tooltip>
+
+            <PortalMenu
+              open={menuOpen}
+              anchorEl={moreBtnRef.current}
+              align="right"
+              widthClass="w-60"
+              onClose={() => setMenuOpen(false)}
+            >
+              <MenuSection title={`更多已启用插件 (${overflowPlugins.length})`} />
+              {overflowPlugins.map((rec) => (
+                <MenuItem
+                  key={rec.manifest.id}
+                  icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
+                  label={rec.manifest.name}
+                  shortcut={rec.manifest.shortcut}
+                  checked={rec.manifest.id === activeId}
+                  onSelect={() => {
+                    if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
+                  }}
+                />
+              ))}
+              {onOpenPluginCenter && (
+                <>
+                  <MenuSeparator />
+                  <MenuItem
+                    icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    label="插件中心（管理与市场）…"
+                    shortcut={shortcut('plugins')}
+                    checked={activeId === 'plugin-center'}
+                    onSelect={() => {
+                      if (activeId !== 'plugin-center') onOpenPluginCenter()
+                    }}
+                  />
+                </>
+              )}
+            </PortalMenu>
+          </>
+        )}
       </div>
     )
   }

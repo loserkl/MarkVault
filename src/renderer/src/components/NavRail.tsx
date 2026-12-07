@@ -3,7 +3,7 @@ import {
   Activity, House, AlertTriangle, Bell, BookmarkPlus, CalendarDays, Camera, Check, CheckSquare,
   CircleHelp, FolderInput, FolderOpen, FolderTree, Hash,
   LayoutGrid, LibraryBig, NotebookPen, Pencil, PictureInPicture2, Puzzle, Settings,
-  Star, Tags, Trash2, Upload, X,
+  Star, Tags, Trash2, Upload, Wrench, X,
   ArrowLeftRight
 } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
@@ -180,7 +180,16 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
             }}
           />
         )}
-        <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="工具箱" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
+        {onOpenPlugin && (
+          <RailButton
+            icon={<Wrench />}
+            label="实用工具（一键直达，顶栏切页）"
+            shortcut={shortcut('json')}
+            current={false}
+            onClick={() => onOpenPlugin('__last__')}
+          />
+        )}
+        <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="更多与导入" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
       </div>
       <div className="mv-rail-spacer" />
       <div className="mv-rail-group mv-rail-footer">

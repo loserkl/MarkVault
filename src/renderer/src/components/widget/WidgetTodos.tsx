@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, ChevronDown, Plus, X } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { Button, Card, EmptyState, Icon, IconButton, TextField } from '../../ui'
+import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
 import type { WidgetController } from './useWidget'
@@ -28,9 +28,11 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
   const { reminders, now, summary, reload, report, toast, run } = controller
   const [quick, setQuick] = useState('')
   const [ignored, setIgnored] = useState(false)
+  const [pickedTime, setPickedTime] = useState<number | null>(null)
   useEffect(() => {
     setQuick('')
     setIgnored(false)
+    setPickedTime(null)
   }, [resetToken])
   const [saving, setSaving] = useState(false)
   const [completedOpen, setCompletedOpen] = useState(false)
@@ -41,10 +43,25 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
     () => (ignored || !quick.trim() ? null : parseNaturalReminderInput(quick)),
     [ignored, quick]
   )
-  const suggestedTime = natural?.remindAt ?? null
+  const suggestedTime = pickedTime ?? natural?.remindAt ?? null
+  const pickQuickPreset = (kind: '15m' | '1h' | 'tonight' | 'tomorrow') => {
+    const d = new Date()
+    if (kind === '15m') setPickedTime(Date.now() + 15 * 60_000)
+    else if (kind === '1h') setPickedTime(Date.now() + 60 * 60_000)
+    else if (kind === 'tonight') {
+      d.setHours(20, 0, 0, 0)
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1)
+      setPickedTime(d.getTime())
+    } else {
+      d.setDate(d.getDate() + 1)
+      d.setHours(9, 0, 0, 0)
+      setPickedTime(d.getTime())
+    }
+    inputRef.current?.focus()
+  }
   const details = () => {
     openDraft({
-      title: suggestedTime ? natural?.cleanTitle || quick : quick,
+      title: !pickedTime && natural?.remindAt ? natural.cleanTitle || quick : quick,
       remindAt: suggestedTime,
       repeatRule: natural?.repeatRule,
       ignoreNatural: ignored
@@ -55,13 +72,14 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
     setSaving(true)
     try {
       await window.api.createReminder({
-        title: suggestedTime ? natural?.cleanTitle || quick.trim() : quick.trim(),
+        title: !pickedTime && natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
         remindAt: suggestedTime,
         repeatRule: suggestedTime ? natural?.repeatRule ?? 'none' : 'none',
         priority: 0
       })
       setQuick('')
       setIgnored(false)
+      setPickedTime(null)
       await reload()
       toast({ kind: 'success', message: '已添加待办' })
     } catch (error) {
@@ -210,7 +228,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
               event.metaKey || event.ctrlKey ? details() : void save()
             }}
           />
-          {suggestedTime !== null && (
+          {suggestedTime !== null ? (
             <div className="flex items-center gap-1 mt-2">
               <Button
                 variant="plain"
@@ -220,9 +238,23 @@ export function WidgetTodos({ controller, openDraft, inputRef, resetToken }: Pro
               >
                 {formatFriendlyRemindTime(suggestedTime, now)}
               </Button>
-              <IconButton label="取消识别时间" size="xs" onClick={() => setIgnored(true)}>
+              <IconButton
+                label="清除提醒时间"
+                size="xs"
+                onClick={() => {
+                  setPickedTime(null)
+                  setIgnored(true)
+                }}
+              >
                 <Icon as={X} size="sm" />
               </IconButton>
+            </div>
+          ) : (
+            <div className="flex flex-wrap items-center gap-1 mt-2">
+              <FilterChip onClick={() => pickQuickPreset('15m')}>+15分</FilterChip>
+              <FilterChip onClick={() => pickQuickPreset('1h')}>+1小时</FilterChip>
+              <FilterChip onClick={() => pickQuickPreset('tonight')}>今晚</FilterChip>
+              <FilterChip onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
             </div>
           )}
           <div className="flex items-center justify-end gap-1 mt-2">

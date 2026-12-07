@@ -59,9 +59,7 @@ import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
 import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
-import { TagManagerSheet } from './components/TagManagerSheet'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
-import { ShortcutSheet } from './components/ShortcutSheet'
 import type { SettingsTab } from './components/SettingsModal'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { ScreenshotEditPayload } from './components/ScreenshotPluginModal'
@@ -125,6 +123,12 @@ const WebToolPluginModal = lazy(() =>
 )
 const PluginCenterModal = lazy(() =>
   import('./components/PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
+)
+const TagManagerSheet = lazy(() =>
+  import('./components/TagManagerSheet').then((m) => ({ default: m.TagManagerSheet }))
+)
+const ShortcutSheet = lazy(() =>
+  import('./components/ShortcutSheet').then((m) => ({ default: m.ShortcutSheet }))
 )
 
 export default function App() {
@@ -1189,9 +1193,30 @@ export default function App() {
 
   const handleOpenPlugin = useCallback(
     (
-      pluginId: string,
+      rawPluginId: string,
       opts?: { initialText?: string | null; selectionTarget?: EditorSelectionTarget | null }
     ) => {
+      const pluginId =
+        rawPluginId === '__last__'
+          ? (() => {
+              try {
+                const saved = window.localStorage.getItem('mv:lastToolPluginId')
+                if (saved && saved !== 'builtin.screenshot-pin') return saved
+              } catch {
+                // ignore storage errors
+              }
+              return 'builtin.json-workbench'
+            })()
+          : rawPluginId
+
+      const rememberTool = (id: string) => {
+        try {
+          window.localStorage.setItem('mv:lastToolPluginId', id)
+        } catch {
+          // ignore
+        }
+      }
+
       const resolveIncomingInput = () => {
         if (opts && 'initialText' in opts) {
           return opts.initialText
@@ -1219,18 +1244,21 @@ export default function App() {
         }
         const nextInput = resolveIncomingInput()
         if (pluginId === 'builtin.json-workbench') {
+          rememberTool(pluginId)
           closeAllPluginModals(false)
           setPluginInput(nextInput)
           setJsonToolOpen(true)
           return
         }
         if (pluginId === 'builtin.sql-escape') {
+          rememberTool(pluginId)
           closeAllPluginModals(false)
           setPluginInput(nextInput)
           setSqlEscapeOpen(true)
           return
         }
         if (pluginId === 'builtin.dev-toolbox') {
+          rememberTool(pluginId)
           closeAllPluginModals(false)
           setPluginInput(nextInput)
           setDevToolboxOpen(true)
@@ -2585,15 +2613,23 @@ export default function App() {
         </Suspense>
       </LazyPresence>
 
-      <TagManagerSheet open={tagManagerOpen} tags={tags} onClose={() => setTagManagerOpen(false)}
-        onSelect={(id) => {
-          setTagManagerOpen(false)
-          handleSelectTagFromEditor(id)
-        }} onRename={handleRenameTag} onDelete={handleDeleteTags} />
-      <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} onHelp={() => {
-        setShortcutsOpen(false)
-        handleOpenHelp()
-      }} />
+      <LazyPresence open={tagManagerOpen}>
+        <Suspense fallback={null}>
+          <TagManagerSheet open={tagManagerOpen} tags={tags} onClose={() => setTagManagerOpen(false)}
+            onSelect={(id) => {
+              setTagManagerOpen(false)
+              handleSelectTagFromEditor(id)
+            }} onRename={handleRenameTag} onDelete={handleDeleteTags} />
+        </Suspense>
+      </LazyPresence>
+      <LazyPresence open={shortcutsOpen}>
+        <Suspense fallback={null}>
+          <ShortcutSheet open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} onHelp={() => {
+            setShortcutsOpen(false)
+            handleOpenHelp()
+          }} />
+        </Suspense>
+      </LazyPresence>
       <LazyPresence open={helpOpen}>
         <Suspense fallback={null}>
           <HelpGuideModal

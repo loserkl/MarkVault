@@ -4,13 +4,14 @@ import { Pin, Settings2, Minimize2, Bell } from 'lucide-react'
 import { Button, CloseButton, EmptyState, Icon, IconButton, SegmentedControl, Skeleton } from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { useHotkeys } from '../../hooks/useHotkeys'
-import { ReminderEditorSheet, type ReminderDraftSavePayload } from '../ReminderEditorSheet'
+import type { ReminderDraftSavePayload } from '../ReminderEditorSheet'
 import { useWidget, type WidgetTab } from './useWidget'
 import { WidgetMiniBar } from './WidgetMiniBar'
 import { WidgetTodos, type ReminderDraft } from './WidgetTodos'
 import { WidgetMemos } from './WidgetMemos'
 import { WidgetFocus } from './WidgetFocus'
 import { WidgetSettings } from './WidgetSettings'
+import { WidgetReminderEditor } from './WidgetReminderEditor'
 
 export function WidgetShell() {
   const controller = useWidget()
@@ -44,8 +45,16 @@ export function WidgetShell() {
   const chooseTab = (next: WidgetTab) => {
     setTab(next)
     setSettingsOpen(false)
+    setDraft(null)
     if (compact) void setCompact(false)
   }
+  const quickAddFromMini = useCallback(() => {
+    setTab('tasks')
+    setSettingsOpen(false)
+    setDraft(null)
+    if (compact) void setCompact(false)
+    window.setTimeout(() => quickInput.current?.focus(), compact ? 220 : 20)
+  }, [compact, setCompact])
   const saveDraft = async (payload: ReminderDraftSavePayload) => {
     if (draft?.item) await window.api.updateReminder(draft.item.id, { ...payload, noteId: draft.item.noteId })
     else {
@@ -90,7 +99,8 @@ export function WidgetShell() {
       id: 'widgetEscape',
       scope: 'global',
       run: () => {
-        if (settingsOpen) setSettingsOpen(false)
+        if (draft) setDraft(null)
+        else if (settingsOpen) setSettingsOpen(false)
         else if (document.activeElement?.matches('input, textarea'))
           (document.activeElement as HTMLElement).blur()
         else close()
@@ -110,7 +120,7 @@ export function WidgetShell() {
       }`}
     >
       {compact ? (
-        <WidgetMiniBar controller={controller} />
+        <WidgetMiniBar controller={controller} onQuickAdd={quickAddFromMini} />
       ) : (
         <>
           <header className="titlebar-drag h-11 shrink-0 flex items-center gap-1.5 px-3 bg-chrome border-b border-separator">
@@ -153,6 +163,16 @@ export function WidgetShell() {
           </header>
           {settingsOpen ? (
             <WidgetSettings controller={controller} onClose={() => setSettingsOpen(false)} />
+          ) : draft ? (
+            <WidgetReminderEditor
+              mode={draft.item ? 'edit' : 'create'}
+              initialTitle={draft.title ?? ''}
+              initialRemindAt={draft.remindAt ?? null}
+              initialRepeatRule={draft.repeatRule}
+              editingItem={draft.item}
+              onSave={saveDraft}
+              onCancel={() => setDraft(null)}
+            />
           ) : (
             <>
               <div className="px-3 pt-3 pb-1 shrink-0">
@@ -213,17 +233,6 @@ export function WidgetShell() {
               )}
             </>
           )}
-          <ReminderEditorSheet
-            open={!!draft}
-            mode={draft?.item ? 'edit' : 'create'}
-            initialTitle={draft?.title ?? ''}
-            initialRemindAt={draft?.remindAt ?? null}
-            initialRepeatRule={draft?.repeatRule}
-            ignoreNaturalInput={draft?.ignoreNatural}
-            editingItem={draft?.item}
-            onSave={saveDraft}
-            onClose={() => setDraft(null)}
-          />
         </>
       )}
     </div>

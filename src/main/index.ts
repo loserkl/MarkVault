@@ -2715,13 +2715,15 @@ function registerIpcHandlers(): void {
   })
   handle('notifications:test', () => {
     const prefs = configStore.getNotificationPreferences()
+    const osNotifName =
+      process.platform === 'darwin' ? 'macOS 系统通知中心' : 'Windows 系统通知中心'
     const channelHint =
       prefs.systemNotification && prefs.floatingPopup
-        ? '苹果系统通知中心 + 桌面强提醒浮窗均已开启'
+        ? `${osNotifName} + 桌面强提醒浮窗均已开启`
         : prefs.floatingPopup
           ? '当前已开启桌面强提醒浮窗（不抢焦点）'
           : prefs.systemNotification
-            ? '当前仅开启系统通知中心（若未看到请检查系统通知权限）'
+            ? `当前仅开启${osNotifName}（若未看到请检查系统通知权限）`
             : '提醒通道均已关闭，请在设置中打开至少一项'
     deliverNotification(
       {
