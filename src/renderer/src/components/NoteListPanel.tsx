@@ -73,7 +73,7 @@ type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' |
   'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' |
   'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
-  'onImportAny' | 'onImportFolder' | 'onImportZipFolder' | 'onManageTags'>
+  'onImportAny' | 'onImportFolder' | 'onImportZipFolder' | 'onManageTags' | 'homeActive' | 'onOpenHome'>
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({

@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Tags,
+  House,
   Activity,
   Bell,
   BookOpen,
@@ -44,6 +45,7 @@ import type { InsightsTab } from './components/VaultInsightsModal'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
+import { HomeDashboard } from './components/home/HomeDashboard'
 import { TagManagerSheet } from './components/TagManagerSheet'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
 import { ShortcutSheet } from './components/ShortcutSheet'
@@ -116,6 +118,8 @@ export default function App() {
   const [isDark, setIsDark] = useState(false)
 
   // Workspace layout
+  const [mainView, setMainView] = usePref('mainView')
+  const startupView = useRef(getPref('startupView'))
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const toggleSidebar = useCallback(() => setSidebarOpen(v => !v), [])
   const [defaultView] = usePref('defaultView')
@@ -269,15 +273,41 @@ export default function App() {
     saveFailed,
     markDirty,
     flushPendingSave,
-    selectNote,
+    selectNote: selectNoteInternal,
     handleChangeTitle,
     handleChangeContent,
     handleVaultReloaded
   } = useNoteAutosave({
     onAfterSave: refreshVaultLists,
-    onNoteSaved: patchNoteInList,
+    onNoteSaved: (saved) => {
+      patchNoteInList(saved)
+      window.dispatchEvent(new Event('mv:note-saved'))
+    },
     onOpenConflictCopy: handleOpenConflictCopy
   })
+
+  const selectNote = useCallback(async (id: string) => {
+    const selected = await selectNoteInternal(id)
+    if (selected) setMainView('editor')
+    return selected
+  }, [selectNoteInternal, setMainView])
+
+  const handleOpenHome = useCallback(() => {
+    void flushPendingSave().then((saved) => {
+      if (saved) setMainView('home')
+    })
+  }, [flushPendingSave, setMainView])
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.isComposing && !event.defaultPrevented && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && event.code === 'Digit0') {
+        event.preventDefault()
+        handleOpenHome()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [handleOpenHome])
 
   // Stable refs prevent callbacks & IPC listeners from churning on every keystroke/note edit
   const activeNoteRef = useRef<Note | null>(activeNote)
@@ -301,15 +331,30 @@ export default function App() {
       autoSelectedVault.current = null
       return
     }
-    if (autoSelectedVault.current === vaultPath) return
+    if (autoSelectedVault.current === vaultPath || notesLoading) return
     if (activeNote) {
       autoSelectedVault.current = vaultPath
       return
     }
-    if ((selection.type !== 'tree' && selection.type !== 'all') || notes.length === 0) return
+    if (selection.type !== 'tree' && selection.type !== 'all') return
     autoSelectedVault.current = vaultPath
-    void selectNote(notes[0].id)
-  }, [vaultPath, activeNote, selection.type, notes, selectNote])
+    if (startupView.current === 'home' || !notes.length) {
+      setMainView('home')
+      return
+    }
+    const last = getPref('recentNotes').find((id) => notes.some((note) => note.id === id))
+    void selectNote(last ?? notes[0].id)
+  }, [vaultPath, activeNote, selection.type, notes, notesLoading, selectNote, setMainView])
+
+  useEffect(() => {
+    if (activeNote?.id) {
+      setMainView('editor')
+      if (!activeNote.isDeleted) {
+        const recent = getPref('recentNotes').filter((id) => id !== activeNote.id)
+        setPref('recentNotes', [activeNote.id, ...recent].slice(0, 8))
+      }
+    }
+  }, [activeNote?.id, setMainView, activeNote?.isDeleted])
 
   // Global dragend/drop cleanup so the file-drop overlay can NEVER stay stuck on screen
   useEffect(() => {
@@ -531,7 +576,8 @@ export default function App() {
   const handleOpenAiPanel = useCallback(() => {
     setPref('inspectorTab', 'ai')
     setPref('showInspector', true)
-  }, [])
+    setMainView('editor')
+  }, [setMainView])
   const handleToggleAiPanel = useCallback(() => {
     if (getPref('showInspector') && getPref('inspectorTab') === 'ai') setPref('showInspector', false)
     else handleOpenAiPanel()
@@ -1305,12 +1351,13 @@ export default function App() {
     if (!(await flushPendingSave())) return
     const res = await window.api.openOrCreateDailyNote()
     setActiveNote(res.note)
+    setMainView('editor')
     if (res.created) {
       await refreshVaultLists()
       toast({ kind: 'success', message: `已创建今日日记「${res.note.title}」` })
     }
     setEditorFocusTrigger((c) => c + 1)
-  }, [flushPendingSave, setActiveNote, refreshVaultLists, toast])
+  }, [flushPendingSave, setActiveNote, refreshVaultLists, setMainView, toast])
   const handleOpenDailyNoteCb = useCallback(() => void handleOpenDailyNote(), [handleOpenDailyNote])
 
   // Sync lightweight Tabs, History Stack & Recent Notes whenever activeNote changes (0 extra editors!)
@@ -1688,6 +1735,16 @@ export default function App() {
         run: () => setShortcutsOpen(true)
       },
       {
+        id: 'home',
+        category: '笔记与编辑',
+        label: '首页 · 今天',
+        description: '查看闪念、提醒、待办和写作统计',
+        keywords: 'home today 首页 今天',
+        shortcut: formatShortcut(shortcut('home'), mac),
+        icon: <House size={15}/>,
+        run: handleOpenHome
+      },
+      {
         id: 'tag-manager',
         category: '仓库与设置',
         label: '管理标签',
@@ -1769,6 +1826,7 @@ export default function App() {
     setViewMode,
     handleSyncNow,
     handleOpenVaultInOs,
+    handleOpenHome,
     openTagManager,
     openSettings,
     flushPendingSave,
@@ -2035,6 +2093,8 @@ export default function App() {
           folders={folders}
           tags={tags}
           notes={notes}
+          homeActive={mainView === 'home' || !activeNote}
+          onOpenHome={handleOpenHome}
           notesLoading={notesLoading}
           onBatchNotes={handleBatchNotes}
           onManageTags={openTagManager}
@@ -2090,6 +2150,18 @@ export default function App() {
           onOpenHelp={handleOpenHelp}
         />
 
+        {(mainView === 'home' || (!activeNote && !aiPanelOpen)) && (
+          <HomeDashboard vaultPath={vaultPath!} listVisible={sidebarOpen} onToggleList={toggleSidebar}
+            onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
+            onOpenNote={handleSelectNoteCb} onAllNotes={() => handleSelectNav({ type: 'all' })}
+            onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
+            beforeWrite={flushPendingSave} onChanged={async () => {
+              await refreshVaultLists()
+              await handleVaultReloaded()
+              clearWikiPreviewCache()
+            }} onOpenAi={handleOpenAiPanel} />
+        )}
+        <div className={`min-w-0 h-full flex-1 ${mainView === 'home' || (!activeNote && !aiPanelOpen) ? 'hidden' : 'flex'}`}>
         <MarkdownEditor
           note={activeNote}
           folders={folders}
@@ -2212,6 +2284,7 @@ export default function App() {
           onCreateNoteFromAi={handleCreateNoteFromAi}
           focusTrigger={editorFocusTrigger}
         />
+        </div>
       </div>
 
       <LazyPresence open={searchOpen}>

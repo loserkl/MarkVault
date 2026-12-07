@@ -1,0 +1,254 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowRight, CalendarDays, ChevronDown, House, PanelLeftOpen, Pin, Plus, Search, Sparkles } from 'lucide-react'
+import type { DailySummary, NoteSummary, NoteTaskItem, ReminderItem, VaultInsights } from '@shared/types'
+import { Button, Card, IconButton, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
+import { usePref } from '../../utils/prefs'
+import { greetingFor } from '../../utils/greeting'
+import { formatRelativeTime } from '../../utils/format'
+import { formatFriendlyRemindTime } from '../SmartTimePicker'
+import { ReminderEditorSheet } from '../ReminderEditorSheet'
+import { Heatmap } from './Heatmap'
+
+interface HomeData {
+  daily: DailySummary | null
+  reminders: ReminderItem[]
+  tasks: NoteTaskItem[]
+  insights: VaultInsights | null
+  notes: NoteSummary[]
+}
+
+export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, onCreateNote, onOpenDaily, onOpenNote, onAllNotes, onTasks, onInsights, onReminders, beforeWrite, onChanged, onOpenAi }: {
+  vaultPath: string
+  listVisible: boolean
+  onToggleList: () => void
+  onSearch: () => void
+  onCreateNote: () => void
+  onOpenDaily: () => void
+  onOpenNote: (id: string) => void
+  onAllNotes: () => void
+  onTasks: () => void
+  onInsights: () => void
+  onReminders: () => void
+  beforeWrite: () => Promise<boolean>
+  onChanged: () => Promise<void>
+  onOpenAi: () => void
+}) {
+  const toast = useToast()
+  const [nickname] = usePref('nickname')
+  const [now, setNow] = useState(() => new Date())
+  const [data, setData] = useState<HomeData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [failed, setFailed] = useState(false)
+  const [memo, setMemo] = useState('')
+  const [memoBusy, setMemoBusy] = useState(false)
+  const [editing, setEditing] = useState<ReminderItem | 'create' | null>(null)
+  const [snooze, setSnooze] = useState<{ reminder: ReminderItem; anchor: HTMLButtonElement } | null>(null)
+  const [pendingTasks, setPendingTasks] = useState<Set<string>>(new Set())
+  const sequence = useRef(0)
+  const skeleton = useDelayedLoading(loading)
+  const reload = useCallback(async () => {
+    const request = ++sequence.current
+    setLoading(true)
+    setFailed(false)
+    try {
+      const [daily, reminders, tasks, insights, notes] = await Promise.all([
+        window.api.getDailySummary(), window.api.listReminders(), window.api.listNoteTasks({ includeDone: false, limit: 300 }),
+        window.api.getVaultInsights(112), window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc' })
+      ])
+      if (request !== sequence.current) return
+      setData({ daily, reminders, tasks, insights, notes })
+    } catch (error) {
+      if (request !== sequence.current) return
+      setFailed(true)
+      toast({ kind: 'error', message: `加载首页失败：${String(error)}，请重试` })
+    } finally {
+      if (request === sequence.current) setLoading(false)
+    }
+  }, [toast])
+
+  useEffect(() => {
+    setData(null)
+    void reload()
+    let timer: number | undefined
+    const schedule = () => {
+      if (timer !== undefined) return
+      timer = window.setTimeout(() => { timer = undefined; void reload() }, 2000)
+    }
+    const stopReminders = window.api.onRemindersChanged(() => void reload())
+    const stopVault = window.api.onVaultReloaded(schedule)
+    window.addEventListener('mv:note-saved', schedule)
+    const clock = window.setInterval(() => {
+      setNow(new Date())
+    }, 30_000)
+    return () => {
+      sequence.current++
+      stopReminders()
+      stopVault()
+      window.removeEventListener('mv:note-saved', schedule)
+      window.clearInterval(clock)
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [reload, vaultPath])
+
+  const handleError = (operation: string, error: unknown) =>
+    toast({ kind: 'error', message: `${operation}失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+
+  const append = async () => {
+    const text = memo.trim()
+    if (!text || memoBusy) return
+    setMemoBusy(true)
+    try {
+      if (!await beforeWrite()) throw new Error('请先保存当前笔记')
+      await window.api.appendDailyMemo(text)
+      setMemo((current) => current === memo ? '' : current)
+      await onChanged()
+      await reload()
+      toast({ kind: 'success', message: '已追加到今日日记' })
+    } catch (error) {
+      handleError('追加闪念', error)
+    } finally {
+      setMemoBusy(false)
+    }
+  }
+
+  const completeReminder = async (item: ReminderItem) => {
+    try {
+      await window.api.toggleReminderDone(item.id, true)
+      await reload()
+      toast({ kind: 'success', message: '提醒已完成', action: {
+        label: '撤销',
+        onClick: () => void window.api.updateReminder(item.id, { isDone: false, remindAt: item.remindAt }).then(reload).catch((error) => handleError('撤销提醒', error))
+      } })
+    } catch (error) {
+      handleError('完成提醒', error)
+    }
+  }
+
+  const taskKey = (task: NoteTaskItem) => `${task.noteId}:${task.lineIndex}`
+  const completeTask = async (task: NoteTaskItem) => {
+    const id = taskKey(task)
+    if (pendingTasks.has(id)) return
+    setPendingTasks((previous) => new Set([...previous, id]))
+    setData((current) => current ? { ...current, tasks: current.tasks.filter((item) => taskKey(item) !== id) } : current)
+    try {
+      if (!await beforeWrite()) throw new Error('请先保存当前笔记')
+      const saved = await window.api.toggleNoteTaskLine(task.noteId, task.lineIndex)
+      if (!saved) throw new Error('待办位置已改变，请刷新')
+      await onChanged()
+      await reload()
+    } catch (error) {
+      setData((current) => current && !current.tasks.some((item) => taskKey(item) === id) ? { ...current, tasks: [task, ...current.tasks] } : current)
+      handleError('完成待办', error)
+    } finally {
+      setPendingTasks((previous) => {
+        const next = new Set(previous)
+        next.delete(id)
+        return next
+      })
+    }
+  }
+
+  const reminders = (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity))
+  const tasks = (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt)
+  const recent = [...data?.notes ?? []].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 8)
+  const pinned = data?.notes.filter((note) => note.isPinned) ?? []
+  const insights = data?.insights
+  const skeletonRows = skeleton ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
+
+  return (
+    <main className="mv-home flex h-full min-w-0 flex-1 flex-col bg-window" aria-label="首页">
+      <div className={`mv-tabs titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-tertiary ${!listVisible ? 'mv-home-top-collapsed' : ''}`}>
+        {!listVisible && <div className="titlebar-no-drag flex gap-1"><IconButton label="展开侧边栏" onClick={onToggleList}><PanelLeftOpen size={16}/></IconButton><IconButton label="打开全库搜索" onClick={onSearch}><Search size={15}/></IconButton></div>}
+        <House size={15}/><span>首页 / 今天</span>
+        <IconButton className="titlebar-no-drag ml-auto" label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16}/></IconButton>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
+        <div className="mv-home-content">
+          <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-[28px] font-bold tracking-tight">{greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}</h1>
+              <p className="mt-1 text-body text-tertiary">{now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })} · {insights?.currentStreak ? `已连续写作 ${insights.currentStreak} 天 🔥` : '今天开始写点什么吧'}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button variant="primary" icon={<Plus size={15}/>} onClick={onCreateNote}>新建笔记</Button>
+              <Button icon={<CalendarDays size={15}/>} onClick={onOpenDaily}>打开今日日记</Button>
+            </div>
+          </header>
+          {failed && <div className="mb-4 flex items-center justify-between rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
+          <div className="mv-home-grid">
+            <Card title="今日日记" action={<button className="text-caption text-accent hover:underline" onClick={onOpenDaily}>打开日记 <span aria-hidden="true">→</span></button>}>
+              <form className="mb-3 flex min-w-0 items-center gap-1 rounded-lg bg-subtle px-2" onSubmit={(event) => { event.preventDefault(); void append() }}>
+                <input className="min-w-0 flex-1 bg-transparent py-2 text-body outline-none" aria-label="记一条闪念" placeholder="记一条闪念…" value={memo} onChange={(event) => setMemo(event.target.value)} />
+                <Button variant="plain" size="sm" type="submit" disabled={!memo.trim() || memoBusy} loading={memoBusy}>↵ 追加</Button>
+              </form>
+              {!data ? skeletonRows : data.daily?.memos.length ? <div className="space-y-2">{data.daily.memos.slice(-5).reverse().map((entry, index) => (
+                <div key={index} className="flex gap-3 text-body"><span className="shrink-0 tabular-nums text-tertiary">{entry.time}</span><span className="min-w-0 flex-1 line-clamp-2">{entry.text}</span></div>
+              ))}</div> : <p className="py-3 text-body text-tertiary">今天还没有闪念，写下第一条吧</p>}
+            </Card>
+            <Card title={`提醒${data ? ` · ${reminders.length}` : ''}`} action={<button className="text-caption text-accent hover:underline" onClick={onReminders}>全部</button>}>
+              {!data ? skeletonRows : reminders.length ? reminders.slice(0, 5).map((item) => (
+                <div key={item.id} className="flex min-h-9 items-center gap-2 border-b border-separator/60 last:border-0">
+                  <input type="checkbox" aria-label={`完成提醒 ${item.title}`} checked={false} onChange={() => void completeReminder(item)}/>
+                  <button className="min-w-0 flex-1 text-left" onClick={() => setEditing(item)}><span className="block truncate text-body">{item.title}</span><span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt) : '无具体时间'}</span></button>
+                  {item.remindAt && item.remindAt <= now.getTime() && <span className="shrink-0 rounded bg-danger-soft px-1 py-0.5 text-caption text-danger">已到期</span>}
+                  <Button size="sm" variant="plain" onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}>稍后 <ChevronDown size={12}/></Button>
+                </div>
+              )) : <p className="py-3 text-body text-tertiary">没有待处理的提醒 ✓</p>}
+              <button className="mt-2 flex items-center gap-1 text-footnote text-accent" onClick={() => setEditing('create')}><Plus size={13}/>新建提醒</button>
+            </Card>
+            <Card title={`待办${data ? ` · ${tasks.length}` : ''}`} action={<button className="text-caption text-accent hover:underline" onClick={onTasks}>全部</button>}>
+              {!data ? skeletonRows : tasks.length ? tasks.slice(0, 6).map((task) => (
+                <div key={taskKey(task)} className="flex min-h-8 items-center gap-2">
+                  <input type="checkbox" aria-label={`完成待办 ${task.text}`} checked={false} disabled={pendingTasks.has(taskKey(task))} onChange={() => void completeTask(task)}/>
+                  <span className="min-w-0 flex-1 truncate text-body">{task.text}</span>
+                  <button className="max-w-[38%] truncate text-caption text-tertiary hover:text-accent" onClick={() => onOpenNote(task.noteId)}>{task.noteTitle}</button>
+                </div>
+              )) : <p className="py-3 text-body text-tertiary">所有待办都完成了 🎉</p>}
+            </Card>
+            <Card title="写作统计" action={<IconButton label="查看写作统计" onClick={onInsights}><ArrowRight size={14}/></IconButton>}>
+              {!data ? skeletonRows : <>
+                <div className="cursor-pointer" onClick={onInsights}><Heatmap days={insights?.heatmap ?? []}/></div>
+                <p className="mt-3 text-footnote text-secondary">本周 {insights?.wordsThisWeek.toLocaleString() ?? 0} 字 · {insights?.notesThisWeek ?? 0} 篇 · 最长 {insights?.longestStreak ?? 0} 天</p>
+              </>}
+            </Card>
+          </div>
+          {!!recent.length && <section className="mt-6">
+            <div className="mb-3 flex items-center justify-between"><h2 className="text-headline font-semibold">最近编辑</h2><button className="flex items-center gap-1 text-footnote text-accent" onClick={onAllNotes}>查看全部 <ArrowRight size={14}/></button></div>
+            <div className="mv-home-recent">
+              {recent.map((note) => <button key={note.id} type="button" className="mv-card mv-keyboard-focus min-w-0 p-3 text-left hover:border-accent" onClick={() => onOpenNote(note.id)}>
+                <h3 className="truncate text-body font-semibold">{note.title || '无标题笔记'}</h3>
+                <p className="my-1.5 min-h-8 line-clamp-2 text-caption text-secondary">{note.summary || '暂无正文'}</p>
+                <div className="flex min-w-0 flex-wrap items-center gap-1">{note.tags.slice(0, 1).map((tag) => <TagPill key={tag.id} tag={tag}/>)}<span className="ml-auto text-caption text-tertiary">{formatRelativeTime(note.updatedAt)}</span></div>
+              </button>)}
+            </div>
+          </section>}
+          {!!pinned.length && <section className="mt-6"><h2 className="mb-3 text-headline font-semibold">已固定</h2><div className="flex flex-wrap gap-2">{pinned.map((note) => <button type="button" key={note.id} className="mv-keyboard-focus flex items-center gap-1.5 rounded-full border border-separator bg-elevated px-3 py-1 text-footnote hover:bg-accent-soft" onClick={() => onOpenNote(note.id)}><Pin size={13} className="text-accent"/>{note.title}</button>)}</div></section>}
+        </div>
+      </div>
+      <PortalMenu open={!!snooze} anchorEl={snooze?.anchor} onClose={() => setSnooze(null)}>
+        {[{ label: '10 分钟', minutes: 10 }, { label: '1 小时', minutes: 60 }, { label: '今晚 20:00', hour: 20, day: 0 }, { label: '明天 9:00', hour: 9, day: 1 }].map((option) =>
+          <MenuItem key={option.label} label={option.label} onSelect={() => {
+            if (!snooze) return
+            const date = new Date()
+            date.setDate(date.getDate() + (option.day ?? 0))
+            date.setHours(option.hour ?? 0, 0, 0, 0)
+            if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1)
+            const minutes = option.minutes ?? Math.ceil((date.getTime() - Date.now()) / 60_000)
+            void window.api.snoozeReminder(snooze.reminder.id, minutes).then(reload).catch((error) => handleError('稍后提醒', error))
+          }}/>)}
+      </PortalMenu>
+      <ReminderEditorSheet open={!!editing} mode={editing && editing !== 'create' ? 'edit' : 'create'} editingItem={editing === 'create' ? null : editing} onClose={() => setEditing(null)}
+        onSave={async (payload) => {
+          try {
+            if (editing && editing !== 'create') await window.api.updateReminder(editing.id, { ...payload, noteId: payload.noteId ?? editing.noteId })
+            else await window.api.createReminder(payload)
+            setEditing(null)
+            await reload()
+          } catch (error) {
+            handleError('保存提醒', error)
+            throw error
+          }
+        }}/>
+    </main>
+  )
+}

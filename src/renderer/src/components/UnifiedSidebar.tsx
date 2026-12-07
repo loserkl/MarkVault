@@ -25,6 +25,8 @@ export interface UnifiedSidebarProps {
   tags: Tag[]
   notes: NoteSummary[]
   notesLoading: boolean
+  homeActive: boolean
+  onOpenHome: () => void
   onBatchNotes: (ids: string[], action: NoteBatchAction) => Promise<void>
   onManageTags: () => void
   stats: VaultStats | null
@@ -84,7 +86,7 @@ export interface UnifiedSidebarProps {
 
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
-    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus,
+    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus, homeActive, onOpenHome,
     onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs, onSyncNow,
     onResumeSync, onOpenSyncLogs, onOpenHelp, dueReminderCount, pendingReminderCount,
     onOpenDailyNote, onOpenDailyHub, onOpenInsights, onOpenTasks, pinnedPlugins,
@@ -94,7 +96,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
   } = props
   return (
     <>
-      <NavRail isMac={isMac} stats={stats} selection={selection} tags={tags} syncStatus={syncStatus}
+      <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags} syncStatus={syncStatus}
         onSelectNav={onSelectNav} onManageTags={onManageTags} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
         onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onSyncNow={onSyncNow}
         onResumeSync={onResumeSync} onOpenSyncLogs={onOpenSyncLogs} onOpenHelp={onOpenHelp}

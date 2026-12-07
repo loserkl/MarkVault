@@ -1084,3 +1084,22 @@
 
 .mv-v3-inspector .mv-outline-panel { border-left: 0; }
 .mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 5px; }
+
+.mv-home { container: home / inline-size; }
+.mv-home-content { max-width: 1040px; margin: 0 auto; padding: 40px clamp(20px, 5cqw, 48px); }
+.mv-home-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.mv-home-recent { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.mv-home-heatmap { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, 11px); grid-template-columns: repeat(16, 11px); width: max-content; max-width: 100%; gap: 3px; }
+.mv-heatmap-cell { border-radius: 3px; background: var(--mv-heatmap-empty); }
+.mv-heatmap-cell[data-level="1"] { background: color-mix(in srgb, var(--mv-fill-accent) 25%, transparent); }
+.mv-heatmap-cell[data-level="2"] { background: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent); }
+.mv-heatmap-cell[data-level="3"] { background: color-mix(in srgb, var(--mv-fill-accent) 70%, transparent); }
+.mv-heatmap-cell[data-level="4"] { background: var(--mv-fill-accent); }
+.mv-home input[type="checkbox"] { accent-color: var(--mv-fill-accent); width: 15px; height: 15px; flex-shrink: 0; }
+.mv-home-top-collapsed { padding-inline-start: max(12px, calc(84px - var(--mv-rail-width))); }
+
+@container home (max-width: 759px) {
+  .mv-home-grid { grid-template-columns: minmax(0, 1fr); }
+  .mv-home-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mv-home-content { padding-block: 28px; }
+}
