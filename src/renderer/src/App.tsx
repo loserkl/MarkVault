@@ -2293,6 +2293,10 @@ export default function App() {
             open={searchOpen}
             onClose={() => setSearchOpen(false)}
             recentNotes={recentNotes}
+            folders={folders}
+            tags={tags}
+            onSelectTag={handleSelectTagFromEditor}
+            onSelectFolder={(id) => handleSelectNav({ type: 'folder', folderId: id })}
             folderNameById={folderNameById}
             commands={paletteCommands}
             onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}

@@ -1103,3 +1103,14 @@
   .mv-home-recent { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .mv-home-content { padding-block: 28px; }
 }
+
+.mv-palette-v3 {
+  width: min(760px, 90vw);
+  height: 480px;
+  max-height: 82vh;
+  border-radius: 14px;
+}
+
+.mv-palette-preview { flex: 0 0 45%; }
+.mv-palette-preview-markdown { --mv-font-size: 13px; font-size: 13px; }
+.mv-palette-mark { border-radius: 3px; padding-inline: 1px; background: var(--mv-fill-accent-soft); color: var(--mv-fill-accent); }

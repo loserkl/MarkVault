@@ -1,20 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  Search,
-  FileText,
-  FilePlus2,
-  Folder as FolderIcon,
-  X,
-  CornerDownLeft,
-  Clock,
-  Command,
-  ArrowRight
-} from 'lucide-react'
-import type { SearchResult } from '@shared/types'
+import { Command, FilePlus2, FileText, Folder as FolderIcon, Search, Tag as TagIcon, X } from 'lucide-react'
+import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types'
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
-import { EmptyState, IconButton } from '../ui'
+import { getPref, rememberPrefItem } from '../utils/prefs'
+import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
+import { renderMarkdownWithToc } from '../utils/markdown'
+import { EmptyState, IconButton, Kbd, Skeleton, TagPill, useDelayedLoading } from '../ui'
 
 const COMMAND_CATEGORIES = ['笔记与编辑', '日程与统计', '工具与插件', '仓库与设置'] as const
 
@@ -41,515 +34,319 @@ interface QuickSearchModalProps {
   onSelectNote: (noteId: string) => void
   onCreateNoteWithTitle?: (title: string) => void
   folderNameById?: Record<string, string>
+  folders: Folder[]
+  tags: Tag[]
+  onSelectTag: (id: string) => void
+  onSelectFolder: (id: string) => void
   recentNotes?: RecentNoteRef[]
   commands?: PaletteCommandItem[]
 }
 
+type Filter = 'all' | 'notes' | 'commands' | 'tags' | 'folders'
 type UnifiedRow =
-  | { kind: 'command'; key: string; cmd: PaletteCommandItem }
-  | { kind: 'recent'; key: string; note: RecentNoteRef }
-  | { kind: 'search'; key: string; result: SearchResult }
-  | { kind: 'create'; key: string; title: string }
+  | { kind: 'command'; key: string; cmd: PaletteCommandItem; group: string }
+  | { kind: 'note'; key: string; result: SearchResult; group: string }
+  | { kind: 'tag'; key: string; tag: Tag; group: string }
+  | { kind: 'folder'; key: string; folder: Folder; group: string }
+  | { kind: 'create'; key: string; title: string; group: string }
+
+const filterOptions: Array<{ id: Filter; label: string }> = [
+  { id: 'all', label: '全部' }, { id: 'notes', label: '笔记' }, { id: 'commands', label: '命令' },
+  { id: 'tags', label: '标签' }, { id: 'folders', label: '文件夹' }
+]
+
+function wordPattern(query: string): RegExp | null {
+  const tokens = query.trim().split(/\s+/).filter(Boolean)
+  if (!tokens.length) return null
+  const escaped = tokens.map((token) => token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).sort((a, b) => b.length - a.length)
+  return new RegExp(`(${escaped.join('|')})`, 'gi')
+}
 
 function highlightTokens(text: string, query: string): React.ReactNode {
-  const tokens = query
-    .trim()
-    .split(/\s+/)
-    .filter((t) => t.length > 0)
-  if (tokens.length === 0) return text
-  const escaped = tokens
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
-    .sort((a, b) => b.length - a.length)
-  const re = new RegExp(`(${escaped.join('|')})`, 'gi')
-  const parts = text.split(re)
-  if (parts.length <= 1) return text
-  return parts.map((part, idx) =>
-    idx % 2 === 1 ? (
-      <mark key={idx} className="bg-accent-soft text-accent rounded-xs px-0.5 font-semibold">
-        {part}
-      </mark>
-    ) : (
-      <React.Fragment key={idx}>{part}</React.Fragment>
-    )
+  const pattern = wordPattern(query)
+  if (!pattern) return text
+  return text.split(pattern).map((part, index) => index % 2 === 1 ?
+    <mark key={index} className="mv-palette-mark">{part}</mark> : <React.Fragment key={index}>{part}</React.Fragment>)
+}
+
+function NotePreview({ note, query, folderName }: { note: Note; query: string; folderName?: string }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const html = useMemo(() => renderMarkdownWithToc(note.contentMd.slice(0, 3000)).html, [note.contentMd])
+  useEffect(() => {
+    const root = ref.current
+    if (!root) return
+    root.innerHTML = html
+    const pattern = wordPattern(query)
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const nodes: Text[] = []
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+    if (pattern) {
+      for (const node of nodes) {
+        const parts = node.data.split(pattern)
+        if (parts.length === 1) continue
+        const fragment = document.createDocumentFragment()
+        parts.forEach((part, index) => {
+          if (index % 2 === 0) fragment.append(document.createTextNode(part))
+          else {
+            const mark = document.createElement('mark')
+            mark.className = 'mv-palette-mark'
+            mark.textContent = part
+            fragment.append(mark)
+          }
+        })
+        node.replaceWith(fragment)
+      }
+    }
+    root.querySelectorAll<HTMLElement>('a, input, button').forEach((element) => {
+      element.tabIndex = -1
+      if (element instanceof HTMLInputElement || element instanceof HTMLButtonElement) element.disabled = true
+    })
+    const first = root.querySelector('mark.mv-palette-mark')
+    if (first) first.scrollIntoView({ block: 'nearest' })
+    else root.parentElement?.scrollTo({ top: 0 })
+  }, [html, query])
+  return (
+    <>
+      <h2 className="break-words text-[16px] font-bold">{note.title || '无标题笔记'}</h2>
+      <div className="mb-3 mt-2 flex flex-wrap items-center gap-1.5 text-caption text-tertiary">
+        {folderName && <><FolderIcon size={13}/><span>{folderName}</span>·</>}
+        <span>{formatRelativeTime(note.updatedAt)}</span>
+        {note.tags.map((tag) => <TagPill key={tag.id} tag={tag}/>)}
+      </div>
+      <div className="border-t border-separator pt-3">
+        <div ref={ref} className="markdown-preview mv-palette-preview-markdown" onClick={(event) => event.preventDefault()}/>
+      </div>
+    </>
   )
 }
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
-  open,
-  onClose,
-  onSelectNote,
-  onCreateNoteWithTitle,
-  folderNameById = {},
-  recentNotes = [],
-  commands = []
+  open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, recentNotes = [], commands = [],
+  folders, tags, onSelectTag, onSelectFolder
 }) => {
   const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
+  const [allNotes, setAllNotes] = useState<NoteSummary[]>([])
   const [search, setSearch] = useState<{ query: string; results: SearchResult[]; failed: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
-  const listRef = useRef<HTMLDivElement | null>(null)
-  const panelRef = useRef<HTMLDivElement | null>(null)
-  const inputRef = useRef<HTMLInputElement | null>(null)
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
+  const [preview, setPreview] = useState<{ key: string; note: Note | null; failed?: boolean } | null>(null)
+  const [wide, setWide] = useState(() => window.innerWidth >= 900)
+  const sequence = useRef(0)
+  const previewSequence = useRef(0)
+  const listRef = useRef<HTMLDivElement>(null)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const previewRef = useRef<HTMLDivElement>(null)
+  const parsed = useMemo(() => parsePaletteQuery(query), [query])
+  const hasFilters = !!(parsed.tags.length || parsed.folder || parsed.flags.size)
+  const noteSearch = !parsed.commandOnly && (filter === 'all' || filter === 'notes') && Boolean(parsed.text || hasFilters)
+  const queryKey = `${query}\0${filter}\0${retry}`
+  const currentSearch = search?.query === queryKey ? search : null
+  const searching = noteSearch && !currentSearch
+  const skeleton = useDelayedLoading(searching)
 
   useEffect(() => {
     if (!open) {
       setQuery('')
+      setFilter('all')
       setSearch(null)
       setActiveIndex(0)
+      setPreview(null)
       return
     }
+    let alive = true
     const previous = document.activeElement as HTMLElement | null
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
+    void window.api.listNotes({}).then((notes) => { if (alive) setAllNotes(notes) }).catch(() => { if (alive) setAllNotes([]) })
+    const resize = () => setWide(window.innerWidth >= 900)
+    window.addEventListener('resize', resize)
     return () => {
+      alive = false
       cancelAnimationFrame(frame)
-      if (previous?.isConnected && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) {
-        previous.focus({ preventScroll: true })
-      }
+      window.removeEventListener('resize', resize)
+      if (previous?.isConnected && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) previous.focus({ preventScroll: true })
     }
   }, [open])
 
-  const trimmed = query.trim()
-  const commandOnly = trimmed.startsWith('>')
-  const effectiveQuery = commandOnly ? trimmed.slice(1).trim() : trimmed
-  const currentSearch = !commandOnly && search?.query === effectiveQuery ? search : null
-  const searching = Boolean(effectiveQuery && !commandOnly && !currentSearch)
-  const searchFailed = currentSearch?.failed ?? false
-
   useEffect(() => {
-    if (!open) return
-    if (!effectiveQuery || commandOnly) {
-      setSearch(null)
-      return
-    }
-    let cancelled = false
-    const timer = setTimeout(async () => {
+    const request = ++sequence.current
+    if (!open || !noteSearch) return
+    const timer = window.setTimeout(async () => {
       try {
-        const res = await window.api.searchNotes(effectiveQuery)
-        if (!cancelled) {
-          setSearch({ query: effectiveQuery, results: res, failed: false })
-        }
+        const [results, tasks] = await Promise.all([
+          parsed.text ? window.api.searchNotes(parsed.text) : window.api.listNotes({}).then((notes) => notes.map((note) => ({ note, snippet: note.summary }))),
+          parsed.flags.has('task') ? window.api.listNoteTasks({ includeDone: false, limit: 5000 }) : Promise.resolve([])
+        ])
+        if (sequence.current !== request) return
+        const taskIds = new Set(tasks.filter((task) => !task.checked).map((task) => task.noteId))
+        setSearch({ query: queryKey, results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)), failed: false })
       } catch {
-        if (!cancelled) setSearch({ query: effectiveQuery, results: [], failed: true })
+        if (sequence.current === request) setSearch({ query: queryKey, results: [], failed: true })
       }
-    }, 90)
+    }, 120)
     return () => {
-      cancelled = true
-      clearTimeout(timer)
+      window.clearTimeout(timer)
+      sequence.current++
     }
-  }, [effectiveQuery, commandOnly, open, retry])
+  }, [open, noteSearch, parsed, folders, queryKey])
 
-  const matchingCommands = useMemo(() => {
-    if (!effectiveQuery) {
-      return COMMAND_CATEGORIES.flatMap((category) => commands.filter((c) => c.category === category))
+  const rows = useMemo((): UnifiedRow[] => {
+    const result: UnifiedRow[] = []
+    const empty = !query.trim()
+    const cmdQuery = parsed.text.toLocaleLowerCase()
+    if (!parsed.commandOnly && (filter === 'all' || filter === 'notes')) {
+      if (empty) {
+        const ids = [...new Set([...getPref('recentNotes'), ...recentNotes.map((note) => note.id)])]
+        const matching = ids.map((id) => allNotes.find((note) => note.id === id)).filter((note): note is NoteSummary => Boolean(note)).slice(0, 8)
+        for (const note of matching) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '最近打开' })
+      } else for (const found of currentSearch?.results ?? []) result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
     }
-    const lower = effectiveQuery.toLowerCase()
-    return commands.filter(
-      (c) =>
-        c.label.toLowerCase().includes(lower) ||
-        c.category.includes(lower) ||
-        c.keywords.toLowerCase().includes(lower) ||
-        (c.description && c.description.toLowerCase().includes(lower))
-    )
-  }, [commands, effectiveQuery])
+    if ((parsed.commandOnly || filter === 'commands' || filter === 'all') && (!hasFilters || filter === 'commands')) {
+      const matches = commands.filter((command) => !cmdQuery || `${command.label} ${command.keywords} ${command.category} ${command.description ?? ''}`.toLocaleLowerCase().includes(cmdQuery))
+      const recentIds = getPref('recentCommands')
+      const ordered = [...matches].sort((a, b) => {
+        const ar = recentIds.indexOf(a.id)
+        const br = recentIds.indexOf(b.id)
+        return (ar === -1 ? 999 : ar) - (br === -1 ? 999 : br)
+      })
+      const shown = empty && filter === 'all' && !parsed.commandOnly ? ordered.slice(0, 5) : ordered
+      for (const cmd of shown) result.push({ kind: 'command', key: `cmd-${cmd.id}`, cmd, group: empty && filter === 'all' ? '常用命令' : '命令' })
+    }
+    if (!parsed.commandOnly && (filter === 'tags' || filter === 'all' && !!parsed.text && !hasFilters)) {
+      const value = parsed.tags[0]?.toLocaleLowerCase() ?? cmdQuery
+      for (const tag of tags.filter((tag) => tag.name.toLocaleLowerCase().includes(value))) result.push({ kind: 'tag', key: `tag-${tag.id}`, tag, group: '标签' })
+    }
+    if (!parsed.commandOnly && (filter === 'folders' || filter === 'all' && !!parsed.text && !hasFilters)) {
+      const value = parsed.folder?.toLocaleLowerCase() ?? cmdQuery
+      for (const folder of folders.filter((item) => item.name.toLocaleLowerCase().includes(value))) result.push({ kind: 'folder', key: `folder-${folder.id}`, folder, group: '文件夹' })
+    }
+    if (!result.length && onCreateNoteWithTitle && !hasFilters && noteSearch && parsed.text && currentSearch && !currentSearch.failed) {
+      result.push({ kind: 'create', key: 'create', title: parsed.text, group: '新建' })
+    }
+    return result
+  }, [query, parsed, filter, hasFilters, noteSearch, allNotes, currentSearch, commands, recentNotes, folders, tags, onCreateNoteWithTitle])
 
-  const rows = useMemo<UnifiedRow[]>(() => {
-    const out: UnifiedRow[] = []
-    if (!trimmed) {
-      for (const n of recentNotes.slice(0, 5)) {
-        out.push({ kind: 'recent', key: `rec-${n.id}`, note: n })
-      }
-      for (const c of matchingCommands) {
-        out.push({ kind: 'command', key: `cmd-${c.id}`, cmd: c })
-      }
-      return out
-    }
-    if (commandOnly) {
-      for (const c of matchingCommands) {
-        out.push({ kind: 'command', key: `cmd-${c.id}`, cmd: c })
-      }
-      return out
-    }
-    // Mix top 3 matching commands + all matching notes seamlessly
-    for (const c of matchingCommands.slice(0, 3)) {
-      out.push({ kind: 'command', key: `cmd-${c.id}`, cmd: c })
-    }
-    for (const r of currentSearch?.results ?? []) {
-      out.push({ kind: 'search', key: `res-${r.note.id}`, result: r })
-    }
-    // Offer quick "Create Note" when no exact title match exists
-    if (
-      onCreateNoteWithTitle &&
-      effectiveQuery.length > 0 &&
-      currentSearch && !currentSearch.failed &&
-      !currentSearch.results.some((r) => r.note.title.trim().toLowerCase() === effectiveQuery.toLowerCase())
-    ) {
-      out.push({ kind: 'create', key: `create-${effectiveQuery}`, title: effectiveQuery })
-    }
-    return out
-  }, [
-    trimmed,
-    commandOnly,
-    recentNotes,
-    matchingCommands,
-    currentSearch,
-    onCreateNoteWithTitle,
-    effectiveQuery
-  ])
-
+  const row = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
+  const noteId = row?.kind === 'note' ? row.result.note.id : null
   useEffect(() => {
-    setActiveIndex((prev) => (rows.length === 0 ? 0 : Math.min(prev, rows.length - 1)))
+    setActiveIndex((current) => Math.min(current, Math.max(0, rows.length - 1)))
   }, [rows.length])
-
   useEffect(() => {
-    if (!open || !listRef.current) return
-    const item = listRef.current.querySelector(`[data-row-idx="${activeIndex}"]`) as
-      | HTMLElement
-      | null
-    item?.scrollIntoView({ block: 'nearest' })
-  }, [open, activeIndex, rows.length])
+    listRef.current?.querySelector(`[data-row-idx="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
+  }, [activeIndex, rows.length])
+  useEffect(() => {
+    const request = ++previewSequence.current
+    setPreview(null)
+    if (!open || !wide || !noteId) return
+    const timer = window.setTimeout(async () => {
+      try {
+        const note = await window.api.getNote(noteId)
+        if (request === previewSequence.current) setPreview({ key: noteId, note })
+      } catch {
+        if (request === previewSequence.current) setPreview({ key: noteId, note: null, failed: true })
+      }
+    }, 150)
+    return () => {
+      window.clearTimeout(timer)
+      previewSequence.current++
+    }
+  }, [noteId, open, wide])
+
+  const execute = (selected: UnifiedRow) => {
+    onClose()
+    switch (selected.kind) {
+      case 'command': rememberPrefItem('recentCommands', selected.cmd.id, 5); selected.cmd.run(); break
+      case 'note': onSelectNote(selected.result.note.id); break
+      case 'create': onCreateNoteWithTitle?.(selected.title); break
+      case 'tag': onSelectTag(selected.tag.id); break
+      case 'folder': onSelectFolder(selected.folder.id); break
+    }
+  }
+  const clearInput = () => { setQuery(''); setActiveIndex(0); inputRef.current?.focus() }
+  const handleKey = (event: React.KeyboardEvent) => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      if (query) clearInput()
+      else onClose()
+    } else if ((event.metaKey || event.ctrlKey) && event.key === 'Backspace') {
+      event.preventDefault()
+      clearInput()
+    } else if (event.key === 'Backspace' && event.target === inputRef.current && inputRef.current?.selectionStart === query.length && inputRef.current.selectionEnd === query.length) {
+      const token = query.trimEnd().match(/(?:^|\s)([#/]\S+|is:(?:pinned|fav|task))$/)
+      if (token) {
+        event.preventDefault()
+        setQuery(query.trimEnd().slice(0, token.index).trimEnd())
+      }
+    } else if (event.key === 'Tab') {
+      event.preventDefault()
+      if (wide && !previewRef.current?.contains(document.activeElement) && !event.shiftKey) previewRef.current?.focus()
+      else inputRef.current?.focus()
+    } else if (!previewRef.current?.contains(document.activeElement) && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+      event.preventDefault()
+      setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
+    } else if (event.key === 'Enter' && (event.target === inputRef.current || event.metaKey || event.ctrlKey) && row) {
+      event.preventDefault()
+      execute(row)
+    }
+  }
 
   const { present } = usePresence(open, 190)
-
   if (!present) return null
-
-  const closing = !open
-
-  const executeRow = (row: UnifiedRow) => {
-    onClose()
-    if (row.kind === 'command') {
-      row.cmd.run()
-    } else if (row.kind === 'recent') {
-      onSelectNote(row.note.id)
-    } else if (row.kind === 'create') {
-      onCreateNoteWithTitle?.(row.title)
-    } else {
-      onSelectNote(row.result.note.id)
-    }
-  }
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
-      onCloseRef.current()
-    } else if (e.key === 'Tab') {
-      const controls = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('input, button:not(:disabled)') ?? [])
-      const edge = e.shiftKey ? controls[0] : controls.at(-1)
-      if (e.target === edge) {
-        e.preventDefault()
-        const next = e.shiftKey ? controls.at(-1) : controls[0]
-        next?.focus({ preventScroll: true })
-      }
-    } else if (e.key === 'ArrowDown' && rows.length > 0) {
-      e.preventDefault()
-      setActiveIndex((prev) => (prev + 1) % rows.length)
-    } else if (e.key === 'ArrowUp' && rows.length > 0) {
-      e.preventDefault()
-      setActiveIndex((prev) => (prev - 1 + rows.length) % rows.length)
-    } else if (e.key === 'Enter' && e.target === inputRef.current && rows[activeIndex]) {
-      e.preventDefault()
-      executeRow(rows[activeIndex])
-    }
-  }
-
-  const firstRecentIdx = rows.findIndex((r) => r.kind === 'recent')
-  const firstCmdIdx = rows.findIndex((r) => r.kind === 'command')
-  const firstSearchIdx = rows.findIndex((r) => r.kind === 'search')
-
+  const filters = [...parsed.tags.map((name) => `#${name}`), ...(parsed.folder ? [`/${parsed.folder}`] : []), ...[...parsed.flags].map((flag) => `is:${flag}`)]
   return createPortal(
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="命令面板与全库搜索"
-      inert={closing}
-      aria-hidden={closing || undefined}
-      onClick={onClose}
-      className={`fixed inset-0 z-[75] bg-overlay backdrop-blur-md flex items-start justify-center pt-[12vh] px-4 ${
-        closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
-      }`}
-    >
-      <div
-        ref={panelRef}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={handleKeyDown}
-        className={`mv-dialog-surface w-full max-w-xl max-h-[calc(88vh-16px)] flex flex-col overflow-hidden ${
-          closing ? 'mv-sheet-out' : 'mv-sheet-in'
-        }`}
-      >
-        <div className="mv-palette-field h-[44px] shrink-0 flex items-center gap-2.5">
-          {commandOnly ? (
-            <Command className="w-4 h-4 text-accent shrink-0" strokeWidth={2} />
-          ) : (
-            <Search className="w-4 h-4 text-accent shrink-0" strokeWidth={2} />
-          )}
-          <input
-            ref={inputRef}
-            type="text"
-            aria-label="检索笔记或命令"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-              setActiveIndex(0)
-            }}
-            placeholder="搜索笔记、标签或命令…"
-            className="flex-1 min-w-0 bg-transparent text-callout text-primary placeholder:text-tertiary focus:outline-none select-text"
-          />
-          {query && (
-            <button
-              type="button"
-              aria-label="清空输入"
-              onClick={() => {
-                setQuery('')
-                setActiveIndex(0)
-                inputRef.current?.focus()
-              }}
-              className="px-1.5 py-0.5 rounded-md text-caption text-tertiary hover:text-primary hover:bg-subtle transition-colors"
-            >
-              清空
-            </button>
-          )}
-          <IconButton label="关闭" shortcut="Esc" onClick={onClose}>
-            <X className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
+    <div role="dialog" aria-modal="true" aria-label="命令面板与全库搜索" inert={!open} aria-hidden={!open || undefined}
+      onClick={onClose} className={`fixed inset-0 z-[75] flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
+      <div ref={panelRef} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
+        className={`mv-dialog-surface mv-palette-v3 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
+        <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
+          {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
+          <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
+          <div className="hidden max-w-[35%] flex-wrap gap-1 sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
+          {query && <IconButton label="清空输入" onClick={clearInput}><X size={14}/></IconButton>}
+          <IconButton label="关闭" shortcut="Esc" onClick={onClose}><X size={16}/></IconButton>
         </div>
-
-        <div ref={listRef} className="mv-thin-scroll min-h-0 max-h-[420px] overflow-y-auto px-3 pb-3 pt-1 space-y-0.5">
-          {searchFailed && (
-            <div className="px-3 py-2 text-footnote text-danger" role="status">
-              笔记搜索失败。{' '}
-              <button type="button" className="underline" onClick={() => {
-                setSearch(null)
-                setRetry((value) => value + 1)
-                inputRef.current?.focus()
-              }}>重试</button>
-            </div>
-          )}
-          {searching && rows.length === 0 ? (
-            <div className="py-10 text-center text-footnote text-tertiary" role="status">正在检索全库笔记…</div>
-          ) : rows.length === 0 && !searchFailed ? (
-            <EmptyState
-              compact
-              icon={<FileText className="w-6 h-6" strokeWidth={1.6} />}
-              title={commandOnly ? '未找到匹配命令' : '未找到匹配的笔记或命令'}
-              description="换个关键词试试，或清空查看最近访问与快捷命令"
-            />
-          ) : (
-            rows.map((row, idx) => {
-              const active = idx === activeIndex
-              const previousRow = rows[idx - 1]
-              const startsCommandCategory = row.kind === 'command' && !effectiveQuery &&
-                (previousRow?.kind !== 'command' || previousRow.cmd.category !== row.cmd.category)
-              const sectionHeader =
-                idx === firstRecentIdx ? (
-                  <div className="px-3 pt-1.5 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
-                    <Clock className="w-3 h-3" strokeWidth={1.75} />
-                    <span>最近访问</span>
-                  </div>
-                ) : startsCommandCategory || idx === firstCmdIdx ? (
-                  <div className="px-3 pt-2 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
-                    <Command className="w-3 h-3" strokeWidth={1.75} />
-                    <span>{startsCommandCategory && row.kind === 'command' ? row.cmd.category : '匹配命令'}</span>
-                  </div>
-                ) : idx === firstSearchIdx ? (
-                  <div className="px-3 pt-2 pb-1 text-caption font-medium text-tertiary flex items-center gap-1.5">
-                    <Search className="w-3 h-3" strokeWidth={1.75} />
-                    <span>匹配笔记 ({currentSearch?.results.length ?? 0})</span>
-                  </div>
-                ) : null
-
-              if (row.kind === 'command') {
-                return (
-                  <React.Fragment key={row.key}>
-                    {sectionHeader}
-                    <button
-                      type="button"
-                      data-row-idx={idx}
-                      data-active={active}
-                      onClick={() => executeRow(row)}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      className="mv-palette-row w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors hover:bg-subtle"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
-                            active
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-subtle text-secondary'
-                          }`}
-                        >
-                          {row.cmd.icon}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-body font-medium text-primary truncate">
-                            {row.cmd.label}
-                          </div>
-                          {row.cmd.description && (
-                            <div className="text-caption text-tertiary truncate">
-                              {row.cmd.description}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {row.cmd.shortcut && (
-                          <kbd className="px-1.5 py-0.5 rounded-md bg-subtle border border-separator text-caption font-mono text-tertiary">
-                            {row.cmd.shortcut}
-                          </kbd>
-                        )}
-                        <ArrowRight
-                          className={`w-3.5 h-3.5 transition-opacity ${
-                            active ? 'opacity-80 text-accent' : 'opacity-0'
-                          }`}
-                          strokeWidth={1.75}
-                        />
-                      </div>
-                    </button>
-                  </React.Fragment>
-                )
-              }
-
-              if (row.kind === 'recent') {
-                return (
-                  <React.Fragment key={row.key}>
-                    {sectionHeader}
-                    <button
-                      type="button"
-                      data-row-idx={idx}
-                      data-active={active}
-                      onClick={() => executeRow(row)}
-                      onMouseEnter={() => setActiveIndex(idx)}
-                      className="mv-palette-row w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors hover:bg-subtle"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <FileText
-                          className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
-                          strokeWidth={1.75}
-                        />
-                        <span className="text-body font-medium text-primary truncate">
-                          {row.note.title}
-                        </span>
-                      </div>
-                      <span className="text-caption text-tertiary shrink-0 tabular-nums">
-                        {formatRelativeTime(row.note.updatedAt)}
-                      </span>
-                    </button>
-                  </React.Fragment>
-                )
-              }
-
-              if (row.kind === 'create') {
-                return (
-                  <button
-                    key={row.key}
-                    type="button"
-                    data-row-idx={idx}
-                    data-active={active}
-                    onClick={() => executeRow(row)}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    className="mv-palette-row w-full text-left px-3 py-2.5 rounded-lg flex items-center justify-between gap-3 transition-colors mt-1 border-t border-separator hover:bg-subtle"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-6 h-6 rounded-lg flex items-center justify-center shrink-0 ${
-                          active ? 'bg-accent-soft text-accent' : 'bg-subtle text-secondary'
-                        }`}
-                      >
-                        <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />
-                      </span>
-                      <span className="text-body font-medium text-primary truncate">
-                        新建笔记「{row.title}」
-                      </span>
-                    </div>
-                    <span className="text-caption text-tertiary shrink-0">回车创建</span>
-                  </button>
-                )
-              }
-
-              const item = row.result
-              const folderLabel = item.note.folderId ? folderNameById[item.note.folderId] : undefined
-              return (
-                <React.Fragment key={row.key}>
-                  {sectionHeader}
-                  <button
-                    type="button"
-                    data-row-idx={idx}
-                    data-active={active}
-                    onClick={() => executeRow(row)}
-                    onMouseEnter={() => setActiveIndex(idx)}
-                    className="mv-palette-row relative w-full text-left px-3 py-2.5 rounded-lg flex items-start gap-3 transition-colors hover:bg-subtle"
-                  >
-                    <FileText
-                      className={`w-4 h-4 mt-0.5 shrink-0 transition-colors ${
-                        active ? 'text-accent' : 'text-tertiary'
-                      }`}
-                      strokeWidth={1.75}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-body font-semibold text-primary truncate">
-                          {highlightTokens(item.note.title, effectiveQuery)}
-                        </span>
-                        <span className="text-caption text-tertiary shrink-0 tabular-nums">
-                          {formatRelativeTime(item.note.updatedAt)}
-                        </span>
-                      </div>
-                      <p className="mt-0.5 text-footnote text-secondary line-clamp-2 leading-relaxed">
-                        {item.snippet || '暂无预览'}
-                      </p>
-                      {(folderLabel || item.note.tags.length > 0) && (
-                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
-                          {folderLabel && (
-                            <span className="inline-flex items-center gap-1 text-[11px] text-tertiary">
-                              <FolderIcon className="w-3 h-3" strokeWidth={1.75} />
-                              <span className="truncate max-w-[140px]">{folderLabel}</span>
-                            </span>
-                          )}
-                          {item.note.tags.slice(0, 3).map((tag) => (
-                            <span
-                              key={tag.id}
-                              className="px-1.5 py-0 rounded-sm bg-subtle border border-separator/60 text-[11px] text-secondary"
-                            >
-                              #{tag.name}
-                            </span>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                </React.Fragment>
-              )
-            })
-          )}
+        <div className="flex h-8 shrink-0 items-center gap-1 border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
+          {filterOptions.map((option) => <button key={option.id} aria-pressed={filter === option.id} className={`mv-keyboard-focus rounded-full px-2.5 py-0.5 text-footnote ${filter === option.id ? 'bg-accent-soft text-accent font-medium' : 'text-secondary hover:bg-subtle'}`} onClick={() => { setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</button>)}
         </div>
-
-        <div className="mv-dialog-footer h-9 shrink-0 px-4 border-t border-separator flex items-center justify-between text-caption text-secondary">
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded-sm bg-elevated border border-separator font-sans">
-                ↑↓
-              </kbd>
-              选择
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded-sm bg-elevated border border-separator font-sans inline-flex items-center">
-                <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
-              </kbd>
-              执行 / 打开
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <kbd className="px-1.5 py-0.5 rounded-sm bg-elevated border border-separator font-mono">
-                &gt;
-              </kbd>
-              仅搜命令
-            </span>
+        <div className="flex min-h-0 flex-1">
+          <div ref={listRef} className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-2">
+            {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <button className="underline" onClick={() => setRetry((value) => value + 1)}>重试</button></div>}
+            {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
+            {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
+            {rows.map((item, index) => <React.Fragment key={item.key}>
+              {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
+              <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-subtle"
+                onMouseEnter={() => setActiveIndex(index)} onFocus={() => setActiveIndex(index)} onClick={() => execute(item)}>
+                <span className="shrink-0 text-accent">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={16}/> : item.kind === 'tag' ? <TagIcon size={16}/> : item.kind === 'create' ? <FilePlus2 size={16}/> : <FileText size={16}/>}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
+                  {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{highlightTokens(item.result.snippet || item.result.note.summary, parsed.text)}</span>}
+                  {item.kind === 'note' && item.result.note.folderId && <span className="block truncate text-caption text-tertiary">{folderNameById[item.result.note.folderId]}</span>}
+                </span>
+                {item.kind === 'note' && <span className="shrink-0 text-caption text-tertiary">{formatRelativeTime(item.result.note.updatedAt)}</span>}
+                {item.kind === 'command' && item.cmd.shortcut && <Kbd keys={item.cmd.shortcut}/>}
+                {item.kind === 'tag' && <span className="shrink-0 text-caption text-tertiary">{item.tag.noteCount ?? 0} 篇</span>}
+              </button>
+            </React.Fragment>)}
           </div>
-          <span className="tabular-nums">共 {rows.length} 项</span>
+          {wide && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
+            {row?.kind === 'note' ? preview?.key === row.result.note.id && preview.note ? <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
+              : preview?.failed ? <p className="text-danger">预览加载失败</p> : <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div>
+              : row?.kind === 'command' ? <><h2 className="mb-2 text-[16px] font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
+              : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
+              : row?.kind === 'folder' ? <h2 className="text-headline">{folderNameById[row.folder.id] || row.folder.name}</h2>
+              : row?.kind === 'create' ? <p className="text-body text-secondary">以「{row.title}」为标题创建笔记</p>
+              : <p className="text-body text-tertiary">选择一项查看预览</p>}
+          </div>}
+        </div>
+        <div className="flex h-8 shrink-0 items-center gap-3 overflow-x-auto whitespace-nowrap border-t border-separator bg-chrome px-3 text-caption text-tertiary">
+          <span><Kbd keys="↑↓"/> 选择</span><span><Kbd keys="↵"/> 打开</span><span><Kbd keys="Mod+↵"/> 新标签页</span>
+          <span><Kbd keys="Tab"/> 预览</span><span><Kbd keys="Esc"/> 清空 / 关闭</span><span><Kbd keys="Mod+⌫"/> 清空</span>
         </div>
       </div>
-    </div>,
-    document.body
+    </div>, document.body
   )
 }
