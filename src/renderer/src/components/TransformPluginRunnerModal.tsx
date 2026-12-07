@@ -210,7 +210,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             <Button
               variant="secondary"
               size="sm"
-              icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.85} />}
+              icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void handlePaste()}
             >
               粘贴
@@ -221,9 +221,9 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               disabled={!execResult.ok || !execResult.output}
               icon={
                 copied ? (
-                  <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                  <Check className="w-3.5 h-3.5" strokeWidth={2} />
                 ) : (
-                  <Copy className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
                 )
               }
               onClick={() => void handleCopy()}
@@ -240,7 +240,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                   onClose()
                 }}
               >
-                <FileText className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
             {onCreateNoteWithText && (
@@ -253,12 +253,12 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                   onClose()
                 }}
               >
-                <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
             {onExportPlugin && (
               <IconButton label="导出 .mvplugin.json 插件包" onClick={() => onExportPlugin(plugin.id)}>
-                <Download className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
           </div>
@@ -267,7 +267,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         {/* Dual Pane */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
           <div className="w-1/2 min-w-0 h-full border-r border-separator/70 flex flex-col">
-            <div className="h-8 shrink-0 px-3.5 border-b border-separator/55 flex items-center justify-between text-caption text-secondary">
+            <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
               <span className="font-semibold">输入内容</span>
               {input && (
                 <button
@@ -276,7 +276,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                   className="p-1 text-tertiary hover:text-danger transition-colors"
                   title="清空"
                 >
-                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               )}
             </div>
@@ -290,7 +290,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           </div>
 
           <div className="w-1/2 min-w-0 h-full flex flex-col">
-            <div className="h-8 shrink-0 px-3.5 border-b border-separator/55 flex items-center justify-between text-caption text-secondary">
+            <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
               <span className="font-semibold">
                 实时输出结果 {running ? '（运行中…）' : ''}
               </span>
@@ -303,7 +303,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             </div>
             {!execResult.ok ? (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
-                <AlertCircle className="w-6 h-6 text-danger" strokeWidth={1.8} />
+                <AlertCircle className="w-6 h-6 text-danger" strokeWidth={1.75} />
                 <div className="text-footnote font-medium text-danger">执行失败</div>
                 <div className="text-caption text-secondary break-all">{execResult.error}</div>
               </div>
@@ -317,7 +317,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               />
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-tertiary space-y-1.5">
-                <Sparkles className="w-5 h-5 opacity-55" strokeWidth={1.7} />
+                <Sparkles className="w-5 h-5 opacity-55" strokeWidth={1.75} />
                 <span className="text-caption">输入文本后实时呈现转换结果</span>
               </div>
             )}

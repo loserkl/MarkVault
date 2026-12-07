@@ -52,7 +52,7 @@ export function AppearancePreferences() {
           {ACCENTS.map((id, index) => (
             <Tooltip key={id} label={accentNames[index]}>
               <button type="button" className="mv-keyboard-focus mv-accent-choice" data-swatch={id} aria-label={accentNames[index]} aria-pressed={id === accent} onClick={() => setAccent(id)}>
-                <span>{id === accent && <Check size={14} strokeWidth={2.5} />}</span>
+                <span>{id === accent && <Check size={14} strokeWidth={2} />}</span>
                 <small>{accentNames[index]}</small>
               </button>
             </Tooltip>

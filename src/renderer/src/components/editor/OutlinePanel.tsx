@@ -213,7 +213,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       : 'text-tertiary hover:text-primary hover:bg-subtle'
                   }`}
                 >
-                  <Search className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <Search className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               )}
 
@@ -226,9 +226,9 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   className="w-6 h-6 rounded-[7px] flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-colors"
                 >
                   {allFolded ? (
-                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
                   ) : (
-                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
                 </button>
               )}
@@ -241,7 +241,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   title="收起大纲面板"
                   className="w-6 h-6 rounded-[7px] flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-colors"
                 >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
               )}
             </div>
@@ -253,7 +253,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
               <div className="relative flex items-center">
                 <Search
                   className="w-3.5 h-3.5 text-tertiary absolute left-2.5 pointer-events-none"
-                  strokeWidth={1.8}
+                  strokeWidth={1.75}
                 />
                 <input
                   ref={searchInputRef}
@@ -289,7 +289,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
           )}
 
           {/* Hairline Reading Progress Indicator */}
-          <div className="h-[1.5px] w-full bg-separator/45 overflow-hidden">
+          <div className="h-[1.5px] w-full bg-separator/50 overflow-hidden">
             <div
               className="h-full bg-accent/80 transition-[width] duration-200 ease-out"
               style={{ width: `${progressPct}%` }}
@@ -343,7 +343,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                         <ChevronRight
                           data-open={!isCollapsed}
                           className="w-3 h-3 mv-chevron"
-                          strokeWidth={2.1}
+                          strokeWidth={2}
                         />
                       </button>
                     ) : (
@@ -367,7 +367,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                           }`}
                         >
                           {node.taskState === 'checked' && (
-                            <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                            <Check className="w-2.5 h-2.5" strokeWidth={2} />
                           )}
                         </span>
                       )}
@@ -413,7 +413,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                 className="w-3 h-3 text-tertiary mv-chevron shrink-0"
                 strokeWidth={2}
               />
-              <Link2 className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.85} />
+              <Link2 className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
               <span className="truncate">反向链接</span>
               <span className="px-1.5 py-0 rounded bg-subtle font-mono tabular-nums text-[11px] text-tertiary">
                 {backlinks.length}
@@ -427,7 +427,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                 title={`复制双链 [[${noteTitle || '无标题笔记'}]]`}
                 className="h-6 px-1.5 rounded-md text-[11px] text-tertiary hover:text-primary hover:bg-subtle inline-flex items-center gap-1 shrink-0 transition-colors"
               >
-                <Copy className="w-3 h-3" strokeWidth={1.85} />
+                <Copy className="w-3 h-3" strokeWidth={1.75} />
                 <span>双链</span>
               </button>
             )}
@@ -449,7 +449,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     key={bl.id}
                     type="button"
                     onClick={() => onSelectNote(bl.id)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg mv-surface-card mv-card-interactive hover:border-accent/45"
+                    className="w-full text-left px-2.5 py-2 rounded-lg mv-surface-card mv-card-interactive hover:border-accent/50"
                   >
                     <div className="text-caption font-medium text-primary truncate">{bl.title}</div>
                     <div className="text-[11px] text-secondary truncate mt-0.5">

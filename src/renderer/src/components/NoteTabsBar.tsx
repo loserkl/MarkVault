@@ -204,7 +204,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   className={`w-3.5 h-3.5 shrink-0 transition-colors ${
                     active ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
                   }`}
-                  strokeWidth={1.8}
+                  strokeWidth={1.75}
                 />
                 {!pinned && <span className="text-footnote truncate [font-weight:inherit]">{t.title || '无标题笔记'}</span>}
                 {!pinned && <button
@@ -221,7 +221,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   }`}
                 >
                   {active && dirty && <span className="mv-tab-dirty h-1.5 w-1.5 rounded-full bg-accent"/>}
-                  <X className={`w-2.5 h-2.5 ${active && dirty ? 'mv-tab-dirty-close' : ''}`} strokeWidth={2.2} />
+                  <X className={`w-2.5 h-2.5 ${active && dirty ? 'mv-tab-dirty-close' : ''}`} strokeWidth={2} />
                 </button>}
                 {pinned && active && dirty && <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-accent"/>}
               </div>
@@ -266,7 +266,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
               <MenuItem label={pinnedTabs.includes(ctxMenu.tab.id) ? '取消固定标签页' : '固定标签页'} icon={<Pin size={14}/>} onSelect={() => onTogglePinned(ctxMenu.tab.id)}/>
               <MenuSeparator/>
               <MenuItem
-                icon={<X className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<X className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="关闭当前标签"
                 shortcut={shortcut('tabClose')}
                 onSelect={() => onCloseTab(ctxMenu.tab.id)}
@@ -295,7 +295,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 <>
                   <MenuSeparator />
                   <MenuItem
-                    icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                    icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     label="复制双链 [[标题]]"
                     onSelect={() => onCopyWikiLink(ctxMenu.tab.title || '无标题笔记')}
                   />

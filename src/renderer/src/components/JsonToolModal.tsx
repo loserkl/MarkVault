@@ -981,7 +981,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Multi-Tab Workbench Strip */}
-        <div className="shrink-0 h-[38px] px-3 border-b border-separator/70 bg-list/65 dark:bg-sidebar/55 flex items-center gap-1.5">
+        <div className="shrink-0 h-[38px] px-3 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1.5">
           <div
             role="tablist"
             aria-label="JSON 页签"
@@ -1020,7 +1020,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   title={`${tab.title}（双击重命名，右键更多操作）`}
                   className={`group shrink-0 max-w-[190px] h-[27px] pl-2.5 pr-1.5 rounded-[8px] border inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
                     isActive
-                      ? 'bg-window dark:bg-elevated border-separator/85 text-primary shadow-card font-medium'
+                      ? 'bg-window dark:bg-elevated border-separator/90 text-primary shadow-card font-medium'
                       : 'bg-transparent border-transparent text-secondary hover:text-primary hover:bg-subtle/80'
                   }`}
                 >
@@ -1031,7 +1031,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         ? 'bg-success'
                         : status === 'error'
                           ? 'bg-danger'
-                          : 'bg-tertiary/45'
+                          : 'bg-tertiary/50'
                     }`}
                   />
                   {isRenaming ? (
@@ -1095,7 +1095,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               aria-label="新建 JSON 页签"
               className="shrink-0 h-[27px] px-2 rounded-[8px] inline-flex items-center gap-1 text-[11.5px] font-medium text-secondary hover:text-primary hover:bg-subtle/90 disabled:opacity-35 transition-colors"
             >
-              <Plus className="w-3.5 h-3.5" strokeWidth={2.1} />
+              <Plus className="w-3.5 h-3.5" strokeWidth={2} />
               <span className="hidden sm:inline">新建</span>
             </button>
           </div>
@@ -1114,7 +1114,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
             <Button
               variant="primary"
               size="sm"
-              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.9} />}
+              icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={2} />}
               onClick={() => handleFormat()}
             >
               格式化
@@ -1122,7 +1122,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
             <Button
               variant="secondary"
               size="sm"
-              icon={<Minimize2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+              icon={<Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={handleMinify}
             >
               压缩
@@ -1130,7 +1130,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
             <Button
               variant="secondary"
               size="sm"
-              icon={<ArrowDownAZ className="w-3.5 h-3.5" strokeWidth={1.85} />}
+              icon={<ArrowDownAZ className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => handleFormat({ sortKeys: true })}
               title="按字段名递归字母排序（便于对比 Diff）"
             >
@@ -1139,7 +1139,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
             <Button
               variant="secondary"
               size="sm"
-              icon={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+              icon={<Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={handleRepair}
               title="自动清理注释、尾逗号、单引号、未加引号的键名、代码围栏与转义字符串"
             >
@@ -1154,7 +1154,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               title="将转义 JSON 字符串（如 {\&quot;a\&quot;:1}）还原为标准 JSON"
               className="h-7 px-2.5 rounded-[8px] text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors inline-flex items-center gap-1"
             >
-              <Quote className="w-3.5 h-3.5" strokeWidth={1.8} />
+              <Quote className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>去转义</span>
             </button>
             <button
@@ -1171,7 +1171,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               title="将 \\uXXXX 转义解码为中文等可读字符"
               className="h-7 px-2 rounded-[8px] text-caption font-medium text-secondary hover:text-primary hover:bg-subtle transition-colors inline-flex items-center gap-1"
             >
-              <Languages className="w-3.5 h-3.5" strokeWidth={1.8} />
+              <Languages className="w-3.5 h-3.5" strokeWidth={1.75} />
               <span>Unicode 解码</span>
             </button>
           </div>
@@ -1203,12 +1203,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
             {history.length > 0 && (
               <IconButton label="撤销上一步操作" onClick={handleUndo}>
-                <Undo2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
 
             <IconButton label="从剪贴板粘贴并格式化" onClick={() => void handlePasteFromClipboard()}>
-              <ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
 
             <IconButton
@@ -1217,9 +1217,9 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               disabled={!rawText.trim()}
             >
               {copiedId === 'toolbar-copy' ? (
-                <Check className="w-3.5 h-3.5 text-success" strokeWidth={2.2} />
+                <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
               ) : (
-                <Copy className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
               )}
             </IconButton>
 
@@ -1228,7 +1228,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 variant="secondary"
                 size="sm"
                 disabled={!rawText.trim()}
-                icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.8} />}
+                icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={handleInsertIntoCurrentNote}
                 title="以代码块形式插入到当前笔记"
               >
@@ -1242,7 +1242,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 disabled={!rawText.trim()}
                 onClick={handleSaveAsNewNote}
               >
-                <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
 
@@ -1257,7 +1257,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   setAddingChild(null)
                 }}
               >
-                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
           </div>
@@ -1267,7 +1267,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
         {parsed.ok && parsed.isEscapedJsonString && (
           <div className="shrink-0 px-4 py-2 border-b border-accent/20 bg-accent-soft/75 flex items-center justify-between gap-3 text-caption">
             <div className="flex items-center gap-2 text-primary">
-              <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.9} />
+              <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
               <span>检测到外层是一个转义的 JSON 字符串，点击可一键去除转义并在右侧展开节点树</span>
             </div>
             <Button variant="primary" size="sm" onClick={handleUnescape}>
@@ -1279,7 +1279,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
         {!parsed.ok && rawText.trim().length > 0 && (
           <div className="shrink-0 px-4 py-2 border-b border-danger/25 bg-danger-soft/75 flex items-center justify-between gap-3 text-caption">
             <div className="flex items-center gap-2 min-w-0 text-primary">
-              <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={1.9} />
+              <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={2} />
               <span className="font-semibold text-danger shrink-0 tabular-nums">
                 第 {parsed.line} 行，第 {parsed.column} 列
               </span>
@@ -1306,7 +1306,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 layout === 'split' ? 'shrink-0' : 'flex-1'
               }`}
             >
-              <div className="h-9 shrink-0 px-3.5 border-b border-separator/55 flex items-center justify-between gap-2 text-caption text-tertiary">
+              <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption text-tertiary">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">JSON 源码</span>
                   {parsed.ok ? (
@@ -1340,7 +1340,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         : 'text-secondary hover:text-primary hover:bg-subtle'
                     }`}
                   >
-                    <Search className="w-3 h-3" strokeWidth={1.9} />
+                    <Search className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">查找</span>
                   </button>
                   <button
@@ -1353,7 +1353,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         : 'text-secondary hover:text-primary hover:bg-subtle'
                     }`}
                   >
-                    <WrapText className="w-3 h-3" strokeWidth={1.9} />
+                    <WrapText className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">换行</span>
                   </button>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer text-[11px] text-secondary hover:text-primary">
@@ -1379,8 +1379,8 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
               {/* Inline Source Quick Find Strip (⌘F) */}
               {sourceFindOpen && (
-                <div className="shrink-0 px-3 py-1.5 border-b border-separator/55 bg-list/55 dark:bg-sidebar/45 flex items-center gap-1.5">
-                  <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.85} />
+                <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/60 dark:bg-sidebar/50 flex items-center gap-1.5">
+                  <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
                   <input
                     ref={sourceFindInputRef}
                     type="text"
@@ -1515,14 +1515,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       })
                     }
                   }}
-                  className={`flex-1 min-w-0 h-full py-3 px-3.5 bg-transparent font-mono text-[13px] leading-[22px] text-primary placeholder:text-tertiary/65 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
+                  className={`flex-1 min-w-0 h-full py-3 px-3.5 bg-transparent font-mono text-[13px] leading-[22px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                     wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
                   }`}
                 />
               </div>
 
               {/* Left Pane Live Status Strip */}
-              <div className="h-8 shrink-0 px-3.5 border-t border-separator/55 bg-window flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 bg-window flex items-center justify-between text-[11px] text-tertiary tabular-nums">
                 {parsed.ok ? (
                   <div className="flex items-center gap-2.5 truncate">
                     <span>{parsed.stats.nodeCount.toLocaleString()} 个节点</span>
@@ -1569,11 +1569,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           {layout !== 'code' && (
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window overflow-hidden">
               {/* Node Tree Controls Header */}
-              <div className="shrink-0 px-3.5 py-2 border-b border-separator/55 flex items-center justify-between gap-2 flex-wrap">
+              <div className="shrink-0 px-3.5 py-2 border-b border-separator/60 flex items-center justify-between gap-2 flex-wrap">
                 <div className="relative flex-1 min-w-[180px] max-w-[320px]">
                   <Search
                     className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={1.8}
+                    strokeWidth={1.75}
                   />
                   <input
                     type="text"
@@ -1588,7 +1588,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       }
                     }}
                     placeholder="搜索 Key / Value / 路径…"
-                    className="w-full h-7 pl-7 pr-14 rounded-[8px] bg-subtle/80 border border-separator/65 focus:bg-window focus:border-accent/60 text-caption text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
+                    className="w-full h-7 pl-7 pr-14 rounded-[8px] bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-caption text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
                   />
                   {treeSearch && (
                     <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
@@ -1619,7 +1619,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           : 'text-secondary hover:bg-subtle hover:text-primary'
                       }`}
                     >
-                      <Filter className="w-3 h-3" strokeWidth={1.9} />
+                      <Filter className="w-3 h-3" strokeWidth={2} />
                       <span>仅匹配</span>
                     </button>
                   )}
@@ -1645,14 +1645,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     disabled={!parsed.ok}
                     onClick={() => handleExpandDepth('all')}
                   >
-                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
                   <IconButton
                     label="折叠全部子节点"
                     disabled={!parsed.ok}
                     onClick={() => handleExpandDepth(1)}
                   >
-                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
                 </div>
               </div>
@@ -1662,7 +1662,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 {!rawText.trim() ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
                     <div className="w-11 h-11 rounded-2xl bg-subtle flex items-center justify-center text-tertiary">
-                      <Braces className="w-5 h-5" strokeWidth={1.7} />
+                      <Braces className="w-5 h-5" strokeWidth={1.75} />
                     </div>
                     <div className="space-y-1">
                       <div className="text-body font-medium text-primary">等待 JSON 数据</div>
@@ -1674,7 +1674,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       <Button
                         variant="primary"
                         size="sm"
-                        icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                        icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => void handlePasteFromClipboard()}
                       >
                         粘贴剪贴板
@@ -1755,9 +1755,9 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                             style={{ paddingLeft: `${indentPx}px` }}
                             className={`group relative min-h-[28px] pr-2 py-[3px] rounded-[7px] flex items-center gap-1.5 cursor-pointer transition-colors ${
                               isSelected
-                                ? 'bg-accent-soft/85 ring-1 ring-accent/20'
+                                ? 'bg-accent-soft/90 ring-1 ring-accent/20'
                                 : row.isMatch
-                                  ? 'bg-warning-soft/45 hover:bg-warning-soft/65'
+                                  ? 'bg-warning-soft/50 hover:bg-warning-soft/70'
                                   : 'hover:bg-subtle/75'
                             }`}
                           >
@@ -1963,7 +1963,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                     }
                                     className="w-5 h-5 rounded flex items-center justify-center text-tertiary hover:text-accent hover:bg-subtle-hover transition-colors"
                                   >
-                                    <Plus className="w-3 h-3" strokeWidth={2.2} />
+                                    <Plus className="w-3 h-3" strokeWidth={2} />
                                   </button>
                                 )}
 
@@ -2009,7 +2009,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           {isAddingHere && (
                             <div
                               style={{ paddingLeft: `${indentPx + 22}px` }}
-                              className="pr-2 py-1.5 flex items-center gap-1.5 font-sans bg-accent-soft/45 rounded-[7px]"
+                              className="pr-2 py-1.5 flex items-center gap-1.5 font-sans bg-accent-soft/50 rounded-[7px]"
                             >
                               {!addingChild.isArray && (
                                 <input
@@ -2081,7 +2081,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         <Button
                           variant="secondary"
                           size="sm"
-                          icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.8} />}
+                          icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => setRenderLimit((n) => n + TREE_RENDER_PAGE_SIZE)}
                         >
                           加载更多节点（已显示 {renderLimit} / {treeData.rows.length}）
@@ -2094,7 +2094,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
 
               {/* Selected Node Inspector Bar */}
               {selectedRow && (
-                <div className="h-9 shrink-0 px-3.5 border-t border-separator/60 bg-list/50 dark:bg-sidebar/35 flex items-center justify-between gap-2 text-caption">
+                <div className="h-9 shrink-0 px-3.5 border-t border-separator/60 bg-list/50 dark:bg-sidebar/40 flex items-center justify-between gap-2 text-caption">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`px-1.5 py-[1px] rounded text-[10.5px] font-semibold shrink-0 ${
@@ -2159,7 +2159,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           {tabCtxMenu && (
             <>
               <MenuItem
-                icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="重命名页签"
                 onSelect={() => {
                   const target = tabCtxMenu.tab
@@ -2168,14 +2168,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 }}
               />
               <MenuItem
-                icon={<CopyPlus className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<CopyPlus className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="复制页签"
                 disabled={tabs.length >= MAX_JSON_WORKBENCH_TABS}
                 onSelect={() => handleDuplicateTab(tabCtxMenu.tab.id)}
               />
               <MenuSeparator />
               <MenuItem
-                icon={<X className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<X className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label={tabs.length > 1 ? '关闭当前页签' : '清空并重置页签'}
                 shortcut={tabs.length > 1 ? 'Mod+W' : undefined}
                 onSelect={() => handleCloseTab(tabCtxMenu.tab.id)}

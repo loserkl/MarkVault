@@ -27,7 +27,7 @@ export function SlashMenu<T extends SlashMetadata>({ menu, groups, onSelect, onH
       left: Math.max(8, Math.min(menu.x, window.innerWidth - 328)), top: Math.max(8, Math.min(menu.y, window.innerHeight - 385))
     }}
       onMouseDown={(event) => { event.preventDefault(); event.stopPropagation() }} onClick={(event) => event.stopPropagation()}
-      className="mv-slash-menu fixed z-[58] max-h-[380px] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in">
+      className="mv-slash-menu fixed z-editor-popover max-h-[380px] w-[320px] max-w-[calc(100vw-16px)] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in">
       {!items.length && <div className="px-3 py-4 text-body text-tertiary">没有匹配的命令</div>}
       {groups.map((group) => <section key={group.title}>
         <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{group.title}</h3>

@@ -186,7 +186,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               <div className="pt-2.5 border-t border-separator space-y-2">
                 <div className="flex items-center justify-between text-caption">
                   <span className="inline-flex items-center gap-1.5 font-medium text-secondary">
-                    <Target className="w-3.5 h-3.5 text-accent" strokeWidth={1.85} />
+                    <Target className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                     <span>写作字数目标</span>
                   </span>
                   {wordGoal > 0 && (
@@ -225,7 +225,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               aria-label="关闭打字机滚动"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
-              <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.85} />
+              <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.75} />
               <span className="mv-footer-action-label hidden md:inline">打字机</span>
             </button>
           )}
@@ -236,7 +236,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               aria-label="关闭段落聚焦"
               className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-accent-soft text-accent font-medium ring-1 ring-accent/20 transition-all duration-150 active:scale-[0.97]"
             >
-              <Focus className="w-3 h-3" strokeWidth={1.85} />
+              <Focus className="w-3 h-3" strokeWidth={1.75} />
               <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
             </button>
           )}

@@ -59,25 +59,25 @@ interface PluginCenterModalProps {
 export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): React.ReactNode {
   switch (icon) {
     case 'braces':
-      return <Braces className={className} strokeWidth={1.9} />
+      return <Braces className={className} strokeWidth={2} />
     case 'database':
-      return <Database className={className} strokeWidth={1.9} />
+      return <Database className={className} strokeWidth={2} />
     case 'code':
-      return <Code className={className} strokeWidth={1.9} />
+      return <Code className={className} strokeWidth={2} />
     case 'hash':
-      return <Hash className={className} strokeWidth={1.9} />
+      return <Hash className={className} strokeWidth={2} />
     case 'clock':
-      return <Clock className={className} strokeWidth={1.9} />
+      return <Clock className={className} strokeWidth={2} />
     case 'table':
-      return <TableIcon className={className} strokeWidth={1.9} />
+      return <TableIcon className={className} strokeWidth={2} />
     case 'terminal':
-      return <Terminal className={className} strokeWidth={1.9} />
+      return <Terminal className={className} strokeWidth={2} />
     case 'file-text':
-      return <FileText className={className} strokeWidth={1.9} />
+      return <FileText className={className} strokeWidth={2} />
     case 'sparkles':
-      return <Sparkles className={className} strokeWidth={1.9} />
+      return <Sparkles className={className} strokeWidth={2} />
     default:
-      return <Wand2 className={className} strokeWidth={1.9} />
+      return <Wand2 className={className} strokeWidth={2} />
   }
 }
 
@@ -465,7 +465,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <Button
                   variant="secondary"
                   size="sm"
-                  icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => void onOpenPluginsDir()}
                 >
                   插件目录
@@ -473,7 +473,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <Button
                   variant="secondary"
                   size="sm"
-                  icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => setTab('catalog')}
                 >
                   在线安装 / 市场
@@ -481,7 +481,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <Button
                   variant="primary"
                   size="sm"
-                  icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => void onInstallFromFile()}
                 >
                   本地安装 (.json / .js)
@@ -559,7 +559,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         >
                           <Pin
                             className={`w-3.5 h-3.5 ${record.pinned ? 'fill-current' : ''}`}
-                            strokeWidth={1.85}
+                            strokeWidth={1.75}
                           />
                         </IconButton>
 
@@ -569,14 +569,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               label="导出为 .mvplugin.json"
                               onClick={() => void onExportPlugin(manifest.id)}
                             >
-                              <Download className="w-3.5 h-3.5" strokeWidth={1.85} />
+                              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
                             </IconButton>
                             <IconButton
                               label="卸载插件"
                               danger
                               onClick={() => void onUninstallPlugin(manifest.id)}
                             >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                             </IconButton>
                           </>
                         )}
@@ -599,7 +599,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {tab === 'catalog' && (
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
             {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
-            <div className="p-3.5 rounded-[12px] border border-separator/80 bg-list/50 dark:bg-sidebar/35 space-y-2.5">
+            <div className="p-3.5 rounded-[12px] border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-caption font-semibold text-primary">
                   <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
@@ -632,7 +632,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   variant="primary"
                   size="sm"
                   disabled={!directUrl.trim() || installingUrl}
-                  icon={<Download className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => void handleInstallDirectUrl()}
                 >
                   {installingUrl ? '拉取安装中…' : 'URL 安装'}
@@ -671,7 +671,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${loadingRegistries ? 'animate-spin' : ''}`}
-                      strokeWidth={1.85}
+                      strokeWidth={1.75}
                     />
                   </IconButton>
                 )}
@@ -684,7 +684,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       key={reg.id}
                       className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-window border border-separator/75 text-[11px] text-secondary"
                     >
-                      <Globe className="w-3 h-3 text-accent" strokeWidth={1.8} />
+                      <Globe className="w-3 h-3 text-accent" strokeWidth={1.75} />
                       <span>{reg.name}</span>
                       <button
                         type="button"
@@ -754,7 +754,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-[12px] border border-separator/80 bg-window dark:bg-elevated/55 shadow-card flex flex-col justify-between gap-3"
+                    className="p-4 rounded-[12px] border border-separator/80 bg-window dark:bg-elevated/60 shadow-card flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
                       <div className="w-9 h-9 rounded-[10px] bg-accent-soft/80 text-accent flex items-center justify-center shrink-0">
@@ -777,7 +777,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1.5 border-t border-separator/45">
+                    <div className="flex items-center justify-between pt-1.5 border-t border-separator/50">
                       <span className="text-[11px] text-tertiary truncate">
                         v{item.version} · {sourceName}
                       </span>
@@ -785,7 +785,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       {installed ? (
                         <div className="flex items-center gap-1.5 shrink-0">
                           <span className="inline-flex items-center gap-1 text-caption text-success font-medium">
-                            <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                            <Check className="w-3.5 h-3.5" strokeWidth={2} />
                             已安装
                           </span>
                           <Button
@@ -850,7 +850,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       : 'bg-window border border-separator/75 text-secondary hover:text-primary'
                   }`}
                 >
-                  <Globe className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <Globe className="w-3.5 h-3.5" strokeWidth={1.75} />
                   <span>接入在线 Web 工具网址</span>
                 </button>
               </div>
@@ -928,7 +928,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             ) : (
               <div className="flex-1 min-h-0 flex overflow-hidden">
-                <div className="w-[54%] min-w-0 h-full overflow-y-auto mv-thin-scroll p-5 border-r border-separator/65 space-y-3.5">
+                <div className="w-[54%] min-w-0 h-full overflow-y-auto mv-thin-scroll p-5 border-r border-separator/70 space-y-3.5">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <span className="text-caption font-semibold text-secondary">快速套用模板</span>
                     <div className="flex items-center gap-1.5 flex-wrap">

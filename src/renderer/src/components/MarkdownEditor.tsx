@@ -669,7 +669,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
             <div className="flex flex-col items-center gap-5 mv-sheet-in">
               <div className="mv-brand-mark w-14 h-14 rounded-2xl flex items-center justify-center" aria-hidden="true">
-                <NotebookPen className="w-7 h-7" strokeWidth={1.5} />
+                <NotebookPen className="w-7 h-7" strokeWidth={1.75} />
               </div>
               <div className="text-center space-y-2">
                 <h1 className="text-doc-title tracking-tight text-primary">选择一篇笔记</h1>
@@ -688,7 +688,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   <Button
                     variant="secondary"
                     size="md"
-                    icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                    icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={onToggleAiPanel}
                   >
                     AI 助手
@@ -923,7 +923,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   <div
                     role="listbox"
                     aria-label="已有标签建议"
-                    className="absolute left-0 top-full mt-1.5 z-40 w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/98 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
+                    className="absolute left-0 top-full mt-1.5 z-40 w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/95 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
                   >
                     {tagPickerOptions.map((opt, idx) => {
                       const active = idx === tagHighlightIdx
@@ -972,7 +972,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 onClick={() => setAddingTag(true)}
                 className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-caption text-tertiary hover:text-accent hover:bg-subtle/80 transition-colors"
               >
-                <Plus className="w-3 h-3" strokeWidth={1.85} />
+                <Plus className="w-3 h-3" strokeWidth={1.75} />
                 <span>标签</span>
               </button>
             ))}
@@ -1210,7 +1210,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         createPortal(
           <div
             onClick={() => setLightboxSrc(null)}
-            className={`mv-image-lightbox fixed inset-0 z-[90] bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
+            className={`mv-image-lightbox fixed inset-0 z-modal bg-overlay backdrop-blur-md flex items-center justify-center p-8 cursor-zoom-out ${
               lightboxPresence.phase === 'closing' ? 'mv-backdrop-out' : 'mv-backdrop-in'
             }`}
           >

@@ -1,4 +1,22 @@
 :root {
+  --mv-focus-ring: color-mix(in srgb, var(--mv-fill-accent) 45%, transparent);
+  --mv-hairline: rgba(15, 23, 42, 0.06);
+  --mv-highlight-bg: #fff3b0;
+  --mv-highlight-text: inherit;
+  --mv-shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --mv-dur-fast: 120ms;
+  --mv-dur-base: 180ms;
+  --mv-dur-slow: 240ms;
+  --mv-z-sticky: 10;
+  --mv-z-editor-float: 40;
+  --mv-z-editor-popover: 45;
+  --mv-z-panel: 50;
+  --mv-z-modal: 70;
+  --mv-z-modal-nested: 75;
+  --mv-z-confirm: 80;
+  --mv-z-popover: 85;
+  --mv-z-toast: 90;
+  --mv-z-tooltip: 100;
   --mv-fill-accent: rgb(71 68 147);
   --mv-fill-accent-hover: #353276;
   --mv-btn-ink: #3f3d83;
@@ -119,6 +137,9 @@
 }
 
 .dark {
+  --mv-hairline: rgba(255, 255, 255, 0.06);
+  --mv-highlight-bg: rgba(255, 214, 10, 0.22);
+  --mv-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
   --mv-fill-accent: #8c88e6;
   --mv-fill-accent-hover: #a7a4f0;
   --mv-btn-ink: var(--mv-fill-accent);
@@ -165,7 +186,7 @@
   --mv-shadow-floating-bar: 0 8px 24px -6px rgba(6, 9, 15, 0.48), 0 0 0 1px rgba(226, 232, 240, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --mv-shadow-card: 0 2px 10px rgba(10, 14, 22, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.065);
   --mv-shadow-card-hover: 0 10px 26px -6px rgba(10, 14, 22, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.11);
-  --mv-shadow-btn-primary: 0 1px 3px rgba(10, 14, 22, 0.35), 0 4px 12px -3px rgba(59, 130, 246, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --mv-shadow-btn-primary: 0 1px 3px rgba(10, 14, 22, 0.35), 0 4px 12px -3px color-mix(in srgb, var(--mv-fill-accent) 36%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   --mv-shadow-popover: 0 18px 44px -8px rgba(10, 14, 22, 0.56), 0 0 0 1px rgba(226, 232, 240, 0.1), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   --mv-shadow-modal: 0 32px 80px -14px rgba(10, 14, 22, 0.64), 0 0 0 1px rgba(226, 232, 240, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --mv-ambient-hero: radial-gradient(70% 64% at 50% 38%, rgba(179, 181, 254, 0.12), transparent 75%);

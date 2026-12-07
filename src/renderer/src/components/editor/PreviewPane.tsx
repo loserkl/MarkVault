@@ -191,7 +191,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         {!effectiveMd.trim() ? (
           <EmptyState
             compact
-            icon={<FileText className="w-8 h-8" strokeWidth={1.5} />}
+            icon={<FileText className="w-8 h-8" strokeWidth={1.75} />}
             title="实时预览"
             description="选中文字可快速格式化，输入 / 插入内容块"
             actions={

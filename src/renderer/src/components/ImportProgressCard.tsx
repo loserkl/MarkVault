@@ -68,7 +68,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
         aria-live="polite"
         onMouseEnter={() => setHovered(true)}
         onMouseLeave={() => setHovered(false)}
-        className="fixed bottom-5 right-5 z-[92] w-[356px] max-w-[calc(100vw-2rem)] pointer-events-auto"
+        className="fixed bottom-5 right-5 z-toast w-[356px] max-w-[calc(100vw-2rem)] pointer-events-auto"
       >
         <div
           key={progress.jobId}
@@ -81,17 +81,17 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
             ) : isError ? (
               <AlertCircle
                 className="w-4 h-4 text-danger shrink-0 mv-check-pop"
-                strokeWidth={1.9}
+                strokeWidth={2}
               />
             ) : isEmptyWithWarnings ? (
               <AlertTriangle
                 className="w-4 h-4 text-warning shrink-0 mv-check-pop"
-                strokeWidth={1.9}
+                strokeWidth={2}
               />
             ) : (
               <CheckCircle2
                 className="w-4 h-4 text-success shrink-0 mv-check-pop"
-                strokeWidth={1.9}
+                strokeWidth={2}
               />
             )}
 

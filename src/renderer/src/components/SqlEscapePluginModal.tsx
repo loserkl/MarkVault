@@ -266,7 +266,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               <Button
                 variant="secondary"
                 size="sm"
-                icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => void handlePasteClipboard()}
               >
                 粘贴 Excel
@@ -277,9 +277,9 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 disabled={!result.output}
                 icon={
                   copiedKey === 'main' ? (
-                    <Check className="w-3.5 h-3.5" strokeWidth={2.2} />
+                    <Check className="w-3.5 h-3.5" strokeWidth={2} />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )
                 }
                 onClick={() => void copyText(result.output, '转换结果', 'main')}
@@ -295,7 +295,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     onClose()
                   }}
                 >
-                  <FileText className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               )}
               {onCreateNoteWithText && (
@@ -310,7 +310,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     onClose()
                   }}
                 >
-                  <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               )}
             </div>
@@ -495,7 +495,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
         <div className="flex-1 min-h-0 flex overflow-hidden">
           {/* Left Pane: Input */}
           <div className="w-[44%] min-w-0 h-full border-r border-separator/70 flex flex-col bg-window">
-            <div className="h-9 shrink-0 px-3.5 border-b border-separator/55 flex items-center justify-between gap-2 text-caption">
+            <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-secondary">Excel / 原始数据列</span>
                 {result.detectedColumns > 1 && (
@@ -522,7 +522,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                   title="把 ('A','B') 反向提取成每行一条，方便贴回 Excel"
                   className="h-6 px-2 rounded-md text-[11px] text-secondary hover:text-accent hover:bg-accent-soft/70 inline-flex items-center gap-1 transition-colors"
                 >
-                  <ArrowLeftRight className="w-3 h-3" strokeWidth={1.9} />
+                  <ArrowLeftRight className="w-3 h-3" strokeWidth={2} />
                   <span>反解析</span>
                 </button>
                 {!rawInput.trim() ? (
@@ -540,7 +540,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     className="p-1 rounded text-tertiary hover:text-danger hover:bg-danger-soft transition-colors"
                     title="清空输入"
                   >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </button>
                 )}
               </div>
@@ -571,10 +571,10 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               }}
               spellCheck={false}
               placeholder={'直接从 Excel 复制一列单号 / ID 粘贴到这里…\n\n例如：\nSO20261207001\nSO20261207002\nSO20261207003\n\n• 自动去重、去首尾空白、转义内部单引号\n• 支持复制多列 Excel 时指定提取第 N 列\n• 超过 1000 条可一键自动分批拆分 IN 子句'}
-              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[21px] text-primary placeholder:text-tertiary/65 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-[13px] leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
             />
 
-            <div className="h-8 shrink-0 px-3.5 border-t border-separator/55 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
               <span>
                 有效 {result.items.length.toLocaleString()} 条
                 {result.removedDuplicates > 0
@@ -587,7 +587,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
 
           {/* Right Pane: SQL Output */}
           <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-            <div className="h-9 shrink-0 px-3.5 border-b border-separator/55 flex items-center justify-between gap-2 text-caption">
+            <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-semibold text-secondary">转换结果</span>
                 {result.batches.length > 1 && (
@@ -627,7 +627,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               />
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-2.5 text-tertiary">
-                <Sparkles className="w-6 h-6 opacity-55" strokeWidth={1.6} />
+                <Sparkles className="w-6 h-6 opacity-55" strokeWidth={1.75} />
                 <div className="text-footnote text-secondary">粘贴左侧数据后，这里即时生成可执行 SQL</div>
                 <Button
                   variant="secondary"
@@ -639,7 +639,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               </div>
             )}
 
-            <div className="h-8 shrink-0 px-3.5 border-t border-separator/55 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
+            <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-[11px] text-tertiary tabular-nums">
               <span>{result.output.length.toLocaleString()} 字符</span>
               <span>点击右侧结果区自动全选</span>
             </div>

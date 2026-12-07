@@ -323,7 +323,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const filters = [...parsed.tags.map((name) => `#${name}`), ...(parsed.folder ? [`/${parsed.folder}`] : []), ...[...parsed.flags].map((flag) => `is:${flag}`)]
   return createPortal(
     <div role="dialog" aria-modal="true" aria-label="命令面板与全库搜索" inert={!open} aria-hidden={!open || undefined}
-      onClick={onClose} className={`fixed inset-0 z-[75] flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
+      onClick={onClose} className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
       <div ref={panelRef} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
         className={`mv-dialog-surface mv-palette-v3 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">

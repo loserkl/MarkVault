@@ -202,7 +202,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
         aria-modal="true"
         aria-label={mode === 'edit' ? '编辑提醒' : '新建提醒'}
         onClick={onClose}
-        className={`fixed inset-0 z-[85] bg-overlay/75 backdrop-blur-md flex items-center justify-center p-3.5 ${
+        className={`fixed inset-0 z-modal bg-overlay backdrop-blur-md flex items-center justify-center p-3.5 ${
           closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
         }`}
       >
@@ -253,7 +253,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
               <div className="pt-2 border-t border-separator/60 flex items-start gap-2">
                 <StickyNote
                   className="w-3.5 h-3.5 text-tertiary mt-0.5 shrink-0"
-                  strokeWidth={1.8}
+                  strokeWidth={1.75}
                 />
                 <textarea
                   rows={2}
@@ -295,7 +295,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                   <span className="inline-flex items-center gap-2 text-footnote font-medium text-primary shrink-0">
                     <Clock
                       className={`w-3.5 h-3.5 ${remindAt ? 'text-accent' : 'text-tertiary'}`}
-                      strokeWidth={1.9}
+                      strokeWidth={2}
                     />
                     <span>提醒时间</span>
                   </span>
@@ -323,7 +323,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                     }}
                     className="w-5 h-5 rounded-sm text-tertiary hover:text-danger hover:bg-danger-soft flex items-center justify-center transition-colors shrink-0"
                   >
-                    <X className="w-3 h-3" strokeWidth={2.2} />
+                    <X className="w-3 h-3" strokeWidth={2} />
                   </button>
                 )}
               </div>
@@ -332,7 +332,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
               {remindAt && (
                 <div className="px-3 py-2 flex items-center justify-between gap-2.5 mv-slide-down">
                   <span className="inline-flex items-center gap-2 text-footnote font-medium text-primary shrink-0">
-                    <Repeat className="w-3.5 h-3.5 text-tertiary" strokeWidth={1.9} />
+                    <Repeat className="w-3.5 h-3.5 text-tertiary" strokeWidth={2} />
                     <span>重复</span>
                   </span>
                   <div className="grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle flex-1 max-w-[208px]">
@@ -361,7 +361,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                     className={`w-3.5 h-3.5 ${
                       priority === 1 ? 'text-warning fill-current' : 'text-tertiary'
                     }`}
-                    strokeWidth={1.9}
+                    strokeWidth={2}
                   />
                   <span>标记为重要</span>
                 </span>
@@ -380,7 +380,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                       className={`w-3.5 h-3.5 shrink-0 ${
                         linkNote ? 'text-accent' : 'text-tertiary'
                       }`}
-                      strokeWidth={1.9}
+                      strokeWidth={2}
                     />
                     <div className="min-w-0">
                       <div className="text-footnote font-medium text-primary leading-snug">
@@ -441,7 +441,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
           aria-modal="true"
           aria-label="选择提醒时间"
           onClick={() => setTimePickerOpen(false)}
-          className={`fixed inset-0 z-[92] bg-overlay/55 backdrop-blur-[3px] flex items-center justify-center p-3 ${
+          className={`fixed inset-0 z-modal-nested bg-overlay backdrop-blur-[3px] flex items-center justify-center p-3 ${
             timePopupClosing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'
           }`}
         >

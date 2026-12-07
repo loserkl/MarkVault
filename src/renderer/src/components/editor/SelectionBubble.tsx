@@ -97,12 +97,12 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-[50] px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-editor-popover px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] flex items-center gap-0.5 select-none mv-animate-in"
     >
       {aiMode && onAiAction ? (
         <>
           <span className="inline-flex items-center gap-1 pl-1.5 pr-1 text-caption font-semibold text-accent">
-            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.9} />
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
             <span>AI</span>
           </span>
           <div className="w-px h-4 bg-separator mx-0.5" />
@@ -125,7 +125,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
             onClick={() => setAiMode(false)}
             className="w-6 h-7 rounded-md flex items-center justify-center text-tertiary hover:bg-subtle hover:text-primary transition-colors"
           >
-            <X className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
           </button>
         </>
       ) : (
@@ -196,7 +196,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
                 onClick={() => setAiMode(true)}
                 className="h-7 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium text-accent hover:bg-accent-soft transition-colors active:scale-95"
               >
-                <Sparkles className="w-3.5 h-3.5" strokeWidth={1.9} />
+                <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
                 <span>AI</span>
               </button>
             </>

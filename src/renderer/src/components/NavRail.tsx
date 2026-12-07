@@ -306,7 +306,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                             {tag.noteCount ?? 0}
                           </span>
                           {isSelected && (
-                            <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2.2} />
+                            <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
                           )}
                         </button>
                         {onRenameTag && (

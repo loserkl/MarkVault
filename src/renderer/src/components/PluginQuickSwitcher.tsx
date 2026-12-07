@@ -31,48 +31,48 @@ function renderIcon(icon: PluginIconName, active: boolean): React.ReactNode {
   if (active) {
     switch (icon) {
       case 'braces':
-        return <Braces className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Braces className={`${cls} text-accent`} strokeWidth={2} />
       case 'database':
-        return <Database className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Database className={`${cls} text-accent`} strokeWidth={2} />
       case 'code':
-        return <Code className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Code className={`${cls} text-accent`} strokeWidth={2} />
       case 'hash':
-        return <Hash className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Hash className={`${cls} text-accent`} strokeWidth={2} />
       case 'clock':
-        return <Clock className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Clock className={`${cls} text-accent`} strokeWidth={2} />
       case 'table':
-        return <TableIcon className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <TableIcon className={`${cls} text-accent`} strokeWidth={2} />
       case 'terminal':
-        return <Terminal className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Terminal className={`${cls} text-accent`} strokeWidth={2} />
       case 'file-text':
-        return <FileText className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <FileText className={`${cls} text-accent`} strokeWidth={2} />
       case 'sparkles':
-        return <Sparkles className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Sparkles className={`${cls} text-accent`} strokeWidth={2} />
       default:
-        return <Wand2 className={`${cls} text-accent`} strokeWidth={2.1} />
+        return <Wand2 className={`${cls} text-accent`} strokeWidth={2} />
     }
   }
   switch (icon) {
     case 'braces':
-      return <Braces className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={1.95} />
+      return <Braces className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
     case 'database':
-      return <Database className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Database className={`${cls} text-accent`} strokeWidth={2} />
     case 'code':
-      return <Code className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Code className={`${cls} text-accent`} strokeWidth={2} />
     case 'hash':
-      return <Hash className={`${cls} text-warning`} strokeWidth={1.95} />
+      return <Hash className={`${cls} text-warning`} strokeWidth={2} />
     case 'clock':
-      return <Clock className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <Clock className={`${cls} text-secondary`} strokeWidth={2} />
     case 'table':
-      return <TableIcon className={`${cls} text-success`} strokeWidth={1.95} />
+      return <TableIcon className={`${cls} text-success`} strokeWidth={2} />
     case 'terminal':
-      return <Terminal className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <Terminal className={`${cls} text-secondary`} strokeWidth={2} />
     case 'file-text':
-      return <FileText className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <FileText className={`${cls} text-secondary`} strokeWidth={2} />
     case 'sparkles':
-      return <Sparkles className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Sparkles className={`${cls} text-accent`} strokeWidth={2} />
     default:
-      return <Wand2 className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={1.95} />
+      return <Wand2 className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
   }
 }
 
@@ -186,7 +186,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             <>
               <MenuSeparator />
               <MenuItem
-                icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 label="插件中心（管理与市场）…"
                 shortcut="Mod+Shift+P"
                 checked={activeId === 'plugin-center'}

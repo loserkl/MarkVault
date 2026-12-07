@@ -340,7 +340,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onApply(tile.ts, repeat)
                 if (!embedded) onClose?.()
               }}
-              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/35 transition-all active:scale-[0.98] text-left"
+              className="group flex items-center justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-all active:scale-[0.98] text-left"
             >
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="shrink-0">{tile.icon}</span>
@@ -402,7 +402,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                     : 'bg-elevated border border-separator/80 text-secondary hover:text-primary'
                 }`}
               >
-                <Calendar className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} />
               </button>
             </div>
 
@@ -461,7 +461,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                             : isToday
                               ? 'bg-accent-soft text-accent font-semibold'
                               : isPast
-                                ? 'text-tertiary/35 pointer-events-none'
+                                ? 'text-tertiary/40 pointer-events-none'
                                 : 'text-primary hover:bg-subtle'
                         }`}
                       >
@@ -490,7 +490,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onClick={() => stepHour(-1)}
                 className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
-                <Minus className="w-3 h-3" strokeWidth={2.2} />
+                <Minus className="w-3 h-3" strokeWidth={2} />
               </button>
               <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
                 {pad2(hour)}
@@ -501,7 +501,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onClick={() => stepHour(1)}
                 className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
-                <Plus className="w-3 h-3" strokeWidth={2.2} />
+                <Plus className="w-3 h-3" strokeWidth={2} />
               </button>
             </div>
 
@@ -521,7 +521,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onClick={(e) => stepMinute(e.shiftKey ? -1 : -5)}
                 className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
-                <Minus className="w-3 h-3" strokeWidth={2.2} />
+                <Minus className="w-3 h-3" strokeWidth={2} />
               </button>
               <span className="w-8 text-center text-headline text-[19px] font-mono font-semibold tabular-nums text-primary">
                 {pad2(minute)}
@@ -532,7 +532,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 onClick={(e) => stepMinute(e.shiftKey ? 1 : 5)}
                 className="w-6 h-6 rounded-sm bg-list hover:bg-subtle border border-separator flex items-center justify-center text-secondary hover:text-primary active:scale-90 transition-all"
               >
-                <Plus className="w-3 h-3" strokeWidth={2.2} />
+                <Plus className="w-3 h-3" strokeWidth={2} />
               </button>
             </div>
           </div>
@@ -567,7 +567,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
       {/* 3. Repeat Cycle Strip */}
       <div className="flex items-center gap-2">
         <span className="inline-flex items-center gap-1 text-[11px] font-medium text-tertiary shrink-0">
-          <Repeat className="w-3 h-3" strokeWidth={1.9} />
+          <Repeat className="w-3 h-3" strokeWidth={2} />
           <span>重复</span>
         </span>
         <div className="flex-1 grid grid-cols-4 gap-0.5 p-0.5 rounded-md bg-subtle">

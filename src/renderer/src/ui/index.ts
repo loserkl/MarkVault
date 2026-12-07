@@ -15,3 +15,5 @@ export { SatinCollapse, SatinDrawer, LazyPresence } from './SatinMotion'
 export { Card } from './Card'
 export { TagPill } from './TagPill'
 export { Skeleton, useDelayedLoading } from './Skeleton'
+
+export { Icon } from "./Icon"

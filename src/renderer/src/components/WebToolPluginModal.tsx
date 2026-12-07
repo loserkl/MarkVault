@@ -36,7 +36,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       <Button
         variant="secondary"
         size="sm"
-        icon={<RotateCw className="w-3.5 h-3.5" strokeWidth={1.85} />}
+        icon={<RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
         onClick={() => setReloadKey((k) => k + 1)}
       >
         刷新
@@ -44,7 +44,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       <Button
         variant="secondary"
         size="sm"
-        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.85} />}
+        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
         onClick={() => window.open(plugin.webUrl!, '_blank', 'noopener,noreferrer')}
       >
         浏览器打开

@@ -44,7 +44,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
         open={open}
         title={options?.title}
         widthClass="max-w-sm"
-        zIndexClass="z-[80]"
+        zIndexClass="z-confirm"
         hideHeader
         onClose={() => finish(false)}
         footer={

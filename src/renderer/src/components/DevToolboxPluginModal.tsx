@@ -320,7 +320,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {tab === 'timestamp' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* Live Current Clock Strip */}
-            <div className="shrink-0 px-5 py-3 border-b border-separator/65 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-3 flex-wrap">
+            <div className="shrink-0 px-5 py-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-3 flex-wrap">
               <div className="flex items-center gap-2.5 flex-wrap text-caption">
                 <span className="font-semibold text-secondary">当前时间:</span>
                 <button
@@ -375,7 +375,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-[45%] h-full border-r border-separator/65 flex flex-col">
+              <div className="w-[45%] h-full border-r border-separator/70 flex flex-col">
                 <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
                   <span className="font-semibold">批量输入（每行一条时间戳或日期）</span>
                   <button
@@ -414,7 +414,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 2: Codec */}
         {tab === 'codec' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/65 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+            <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
               <div className="flex items-center gap-1.5">
                 {(
                   [
@@ -474,7 +474,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-1/2 h-full border-r border-separator/65 flex flex-col">
+              <div className="w-1/2 h-full border-r border-separator/70 flex flex-col">
                 <div className="h-8 px-4 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
                   原始输入
                 </div>
@@ -507,7 +507,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 3: Regex Tester & Extractor */}
         {tab === 'regex' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/65 bg-list/40 dark:bg-sidebar/30 space-y-2">
+            <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 space-y-2">
               <div className="flex items-center gap-2">
                 <div className="flex-1 flex items-center h-8 rounded-[9px] bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
                   <Regex className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
@@ -569,7 +569,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-[56%] h-full border-r border-separator/65 flex flex-col">
+              <div className="w-[56%] h-full border-r border-separator/70 flex flex-col">
                 <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
                   <span className="font-semibold">待匹配源文本</span>
                   {!regexResult.ok && <span className="text-danger">{regexResult.error}</span>}
@@ -604,9 +604,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 4: Text Diff */}
         {tab === 'diff' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2 border-b border-separator/65 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 text-caption">
+            <div className="shrink-0 px-5 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 text-caption">
               <div className="flex items-center gap-2">
-                <FileDiff className="w-4 h-4 text-accent" strokeWidth={1.85} />
+                <FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 <span className="px-2 py-0.5 rounded-full bg-success-soft text-success font-mono font-medium">
                   +{diffStats.added} 新增行
                 </span>
@@ -640,8 +640,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             </div>
 
             <div className="h-[42%] shrink-0 flex border-b border-separator/70">
-              <div className="w-1/2 h-full border-r border-separator/65 flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/45 flex items-center text-[11px] font-semibold text-secondary">
+              <div className="w-1/2 h-full border-r border-separator/70 flex flex-col">
+                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-[11px] font-semibold text-secondary">
                   原文本 (Old)
                 </div>
                 <textarea
@@ -652,7 +652,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 />
               </div>
               <div className="w-1/2 h-full flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/45 flex items-center text-[11px] font-semibold text-secondary">
+                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-[11px] font-semibold text-secondary">
                   新文本 (New)
                 </div>
                 <textarea

@@ -249,7 +249,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   onClick={() => setIgnoreNaturalTime(true)}
                   className="ml-0.5 w-4 h-4 rounded-full hover:bg-accent/15 inline-flex items-center justify-center text-accent/80 hover:text-accent transition-colors"
                 >
-                  <X className="w-3 h-3" strokeWidth={2.2} />
+                  <X className="w-3 h-3" strokeWidth={2} />
                 </button>
               </div>
             )}
@@ -264,7 +264,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 }}
                 className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md bg-list hover:bg-accent-soft border border-separator text-caption font-medium text-secondary hover:text-accent transition-all active:scale-95"
               >
-                <Clock className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>弹窗设置时间、重复与关联笔记</span>
               </button>
 
@@ -328,7 +328,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     className={`group px-3.5 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
                       overdue
                         ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
-                        : 'bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] hover:ring-accent/35'
+                        : 'bg-elevated shadow-card ring-1 ring-black/[0.045] dark:ring-white/[0.07] hover:ring-accent/40'
                     }`}
                   >
                     <button
@@ -342,7 +342,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             : 'border-separator-strong hover:border-accent'
                       }`}
                     >
-                      {item.isDone && <Check className="w-3 h-3 mv-check-pop" strokeWidth={3} />}
+                      {item.isDone && <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />}
                     </button>
 
                     <div
@@ -381,7 +381,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                               overdue ? 'text-danger font-medium' : 'text-tertiary'
                             }`}
                           >
-                            <Clock className="w-3 h-3" strokeWidth={1.8} />
+                            <Clock className="w-3 h-3" strokeWidth={1.75} />
                             <span>{formatFriendlyRemindTime(item.remindAt, now)}</span>
                           </span>
                         )}
@@ -402,7 +402,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         )}
                         {item.repeatRule !== 'none' && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
-                            <Repeat className="w-2.5 h-2.5" strokeWidth={1.8} />
+                            <Repeat className="w-2.5 h-2.5" strokeWidth={1.75} />
                             <span>{REPEAT_LABELS[item.repeatRule]}</span>
                           </span>
                         )}
@@ -457,7 +457,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                           }}
                           className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-primary hover:bg-subtle transition-all"
                         >
-                          <Pencil className="w-3.5 h-3.5" strokeWidth={1.8} />
+                          <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
                         </button>
                       )}
                       <button
@@ -466,7 +466,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         onClick={() => void window.api.deleteReminder(item.id)}
                         className="opacity-0 group-hover:opacity-100 w-7 h-7 rounded-md flex items-center justify-center text-tertiary hover:text-danger hover:bg-danger-soft transition-all"
                       >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.8} />
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </button>
                     </div>
                   </div>

@@ -209,12 +209,12 @@ const AiCodeBlock: React.FC<{ lang: string; content: string }> = React.memo(
           >
             {copied ? (
               <>
-                <Check className="w-3 h-3 text-success" strokeWidth={2.2} />
+                <Check className="w-3 h-3 text-success" strokeWidth={2} />
                 <span className="text-success">已复制</span>
               </>
             ) : (
               <>
-                <Copy className="w-3 h-3" strokeWidth={1.85} />
+                <Copy className="w-3 h-3" strokeWidth={1.75} />
                 <span>复制</span>
               </>
             )}
@@ -344,7 +344,7 @@ const AiMarkdownBody: React.FC<{ text: string; streaming?: boolean }> = React.me
                             : 'border-separator-strong bg-window'
                         }`}
                       >
-                        {checked && <Check className="w-2.5 h-2.5" strokeWidth={2.5} />}
+                        {checked && <Check className="w-2.5 h-2.5" strokeWidth={2} />}
                       </span>
                       <span className={checked ? 'line-through text-tertiary' : ''}>
                         {renderInline(taskMatch[2])}
@@ -770,12 +770,12 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [messages])
 
   return (
-    <aside className={`h-full min-w-0 bg-list/45 dark:bg-sidebar/30 flex flex-col select-none ${embedded ? 'w-full' : 'w-[360px] border-l border-separator/55'}`}>
+    <aside className={`h-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none ${embedded ? 'w-full' : 'w-[360px] border-l border-separator/60'}`}>
       {/* Clean Minimal Header */}
       <div className="h-10 px-3.5 border-b border-separator/50 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           {!embedded && <><span className="w-6 h-6 rounded-lg bg-elevated border border-separator flex items-center justify-center text-primary shrink-0 shadow-xs">
-            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
           </span>
           <span className="text-body font-semibold text-primary tracking-tight shrink-0">
             AI 助手
@@ -793,14 +793,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <div className="flex items-center gap-0.5 shrink-0">
           {messages.length > 0 && (
             <IconButton label="清空当前对话" onClick={handleClearChat}>
-              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
             </IconButton>
           )}
           <IconButton label="AI 模型设置" onClick={onOpenSettings}>
-            <Settings2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+            <Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           {!embedded && <IconButton label="关闭 AI 助手" shortcut="Mod+J" onClick={onClose}>
-            <X className="w-4 h-4" strokeWidth={1.85} />
+            <X className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>}
         </div>
       </div>
@@ -809,7 +809,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       {activeSelection ? (
         <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-1.5 text-caption">
-            <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.9} />
+            <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
             <span className="text-primary font-medium shrink-0">
               已选中 {activeSelection.text.length} 字
             </span>
@@ -881,7 +881,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             {/* Satin Monochrome Centerpiece */}
             <div className="text-center space-y-2.5 pt-2">
               <div className="w-11 h-11 rounded-2xl mv-satin-card mx-auto flex items-center justify-center text-primary">
-                <Sparkles className="w-5 h-5" strokeWidth={1.7} />
+                <Sparkles className="w-5 h-5" strokeWidth={1.75} />
               </div>
               <div className="space-y-1">
                 <h4 className="text-callout font-semibold text-primary tracking-tight">
@@ -934,7 +934,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       <div className="flex items-center gap-1.5 text-primary">
                         <Icon
                           className="w-3.5 h-3.5 text-secondary group-hover:text-primary transition-colors shrink-0"
-                          strokeWidth={1.85}
+                          strokeWidth={1.75}
                         />
                         <span className="text-footnote font-semibold truncate">{recipe.label}</span>
                       </div>
@@ -959,7 +959,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               ) : (
                 <div key={msg.id} className="space-y-2 mv-note-enter">
                   <div className="flex items-center gap-1.5 text-caption text-tertiary">
-                    <Sparkles className="w-3 h-3" strokeWidth={1.85} />
+                    <Sparkles className="w-3 h-3" strokeWidth={1.75} />
                     <span>{aiConfig?.model || 'AI 助手'}</span>
                   </div>
 
@@ -1012,7 +1012,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                             }
                             className="h-6 px-2 rounded-md bg-accent-soft hover:bg-accent/20 border border-accent/30 text-caption font-medium text-accent inline-flex items-center gap-1 transition-all active:scale-95"
                           >
-                            <Replace className="w-3 h-3" strokeWidth={1.9} />
+                            <Replace className="w-3 h-3" strokeWidth={2} />
                             <span>替换选中</span>
                           </button>
                         )}
@@ -1022,7 +1022,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           onClick={() => onInsertToNote(msg.content)}
                           className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-separator text-caption text-secondary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                         >
-                          <CornerDownLeft className="w-3 h-3" strokeWidth={1.85} />
+                          <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
                           <span>插入笔记</span>
                         </button>
                       )}
@@ -1031,7 +1031,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         onClick={() => void handleSaveAsNewNote(msg.content)}
                         className="h-6 px-2 rounded-md bg-elevated hover:bg-subtle border border-separator text-caption text-secondary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                       >
-                        <FilePlus2 className="w-3 h-3" strokeWidth={1.85} />
+                        <FilePlus2 className="w-3 h-3" strokeWidth={1.75} />
                         <span>存为新笔记</span>
                       </button>
                       <button
@@ -1046,7 +1046,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           </>
                         ) : (
                           <>
-                            <Copy className="w-3 h-3" strokeWidth={1.85} />
+                            <Copy className="w-3 h-3" strokeWidth={1.75} />
                             <span>复制</span>
                           </>
                         )}
@@ -1058,7 +1058,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                           title="使用相同提示词重新生成"
                           className="h-6 px-2 rounded-md bg-transparent hover:bg-subtle text-caption text-tertiary hover:text-primary inline-flex items-center gap-1 transition-all active:scale-95"
                         >
-                          <RefreshCw className="w-3 h-3" strokeWidth={1.85} />
+                          <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
                           <span>重写</span>
                         </button>
                       )}
@@ -1084,7 +1084,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   onClick={() => handleRecipeClick(recipe)}
                   className="h-6 px-2 rounded-md bg-window hover:bg-subtle border border-separator/80 text-caption text-secondary hover:text-primary inline-flex items-center gap-1 shrink-0 transition-colors"
                 >
-                  <Icon className="w-3 h-3 opacity-80" strokeWidth={1.8} />
+                  <Icon className="w-3 h-3 opacity-80" strokeWidth={1.75} />
                   <span>{recipe.label}</span>
                 </button>
               )
@@ -1142,7 +1142,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 onClick={() => void sendPrompt(input)}
                 className="w-7 h-7 rounded-lg bg-ink hover:bg-ink-hover text-on-ink mv-btn-primary disabled:opacity-30 disabled:pointer-events-none flex items-center justify-center active:scale-90 transition-all"
               >
-                <ArrowUp className="w-3.5 h-3.5" strokeWidth={2.2} />
+                <ArrowUp className="w-3.5 h-3.5" strokeWidth={2} />
               </button>
             )}
           </div>

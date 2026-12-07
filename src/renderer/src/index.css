@@ -6,6 +6,7 @@
 @tailwind utilities;
 
 @layer base {
+  *, ::before, ::after { border-color: var(--mv-separator); }
   html,
   body,
   #root {
@@ -103,7 +104,7 @@
   margin-right: -3px;
   cursor: col-resize;
   position: relative;
-  z-index: 10;
+  z-index: var(--mv-z-sticky);
   flex-shrink: 0;
   transition: background-color 150ms ease;
 }
@@ -291,15 +292,15 @@
 }
 
 .markdown-preview mark.md-highlight {
-  background: linear-gradient(180deg, transparent 35%, rgba(255, 214, 10, 0.55) 35%);
+  background: var(--mv-highlight-bg);
   color: inherit;
   padding: 0 0.2em;
   border-radius: 3px;
 }
 
 .dark .markdown-preview mark.md-highlight {
-  background: rgba(255, 214, 10, 0.24);
-  color: #fef08a;
+  background: var(--mv-highlight-bg);
+  color: var(--mv-highlight-text);
 }
 
 .markdown-preview ul {
@@ -721,14 +722,14 @@
 }
 
 .cm-live-highlight {
-  background: linear-gradient(180deg, transparent 35%, rgba(255, 214, 10, 0.55) 35%);
+  background: var(--mv-highlight-bg);
   padding: 0 3px;
   border-radius: 3px;
 }
 
 .dark .cm-live-highlight {
-  background: rgba(255, 214, 10, 0.24);
-  color: #fef08a;
+  background: var(--mv-highlight-bg);
+  color: var(--mv-highlight-text);
 }
 
 .cm-live-inline-code {
@@ -926,12 +927,12 @@
 .cm-live-code-btn-accent {
   background: var(--mv-fill-accent);
   border-color: var(--mv-fill-accent);
-  color: #ffffff;
+  color: var(--mv-text-on-accent);
 }
 
 .cm-live-code-btn-accent:hover {
   background: var(--mv-fill-accent-hover);
-  color: #ffffff;
+  color: var(--mv-text-on-accent);
 }
 
 .cm-live-code-btn-danger:hover {
@@ -1074,7 +1075,7 @@
 .cm-live-block-btn-accent {
   background: var(--mv-fill-accent);
   border-color: var(--mv-fill-accent);
-  color: #ffffff;
+  color: var(--mv-text-on-accent);
 }
 
 .cm-live-image-el {
@@ -1235,15 +1236,15 @@
 }
 
 .mv-rich-prosemirror mark {
-  background: linear-gradient(180deg, transparent 35%, rgba(255, 214, 10, 0.55) 35%);
+  background: var(--mv-highlight-bg);
   color: inherit;
   padding: 0 3px;
   border-radius: 3px;
 }
 
 .dark .mv-rich-prosemirror mark {
-  background: rgba(255, 214, 10, 0.24);
-  color: #fef08a;
+  background: var(--mv-highlight-bg);
+  color: var(--mv-highlight-text);
 }
 
 .mv-rich-prosemirror :not(pre) > code {

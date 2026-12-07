@@ -137,7 +137,7 @@ export const FloatingAlertBanner: React.FC = () => {
                 onClick={() => void handleComplete()}
                 className="inline-flex items-center gap-1 h-7 px-3 rounded-md bg-ink hover:bg-ink-hover text-on-ink text-caption font-medium mv-btn-primary active:scale-95 transition-all"
               >
-                <Check className="w-3 h-3" strokeWidth={2.5} />
+                <Check className="w-3 h-3" strokeWidth={2} />
                 <span>已完成</span>
               </button>
               <button
@@ -145,7 +145,7 @@ export const FloatingAlertBanner: React.FC = () => {
                 onClick={() => void handleSnooze(5)}
                 className="inline-flex items-center gap-0.5 h-7 px-2.5 rounded-md bg-elevated hover:bg-subtle border border-separator shadow-card text-secondary hover:text-primary text-caption font-medium transition-all active:scale-95"
               >
-                <Clock className="w-3 h-3" strokeWidth={1.8} />
+                <Clock className="w-3 h-3" strokeWidth={1.75} />
                 <span>+5分</span>
               </button>
               <button
@@ -162,7 +162,7 @@ export const FloatingAlertBanner: React.FC = () => {
                 onClick={() => void handleOpen()}
                 className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-accent hover:bg-accent-soft text-caption font-medium transition-colors"
               >
-                <ExternalLink className="w-3 h-3" strokeWidth={1.85} />
+                <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
                 <span>笔记</span>
               </button>
             ) : (

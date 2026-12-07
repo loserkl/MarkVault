@@ -25,7 +25,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
             <div className="flex items-center justify-between">
               <div className="h-2 w-16 rounded-full bg-primary/70" />
               <div className="h-3 px-1.5 rounded-full bg-accent-soft text-accent flex items-center">
-                <Bookmark className="w-2 h-2" strokeWidth={2.4} />
+                <Bookmark className="w-2 h-2" strokeWidth={2} />
               </div>
             </div>
             <div className="space-y-1.5">
@@ -74,15 +74,15 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
             <div className="p-2.5 space-y-2">
               <div className="grid grid-cols-3 gap-1.5">
                 <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
-                  <div className="h-1 w-5 rounded-full bg-tertiary/45" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/50" />
                   <div className="h-2 w-8 rounded-full bg-primary/75" />
                 </div>
                 <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
-                  <div className="h-1 w-6 rounded-full bg-tertiary/45" />
+                  <div className="h-1 w-6 rounded-full bg-tertiary/50" />
                   <div className="h-2 w-7 rounded-full bg-success/75" />
                 </div>
                 <div className="p-1.5 rounded-md bg-sidebar border border-separator/80 space-y-1">
-                  <div className="h-1 w-5 rounded-full bg-tertiary/45" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/50" />
                   <div className="h-2 w-6 rounded-full bg-accent/75" />
                 </div>
               </div>
@@ -112,7 +112,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                   <div className="h-1 w-5 rounded-full bg-primary/60" />
                 </div>
                 <div className="w-3 h-px bg-separator-strong shrink-0" />
-                <div className="h-5 flex-1 rounded-md bg-accent-soft border border-accent/35 flex items-center justify-center">
+                <div className="h-5 flex-1 rounded-md bg-accent-soft border border-accent/40 flex items-center justify-center">
                   <div className="h-1 w-5 rounded-full bg-accent" />
                 </div>
                 <div className="w-3 h-px bg-separator-strong shrink-0" />
@@ -134,12 +134,12 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                 <div className="w-5 h-7 rounded-sm bg-subtle-hover border border-separator shrink-0" />
                 <div className="flex-1 space-y-1">
                   <div className="h-1.5 w-20 rounded-full bg-primary/75" />
-                  <div className="h-1 w-14 rounded-full bg-tertiary/45" />
+                  <div className="h-1 w-14 rounded-full bg-tertiary/50" />
                 </div>
               </div>
               <div className="pl-2 py-1 border-l-2 border-separator-strong space-y-1">
                 <div className="h-1 w-full rounded-full bg-subtle-hover" />
-                <div className="h-1 w-4/5 rounded-full bg-accent/45" />
+                <div className="h-1 w-4/5 rounded-full bg-accent/50" />
               </div>
               <div className="h-1.5 w-3/4 rounded-full bg-subtle" />
             </div>
@@ -150,7 +150,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
             <div className="p-2.5 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="h-1.5 w-16 rounded-full bg-primary/75" />
-                <div className="h-1.5 w-10 rounded-full bg-accent/55" />
+                <div className="h-1.5 w-10 rounded-full bg-accent/60" />
               </div>
               <div className="space-y-1.5">
                 {[true, true, false].map((done, idx) => (
@@ -165,7 +165,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                     />
                     <div
                       className={`h-1.5 rounded-full ${
-                        done ? 'w-2/3 bg-tertiary/40' : 'w-4/5 bg-primary/55'
+                        done ? 'w-2/3 bg-tertiary/40' : 'w-4/5 bg-primary/60'
                       }`}
                     />
                   </div>
@@ -181,10 +181,10 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                 <span className="w-1.5 h-1.5 rounded-full bg-danger shrink-0" />
                 <div className="h-1 w-20 rounded-full bg-danger/60" />
               </div>
-              <div className="p-2 rounded-md bg-sidebar border border-separator/85 space-y-1 font-mono">
+              <div className="p-2 rounded-md bg-sidebar border border-separator/90 space-y-1 font-mono">
                 <div className="h-1 w-3/4 rounded-full bg-primary/50" />
-                <div className="h-1 w-1/2 rounded-full bg-accent/55" />
-                <div className="h-1 w-2/3 rounded-full bg-success/55" />
+                <div className="h-1 w-1/2 rounded-full bg-accent/60" />
+                <div className="h-1 w-2/3 rounded-full bg-success/60" />
               </div>
               <div className="h-1.5 w-1/2 rounded-full bg-subtle-hover" />
             </div>
@@ -205,11 +205,11 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                   <div className="h-1 flex-1 rounded-full bg-subtle-hover" />
                 </div>
                 <div className="flex items-center gap-1.5 p-1 rounded-sm bg-sidebar border border-separator/75">
-                  <span className="w-3 h-1.5 rounded-xs bg-warning/65 shrink-0" />
+                  <span className="w-3 h-1.5 rounded-xs bg-warning/70 shrink-0" />
                   <div className="h-1 w-3/4 rounded-full bg-subtle-hover" />
                 </div>
                 <div className="flex items-center gap-1.5 p-1 rounded-sm bg-sidebar border border-separator/75">
-                  <span className="w-3 h-1.5 rounded-xs bg-accent/65 shrink-0" />
+                  <span className="w-3 h-1.5 rounded-xs bg-accent/70 shrink-0" />
                   <div className="h-1 w-2/3 rounded-full bg-subtle" />
                 </div>
               </div>
@@ -222,16 +222,16 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
                   <div className="h-1.5 w-16 rounded-full bg-primary/75" />
-                  <div className="h-1 w-5 rounded-full bg-tertiary/55" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/60" />
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
-                  <div className="h-full w-4/5 rounded-full bg-ink/85" />
+                  <div className="h-full w-4/5 rounded-full bg-ink/90" />
                 </div>
               </div>
               <div className="space-y-1">
                 <div className="flex items-center justify-between">
-                  <div className="h-1.5 w-20 rounded-full bg-primary/65" />
-                  <div className="h-1 w-5 rounded-full bg-tertiary/55" />
+                  <div className="h-1.5 w-20 rounded-full bg-primary/70" />
+                  <div className="h-1 w-5 rounded-full bg-tertiary/60" />
                 </div>
                 <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
                   <div className="h-full w-3/5 rounded-full bg-accent/80" />
@@ -274,17 +274,17 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
                 <div className="w-5 h-5 rounded-full bg-subtle-hover border border-separator shrink-0" />
                 <div className="flex-1 space-y-1">
                   <div className="h-1.5 w-16 rounded-full bg-primary/70" />
-                  <div className="h-1 w-10 rounded-full bg-tertiary/45" />
+                  <div className="h-1 w-10 rounded-full bg-tertiary/50" />
                 </div>
               </div>
               <div className="space-y-1.5 pt-0.5">
                 {[85, 70, 92].map((pct, i) => (
                   <div key={i} className="flex items-center gap-2">
-                    <div className="h-1 w-8 rounded-full bg-tertiary/45 shrink-0" />
+                    <div className="h-1 w-8 rounded-full bg-tertiary/50 shrink-0" />
                     <div className="flex-1 h-1.5 rounded-full bg-subtle overflow-hidden">
                       <div
                         style={{ width: `${pct}%` }}
-                        className="h-full rounded-full bg-primary/55"
+                        className="h-full rounded-full bg-primary/60"
                       />
                     </div>
                   </div>
@@ -298,7 +298,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
     return (
       <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-200 group-hover:border-separator-strong">
         {/* Miniature Satin macOS Window Chrome */}
-        <div className="h-4.5 px-2.5 py-1 border-b border-separator/70 bg-sidebar/85 flex items-center justify-between shrink-0">
+        <div className="h-4.5 px-2.5 py-1 border-b border-separator/70 bg-sidebar/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-danger/70" />
             <span className="w-1.5 h-1.5 rounded-full bg-warning/70" />
@@ -443,7 +443,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
         <div className="relative w-44 sm:w-52 shrink-0 my-1.5">
           <Search
             className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-            strokeWidth={1.8}
+            strokeWidth={1.75}
           />
           <input
             type="text"
@@ -497,7 +497,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                     onClick={() => setSelectedId(tpl.id)}
                     onDoubleClick={() => handleUseNew(tpl)}
                     className={`group text-left p-3 rounded-2xl mv-satin-card flex flex-col gap-2.5 transition-all ${
-                      isSelected ? 'ring-2 ring-accent/45 border-accent/70 bg-window' : ''
+                      isSelected ? 'ring-2 ring-accent/50 border-accent/70 bg-window' : ''
                     }`}
                   >
                     <TemplatePreviewCanvas
@@ -571,7 +571,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 variant="primary"
                 size="md"
                 className="flex-1 justify-center"
-                icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => handleUseNew(selectedTemplate)}
               >
                 新建笔记
@@ -580,7 +580,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 <Button
                   variant="secondary"
                   size="md"
-                  icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                  icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => handleInsert(selectedTemplate)}
                 >
                   插入当前

@@ -29,25 +29,25 @@ function renderMenuPluginIcon(icon: PluginIconName): React.ReactNode {
   const cls = 'w-3.5 h-3.5 shrink-0'
   switch (icon) {
     case 'braces':
-      return <Braces className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={1.95} />
+      return <Braces className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
     case 'database':
-      return <Database className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Database className={`${cls} text-accent`} strokeWidth={2} />
     case 'code':
-      return <Code className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Code className={`${cls} text-accent`} strokeWidth={2} />
     case 'hash':
-      return <Hash className={`${cls} text-warning`} strokeWidth={1.95} />
+      return <Hash className={`${cls} text-warning`} strokeWidth={2} />
     case 'clock':
-      return <Clock className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <Clock className={`${cls} text-secondary`} strokeWidth={2} />
     case 'table':
-      return <TableIcon className={`${cls} text-success`} strokeWidth={1.95} />
+      return <TableIcon className={`${cls} text-success`} strokeWidth={2} />
     case 'terminal':
-      return <Terminal className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <Terminal className={`${cls} text-secondary`} strokeWidth={2} />
     case 'file-text':
-      return <FileText className={`${cls} text-secondary`} strokeWidth={1.95} />
+      return <FileText className={`${cls} text-secondary`} strokeWidth={2} />
     case 'sparkles':
-      return <Sparkles className={`${cls} text-accent`} strokeWidth={1.95} />
+      return <Sparkles className={`${cls} text-accent`} strokeWidth={2} />
     default:
-      return <Wand2 className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={1.95} />
+      return <Wand2 className={`${cls} text-[var(--mv-fill-important)]`} strokeWidth={2} />
   }
 }
 
@@ -76,7 +76,7 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
         >
           <Puzzle
             className="w-3.5 h-3.5 text-[var(--mv-fill-important)] shrink-0"
-            strokeWidth={1.9}
+            strokeWidth={2}
           />
           <span className="mv-editor-action-label">插件</span>
           <ChevronDown
@@ -111,14 +111,14 @@ export const PluginToolbarMenu: React.FC<PluginToolbarMenuProps> = React.memo(
 
           <MenuSeparator />
           <MenuItem
-            icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.85} />}
+            icon={<Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="插件中心（管理与市场）…"
             shortcut="Mod+Shift+P"
             onSelect={onOpenPluginCenter}
           />
           {onInstallPluginFromFile && (
             <MenuItem
-              icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.85} />}
+              icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
               label="从本地安装插件 (.json)…"
               onSelect={onInstallPluginFromFile}
             />

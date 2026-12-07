@@ -2021,7 +2021,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
 
           {/* Scoped ProseMirror Find & Replace Bar (0px flow height overlay — zero document layout jump!) */}
           {findPresence.present && (
-            <div className="sticky top-3 h-0 overflow-visible z-[45] flex justify-end px-6 pointer-events-none">
+            <div className="sticky top-3 h-0 overflow-visible z-editor-float flex justify-end px-6 pointer-events-none">
               <div
                 onMouseDown={(e) => e.stopPropagation()}
                 onClick={(e) => e.stopPropagation()}
@@ -2228,7 +2228,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-[45] px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
+                className="fixed z-editor-float px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center gap-0.5 text-caption select-none mv-animate-in"
               >
                 <button
                   type="button"
@@ -2279,7 +2279,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       : 'text-secondary hover:bg-subtle hover:text-primary'
                   }`}
                 >
-                  <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <AlignLeft className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
@@ -2296,7 +2296,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       : 'text-secondary hover:bg-subtle hover:text-primary'
                   }`}
                 >
-                  <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <AlignCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
                 <button
                   type="button"
@@ -2313,7 +2313,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                       : 'text-secondary hover:bg-subtle hover:text-primary'
                   }`}
                 >
-                  <AlignRight className="w-3.5 h-3.5" strokeWidth={1.85} />
+                  <AlignRight className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </button>
                 <div className="w-px h-3.5 bg-separator mx-0.5" />
                 <button
@@ -2377,11 +2377,11 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-[51] w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
+                className="fixed z-editor-popover w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
               >
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
                   <span className="inline-flex items-center gap-1">
-                    <FileSymlink className="w-3 h-3 text-accent" strokeWidth={1.85} />
+                    <FileSymlink className="w-3 h-3 text-accent" strokeWidth={1.75} />
                     <span>双链引用笔记</span>
                   </span>
                   <span className="font-mono text-tertiary">↑↓ · ↵</span>
@@ -2438,7 +2438,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
                   top: `${linkPopover.y}px`,
                   transform: 'translateX(-50%)'
                 }}
-                className="fixed z-[52] px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
+                className="fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
               >
                 {linkPopover.editing && editor?.isEditable ? (
                   <>
@@ -2535,7 +2535,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             createPortal(
               <div
                 onClick={() => setWikiPromptOpen(false)}
-                className="fixed inset-0 z-[70] bg-overlay/40 backdrop-blur-sm flex items-center justify-center p-4"
+                className="fixed inset-0 z-modal bg-overlay backdrop-blur-sm flex items-center justify-center p-4"
               >
                 <div
                   onClick={(e) => e.stopPropagation()}

@@ -496,9 +496,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           ) : (
             <FileText
               className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                isSelected ? 'text-accent' : 'text-tertiary/85 group-hover:text-secondary'
+                isSelected ? 'text-accent' : 'text-tertiary/90 group-hover:text-secondary'
               }`}
-              strokeWidth={1.65}
+              strokeWidth={1.75}
             />
           )}
 
@@ -596,11 +596,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       onClick={() => toggleFolderExpand(folder.id)}
                       className="mv-keyboard-focus flex items-center flex-1 min-w-0 gap-1.5 h-full rounded-md text-left"
                     >
-                      <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.85} />
+                      <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.75} />
                       {isExp ? (
-                        <FolderOpen className="w-4 h-4 shrink-0 text-accent" strokeWidth={1.65} />
+                        <FolderOpen className="w-4 h-4 shrink-0 text-accent" strokeWidth={1.75} />
                       ) : (
-                        <FolderIcon className="w-4 h-4 shrink-0 text-secondary" strokeWidth={1.65} />
+                        <FolderIcon className="w-4 h-4 shrink-0 text-secondary" strokeWidth={1.75} />
                       )}
                       <span className="truncate flex-1 font-medium">{folder.name}</span>
                     </button>
@@ -795,7 +795,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               creatingParentId === undefined ? (
                 <EmptyState
                   compact
-                  icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
+                  icon={<FileText className="w-7 h-7" strokeWidth={1.75} />}
                   title="暂无笔记"
                   description="新建笔记或创建文件夹来组织知识"
                   actions={
@@ -890,7 +890,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             ) : displayedNotes.length === 0 ? (
               <EmptyState
                 compact
-                icon={<FileText className="w-7 h-7" strokeWidth={1.5} />}
+                icon={<FileText className="w-7 h-7" strokeWidth={1.75} />}
                 title={filterText.trim() ? `没有找到「${filterText.trim()}」`
                   : effectiveQuickFilter !== 'all' ? '没有匹配的笔记'
                   : isTrashView ? '废纸篓是空的'
@@ -996,7 +996,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                               <div className="mv-note-card-meta flex items-center gap-1.5 overflow-hidden text-caption">
                                 {folderName && (
                                   <span className="mv-note-card-chip inline-flex items-center gap-1 truncate max-w-[112px]">
-                                    <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.65} />
+                                    <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.75} />
                                     <span className="truncate">{folderName}</span>
                                   </span>
                                 )}
@@ -1110,12 +1110,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   <span className="inline-flex items-center gap-0.5 text-caption shrink-0">
                     {sortDir === 'asc' ? (
                       <>
-                        <ArrowUp className="w-3 h-3" strokeWidth={2.2} />
+                        <ArrowUp className="w-3 h-3" strokeWidth={2} />
                         <span>升序</span>
                       </>
                     ) : (
                       <>
-                        <ArrowDown className="w-3 h-3" strokeWidth={2.2} />
+                        <ArrowDown className="w-3 h-3" strokeWidth={2} />
                         <span>降序</span>
                       </>
                     )}

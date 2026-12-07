@@ -194,7 +194,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-[85] ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-[length:var(--mv-ui-font)] text-primary ${
+        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-xl mv-glass border border-separator-strong ring-1 ring-black/[0.04] dark:ring-white/[0.06] p-1.5 text-[length:var(--mv-ui-font)] text-primary ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
@@ -245,7 +245,7 @@ export const MenuItem: React.FC<MenuItemProps> = ({
     >
       {icon && <span className="shrink-0 opacity-85">{icon}</span>}
       <span className="flex-1 truncate">{label}</span>
-      {checked && !shortcut && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2.2} />}
+      {checked && !shortcut && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
       {shortcut && (
         <span className="text-caption opacity-65 font-mono shrink-0">
           {formatShortcut(shortcut)}

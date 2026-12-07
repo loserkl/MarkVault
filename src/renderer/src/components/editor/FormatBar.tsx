@@ -125,34 +125,34 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
     >
       <div className="mv-format-bar flex items-center gap-0.5 max-w-full overflow-x-auto mv-thin-scroll" data-dimmed={dimmed && !openMenu}>
         <IconButton label="撤销" shortcut={shortcut('undo')} onClick={onUndo}>
-          <Undo2 className="w-4 h-4" strokeWidth={1.85} />
+          <Undo2 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="重做" shortcut={shortcut('redo')} onClick={onRedo}>
-          <Redo2 className="w-4 h-4" strokeWidth={1.85} />
+          <Redo2 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
         <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
         <IconButton label="一级标题" active={active?.h1} onClick={() => onToggleHeading(1)}>
-          <Heading1 className="w-4 h-4" strokeWidth={1.85} />
+          <Heading1 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="二级标题" active={active?.h2} onClick={() => onToggleHeading(2)}>
-          <Heading2 className="w-4 h-4" strokeWidth={1.85} />
+          <Heading2 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="三级标题" active={active?.h3} onClick={() => onToggleHeading(3)}>
-          <Heading3 className="w-4 h-4" strokeWidth={1.85} />
+          <Heading3 className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
         <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
         <IconButton label="加粗" shortcut={shortcut('bold')} active={active?.bold} onClick={onToggleBold}>
-          <Bold className="w-4 h-4" strokeWidth={1.85} />
+          <Bold className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="斜体" shortcut={shortcut('italic')} active={active?.italic} onClick={onToggleItalic}>
-          <Italic className="w-4 h-4" strokeWidth={1.85} />
+          <Italic className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="下划线" shortcut="Mod+U" active={active?.underline} onClick={onToggleUnderline}>
-          <Underline className="w-4 h-4" strokeWidth={1.85} />
+          <Underline className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton
           label="高亮"
@@ -160,7 +160,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           active={active?.highlight}
           onClick={onToggleHighlight}
         >
-          <Highlighter className="w-4 h-4" strokeWidth={1.85} />
+          <Highlighter className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton
           label="删除线"
@@ -168,22 +168,22 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           active={active?.strike}
           onClick={onToggleStrike}
         >
-          <Strikethrough className="w-4 h-4" strokeWidth={1.85} />
+          <Strikethrough className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="行内代码" shortcut={shortcut('inlineCode')} active={active?.code} onClick={onToggleCode}>
-          <Code className="w-4 h-4" strokeWidth={1.85} />
+          <Code className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
 
         <div className="w-px h-4 bg-separator mx-1 shrink-0" />
 
         <IconButton label="引用" active={active?.blockquote} onClick={onToggleBlockquote}>
-          <Quote className="w-4 h-4" strokeWidth={1.85} />
+          <Quote className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="无序列表" active={active?.bulletList} onClick={onToggleBulletList}>
-          <List className="w-4 h-4" strokeWidth={1.85} />
+          <List className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton label="有序列表" active={active?.orderedList} onClick={onToggleOrderedList}>
-          <ListOrdered className="w-4 h-4" strokeWidth={1.85} />
+          <ListOrdered className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <IconButton
           label="待办清单"
@@ -191,7 +191,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           active={active?.taskList}
           onClick={onToggleTaskList}
         >
-          <CheckSquare className="w-4 h-4" strokeWidth={1.85} />
+          <CheckSquare className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <div className="w-px h-4 bg-separator mx-1 shrink-0" />
         <div className="mv-format-direct-insert flex items-center gap-0.5">

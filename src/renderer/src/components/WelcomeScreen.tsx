@@ -150,7 +150,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
+                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
                   <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
@@ -173,7 +173,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/55"
+                  className="group text-left p-5 rounded-2xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
                   <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-all duration-200 group-hover:scale-105">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />

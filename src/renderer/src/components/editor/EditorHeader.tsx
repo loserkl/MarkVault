@@ -154,7 +154,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           </div>
           {onToggleAiPanel && (
             <IconButton label="AI 写作助手" shortcut={shortcut('ai')} className="mv-editor-action" active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
-              <Sparkles className="w-4 h-4" strokeWidth={1.85} />
+              <Sparkles className="w-4 h-4" strokeWidth={1.75} />
               <span>AI</span>
             </IconButton>
           )}

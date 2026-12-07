@@ -142,7 +142,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
           ) : versions.length === 0 ? (
             <EmptyState
               compact
-              icon={<History className="w-7 h-7" strokeWidth={1.5} />}
+              icon={<History className="w-7 h-7" strokeWidth={1.75} />}
               title="暂无历史快照"
               description="编辑时会自动保存版本"
             />
@@ -191,10 +191,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                     {diffResult && (
                       diffResult.hasChanges ? (
                         <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-                          <span className="px-1.5 py-0.25 rounded-sm bg-success-soft text-success font-medium">
+                          <span className="px-1.5 py-px rounded-sm bg-success-soft text-success font-medium">
                             +{diffResult.addedLines}
                           </span>
-                          <span className="px-1.5 py-0.25 rounded-sm bg-danger-soft text-danger font-medium">
+                          <span className="px-1.5 py-px rounded-sm bg-danger-soft text-danger font-medium">
                             -{diffResult.removedLines}
                           </span>
                         </span>
@@ -269,10 +269,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                             key={idx}
                             className={`flex items-start px-3 py-0.5 ${rowCls}`}
                           >
-                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/65 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/70 tabular-nums select-none">
                               {row.oldLineNo ?? ''}
                             </span>
-                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/65 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-[11px] text-tertiary/70 tabular-nums select-none">
                               {row.newLineNo ?? ''}
                             </span>
                             <span className={`w-4 shrink-0 text-center select-none ${signCls}`}>
@@ -298,7 +298,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
           ) : (
             <EmptyState
               compact
-              icon={<FileText className="w-8 h-8" strokeWidth={1.5} />}
+              icon={<FileText className="w-8 h-8" strokeWidth={1.75} />}
               title="选择历史版本查看内容"
             />
           )}

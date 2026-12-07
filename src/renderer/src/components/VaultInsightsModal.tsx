@@ -172,28 +172,28 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               {/* 4 Metric Stat Cards */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mv-stagger">
                 <StatCard
-                  icon={<Flame className="w-4 h-4 text-accent" strokeWidth={1.85} />}
+                  icon={<Flame className="w-4 h-4 text-accent" strokeWidth={1.75} />}
                   iconBg="bg-accent-soft"
                   label="连续写作"
                   value={`${insights.currentStreak} 天`}
                   sub={`最长 ${insights.longestStreak} 天`}
                 />
                 <StatCard
-                  icon={<TrendingUp className="w-4 h-4 text-secondary" strokeWidth={1.85} />}
+                  icon={<TrendingUp className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
                   iconBg="bg-subtle"
                   label="近 7 天活跃"
                   value={`${insights.notesThisWeek} 篇`}
                   sub={`${insights.wordsThisWeek.toLocaleString()} 字`}
                 />
                 <StatCard
-                  icon={<FileText className="w-4 h-4 text-secondary" strokeWidth={1.85} />}
+                  icon={<FileText className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
                   iconBg="bg-subtle"
                   label="知识库规模"
                   value={`${insights.totalNotes} 篇`}
                   sub={`${insights.totalWords.toLocaleString()} 总字数`}
                 />
                 <StatCard
-                  icon={<Calendar className="w-4 h-4 text-secondary" strokeWidth={1.85} />}
+                  icon={<Calendar className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
                   iconBg="bg-subtle"
                   label="近 16 周活跃"
                   value={`${insights.activeDays} 天`}
@@ -339,7 +339,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
             {groupedTasks.length === 0 ? (
               <EmptyState
                 compact
-                icon={<CheckSquare className="w-6 h-6" strokeWidth={1.6} />}
+                icon={<CheckSquare className="w-6 h-6" strokeWidth={1.75} />}
                 title={taskFilter ? '没有匹配的任务' : '所有笔记中的待办都已清空'}
                 description="在任意 Markdown 笔记里写入 - [ ] 任务内容，都会自动汇总到这里并支持直接勾选同步"
               />
@@ -385,7 +385,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                               }`}
                             >
                               {task.checked && (
-                                <Check className="w-3 h-3 mv-check-pop" strokeWidth={3} />
+                                <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
                               )}
                             </button>
                             <span

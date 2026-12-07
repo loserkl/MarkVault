@@ -76,7 +76,7 @@ export const Sheet: React.FC<SheetProps> = ({
   icon,
   widthClass = 'max-w-2xl',
   heightClass = 'max-h-[86vh]',
-  zIndexClass = 'z-[70]',
+  zIndexClass = 'z-modal',
   headerExtra,
   footer,
   hideHeader = false,
@@ -238,7 +238,7 @@ export const Sheet: React.FC<SheetProps> = ({
         className={`mv-dialog-surface w-full ${
           isMax ? 'max-w-none h-full' : `${widthClass} ${heightClass}`
         } flex flex-col overflow-hidden transition-[box-shadow,transform] duration-150 ${
-          backdropNudge ? 'ring-2 ring-accent/45 scale-[1.003]' : ''
+          backdropNudge ? 'ring-2 ring-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
         {!hideHeader && (
@@ -279,9 +279,9 @@ export const Sheet: React.FC<SheetProps> = ({
                   onClick={toggleMaximized}
                 >
                   {isMax ? (
-                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   ) : (
-                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                   )}
                 </IconButton>
               )}

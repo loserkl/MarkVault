@@ -396,7 +396,7 @@ const createCodeBlockCardView = (
                 }}
                 className="h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium text-accent hover:bg-accent-soft transition-all active:scale-[0.94]"
               >
-                <Braces className="w-3.5 h-3.5" strokeWidth={1.85} />
+                <Braces className="w-3.5 h-3.5" strokeWidth={1.75} />
                 <span>节点树</span>
               </button>
             )}
@@ -415,7 +415,7 @@ const createCodeBlockCardView = (
               >
                 {formattedState ? (
                   <>
-                    <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2.2} />
+                    <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2} />
                     <span>已格式化</span>
                   </>
                 ) : (
@@ -460,7 +460,7 @@ const createCodeBlockCardView = (
             >
               {copied ? (
                 <>
-                  <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2.2} />
+                  <Check className="w-3.5 h-3.5 mv-check-pop" strokeWidth={2} />
                   <span>已复制</span>
                 </>
               ) : (
@@ -1148,7 +1148,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
             }`}
           >
             {copied ? (
-              <Check className="w-3 h-3 mv-check-pop" strokeWidth={2.2} />
+              <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
             ) : (
               <Copy className="w-3 h-3" strokeWidth={1.75} />
             )}
@@ -1549,7 +1549,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                 top: `${hoverCard.y}px`,
                 transform: hoverCard.above ? 'translate(-50%, -100%)' : 'translateX(-50%)'
               }}
-              className="fixed z-[55] w-[320px] p-3 rounded-xl mv-glass border border-separator-strong pointer-events-none mv-animate-in"
+              className="fixed z-editor-popover w-[320px] p-3 rounded-xl mv-glass border border-separator-strong pointer-events-none mv-animate-in"
             >
               {hoverCard.loading ? (
                 <div className="text-caption text-tertiary">正在加载笔记预览…</div>

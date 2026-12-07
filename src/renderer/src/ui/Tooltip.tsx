@@ -96,7 +96,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
               top: `${coords.y}px`,
               transform: coords.actualSide === 'right' ? 'translateY(-50%)' : coords.actualSide === 'bottom' ? 'translateX(-50%)' : 'translate(-50%, -100%)'
             }}
-            className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-md bg-hud text-hud-text text-[12px] font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
+            className="fixed z-tooltip pointer-events-none px-2.5 py-1 rounded-md bg-hud text-hud-text text-[12px] font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
           >
             <span>{label}</span>
             {shortcut && (

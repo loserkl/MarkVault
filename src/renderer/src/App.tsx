@@ -1647,7 +1647,7 @@ export default function App() {
         description: '在当前目录创建空白 Markdown 笔记',
         keywords: 'new note create 新建 笔记 写作',
         shortcut: formatShortcut(shortcut('newNote'), mac),
-        icon: <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void handleCreateNote()
       },
       {
@@ -1657,7 +1657,7 @@ export default function App() {
         description: '结合当前笔记润色文采、提炼摘要、续写灵感或自由对话',
         keywords: 'ai assistant chat deepseek openai ollama 写作 助手 润色 总结 翻译',
         shortcut: formatShortcut(shortcut('ai'), mac),
-        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleToggleAiPanel
       },
       {
@@ -1667,7 +1667,7 @@ export default function App() {
         description: '快速记录今天的工作日常与闪念',
         keywords: 'daily journal diary 今日 日记 每天',
         shortcut: formatShortcut(shortcut('daily'), mac),
-        icon: <CalendarDays className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void handleOpenDailyNote()
       },
       {
@@ -1676,7 +1676,7 @@ export default function App() {
         label: '知识库看板 · 写作热力图',
         description: '查看连续写作天数、字数统计与近 16 周热力图',
         keywords: 'heatmap stats insights 统计 热力图 看板 数据',
-        icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => handleOpenInsights('heatmap')
       },
       {
@@ -1685,7 +1685,7 @@ export default function App() {
         label: '跨笔记待办汇总中心',
         description: '集中查看并一键勾选全库 Markdown 中的所有未完成任务',
         keywords: 'todo tasks checklist 任务 待办 汇总 清单',
-        icon: <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => handleOpenInsights('tasks')
       },
       {
@@ -1695,7 +1695,7 @@ export default function App() {
         description: '管理自带插件、从本地安装 .mvplugin.json 插件包或新建自定义转换插件',
         keywords: 'plugin extension marketplace install 插件 扩展 安装 管理 工具',
         shortcut: formatShortcut(shortcut('plugins'), mac),
-        icon: <Puzzle className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Puzzle className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenPluginCenter
       },
       ...plugins
@@ -1709,11 +1709,11 @@ export default function App() {
           shortcut: p.manifest.shortcut ? formatShortcut(p.manifest.shortcut, mac) : undefined,
           icon:
             p.manifest.icon === 'braces' ? (
-              <Braces className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <Braces className="w-3.5 h-3.5" strokeWidth={1.75} />
             ) : p.manifest.icon === 'database' ? (
-              <Database className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <Database className="w-3.5 h-3.5" strokeWidth={1.75} />
             ) : (
-              <Wand2 className="w-3.5 h-3.5" strokeWidth={1.85} />
+              <Wand2 className="w-3.5 h-3.5" strokeWidth={1.75} />
             ),
           run: () => handleOpenPlugin(p.manifest.id)
         })),
@@ -1724,7 +1724,7 @@ export default function App() {
         description: '管理桌面提醒、重复习惯与关联笔记提醒',
         keywords: 'reminder alarm notification 提醒 日程 通知',
         shortcut: formatShortcut(shortcut('reminders'), mac),
-        icon: <Bell className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Bell className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenDailyHub
       },
       {
@@ -1734,7 +1734,7 @@ export default function App() {
         description: '随时悬浮记事、查看待办与专注计时',
         keywords: 'widget floating mini 小工具 悬浮 番茄 专注',
         shortcut: formatShortcut(shortcut('widget'), mac),
-        icon: <PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <PictureInPicture2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleToggleWidget
       },
       {
@@ -1743,7 +1743,7 @@ export default function App() {
         label: '打开模板配方库',
         description: '预览、使用内置模板新建或插入到当前笔记',
         keywords: 'template 模板 会议 周报 OKR 复盘',
-        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenTemplates
       },
       {
@@ -1753,7 +1753,7 @@ export default function App() {
         description: '所见即所得富文本 Markdown 编辑',
         keywords: 'view edit rich wysiwyg 写作 视图 编辑',
         shortcut: formatShortcut(shortcut('write'), mac),
-        icon: <PenLine className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <PenLine className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => setViewMode('edit')
       },
       {
@@ -1763,7 +1763,7 @@ export default function App() {
         description: '左源码编辑 + 右实时预览',
         keywords: 'view split source markdown code 源码 双栏 分栏',
         shortcut: formatShortcut(shortcut('source'), mac),
-        icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => setViewMode('split')
       },
       {
@@ -1773,7 +1773,7 @@ export default function App() {
         description: '专注浏览排版效果与点击复选框',
         keywords: 'view preview read 阅读 预览',
         shortcut: formatShortcut(shortcut('read'), mac),
-        icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => setViewMode('preview')
       },
       {
@@ -1783,7 +1783,7 @@ export default function App() {
         description: '收起侧边栏，享受纯粹的写作视野',
         keywords: 'zen focus sidebar 专注 全屏 侧边栏',
         shortcut: formatShortcut('Mod+\\', mac),
-        icon: <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => setSidebarOpen((v) => !v)
       },
       {
@@ -1792,7 +1792,7 @@ export default function App() {
         label: isDark ? '切换为浅色外观' : '切换为深色外观',
         description: '立即切换护眼浅色 / 深色主题',
         keywords: 'theme dark light 主题 深色 浅色 外观',
-        icon: <Moon className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Moon className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => {
           const next = isDark ? 'light' : 'dark'
           void window.api.setTheme(next).then(setAppConfig)
@@ -1805,7 +1805,7 @@ export default function App() {
         description: '拉取远端变更并推送本地快照',
         keywords: 'git sync push pull 同步 推送 备份',
         shortcut: formatShortcut(shortcut('sync'), mac),
-        icon: <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void handleSyncNow()
       },
       {
@@ -1814,7 +1814,7 @@ export default function App() {
         label: mac ? '在访达中打开当前仓库' : '在文件夹中打开当前仓库',
         description: '查看本地 SQLite、附件与导出文件目录',
         keywords: 'finder explorer vault folder 仓库 目录 访达 文件夹',
-        icon: <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleOpenVaultInOs
       },
       {
@@ -1824,7 +1824,7 @@ export default function App() {
         description: '查看全部快捷键速查表与 Markdown 语法示例',
         keywords: 'help shortcuts guide manual 帮助 快捷键 指南 文档',
         shortcut: formatShortcut(shortcut('shortcuts'), mac),
-        icon: <CircleHelp className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <CircleHelp className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => setShortcutsOpen(true)
       },
       {
@@ -1863,7 +1863,7 @@ export default function App() {
         description: '管理仓库、外观、通知、AI 与 Git 同步',
         keywords: 'settings preferences config 设置 偏好 配置 通知',
         shortcut: formatShortcut(shortcut('settings'), mac),
-        icon: <Settings className="w-3.5 h-3.5" strokeWidth={1.85} />,
+        icon: <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => openSettings('general')
       }
     ]
@@ -1876,7 +1876,7 @@ export default function App() {
           label: '查看当前笔记历史版本',
           description: `浏览并对比《${activeNote.title}》的本地快照记录`,
           keywords: 'history version snapshot diff 历史 版本 快照 恢复',
-          icon: <History className="w-3.5 h-3.5" strokeWidth={1.85} />,
+          icon: <History className="w-3.5 h-3.5" strokeWidth={1.75} />,
           run: () => void flushPendingSave().then((saved) => { if (saved) setHistoryOpen(true) })
         },
         {
@@ -1885,7 +1885,7 @@ export default function App() {
           label: '将当前笔记存为我的模板',
           description: `保存《${activeNote.title}》到「我的模板」并随 Git 同步`,
           keywords: 'save template custom 存为 模板 自定义',
-          icon: <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.85} />,
+          icon: <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.75} />,
           run: () => void handleSaveAsTemplate(activeNote.id)
         },
         {
@@ -1894,7 +1894,7 @@ export default function App() {
           label: '导出当前笔记为 PDF',
           description: `将《${activeNote.title}》排版导出为 PDF 文档`,
           keywords: 'export pdf print 导出 打印',
-          icon: <Download className="w-3.5 h-3.5" strokeWidth={1.85} />,
+          icon: <Download className="w-3.5 h-3.5" strokeWidth={1.75} />,
           run: () => void handleExportNote('pdf')
         },
         {
@@ -1903,7 +1903,7 @@ export default function App() {
           label: '导出当前笔记为 Word (.docx)',
           description: `将《${activeNote.title}》导出为 Word 文档`,
           keywords: 'export word docx 导出',
-          icon: <Download className="w-3.5 h-3.5" strokeWidth={1.85} />,
+          icon: <Download className="w-3.5 h-3.5" strokeWidth={1.75} />,
           run: () => void handleExportNote('docx')
         }
       )
@@ -2737,11 +2737,11 @@ export default function App() {
       />
 
       {globalDragOver && (
-        <div className="fixed inset-0 z-[80] bg-overlay/70 backdrop-blur-md flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
+        <div className="fixed inset-0 z-confirm bg-overlay backdrop-blur-md flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
           <div className="w-full max-w-sm p-1.5 rounded-2xl mv-glass border border-accent/40 shadow-modal mv-sheet-in">
-            <div className="px-8 py-7 rounded-xl border-2 border-dashed border-accent/45 bg-accent-soft/40 text-center space-y-2.5">
+            <div className="px-8 py-7 rounded-xl border-2 border-dashed border-accent/50 bg-accent-soft/40 text-center space-y-2.5">
               <div className="w-12 h-12 rounded-2xl bg-accent/15 text-accent border border-accent/25 mx-auto flex items-center justify-center shadow-card">
-                <Upload className="w-6 h-6" strokeWidth={1.85} />
+                <Upload className="w-6 h-6" strokeWidth={1.75} />
               </div>
               <div className="text-callout font-semibold text-primary">
                 松开以导入到当前目录

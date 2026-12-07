@@ -127,7 +127,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
       ) : !pair ? (
         <EmptyState
           compact
-          icon={<FileText className="w-8 h-8" strokeWidth={1.5} />}
+          icon={<FileText className="w-8 h-8" strokeWidth={1.75} />}
           title="未找到冲突副本"
         />
       ) : (

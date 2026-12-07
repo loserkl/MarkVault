@@ -131,7 +131,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           e.stopPropagation()
           if (!disabled) setOpen((v) => !v)
         }}
-        className={`inline-flex items-center font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/35 disabled:opacity-45 disabled:pointer-events-none select-none ${
+        className={`inline-flex items-center font-medium transition-all focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-45 disabled:pointer-events-none select-none ${
           SIZE_CLASSES[size]
         } ${VARIANT_CLASSES[variant]} ${open ? 'ring-2 ring-accent/25 border-accent/60' : ''} ${className}`}
       >
@@ -147,7 +147,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           className={`w-3.5 h-3.5 text-tertiary shrink-0 transition-transform duration-150 ${
             open ? 'rotate-180 text-primary' : ''
           }`}
-          strokeWidth={1.85}
+          strokeWidth={1.75}
         />
       </button>
 
@@ -228,7 +228,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                       {opt.hint}
                     </span>
                   )}
-                  {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2.2} />}
+                  {active && <Check className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />}
                 </button>
               )
             })

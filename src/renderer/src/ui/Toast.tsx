@@ -67,7 +67,7 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
       }}
       className="pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote mv-toast-in"
     >
-      <Icon size={16} strokeWidth={1.85} className={`shrink-0 ${color}`} />
+      <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0">{item.message}</span>
       {item.action && (
         <button type="button" onClick={() => {
@@ -95,7 +95,7 @@ export const ToastProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     <ToastContext.Provider value={showToast}>
       {children}
       {!!items.length && createPortal(
-        <div className="fixed bottom-10 right-4 z-[95] pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
+        <div className="fixed bottom-10 right-4 z-toast pointer-events-none flex max-w-[calc(100vw-2rem)] flex-col items-end gap-2">
           {items.map((item) => <Toast key={item.id} item={item} dismiss={dismiss} />)}
         </div>,
         document.body

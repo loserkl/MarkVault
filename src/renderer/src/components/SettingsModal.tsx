@@ -770,7 +770,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 </div>
                                 <div className="flex-1 h-full bg-white p-2 space-y-1.5">
                                   <div className="h-2 w-2/3 rounded-[2px] bg-[#18181b]/75" />
-                                  <div className="h-1.5 w-full rounded-[2px] bg-black/12" />
+                                  <div className="h-1.5 w-full rounded-[2px] bg-black/10" />
                                   <div className="h-1.5 w-4/5 rounded-[2px] bg-black/10" />
                                 </div>
                               </>
@@ -1396,7 +1396,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           variant="secondary"
                           size="md"
                           loading={fetchingAiModels}
-                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => void handleFetchAiModels()}
                         >
                           获取模型
@@ -1455,9 +1455,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           }`}
                         >
                           {aiModelsNote.ok ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.85} />
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
                           ) : (
-                            <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.85} />
+                            <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
                           )}
                           <span className="break-all">{aiModelsNote.msg}</span>
                         </div>
@@ -1521,7 +1521,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                               clearAiKey ? 'text-warning' : 'text-success'
                             }`}
                           >
-                            <KeyRound className="w-3 h-3" strokeWidth={1.85} />
+                            <KeyRound className="w-3 h-3" strokeWidth={1.75} />
                             <span>
                               {clearAiKey
                                 ? '将在保存后清除已存 API Key'
@@ -1548,7 +1548,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         variant="secondary"
                         size="sm"
                         loading={testingAi}
-                        icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.85} />}
+                        icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => void handleTestAi()}
                       >
                         测试连接
@@ -1567,9 +1567,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }`}
                       >
                         {aiTestResult.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                         ) : (
-                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.85} />
+                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                         )}
                         <span className="break-all select-text">{aiTestResult.msg}</span>
                       </div>
