@@ -118,11 +118,21 @@ export function HomeDashboard({ vaultPath, listVisible, onToggleList, onSearch, 
     pendingReminders.current.add(item.id)
     setBusyReminders(new Set(pendingReminders.current))
     try {
-      await window.api.toggleReminderDone(item.id, true)
+      const completed = await window.api.toggleReminderDone(item.id, true)
       await reload()
       toast({ kind: 'success', message: '提醒已完成', action: {
         label: '撤销',
-        onClick: () => void window.api.updateReminder(item.id, { isDone: false, remindAt: item.remindAt }).then(reload).catch((error) => handleError('撤销提醒', error))
+        onClick: () => {
+          void (async () => {
+            if (completed.remindAt !== item.remindAt) {
+              await window.api.updateReminder(item.id, { remindAt: item.remindAt })
+            }
+            // The existing completion IPC also resets the notification marker.
+            // This makes a reverted reminder eligible to notify again.
+            await window.api.toggleReminderDone(item.id, false)
+            await reload()
+          })().catch((error) => handleError('撤销提醒', error))
+        }
       } })
     } catch (error) {
       handleError('完成提醒', error)
