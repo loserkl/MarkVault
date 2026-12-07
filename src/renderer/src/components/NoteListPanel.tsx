@@ -736,12 +736,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen(v => !v)}>
                 <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
-              <IconButton size="md" shortcut={shortcut('newNote')} ref={composeBtnRef} type="button" label="新建笔记"  className="mv-list-new titlebar-no-drag" onClick={() => onCreateNote()} onContextMenu={e => { e.preventDefault(); setComposeMenuOpen(v => !v) }}>
-                <Plus className="w-4 h-4" strokeWidth={2} />
+              <IconButton shortcut={shortcut('newNote')} ref={composeBtnRef} label="新建笔记" className="titlebar-no-drag" onClick={() => onCreateNote()} onContextMenu={e => { e.preventDefault(); setComposeMenuOpen(v => !v) }}>
+                <Plus strokeWidth={1.75} />
               </IconButton>
             </div>
             <div className="mv-list-search-wrap">
-              <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-lg">
+              <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-sm">
                 <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
                 <input
                   type="text"

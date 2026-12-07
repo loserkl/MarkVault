@@ -17,7 +17,7 @@
   min-width: 0;
   height: 18px;
   padding: 0 5px;
-  border-radius: 9999px;
+  border-radius: var(--mv-radius-sm);
   background: color-mix(in srgb, var(--tag-color) 12%, transparent);
   color: var(--mv-text-secondary);
   font-size: 11px;

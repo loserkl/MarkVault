@@ -157,14 +157,21 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`} />
       <div className="mv-rail-brand">
         <Tooltip label="MarkVault" side="right">
-          <span className="mv-brand-mark mv-rail-brand-mark" aria-label="MarkVault"><NotebookPen /></span>
+          <span className="mv-rail-brand-mark" role="img" aria-label="MarkVault"><NotebookPen aria-hidden="true" /></span>
         </Tooltip>
         <span className="mv-rail-label mv-rail-wordmark">MarkVault</span>
-        <Tooltip label={`当前仓库：${vaultName || 'MarkVault'}`} side="right">
-          <button ref={vaultBtnRef} className="mv-rail-vault mv-keyboard-focus titlebar-no-drag" type="button" aria-label="切换笔记仓库" aria-expanded={vaultMenuOpen} onClick={() => setVaultMenuOpen(v => !v)}>
-            {(vaultName || 'M').slice(0, 1).toUpperCase()}
-          </button>
-        </Tooltip>
+        <IconButton
+          ref={vaultBtnRef}
+          label={`切换笔记仓库 · ${vaultName}`}
+          aria-label="切换笔记仓库"
+          aria-haspopup="menu"
+          aria-expanded={vaultMenuOpen}
+          tooltipSide="right"
+          className="titlebar-no-drag"
+          onClick={() => setVaultMenuOpen((open) => !open)}
+        >
+          <FolderOpen strokeWidth={1.75} />
+        </IconButton>
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">

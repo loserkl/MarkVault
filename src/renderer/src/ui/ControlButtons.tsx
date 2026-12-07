@@ -58,8 +58,8 @@ export function FilterChip({
       type="button"
       aria-pressed={active}
       {...props}
-      className={`mv-button h-6 px-2.5 rounded-full inline-flex items-center gap-1 text-caption font-medium ${
-        active ? 'bg-ink text-on-ink' : 'text-secondary hover:bg-subtle hover:text-primary'
+      className={`mv-button h-6 px-2 rounded-sm inline-flex shrink-0 items-center gap-1 text-caption font-medium ${
+        active ? 'bg-accent-soft text-accent' : 'text-secondary hover:bg-subtle hover:text-primary'
       } ${className}`}
     >
       {children}
