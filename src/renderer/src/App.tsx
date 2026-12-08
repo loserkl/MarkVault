@@ -22,6 +22,8 @@ import {
   FilePlus2,
   FolderOpen,
   History,
+  Lock,
+  LockOpen,
   Maximize2,
   Moon,
   PenLine,
@@ -40,6 +42,7 @@ import type {
   ImportResult,
   InstalledPluginRecord,
   Note,
+  NoteLockStatus,
   NoteSummary,
   PluginManifest
 } from '@shared/types'
@@ -71,6 +74,7 @@ import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
 import type { SettingsTab } from './components/SettingsModal'
+import { NoteLockPasswordModal, type NoteLockModalMode } from './components/NoteLockModals'
 import type { HelpTab } from './components/HelpGuideModal'
 import type { ScreenshotEditPayload } from './components/ScreenshotPluginModal'
 import type { NoteTemplate } from './data/templates'
@@ -275,6 +279,19 @@ export default function App() {
   const emptyingTrashRef = useRef(false)
   const [globalDragOver, setGlobalDragOver] = useState(false)
   const dragDepthRef = useRef(0)
+  const [lockStatus, setLockStatus] = useState<NoteLockStatus>({
+    hasPassword: false,
+    hint: '',
+    sessionUnlocked: false,
+    lockedNoteCount: 0
+  })
+  const lockStatusRef = useRef(lockStatus)
+  lockStatusRef.current = lockStatus
+  const [lockModalState, setLockModalState] = useState<{
+    open: boolean
+    mode: NoteLockModalMode
+    pendingNoteId?: string | null
+  }>({ open: false, mode: 'setup', pendingNoteId: null })
 
   const vaultPath = appConfig?.currentVaultPath ?? null
   useEffect(() => { undoStack.current.clear(); closedTabs.current = [] }, [vaultPath])
@@ -683,6 +700,10 @@ export default function App() {
     async (tpl: NoteTemplate) => {
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted) return
+      if (curr.isLocked && curr.lockedContentRedacted) {
+        toast({ kind: 'info', message: '请先解锁当前笔记' })
+        return
+      }
       commitFocusedNodeViewDraft()
       const sep = curr.contentMd.trim().length > 0 ? '\n\n' : ''
       handleChangeContent(`${curr.contentMd.trimEnd()}${sep}${tpl.contentMd.trim()}\n`)
@@ -1043,6 +1064,129 @@ export default function App() {
   }, [flushPendingSave, handleVaultReloaded, patchNoteFlags, setActiveNote, toast])
   const handleTogglePin = useCallback((note: NoteSummary) => void toggleNoteFlag(note, 'isPinned'), [toggleNoteFlag])
   const handleToggleFavorite = useCallback((note: NoteSummary) => void toggleNoteFlag(note, 'isFavorite'), [toggleNoteFlag])
+
+  useEffect(() => {
+    if (!vaultPath) {
+      setLockStatus({ hasPassword: false, hint: '', sessionUnlocked: false, lockedNoteCount: 0 })
+      return
+    }
+    let alive = true
+    void window.api
+      .getLockStatus()
+      .then((status) => {
+        if (alive) setLockStatus(status)
+      })
+      .catch(() => undefined)
+    const off = window.api.onLockStateChanged((status) => {
+      setLockStatus(status)
+      if (!status.sessionUnlocked && activeNoteRef.current?.isLocked) {
+        setActiveNote((curr) =>
+          curr && curr.isLocked
+            ? { ...curr, contentMd: '', summary: '', lockedContentRedacted: true }
+            : curr
+        )
+        setHistoryOpen(false)
+      }
+    })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [vaultPath, setActiveNote])
+
+  const handleUnlockNotes = useCallback(
+    async (password: string): Promise<boolean> => {
+      const res = await window.api.unlockNoteSession(password)
+      setLockStatus(res.status)
+      if (!res.ok) return false
+      const curr = activeNoteRef.current
+      if (curr?.isLocked) {
+        const fresh = await window.api.getNote(curr.id)
+        if (fresh && activeNoteRef.current?.id === curr.id) {
+          setActiveNote(fresh)
+        }
+      }
+      toast({ kind: 'success', message: '已解锁笔记' })
+      return true
+    },
+    [setActiveNote, toast]
+  )
+
+  const handleRelockSession = useCallback(async () => {
+    if (!(await flushPendingSave())) return
+    const status = await window.api.relockNoteSession()
+    setLockStatus(status)
+    setActiveNote((curr) =>
+      curr && curr.isLocked
+        ? { ...curr, contentMd: '', summary: '', lockedContentRedacted: true }
+        : curr
+    )
+    setHistoryOpen(false)
+    toast({ kind: 'info', message: '已重新上锁' })
+  }, [flushPendingSave, setActiveNote, toast])
+
+  const applyNoteLock = useCallback(
+    async (noteId: string, locked: boolean) => {
+      if (!(await flushPendingSave())) return
+      const { note: updated, status } = await window.api.setNoteLocked(noteId, locked)
+      setLockStatus(status)
+      patchNoteFlags(noteId, { isLocked: locked })
+      setActiveNote((curr) => (curr?.id === noteId ? updated : curr))
+      setOpenTabs((prev) =>
+        prev.map((t) => (t.id === noteId ? { ...t, isLocked: locked } : t))
+      )
+      if (locked && activeNoteRef.current?.id === noteId) {
+        setHistoryOpen(false)
+      }
+      await refreshListsRef.current()
+      toast({ kind: 'success', message: locked ? '笔记已加锁' : '已取消加锁' })
+    },
+    [flushPendingSave, patchNoteFlags, setActiveNote, toast]
+  )
+
+  const handleToggleLock = useCallback(
+    async (note: NoteSummary) => {
+      if (!note.isLocked) {
+        if (!lockStatusRef.current.hasPassword) {
+          if (!(await flushPendingSave())) return
+          setLockModalState({ open: true, mode: 'setup', pendingNoteId: note.id })
+          return
+        }
+        try {
+          await applyNoteLock(note.id, true)
+        } catch (err) {
+          toast({
+            kind: 'error',
+            message: err instanceof Error ? err.message : '加锁失败'
+          })
+        }
+        return
+      }
+      if (!lockStatusRef.current.sessionUnlocked) {
+        await selectNote(note.id)
+        toast({ kind: 'info', message: '请先输入密码解锁后再取消加锁' })
+        return
+      }
+      try {
+        await applyNoteLock(note.id, false)
+      } catch (err) {
+        toast({
+          kind: 'error',
+          message: err instanceof Error ? err.message : '取消加锁失败'
+        })
+      }
+    },
+    [applyNoteLock, flushPendingSave, selectNote, toast]
+  )
+
+  const handleToggleLockCb = useCallback(
+    (note: NoteSummary) => void handleToggleLock(note),
+    [handleToggleLock]
+  )
+  const handleRelockSessionCb = useCallback(() => void handleRelockSession(), [handleRelockSession])
+  const handleOpenLockModalCb = useCallback((mode: NoteLockModalMode) => {
+    setLockModalState({ open: true, mode, pendingNoteId: null })
+  }, [])
 
   const handleBatchNotes = useCallback(async (ids: string[], action: NoteBatchAction) => {
     if (!(await flushPendingSave())) throw new Error('请先保存当前笔记')
@@ -1602,12 +1746,12 @@ export default function App() {
     setOpenTabs((prev) => {
       const idx = prev.findIndex((t) => t.id === activeNote.id)
       if (idx >= 0) {
-        if (prev[idx].title === activeNote.title) return prev
+        if (prev[idx].title === activeNote.title && Boolean(prev[idx].isLocked) === Boolean(activeNote.isLocked)) return prev
         const next = [...prev]
-        next[idx] = { id: activeNote.id, title: activeNote.title }
+        next[idx] = { id: activeNote.id, title: activeNote.title, isLocked: activeNote.isLocked }
         return next
       }
-      const next = [...prev, { id: activeNote.id, title: activeNote.title }]
+      const next = [...prev, { id: activeNote.id, title: activeNote.title, isLocked: activeNote.isLocked }]
       const pinned = getPref('pinnedTabs')
       return next.sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     })
@@ -1621,7 +1765,7 @@ export default function App() {
         return { stack: nextStack, index: nextStack.length - 1 }
       })
     }
-  }, [activeNote?.id, activeNote?.title, activeNote?.isDeleted])
+  }, [activeNote?.id, activeNote?.title, activeNote?.isDeleted, activeNote?.isLocked])
 
   const handleCloseTab = useCallback(
     async (noteId: string) => {
@@ -1742,12 +1886,42 @@ export default function App() {
         id: 'ai-assistant',
         category: '笔记与编辑',
         label: aiPanelOpen ? '关闭 AI 写作助手' : '打开 AI 写作助手',
-        description: '结合当前笔记润色文采、提炼摘要、续写灵感或自由对话',
+        description: '结合当前笔记润色、总结或对话',
         keywords: 'ai assistant chat deepseek openai ollama 写作 助手 润色 总结 翻译',
         shortcut: formatShortcut(shortcut('ai'), mac),
         icon: <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: handleToggleAiPanel
       },
+      ...(activeNote && !activeNote.isDeleted
+        ? [
+            {
+              id: 'toggle-note-lock',
+              category: '笔记与编辑' as const,
+              label: activeNote.isLocked ? '取消当前笔记加锁' : '锁定当前笔记',
+              description: activeNote.isLocked ? '移除当前笔记密码锁' : '使用密码保护当前笔记',
+              keywords: 'lock unlock password 锁定 加锁 密码 隐私',
+              icon: activeNote.isLocked ? (
+                <LockOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ),
+              run: () => void handleToggleLock(activeNote)
+            }
+          ]
+        : []),
+      ...(lockStatus.hasPassword && lockStatus.sessionUnlocked
+        ? [
+            {
+              id: 'relock-notes',
+              category: '笔记与编辑' as const,
+              label: '立即重新上锁全部笔记',
+              description: '锁定本次已解锁的私密笔记',
+              keywords: 'relock lock all 上锁 重新锁定 密码',
+              icon: <Lock className="w-3.5 h-3.5" strokeWidth={1.75} />,
+              run: () => void handleRelockSession()
+            }
+          ]
+        : []),
       {
         id: 'daily-note',
         category: '日程与统计',
@@ -1986,8 +2160,8 @@ export default function App() {
       {
         id: 'release-memory',
         category: '仓库与设置',
-        label: '释放内存（清理缓存与空闲进程）',
-        description: '回收 SQLite 页缓存、Chromium 缓存、图表/高亮缓存与空闲后台进程',
+        label: '释放内存',
+        description: '清理缓存与空闲后台进程',
         keywords: 'memory gc ram cache release free 内存 释放 清理 缓存 优化 卡顿',
         icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => {
@@ -2068,6 +2242,11 @@ export default function App() {
     activeNote?.id,
     activeNote?.title,
     activeNote?.isDeleted,
+    activeNote?.isLocked,
+    lockStatus.hasPassword,
+    lockStatus.sessionUnlocked,
+    handleToggleLock,
+    handleRelockSession,
     aiPanelOpen,
     listVisible,
     toggleSidebar,
@@ -2449,6 +2628,11 @@ export default function App() {
 
   const handleInsertPluginOutputToNote = useCallback(
     (mdBlock: string, successMsg: string) => {
+      const active = activeNoteRef.current
+      if (active?.isLocked && active.lockedContentRedacted) {
+        toast({ kind: 'info', message: '请先解锁当前笔记' })
+        return
+      }
       if (editorHandleRef.current?.insertMarkdown(mdBlock)) {
         toast({ kind: 'success', message: successMsg })
         return
@@ -2515,6 +2699,8 @@ export default function App() {
           open: () => void selectNote(id),
           pin: () => handleTogglePin(note),
           favorite: () => handleToggleFavorite(note),
+          toggleLock: () => handleToggleLockCb(note),
+          relock: note.isLocked && lockStatusRef.current.sessionUnlocked ? handleRelockSessionCb : undefined,
           copyLink: () => void handleCopyWikiLink(note.title),
           duplicate: () => void handleDuplicateNote(id),
           saveTemplate: () => void handleSaveAsTemplate(id),
@@ -2528,6 +2714,8 @@ export default function App() {
       selectNote,
       handleTogglePin,
       handleToggleFavorite,
+      handleToggleLockCb,
+      handleRelockSessionCb,
       handleCopyWikiLink,
       handleDuplicateNote,
       handleSaveAsTemplate,
@@ -2697,6 +2885,7 @@ export default function App() {
           onDeleteTag={handleDeleteTag}
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
+          onToggleLock={handleToggleLockCb}
           onDuplicateNote={handleDuplicateNote}
           onCopyWikiLink={handleCopyWikiLinkFromSidebar}
           onSaveAsTemplate={handleSaveAsTemplate}
@@ -2757,6 +2946,10 @@ export default function App() {
           onMoveNotePicker={openMovePicker}
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
+          lockStatus={lockStatus}
+          onUnlockNotes={handleUnlockNotes}
+          onToggleLock={handleToggleLockCb}
+          onRelockSession={handleRelockSessionCb}
           onDuplicateNote={handleDuplicateNote}
           onSaveAsTemplate={handleSaveAsTemplate}
           onOpenNoteReminder={handleOpenNoteReminder}
@@ -3290,6 +3483,9 @@ export default function App() {
             expandSyncLogs={expandSyncLogs}
             appConfig={appConfig}
             syncStatus={syncStatus}
+            lockStatus={lockStatus}
+            onOpenLockModal={handleOpenLockModalCb}
+            onRelockSession={handleRelockSessionCb}
             onClose={() => {
               setSettingsOpen(false)
               setHighlightSyncIssue(false)
@@ -3314,6 +3510,47 @@ export default function App() {
       <ImportProgressCard
         progress={importProgress}
         onDismiss={handleDismissImportProgress}
+      />
+
+      <NoteLockPasswordModal
+        open={lockModalState.open}
+        mode={lockModalState.mode}
+        currentHint={lockStatus.hint}
+        lockedNoteCount={lockStatus.lockedNoteCount}
+        onClose={() => setLockModalState((s) => ({ ...s, open: false, pendingNoteId: null }))}
+        onSetup={async (password, hint) => {
+          const status = await window.api.setupLockPassword(password, hint)
+          setLockStatus(status)
+          const targetId = lockModalState.pendingNoteId
+          if (targetId) {
+            await applyNoteLock(targetId, true)
+          } else {
+            toast({ kind: 'success', message: '已设置笔记锁密码' })
+          }
+        }}
+        onChange={async (oldPassword, newPassword, hint) => {
+          const res = await window.api.changeLockPassword(oldPassword, newPassword, hint)
+          setLockStatus(res.status)
+          if (res.ok) toast({ kind: 'success', message: '锁密码已更新' })
+          return res.ok
+        }}
+        onClear={async (password) => {
+          const res = await window.api.clearLockPassword(password)
+          setLockStatus(res.status)
+          if (res.ok) {
+            await refreshVaultLists()
+            const curr = activeNoteRef.current
+            if (curr) {
+              const fresh = await window.api.getNote(curr.id)
+              if (fresh && activeNoteRef.current?.id === curr.id) setActiveNote(fresh)
+            }
+            toast({
+              kind: 'success',
+              message: res.unlockedNotes > 0 ? `已关闭笔记锁并解锁 ${res.unlockedNotes} 篇笔记` : '已关闭笔记锁'
+            })
+          }
+          return res.ok
+        }}
       />
 
       {globalDragOver && (

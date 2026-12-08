@@ -165,8 +165,8 @@ export function useVault(vaultPath: string | null) {
     })
   }, [])
 
-  const patchNoteFlags = useCallback((id: string, flags: Partial<Pick<NoteSummary, 'isPinned' | 'isFavorite'>>) => {
-    setNotes((previous) => previous.map((note) => note.id === id ? { ...note, ...flags } : note)
+  const patchNoteFlags = useCallback((id: string, flags: Partial<Pick<NoteSummary, 'isPinned' | 'isFavorite' | 'isLocked'>>) => {
+    setNotes((previous) => previous.map((note) => note.id === id ? { ...note, ...flags, ...(flags.isLocked ? { summary: '' } : {}) } : note)
       .sort((a, b) => compareNotes(a, b, sortByRef.current, sortDirRef.current)))
   }, [])
 

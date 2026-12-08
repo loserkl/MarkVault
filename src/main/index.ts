@@ -50,6 +50,8 @@ import type {
   MemoryPolicy,
   MemoryReleaseMode,
   MemoryReleaseTarget,
+  Note,
+  NoteLockStatus,
   NoteQueryFilter,
   NoteUpdatePatch,
   NotificationPreferences,
@@ -185,6 +187,7 @@ let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
 let activeReminderScheduler: ReminderScheduler | null = null
 let activeWriteGate: WriteGate = new WriteGate()
+let lockSessionUnlocked = false
 let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
 let startupBackupTimer: ReturnType<typeof setTimeout> | null = null
 let widgetSaveBoundsTimer: ReturnType<typeof setTimeout> | null = null
@@ -2186,6 +2189,41 @@ function requireSameDb(expected: VaultDatabase): VaultDatabase {
   return expected
 }
 
+function redactNoteIfLocked(note: Note | null): Note | null {
+  if (!note || !note.isLocked || lockSessionUnlocked) return note
+  return {
+    ...note,
+    contentMd: '',
+    summary: '',
+    lockedContentRedacted: true
+  }
+}
+
+function assertNoteUnlocked(db: VaultDatabase, noteId: string): void {
+  if (!lockSessionUnlocked && db.getNoteLockFlag(noteId)) {
+    throw new Error('此笔记已加锁，请先解锁')
+  }
+}
+
+function broadcastLockState(): void {
+  if (!activeDb || activeDb.isClosed()) {
+    sendToAllWindows('vault:lock-state-changed', {
+      hasPassword: false,
+      hint: '',
+      sessionUnlocked: false,
+      lockedNoteCount: 0
+    } satisfies NoteLockStatus)
+    return
+  }
+  sendToAllWindows('vault:lock-state-changed', activeDb.getLockStatus(lockSessionUnlocked))
+}
+
+function relockNoteSession(): void {
+  if (!lockSessionUnlocked) return
+  lockSessionUnlocked = false
+  broadcastLockState()
+}
+
 async function closeActiveVaultAsync(): Promise<void> {
   if (startupSyncTimer) {
     clearTimeout(startupSyncTimer)
@@ -2202,6 +2240,7 @@ async function closeActiveVaultAsync(): Promise<void> {
   activeReminderScheduler = null
   activeSync = null
   activeDb = null
+  lockSessionUnlocked = false
 
   if (prevReminder) {
     prevReminder.stop()
@@ -2275,6 +2314,7 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
         refreshTrayMenu()
         sendToAllWindows('vault:reloaded', payload)
         sendToAllWindows('reminders:changed')
+        broadcastLockState()
       },
       requestRendererFlush,
       isOnline: () => net.isOnline()
@@ -3027,7 +3067,7 @@ function registerIpcHandlers(): void {
   // ==================== Notes ====================
   handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
 
-  handle('notes:get', (_e, id: string) => requireDb().getNote(id))
+  handle('notes:get', (_e, id: string) => redactNoteIfLocked(requireDb().getNote(id)))
 
   handle(
     'notes:create',
@@ -3041,9 +3081,13 @@ function registerIpcHandlers(): void {
 
   handle('notes:update', (_e, id: string, patch: NoteUpdatePatch) =>
     runDbWrite(() => {
-      const note = requireDb().updateNote(id, patch)
+      const db = requireDb()
+      if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
+        assertNoteUnlocked(db, id)
+      }
+      const note = db.updateNote(id, patch)
       activeSync?.notifyLocalChange()
-      return note
+      return redactNoteIfLocked(note)!
     })
   )
 
@@ -3051,7 +3095,11 @@ function registerIpcHandlers(): void {
     'notes:update-checked',
     (_e, id: string, patch: NoteUpdatePatch, baseRevision?: number) =>
       runDbWrite(() => {
-        const res = requireDb().updateNoteChecked(id, patch, baseRevision)
+        const db = requireDb()
+        if (patch.contentMd !== undefined || patch.title !== undefined || patch.isLocked !== undefined) {
+          assertNoteUnlocked(db, id)
+        }
+        const res = db.updateNoteChecked(id, patch, baseRevision)
         activeSync?.notifyLocalChange()
         if (res.status === 'ok' && res.updatedWikiLinkNoteIds && res.updatedWikiLinkNoteIds.length > 0) {
           sendToAllWindows('vault:reloaded', {
@@ -3059,13 +3107,22 @@ function registerIpcHandlers(): void {
             localSource: true
           })
         }
-        return res
+        if (res.status === 'ok') {
+          return { ...res, note: redactNoteIfLocked(res.note)! }
+        }
+        return {
+          ...res,
+          note: redactNoteIfLocked(res.note)!,
+          conflictCopy: redactNoteIfLocked(res.conflictCopy)!
+        }
       })
   )
 
   handle('notes:delete', (_e, id: string) =>
     runDbWrite(() => {
-      requireDb().softDeleteNote(id)
+      const db = requireDb()
+      assertNoteUnlocked(db, id)
+      db.softDeleteNote(id)
       activeSync?.notifyLocalChange()
       return true
     })
@@ -3075,7 +3132,7 @@ function registerIpcHandlers(): void {
     runDbWrite(() => {
       const note = requireDb().restoreNote(id)
       activeSync?.notifyLocalChange()
-      return note
+      return redactNoteIfLocked(note)
     })
   )
 
@@ -3118,9 +3175,11 @@ function registerIpcHandlers(): void {
 
   handle('notes:duplicate', (_e, id: string) =>
     runDbWrite(() => {
-      const copy = requireDb().duplicateNote(id)
+      const db = requireDb()
+      assertNoteUnlocked(db, id)
+      const copy = db.duplicateNote(id)
       activeSync?.notifyLocalChange()
-      return copy
+      return redactNoteIfLocked(copy)!
     })
   )
 
@@ -3132,7 +3191,7 @@ function registerIpcHandlers(): void {
     runDbWrite(() => {
       const db = requireDb()
       const existing = db.findNoteByTitle(title)
-      if (existing) return { note: existing, created: false }
+      if (existing) return { note: redactNoteIfLocked(existing)!, created: false }
       const created = db.createNote({
         folderId,
         title: title.trim() || '无标题笔记',
@@ -3140,6 +3199,85 @@ function registerIpcHandlers(): void {
       })
       activeSync?.notifyLocalChange()
       return { note: created, created: true }
+    })
+  )
+
+  // ==================== Note Privacy Lock ====================
+  handle('lock:get-status', () => requireDb().getLockStatus(lockSessionUnlocked))
+
+  handle('lock:setup-password', (_e, password: string, hint = '') =>
+    runDbWrite(() => {
+      const db = requireDb()
+      if (db.hasLockPassword()) {
+        throw new Error('已设置过锁密码，请在设置中修改')
+      }
+      db.setLockPassword(password, hint)
+      activeSync?.notifyLocalChange()
+      const status = db.getLockStatus(lockSessionUnlocked)
+      broadcastLockState()
+      return status
+    })
+  )
+
+  handle('lock:change-password', (_e, oldPassword: string, newPassword: string, hint?: string) =>
+    runDbWrite(() => {
+      const db = requireDb()
+      const ok = db.changeLockPassword(oldPassword, newPassword, hint)
+      if (ok) {
+        activeSync?.notifyLocalChange()
+        broadcastLockState()
+      }
+      return { ok, status: db.getLockStatus(lockSessionUnlocked) }
+    })
+  )
+
+  handle('lock:clear-password', (_e, password: string) =>
+    runDbWrite(() => {
+      const db = requireDb()
+      const res = db.clearLockPassword(password)
+      if (res.ok) {
+        lockSessionUnlocked = false
+        activeSync?.notifyLocalChange()
+        broadcastLockState()
+        sendToAllWindows('vault:reloaded', { changedNoteIds: [], localSource: true })
+      }
+      return { ...res, status: db.getLockStatus(lockSessionUnlocked) }
+    })
+  )
+
+  handle('lock:unlock-session', (_e, password: string) => {
+    const db = requireDb()
+    const ok = db.verifyLockPassword(password)
+    if (ok) {
+      lockSessionUnlocked = true
+      broadcastLockState()
+    }
+    return { ok, status: db.getLockStatus(lockSessionUnlocked) }
+  })
+
+  handle('lock:relock-session', () => {
+    const db = requireDb()
+    lockSessionUnlocked = false
+    const status = db.getLockStatus(false)
+    broadcastLockState()
+    return status
+  })
+
+  handle('lock:set-note-locked', (_e, noteId: string, locked: boolean) =>
+    runDbWrite(() => {
+      const db = requireDb()
+      if (!locked) {
+        assertNoteUnlocked(db, noteId)
+      }
+      const updated = db.setNoteLocked(noteId, locked)
+      if (locked) {
+        // Engage lock immediately for instant visual & privacy protection
+        lockSessionUnlocked = false
+      }
+      activeSync?.notifyLocalChange()
+      const status = db.getLockStatus(lockSessionUnlocked)
+      broadcastLockState()
+      return { note: redactNoteIfLocked(updated)!, status }
     })
   )
 
@@ -3190,19 +3328,34 @@ function registerIpcHandlers(): void {
     }
   )
 
-  handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
-  handle('notes:list-versions-meta', (_e, noteId: string, limit?: number) =>
-    requireDb().listNoteVersionsMeta(noteId, limit)
-  )
-  handle('notes:get-version', (_e, versionId: number) => requireDb().getNoteVersion(versionId))
+  handle('notes:list-versions', (_e, noteId: string) => {
+    const db = requireDb()
+    assertNoteUnlocked(db, noteId)
+    return db.listNoteVersions(noteId)
+  })
+  handle('notes:list-versions-meta', (_e, noteId: string, limit?: number) => {
+    const db = requireDb()
+    assertNoteUnlocked(db, noteId)
+    return db.listNoteVersionsMeta(noteId, limit)
+  })
+  handle('notes:get-version', (_e, versionId: number) => {
+    const db = requireDb()
+    const version = db.getNoteVersion(versionId)
+    if (version) assertNoteUnlocked(db, version.noteId)
+    return version
+  })
 
-  handle('notes:save-version', (_e, noteId: string, reason?: string) =>
-    requireDb().saveManualNoteVersion(noteId, reason)
-  )
+  handle('notes:save-version', (_e, noteId: string, reason?: string) => {
+    const db = requireDb()
+    assertNoteUnlocked(db, noteId)
+    return db.saveManualNoteVersion(noteId, reason)
+  })
 
   handle('notes:restore-version', (_e, noteId: string, versionId: number) =>
     runDbWrite(() => {
-      const note = requireDb().restoreNoteVersion(noteId, versionId)
+      const db = requireDb()
+      assertNoteUnlocked(db, noteId)
+      const note = db.restoreNoteVersion(noteId, versionId)
       activeSync?.notifyLocalChange()
       return note
     })
@@ -3453,6 +3606,7 @@ function registerIpcHandlers(): void {
     'export:note',
     async (e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
       const initialDb = requireDb()
+      assertNoteUnlocked(initialDb, noteId)
       const note = initialDb.getNote(noteId)
       if (!note) throw new Error('笔记不存在')
       const baseName = sanitizeFileName(note.title || 'untitled')
@@ -3506,7 +3660,10 @@ function registerIpcHandlers(): void {
     })
     if (res.canceled || !res.filePath) return null
     const { exportToMarkdownZip } = await loadConverter()
-    const stats = await exportToMarkdownZip(requireSameDb(initialDb), res.filePath, { folderId })
+    const stats = await exportToMarkdownZip(requireSameDb(initialDb), res.filePath, {
+      folderId,
+      skipLocked: !lockSessionUnlocked
+    })
     return { filePath: res.filePath, ...stats }
   })
 
@@ -3773,7 +3930,11 @@ function registerIpcHandlers(): void {
   })
 
   handle('templates:save-from-note', async (_e, noteId: string) => {
-    const created = await runDbWrite(() => requireDb().saveNoteAsTemplate(noteId))
+    const created = await runDbWrite(() => {
+      const db = requireDb()
+      assertNoteUnlocked(db, noteId)
+      return db.saveNoteAsTemplate(noteId)
+    })
     activeSync?.notifyLocalChange()
     sendToAllWindows('vault:reloaded', { changedNoteIds: [created.id], localSource: true })
     return created
@@ -4630,11 +4791,13 @@ app.whenReady().then(async () => {
   screen.on('display-removed', repositionWidget)
   screen.on('display-metrics-changed', repositionWidget)
 
-  // System sleep / lock / wake triggers (sleep trim + missed reminders catch-up + pressure trim + reclaim hotkeys)
+  // System sleep / lock / wake triggers (sleep trim + auto-relock private notes + missed reminders catch-up)
   powerMonitor.on('suspend', () => {
+    relockNoteSession()
     void memoryManager?.notifySystemSleep()
   })
   powerMonitor.on('lock-screen', () => {
+    relockNoteSession()
     void memoryManager?.notifySystemSleep()
   })
   powerMonitor.on('resume', () => {

@@ -90,7 +90,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
   return (
     <>
       <Tooltip
-        label={`应用内存 ${label}（${policyText}模式 · 左键精细监控与子系统管理 · 右键一键深度释放）`}
+        label={`内存 ${label}（${policyText}）· 左键详情，右键释放`}
         side={tooltipSide}
       >
         <Button

@@ -46,7 +46,7 @@ export function ShortcutList({
       />
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-caption font-semibold text-secondary">
-          应用内快捷键（MarkVault 主窗口或小工具窗口内生效）
+          应用内快捷键
         </h3>
       </div>
       <div className={searchable ? 'space-y-4' : 'grid gap-4 sm:grid-cols-3'}>

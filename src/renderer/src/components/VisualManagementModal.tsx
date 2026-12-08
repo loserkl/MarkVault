@@ -425,7 +425,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       open={open}
       onClose={onClose}
       title="可视化管理中心"
-      subtitle="内存进程 · 存储健康 · 写作看板 · 插件与同步一站式可视管控"
+      subtitle="内存、存储、写作与扩展总览"
       icon={<LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
       headerExtra={
@@ -929,7 +929,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                   compact
                   icon={<CheckSquare className="w-7 h-7" strokeWidth={1.75} />}
                   title="没有匹配的待办"
-                  description="在任意笔记中输入 - [ ] 即可自动汇总到这里"
+                  description="在笔记中写 - [ ] 即可自动汇总"
                 />
               ) : (
                 <div className="divide-y divide-separator/60 max-h-60 overflow-y-auto mv-thin-scroll">

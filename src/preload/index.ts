@@ -42,6 +42,7 @@ import type {
   MemoryReleaseResult,
   MemoryReleaseTarget,
   Note,
+  NoteLockStatus,
   NoteQueryFilter,
   NoteSummary,
   NoteTaskItem,
@@ -219,6 +220,34 @@ export const api = {
     ipcRenderer.invoke('notes:list-versions-meta', noteId, limit),
   getNoteVersion: (versionId: number): Promise<NoteVersion | null> =>
     ipcRenderer.invoke('notes:get-version', versionId),
+
+  // Note Privacy Lock
+  getLockStatus: (): Promise<NoteLockStatus> => ipcRenderer.invoke('lock:get-status'),
+  setupLockPassword: (password: string, hint?: string): Promise<NoteLockStatus> =>
+    ipcRenderer.invoke('lock:setup-password', password, hint),
+  changeLockPassword: (
+    oldPassword: string,
+    newPassword: string,
+    hint?: string
+  ): Promise<{ ok: boolean; status: NoteLockStatus }> =>
+    ipcRenderer.invoke('lock:change-password', oldPassword, newPassword, hint),
+  clearLockPassword: (
+    password: string
+  ): Promise<{ ok: boolean; unlockedNotes: number; status: NoteLockStatus }> =>
+    ipcRenderer.invoke('lock:clear-password', password),
+  unlockNoteSession: (password: string): Promise<{ ok: boolean; status: NoteLockStatus }> =>
+    ipcRenderer.invoke('lock:unlock-session', password),
+  relockNoteSession: (): Promise<NoteLockStatus> => ipcRenderer.invoke('lock:relock-session'),
+  setNoteLocked: (
+    noteId: string,
+    locked: boolean
+  ): Promise<{ note: Note; status: NoteLockStatus }> =>
+    ipcRenderer.invoke('lock:set-note-locked', noteId, locked),
+  onLockStateChanged: (callback: (status: NoteLockStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: NoteLockStatus) => callback(status)
+    ipcRenderer.on('vault:lock-state-changed', handler)
+    return () => ipcRenderer.removeListener('vault:lock-state-changed', handler)
+  },
   saveNoteVersion: (noteId: string, reason?: string): Promise<NoteVersion> =>
     ipcRenderer.invoke('notes:save-version', noteId, reason),
   restoreNoteVersion: (noteId: string, versionId: number): Promise<Note> =>

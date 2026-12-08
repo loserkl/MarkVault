@@ -76,7 +76,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       onPrimary={() => setReloadKey((value) => value + 1)}
       open={open}
       title={displayPlugin.name}
-      subtitle={`${displayPlugin.webUrl} · 在线 Web 工具插件（沙箱内嵌视图）`}
+      subtitle={displayPlugin.webUrl}
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

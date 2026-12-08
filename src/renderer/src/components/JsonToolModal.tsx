@@ -1015,7 +1015,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
       }}
       open={open}
       title="JSON 工具"
-      subtitle="实时格式化、智能修复、去转义与交互式节点树"
+      subtitle="格式化、修复与节点树预览"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -1312,7 +1312,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           <div className="shrink-0 px-4 py-2 border-b border-accent/20 bg-accent-soft/75 flex items-center justify-between gap-3 text-caption">
             <div className="flex items-center gap-2 text-primary">
               <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
-              <span>检测到外层是一个转义的 JSON 字符串，点击可一键去除转义并在右侧展开节点树</span>
+              <span>检测到转义 JSON，点击一键还原</span>
             </div>
             <Button variant="primary" size="sm" onClick={handleUnescape}>
               一键去转义
@@ -1440,7 +1440,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                         textareaRef.current?.focus()
                       }
                     }}
-                    placeholder="在 JSON 源码中查找… (Enter 下一个 / Shift+Enter 上一个)"
+                    placeholder="在源码中查找…"
                     className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator/80 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
                   <span className="text-caption font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
@@ -1511,7 +1511,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   spellCheck={false}
                   autoCapitalize="off"
                   autoCorrect="off"
-                  placeholder={`粘贴或输入 JSON 内容…\n\n支持：\n• 自动美化与缩进切换 (${formatShortcut('Mod+Shift+F')})\n• 源码查找 (${formatShortcut('Mod+F')}) 与自动换行\n• 智能修复注释、单引号、尾逗号与转义字符串\n• 右侧交互式节点树检索、编辑与 JSONPath 复制`}
+                  placeholder="粘贴或输入 JSON…"
                   onScroll={(e) => {
                     if (gutterRef.current) {
                       gutterRef.current.scrollTop = e.currentTarget.scrollTop
@@ -1704,7 +1704,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     <div className="space-y-1">
                       <div className="text-body font-medium text-primary">等待 JSON 数据</div>
                       <div className="text-caption text-tertiary">
-                        在左侧粘贴或输入 JSON，这里将实时生成可折叠、可搜索、可编辑的节点树
+                        在左侧输入 JSON 生成节点树
                       </div>
                     </div>
                     <div className="flex items-center gap-2 pt-1">
@@ -2066,7 +2066,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                               <input
                                 autoFocus={addingChild.isArray}
                                 type="text"
-                                placeholder='值（自动识别数字/布尔/null/JSON，如 123 或 {"a":1}）'
+                                placeholder='输入值（自动识别类型）'
                                 value={addingChild.valueDraft}
                                 onChange={(e) =>
                                   setAddingChild((prev) =>

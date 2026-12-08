@@ -74,8 +74,8 @@ const SYNTAX_EXAMPLES = [
   },
   {
     name: '双链笔记',
-    syntax: '输入 [[ 自动联想，悬停预览，改标题自动同步',
-    desc: '输入 [[ 触发笔记联想，悬停双链胶囊预览摘要，重命名笔记自动更新全库引用',
+    syntax: '[[笔记标题]]',
+    desc: '输入 [[ 联想笔记，改标题自动更新引用',
     snippet: '\n参考 [[欢迎使用 MarkVault]] 查看说明。\n'
   }
 ]
@@ -122,33 +122,33 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <GuideCard
                 icon={<FolderOpen className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="所有笔记保存在本地文件夹"
-                desc="笔记存入 data/notes.sqlite，图片保存在 assets/，不依赖云账号，随时可备份或迁移。"
+                title="本地优先存储"
+                desc="笔记与图片存于本地文件夹，无需账号，随时备份"
               />
               <GuideCard
                 icon={<Sparkles className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="所见即所得 + 选中 AI 辅助"
-                desc="选中正文弹出格式与 AI 气泡，可一键润色、精简、翻译并直接替换选中段落；输入 / 插入块，截图直接粘贴。"
+                title="富文本写作与 AI"
+                desc="选中弹出排版与 AI 气泡，输入 / 快捷插块"
               />
               <GuideCard
                 icon={<Upload className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="全格式导入与排版导出"
-                desc="将 Word、Excel、PDF、HTML、Markdown 或整个文件夹 / ZIP 拖入窗口即可导入；支持导出 PDF、Word、HTML 与公众号富文本。"
+                title="多格式导入导出"
+                desc="拖入 Word、PDF、Markdown 即可导入，支持导出多种格式"
               />
               <GuideCard
                 icon={<GitBranch className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="多端同步与日常助手"
-                desc="支持绑定 Gitee / GitHub 自动同步，内置今日日记、跨笔记待办汇总、写作热力图与桌面悬浮小工具。"
+                title="Git 同步与日常工具"
+                desc="支持 Git 自动同步，内置日记、待办与桌面小工具"
               />
             </div>
 
             <div className="p-4 rounded-lg bg-sidebar border border-separator space-y-2 text-primary">
-              <div className="text-body font-semibold">高频提效技巧</div>
+              <div className="text-body font-semibold">实用技巧</div>
               <ul className="list-disc pl-5 space-y-1 text-secondary">
-                <li>按命令面板（{formatShortcut('Mod+K', isMac)}）可直接多词搜笔记、搜标签、执行命令，或直接回车新建同名笔记。</li>
-                <li>侧边栏支持目录树一键定位当前笔记、右键文件夹管理、拖拽移动笔记，以及标签下拉联想与重命名。</li>
-                <li>写作视图按查找快捷键可展开「替换」栏并支持大小写匹配与原子撤销（{formatShortcut('Mod+Z', isMac)}）；点击右上角星标可一键收藏。</li>
-                <li>点击右上角「⋯ → 历史版本」可随时对比并恢复最近 50 份本地编辑快照。</li>
+                <li>按 {formatShortcut('Mod+K', isMac)} 快速搜索笔记、标签或命令</li>
+                <li>侧栏支持目录定位、拖拽整理与标签管理</li>
+                <li>支持文内查找替换、收藏与密码加锁保护私密笔记</li>
+                <li>右上角「历史版本」可恢复近 50 份本地快照</li>
               </ul>
             </div>
           </div>
@@ -197,10 +197,10 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               <span>本地优先与多端同步保护</span>
             </div>
             <ol className="list-decimal pl-5 space-y-2 text-secondary">
-              <li>日常编辑直接写入本地 WAL 模式 SQLite，快照与合并在后台线程执行，不阻塞写作。</li>
-              <li>同步拉取远端更新时使用写入闸门与二次合并机制，同步期间继续输入的内容不会丢失。</li>
-              <li>每份快照与合并结果在替换前均经过 SQLite 完整性校验，并在 .local/backups/ 保留最近 12 份自动备份。</li>
-              <li>多台电脑同时修改同一篇笔记时，保留最新版并自动生成冲突副本，可在冲突对比视图中自由选择。</li>
+              <li>本地实时保存，后台同步不阻塞写作</li>
+              <li>同步期间可继续编辑，自动合并防丢失</li>
+              <li>替换前校验完整性，保留近 12 份自动备份</li>
+              <li>多端并发编辑时保留冲突副本，可随时对比合并</li>
             </ol>
           </div>
         )}

@@ -884,11 +884,11 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
                 finish(false)
               }
             }}
-            placeholder="输入 LaTeX 公式，例如 E = mc^2"
+            placeholder="输入 LaTeX 公式…"
             className="w-full px-2.5 py-1.5 rounded-md border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text resize-none"
           />
           <div className="flex items-center justify-between">
-            <span className="text-caption text-tertiary">支持 LaTeX 语法 · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
+            <span className="text-caption text-tertiary">{formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
             <div className="flex items-center gap-1.5">
               <Button variant="danger" size="xs"
                 type="button"
@@ -1260,7 +1260,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
         ) : svgHtml ? (
           <div className="mermaid-block" dangerouslySetInnerHTML={{ __html: svgHtml }} />
         ) : !renderError ? (
-          <div className="mermaid-loading text-center">点击「编辑图表」输入 Mermaid 流程图代码</div>
+          <div className="mermaid-loading text-center">点击「编辑图表」输入代码</div>
         ) : null}
 
         {renderError && (
@@ -1293,7 +1293,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
             className="w-full px-3 py-2 rounded-lg border border-separator-strong bg-list font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text leading-relaxed"
           />
           <div className="flex items-center justify-between text-caption text-tertiary">
-            <span>支持 flowchart / sequenceDiagram / mindmap / gantt · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
+            <span>Mermaid 语法 · {formatShortcut('Mod+↵')} 完成 · Esc 取消</span>
             <Button variant="primary" size="sm"
               type="button"
               onClick={() => finish(true)}
@@ -2081,7 +2081,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     AlignedTableHeader,
     AlignedTableCell,
     Placeholder.configure({
-      placeholder: '开始书写，输入 / 快速插入标题、代码块或表格…'
+      placeholder: '开始写作，输入 / 插入内容…'
     })
   ]
 }

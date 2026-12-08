@@ -27,6 +27,7 @@ export interface NoteSummary {
   wordCount: number
   isPinned: boolean
   isFavorite: boolean
+  isLocked: boolean
   isConflictCopy: boolean
   conflictSourceId: string | null
   isDeleted: boolean
@@ -41,6 +42,7 @@ export interface Note extends NoteSummary {
   contentMd: string
   contentHash: string
   revision: number
+  lockedContentRedacted?: boolean
 }
 
 export interface Attachment {
@@ -145,6 +147,14 @@ export interface NoteUpdatePatch {
   folderId?: string | null
   isPinned?: boolean
   isFavorite?: boolean
+  isLocked?: boolean
+}
+
+export interface NoteLockStatus {
+  hasPassword: boolean
+  hint: string
+  sessionUnlocked: boolean
+  lockedNoteCount: number
 }
 
 export type PublishTheme = 'apple' | 'wechat' | 'editorial'
@@ -200,6 +210,7 @@ export interface NoteQueryFilter {
   folderId?: string | null
   tagId?: string | null
   favoritesOnly?: boolean
+  lockedOnly?: boolean
   conflictsOnly?: boolean
   trashOnly?: boolean
   search?: string

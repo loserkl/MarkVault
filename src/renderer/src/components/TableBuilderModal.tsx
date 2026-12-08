@@ -101,7 +101,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
   const handleConfirm = () => {
     if (!open || someInvalid || error) return
     if (onInsert(`\n\n${buildTableMarkdown(draft)}\n\n`) === false) {
-      setError('原表格已发生变化。可以从 Markdown 页签复制当前内容，然后重新打开表格。')
+      setError('原表格已变更，请复制内容后重开')
       return
     }
     onClose()
@@ -122,7 +122,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
         <>
           <div className="min-w-0 flex-1">
             <p className="text-footnote text-secondary tabular-nums">{rows.length} 行 × {columns.length} 列</p>
-            {(someInvalid || error) && <p role="alert" className="mt-1 text-footnote text-danger">{error || `列宽请输入 ${TABLE_COLUMN_MIN}–${TABLE_COLUMN_MAX} px 的整数，留空为自动`}</p>}
+            {(someInvalid || error) && <p role="alert" className="mt-1 text-footnote text-danger">{error || `列宽限 ${TABLE_COLUMN_MIN}–${TABLE_COLUMN_MAX} px，留空自动`}</p>}
           </div>
           <Button variant="secondary" size="md" onClick={onClose}>取消</Button>
           <Button variant="primary" size="md" title={confirmLabel} shortcut="Mod+Enter" disabled={someInvalid || !!error} onClick={handleConfirm}>{confirmLabel}</Button>

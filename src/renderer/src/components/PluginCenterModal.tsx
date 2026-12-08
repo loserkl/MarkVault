@@ -489,7 +489,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onFind={() => { setTab('catalog'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[placeholder="搜索插件名称或功能…"]')?.focus()) }}
       open={open}
       title="插件中心"
-      subtitle="内置常用开发工具，支持在线插件源、GitHub/Boop 社区 .js 脚本直装与在线 Web 工具接入"
+      subtitle="管理内置工具、脚本与在线插件"
       icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -522,7 +522,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 <span className="font-semibold text-primary tabular-nums">
                   {plugins.filter((p) => p.enabled).length}
                 </span>{' '}
-                个插件 · 可在顶部栏「插件 ▾」或侧边栏一键打开
+                个 · 可在工具栏快速打开
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -687,7 +687,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.nativeEvent.isComposing || e.keyCode === 229) return
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
-                  placeholder="粘贴 GitHub / Gitee / HTTP 链接（如 https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js）"
+                  placeholder="粘贴 .json 或 .js 插件链接…"
                   className="flex-1 min-w-0 h-7 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
@@ -715,7 +715,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   type="text"
                   value={registryUrl}
                   onChange={(e) => setRegistryUrl(e.target.value)}
-                  placeholder="输入远程 registry.json 地址（支持 GitHub / Gitee / 内网）"
+                  placeholder="输入 registry.json 插件源地址…"
                   className="flex-1 min-w-[200px] h-7 px-2.5 rounded-md bg-window border border-separator/80 font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                 />
                 <Button
@@ -919,14 +919,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 </Button>
               </div>
               <span className="text-caption text-tertiary">
-                创建后自动保存到本地插件目录并固定到顶部栏/侧边栏
+                创建后自动保存并固定到快捷区
               </span>
             </div>
 
             {createMode === 'web-tool' ? (
               <div className="flex-1 overflow-y-auto p-6 max-w-2xl space-y-4">
                 <p className="text-caption text-secondary leading-relaxed">
-                  把任意在线效率网站或团队内部工具（如 Excalidraw、CyberChef、Transform.tools、公司内网工具等）封装成一个 MarkVault 插件，直接在顶部栏「插件 ▾」中弹窗打开。
+                  将常用网页封装为插件，在应用内直接打开
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <label className="space-y-1">

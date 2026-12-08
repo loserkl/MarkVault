@@ -239,7 +239,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   void handleQuickAdd()
                 }
               }}
-              placeholder="输入待办，支持「5分钟后 检查代码」「明早9点 开会」，回车直接创建…"
+              placeholder="添加待办，如「明早9点 开会」…"
               className="w-full px-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
             />
 
@@ -273,7 +273,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 }}
               >
                 <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span>弹窗设置时间、重复与关联笔记</span>
+                <span>设置时间与详情</span>
               </Button>
 
               {quickInput.trim() ? (
@@ -312,7 +312,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                 { value: 'done', label: `已完成 (${reminders.filter((r) => r.isDone).length})` }
               ]}
             />
-            <span className="text-caption text-tertiary">点击任意项可弹窗修改时间与详情</span>
+            <span className="text-caption text-tertiary">点击条目编辑详情</span>
           </div>
 
           {/* Reminders List */}
@@ -322,7 +322,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             ) : filtered.length === 0 ? (
               <div className="py-10 text-center text-footnote text-tertiary">
                 {filter === 'pending'
-                  ? '暂无待办提醒，输入内容回车或点「新建提醒」即可设定'
+                  ? '暂无待办，在上方输入即可添加'
                   : '暂无已完成记录'}
               </div>
             ) : (

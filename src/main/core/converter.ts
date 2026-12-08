@@ -1436,7 +1436,7 @@ export function exportNoteToMarkdownFile(
 export async function exportToMarkdownZip(
   db: VaultDatabase,
   outputZipPath: string,
-  scope: { noteId?: string; folderId?: string | null }
+  scope: { noteId?: string; folderId?: string | null; skipLocked?: boolean }
 ): Promise<{ noteCount: number; assetCount: number }> {
   const noteIds: string[] = []
   if (scope.noteId) {
@@ -1444,6 +1444,7 @@ export async function exportToMarkdownZip(
   } else {
     const summaries = db.listNotes({ folderId: scope.folderId ?? undefined })
     for (const s of summaries) {
+      if (scope.skipLocked && s.isLocked) continue
       noteIds.push(s.id)
     }
   }

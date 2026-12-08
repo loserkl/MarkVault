@@ -40,9 +40,9 @@ const POLICY_OPTIONS: Array<{ value: MemoryPolicy; label: string }> = [
 ]
 
 const POLICY_HINTS: Record<MemoryPolicy, string> = {
-  eco: '后台 25 秒自动整理 · 较低回收阈值 · 精简缓存预算',
-  balanced: '后台 1 分钟自动整理 · 自适应系统余量 · 兼顾流畅与省内存',
-  performance: '后台 3 分钟整理 · 保留更大编辑器与图表缓存'
+  eco: '高频回收，精简缓存占用',
+  balanced: '自适应整理，兼顾流畅与省内存',
+  performance: '保留更多缓存，优先响应速度'
 }
 
 function formatMb(bytes: number): string {

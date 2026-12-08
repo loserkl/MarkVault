@@ -20,6 +20,7 @@ import type {
   Folder,
   InstalledPluginRecord,
   Note,
+  NoteLockStatus,
   NoteSummary,
   PublishTheme,
   Tag
@@ -43,6 +44,7 @@ import {
   SatinDrawer
 } from '../ui'
 import { EditorHeader, type EditorViewMode } from './editor/EditorHeader'
+import { LockedNoteView } from './NoteLockModals'
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
 import { FormatBar } from './editor/FormatBar'
 import type { TocHeading } from './editor/OutlinePanel'
@@ -133,6 +135,10 @@ interface MarkdownEditorProps {
   onMoveNotePicker?: (note: Note, anchor: HTMLElement) => void
   onTogglePin: (note: Note) => void
   onToggleFavorite: (note: Note) => void
+  lockStatus?: NoteLockStatus
+  onUnlockNotes?: (password: string) => Promise<boolean>
+  onToggleLock?: (note: Note) => void
+  onRelockSession?: () => void
   onDuplicateNote: (noteId: string) => Promise<void>
   onSaveAsTemplate?: (noteId: string) => Promise<void>
   onOpenNoteReminder?: () => void
@@ -298,6 +304,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onMoveNotePicker,
   onTogglePin,
   onToggleFavorite,
+  lockStatus,
+  onUnlockNotes,
+  onToggleLock,
+  onRelockSession,
   onDuplicateNote,
   onSaveAsTemplate,
   onOpenNoteReminder,
@@ -1241,7 +1251,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
               <div className="text-center space-y-2">
                 <h1 className="text-doc-title tracking-tight text-primary">选择一篇笔记</h1>
                 <p className="text-body text-secondary">
-                  从侧栏打开，或拖入 Markdown、Word、PDF 文件。
+                  从侧栏打开，或拖入文档导入
                 </p>
               </div>
               <div className="flex flex-wrap justify-center items-center gap-2.5 pt-1">
@@ -1266,6 +1276,22 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           </div>
         </div>
         {renderInspector()}
+      </main>
+    )
+  }
+
+  const isLockedRedacted = Boolean(
+    note.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)
+  )
+  if (isLockedRedacted) {
+    return (
+      <main className={`${documentShellClass} flex flex-col`}>
+        {tabsBar}
+        <LockedNoteView
+          title={note.title}
+          hint={lockStatus?.hint}
+          onUnlock={onUnlockNotes ?? (async () => false)}
+        />
       </main>
     )
   }
@@ -1478,6 +1504,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         }}
         onTogglePin={() => onTogglePin(note)}
         onToggleFavorite={() => onToggleFavorite(note)}
+        lockSessionUnlocked={Boolean(lockStatus?.sessionUnlocked)}
+        onToggleLock={onToggleLock ? () => onToggleLock(note) : undefined}
+        onRelockSession={onRelockSession}
         onDuplicateNote={() => void onDuplicateNote(note.id)}
         onSaveAsTemplate={onSaveAsTemplate ? () => void onSaveAsTemplate(note.id) : undefined}
         onOpenNoteReminder={onOpenNoteReminder}
@@ -1509,7 +1538,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             <div className="px-6 py-2 bg-warning-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-primary mv-slide-down">
               <div className="flex items-center gap-2 min-w-0">
                 <AlertTriangle className="w-4 h-4 text-warning shrink-0" strokeWidth={1.75} />
-                <span className="truncate">多端同时编辑产生的冲突副本，可与原笔记对比处理</span>
+                <span className="truncate">同步冲突副本，可与原笔记对比</span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <Button

@@ -266,7 +266,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           <div className="flex flex-wrap items-center gap-1.5">
             <Globe size={13} strokeWidth={1.75} className="text-accent" />
             <h3 className="text-caption font-semibold text-primary">
-              系统全局快捷键（后台 / 任意软件均可触发）
+              全局快捷键（任意应用可用）
             </h3>
             <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-micro text-success">
               {activeCount}/{state.items.filter((i) => i.enabled).length} 已生效
@@ -310,10 +310,10 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           <Globe size={15} strokeWidth={1.75} className="text-accent" />
           <div>
             <h3 className="text-callout font-semibold text-primary">
-              系统全局快捷键（后台运行 / 任意软件均可触发）
+              全局快捷键
             </h3>
             <p className="text-caption text-tertiary">
-              只要 MarkVault 处于启动状态，即使切到 IDE、浏览器或最小化窗口，按下即可直接呼出。
+              后台运行时可在任意应用中呼出
             </p>
           </div>
         </div>
@@ -348,11 +348,11 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                   </span>
                   {state.engine === 'event-tap' ? (
                     <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-micro text-success">
-                      运行中 · 优先于 IDE / 输入法 / 微信
+                      运行中 · 高优先级
                     </span>
                   ) : state.highPriorityEnabled && !state.accessibilityTrusted ? (
                     <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-micro text-warning">
-                      等待辅助功能授权（当前降级为标准引擎）
+                      等待辅助功能授权
                     </span>
                   ) : (
                     <span className="rounded-full bg-elevated px-1.5 py-0.5 text-micro text-tertiary">
@@ -361,7 +361,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                   )}
                 </div>
                 <p className="mt-0.5 text-caption text-tertiary">
-                  插入 macOS 事件链首位（与 Snipaste / Raycast 同级），休眠唤醒后自动重抢，不被前台 IDE 或搜狗输入法截胡。
+                  优先响应全局热键，避免被其他应用拦截
                 </p>
               </div>
             </div>
@@ -394,7 +394,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
           {state.highPriorityEnabled && !state.accessibilityTrusted && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-window px-3 py-2">
               <span className="text-caption text-secondary">
-                只需在「系统设置 → 隐私与安全性 → 辅助功能」勾选 <strong>MarkVault</strong> 一次，切回本窗口即自动升级。
+                在「辅助功能」中勾选 <strong>MarkVault</strong> 即可启用
               </span>
               <div className="flex items-center gap-1.5">
                 <Button
@@ -454,7 +454,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
 
       {isMac && (
         <p className="text-caption text-tertiary">
-          提示：macOS 菜单里的 <Kbd keys="Shift+" isMac /> 代表 <strong>Shift</strong> 键（不是方向键 ↑）。推荐一键切换为 <Kbd keys="Control+Alt+" isMac /> 或 <Kbd keys="Command+Control+" isMac />，彻底避开搜狗输入法与 IDE 默认快捷键。
+          <Kbd keys="Shift+" isMac /> 为 Shift 键；推荐使用 <Kbd keys="Control+Alt+" isMac /> 减少热键冲突
         </p>
       )}
 
@@ -464,8 +464,8 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       >
         <div className="min-w-0 flex-1 text-caption text-secondary">
           {diagActive
-            ? diagText || '正在监听按键：请直接按下任意组合键（按 Esc 结束检测）…'
-            : diagText || '不确定按键是否被输入法/远程桌面拦截？点右侧「检测按键」实时查看软件收到的键码。'}
+            ? diagText || '请按下组合键检测（Esc 结束）…'
+            : diagText || '点击「检测按键」排查热键拦截'}
         </div>
         <Button
           variant={diagActive ? 'primary' : 'secondary'}

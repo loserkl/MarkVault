@@ -32,6 +32,7 @@ interface RawNote {
   word_count: number
   is_pinned: number
   is_favorite: number
+  is_locked?: number
   is_conflict_copy: number
   conflict_source_id: string | null
   is_deleted: number
@@ -514,9 +515,9 @@ export function mergeSqliteDatabases(params: {
       const insNote = outDb.prepare(
         `INSERT INTO notes (
           id, folder_id, title, content_md, summary, content_hash, revision,
-          word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+          word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
           is_deleted, deleted_at, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       for (const plan of noteWritePlans) {
         const stmt = plan.source === 'local' ? selLocalNote : selRemoteNote
@@ -534,6 +535,7 @@ export function mergeSqliteDatabases(params: {
             n.word_count,
             n.is_pinned,
             n.is_favorite,
+            n.is_locked ?? 0,
             n.is_conflict_copy,
             n.conflict_source_id,
             n.is_deleted,
@@ -556,6 +558,7 @@ export function mergeSqliteDatabases(params: {
             loser.word_count,
             0,
             loser.is_favorite,
+            loser.is_locked ?? 0,
             1,
             plan.winnerId,
             0,
@@ -625,6 +628,28 @@ export function mergeSqliteDatabases(params: {
       insMeta.run('schema_version', String(CURRENT_SCHEMA_VERSION), now)
       insMeta.run('data_version', String(nextVersion), now)
       insMeta.run('last_snapshot_version', String(nextVersion), now)
+
+      // Preserve synced vault-level metadata keys (e.g. note lock hash & hint) by LWW updated_at
+      const syncedMetaKeys = ['note_lock_hash', 'note_lock_hint']
+      const selLocalMeta = localDb.prepare(`SELECT value, updated_at FROM app_meta WHERE key = ?`)
+      const selRemoteMeta = remoteDb.prepare(`SELECT value, updated_at FROM app_meta WHERE key = ?`)
+      for (const key of syncedMetaKeys) {
+        const lRow = selLocalMeta.get(key) as { value: string; updated_at: number } | undefined
+        const rRow = selRemoteMeta.get(key) as { value: string; updated_at: number } | undefined
+        const chosen =
+          lRow && !rRow
+            ? lRow
+            : !lRow && rRow
+              ? rRow
+              : lRow && rRow
+                ? rRow.updated_at >= lRow.updated_at
+                  ? rRow
+                  : lRow
+                : null
+        if (chosen) {
+          insMeta.run(key, chosen.value, chosen.updated_at)
+        }
+      }
     })
 
     writeTx()

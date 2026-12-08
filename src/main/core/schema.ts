@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS notes (
   word_count INTEGER NOT NULL DEFAULT 0,
   is_pinned INTEGER NOT NULL DEFAULT 0,
   is_favorite INTEGER NOT NULL DEFAULT 0,
+  is_locked INTEGER NOT NULL DEFAULT 0,
   is_conflict_copy INTEGER NOT NULL DEFAULT 0,
   conflict_source_id TEXT NULL,
   is_deleted INTEGER NOT NULL DEFAULT 0,

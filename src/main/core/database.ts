@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import crypto from 'crypto'
 import Database from 'better-sqlite3'
 import { ulid } from 'ulid'
 import type {
@@ -15,6 +16,7 @@ import type {
   HeatmapDayNoteRef,
   LocalBackupInfo,
   Note,
+  NoteLockStatus,
   NoteQueryFilter,
   NoteSummary,
   NoteTaskItem,
@@ -144,6 +146,7 @@ interface NoteSummaryRow {
   word_count: number
   is_pinned: number
   is_favorite: number
+  is_locked: number
   is_conflict_copy: number
   conflict_source_id: string | null
   is_deleted: number
@@ -161,7 +164,7 @@ interface NoteRow extends NoteSummaryRow {
 
 const NOTE_SUMMARY_COLUMNS = `
   n.id, n.folder_id, n.title, n.summary, n.word_count,
-  n.is_pinned, n.is_favorite, n.is_conflict_copy, n.conflict_source_id,
+  n.is_pinned, n.is_favorite, n.is_locked, n.is_conflict_copy, n.conflict_source_id,
   n.is_deleted, n.deleted_at, n.created_at, n.updated_at, n.updated_by
 `
 
@@ -318,6 +321,7 @@ export class VaultDatabase {
     this.db.pragma('temp_store = FILE')
     this.db.pragma('wal_autocheckpoint = 1000')
     this.db.exec(MAIN_DB_SCHEMA_SQL)
+    this.ensureSchemaMigrations()
 
     const now = Date.now()
     const initMeta = this.db.prepare(
@@ -475,7 +479,7 @@ flowchart LR
   public getNoteFingerprints(): Map<string, string> {
     const rows = this.db
       .prepare(
-        `SELECT id, content_hash, is_deleted, updated_at, revision, folder_id, title, is_pinned, is_favorite FROM notes`
+        `SELECT id, content_hash, is_deleted, updated_at, revision, folder_id, title, is_pinned, is_favorite, is_locked FROM notes`
       )
       .all() as Array<{
       id: string
@@ -487,12 +491,13 @@ flowchart LR
       title: string
       is_pinned: number
       is_favorite: number
+      is_locked: number
     }>
     const map = new Map<string, string>()
     for (const r of rows) {
       map.set(
         r.id,
-        `${r.content_hash}|${r.is_deleted}|${r.revision}|${r.updated_at}|${r.folder_id ?? ''}|${r.title}|${r.is_pinned}|${r.is_favorite}`
+        `${r.content_hash}|${r.is_deleted}|${r.revision}|${r.updated_at}|${r.folder_id ?? ''}|${r.title}|${r.is_pinned}|${r.is_favorite}|${r.is_locked}`
       )
     }
     return map
@@ -621,6 +626,14 @@ flowchart LR
     this.db.pragma('temp_store = FILE')
     this.db.pragma('wal_autocheckpoint = 1000')
     this.db.exec(MAIN_DB_SCHEMA_SQL)
+    this.ensureSchemaMigrations()
+  }
+
+  private ensureSchemaMigrations(): void {
+    const noteCols = this.db.prepare(`PRAGMA table_info(notes)`).all() as Array<{ name: string }>
+    if (!noteCols.some((c) => c.name === 'is_locked')) {
+      this.db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
+    }
   }
 
   /**
@@ -777,7 +790,7 @@ flowchart LR
     }
 
     const rows = this.db
-      .prepare(`SELECT * FROM notes WHERE is_deleted = 0 ORDER BY created_at ASC`)
+      .prepare(`SELECT * FROM notes WHERE is_deleted = 0 AND is_locked = 0 ORDER BY created_at ASC`)
       .all() as NoteRow[]
 
     const usedPaths = new Set<string>()
@@ -1017,14 +1030,16 @@ flowchart LR
   }
 
   private mapNoteSummary(row: NoteSummaryRow, tags: Tag[]): NoteSummary {
+    const isLocked = Boolean(row.is_locked)
     return {
       id: row.id,
       folderId: row.folder_id,
       title: row.title,
-      summary: row.summary.replace(/<! markvault:table \{[^}]*(?:\} *|$)/g, '').trim(),
+      summary: isLocked ? '' : row.summary.replace(/<! markvault:table \{[^}]*(?:\} *|$)/g, '').trim(),
       wordCount: row.word_count,
       isPinned: Boolean(row.is_pinned),
       isFavorite: Boolean(row.is_favorite),
+      isLocked,
       isConflictCopy: Boolean(row.is_conflict_copy),
       conflictSourceId: row.conflict_source_id,
       isDeleted: Boolean(row.is_deleted),
@@ -1067,6 +1082,10 @@ flowchart LR
       conditions.push(`n.is_favorite = 1`)
     }
 
+    if (filter.lockedOnly) {
+      conditions.push(`n.is_locked = 1`)
+    }
+
     if (filter.pinnedOnly) {
       conditions.push(`n.is_pinned = 1`)
     }
@@ -1085,7 +1104,9 @@ flowchart LR
     const query = filter.search?.trim()
     if (query && filter.trashOnly) {
       // Deleted notes are intentionally absent from the full-text search index.
-      conditions.push(`(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content_md), lower(?)) > 0)`)
+      conditions.push(
+        `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0))`
+      )
       params.push(query, query)
     } else if (query) {
       const matchedIds = this.searchNoteIds(query)
@@ -1151,6 +1172,7 @@ flowchart LR
     contentMd?: string
     isPinned?: boolean
     isFavorite?: boolean
+    isLocked?: boolean
     createdAt?: number
   }): Note {
     const id = ulid()
@@ -1165,9 +1187,9 @@ flowchart LR
       .prepare(
         `INSERT INTO notes (
           id, folder_id, title, content_md, summary, content_hash, revision,
-          word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+          word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
           is_deleted, deleted_at, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
       )
       .run(
         id,
@@ -1179,6 +1201,7 @@ flowchart LR
         wordCount,
         input.isPinned ? 1 : 0,
         input.isFavorite ? 1 : 0,
+        input.isLocked ? 1 : 0,
         createdAt,
         now,
         this.deviceName
@@ -1213,6 +1236,8 @@ flowchart LR
     const isPinned = patch.isPinned !== undefined ? (patch.isPinned ? 1 : 0) : existing.is_pinned
     const isFavorite =
       patch.isFavorite !== undefined ? (patch.isFavorite ? 1 : 0) : existing.is_favorite
+    const isLocked =
+      patch.isLocked !== undefined ? (patch.isLocked ? 1 : 0) : existing.is_locked
 
     const textPatched = patch.title !== undefined || patch.contentMd !== undefined
     let summary = existing.summary
@@ -1228,10 +1253,12 @@ flowchart LR
       contentHash = sha256String(`${title}\n${contentMd}`)
       contentChanged = contentHash !== existing.content_hash
     }
+    const lockChanged = isLocked !== existing.is_locked
     const metaChanged =
       folderId !== existing.folder_id ||
       isPinned !== existing.is_pinned ||
-      isFavorite !== existing.is_favorite
+      isFavorite !== existing.is_favorite ||
+      lockChanged
 
     // Optimistic concurrency guard (B5):
     // When baseRevision is supplied and stale with differing content, NEVER overwrite the newer note;
@@ -1248,9 +1275,9 @@ flowchart LR
         .prepare(
           `INSERT INTO notes (
             id, folder_id, title, content_md, summary, content_hash, revision,
-            word_count, is_pinned, is_favorite, is_conflict_copy, conflict_source_id,
+            word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
             is_deleted, deleted_at, created_at, updated_at, updated_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, 1, ?, 0, NULL, ?, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 1, ?, 0, NULL, ?, ?, ?)`
         )
         .run(
           conflictId,
@@ -1261,6 +1288,7 @@ flowchart LR
           conflictHash,
           wordCount,
           isFavorite,
+          isLocked,
           existing.id,
           now,
           now,
@@ -1299,7 +1327,7 @@ flowchart LR
       this.prep(
         `UPDATE notes
          SET folder_id = ?, title = ?, content_md = ?, summary = ?, content_hash = ?,
-             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?,
+             revision = ?, word_count = ?, is_pinned = ?, is_favorite = ?, is_locked = ?,
              updated_at = ?, updated_by = ?
          WHERE id = ?`
       ).run(
@@ -1312,6 +1340,7 @@ flowchart LR
         wordCount,
         isPinned,
         isFavorite,
+        isLocked,
         now,
         this.deviceName,
         id
@@ -1332,10 +1361,13 @@ flowchart LR
     const tags = this.getTagsForNote(id)
     if (contentChanged) {
       this.recordNoteVersion(id, title, contentMd, wordCount, '自动快照', false)
+    }
+    if (contentChanged || lockChanged) {
       this.upsertNoteFts(id, {
         title,
         contentMd,
         isDeleted: Boolean(existing.is_deleted),
+        isLocked: Boolean(isLocked),
         tagsText: tags.map((t) => t.name).join(' ')
       })
     }
@@ -1348,10 +1380,11 @@ flowchart LR
       id: existing.id,
       folderId,
       title,
-      summary,
+      summary: isLocked ? '' : summary,
       wordCount,
       isPinned: Boolean(isPinned),
       isFavorite: Boolean(isFavorite),
+      isLocked: Boolean(isLocked),
       isConflictCopy: Boolean(existing.is_conflict_copy),
       conflictSourceId: existing.conflict_source_id,
       isDeleted: Boolean(existing.is_deleted),
@@ -1544,7 +1577,8 @@ flowchart LR
       folderId: src.folderId,
       title: `${src.title} (副本)`,
       contentMd: src.contentMd,
-      isFavorite: src.isFavorite
+      isFavorite: src.isFavorite,
+      isLocked: src.isLocked
     })
     for (const tag of src.tags) {
       this.addTagToNote(copy.id, tag.id)
@@ -1584,7 +1618,7 @@ flowchart LR
       rows = this.db
         .prepare(
           `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
-           WHERE n.is_deleted = 0 AND n.id IN (${ph}) AND n.content_md LIKE ?
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id IN (${ph}) AND n.content_md LIKE ?
            ORDER BY n.updated_at DESC LIMIT 50`
         )
         .all(...candidateIds, pattern) as NoteSummaryRow[]
@@ -1592,7 +1626,7 @@ flowchart LR
       rows = this.db
         .prepare(
           `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n
-           WHERE n.is_deleted = 0 AND n.id != ? AND n.content_md LIKE ?
+           WHERE n.is_deleted = 0 AND n.is_locked = 0 AND n.id != ? AND n.content_md LIKE ?
            ORDER BY n.updated_at DESC LIMIT 50`
         )
         .all(noteId, pattern) as NoteSummaryRow[]
@@ -2089,7 +2123,7 @@ flowchart LR
   public rebuildFtsIndex(): void {
     const idRows = this.prep(`SELECT id FROM notes WHERE is_deleted = 0`).all() as Array<{ id: string }>
     const tagsMap = this.getTagsMapForNotes(idRows.map((n) => n.id))
-    const noteStream = this.prep(`SELECT id, title, content_md FROM notes WHERE is_deleted = 0`)
+    const noteStream = this.prep(`SELECT id, title, content_md, is_locked FROM notes WHERE is_deleted = 0`)
     const tx = this.searchDb.transaction(() => {
       this.searchDb.prepare(`DELETE FROM notes_fts`).run()
       this.searchDb.prepare(`DELETE FROM note_fts_map`).run()
@@ -2099,9 +2133,16 @@ flowchart LR
       const insMap = this.searchDb.prepare(
         `INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`
       )
-      for (const n of noteStream.iterate() as Iterable<{ id: string; title: string; content_md: string }>) {
+      for (const n of noteStream.iterate() as Iterable<{
+        id: string
+        title: string
+        content_md: string
+        is_locked: number
+      }>) {
         const tagsText = (tagsMap.get(n.id) || []).map((t) => t.name).join(' ')
-        const info = ins.run(n.id, n.title, n.content_md, tagsText)
+        // Locked notes index only title & tags so secret content never leaks in search
+        const indexedBody = n.is_locked ? '' : n.content_md
+        const info = ins.run(n.id, n.title, indexedBody, tagsText)
         insMap.run(n.id, Number(info.lastInsertRowid))
       }
     })
@@ -2110,23 +2151,25 @@ flowchart LR
 
   public upsertNoteFts(
     noteId: string,
-    preloaded?: { title: string; contentMd: string; isDeleted: boolean; tagsText: string }
+    preloaded?: { title: string; contentMd: string; isDeleted: boolean; isLocked?: boolean; tagsText: string }
   ): void {
     let title: string
     let contentMd: string
     let isDeleted: boolean
+    let isLocked: boolean
     let tagsText: string
 
     if (preloaded) {
       title = preloaded.title
       contentMd = preloaded.contentMd
       isDeleted = preloaded.isDeleted
+      isLocked = Boolean(preloaded.isLocked)
       tagsText = preloaded.tagsText
     } else {
       const row = this.db
-        .prepare(`SELECT id, title, content_md, is_deleted FROM notes WHERE id = ?`)
+        .prepare(`SELECT id, title, content_md, is_deleted, is_locked FROM notes WHERE id = ?`)
         .get(noteId) as
-        | { id: string; title: string; content_md: string; is_deleted: number }
+        | { id: string; title: string; content_md: string; is_deleted: number; is_locked: number }
         | undefined
       if (!row || row.is_deleted) {
         this.deleteNoteFromFts(noteId)
@@ -2135,6 +2178,7 @@ flowchart LR
       title = row.title
       contentMd = row.content_md
       isDeleted = false
+      isLocked = Boolean(row.is_locked)
       tagsText = this.getTagsForNote(noteId)
         .map((t) => t.name)
         .join(' ')
@@ -2145,7 +2189,7 @@ flowchart LR
       if (!isDeleted) {
         const info = this.searchDb
           .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
-          .run(noteId, title, contentMd, tagsText)
+          .run(noteId, title, isLocked ? '' : contentMd, tagsText)
         this.searchDb
           .prepare(`INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`)
           .run(noteId, Number(info.lastInsertRowid))
@@ -2187,7 +2231,7 @@ flowchart LR
     const params: string[] = []
     for (const tok of tokens) {
       whereParts.push(
-        `(instr(lower(n.title), lower(?)) > 0 OR instr(lower(n.content_md), lower(?)) > 0 OR EXISTS (
+        `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0) OR EXISTS (
             SELECT 1 FROM note_tags nt
             INNER JOIN tags t ON t.id = nt.tag_id
             WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.is_deleted = 0
@@ -2233,10 +2277,11 @@ flowchart LR
            FROM notes n
            WHERE n.id IN (${placeholders}) AND n.is_deleted = 0
          )
-         SELECT id, title, folder_id, summary, word_count, is_pinned, is_favorite, is_deleted,
-                deleted_at, conflict_source_id, created_at, updated_at, match_pos, content_len,
+         SELECT id, title, folder_id, summary, word_count, is_pinned, is_favorite, is_locked,
+                is_conflict_copy, is_deleted, deleted_at, conflict_source_id, created_at, updated_at,
+                updated_by, match_pos, content_len,
                 CASE
-                  WHEN match_pos > 0 THEN substr(_content_md, max(1, match_pos - 40), 180)
+                  WHEN is_locked = 0 AND match_pos > 0 THEN substr(_content_md, max(1, match_pos - 40), 180)
                   ELSE ''
                 END AS raw_snippet
          FROM matched`
@@ -2257,8 +2302,8 @@ flowchart LR
       const row = byId.get(id)
       if (!row) continue
       const note = this.mapNoteSummary(row, tagsMap.get(id) || [])
-      let snippet = note.summary
-      if (row.match_pos > 0 && row.raw_snippet) {
+      let snippet = note.isLocked ? '' : note.summary
+      if (!note.isLocked && row.match_pos > 0 && row.raw_snippet) {
         const cleaned = stripTableLayoutComments(row.raw_snippet).replace(/\s+/g, ' ').trim()
         if (cleaned) {
           const prefix = row.match_pos > 41 ? '...' : ''
@@ -3397,11 +3442,11 @@ flowchart LR
 
     const sql = includeDone
       ? `SELECT id, title, folder_id, content_md, updated_at FROM notes
-         WHERE is_deleted = 0
+         WHERE is_deleted = 0 AND is_locked = 0
            AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%- [x] %' OR content_md LIKE '%- [X] %' OR content_md LIKE '%* [ ] %' OR content_md LIKE '%* [x] %')
          ORDER BY updated_at DESC LIMIT 200`
       : `SELECT id, title, folder_id, content_md, updated_at FROM notes
-         WHERE is_deleted = 0
+         WHERE is_deleted = 0 AND is_locked = 0
            AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%* [ ] %')
          ORDER BY updated_at DESC LIMIT 200`
 
@@ -3448,7 +3493,7 @@ flowchart LR
    */
   public listNoteIdsWithUnfinishedTasks(): string[] {
     const sql = `SELECT id, content_md FROM notes
-       WHERE is_deleted = 0
+       WHERE is_deleted = 0 AND is_locked = 0
          AND instr(content_md, '[ ]') > 0
        ORDER BY updated_at DESC`
     const matchedIds: string[] = []
@@ -3493,7 +3538,7 @@ flowchart LR
        LEFT JOIN note_tags nt ON nt.note_id = n.id AND nt.is_deleted = 0
        LEFT JOIN tags t ON t.id = nt.tag_id AND t.is_deleted = 0
        LEFT JOIN folders f ON f.id = n.folder_id AND f.is_deleted = 0
-       WHERE n.is_deleted = 0
+       WHERE n.is_deleted = 0 AND n.is_locked = 0
          AND (t.name = '模板' OR f.name = '我的模板')
        ORDER BY n.updated_at DESC
        LIMIT 30`
@@ -3522,6 +3567,126 @@ flowchart LR
     const tplTag = this.createOrGetTag('模板')
     this.addTagToNote(created.id, tplTag.id)
     return this.getNote(created.id) || created
+  }
+
+  // ==================== Note Privacy Lock (Apple-Notes style) ====================
+
+  public getNoteLockFlag(noteId: string): boolean {
+    const row = this.prep(`SELECT is_locked FROM notes WHERE id = ?`).get(noteId) as
+      | { is_locked: number }
+      | undefined
+    return Boolean(row?.is_locked)
+  }
+
+  public hasLockPassword(): boolean {
+    const stored = this.getMeta('note_lock_hash')
+    return Boolean(stored && stored.startsWith('scrypt$'))
+  }
+
+  public getLockStatus(sessionUnlocked: boolean): NoteLockStatus {
+    const hasPassword = this.hasLockPassword()
+    const hint = (this.getMeta('note_lock_hint') || '').trim()
+    const row = this.prep(
+      `SELECT COUNT(*) AS cnt FROM notes WHERE is_deleted = 0 AND is_locked = 1`
+    ).get() as { cnt: number }
+    return {
+      hasPassword,
+      hint,
+      sessionUnlocked: hasPassword ? sessionUnlocked : false,
+      lockedNoteCount: row?.cnt ?? 0
+    }
+  }
+
+  public verifyLockPassword(password: string): boolean {
+    const stored = this.getMeta('note_lock_hash')
+    if (!stored) return false
+    return verifyStoredLockPassword(password, stored)
+  }
+
+  public setLockPassword(password: string, hint = ''): void {
+    const clean = password
+    if (clean.length < 4) {
+      throw new Error('密码至少需要 4 位字符')
+    }
+    const hash = hashLockPassword(clean)
+    const tx = this.db.transaction(() => {
+      this.setMeta('note_lock_hash', hash)
+      this.setMeta('note_lock_hint', hint.trim().slice(0, 40))
+      this.bumpDataVersion()
+    })
+    tx()
+  }
+
+  public changeLockPassword(oldPassword: string, newPassword: string, hint?: string): boolean {
+    if (!this.verifyLockPassword(oldPassword)) return false
+    if (newPassword.length < 4) {
+      throw new Error('新密码至少需要 4 位字符')
+    }
+    const nextHash = hashLockPassword(newPassword)
+    const tx = this.db.transaction(() => {
+      this.setMeta('note_lock_hash', nextHash)
+      if (hint !== undefined) {
+        this.setMeta('note_lock_hint', hint.trim().slice(0, 40))
+      }
+      this.bumpDataVersion()
+    })
+    tx()
+    return true
+  }
+
+  public clearLockPassword(password: string): { ok: boolean; unlockedNotes: number } {
+    if (!this.verifyLockPassword(password)) {
+      return { ok: false, unlockedNotes: 0 }
+    }
+    const now = Date.now()
+    const lockedIds = (
+      this.db.prepare(`SELECT id FROM notes WHERE is_locked = 1`).all() as Array<{ id: string }>
+    ).map((r) => r.id)
+
+    const tx = this.db.transaction(() => {
+      if (lockedIds.length > 0) {
+        this.db
+          .prepare(`UPDATE notes SET is_locked = 0, updated_at = ?, updated_by = ? WHERE is_locked = 1`)
+          .run(now, this.deviceName)
+      }
+      // Write empty tombstones with fresh updated_at so Git sync propagates password removal
+      this.setMeta('note_lock_hash', '')
+      this.setMeta('note_lock_hint', '')
+      this.bumpDataVersion()
+    })
+    tx()
+
+    for (const id of lockedIds) {
+      this.upsertNoteFts(id)
+    }
+    return { ok: true, unlockedNotes: lockedIds.length }
+  }
+
+  public setNoteLocked(noteId: string, locked: boolean): Note {
+    if (locked && !this.hasLockPassword()) {
+      throw new Error('请先设置笔记锁密码')
+    }
+    return this.updateNote(noteId, { isLocked: locked })
+  }
+}
+
+function hashLockPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex')
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex')
+  return `scrypt$${salt}$${derived}`
+}
+
+function verifyStoredLockPassword(password: string, stored: string): boolean {
+  const parts = stored.split('$')
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false
+  const [, salt, expectedHex] = parts
+  if (!salt || !expectedHex) return false
+  try {
+    const expected = Buffer.from(expectedHex, 'hex')
+    const actual = crypto.scryptSync(password, salt, expected.length)
+    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual)
+  } catch {
+    return false
   }
 }
 

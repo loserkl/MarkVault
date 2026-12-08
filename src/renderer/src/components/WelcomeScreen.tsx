@@ -124,7 +124,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </div>
             <h1 className="text-doc-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
             <p className="mt-2 text-body text-secondary">
-              本地优先的 Markdown 笔记，可通过 Git 在多台电脑间同步
+              本地优先，支持 Git 多端同步
             </p>
           </div>
 
@@ -165,7 +165,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     />
                   </div>
                   <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
-                    选择一个本地文件夹保存笔记与图片，之后可在设置中绑定远程仓库。
+                    选择本地目录存放笔记与图片
                   </p>
                 </button>
 
@@ -189,7 +189,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     />
                   </div>
                   <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
-                    从已有的 Gitee 或 GitHub 仓库拉取全部笔记与图片到这台电脑。
+                    从远程仓库拉取已有笔记与图片
                   </p>
                 </button>
               </div>

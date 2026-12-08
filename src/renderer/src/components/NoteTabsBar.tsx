@@ -2,7 +2,7 @@ import { TabCloseButton } from '../ui'
 import type { NoteSummary } from '@shared/types'
 import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, PanelLeft, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Lock, PanelLeft, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
 import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
@@ -10,6 +10,7 @@ import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
 export interface OpenNoteTab {
   id: string
   title: string
+  isLocked?: boolean
 }
 
 interface NoteTabsBarProps {
@@ -247,12 +248,19 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                 title={pinned ? `${t.title || '无标题笔记'}（右键查看更多标签操作）` : undefined}
                 className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
-                <FileText
-                  className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                    active ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
-                  }`}
-                  strokeWidth={1.75}
-                />
+                {t.isLocked ? (
+                  <Lock
+                    className="w-3.5 h-3.5 shrink-0 text-accent"
+                    strokeWidth={2}
+                  />
+                ) : (
+                  <FileText
+                    className={`w-3.5 h-3.5 shrink-0 transition-colors ${
+                      active ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
+                    }`}
+                    strokeWidth={1.75}
+                  />
+                )}
                 {!pinned && (
                   <span
                     title={`${t.title || '无标题笔记'}（右键查看更多标签操作）`}

@@ -920,7 +920,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   以文字为伴，静候灵感
                 </h4>
                 <p className="text-caption text-secondary leading-relaxed px-2">
-                  选中正文段落可一键润色或替换，也可结合全文提炼、续写与翻译。
+                  选中段落可一键润色，或结合全文续写与翻译
                 </p>
               </div>
             </div>
@@ -934,7 +934,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                       尚未连接 AI 模型
                     </div>
                     <p className="text-caption text-secondary mt-0.5 leading-relaxed">
-                      直连 DeepSeek、通义千问、OpenAI、智谱 GLM、Kimi 或本地 Ollama，密钥由系统钥匙串加密保存。
+                      支持主流大模型与本地 Ollama，密钥加密保存
                     </p>
                   </div>
                 </div>
@@ -1137,9 +1137,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             }}
             placeholder={
               activeSelection
-                ? '针对选中段落输入指令（如：改写为正式口吻、总结成要点）…'
+                ? '对选中段落输入指令…'
                 : note && includeNoteContext
-                  ? '围绕当前笔记提问，或输入写作指令…'
+                  ? '围绕当前笔记提问或输入指令…'
                   : '输入问题或写作需求…'
             }
             className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary/80 focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text"

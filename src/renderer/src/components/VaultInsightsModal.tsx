@@ -149,7 +149,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       open={open}
       onClose={onClose}
       title="知识库看板与任务汇总"
-      subtitle="按需即时统计 · 零后台常驻开销"
+      subtitle="写作活跃度与跨笔记待办"
       icon={<Activity className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
       headerExtra={
@@ -325,7 +325,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                 <input
                   value={taskFilter}
                   onChange={(e) => setTaskFilter(e.target.value)}
-                  placeholder="筛选散落在各篇笔记里的待办事项…"
+                  placeholder="筛选笔记待办…"
                   className="w-full h-7 pl-8 pr-3 rounded-md bg-window border border-separator-strong text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent select-text"
                 />
               </div>
@@ -345,7 +345,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                 compact
                 icon={<CheckSquare className="w-6 h-6" strokeWidth={1.75} />}
                 title={taskFilter ? '没有匹配的任务' : '所有笔记中的待办都已清空'}
-                description="在任意 Markdown 笔记里写入 - [ ] 任务内容，都会自动汇总到这里并支持直接勾选同步"
+                description="在笔记中写 - [ ] 即可自动汇总"
               />
             ) : (
               <div className="space-y-3 mv-stagger">
@@ -409,7 +409,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
 
             <div className="pt-1 flex items-center gap-1.5 text-caption text-tertiary">
               <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
-              <span>勾选任意项会直接回写到对应 Markdown 笔记并自动触发 Git 同步</span>
+              <span>勾选后自动同步回原笔记</span>
             </div>
           </div>
         )}

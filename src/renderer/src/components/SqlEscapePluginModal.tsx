@@ -252,7 +252,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       }}
       open={open}
       title="SQL IN / 列转义工具"
-      subtitle="从 Excel / TXT 复制一列数据，一键转为可执行 SQL IN、去重、转义单引号与分批查询"
+      subtitle="数据列一键转 SQL IN 与分批"
       icon={<Database className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -606,7 +606,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 }
               }}
               spellCheck={false}
-              placeholder={'直接从 Excel 复制一列单号 / ID 粘贴到这里…\n\n例如：\nSO20261207001\nSO20261207002\nSO20261207003\n\n• 自动去重、去首尾空白、转义内部单引号\n• 支持复制多列 Excel 时指定提取第 N 列\n• 超过 1000 条可一键自动分批拆分 IN 子句'}
+              placeholder="粘贴数据列（每行一条）…"
               className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
             />
 
@@ -669,7 +669,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
             ) : (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-6 space-y-2.5 text-tertiary">
                 <Sparkles className="w-6 h-6 opacity-55" strokeWidth={1.75} />
-                <div className="text-footnote text-secondary">粘贴左侧数据后，这里即时生成可执行 SQL</div>
+                <div className="text-footnote text-secondary">粘贴数据后即时生成 SQL</div>
                 <Button
                   variant="secondary"
                   size="sm"

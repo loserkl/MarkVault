@@ -221,7 +221,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       }}
       open={open}
       title={activePlugin.name}
-      subtitle={`${activePlugin.description || '文本转换插件'} · v${activePlugin.version} · ${activePlugin.author}`}
+      subtitle={activePlugin.description || '文本转换插件'}
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -243,7 +243,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             {activePlugin.kind === 'script' ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
-                <span>Boop / JS 零权限沙箱执行（2s 超时保护）</span>
+                <span>JS 沙箱运行</span>
               </span>
             ) : (
               <>

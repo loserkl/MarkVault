@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
             <div>
               <h2 className="text-headline text-primary">界面遇到异常，笔记数据安全</h2>
               <p className="text-footnote text-secondary mt-0.5">
-                本次渲染错误已隔离，本地 SQLite 数据库未受影响
+                错误已隔离，本地笔记未受影响
               </p>
             </div>
           </div>
@@ -53,7 +53,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
           <div className="flex items-center gap-2 text-footnote text-success">
             <ShieldCheck className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-            <span>已输入的内容与本地备份均安全保存</span>
+            <span>笔记与本地备份均安全保存</span>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

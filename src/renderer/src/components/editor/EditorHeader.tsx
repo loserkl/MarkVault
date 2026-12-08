@@ -26,7 +26,9 @@ import {
   Focus,
   AlignVerticalJustifyCenter,
   BookOpen,
-  MessageCircle
+  MessageCircle,
+  Lock,
+  LockOpen
 } from 'lucide-react'
 import type { InstalledPluginRecord, Note, PublishTheme } from '@shared/types'
 import {
@@ -78,6 +80,9 @@ interface EditorHeaderProps {
   onOpenFind: () => void
   onTogglePin: () => void
   onToggleFavorite: () => void
+  lockSessionUnlocked?: boolean
+  onToggleLock?: () => void
+  onRelockSession?: () => void
   onDuplicateNote: () => void
   onSaveAsTemplate?: () => void
   onOpenNoteReminder?: () => void
@@ -122,6 +127,9 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onOpenFind,
   onTogglePin,
   onToggleFavorite,
+  lockSessionUnlocked = false,
+  onToggleLock,
+  onRelockSession,
   onDuplicateNote,
   onSaveAsTemplate,
   onOpenNoteReminder,
@@ -171,7 +179,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <>
               {plugins.some((p) => p.manifest.id === 'builtin.screenshot-pin' && p.enabled) && (
                 <IconButton
-                  label="立即区域截图（右键管理贴图与快捷键）"
+                  label="区域截图（右键管理贴图）"
                   shortcut={shortcut('screenshotPin')}
                   className="mv-editor-action"
                   onClick={() => void window.api.startInteractiveCapture({ restoreMainAfter: false })}
@@ -204,6 +212,22 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <Star className={`w-4 h-4 ${note.isFavorite ? 'fill-warning text-warning' : ''}`} strokeWidth={1.75} />
           </IconButton>
         )}
+        {!note.isDeleted && (note.isLocked && lockSessionUnlocked && onRelockSession ? (
+          <IconButton
+            label="立即重新上锁"
+            active
+            onClick={onRelockSession}
+          >
+            <LockOpen className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+        ) : !note.isLocked && onToggleLock ? (
+          <IconButton
+            label="锁定笔记"
+            onClick={onToggleLock}
+          >
+            <Lock className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+        ) : null)}
         <IconButton
           ref={shareBtnRef}
           label="导出与分享"
@@ -414,7 +438,11 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         {!note.isDeleted && <>
           <MenuSeparator />
           <NoteMenuItems note={note} context={{
-            pin: onTogglePin, favorite: onToggleFavorite, copyLink: onCopyNoteLink,
+            pin: onTogglePin,
+            favorite: onToggleFavorite,
+            toggleLock: onToggleLock,
+            relock: note.isLocked && lockSessionUnlocked ? onRelockSession : undefined,
+            copyLink: onCopyNoteLink,
             duplicate: onDuplicateNote, saveTemplate: onSaveAsTemplate, remind: onOpenNoteReminder,
             move: onMoveNotePicker ? () => { if (moreBtnRef.current) onMoveNotePicker(moreBtnRef.current) } : undefined,
             remove: onDeleteNote

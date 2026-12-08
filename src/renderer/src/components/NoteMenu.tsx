@@ -1,4 +1,4 @@
-import { BellPlus, BookmarkPlus, Copy, FileText, Folder, Link2, Pin, Star, Trash2 } from 'lucide-react'
+import { BellPlus, BookmarkPlus, Copy, FileText, Folder, Link2, Lock, LockOpen, Pin, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -9,6 +9,8 @@ export interface NoteMenuContext {
   openInTab?: () => void
   pin: () => void
   favorite: () => void
+  toggleLock?: () => void
+  relock?: () => void
   copyLink?: () => void
   duplicate: () => void
   saveTemplate?: () => void
@@ -17,7 +19,10 @@ export interface NoteMenuContext {
   remove: () => void
 }
 
-export function buildNoteMenu(note: Pick<NoteSummary, 'isPinned' | 'isFavorite'>, context: NoteMenuContext) {
+export function buildNoteMenu(
+  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean },
+  context: NoteMenuContext
+) {
   const groups: Array<Array<{ label: string; glyph: LucideIcon; run?: () => void; shortcut?: string; danger?: boolean }>> = [
     [
       { label: '打开', glyph: FileText, run: context.open },
@@ -25,7 +30,9 @@ export function buildNoteMenu(note: Pick<NoteSummary, 'isPinned' | 'isFavorite'>
     ],
     [
       { label: note.isPinned ? '取消固定' : '固定笔记', glyph: Pin, shortcut: shortcut('listPin'), run: context.pin },
-      { label: note.isFavorite ? '取消收藏' : '收藏笔记', glyph: Star, shortcut: shortcut('listFavorite'), run: context.favorite }
+      { label: note.isFavorite ? '取消收藏' : '收藏笔记', glyph: Star, shortcut: shortcut('listFavorite'), run: context.favorite },
+      { label: '重新上锁', glyph: Lock, run: context.relock },
+      { label: note.isLocked ? '取消加锁' : '锁定笔记', glyph: note.isLocked ? LockOpen : Lock, run: context.toggleLock }
     ],
     [
       { label: '复制双链', glyph: Link2, run: context.copyLink },
@@ -41,7 +48,13 @@ export function buildNoteMenu(note: Pick<NoteSummary, 'isPinned' | 'isFavorite'>
   return groups.map((group) => group.filter((item) => item.run)).filter((group) => group.length > 0)
 }
 
-export function NoteMenuItems({ note, context }: { note: Pick<NoteSummary, 'isPinned' | 'isFavorite'>; context: NoteMenuContext }) {
+export function NoteMenuItems({
+  note,
+  context
+}: {
+  note: Pick<NoteSummary, 'isPinned' | 'isFavorite'> & { isLocked?: boolean }
+  context: NoteMenuContext
+}) {
   return buildNoteMenu(note, context).map((group, index) => (
     <div key={group[0].label} role="group">
       {index > 0 && <MenuSeparator />}

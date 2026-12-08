@@ -29,7 +29,8 @@ import {
   ChevronsUpDown,
   PanelLeftClose,
   SlidersHorizontal,
-  Hash
+  Hash,
+  Lock
 } from 'lucide-react'
 import type {
   Folder,
@@ -106,6 +107,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onDeleteFolder,
     onTogglePin,
     onToggleFavorite,
+    onToggleLock,
     onDuplicateNote,
     onCopyWikiLink,
     onSaveAsTemplate,
@@ -644,6 +646,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             {note.title || '无标题笔记'}
           </span>
 
+          {note.isLocked && (
+            <Lock
+              className="w-3 h-3 text-accent shrink-0"
+              strokeWidth={2}
+            />
+          )}
           {note.isFavorite && (
             <Star
               className="w-3 h-3 text-warning fill-current shrink-0"
@@ -1171,6 +1179,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                               <h3 className="mv-note-card-title truncate flex-1">
                                 {note.title || '无标题笔记'}
                               </h3>
+                              {note.isLocked && (
+                                <Lock
+                                  className="w-3 h-3 text-accent shrink-0"
+                                  strokeWidth={2}
+                                />
+                              )}
                               {note.isFavorite && (
                                 <Star
                                   className="w-3 h-3 text-warning fill-current shrink-0"
@@ -1196,15 +1210,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                 </>
                               )}
                             </div>
-                            {listMode === 'compact' && (hasSummary || folderName || note.tags.length > 0) && (
+                            {listMode === 'compact' && (note.isLocked || hasSummary || folderName || note.tags.length > 0) && (
                               <div className="mt-1 flex min-w-0 items-center gap-1.5 text-caption text-tertiary">
-                                <span className="min-w-0 flex-1 truncate">{note.summary || folderName}</span>
+                                <span className="min-w-0 flex-1 truncate">{note.isLocked ? '内容已锁定' : note.summary || folderName}</span>
                                 {note.tags.slice(0, 3).map((tag) => <span key={tag.id} className="mv-tag-dot" aria-label={tag.name} style={{ background: resolveTagColor(tag) }} />)}
                               </div>
                             )}
-                            {listMode === 'card' && hasSummary && (
+                            {listMode === 'card' && (note.isLocked || hasSummary) && (
                               <p className="mv-note-card-summary truncate">
-                                {note.summary}
+                                {note.isLocked ? '内容已锁定' : note.summary}
                               </p>
                             )}
 
@@ -1372,6 +1386,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 openInTab: () => onSelectNote(ctxMenu.note.id),
                 pin: () => onTogglePin(ctxMenu.note),
                 favorite: () => onToggleFavorite(ctxMenu.note),
+                toggleLock: onToggleLock ? () => onToggleLock(ctxMenu.note) : undefined,
                 copyLink: onCopyWikiLink ? () => onCopyWikiLink(ctxMenu.note) : undefined,
                 duplicate: () => onDuplicateNote(ctxMenu.note.id),
                 saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(ctxMenu.note.id) : undefined,

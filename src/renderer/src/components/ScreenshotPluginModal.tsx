@@ -806,8 +806,8 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       title={isEditing ? '截图二次标注' : '截图与贴图'}
       subtitle={
         isEditing
-          ? '标注完成后可选择复制、插入笔记、保存或固定到屏幕'
-          : '框选截图后自主选择复制、标注或固定贴屏'
+          ? '标注后可复制、贴屏或插入笔记'
+          : '区域截图、标注与屏幕贴图'
       }
       icon={<Camera className="h-4 w-4 text-accent" strokeWidth={1.75} />}
       headerExtra={
@@ -1089,11 +1089,11 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                         checked={config?.keepInTrayOnClose ?? true}
                         onChange={(e) => void handleToggleKeepInTray(e.target.checked)}
                       />
-                      <span>关闭主窗口时最小化到托盘（保持快捷键可用）</span>
+                      <span>关闭窗口时最小化到托盘</span>
                     </label>
                   )}
                 </div>
-                <span>框选后可在悬浮条自由选择：标注、复制、插笔记、贴屏或取消</span>
+                <span>框选后可标注、复制、插笔记或贴屏</span>
               </div>
 
               {shortcutEditorOpen && (
@@ -1104,7 +1104,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-caption text-secondary">
-                        <span>全局区域截图（任意软件随时呼出）</span>
+                        <span>全局区域截图</span>
                         <span
                           className={
                             config?.capturePinShortcutOk ? 'text-success' : 'text-warning'
@@ -1197,8 +1197,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
                   <div className="flex items-center justify-between border-t border-separator pt-2">
                     <span className="text-micro text-tertiary">
-                      点击「录制」后直接按下想要的组合键（如{' '}
-                      {IS_MAC ? '⌥A / ⌃⇧A / F1' : 'Alt+A / Ctrl+Shift+A / F1'}），按 Esc 取消录制
+                      点「录制」后按组合键，Esc 取消
                     </span>
                     <div className="flex items-center gap-1.5">
                       <Button variant="primary" size="xs" onClick={() => void handleSaveShortcuts()}>
@@ -1265,7 +1264,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
               {pins.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-separator px-4 py-4 text-center text-caption text-tertiary">
-                  当前屏幕没有固定贴图。截图框选后点击工具条上的「贴屏 (T)」即可将画面原地固定在最前方。
+                  暂无贴图，截图后按 T 即可置顶显示
                 </div>
               ) : (
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1373,7 +1372,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
               {history.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-separator px-4 py-4 text-center text-caption text-tertiary">
-                  暂无本次会话截图记录，支持拖入图片或按 {MOD_LABEL}V 粘贴图片进行标注与贴屏。
+                  暂无记录，可拖入或 {MOD_LABEL}V 粘贴图片
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">

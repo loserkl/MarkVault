@@ -483,7 +483,7 @@ export const StandalonePluginHost: React.FC = () => {
             未找到或尚未启用插件「{activeId}」
           </p>
           <p className="text-caption text-secondary max-w-sm">
-            你可以打开插件中心一键启用或安装该插件，关闭窗口将立即释放全部内存。
+            请在插件中心启用或安装此插件
           </p>
           <div className="flex items-center gap-2 mt-1">
             <Button variant="primary" size="sm" onClick={handleOpenPluginCenter}>

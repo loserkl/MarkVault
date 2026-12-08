@@ -60,7 +60,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
     } else if (resolution === 'use_copy') {
       const ok = await confirm({
         title: '用冲突副本替换原笔记？',
-        message: '原笔记的当前内容会自动保存为历史版本，之后可随时回退。',
+        message: '原内容将存为历史版本，随时可回退',
         confirmText: '替换原笔记'
       })
       if (!ok) return
@@ -89,7 +89,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
         pair ? (
           <div className="w-full flex items-center justify-between gap-3">
             <span className="text-caption text-secondary">
-              覆盖操作会自动留存历史版本，可随时回退
+              覆盖前自动保留历史版本
             </span>
             <div className="flex items-center gap-2">
               <Button

@@ -14,6 +14,7 @@ import {
   House,
   LayoutTemplate,
   ListTodo,
+  Lock,
   PanelLeftOpen,
   PictureInPicture2,
   Pin,
@@ -119,7 +120,7 @@ const QuickMemoForm = memo(function QuickMemoForm({
       <input
         className="min-w-0 flex-1 bg-transparent py-1.5 text-body text-primary placeholder:text-tertiary outline-none select-text"
         aria-label="记一条闪念"
-        placeholder="记下此刻灵感，回车追加到今日日记…"
+        placeholder="记一条闪念…"
         value={memo}
         onChange={(event) => setMemo(event.target.value)}
       />
@@ -519,7 +520,7 @@ export function HomeDashboard({
                 >
                   <Search size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-footnote text-tertiary">
-                    搜索笔记、文件夹、标签或命令…
+                    搜索笔记或命令…
                   </span>
                   <Kbd keys={shortcut('search')} isMac={isMac} />
                 </button>
@@ -557,10 +558,14 @@ export function HomeDashboard({
                       type="button"
                       data-composite-row
                       className="mv-home-pin-chip mv-keyboard-focus"
-                      title={`已固定 · ${note.title || '无标题笔记'}`}
+                      title={`${note.isLocked ? '已锁定 · ' : '已固定 · '}${note.title || '无标题笔记'}`}
                       onClick={() => onOpenNote(note.id)}
                     >
-                      <Pin size={11} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />
+                      {note.isLocked ? (
+                        <Lock size={11} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />
+                      ) : (
+                        <Pin size={11} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />
+                      )}
                       <span className="min-w-0 truncate">{note.title || '无标题笔记'}</span>
                     </button>
                   ))}
@@ -625,11 +630,14 @@ export function HomeDashboard({
                           onClick={() => onOpenNote(note.id)}
                         >
                           <div className="min-w-0">
-                            <div className="truncate text-callout font-semibold text-primary group-hover:text-accent transition-colors">
-                              {title}
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              {note.isLocked && <Lock size={13} strokeWidth={2} className="shrink-0 text-accent" aria-hidden="true" />}
+                              <span className="truncate text-callout font-semibold text-primary group-hover:text-accent transition-colors">
+                                {title}
+                              </span>
                             </div>
                             <p className="mt-1.5 line-clamp-2 text-footnote leading-relaxed text-secondary">
-                              {showExcerpt ? excerpt : '点击继续撰写这篇笔记…'}
+                              {note.isLocked ? '内容已锁定' : showExcerpt ? excerpt : '点击继续编辑…'}
                             </p>
                           </div>
 
@@ -657,8 +665,8 @@ export function HomeDashboard({
                 ) : (
                   <div className="mv-home-empty-card">
                     <div>
-                      <p className="text-body font-medium text-primary">还没有最近编辑的笔记</p>
-                      <p className="mt-0.5 text-footnote text-tertiary">创建你的第一篇 Markdown 笔记，或从模板快速开始</p>
+                      <p className="text-body font-medium text-primary">暂无最近笔记</p>
+                      <p className="mt-0.5 text-footnote text-tertiary">新建笔记，或从模板快速开始</p>
                     </div>
                     <Button variant="primary" size="sm" icon={<Plus size={14} strokeWidth={2} />} onClick={() => onCreateNote()}>
                       写第一篇笔记
@@ -738,7 +746,7 @@ export function HomeDashboard({
                       })}
                     </div>
                   ) : (
-                    <p className="mv-home-empty">没有待处理的提醒，轻松专注当下。</p>
+                    <p className="mv-home-empty">暂无待处理提醒</p>
                   )}
                 </section>
 
@@ -783,7 +791,7 @@ export function HomeDashboard({
                       ))}
                     </div>
                   ) : (
-                    <p className="mv-home-empty">笔记里的所有待办事项都已清空。</p>
+                    <p className="mv-home-empty">笔记待办已全部完成</p>
                   )}
                 </section>
               </div>
@@ -824,7 +832,7 @@ export function HomeDashboard({
                     ))}
                   </div>
                 ) : (
-                  <p className="mv-home-empty">今天还没有闪念，随时写下灵感会自动归档到今日日记。</p>
+                  <p className="mv-home-empty">今天还没有闪念</p>
                 )}
               </section>
 

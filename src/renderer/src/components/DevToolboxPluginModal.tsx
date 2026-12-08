@@ -466,7 +466,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
       }}
       open={open}
       title="开发工具箱"
-      subtitle="时间戳批量转换 · URL/Base64/Unicode 编解码 · 正则测试提取 · 文本 Diff"
+      subtitle="时间戳、编解码、正则与文本对比"
       icon={<Clock className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -493,7 +493,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     checked={tsOutputOnlyValue}
                     onChange={(e) => setTsOutputOnlyValue(e.target.checked)}
                   />
-                  <span>仅输出转换值（方便贴回 Excel）</span>
+                  <span>仅输出转换值</span>
                 </label>
                 {canReplaceSelection && onReplaceSelection && (
                   <Button
@@ -524,7 +524,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             <div className="flex-1 min-h-0 flex overflow-hidden">
               <div className="w-[45%] h-full border-r border-separator/70 flex flex-col">
                 <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">批量输入（每行一条时间戳或日期）</span>
+                  <span className="font-semibold">批量输入（每行一条）</span>
                   <Button variant="link" size="sm"
                     type="button"
                     onClick={() => {
@@ -539,7 +539,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   value={tsInput}
                   onChange={(e) => setTsInput(e.target.value)}
                   spellCheck={false}
-                  placeholder={'支持混合批量粘贴：\n1733500000\n1733500000123\n2026-12-07 02:20:00'}
+                  placeholder="每行输入时间戳或日期…"
                   className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>
@@ -659,7 +659,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   value={codecOutput}
                   spellCheck={false}
                   onFocus={(e) => e.currentTarget.select()}
-                  placeholder="点击上方「编码」或「解码」查看结果…"
+                  placeholder="转换结果将显示在这里…"
                   className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
                 />
               </div>

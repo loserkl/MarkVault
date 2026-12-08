@@ -38,6 +38,7 @@ import type {
   GitConfig,
   HealthCheckReport,
   LocalBackupInfo,
+  NoteLockStatus,
   NotificationPreferences,
   SyncLog,
   SyncStatus,
@@ -48,6 +49,7 @@ import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@sh
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { MemoryMonitorCard } from './MemoryMonitorCard'
 import { ShortcutList } from './ShortcutSheet'
+import type { NoteLockModalMode } from './NoteLockModals'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
@@ -70,6 +72,9 @@ interface SettingsModalProps {
   expandSyncLogs?: boolean
   appConfig: AppConfig
   syncStatus: SyncStatus
+  lockStatus?: NoteLockStatus
+  onOpenLockModal?: (mode: NoteLockModalMode) => void
+  onRelockSession?: () => void
   onClose: () => void
   onAppConfigUpdated: (cfg: AppConfig) => void
   onSyncNow: () => Promise<unknown>
@@ -88,6 +93,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   expandSyncLogs = false,
   appConfig,
   syncStatus,
+  lockStatus,
+  onOpenLockModal,
+  onRelockSession,
   onClose,
   onAppConfigUpdated,
   onSyncNow,
@@ -659,6 +667,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                   />
                 </SettingsGroup>
+                {lockStatus && onOpenLockModal && (
+                  <SettingsGroup title="笔记安全">
+                    <SettingsRow
+                      label="笔记密码锁"
+                      description={
+                        lockStatus.hasPassword
+                          ? `已启用 · ${lockStatus.lockedNoteCount} 篇已加锁${lockStatus.sessionUnlocked ? '（本次已解锁）' : ''}`
+                          : '为私密笔记设置统一锁密码'
+                      }
+                      control={
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {!lockStatus.hasPassword ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => onOpenLockModal('setup')}
+                            >
+                              设置密码
+                            </Button>
+                          ) : (
+                            <>
+                              {lockStatus.sessionUnlocked && onRelockSession && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={onRelockSession}
+                                >
+                                  立即上锁
+                                </Button>
+                              )}
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => onOpenLockModal('change')}
+                              >
+                                修改密码
+                              </Button>
+                              <Button
+                                variant="danger"
+                                size="sm"
+                                onClick={() => onOpenLockModal('clear')}
+                              >
+                                关闭锁
+                              </Button>
+                            </>
+                          )}
+                        </div>
+                      }
+                    />
+                  </SettingsGroup>
+                )}
               </>
             )}
             {tab === 'notifications' && (
@@ -667,7 +726,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <SettingsGroup title="提醒与通知">
                     <SettingsRow
                       label="系统级通知"
-                      description="待办到期或专注结束时通过操作系统发送推送"
+                      description="通过系统通知中心发送提醒"
                       control={
                         <Switch
                           checked={notifPrefs.systemNotification}
@@ -1086,7 +1145,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div className="border-t border-separator divide-y divide-separator">
                       <SettingsRow
                         label="同步可读 Markdown 镜像"
-                        description="额外导出到 exports/ 目录便于在线浏览"
+                        description="同步导出副本到 exports/ 目录"
                         control={
                           <Switch
                             checked={gitCfg.mirrorExportsMd}
@@ -1245,7 +1304,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                   <SettingsRow
                     label="本地快照备份"
-                    description={`当前保留 ${backups.length} 份滚动备份（最多 12 份）`}
+                    description={`已保留 ${backups.length} / 12 份备份`}
                     control={
                       <div className="flex items-center gap-2">
                         <Button
@@ -1338,7 +1397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {/* 2.5 AI Assistant */}
             {tab === 'ai' && aiCfg && (
               <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
-                <SettingsGroup title="选择 AI 服务商（OpenAI 协议通用）">
+                <SettingsGroup title="AI 服务商">
                   <div className="p-3.5 space-y-2.5">
                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                       {AI_PROVIDER_PRESETS.map((preset) => {
@@ -1374,7 +1433,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </SettingsGroup>
 
-                <SettingsGroup title="接口与密钥（本机直连 · 零中转）">
+                <SettingsGroup title="接口与密钥">
                   <div className="p-4 space-y-3.5">
                     <div className="space-y-1">
                       <label className="block text-footnote font-medium text-secondary">
@@ -1407,7 +1466,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                 }, 50)
                               }
                             }}
-                            placeholder="粘贴任意地址（支持同时粘贴「地址 密钥」自动拆分）"
+                            placeholder="粘贴接口地址，支持同贴密钥"
                           />
                         </div>
                         <Button
@@ -1422,7 +1481,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </Button>
                       </div>
                       <p className="text-caption text-tertiary">
-                        粘贴地址会自动补全路径并尝试拉取模型；支持 OpenAI 兼容中转站与本机/局域网 Ollama
+                        自动补全路径并拉取模型，兼容 Ollama
                       </p>
                     </div>
 
@@ -1460,8 +1519,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
                         placeholder={
                           aiModels.length > 0
-                            ? '上方可直接选择，也可在此手动输入或微调模型 ID'
-                            : '点击上方「获取模型」自动填充，或手动输入模型名'
+                            ? '或手动输入模型 ID'
+                            : '输入模型名，或点「获取模型」'
                         }
                       />
 
@@ -1487,7 +1546,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       <TextField
                         label={
                           aiCfg.provider === 'custom' || aiCfg.provider === 'ollama'
-                            ? 'API Key（选填，若接口无需鉴权可留空）'
+                            ? 'API Key（选填）'
                             : 'API Key'
                         }
                         type="password"
@@ -1522,14 +1581,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         }}
                         placeholder={
                           aiCfg.provider === 'ollama'
-                            ? '本地 Ollama 通常无需填写 API Key'
+                            ? '本地 Ollama 通常留空'
                             : aiCfg.provider === 'custom'
                               ? aiCfg.hasApiKey && !clearAiKey
-                                ? '••••••••••••••••（已加密保存，留空保持不变）'
-                                : '若朋友未提供 Key 可留空；需要鉴权时填入后再点「获取模型」'
+                                ? '已保存，留空不变'
+                                : '无需鉴权可留空'
                               : aiCfg.hasApiKey && !clearAiKey
-                                ? '••••••••••••••••（已通过系统钥匙串加密保存，留空保持不变）'
-                                : '粘贴你的 API Key（sk-...）'
+                                ? '已加密保存，留空不变'
+                                : '粘贴 API Key（sk-...）'
                         }
                       />
 
@@ -1543,8 +1602,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             <KeyRound className="w-3 h-3" strokeWidth={1.75} />
                             <span>
                               {clearAiKey
-                                ? '将在保存后清除已存 API Key'
-                                : 'API Key 已通过系统钥匙串安全加密保存'}
+                                ? '保存后清除已存密钥'
+                                : '密钥已加密保存于钥匙串'}
                             </span>
                           </span>
                           <Button variant="danger" size="sm"
@@ -1642,7 +1701,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingsGroup title="关于 MarkVault">
                   <SettingsRow
                     label="版本"
-                    description="本地优先、跨平台（macOS & Windows）Markdown 知识库与效率工作台"
+                    description="本地优先的 Markdown 笔记应用"
                     control={<span className="text-body font-medium text-primary tabular-nums">v0.2.0</span>}
                   />
                   <SettingsRow
@@ -1690,56 +1749,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="核心技术栈">
+                <SettingsGroup title="核心技术">
                   <SettingsRow
-                    label="桌面运行时与进程隔离"
-                    description="Electron 45 · Sandbox + ContextIsolation + Preload 白名单 IPC · 多入口按需懒加载（主窗口 / 小工具 / 截图遮罩 / 贴图独立解耦）"
+                    label="桌面运行时"
+                    description="沙箱隔离与多窗口按需加载"
                     control={<span className="text-caption font-mono text-secondary">Electron 45</span>}
                   />
                   <SettingsRow
-                    label="界面框架与双引擎编辑器"
-                    description="React 19 + TypeScript 5 + Tailwind CSS · 写作视图采用 Tiptap 3 (ProseMirror)，源码视图采用 CodeMirror 6，内置 KaTeX 公式、Mermaid 图表与 highlight.js 高亮"
+                    label="编辑器引擎"
+                    description="双引擎编辑，内置公式与图表"
                     control={<span className="text-caption font-mono text-secondary">React 19 / PM</span>}
                   />
                   <SettingsRow
-                    label="本地存储与全文检索"
-                    description="better-sqlite3 (WAL 日志模式 + 独立 FTS5 中文分词搜索库) · 自定义安全协议 vault-asset:// 隔离渲染本地图片，支持 12 份滚动快照备份"
+                    label="本地存储"
+                    description="SQLite 持久化、全文检索与自动备份"
                     control={<span className="text-caption font-mono text-secondary">SQLite + FTS5</span>}
                   />
                   <SettingsRow
-                    label="多格式离线转换"
-                    description="内置 Markdown / Word (.docx/.doc) / Excel (.xlsx) / PDF / HTML / ZIP 双向解析与导出，AI 写作助手兼容全系 OpenAI 流式协议"
+                    label="格式与扩展"
+                    description="多格式离线导入导出与 AI 写作"
                     control={<span className="text-caption font-mono text-secondary">Offline I/O</span>}
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="关键系统架构">
-                  <div className="p-4 space-y-3">
+                <SettingsGroup title="核心特性">
+                  <div className="p-4 space-y-2.5">
                     {[
                       {
-                        title: '1. 三路行级 SQLite + Git 无阻塞同步架构',
-                        detail:
-                          '通过 SyncWorker 子线程执行 VACUUM INTO 原子快照与 3-Way 行级合并；WriteGate 写门控与二阶段合并防止编辑期竞态，支持冲突副本保留、Push 冲突自动拉取重试与指数退避恢复。'
+                        title: '无阻塞三路同步',
+                        detail: '后台执行快照与行级合并，冲突自动保留副本，不打断写作。'
                       },
                       {
-                        title: '2. 跨平台原级截图与置顶贴图引擎',
-                        detail:
-                          'macOS 基于 screencapture + 非抢焦 panel 面板 + CoreGraphics 窗口识别实现零抖动直出；Windows 基于 desktopCapturer + PerMonitorV2 DPI 换算 + DwmGetWindowAttribute，配合零拷贝放大镜取色、元素检测、马赛克/模糊打码与多贴图协同。'
+                        title: '原级截图与贴图',
+                        detail: '支持窗口识别、放大镜取色、打码标注与多图置顶贴屏。'
                       },
                       {
-                        title: '3. 内存可视化监控与 6 层主动回收机制',
-                        detail:
-                          'MemoryManager 实时汇总主进程 / 渲染进程 / GPU 工作集并维护 24 点趋势曲线；支持托盘空闲自动回收、高水位保护与一键深度释放（SQLite shrink_memory、空闲辅助进程销毁、渲染器缓存清空与 Chromium 会话缓存回收）。'
+                        title: '智能内存回收',
+                        detail: '实时监控进程内存，支持空闲自动整理与一键深度释放。'
                       },
                       {
-                        title: '4. 零明文凭证与沙箱安全边界',
-                        detail:
-                          'Git Token 与 AI API Key 经系统原生 safeStorage（macOS Keychain / Windows DPAPI）加密存储；自定义插件脚本运行于隔离 Worker 沙箱并带超时强制终止；所有路径均做越权与 Windows 保留设备名校验。'
+                        title: '本地隐私与安全',
+                        detail: '凭证经系统钥匙串加密，支持笔记密码锁与插件沙箱隔离。'
                       },
                       {
-                        title: '5. 双端一致体验与自动化质量防线',
-                        detail:
-                          '统一 CmdOrCtrl 快捷键与双端文案适配、Windows 单例锁与托盘常驻、子进程 windowsHide 零闪黑框，并由 43 组自动化测试持续守护核心存储、同步竞态、内存回收与 UI 规范。'
+                        title: '双端原生体验',
+                        detail: 'macOS 与 Windows 统一快捷键体系与低占用托盘常驻。'
                       }
                     ].map((item) => (
                       <div

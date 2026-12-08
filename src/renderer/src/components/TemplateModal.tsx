@@ -351,7 +351,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
         name: n.title,
         category: '我的模板',
         emoji: '📌',
-        description: n.summary || '自定义同步模板（可在「我的模板」文件夹随时编辑）',
+        description: n.summary || '可在「我的模板」中编辑',
         defaultTitle: n.title,
         tags: n.tags.map((t) => t.name).filter((name) => name !== '模板'),
         contentMd: n.contentMd
@@ -405,7 +405,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
     <Sheet
       open={open}
       title="模板配方库"
-      subtitle="单击预览模板结构，双击或点击右侧按钮立即创建 / 插入到当前笔记"
+      subtitle="预览模板，快速新建或插入笔记"
       icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
       onClose={onClose}

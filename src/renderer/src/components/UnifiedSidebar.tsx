@@ -54,6 +54,7 @@ export interface UnifiedSidebarProps {
   onDeleteTag: (tagId: string) => Promise<void>
   onTogglePin: (note: NoteSummary) => void
   onToggleFavorite: (note: NoteSummary) => void
+  onToggleLock?: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
   onCopyWikiLink?: (note: NoteSummary) => void
   onSaveAsTemplate?: (noteId: string) => void

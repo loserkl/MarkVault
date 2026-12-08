@@ -207,7 +207,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
                 void handleSubmit()
               }
             }}
-            placeholder="准备做什么？（如：检查金蝶接口代码）"
+            placeholder="提醒事项，如：明早9点开会"
             className="font-medium"
           />
           <div className="pt-2 border-t border-separator/60 flex items-start gap-2">
@@ -216,7 +216,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
               rows={2}
               value={detail}
               onChange={(e) => setDetail(e.target.value)}
-              placeholder="补充备注信息（选填，将随通知弹窗一起显示）"
+              placeholder="添加备注（选填）"
               className="text-footnote resize-none"
             />
           </div>

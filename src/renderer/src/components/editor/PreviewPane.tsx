@@ -236,8 +236,8 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
             title={isSplit ? '实时预览' : '空白笔记'}
             description={
               isSplit
-                ? '在左侧源码区书写 Markdown，右侧会实时同步排版效果'
-                : '切换为写作或分栏视图开始记录内容'
+                ? '左侧书写，右侧实时预览'
+                : '切换到写作视图开始记录'
             }
             actions={
               !note.isDeleted ? (

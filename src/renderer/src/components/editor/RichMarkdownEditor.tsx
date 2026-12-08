@@ -1734,7 +1734,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         {
           id: 'code',
           label: '代码块',
-          desc: '自动语法高亮、一键格式化、行号与语言切换',
+          desc: '语法高亮与格式化代码块',
           keywords: 'code daima 代码 编程',
           icon: <FileCode className="w-4 h-4" strokeWidth={1.75} />,
           run: () => editor.chain().focus().setCodeBlock().run()
