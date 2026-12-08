@@ -7,6 +7,7 @@ import type {
   WidgetState
 } from '@shared/types'
 import { useToast } from '../../ui'
+import { useVisibilityInterval } from '../../hooks/useVisibilityInterval'
 
 export type WidgetTab = 'tasks' | 'memo' | 'focus'
 export const initialFocus: FocusTimerState = {
@@ -176,11 +177,14 @@ export function useWidget() {
     (item) =>
       !item.isDone && item.remindAt !== null && item.remindAt > now && item.remindAt - now <= 86_400_000
   )
-  useEffect(() => {
-    if (!state?.open) return
-    const timer = window.setInterval(() => setNow(Date.now()), focus.running ? 1000 : nearReminder ? 15_000 : 60_000)
-    return () => window.clearInterval(timer)
-  }, [focus.running, nearReminder, state?.open])
+  const widgetTickMs = state?.open
+    ? focus.running
+      ? 1000
+      : nearReminder
+        ? 15_000
+        : 60_000
+    : null
+  useVisibilityInterval(() => setNow(Date.now()), widgetTickMs)
 
   const seconds =
     focus.running && focus.endAt !== null

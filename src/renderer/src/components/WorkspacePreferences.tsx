@@ -36,7 +36,15 @@ export function GeneralPreferences() {
   )
 }
 
-const accentNames = ['靛蓝', '海蓝', '森绿', '琥珀', '玫瑰', '石墨']
+const accentNames: Record<(typeof ACCENTS)[number], string> = {
+  ice: '冰蓝',
+  indigo: '靛蓝',
+  ocean: '海蓝',
+  forest: '森绿',
+  amber: '琥珀',
+  rose: '玫瑰',
+  graphite: '石墨'
+}
 
 export function AppearancePreferences() {
   const [accent, setAccent] = usePref('accent')
@@ -49,12 +57,12 @@ export function AppearancePreferences() {
     <div className="space-y-4 p-4">
       <div>
         <h3 className="mb-2 text-body font-medium">强调色</h3>
-        <div className="flex flex-wrap gap-4" role="group" aria-label="强调色">
-          {ACCENTS.map((id, index) => (
-            <Tooltip key={id} label={accentNames[index]}>
-              <button type="button" className="mv-keyboard-focus mv-accent-choice" data-swatch={id} aria-label={accentNames[index]} aria-pressed={id === accent} onClick={() => setAccent(id)}>
+        <div className="flex flex-wrap gap-x-5 gap-y-3" role="group" aria-label="强调色">
+          {ACCENTS.map((id) => (
+            <Tooltip key={id} label={accentNames[id]}>
+              <button type="button" className="mv-keyboard-focus mv-accent-choice" data-swatch={id} aria-pressed={id === accent} onClick={() => setAccent(id)}>
                 <span>{id === accent && <Check size={14} strokeWidth={2} />}</span>
-                <small>{accentNames[index]}</small>
+                <small>{accentNames[id]}</small>
               </button>
             </Tooltip>
           ))}
@@ -109,7 +117,7 @@ export function EditorPreferences() {
   const [typewriter, setTypewriter] = usePref('typewriterMode')
   const [paragraph, setParagraph] = usePref('paragraphFocus')
   const toggles = [
-    ['显示格式胶囊', formatBar, setFormatBar],
+    ['显示格式工具栏', formatBar, setFormatBar],
     ['拼写检查', spellcheck, setSpellcheck],
     ['自动配对括号', autoPair, setAutoPair],
     ['粘贴时自动中英排版', paste, setPaste],

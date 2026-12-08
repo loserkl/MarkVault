@@ -156,6 +156,13 @@ export const api = {
   ): Promise<boolean> => ipcRenderer.invoke('clipboard:write-styled', html, text, theme, title),
   listNoteVersions: (noteId: string): Promise<NoteVersion[]> =>
     ipcRenderer.invoke('notes:list-versions', noteId),
+  listNoteVersionsMeta: (
+    noteId: string,
+    limit?: number
+  ): Promise<Array<Omit<NoteVersion, 'contentMd'> & { contentMd?: string }>> =>
+    ipcRenderer.invoke('notes:list-versions-meta', noteId, limit),
+  getNoteVersion: (versionId: number): Promise<NoteVersion | null> =>
+    ipcRenderer.invoke('notes:get-version', versionId),
   saveNoteVersion: (noteId: string, reason?: string): Promise<NoteVersion> =>
     ipcRenderer.invoke('notes:save-version', noteId, reason),
   restoreNoteVersion: (noteId: string, versionId: number): Promise<Note> =>
@@ -318,6 +325,7 @@ export const api = {
     ipcRenderer.invoke('insights:get', days),
   listNoteTasks: (options?: { includeDone?: boolean; limit?: number }): Promise<NoteTaskItem[]> =>
     ipcRenderer.invoke('tasks:list', options),
+  listTaskNoteIds: (): Promise<string[]> => ipcRenderer.invoke('tasks:list-note-ids'),
   toggleNoteTaskLine: (noteId: string, lineIndex: number): Promise<Note | null> =>
     ipcRenderer.invoke('tasks:toggle', noteId, lineIndex),
   listCustomTemplates: (): Promise<Note[]> => ipcRenderer.invoke('templates:list-custom'),
@@ -458,6 +466,15 @@ export const api = {
   exportPluginDialog: (id: string): Promise<{ filePath: string } | null> =>
     ipcRenderer.invoke('plugins:export-dialog', id),
   openPluginsDir: (): Promise<boolean> => ipcRenderer.invoke('plugins:open-dir'),
+  runScriptPlugin: (
+    scriptCode: string,
+    input: string,
+    timeoutMs?: number,
+    runKey?: string
+  ): Promise<{ ok: true; output: string; info?: string } | { ok: false; error: string }> =>
+    ipcRenderer.invoke('plugins:run-script', scriptCode, input, timeoutMs, runKey),
+  cancelScriptPlugin: (runKey?: string): Promise<boolean> =>
+    ipcRenderer.invoke('plugins:cancel-script', runKey),
 
   // Screenshot & Screen-Pin Floating Windows
   getScreenshotState: (): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:get-state'),
@@ -564,7 +581,11 @@ export const api = {
   onScreenshotStateChanged: (callback: (state: ScreenshotState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: ScreenshotState) => callback(state)
     ipcRenderer.on('screenshot:state-changed', handler)
-    return () => ipcRenderer.removeListener('screenshot:state-changed', handler)
+    ipcRenderer.send('screenshot:subscribe', true)
+    return () => {
+      ipcRenderer.removeListener('screenshot:state-changed', handler)
+      ipcRenderer.send('screenshot:subscribe', false)
+    }
   },
   onPinUpdated: (callback: (detail: PinnedScreenshotUpdate | null) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, detail: PinnedScreenshotUpdate | null) =>

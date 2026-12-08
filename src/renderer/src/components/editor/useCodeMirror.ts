@@ -281,15 +281,18 @@ export function useCodeMirror(params: {
 
     let pointerDragging = false
     let emitTimer: number | null = null
-    let pendingEmitMd: string | null = null
+    let hasPendingDocEmit = false
+    let viewRefLocal: EditorView | null = null
     const flushPendingEmit = () => {
       if (emitTimer !== null) {
         window.clearTimeout(emitTimer)
         emitTimer = null
       }
-      if (pendingEmitMd !== null) {
-        const md = pendingEmitMd
-        pendingEmitMd = null
+      if (hasPendingDocEmit && viewRefLocal) {
+        hasPendingDocEmit = false
+        // Flatten CodeMirror rope to string ONLY once per 160ms pause instead of on every keystroke!
+        const md = viewRefLocal.state.doc.toString()
+        lastEmittedMdRef.current = md
         onChangeRef.current(md)
       }
     }
@@ -332,9 +335,7 @@ export function useCodeMirror(params: {
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
           if (update.docChanged) {
-            const nextMd = update.state.doc.toString()
-            lastEmittedMdRef.current = nextMd
-            pendingEmitMd = nextMd
+            hasPendingDocEmit = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
             emitTimer = window.setTimeout(flushPendingEmit, 160)
           }
@@ -459,6 +460,7 @@ export function useCodeMirror(params: {
     })
 
     const view = new EditorView({ state, parent: containerRef.current })
+    viewRefLocal = view
     const remembered = viewStates.current.get(note.id)
     let restoreFrame = 0
     if (remembered) {
@@ -507,6 +509,8 @@ export function useCodeMirror(params: {
       window.removeEventListener('mouseup', onWindowMouseUp, true)
       window.removeEventListener('blur', onWindowMouseUp)
       view.scrollDOM.removeEventListener('scroll', onScroll)
+      cachedSourceLineNodesRef.current = { container: null, firstChild: null, items: [] }
+      viewRefLocal = null
       view.destroy()
       viewRef.current = null
     }

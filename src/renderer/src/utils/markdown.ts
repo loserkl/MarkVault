@@ -1,8 +1,6 @@
 import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks bundled types
 import taskLists from 'markdown-it-task-lists'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
 import hljs from '@shared/hljsCore'
 import { sanitizeNoteHtml } from '@shared/noteHtml'
 import { tableLayoutPlugin } from '@shared/tableLayout'
@@ -17,10 +15,19 @@ import {
   renderMermaidBlocksInContainer,
   renderMermaidSvg
 } from './mermaidRenderer'
+import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
+import { registerMemoryTrimHandler } from './cacheRegistry'
 
 const hljsPreviewCache = new BoundedCache<string, string>(160, 1024 * 1024)
 const katexPreviewCache = new BoundedCache<string, string>(240, 512 * 1024)
+
+export function clearMarkdownPreviewCaches(): void {
+  hljsPreviewCache.clear()
+  katexPreviewCache.clear()
+}
+
+registerMemoryTrimHandler(clearMarkdownPreviewCaches)
 
 export type { TocHeading }
 export {
@@ -148,13 +155,18 @@ function mathPlugin(md: MarkdownIt): void {
     return true
   })
 
-  md.renderer.rules.math_block = (tokens, idx) => {
+  md.renderer.rules.math_block = (tokens, idx, _options, env: PreviewRenderEnv) => {
     const lineAttr = tokens[idx].map ? ` data-source-line="${tokens[idx].map![0]}"` : ''
     const expr = tokens[idx].content
+    if (env) env.hasMath = true
     const cacheKey = `B:${expr}`
     const cached = katexPreviewCache.get(cacheKey)
     if (cached !== undefined) {
       return `<div class="math-block"${lineAttr}>${cached}</div>\n`
+    }
+    const katex = getLoadedKatex()
+    if (!katex) {
+      return `<div class="math-block"${lineAttr}><code>${md.utils.escapeHtml(expr)}</code></div>\n`
     }
     try {
       const rendered = katex.renderToString(expr, {
@@ -169,11 +181,16 @@ function mathPlugin(md: MarkdownIt): void {
     }
   }
 
-  md.renderer.rules.math_inline = (tokens, idx) => {
+  md.renderer.rules.math_inline = (tokens, idx, _options, env: PreviewRenderEnv) => {
     const expr = tokens[idx].content
+    if (env) env.hasMath = true
     const cacheKey = `I:${expr}`
     const cached = katexPreviewCache.get(cacheKey)
     if (cached !== undefined) return cached
+    const katex = getLoadedKatex()
+    if (!katex) {
+      return `<code>${md.utils.escapeHtml(expr)}</code>`
+    }
     try {
       const rendered = katex.renderToString(expr, {
         displayMode: false,
@@ -324,6 +341,7 @@ interface PreviewRenderEnv {
   headings: TocHeading[]
   headingCounter: number
   hasMermaid: boolean
+  hasMath: boolean
 }
 
 let cachedPreviewMd: MarkdownIt | null = null
@@ -437,6 +455,8 @@ function getPreviewMarkdownIt(): MarkdownIt {
       }
     }
     token.attrJoin('class', 'md-zoomable-img')
+    token.attrSet('loading', 'lazy')
+    token.attrSet('decoding', 'async')
     return defaultImage(tokens, idx, options, env, self)
   }
 
@@ -448,12 +468,14 @@ export function renderMarkdownWithToc(markdown: string): {
   html: string
   headings: TocHeading[]
   hasMermaid: boolean
+  hasMath: boolean
 } {
   const md = getPreviewMarkdownIt()
   const env: PreviewRenderEnv = {
     headings: [],
     headingCounter: 0,
-    hasMermaid: false
+    hasMermaid: false,
+    hasMath: false
   }
 
   let html = ''
@@ -478,6 +500,7 @@ export function renderMarkdownWithToc(markdown: string): {
   return {
     html: sanitizeNoteHtml(html, { vaultPreview: true }),
     headings: env.headings,
-    hasMermaid: env.hasMermaid
+    hasMermaid: env.hasMermaid,
+    hasMath: env.hasMath
   }
 }

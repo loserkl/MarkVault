@@ -1,6 +1,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react'
 import type { AppMemoryStats } from '@shared/types'
 import { Button, Popover, Tooltip, useToast } from '../ui'
+import { useVisibilityInterval } from '../hooks/useVisibilityInterval'
 const MemoryMonitorCard = lazy(() => import('./MemoryMonitorCard').then((module) => ({ default: module.MemoryMonitorCard })))
 
 interface MemoryStatusPillProps {
@@ -42,18 +43,11 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
   }, [])
 
   useEffect(() => {
-    if (anchor) return
-    const refresh = () => { if (!document.hidden) void fetchStats() }
-    refresh()
-    const timer = window.setInterval(() => {
-      refresh()
-    }, 30_000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', refresh)
-    }
+    if (!anchor && !document.hidden) void fetchStats()
   }, [anchor, fetchStats])
+  useVisibilityInterval(() => {
+    void fetchStats()
+  }, anchor ? null : 30_000)
 
   const handleQuickRelease = useCallback(
     async (e: React.MouseEvent) => {

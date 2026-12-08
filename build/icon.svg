@@ -1,82 +1,73 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <defs>
-    <!-- Soft macOS Dock drop shadow -->
     <filter id="dockShadow" x="-15%" y="-12%" width="130%" height="132%">
-      <feDropShadow dx="0" dy="18" stdDeviation="24" flood-color="#000000" flood-opacity="0.22"/>
+      <feDropShadow dx="0" dy="16" stdDeviation="20" flood-color="#000000" flood-opacity="0.22"/>
     </filter>
-    <!-- Crisp Porcelain Paper Surface -->
-    <linearGradient id="paperBg" x1="0%" y1="0%" x2="0%" y2="100%">
+    <linearGradient id="porcelainBg" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="100%" stop-color="#F2F4F8"/>
+      <stop offset="78%" stop-color="#FCFCFD"/>
+      <stop offset="100%" stop-color="#F3F4F6"/>
     </linearGradient>
-    <!-- Authentic Apple Sapphire Blue Header Band -->
-    <linearGradient id="appleBlueBand" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#2B95FF"/>
-      <stop offset="48%" stop-color="#007AFF"/>
-      <stop offset="100%" stop-color="#005AD6"/>
-    </linearGradient>
-    <!-- Subtle Top Specular Gloss -->
-    <linearGradient id="topGloss" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.32"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
-    </linearGradient>
-    <!-- Arrow Blue Gradient -->
-    <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#0A84FF"/>
-      <stop offset="100%" stop-color="#0055D4"/>
-    </linearGradient>
-    <!-- Exact macOS Big Sur / Sequoia Squircle Clip -->
-    <clipPath id="squircleClip">
+    <clipPath id="appleSquircle">
       <rect x="100" y="100" width="824" height="824" rx="185"/>
     </clipPath>
   </defs>
 
-  <!-- Base Squircle with Shadow -->
   <g filter="url(#dockShadow)">
-    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#paperBg)"/>
+    <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#porcelainBg)"/>
   </g>
 
-  <!-- Clipped Interior -->
-  <g clip-path="url(#squircleClip)">
-    <!-- Subtle Notebook Ruled Lines -->
-    <line x1="168" y1="454" x2="856" y2="454" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
-    <line x1="168" y1="564" x2="856" y2="564" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
-    <line x1="168" y1="674" x2="856" y2="674" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
-    <line x1="168" y1="784" x2="856" y2="784" stroke="#D1D5DB" stroke-opacity="0.52" stroke-width="4"/>
+  <g clip-path="url(#appleSquircle)" stroke="#141416" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Tail feathers -->
+    <path d="M276 668 C236 704 198 718 198 734 C198 752 224 756 254 748 C264 762 296 762 332 742 Z" fill="#141416" stroke="none"/>
+    <!-- Owl body & head silhouette with ear tufts -->
+    <path d="M312 282 C294 266 294 248 310 248 C302 220 306 202 322 204 C340 208 358 228 380 230 C442 202 530 200 600 230 C622 226 642 202 658 202 C672 202 676 220 668 242 C682 242 686 260 668 280 C704 326 720 388 712 456 C726 476 734 510 732 558 C730 684 640 778 498 780 C354 782 260 688 260 554 C260 492 266 446 274 416 C264 366 278 316 312 282 Z" fill="#141416" stroke="none"/>
 
-    <!-- Iconic Apple Blue Header Band -->
-    <rect x="100" y="100" width="824" height="224" fill="url(#appleBlueBand)"/>
-    <rect x="100" y="100" width="824" height="112" fill="url(#topGloss)"/>
-    <!-- Crisp Header Bottom Separator -->
-    <rect x="100" y="324" width="824" height="8" fill="#003D99" fill-opacity="0.16"/>
+    <!-- Facial disc -->
+    <path d="M554 334 C520 278 446 270 400 310 C360 344 358 416 396 456 C430 492 490 498 552 480 C618 496 678 480 698 434 C716 390 704 328 666 298 C628 270 578 286 554 334 Z" fill="#FFFFFF" stroke="none"/>
 
-    <!-- Optically Centered Markdown "M" + Downward Arrow -->
-    <g transform="translate(-18, 0)">
-      <path
-        d="M236 742 V442 H316 L418 590 L520 442 H600 V742 H524 V554 L418 700 L312 554 V742 Z"
-        fill="#1D1D1F"
-      />
-      <path
-        d="M726 471 V708 M656 638 L726 710 L796 638"
-        fill="none"
-        stroke="url(#arrowGrad)"
-        stroke-width="56"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </g>
+    <!-- Round glasses -->
+    <line x1="364" y1="378" x2="404" y2="378" stroke-width="10"/>
+    <line x1="696" y1="374" x2="714" y2="372" stroke-width="10"/>
+    <path d="M530 384 C544 370 568 370 582 384" fill="none" stroke-width="10"/>
+    <circle cx="468" cy="384" r="64" fill="#FFFFFF" stroke-width="10"/>
+    <circle cx="642" cy="378" r="58" fill="#FFFFFF" stroke-width="10"/>
+
+    <!-- Kawaii eyes with sparkles -->
+    <circle cx="468" cy="382" r="36" fill="#141416" stroke="none"/>
+    <circle cx="482" cy="368" r="11" fill="#FFFFFF" stroke="none"/>
+    <path d="M450 388 L453 396 L461 399 L453 402 L450 410 L447 402 L439 399 L447 396 Z" fill="#FFFFFF" stroke="none"/>
+
+    <circle cx="634" cy="376" r="32" fill="#141416" stroke="none"/>
+    <circle cx="624" cy="364" r="10" fill="#FFFFFF" stroke="none"/>
+    <path d="M652 380 L655 387 L662 390 L655 393 L652 400 L649 393 L642 390 L649 387 Z" fill="#FFFFFF" stroke="none"/>
+
+    <!-- Beak -->
+    <path d="M562 392 C546 392 536 410 540 424 C544 436 558 446 566 446 C576 446 584 426 582 410 C580 398 572 392 562 392 Z" fill="#FFFFFF" stroke-width="9"/>
+
+    <!-- Chubby belly -->
+    <ellipse cx="548" cy="630" rx="174" ry="154" fill="#FFFFFF" stroke-width="10"/>
+
+    <!-- Left wing with layered feathers -->
+    <path d="M276 462 C230 492 198 566 200 638 C196 654 196 668 206 676 C218 684 236 676 254 666 C298 674 358 634 374 568 C388 506 356 452 296 456 C288 456 282 458 276 462 Z" fill="#FFFFFF" stroke-width="10"/>
+    <path d="M278 466 C338 454 380 498 374 560 C354 594 318 622 296 608 C288 602 292 592 292 592 C264 612 242 600 242 574 C224 568 218 548 224 522 C240 494 260 474 278 466 Z" fill="#141416" stroke="none"/>
+    <path d="M242 574 C224 600 206 636 202 660" fill="none" stroke-width="8"/>
+    <path d="M294 598 C276 632 248 660 226 672" fill="none" stroke-width="8"/>
+
+    <!-- Quill feather held in right wing -->
+    <path d="M726 520 C724 484 734 452 752 438 L760 456 C762 426 786 404 812 396 C820 394 822 406 818 424 C816 434 810 442 802 448 L814 452 C804 482 778 510 742 522 Z" fill="#FFFFFF" stroke-width="8"/>
+    <path d="M708 584 L792 432" fill="none" stroke-width="8"/>
+
+    <!-- Right wing clasping quill -->
+    <path d="M720 526 C746 516 768 522 774 554 C780 594 758 638 722 660 C728 624 726 588 716 558 Z" fill="#FFFFFF" stroke-width="9"/>
+    <path d="M716 544 C714 558 732 572 762 578" fill="none" stroke-width="8"/>
+
+    <!-- Little feet -->
+    <path d="M442 772 C448 756 462 752 472 762 C482 774 482 794 470 798 C460 800 448 784 442 772 Z" fill="#FFFFFF" stroke-width="9"/>
+    <path d="M474 762 C484 750 498 754 504 768 C508 782 504 796 492 794 C484 792 478 776 474 762 Z" fill="#FFFFFF" stroke-width="9"/>
+    <path d="M610 762 C622 752 636 752 642 764 C648 776 644 790 634 788 C624 786 616 772 610 762 Z" fill="#FFFFFF" stroke-width="9"/>
+    <path d="M642 752 C652 742 664 748 668 760 C670 772 664 784 654 780 C646 776 644 764 642 752 Z" fill="#FFFFFF" stroke-width="9"/>
   </g>
 
-  <!-- Crisp Hairline Rim for Visibility on Both Light & Dark Surfaces -->
-  <rect
-    x="102"
-    y="102"
-    width="820"
-    height="820"
-    rx="183"
-    fill="none"
-    stroke="#000000"
-    stroke-opacity="0.1"
-    stroke-width="4"
-  />
+  <rect x="101" y="101" width="822" height="822" rx="184" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="2"/>
 </svg>

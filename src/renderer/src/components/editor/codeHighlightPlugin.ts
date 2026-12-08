@@ -3,6 +3,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { clearCodeDetectCache, detectCodeLanguage, lowlight } from './lowlightSetup'
 import { BoundedCache } from '../../utils/boundedCache'
+import { registerMemoryTrimHandler } from '../../utils/cacheRegistry'
 
 interface HighlightSpan {
   from: number
@@ -32,6 +33,22 @@ const docBlocksCache = new WeakMap<PMNode, CodeBlockEntry[]>()
 export function clearCodeHighlightCache(): void {
   spanCache.clear()
   clearCodeDetectCache()
+}
+
+registerMemoryTrimHandler(clearCodeHighlightCache)
+
+/** Dual 32-bit FNV-1a hash so spanCache keys stay ~24 bytes instead of retaining 32 KB code strings in Map keys. */
+function hashCodeKey(lang: string, code: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b1
+  for (let i = 0; i < code.length; i++) {
+    const ch = code.charCodeAt(i)
+    h1 ^= ch
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= ch
+    h2 = Math.imul(h2, 0x85ebca6b)
+  }
+  return `${lang}:${code.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
 }
 
 function collectSpans(
@@ -65,7 +82,7 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
   const lang = rawLang.trim().toLowerCase()
   if (lang === 'text' || lang === 'plaintext') return []
 
-  const cacheKey = code.length <= MAX_CACHED_CODE_LEN ? `${lang || 'auto'}\0${code}` : null
+  const cacheKey = code.length <= MAX_CACHED_CODE_LEN ? hashCodeKey(lang || 'auto', code) : null
   if (cacheKey) {
     const cached = spanCache.get(cacheKey)
     if (cached) return cached

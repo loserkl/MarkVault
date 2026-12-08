@@ -17,8 +17,10 @@ interface PluginQuickSwitcherProps {
  * can hop between JSON / SQL IN / Dev Toolbox / installed plugins / Plugin Center
  * in 1 click without closing and reopening modals.
  */
+const EMPTY_PLUGINS: InstalledPluginRecord[] = []
+
 export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.memo(
-  ({ plugins = [], activeId, onSwitchPlugin, onOpenPluginCenter }) => {
+  ({ plugins = EMPTY_PLUGINS, activeId, onSwitchPlugin, onOpenPluginCenter }) => {
     const [menuOpen, setMenuOpen] = useState(false)
     const moreBtnRef = useRef<HTMLButtonElement | null>(null)
 
@@ -39,12 +41,14 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
       return base
     }, [enabledPlugins, activeId])
 
-    if (!onSwitchPlugin && !onOpenPluginCenter) return null
-
-    const overflowPlugins = enabledPlugins.filter(
-      (p) => !quickPills.some((q) => q.manifest.id === p.manifest.id)
-    )
+    const overflowPlugins = useMemo(() => {
+      if (enabledPlugins.length <= quickPills.length) return EMPTY_PLUGINS
+      const quickIds = new Set(quickPills.map((q) => q.manifest.id))
+      return enabledPlugins.filter((p) => !quickIds.has(p.manifest.id))
+    }, [enabledPlugins, quickPills])
     const hasOverflow = overflowPlugins.length > 0
+
+    if (!onSwitchPlugin && !onOpenPluginCenter) return null
 
     return (
       <div role="group" aria-label="切换工具" className="mv-plugin-switcher inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-md bg-subtle p-0.5 mv-thin-scroll">

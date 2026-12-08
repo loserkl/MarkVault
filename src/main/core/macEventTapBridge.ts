@@ -323,27 +323,38 @@ export class MacEventTapBridge {
     this.sendCommand({ cmd: 'status' })
   }
 
-  stop(): void {
-    this.stopped = true
-    if (this.proc) {
+  /**
+   * Gracefully terminate the native helper while high-priority mode is disabled or paused,
+   * dropping its .latencyCritical activity and process RSS without permanently stopping the bridge.
+   */
+  suspend(): void {
+    this.lastBindings = []
+    if (!this.proc) {
+      this.updateStatus({ active: false, count: 0 })
+      return
+    }
+    const child = this.proc
+    this.proc = null
+    try {
+      if (child.stdin.writable) {
+        child.stdin.write('{"cmd":"quit"}\n')
+        child.stdin.end()
+      }
+    } catch {
+      // ignore
+    }
+    setTimeout(() => {
       try {
-        if (this.proc.stdin.writable) {
-          this.proc.stdin.write('{"cmd":"quit"}\n')
-          this.proc.stdin.end()
-        }
+        if (child.exitCode === null) child.kill('SIGTERM')
       } catch {
         // ignore
       }
-      const child = this.proc
-      this.proc = null
-      setTimeout(() => {
-        try {
-          if (child.exitCode === null) child.kill('SIGTERM')
-        } catch {
-          // ignore
-        }
-      }, 200)
-    }
+    }, 200)
     this.updateStatus({ active: false, count: 0 })
+  }
+
+  stop(): void {
+    this.stopped = true
+    this.suspend()
   }
 }

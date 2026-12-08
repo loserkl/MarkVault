@@ -360,8 +360,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }
 
   const handleThemeChange = async (theme: ThemeMode) => {
-    const updated = await window.api.setTheme(theme)
-    onAppConfigUpdated(updated)
+    try {
+      const updated = await window.api.setTheme(theme)
+      onAppConfigUpdated(updated)
+    } catch (error) {
+      onToast(`切换主题失败：${error instanceof Error ? error.message : String(error)}`, 'error')
+    }
   }
 
   const handleSaveDeviceName = async () => {
@@ -591,7 +595,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Right Panel */}
         <div className="flex-1 min-w-0 flex flex-col bg-window">
-          <div className="h-[52px] shrink-0 px-5 border-b border-separator bg-window/90 backdrop-blur-sm flex items-center justify-between">
+          <div className="h-[52px] shrink-0 px-5 border-b border-separator bg-chrome flex items-center justify-between">
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
@@ -713,33 +717,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'appearance' && (
               <>
               <SettingsGroup title="界面主题">
-                <div className="p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-body font-medium text-primary">外观风格</div>
-                      <div className="text-caption text-tertiary mt-0.5">
-                        切换浅色、深色或跟随系统自动切换
-                      </div>
-                    </div>
-                    <SegmentedControl<ThemeMode>
-                      label="外观风格"
-                      value={appConfig.theme}
-                      onChange={(m) => void handleThemeChange(m)}
-                      options={[
-                        { value: 'system', label: '跟随系统' },
-                        { value: 'light', label: '浅色' },
-                        { value: 'dark', label: '深色' }
-                      ]}
-                    />
-                  </div>
-
-                  {/* Interactive macOS Theme Preview Swatches */}
-                  <div className="grid grid-cols-3 gap-3 pt-1">
+                  <div role="group" aria-label="界面主题" className="grid grid-cols-3 gap-2 p-4">
                     {(
                       [
-                        { id: 'system' as ThemeMode, label: '跟随系统', desc: '自动日夜切换' },
-                        { id: 'light' as ThemeMode, label: '浅色纸感', desc: '清爽护眼白' },
-                        { id: 'dark' as ThemeMode, label: '深空灰雅', desc: '柔和护眼深灰' }
+                        { id: 'system' as ThemeMode, label: '跟随系统' },
+                        { id: 'light' as ThemeMode, label: '浅色' },
+                        { id: 'dark' as ThemeMode, label: '深色' }
                       ]
                     ).map((opt) => {
                       const active = appConfig.theme === opt.id
@@ -749,13 +732,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           type="button"
                           aria-pressed={active}
                           onClick={() => void handleThemeChange(opt.id)}
-                          className={`mv-keyboard-focus group text-left p-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
+                          className={`mv-keyboard-focus min-w-0 text-left p-2 rounded-lg border transition-colors duration-[var(--mv-dur-fast)] ${
                             active
-                              ? 'border-accent bg-accent-soft/50 ring-2 ring-accent/20 shadow-card'
+                              ? 'border-accent bg-accent-soft shadow-xs'
                               : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
                           }`}
                         >
-                          <div className="h-14 rounded-lg overflow-hidden border border-separator-strong/80 flex mb-2 shadow-sm">
+                          <div aria-hidden="true" className="h-12 rounded-md overflow-hidden border border-separator-strong/80 flex mb-2">
                             {opt.id === 'system' ? (
                               <>
                                 <div className="w-1/2 h-full bg-preview-light-sidebar p-1.5 flex flex-col gap-1">
@@ -807,12 +790,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             )}
                           </div>
                           <div className="text-footnote font-medium text-primary">{opt.label}</div>
-                          <div className="text-caption text-tertiary">{opt.desc}</div>
                         </button>
                       )
                     })}
                   </div>
-                </div>
               </SettingsGroup>
               <SettingsGroup title="颜色与布局"><AppearancePreferences /></SettingsGroup>
               </>

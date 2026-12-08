@@ -1440,15 +1440,13 @@ export async function exportToMarkdownZip(
   outputZipPath: string,
   scope: { noteId?: string; folderId?: string | null }
 ): Promise<{ noteCount: number; assetCount: number }> {
-  const notes: Note[] = []
+  const noteIds: string[] = []
   if (scope.noteId) {
-    const n = db.getNote(scope.noteId)
-    if (n) notes.push(n)
+    noteIds.push(scope.noteId)
   } else {
     const summaries = db.listNotes({ folderId: scope.folderId ?? undefined })
     for (const s of summaries) {
-      const full = db.getNote(s.id)
-      if (full) notes.push(full)
+      noteIds.push(s.id)
     }
   }
 
@@ -1473,8 +1471,13 @@ export async function exportToMarkdownZip(
 
   const usedNames = new Set<string>()
   const addedAssets = new Set<string>()
+  const precompressedExt = /\.(?:png|jpe?g|webp|gif|avif|mp4|zip|gz|7z|pdf)$/i
+  let exportedCount = 0
 
-  for (const note of notes) {
+  for (const id of noteIds) {
+    const note = db.getNote(id)
+    if (!note) continue
+    exportedCount++
     const segs = scope.noteId ? [] : getFolderSegs(note.folderId)
     const base = sanitizeFileName(note.title || '无标题笔记', 'note')
     let relMd = [...segs, `${base}.md`].join('/')
@@ -1500,7 +1503,10 @@ export async function exportToMarkdownZip(
       try {
         const fullAsset = resolveVaultAssetPath(db.paths.root, assetRel)
         if (fs.lstatSync(fullAsset, { throwIfNoEntry: false })?.isFile()) {
-          zip.file(assetRel, fs.readFileSync(fullAsset))
+          // Stream asset files lazily during zip write & skip redundant DEFLATE on already-compressed images
+          zip.file(assetRel, fs.createReadStream(fullAsset), {
+            compression: precompressedExt.test(assetRel) ? 'STORE' : 'DEFLATE'
+          })
           addedAssets.add(assetRel)
         }
       } catch {
@@ -1509,9 +1515,16 @@ export async function exportToMarkdownZip(
     }
   }
 
-  const zipBuf = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' })
-  fs.writeFileSync(outputZipPath, zipBuf)
-  return { noteCount: notes.length, assetCount: addedAssets.size }
+  await new Promise<void>((resolve, reject) => {
+    const outStream = fs.createWriteStream(outputZipPath)
+    zip
+      .generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE' })
+      .on('error', reject)
+      .pipe(outStream)
+      .on('finish', resolve)
+      .on('error', reject)
+  })
+  return { noteCount: exportedCount, assetCount: addedAssets.size }
 }
 
 /**
@@ -2056,8 +2069,27 @@ export async function importPdfFiles(
     try {
       const title = path.basename(filePath, path.extname(filePath)) || 'PDF 笔记'
       const buf = fs.readFileSync(filePath)
-      const pdf = await getDocumentProxy(new Uint8Array(buf))
-      const { text: pages } = await extractText(pdf, { mergePages: false })
+      const view = new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+      const pdf = await getDocumentProxy(view)
+      let pages: string | string[]
+      try {
+        const extracted = await extractText(pdf, { mergePages: false })
+        pages = extracted.text
+      } finally {
+        try {
+          const disposable = pdf as unknown as {
+            destroy?: () => Promise<void> | void
+            cleanup?: () => Promise<void> | void
+          }
+          if (typeof disposable.destroy === 'function') {
+            await disposable.destroy()
+          } else if (typeof disposable.cleanup === 'function') {
+            await disposable.cleanup()
+          }
+        } catch {
+          // ignore pdf cleanup error
+        }
+      }
 
       const pageArray = Array.isArray(pages) ? pages : [String(pages || '')]
       const cleanedPages = pageArray

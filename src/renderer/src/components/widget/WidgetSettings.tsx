@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpToLine, BellRing, ExternalLink, Keyboard, Settings2 } from 'lucide-react'
 import { Button, Card, DropdownSelect, Icon, Kbd, Switch, TextField, formatShortcut } from '../../ui'
 import { usePref } from '../../utils/prefs'
-import { keyboardEventToAccelerator } from '../../utils/screenshotAnnotation'
+import { keyboardEventToAccelerator } from '../../utils/hotkeyAccelerator'
 import type { NotificationPreferences } from '@shared/types'
 import type { WidgetController } from './useWidget'
 

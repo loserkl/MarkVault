@@ -222,7 +222,7 @@ export function WidgetShell() {
         <WidgetMiniBar controller={controller} onQuickAdd={quickAddFromMini} />
       ) : (
         <>
-          <header className="titlebar-drag h-[50px] shrink-0 flex items-center gap-2 px-3 border-b border-separator">
+          <header className="titlebar-drag h-[50px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
             <div className="min-w-0 flex-1">
               <h1 className="text-body font-semibold truncate">桌面小工具</h1>
               <p className="text-caption text-tertiary truncate">{date}</p>

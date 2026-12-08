@@ -6,10 +6,12 @@
  */
 
 import { BoundedCache } from './boundedCache'
+import { registerMemoryTrimHandler } from './cacheRegistry'
 
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
 let mermaidRenderSeq = 0
+let lastInitializedDark: boolean | null = null
 const mermaidSvgCache = new BoundedCache<string, string>(24, 3 * 1024 * 1024)
 const MAX_MERMAID_SVG_BYTES = 200_000
 let cacheGeneration = 0
@@ -18,6 +20,8 @@ export function clearMermaidCache(): void {
   mermaidSvgCache.clear()
   cacheGeneration++
 }
+
+registerMemoryTrimHandler(clearMermaidCache)
 
 function escapeMermaidErrorHtml(str: string): string {
   return str
@@ -53,37 +57,40 @@ export async function renderMermaidSvg(
   let result: { svg?: string; error?: string } = {}
   const run = async () => {
     const mermaid = await loader
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: isDark ? 'base' : 'default',
-      ...(isDark
-        ? {
-            themeVariables: {
-              darkMode: true,
-              background: '#242933',
-              primaryColor: '#2f3747',
-              primaryTextColor: '#eaf0f8',
-              primaryBorderColor: '#60a5fa',
-              lineColor: '#94a3b8',
-              secondaryColor: '#283040',
-              tertiaryColor: '#242933',
-              clusterBkg: '#1e232d',
-              clusterBorder: '#4b5568',
-              titleColor: '#eaf0f8',
-              edgeLabelBackground: '#242933'
+    if (lastInitializedDark !== isDark) {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: isDark ? 'base' : 'default',
+        ...(isDark
+          ? {
+              themeVariables: {
+                darkMode: true,
+                background: '#242933',
+                primaryColor: '#2f3747',
+                primaryTextColor: '#eaf0f8',
+                primaryBorderColor: '#60a5fa',
+                lineColor: '#94a3b8',
+                secondaryColor: '#283040',
+                tertiaryColor: '#242933',
+                clusterBkg: '#1e232d',
+                clusterBorder: '#4b5568',
+                titleColor: '#eaf0f8',
+                edgeLabelBackground: '#242933'
+              }
             }
-          }
-        : {}),
-      securityLevel: 'strict',
-      suppressErrorRendering: true,
-      flowchart: {
-        useMaxWidth: true,
-        htmlLabels: true,
-        curve: 'basis'
-      },
-      fontFamily:
-        '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif'
-    })
+          : {}),
+        securityLevel: 'strict',
+        suppressErrorRendering: true,
+        flowchart: {
+          useMaxWidth: true,
+          htmlLabels: true,
+          curve: 'basis'
+        },
+        fontFamily:
+          '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif'
+      })
+      lastInitializedDark = isDark
+    }
 
     const renderId = `mv-mermaid-${++mermaidRenderSeq}`
     try {

@@ -14,11 +14,21 @@ afterEach(() => vi.unstubAllGlobals())
 
 it('validates persisted choices and numbers and reads the legacy outline key', () => {
   installStorage({ 'mv:accent': 'invalid', 'mv:fontSize': '100', 'mv:showOutline': '1' })
-  expect(getPref('accent')).toBe('indigo')
+  expect(getPref('accent')).toBe('ice')
   expect(getPref('fontSize')).toBe(15)
   expect(getPref('showInspector')).toBe(true)
   setPref('showInspector', false)
   expect(getPref('showInspector')).toBe(false)
+})
+
+it('uses ice blue and labeled navigation by default while respecting saved choices', () => {
+  installStorage()
+  expect(getPref('accent')).toBe('ice')
+  expect(getPref('railLabels')).toBe(true)
+  setPref('accent', 'indigo')
+  setPref('railLabels', false)
+  expect(getPref('accent')).toBe('indigo')
+  expect(getPref('railLabels')).toBe(false)
 })
 
 it('stores independent note goals and bounds recent history', () => {

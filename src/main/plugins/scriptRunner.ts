@@ -1,0 +1,295 @@
+import { Worker } from 'worker_threads'
+
+export type SandboxedScriptResult =
+  | { ok: true; output: string; info?: string }
+  | { ok: false; error: string }
+
+interface WorkerRunRequest {
+  id: number
+  code: string
+  input: string
+  timeoutMs: number
+  maxOutputChars: number
+}
+
+interface WorkerRunResponse {
+  id: number
+  ok: boolean
+  output?: string
+  info?: string
+  error?: string
+}
+
+const MAX_OUTPUT_CHARS = 2 * 1024 * 1024 // 2M chars hard cap to prevent OOM IPC clones
+const IDLE_TERMINATE_MS = 30_000
+
+/**
+ * Self-contained inline worker executed in a dedicated Node worker_threads V8 isolate.
+ * Each user script runs inside a fresh `vm.createContext` with ZERO Node/Electron/network/fs
+ * globals and a hard V8 execution timeout so infinite loops or runaway allocations are terminated cleanly.
+ */
+const INLINE_SCRIPT_WORKER_SOURCE = `
+'use strict';
+const { parentPort } = require('worker_threads');
+const vm = require('vm');
+
+if (!parentPort) {
+  process.exit(1);
+}
+
+parentPort.on('message', (req) => {
+  const { id, code, input, timeoutMs, maxOutputChars } = req;
+  const inputText = String(input ?? '');
+
+  try {
+    // Only primitive data crosses into the guest V8 context (zero host objects/functions/prototypes),
+    // preventing host-Function prototype escapes like state.insert.constructor('return process')().
+    const ctxObj = Object.create(null);
+    ctxObj.__input = inputText;
+    const sandbox = vm.createContext(ctxObj, {
+      codeGeneration: { strings: false, wasm: false }
+    });
+
+    const wrapped =
+      '"use strict";\\n' +
+      'const input = String(__input);\\n' +
+      'let __infoMsg = "";\\n' +
+      'let __errMsg = "";\\n' +
+      'const state = {\\n' +
+      '  text: input,\\n' +
+      '  fullText: input,\\n' +
+      '  selection: input,\\n' +
+      '  isSelection: false,\\n' +
+      '  insert(str) { this.text = String(str ?? ""); },\\n' +
+      '  postInfo(msg) { __infoMsg = String(msg ?? "").slice(0, 500); },\\n' +
+      '  postError(msg) { __errMsg = String(msg ?? "").slice(0, 1000); }\\n' +
+      '};\\n' +
+      String(code ?? '') +
+      '\\nlet __out;\\n' +
+      'if (typeof main === "function") {\\n' +
+      '  const __r = main(state);\\n' +
+      '  __out = __r !== undefined ? String(__r) : String(state.text ?? "");\\n' +
+      '} else if (typeof transform === "function") {\\n' +
+      '  const __r = transform(input, state);\\n' +
+      '  __out = __r !== undefined ? String(__r) : String(state.text ?? "");\\n' +
+      '} else {\\n' +
+      '  throw new Error("脚本未导出 main(state) 或 transform(input) 函数");\\n' +
+      '}\\n' +
+      'JSON.stringify({ out: __out, info: __infoMsg, err: __errMsg });';
+
+    const serialized = vm.runInContext(wrapped, sandbox, {
+      timeout: Math.max(50, Math.min(10000, Number(timeoutMs) || 2000)),
+      breakOnSigint: true
+    });
+
+    const parsed = JSON.parse(String(serialized));
+    if (parsed.err) {
+      parentPort.postMessage({ id, ok: false, error: String(parsed.err) });
+      return;
+    }
+
+    const output = String(parsed.out ?? '');
+    if (output.length > maxOutputChars) {
+      parentPort.postMessage({
+        id,
+        ok: false,
+        error: '脚本输出内容超过最大安全上限（2M 字符）'
+      });
+      return;
+    }
+
+    parentPort.postMessage({ id, ok: true, output, info: parsed.info || undefined });
+  } catch (err) {
+    const msg = err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err);
+    parentPort.postMessage({ id, ok: false, error: msg });
+  }
+});
+`
+
+interface ActiveJob {
+  id: number
+  runKey?: string
+  resolve: (res: SandboxedScriptResult) => void
+  timer: ReturnType<typeof setTimeout>
+}
+
+/**
+ * Reusable, zero-privilege Boop/JS script sandbox runner in the main process:
+ * - Reuses a single lightweight worker_threads isolate across consecutive keystrokes (no thread storm)
+ * - Immediately terminates the worker if a run is cancelled, superseded by a newer keystroke, or exceeds timeout
+ * - Auto-terminates after 30s idle (or immediately on MemoryManager release) so idle RAM cost is 0 MB
+ */
+export class PluginScriptRunner {
+  private worker: Worker | null = null
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private activeJob: ActiveJob | null = null
+  private seq = 0
+
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private scheduleIdleTerminate(): void {
+    this.clearIdleTimer()
+    if (!this.worker || this.activeJob) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      void this.disposeIfIdle()
+    }, IDLE_TERMINATE_MS)
+  }
+
+  private terminateWorker(): void {
+    this.clearIdleTimer()
+    const w = this.worker
+    this.worker = null
+    if (w) {
+      void w.terminate().catch(() => undefined)
+    }
+  }
+
+  private ensureWorker(): Worker {
+    this.clearIdleTimer()
+    if (this.worker) return this.worker
+
+    const w = new Worker(INLINE_SCRIPT_WORKER_SOURCE, {
+      eval: true,
+      resourceLimits: {
+        maxOldGenerationSizeMb: 64,
+        maxYoungGenerationSizeMb: 16
+      }
+    })
+
+    w.on('message', (msg: WorkerRunResponse) => {
+      const job = this.activeJob
+      if (!job || job.id !== msg.id) return
+      this.activeJob = null
+      clearTimeout(job.timer)
+      if (msg.ok) {
+        job.resolve({ ok: true, output: msg.output ?? '', info: msg.info })
+      } else {
+        job.resolve({ ok: false, error: msg.error || '脚本执行失败' })
+      }
+      this.scheduleIdleTerminate()
+    })
+
+    w.on('error', (err) => {
+      if (this.worker === w) {
+        this.worker = null
+      }
+      const job = this.activeJob
+      if (job) {
+        this.activeJob = null
+        clearTimeout(job.timer)
+        job.resolve({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+
+    w.on('exit', () => {
+      if (this.worker === w) {
+        this.worker = null
+      }
+      const job = this.activeJob
+      if (job) {
+        this.activeJob = null
+        clearTimeout(job.timer)
+        job.resolve({ ok: false, error: '脚本沙箱已终止' })
+      }
+    })
+
+    this.worker = w
+    return w
+  }
+
+  public cancel(runKey?: string): boolean {
+    const job = this.activeJob
+    if (!job) return false
+    if (runKey && job.runKey && job.runKey !== runKey) return false
+    this.activeJob = null
+    clearTimeout(job.timer)
+    // Terminate running worker immediately so runaway/infinite-loop scripts stop burning CPU
+    this.terminateWorker()
+    job.resolve({ ok: false, error: '已取消脚本执行' })
+    return true
+  }
+
+  public run(
+    scriptCode: string,
+    input: string,
+    timeoutMs = 2000,
+    runKey?: string
+  ): Promise<SandboxedScriptResult> {
+    if (!scriptCode || scriptCode.length > 128 * 1024) {
+      return Promise.resolve({ ok: false, error: '脚本内容为空或超过 128 KB 限制' })
+    }
+    if (input.length > 2 * 1024 * 1024) {
+      return Promise.resolve({ ok: false, error: '输入文本超过 2M 字符安全限制' })
+    }
+
+    // Cancel any previous in-flight run so rapid typing never spawns a worker storm
+    if (this.activeJob) {
+      this.cancel()
+    }
+
+    const clampedTimeout = Math.max(50, Math.min(10_000, Math.floor(timeoutMs || 2000)))
+    const id = ++this.seq
+    const w = this.ensureWorker()
+
+    return new Promise<SandboxedScriptResult>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.activeJob?.id !== id) return
+        this.activeJob = null
+        this.terminateWorker()
+        resolve({ ok: false, error: `脚本执行超时（>${clampedTimeout}ms，已安全终止）` })
+      }, clampedTimeout + 80)
+
+      this.activeJob = { id, runKey, resolve, timer }
+      const req: WorkerRunRequest = {
+        id,
+        code: scriptCode,
+        input,
+        timeoutMs: clampedTimeout,
+        maxOutputChars: MAX_OUTPUT_CHARS
+      }
+      try {
+        w.postMessage(req)
+      } catch (err) {
+        if (this.activeJob?.id === id) {
+          this.activeJob = null
+          clearTimeout(timer)
+          this.terminateWorker()
+          resolve({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }
+      }
+    })
+  }
+
+  public async disposeIfIdle(): Promise<boolean> {
+    if (!this.worker || this.activeJob) return false
+    this.clearIdleTimer()
+    const w = this.worker
+    this.worker = null
+    await w.terminate().catch(() => undefined)
+    return true
+  }
+
+  public async dispose(): Promise<void> {
+    if (this.activeJob) {
+      this.cancel()
+    }
+    this.clearIdleTimer()
+    const w = this.worker
+    this.worker = null
+    if (w) {
+      await w.terminate().catch(() => undefined)
+    }
+  }
+}

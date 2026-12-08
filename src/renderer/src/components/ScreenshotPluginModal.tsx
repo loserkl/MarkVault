@@ -41,6 +41,7 @@ import {
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   ANNOTATION_SWATCHES,
+  drawAnnotationItem,
   keyboardEventToAccelerator,
   renderAnnotatedImage,
   STROKE_PRESETS,
@@ -127,7 +128,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const [stepCounter, setStepCounter] = useState<number>(1)
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([])
   const [redoStack, setRedoStack] = useState<AnnotationItem[]>([])
-  const [draft, setDraft] = useState<AnnotationItem | null>(null)
   const [pendingText, setPendingText] = useState<PendingTextInput | null>(null)
 
   // Shortcut settings drawer & live key recorder
@@ -137,6 +137,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const [recordingField, setRecordingField] = useState<'capture' | 'clipboard' | null>(null)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
+  const draftCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const draftRef = useRef<AnnotationItem | null>(null)
+  const draftRafRef = useRef<number | null>(null)
   const drawStartRef = useRef<{ x: number; y: number } | null>(null)
   const textInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -154,11 +157,16 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       setShotState(null)
       setAnnotations([])
       setRedoStack([])
-      setDraft(null)
+      draftRef.current = null
+      clearDraftLayer()
       setPendingText(null)
       if (canvasRef.current) {
         canvasRef.current.width = 0
         canvasRef.current.height = 0
+      }
+      if (draftCanvasRef.current) {
+        draftCanvasRef.current.width = 0
+        draftCanvasRef.current.height = 0
       }
       return
     }
@@ -192,10 +200,58 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     })
     setAnnotations([])
     setRedoStack([])
-    setDraft(null)
+    draftRef.current = null
     setPendingText(null)
     onClearEditPayload?.()
   }, [editPayload, onClearEditPayload, open])
+
+  const clearDraftLayer = useCallback(() => {
+    if (draftRafRef.current !== null) {
+      window.cancelAnimationFrame(draftRafRef.current)
+      draftRafRef.current = null
+    }
+    const dc = draftCanvasRef.current
+    if (dc && dc.width > 0 && dc.height > 0) {
+      const dctx = dc.getContext('2d')
+      dctx?.clearRect(0, 0, dc.width, dc.height)
+    }
+  }, [])
+
+  const scheduleDraftPaint = useCallback(() => {
+    if (draftRafRef.current !== null) return
+    draftRafRef.current = window.requestAnimationFrame(() => {
+      draftRafRef.current = null
+      const base = canvasRef.current
+      const dc = draftCanvasRef.current
+      if (!base || !dc) return
+      const w = base.width
+      const h = base.height
+      if (w <= 0 || h <= 0) return
+      if (dc.width !== w || dc.height !== h) {
+        dc.width = w
+        dc.height = h
+      }
+      const dctx = dc.getContext('2d')
+      if (!dctx) return
+      dctx.setTransform(1, 0, 0, 1, 0, 0)
+      dctx.clearRect(0, 0, w, h)
+      const cur = draftRef.current
+      if (!cur) return
+      if (cur.kind === 'mosaic') {
+        // Lightweight live dashed preview on draft layer; actual mosaic pixelation bakes on pointerup
+        dctx.save()
+        dctx.strokeStyle = 'rgba(59, 130, 246, 0.9)'
+        dctx.fillStyle = 'rgba(59, 130, 246, 0.14)'
+        dctx.lineWidth = Math.max(2, Math.round(w / 450))
+        dctx.setLineDash([8, 6])
+        dctx.fillRect(cur.x, cur.y, cur.w, cur.h)
+        dctx.strokeRect(cur.x, cur.y, cur.w, cur.h)
+        dctx.restore()
+      } else {
+        drawAnnotationItem(dctx, cur, { bgCanvas: base })
+      }
+    })
+  }, [])
 
   useEffect(() => {
     if (!activeImage?.dataUrl) {
@@ -210,6 +266,8 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     img.src = activeImage.dataUrl
     return () => {
       cancelled = true
+      img.onload = null
+      img.src = ''
     }
   }, [activeImage?.dataUrl])
 
@@ -218,13 +276,35 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     if (!canvas || !loadedImgEl) return
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
-    renderAnnotatedImage(ctx, loadedImgEl, annotations, draft)
-  }, [annotations, draft, loadedImgEl])
+    renderAnnotatedImage(ctx, loadedImgEl, annotations, null)
+    const dc = draftCanvasRef.current
+    if (dc && (dc.width !== canvas.width || dc.height !== canvas.height)) {
+      dc.width = canvas.width
+      dc.height = canvas.height
+    }
+  }, [annotations, loadedImgEl])
 
   useEffect(() => {
-    if (pendingText) {
-      window.setTimeout(() => textInputRef.current?.focus(), 20)
+    return () => {
+      if (draftRafRef.current !== null) {
+        window.cancelAnimationFrame(draftRafRef.current)
+        draftRafRef.current = null
+      }
+      if (canvasRef.current) {
+        canvasRef.current.width = 0
+        canvasRef.current.height = 0
+      }
+      if (draftCanvasRef.current) {
+        draftCanvasRef.current.width = 0
+        draftCanvasRef.current.height = 0
+      }
     }
+  }, [])
+
+  useEffect(() => {
+    if (!pendingText) return
+    const timer = window.setTimeout(() => textInputRef.current?.focus(), 20)
+    return () => window.clearTimeout(timer)
   }, [pendingText])
 
   const loadIntoCanvas = useCallback(
@@ -232,19 +312,21 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       setActiveImage(img)
       setAnnotations([])
       setRedoStack([])
-      setDraft(null)
+      draftRef.current = null
+      clearDraftLayer()
       setPendingText(null)
     },
-    []
+    [clearDraftLayer]
   )
 
   const exitCanvasMode = useCallback(() => {
     setActiveImage(null)
     setAnnotations([])
     setRedoStack([])
-    setDraft(null)
+    draftRef.current = null
+    clearDraftLayer()
     setPendingText(null)
-  }, [])
+  }, [clearDraftLayer])
 
   const exportCompositeDataUrl = useCallback((): string | null => {
     if (!activeImage) return null
@@ -390,9 +472,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     setAnnotations([])
     setRedoStack([])
     setStepCounter(1)
-    setDraft(null)
+    draftRef.current = null
+    clearDraftLayer()
     setPendingText(null)
-  }, [])
+  }, [clearDraftLayer])
 
   useEffect(() => {
     if (!open) return
@@ -504,64 +587,66 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       const lw = Math.round(strokeWidth * scaleBoost)
 
       if (tool === 'rect') {
-        setDraft({ kind: 'rect', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw })
+        draftRef.current = { kind: 'rect', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw }
       } else if (tool === 'ellipse') {
-        setDraft({ kind: 'ellipse', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw })
+        draftRef.current = { kind: 'ellipse', x: pt.x, y: pt.y, w: 0, h: 0, color, lineWidth: lw }
       } else if (tool === 'arrow') {
-        setDraft({ kind: 'arrow', x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: lw })
+        draftRef.current = { kind: 'arrow', x1: pt.x, y1: pt.y, x2: pt.x, y2: pt.y, color, lineWidth: lw }
       } else if (tool === 'pen' || tool === 'highlight') {
-        setDraft({ kind: tool, points: [pt], color, lineWidth: lw })
+        draftRef.current = { kind: tool, points: [pt], color, lineWidth: lw }
       } else if (tool === 'mosaic') {
         const baseBlock = strokeWidth <= 3 ? 8 : strokeWidth <= 5 ? 14 : 22
-        setDraft({
+        draftRef.current = {
           kind: 'mosaic',
           x: pt.x,
           y: pt.y,
           w: 0,
           h: 0,
           blockSize: Math.max(8, Math.round(baseBlock * scaleBoost))
-        })
+        }
       } else if (tool === 'blur') {
         const baseRadius = strokeWidth <= 3 ? 6 : strokeWidth <= 5 ? 12 : 20
-        setDraft({
+        draftRef.current = {
           kind: 'blur',
           x: pt.x,
           y: pt.y,
           w: 0,
           h: 0,
           radius: Math.max(4, Math.round(baseRadius * scaleBoost))
-        })
+        }
       }
+      scheduleDraftPaint()
     },
-    [color, commitPendingText, getCanvasPoint, loadedImgEl, pendingText, stepCounter, strokeWidth, tool]
+    [color, commitPendingText, getCanvasPoint, loadedImgEl, pendingText, scheduleDraftPaint, stepCounter, strokeWidth, tool]
   )
 
   const handleCanvasPointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const start = drawStartRef.current
-      if (!start) return
+      const cur = draftRef.current
+      if (!start || !cur) return
       const pt = getCanvasPoint(e)
       if (!pt) return
-      setDraft((prev) => {
-        if (!prev) return null
-        if (
-          prev.kind === 'rect' ||
-          prev.kind === 'ellipse' ||
-          prev.kind === 'mosaic' ||
-          prev.kind === 'blur'
-        ) {
-          return { ...prev, w: pt.x - start.x, h: pt.y - start.y }
+      if (
+        cur.kind === 'rect' ||
+        cur.kind === 'ellipse' ||
+        cur.kind === 'mosaic' ||
+        cur.kind === 'blur'
+      ) {
+        cur.w = pt.x - start.x
+        cur.h = pt.y - start.y
+      } else if (cur.kind === 'arrow') {
+        cur.x2 = pt.x
+        cur.y2 = pt.y
+      } else if (cur.kind === 'pen' || cur.kind === 'highlight') {
+        const last = cur.points[cur.points.length - 1]
+        if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 1.5) {
+          cur.points.push(pt)
         }
-        if (prev.kind === 'arrow') {
-          return { ...prev, x2: pt.x, y2: pt.y }
-        }
-        if (prev.kind === 'pen' || prev.kind === 'highlight') {
-          return { ...prev, points: [...prev.points, pt] }
-        }
-        return prev
-      })
+      }
+      scheduleDraftPaint()
     },
-    [getCanvasPoint]
+    [getCanvasPoint, scheduleDraftPaint]
   )
 
   const handleCanvasPointerUp = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -572,26 +657,26 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     } catch {
       // ignore
     }
-    setDraft((cur) => {
-      if (!cur) return null
-      const meaningful =
-        cur.kind === 'rect' ||
-        cur.kind === 'ellipse' ||
-        cur.kind === 'mosaic' ||
-        cur.kind === 'blur'
-          ? Math.abs(cur.w) >= 4 && Math.abs(cur.h) >= 4
-          : cur.kind === 'arrow'
-            ? Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 6
-            : cur.kind === 'pen' || cur.kind === 'highlight'
-              ? cur.points.length >= 2
-              : true
-      if (meaningful) {
-        setAnnotations((prev) => [...prev, cur])
-        setRedoStack([])
-      }
-      return null
-    })
-  }, [])
+    const cur = draftRef.current
+    draftRef.current = null
+    clearDraftLayer()
+    if (!cur) return
+    const meaningful =
+      cur.kind === 'rect' ||
+      cur.kind === 'ellipse' ||
+      cur.kind === 'mosaic' ||
+      cur.kind === 'blur'
+        ? Math.abs(cur.w) >= 4 && Math.abs(cur.h) >= 4
+        : cur.kind === 'arrow'
+          ? Math.hypot(cur.x2 - cur.x1, cur.y2 - cur.y1) >= 6
+          : cur.kind === 'pen' || cur.kind === 'highlight'
+            ? cur.points.length >= 2
+            : true
+    if (meaningful) {
+      setAnnotations((prev) => [...prev, cur])
+      setRedoStack([])
+    }
+  }, [clearDraftLayer])
 
   const handleDropImageFile = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
@@ -840,6 +925,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   className={`block max-h-[54vh] max-w-full touch-none object-contain ${
                     tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
                   }`}
+                />
+                <canvas
+                  ref={draftCanvasRef}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
                 />
 
                 {pendingText && (
@@ -1296,8 +1385,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                         className="block aspect-video w-full overflow-hidden rounded-md bg-subtle"
                       >
                         <img
-                          src={item.dataUrl}
+                          src={item.thumbnailDataUrl || item.dataUrl}
                           alt="历史截图"
+                          loading="lazy"
+                          decoding="async"
                           className="h-full w-full object-cover"
                         />
                       </button>

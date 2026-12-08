@@ -72,4 +72,5 @@ export const SHORTCUTS = [
 ] as const satisfies readonly { id: string; label: string; keys: string; group: ShortcutGroup }[]
 
 export type ShortcutId = typeof SHORTCUTS[number]['id']
-export const shortcut = (id: ShortcutId) => SHORTCUTS.find((item) => item.id === id)!.keys
+const SHORTCUT_MAP = new Map<ShortcutId, string>(SHORTCUTS.map((item) => [item.id, item.keys]))
+export const shortcut = (id: ShortcutId) => SHORTCUT_MAP.get(id)!

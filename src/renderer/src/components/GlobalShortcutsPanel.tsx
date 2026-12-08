@@ -16,7 +16,7 @@ import type {
   GlobalShortcutsState
 } from '@shared/types'
 import { Button, Kbd, Switch, formatShortcut } from '../ui'
-import { keyboardEventToAccelerator } from '../utils/screenshotAnnotation'
+import { keyboardEventToAccelerator } from '../utils/hotkeyAccelerator'
 
 interface GlobalShortcutsPanelProps {
   compact?: boolean

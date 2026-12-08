@@ -25,7 +25,8 @@ import type {
   PluginTransformStep
 } from '@shared/types'
 import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, Switch } from '../ui'
-import { executeTransformPlugin, OFFICIAL_PLUGIN_CATALOG } from '../utils/pluginRuntime'
+import { executeTransformPlugin } from '../utils/pluginRuntime'
+import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -135,6 +136,12 @@ const CUSTOM_TEMPLATES: Array<{
   }
 ]
 
+type RemotePluginEntry = { sourceName: string; manifest: PluginManifest }
+const REGISTRY_CACHE_TTL_MS = 5 * 60_000
+let cachedRemoteRegistriesKey = ''
+let cachedRemoteRegistriesAt = 0
+let cachedRemotePlugins: RemotePluginEntry[] = []
+
 export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   open,
   isMac,
@@ -178,41 +185,66 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [customWebUrl, setCustomWebUrl] = useState('https://')
 
   const installedIdSet = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins])
+  const registryFetchSeqRef = React.useRef(0)
 
-  const loadAllRegistries = async (list: PluginRegistrySource[]) => {
+  const loadAllRegistries = async (list: PluginRegistrySource[], force = false) => {
+    const seq = ++registryFetchSeqRef.current
     if (list.length === 0) {
+      cachedRemoteRegistriesKey = ''
+      cachedRemotePlugins = []
       setRemotePlugins([])
       return
     }
+    const cacheKey = list.map((r) => r.url).sort().join('|')
+    if (
+      !force &&
+      cachedRemoteRegistriesKey === cacheKey &&
+      Date.now() - cachedRemoteRegistriesAt < REGISTRY_CACHE_TTL_MS
+    ) {
+      setRemotePlugins(cachedRemotePlugins)
+      return
+    }
     setLoadingRegistries(true)
-    const collected: Array<{ sourceName: string; manifest: PluginManifest }> = []
-    for (const reg of list) {
-      try {
+    const settled = await Promise.allSettled(
+      list.map(async (reg) => {
         const res = await window.api.fetchRemotePluginRegistry(reg.url)
-        for (const m of res.plugins) {
-          collected.push({ sourceName: res.registryName || reg.name, manifest: m })
-        }
-      } catch {
-        // Keep loading remaining registries cleanly
+        return res.plugins.map((m) => ({
+          sourceName: res.registryName || reg.name,
+          manifest: m
+        }))
+      })
+    )
+    if (seq !== registryFetchSeqRef.current) return
+    const collected: RemotePluginEntry[] = []
+    for (const item of settled) {
+      if (item.status === 'fulfilled') {
+        collected.push(...item.value)
       }
     }
+    cachedRemoteRegistriesKey = cacheKey
+    cachedRemoteRegistriesAt = Date.now()
+    cachedRemotePlugins = collected
     setRemotePlugins(collected)
     setLoadingRegistries(false)
   }
 
   useEffect(() => {
     if (!open || tab !== 'catalog') return
+    let cancelled = false
     void window.api
       ?.listPluginRegistries?.()
       .then((list) => {
-        if (Array.isArray(list)) {
-          setRegistries(list)
-          if (list.length > 0 && remotePlugins.length === 0) {
-            void loadAllRegistries(list)
-          }
+        if (cancelled || !Array.isArray(list)) return
+        setRegistries(list)
+        if (list.length > 0 && remotePlugins.length === 0) {
+          void loadAllRegistries(list)
         }
       })
       .catch(() => undefined)
+    return () => {
+      cancelled = true
+      registryFetchSeqRef.current++
+    }
   }, [open, tab])
 
   const filteredCatalog = useMemo(() => {
@@ -244,15 +276,18 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   }, [catalogSearch, catalogFilter, remotePlugins])
 
   const customPreview = useMemo(() => {
+    if (tab !== 'create' || createMode !== 'transform') {
+      return { ok: true as const, output: '', stepCount: 0 }
+    }
     try {
       const steps = JSON.parse(customStepsText) as PluginTransformStep[]
       if (!Array.isArray(steps)) return { ok: false as const, error: 'steps 必须是 JSON 数组' }
       const dummyManifest: PluginManifest = {
         id: 'custom.preview',
-        name: customName || '预览',
+        name: '预览',
         version: '1.0.0',
         author: '自定义',
-        description: customDesc,
+        description: '',
         icon: 'wand',
         category: 'text',
         kind: 'transform',
@@ -265,7 +300,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         error: err instanceof Error ? err.message : String(err)
       }
     }
-  }, [customStepsText, customSample, customName, customDesc])
+  }, [tab, createMode, customStepsText, customSample])
 
   const handleInstallDirectUrl = async () => {
     const url = directUrl.trim()
@@ -296,7 +331,20 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       setRegistries(nextRegs)
       setRegistryName('')
       setRegistryUrl('')
-      await loadAllRegistries(nextRegs)
+      // Append already-fetched registry directly instead of re-fetching every existing source over network
+      const label = registryName.trim() || fetched.registryName || url
+      const addedEntries: RemotePluginEntry[] = fetched.plugins.map((m) => ({
+        sourceName: label,
+        manifest: m
+      }))
+      setRemotePlugins((prev) => {
+        const merged = [...prev.filter((r) => r.manifest.sourceUrl !== fetched.sourceUrl), ...addedEntries]
+        cachedRemoteRegistriesKey = nextRegs.map((r) => r.url).sort().join('|')
+        cachedRemoteRegistriesAt = Date.now()
+        cachedRemotePlugins = merged
+        return merged
+      })
+      setLoadingRegistries(false)
       onToast?.(`已订阅线上源，拉取到 ${fetched.plugins.length} 个插件`, 'success')
     } catch (err) {
       onToast?.(

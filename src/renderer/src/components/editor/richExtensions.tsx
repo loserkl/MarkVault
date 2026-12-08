@@ -1,6 +1,6 @@
 import { Button, formatShortcut, IconButton } from '../../ui'
 import { TagPill } from '../../ui'
-import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
+import { fetchCachedFolders, fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Node, Extension, mergeAttributes, nodeInputRule } from '@tiptap/core'
@@ -165,11 +165,22 @@ function computeFindState(
   const activeIndex =
     matches.length > 0 ? ((requestedIndex % matches.length) + matches.length) % matches.length : 0
 
-  const decos = matches.map((m, i) =>
-    Decoration.inline(m.from, m.to, {
-      class: i === activeIndex ? 'mv-find-match mv-find-match-active' : 'mv-find-match'
-    })
-  )
+  // Cap inline decorations to 500 matches (always preserving activeIndex) so 1-char queries never create 10k+ PM Decorations
+  const MAX_DECORATED_MATCHES = 500
+  const decos: Decoration[] = []
+  const limit = Math.min(matches.length, MAX_DECORATED_MATCHES)
+  for (let i = 0; i < limit; i++) {
+    const m = matches[i]
+    decos.push(
+      Decoration.inline(m.from, m.to, {
+        class: i === activeIndex ? 'mv-find-match mv-find-match-active' : 'mv-find-match'
+      })
+    )
+  }
+  if (activeIndex >= limit && activeIndex < matches.length) {
+    const m = matches[activeIndex]
+    decos.push(Decoration.inline(m.from, m.to, { class: 'mv-find-match mv-find-match-active' }))
+  }
 
   return {
     query: q,
@@ -260,20 +271,25 @@ const createCodeBlockCardView = (
     const codeText = node.textContent || ''
     const lineCount = countLinesFast(codeText)
 
-    const gutterLines = useMemo(
-      () =>
-        Array.from({ length: lineCount }, (_, idx) => (
-          <div key={idx} className="mv-rich-code-line-num">
-            {idx + 1}
-          </div>
-        )),
-      [lineCount]
-    )
+    const gutterLinesText = useMemo(() => {
+      const capped = Math.min(lineCount, 10_000)
+      const arr = new Array<string>(capped)
+      for (let i = 0; i < capped; i++) arr[i] = String(i + 1)
+      return arr.join('\n')
+    }, [lineCount])
 
-    const detectedLang = useMemo(() => {
-      if (normalizedLang !== 'auto' || !codeText.trim()) return null
-      const det = detectCodeLanguage(codeText)
-      return det !== 'auto' ? det : null
+    // Debounce 'auto' language detection so typing never runs 29-grammar highlightAuto synchronously in React render
+    const [detectedLang, setDetectedLang] = useState<string | null>(null)
+    useEffect(() => {
+      if (normalizedLang !== 'auto' || !codeText.trim()) {
+        setDetectedLang(null)
+        return
+      }
+      const timer = window.setTimeout(() => {
+        const det = detectCodeLanguage(codeText)
+        setDetectedLang(det !== 'auto' ? det : null)
+      }, 280)
+      return () => window.clearTimeout(timer)
     }, [normalizedLang, codeText])
 
     const languageOptions = useMemo<DropdownOption[]>(() => {
@@ -496,9 +512,9 @@ const createCodeBlockCardView = (
               contentEditable={false}
               aria-hidden="true"
               onMouseDown={(e) => e.preventDefault()}
-              className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums"
+              className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums whitespace-pre"
             >
-              {gutterLines}
+              {gutterLinesText}
             </div>
           )}
 
@@ -1044,6 +1060,30 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
 
   const isEditable = editor.isEditable
   const activeCode = editing ? draft : code
+  const cardHostRef = useRef<HTMLDivElement | null>(null)
+  const [hasBeenVisible, setHasBeenVisible] = useState(
+    () => typeof IntersectionObserver === 'undefined'
+  )
+
+  useEffect(() => {
+    if (hasBeenVisible || editing) return
+    const el = cardHostRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setHasBeenVisible(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setHasBeenVisible(true)
+          observer.disconnect()
+        }
+      },
+      { rootMargin: '240px 0px' }
+    )
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [hasBeenVisible, editing])
 
   useEffect(() => {
     setDraft(code)
@@ -1055,8 +1095,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     }
   }, [])
 
-  // Serialized, theme-reactive, non-destructive Mermaid SVG rendering (never re-renders on pure edit-toggle!)
+  // Serialized, theme-reactive, visibility-gated Mermaid SVG rendering (offscreen diagrams never load Mermaid/ELK!)
   useEffect(() => {
+    if (!hasBeenVisible && !editing) return
     const seq = ++renderSeqRef.current
     if (!activeCode.trim()) {
       setSvgHtml('')
@@ -1084,7 +1125,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
       renderSeqRef.current++
       clearTimeout(timer)
     }
-  }, [activeCode, isDark])
+  }, [activeCode, isDark, hasBeenVisible, editing])
 
   // An invalid draft may finish rendering while the card is still being edited.
   // Finishing that draft keeps the same activeCode, so the render effect does not run again.
@@ -1118,6 +1159,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
 
   return (
     <NodeViewWrapper
+      ref={cardHostRef}
       contentEditable={false}
       className="mv-rich-mermaid-card my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
     >
@@ -1486,7 +1528,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
         void fetchWikiPreview(title).catch(() => null).then((preview) => {
           if (!mountedRef.current) return
           setHoverCard((prev) => (prev ? { ...prev, loading: false, preview } : null))
-          if (preview?.folderId) void window.api.listFolders().then((folders) => {
+          if (preview?.folderId) void fetchCachedFolders().then((folders) => {
             const labels: string[] = []
             const visited = new Set<string>()
             let id = preview.folderId
@@ -1708,6 +1750,8 @@ const createVaultImageView = (
         <img
           src={resolvedSrc}
           alt={rawAlt || '图片'}
+          loading="lazy"
+          decoding="async"
           onClick={(e) => {
             if (hasActiveDomTextSelection()) return
             e.preventDefault()

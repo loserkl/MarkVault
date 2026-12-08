@@ -368,7 +368,21 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
     const lastEmittedMdRef = useRef<string>(note.contentMd)
-    const recentEmittedMdRef = useRef<Set<string>>(new Set([note.contentMd]))
+/** Compact dual-32-bit FNV-1a fingerprint so recentEmittedMdRef stores ~20 bytes instead of 8 full document copies. */
+function fingerprintMarkdown(md: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b1
+  for (let i = 0; i < md.length; i++) {
+    const ch = md.charCodeAt(i)
+    h1 ^= ch
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= ch
+    h2 = Math.imul(h2, 0x85ebca6b)
+  }
+  return `${md.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
+}
+
+const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note.contentMd)]))
     const syncingExternalRef = useRef<boolean>(false)
     const hasPendingSerializeRef = useRef<boolean>(false)
     const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -567,8 +581,9 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
 
     const recordEmittedMd = useCallback((md: string) => {
       lastEmittedMdRef.current = md
+      const fp = fingerprintMarkdown(md)
       const set = recentEmittedMdRef.current
-      set.add(md)
+      set.add(fp)
       if (set.size > 8) {
         const oldest = set.values().next().value
         if (oldest !== undefined) set.delete(oldest)
@@ -1081,7 +1096,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
       const isRecentLocalEcho =
         !noteChanged &&
         (note.contentMd === lastEmittedMdRef.current ||
-          recentEmittedMdRef.current.has(note.contentMd) ||
+          recentEmittedMdRef.current.has(fingerprintMarkdown(note.contentMd)) ||
           hasPendingSerializeRef.current)
       const externalMdChanged = !noteChanged && !isRecentLocalEcho
       if (noteChanged || externalMdChanged) {
@@ -1096,7 +1111,7 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
             noteViewStates.current.set(loadedNoteIdRef.current, { scrollTop: editorWrapRef.current?.scrollTop ?? 0, anchor: editor.state.selection.anchor, head: editor.state.selection.head })
           }
           loadedNoteIdRef.current = note.id
-          recentEmittedMdRef.current = new Set([note.contentMd])
+          recentEmittedMdRef.current = new Set([fingerprintMarkdown(note.contentMd)])
           lastEmittedMdRef.current = note.contentMd
           editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
           if (noteChanged) {
@@ -1312,17 +1327,19 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
     useEffect(() => {
       if (!editor) return
       const onWindowKeyDown = (e: KeyboardEvent) => {
+        // Check modifiers & key FIRST to avoid forced getClientRects() layout reflow + DOM query on EVERY keystroke!
+        const mod = e.metaKey || e.ctrlKey
+        if (!mod) return
+        const key = e.key.toLowerCase()
+        const isKeyF = key === 'f' || e.code === 'KeyF'
+        const isKeyH = key === 'h' || e.code === 'KeyH'
+        if (!isKeyF && !isKeyH) return
         if (
           document.activeElement?.closest('[data-hotkey-recording="true"]') ||
           !editorWrapRef.current?.getClientRects().length ||
           document.querySelector('[role="dialog"][aria-modal="true"]:not([inert])')
         )
           return
-        const mod = e.metaKey || e.ctrlKey
-        if (!mod && (e.isComposing || e.keyCode === 229)) return
-        const key = e.key.toLowerCase()
-        const isKeyF = key === 'f' || e.code === 'KeyF'
-        const isKeyH = key === 'h' || e.code === 'KeyH'
         if (mod && !e.shiftKey && !e.altKey && isKeyF) {
           e.preventDefault()
           openFindBar(false)

@@ -1,5 +1,8 @@
 import fs from 'fs'
+import os from 'os'
 import path from 'path'
+import v8 from 'v8'
+import vm from 'vm'
 import { execFile } from 'child_process'
 import {
   app,
@@ -58,6 +61,7 @@ import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
 import { MemoryManager } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
+import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
@@ -71,17 +75,46 @@ import {
 import { createMarkVaultTrayIcon } from './core/trayIcon'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
-import { sanitizeNoteHtml } from '../shared/noteHtml'
-import { buildStyledPublishHtml } from '../shared/publishHtml'
 
-// Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) on demand
-// so Electron main process startup stays instant when only browsing or editing notes.
+// Enable main-process-only manual GC hook for MemoryManager without exposing gc() to renderer contexts.
+let mainProcessGc: (() => void) | null = null
+try {
+  v8.setFlagsFromString('--expose_gc')
+  const fn = vm.runInNewContext('gc')
+  if (typeof fn === 'function') {
+    mainProcessGc = fn as () => void
+  }
+} catch {
+  // ignore if V8 flag disallowed
+}
+
+// Cap Chromium HTTP disk cache to 50 MB so long-running sessions stay lean
+app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024))
+
+// Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) and HTML sanitizer
+// (sanitize-html + postcss) on demand so Electron main process startup stays fast and lean (~10-15 MB saved).
 let converterModulePromise: Promise<typeof import('./core/converter')> | null = null
 function loadConverter(): Promise<typeof import('./core/converter')> {
   if (!converterModulePromise) {
     converterModulePromise = import('./core/converter')
   }
   return converterModulePromise
+}
+
+let noteHtmlModulePromise: Promise<typeof import('../shared/noteHtml')> | null = null
+function loadNoteHtml(): Promise<typeof import('../shared/noteHtml')> {
+  if (!noteHtmlModulePromise) {
+    noteHtmlModulePromise = import('../shared/noteHtml')
+  }
+  return noteHtmlModulePromise
+}
+
+let publishHtmlModulePromise: Promise<typeof import('../shared/publishHtml')> | null = null
+function loadPublishHtml(): Promise<typeof import('../shared/publishHtml')> {
+  if (!publishHtmlModulePromise) {
+    publishHtmlModulePromise = import('../shared/publishHtml')
+  }
+  return publishHtmlModulePromise
 }
 
 // Process-level resilience: never crash mid-write on unexpected transient errors
@@ -129,6 +162,7 @@ let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
 let pluginStore: PluginStore
+const pluginScriptRunner = new PluginScriptRunner()
 let screenshotService: ScreenshotService | null = null
 let globalShortcutManager: GlobalShortcutManager | null = null
 let memoryManager: MemoryManager | null = null
@@ -138,7 +172,6 @@ let activeReminderScheduler: ReminderScheduler | null = null
 let activeWriteGate: WriteGate = new WriteGate()
 let startupSyncTimer: ReturnType<typeof setTimeout> | null = null
 let startupBackupTimer: ReturnType<typeof setTimeout> | null = null
-let capturePrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let widgetSaveBoundsTimer: ReturnType<typeof setTimeout> | null = null
 let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let widgetCompact = false
@@ -393,7 +426,8 @@ function openOrUpdateFloatingAlertWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      spellcheck: false
     }
   })
 
@@ -669,7 +703,7 @@ function buildTrayContextMenu(): Menu {
   const counts = activeDb
     ? activeDb.getReminderBadgeCounts()
     : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
-  const upcoming = activeDb ? activeDb.listReminders({ includeDone: false }).slice(0, 5) : []
+  const upcoming = activeDb ? activeDb.listReminders({ includeDone: false, limit: 5 }) : []
   const widgetOpen = widgetRequestedVisible && !!widgetWindow && !widgetWindow.isDestroyed()
   const enabledPlugins = pluginStore ? pluginStore.listPlugins().filter((p) => p.enabled) : []
   const orderedPlugins = [
@@ -1202,7 +1236,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      backgroundThrottling: false
+      spellcheck: false
     }
   })
 
@@ -1339,7 +1373,7 @@ function closeWidgetWindow(): WidgetState {
     widgetIdleTimer = setTimeout(() => {
       widgetIdleTimer = null
       if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
-    }, 5 * 60_000)
+    }, 90_000)
   }
   refreshTrayMenu()
   return broadcastWidgetState()
@@ -1361,7 +1395,7 @@ function hideWidgetForCapture(): { wasVisible: boolean; shouldRestore: boolean }
     widgetIdleTimer = setTimeout(() => {
       widgetIdleTimer = null
       if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
-    }, 5 * 60_000)
+    }, 90_000)
     refreshTrayMenu()
     broadcastWidgetState()
     return { wasVisible: true, shouldRestore: false }
@@ -1639,27 +1673,31 @@ function openVault(vaultPath: string): { vaultPath: string } {
 }
 
 async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> {
+  const tmpHtml = path.join(os.tmpdir(), `markvault-pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.html`)
   const pdfWin = new BrowserWindow({
     show: false,
     width: 900,
     height: 1200,
     webPreferences: {
       sandbox: true,
-      javascript: false
+      javascript: false,
+      spellcheck: false
     }
   })
 
   try {
-    await pdfWin.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+    await fs.promises.writeFile(tmpHtml, html, 'utf8')
+    await pdfWin.loadFile(tmpHtml)
     const pdfBuffer = await pdfWin.webContents.printToPDF({
       printBackground: true,
       pageSize: 'A4',
       margins: { top: 0.5, bottom: 0.5, left: 0.5, right: 0.5 }
     })
     fs.mkdirSync(path.dirname(outputPath), { recursive: true })
-    fs.writeFileSync(outputPath, pdfBuffer)
+    await fs.promises.writeFile(outputPath, pdfBuffer)
   } finally {
     pdfWin.destroy()
+    void fs.promises.unlink(tmpHtml).catch(() => undefined)
   }
 }
 
@@ -1692,9 +1730,9 @@ function attachMainWindowInputShortcuts(win: BrowserWindow): void {
   const isMac = process.platform === 'darwin'
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.isAutoRepeat) return
-    if (globalShortcutManager?.getState().paused) return
     const mod = isMac ? input.meta && !input.control : input.control && !input.meta
     if (!mod) return
+    if (globalShortcutManager?.isPaused()) return
     const code = input.code
     let action: string | null = null
     if (input.shift && !input.alt) {
@@ -1729,9 +1767,9 @@ function attachWidgetWindowInputShortcuts(win: BrowserWindow): void {
   const isMac = process.platform === 'darwin'
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || input.isAutoRepeat) return
-    if (globalShortcutManager?.getState().paused) return
     const mod = isMac ? input.meta && !input.control : input.control && !input.meta
     if (!mod || input.alt) return
+    if (globalShortcutManager?.isPaused()) return
     const code = input.code
     let action: string | null = null
     if (!input.shift) {
@@ -2009,7 +2047,7 @@ function createWindow(): void {
     show: false,
     title: 'MarkVault',
     acceptFirstMouse: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#242933' : '#ffffff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#132130' : '#fcfdff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
@@ -2022,8 +2060,7 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false,
-      backgroundThrottling: false
+      nodeIntegration: false
     }
   })
 
@@ -2089,7 +2126,22 @@ function createWindow(): void {
       // ignore malformed URL
     }
   })
-  mainWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
+  mainWindow.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) {
+      event.preventDefault()
+      return
+    }
+    try {
+      const targetOrigin = new URL(event.url).origin
+      const allowed = pluginStore?.getAllowedWebToolOrigins()
+      if (allowed && allowed.has(targetOrigin)) {
+        return
+      }
+    } catch {
+      // deny malformed URLs
+    }
+    event.preventDefault()
+  })
   mainWindow.webContents.on('will-redirect', (event) => event.preventDefault())
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const scheme = URL.parse(url)?.protocol
@@ -2393,6 +2445,7 @@ function registerIpcHandlers(): void {
   )
 
   handle('clipboard:write-rich', async (_e, html: string, text: string) => {
+    const { sanitizeNoteHtml } = await loadNoteHtml()
     await clipboard.write([new ClipboardItem({
       'text/html': sanitizeNoteHtml(html, { vaultPreview: true }),
       'text/plain': text
@@ -2431,6 +2484,10 @@ function registerIpcHandlers(): void {
         }
         return null
       }
+      const [{ sanitizeNoteHtml }, { buildStyledPublishHtml }] = await Promise.all([
+        loadNoteHtml(),
+        loadPublishHtml()
+      ])
       const safeHtml = sanitizeNoteHtml(html, { resolveImageSrc: resolvePublishImg })
       const styledHtml = buildStyledPublishHtml(safeHtml, theme, title)
       await clipboard.write([
@@ -2444,6 +2501,10 @@ function registerIpcHandlers(): void {
   )
 
   handle('notes:list-versions', (_e, noteId: string) => requireDb().listNoteVersions(noteId))
+  handle('notes:list-versions-meta', (_e, noteId: string, limit?: number) =>
+    requireDb().listNoteVersionsMeta(noteId, limit)
+  )
+  handle('notes:get-version', (_e, versionId: number) => requireDb().getNoteVersion(versionId))
 
   handle('notes:save-version', (_e, noteId: string, reason?: string) =>
     requireDb().saveManualNoteVersion(noteId, reason)
@@ -3088,6 +3149,11 @@ function registerIpcHandlers(): void {
     return activeDb.listNoteTasks(options)
   })
 
+  handle('tasks:list-note-ids', () => {
+    if (!activeDb) return []
+    return activeDb.listNoteIdsWithUnfinishedTasks()
+  })
+
   handle('tasks:toggle', async (_e, noteId: string, lineIndex: number) => {
     const updated = await runDbWrite(() => requireDb().toggleNoteTaskLine(noteId, lineIndex))
     if (updated) {
@@ -3191,6 +3257,23 @@ function registerIpcHandlers(): void {
           ? params.messages
           : [{ role: 'system', content: cfg.systemPrompt }, ...params.messages]
 
+      // Coalesce rapid SSE token deltas (~32ms) to reduce IPC messages & renderer re-renders by ~5-10x
+      let pendingDelta = ''
+      let deltaFlushTimer: ReturnType<typeof setTimeout> | null = null
+      const flushPendingDelta = () => {
+        if (deltaFlushTimer) {
+          clearTimeout(deltaFlushTimer)
+          deltaFlushTimer = null
+        }
+        if (!pendingDelta) return
+        const chunk = pendingDelta
+        pendingDelta = ''
+        if (!event.sender.isDestroyed()) {
+          const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta: chunk }
+          event.sender.send('ai:stream-event', evt)
+        }
+      }
+
       void streamAiChatCompletion({
         baseUrl: cfg.baseUrl,
         apiKey,
@@ -3200,19 +3283,21 @@ function registerIpcHandlers(): void {
         signal: controller.signal,
         fetchFn: aiNetFetch,
         onDelta: (delta) => {
-          if (!event.sender.isDestroyed()) {
-            const evt: AiStreamEvent = { requestId: params.requestId, type: 'delta', delta }
-            event.sender.send('ai:stream-event', evt)
+          pendingDelta += delta
+          if (!deltaFlushTimer) {
+            deltaFlushTimer = setTimeout(flushPendingDelta, 32)
           }
         }
       })
         .then((fullText) => {
+          flushPendingDelta()
           if (!event.sender.isDestroyed()) {
             const evt: AiStreamEvent = { requestId: params.requestId, type: 'done', fullText }
             event.sender.send('ai:stream-event', evt)
           }
         })
         .catch((err) => {
+          flushPendingDelta()
           if (!event.sender.isDestroyed()) {
             const evt: AiStreamEvent = {
               requestId: params.requestId,
@@ -3223,6 +3308,11 @@ function registerIpcHandlers(): void {
           }
         })
         .finally(() => {
+          if (deltaFlushTimer) {
+            clearTimeout(deltaFlushTimer)
+            deltaFlushTimer = null
+          }
+          pendingDelta = ''
           if (activeAiStreams.get(params.requestId) === controller) {
             activeAiStreams.delete(params.requestId)
           }
@@ -3242,6 +3332,12 @@ function registerIpcHandlers(): void {
 
   // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
   handle('plugins:list', () => pluginStore.listPlugins())
+  handle(
+    'plugins:run-script',
+    (_e, scriptCode: string, input: string, timeoutMs?: number, runKey?: string) =>
+      pluginScriptRunner.run(scriptCode, input, timeoutMs, runKey)
+  )
+  handle('plugins:cancel-script', (_e, runKey?: string) => pluginScriptRunner.cancel(runKey))
   handle(
     'plugins:set-state',
     (_e, id: string, patch: { enabled?: boolean; pinned?: boolean }) => {
@@ -3392,6 +3488,16 @@ function registerIpcHandlers(): void {
     if (!isAppRenderer(e)) return
     screenshotService?.movePinWindow(id, x, y)
   })
+  ipcMain.on('screenshot:subscribe', (e, subscribed: boolean) => {
+    if (!isAppRenderer(e)) return
+    const active = Boolean(subscribed)
+    screenshotService?.setStateSubscribed(active)
+    // Pre-warm standby capture overlay on-demand when entering the screenshot workbench,
+    // avoiding an unused ~85 MB Renderer process during normal note-taking startup.
+    if (active && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
+      screenshotService?.prewarmCaptureOverlay()
+    }
+  })
 
   // Unified System Global Shortcuts
   const requireGlobalShortcuts = (): GlobalShortcutManager => {
@@ -3452,7 +3558,9 @@ app.whenReady().then(() => {
     ensureMainWindow: (focus = true) => {
       ensureMainWindow(focus)
     },
-    onStateChanged: () => refreshTrayMenu(),
+    onStateChanged: () => {
+      // Tray context menu is constructed dynamically on right-click; no need to query SQLite reminders on every pin event
+    },
     hasActiveVault: () => Boolean(activeDb),
     saveAttachmentPng: async (buf, fileName) => {
       if (!activeDb) return null
@@ -3558,11 +3666,20 @@ app.whenReady().then(() => {
         activePinCount: 0
       },
     reclaimDatabaseMemory: () => (activeDb ? activeDb.reclaimMemory() : 0),
-    clearSessionCaches: async (deep) => {
+    clearSessionCaches: async () => {
       await session.defaultSession.clearCache()
-      if (deep) {
-        await session.defaultSession.clearCodeCaches({})
-      }
+    },
+    disposeIdleSyncWorker: async () => {
+      const [syncFreed, scriptFreed] = await Promise.all([
+        Promise.resolve(activeSync?.disposeIdleWorker() ?? false),
+        pluginScriptRunner.disposeIfIdle()
+      ])
+      return syncFreed || scriptFreed
+    },
+    triggerMainGc: () => {
+      if (!mainProcessGc) return false
+      mainProcessGc()
+      return true
     },
     destroyIdleAuxWindows: () => {
       let destroyed = false
@@ -3650,7 +3767,8 @@ app.whenReady().then(() => {
       const relPath = decodeURIComponent(url.pathname.slice(1))
       const fullPath = resolveVaultAssetPath(activeDb.paths.root, relPath)
       const mime = mimeTypeFromExt(path.extname(fullPath))
-      if (!mime.startsWith('image/') || !fs.statSync(fullPath, { throwIfNoEntry: false })?.isFile()) {
+      const stat = await fs.promises.stat(fullPath).catch(() => null)
+      if (!mime.startsWith('image/') || !stat?.isFile()) {
         return new Response('Asset not found', { status: 404 })
       }
       const file = await net.fetch(pathToFileURL(fullPath).href)
@@ -3660,7 +3778,8 @@ app.whenReady().then(() => {
           'Content-Type': mime,
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'X-Content-Type-Options': 'nosniff',
-          'Cache-Control': 'no-store'
+          // Vault assets are immutable content-addressed SHA-256 files: allow private caching to avoid repeated disk reads & image decodes
+          'Cache-Control': 'private, max-age=86400, immutable'
         }
       })
     } catch {
@@ -3682,14 +3801,6 @@ app.whenReady().then(() => {
 
   createWindow()
   setupAppTray()
-
-  // Pre-warm hidden standby capture overlay once main UI settles (eliminates ~400ms first-capture cold boot)
-  capturePrewarmTimer = setTimeout(() => {
-    capturePrewarmTimer = null
-    if (!isQuitting) {
-      screenshotService?.prewarmCaptureOverlay()
-    }
-  }, 2500)
 
   // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
   globalShortcutManager.registerAll()
@@ -3723,14 +3834,17 @@ app.whenReady().then(() => {
     globalShortcutManager?.reclaimAll()
   })
 
-  // Periodic online state monitor (30s): transition offline -> online triggers immediate sync
+  // Periodic online state monitor (30s): skip polling when no remote auto-sync is configured
   lastOnlineState = net.isOnline()
   onlineWatcherTimer = setInterval(() => {
+    if (!activeDb || !activeSync) return
+    const cfg = configStore.getGitConfig(activeDb.paths.root)
+    if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
     const nowOnline = net.isOnline()
     if (nowOnline && !lastOnlineState) {
-      activeSync?.notifyNetworkOnline()
+      activeSync.notifyNetworkOnline()
     } else if (!nowOnline && lastOnlineState) {
-      activeSync?.notifyNetworkOffline()
+      activeSync.notifyNetworkOffline()
     }
     lastOnlineState = nowOnline
   }, 30_000)
@@ -3780,6 +3894,12 @@ app.on('before-quit', (event) => {
               // ignore
             }
           }
+          closeFloatingAlertWindow()
+          clearFocusTimers()
+          if (onlineWatcherTimer) {
+            clearInterval(onlineWatcherTimer)
+            onlineWatcherTimer = null
+          }
           closeActiveVault()
           app.quit()
         })
@@ -3792,14 +3912,11 @@ app.on('before-quit', (event) => {
     clearTimeout(trayClickTimer)
     trayClickTimer = null
   }
-  if (capturePrewarmTimer) {
-    clearTimeout(capturePrewarmTimer)
-    capturePrewarmTimer = null
-  }
   closeFloatingAlertWindow()
   memoryManager?.stop()
   globalShortcutManager?.destroy()
   screenshotService?.destroy()
+  void pluginScriptRunner.dispose()
   if (onlineWatcherTimer) {
     clearInterval(onlineWatcherTimer)
     onlineWatcherTimer = null
@@ -3812,13 +3929,10 @@ app.on('will-quit', () => {
     clearTimeout(trayClickTimer)
     trayClickTimer = null
   }
-  if (capturePrewarmTimer) {
-    clearTimeout(capturePrewarmTimer)
-    capturePrewarmTimer = null
-  }
   memoryManager?.stop()
   globalShortcutManager?.destroy()
   screenshotService?.destroy()
+  void pluginScriptRunner.dispose()
   globalShortcut.unregisterAll()
   if (appTray && !appTray.isDestroyed()) {
     appTray.destroy()

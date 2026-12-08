@@ -10,14 +10,13 @@ import { shortcut } from '../data/shortcuts'
 import { TagPill, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip, useConfirm } from '../ui'
-import { SyncStatusPill } from './SyncStatusPill'
 import { usePref } from '../utils/prefs'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 type NavRailProps = Pick<UnifiedSidebarProps,
-  'isMac' | 'tags' | 'stats' | 'syncStatus' | 'selection' | 'onSelectNav' |
+  'isMac' | 'tags' | 'stats' | 'selection' | 'onSelectNav' |
   'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'homeActive' | 'onOpenHome' | 'onSwitchVault' | 'onOpenVaultInOs' |
-  'onSyncNow' | 'onResumeSync' | 'onOpenSyncLogs' | 'onOpenHelp' |
+  'onOpenHelp' |
   'dueReminderCount' | 'pendingReminderCount' | 'onOpenDailyNote' |
   'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' | 'pinnedPlugins' |
   'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' | 'onOpenSettings' |
@@ -60,8 +59,8 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
 RailButton.displayName = 'RailButton'
 
 export const NavRail: React.FC<NavRailProps> = React.memo(({
-  isMac, tags, stats, syncStatus, selection, homeActive, onOpenHome, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
-  onSwitchVault, onOpenVaultInOs, onSyncNow, onResumeSync, onOpenSyncLogs, onOpenHelp,
+  isMac, tags, stats, selection, homeActive, onOpenHome, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
+  onSwitchVault, onOpenVaultInOs, onOpenHelp,
   dueReminderCount = 0, pendingReminderCount = 0, onOpenDailyNote, onOpenDailyHub,
   onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
   onToggleWidget, onOpenSettings, onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder
@@ -135,7 +134,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       <div className={`mv-rail-drag titlebar-drag ${isMac ? 'is-mac' : ''}`} />
       <div className="mv-rail-brand">
         <Tooltip label="MarkVault" side="right">
-          <span className="mv-rail-brand-mark" role="img" aria-label="MarkVault"><NotebookPen aria-hidden="true" /></span>
+          <span className="mv-rail-brand-mark mv-brand-mark" role="img" aria-label="MarkVault"><NotebookPen aria-hidden="true" /></span>
         </Tooltip>
         <span className="mv-rail-label mv-rail-wordmark">MarkVault</span>
         <IconButton
@@ -146,6 +145,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           aria-expanded={vaultMenuOpen}
           tooltipSide="right"
           className="titlebar-no-drag"
+          size="xs"
           onClick={() => setVaultMenuOpen((open) => !open)}
         >
           <FolderOpen strokeWidth={1.75} />
@@ -153,6 +153,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">
+          <span className="mv-rail-caption" aria-hidden="true">笔记</span>
           <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive} onClick={onOpenHome} />
           <RailButton icon={<LibraryBig />} label="全部笔记" active={!homeActive && selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
           <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
@@ -161,6 +162,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="日程与统计">
+          <span className="mv-rail-caption" aria-hidden="true">日程</span>
           {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut={shortcut('daily')} onClick={onOpenDailyNote} />}
           {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut={shortcut('reminders')} count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
           {onOpenTasks && <RailButton icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
@@ -168,6 +170,8 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="实用工具">
+          <span className="mv-rail-caption" aria-hidden="true">工具</span>
+          {onToggleWidget && <RailButton icon={<PictureInPicture2 />} label="桌面小工具" shortcut={shortcut('widget')} onClick={onToggleWidget} />}
           {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
             <RailButton
               icon={<Camera />}
@@ -199,12 +203,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" onClick={onOpenHelp} />}
         <RailButton icon={railLabels ? <PanelLeftClose /> : <PanelLeftOpen />} label={railLabels ? '收起导航文字' : '显示导航文字'} expanded={railLabels} onClick={() => setRailLabels(!railLabels)} />
         <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
-        {homeActive && (
-          <SyncStatusPill compact status={syncStatus} onSyncNow={onSyncNow} onResumeSync={onResumeSync}
-            onOpenConflicts={() => onSelectNav({ type: 'conflicts' })}
-            onOpenSyncSettings={issue => onOpenSettings('sync', issue)}
-            onOpenSyncLogs={() => onOpenSyncLogs ? onOpenSyncLogs() : onOpenSettings('sync', false)} />
-        )}
       </div>
       <span ref={indicatorRef} className="mv-rail-indicator" aria-hidden="true" />
 
@@ -220,7 +218,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={<PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5 shrink-0" />} label={rec.manifest.id === 'builtin.screenshot-pin' ? '管理截图与贴图' : rec.manifest.name} shortcut={rec.manifest.id === 'builtin.screenshot-pin' ? undefined : rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : rec.manifest.id)} />)}
           {onOpenPluginCenter && <MenuItem icon={<Puzzle className="w-4 h-4" />} label="插件中心" shortcut={shortcut('plugins')} onSelect={onOpenPluginCenter} />}
         </>}
-        {onToggleWidget && <><MenuSeparator /><MenuSection title="其他" /><MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut={shortcut('widget')} onSelect={onToggleWidget} /></>}
       </PortalMenu>
 
         {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}

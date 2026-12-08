@@ -72,8 +72,8 @@ const SORT_LABELS: Record<NoteSortBy, string> = {
   title: '按标题排序'
 }
 
-type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' | 'onResizeStart' | 'syncStatus' |
-  'onSwitchVault' | 'onOpenVaultInOs' | 'onSyncNow' | 'onResumeSync' | 'onOpenSyncLogs' |
+type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' | 'onResizeStart' |
+  'onSwitchVault' | 'onOpenVaultInOs' |
   'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' |
   'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
@@ -195,13 +195,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     useEffect(() => setMultiSelection(multi.clear()), [quickFilter])
     useEffect(() => {
       if (!visible) return
-      const update = () => setGroupDate(new Date().setHours(0, 0, 0, 0))
-      update()
-      const timer = window.setInterval(update, 60_000)
+      let timer: number | null = null
+      const update = () => {
+        if (!document.hidden) setGroupDate(new Date().setHours(0, 0, 0, 0))
+      }
+      const syncTimer = () => {
+        if (timer !== null) {
+          window.clearInterval(timer)
+          timer = null
+        }
+        if (document.hidden) return
+        update()
+        timer = window.setInterval(update, 60_000)
+      }
+      syncTimer()
       window.addEventListener('focus', update)
+      document.addEventListener('visibilitychange', syncTimer)
       return () => {
-        window.clearInterval(timer)
+        if (timer !== null) window.clearInterval(timer)
         window.removeEventListener('focus', update)
+        document.removeEventListener('visibilitychange', syncTimer)
       }
     }, [visible])
 
@@ -221,7 +234,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const folderHierarchy = useMemo(() => buildFolderHierarchy(folders), [folders])
 
-    // O(N) indexed tree data structures (always consistent, zero extra IPC)
+    // O(N) indexed tree data structures (skips full tree map & subtree recursion in flat-list views!)
     const {
       childrenByParent,
       notesByFolder,
@@ -230,12 +243,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       visibleOrderedNotes,
       visibleTreeItems
     } = useMemo(() => {
-      const folderIdSet = new Set(folders.map((f) => f.id))
       const nameMap = new Map<string, string>()
+      for (const f of folders) nameMap.set(f.id, f.name)
+
+      if (!isTreeView) {
+        const ordered: NoteSummary[] = []
+        for (const group of groupedNotes) ordered.push(...group.notes)
+        return {
+          childrenByParent: new Map<string | null, Folder[]>(),
+          notesByFolder: new Map<string | null, NoteSummary[]>(),
+          folderNameById: nameMap,
+          subtreeNoteCounts: new Map<string, number>(),
+          visibleOrderedNotes: ordered,
+          visibleTreeItems: [] as ReturnType<typeof buildVisibleTreeItems>
+        }
+      }
+
+      const folderIdSet = new Set(folders.map((f) => f.id))
       const childMap = new Map<string | null, Folder[]>()
 
       for (const f of folders) {
-        nameMap.set(f.id, f.name)
         const pid = f.parentId && folderIdSet.has(f.parentId) ? f.parentId : null
         const arr = childMap.get(pid)
         if (arr) arr.push(f)
@@ -265,29 +292,23 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
       // Exact top-to-bottom visible note order for keyboard ArrowUp/ArrowDown navigation
       const ordered: NoteSummary[] = []
-      if (isTreeView) {
-        const walk = (parentId: string | null) => {
-          for (const folder of childMap.get(parentId) ?? []) {
-            const isExp = expandedFolders[folder.id] ?? true
-            if (isExp) {
-              walk(folder.id)
-              for (const n of noteMap.get(folder.id) ?? []) {
-                ordered.push(n)
-              }
+      const walk = (parentId: string | null) => {
+        for (const folder of childMap.get(parentId) ?? []) {
+          const isExp = expandedFolders[folder.id] ?? true
+          if (isExp) {
+            walk(folder.id)
+            for (const n of noteMap.get(folder.id) ?? []) {
+              ordered.push(n)
             }
           }
         }
-        walk(null)
-        for (const n of noteMap.get(null) ?? []) {
-          ordered.push(n)
-        }
-      } else {
-        for (const group of groupedNotes) ordered.push(...group.notes)
+      }
+      walk(null)
+      for (const n of noteMap.get(null) ?? []) {
+        ordered.push(n)
       }
 
-      const treeItems = isTreeView
-        ? buildVisibleTreeItems(childMap, noteMap, expandedFolders)
-        : []
+      const treeItems = buildVisibleTreeItems(childMap, noteMap, expandedFolders)
 
       return {
         childrenByParent: childMap,
@@ -821,7 +842,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
                 {selection.type === 'tree' ? '文件目录' : title}
-                <span className="mv-list-count"> · {displayedNotes.length}</span>
+                <span className="mv-list-count"> {displayedNotes.length}</span>
               </h2>
               <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
                 <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
@@ -834,7 +855,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </IconButton>
             </div>
             <div className="mv-list-search-wrap">
-              <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-sm">
+              <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-md">
                 <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
                 <input
                   type="text"
@@ -863,12 +884,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       onFocusEditor()
                     }
                   }}
-                  placeholder="搜索笔记、标签…"
+                  placeholder="筛选当前列表…"
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">
                   {filterText && <IconButton size="xs" type="button" label="清除搜索" onClick={() => onFilterTextChange('')}><X className="w-3.5 h-3.5" /></IconButton>}
-                  <IconButton size="xs" type="button" label="打开全库搜索" onClick={onOpenGlobalSearch}><Kbd keys={shortcut('search')} isMac={isMac} /></IconButton>
+                  <IconButton size="xs" type="button" label="打开全库搜索" className="mv-list-global-search" onClick={onOpenGlobalSearch}><Kbd keys={shortcut('search')} isMac={isMac} /></IconButton>
                 </div>
               </div>
             </div>

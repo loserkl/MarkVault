@@ -49,6 +49,9 @@ export default defineConfig({
             if (norm.includes('/node_modules/@tiptap/') || norm.includes('/node_modules/prosemirror-')) {
               return 'vendor-tiptap'
             }
+            if (norm.includes('/node_modules/lowlight/') || norm.includes('/node_modules/highlight.js/')) {
+              return 'vendor-highlight'
+            }
             if (norm.includes('/node_modules/@codemirror/') || norm.includes('/node_modules/@lezer/')) {
               return 'vendor-codemirror'
             }
@@ -88,6 +91,7 @@ export default defineConfig({
               "img-src 'self' vault-asset: capture-frame: data: blob: http: https:",
               "font-src 'self' data:",
               "connect-src 'self' capture-frame:",
+              "frame-src https: http://localhost:* http://127.0.0.1:*",
               "base-uri 'none'",
               "form-action 'none'"
             ].join('; ')

@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
-import { execFile } from 'child_process'
+import { execFile, spawn } from 'child_process'
 import { promisify } from 'util'
 import Database from 'better-sqlite3'
 import type {
@@ -80,6 +80,86 @@ export async function runGit(
           : String(err)
     throw new Error(sanitizeSecretText(raw, opts.token))
   }
+}
+
+/**
+ * Streams `git show <refPath>` directly to a file on disk (~64 KB pipe buffer)
+ * instead of loading the entire data/notes.sqlite blob (up to 256 MB) into Node heap.
+ */
+async function streamGitStdoutToFile(
+  args: string[],
+  outPath: string,
+  opts: GitExecOptions
+): Promise<boolean> {
+  const gitBin = opts.gitBin?.trim() || 'git'
+  return new Promise<boolean>((resolve) => {
+    const child = spawn(gitBin, [...gitSafetyArgs, ...args], {
+      cwd: opts.cwd,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LC_ALL: 'C'
+      }
+    })
+    let bytesWritten = 0
+    let settled = false
+    const out = fs.createWriteStream(outPath)
+    const timeout = setTimeout(() => {
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // ignore
+      }
+      finish(false)
+    }, opts.timeoutMs ?? 30000)
+
+    const finish = (ok: boolean) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timeout)
+      if (!ok) {
+        try {
+          out.destroy()
+          if (fs.existsSync(outPath)) fs.unlinkSync(outPath)
+        } catch {
+          // ignore
+        }
+      }
+      resolve(ok)
+    }
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      bytesWritten += chunk.length
+    })
+    child.stdout.pipe(out)
+    child.on('error', () => finish(false))
+    out.on('error', () => {
+      try {
+        child.kill('SIGTERM')
+      } catch {
+        // ignore
+      }
+      finish(false)
+    })
+
+    let childExitCode: number | null = null
+    let streamFinished = false
+    const tryComplete = () => {
+      if (childExitCode !== null && streamFinished) {
+        finish(childExitCode === 0 && bytesWritten > 0)
+      }
+    }
+    child.on('close', (code) => {
+      childExitCode = code ?? 1
+      tryComplete()
+    })
+    out.on('finish', () => {
+      streamFinished = true
+      tryComplete()
+    })
+  })
 }
 
 export async function runGitBuffer(args: string[], opts: GitExecOptions): Promise<Buffer> {
@@ -286,6 +366,9 @@ export class SyncPipeline {
    * - Remove stale `.git/index.lock` older than `staleLockMs` (default 10m)
    * - Ensure repo initialized, user.name/email, .gitignore, origin remote
    */
+  private preflightCacheKey: string | null = null
+  private cachedBranchName: string | null = null
+
   public async preflight(cfg: GitConfig, token: string): Promise<string> {
     this.deps.db.assertSafeVaultLayout()
     const remoteUrl = validateGitRemoteUrl(cfg.remoteUrl)
@@ -293,7 +376,10 @@ export class SyncPipeline {
     const gitDir = path.join(this.deps.db.paths.root, '.git')
     const branch = cfg.branch.trim() || 'main'
 
-    if (!fs.existsSync(gitDir)) {
+    const gitExists = fs.existsSync(gitDir)
+    if (!gitExists) {
+      this.preflightCacheKey = null
+      this.cachedBranchName = null
       await runGit(['init', '-b', branch], opts)
     } else {
       // Remove stale index.lock left behind by a killed git process
@@ -314,10 +400,21 @@ export class SyncPipeline {
       // Abort any residual incomplete merge (e.g. crash/quit during merge)
       const mergeHead = path.join(gitDir, 'MERGE_HEAD')
       if (fs.existsSync(mergeHead)) {
+        this.preflightCacheKey = null
         await runGit(['merge', '--abort'], opts).catch(async () => {
           await runGit(['reset', '--merge'], opts).catch(() => {})
         })
       }
+    }
+
+    const indexStat = fs.statSync(path.join(gitDir, 'index'), { throwIfNoEntry: false })
+    const headStat = fs.statSync(path.join(gitDir, 'HEAD'), { throwIfNoEntry: false })
+    const cacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${indexStat?.mtimeMs ?? 0}\0${headStat?.mtimeMs ?? 0}`
+    if (gitExists && this.preflightCacheKey === cacheKey && this.cachedBranchName) {
+      if (!fs.existsSync(this.deps.db.paths.gitignore)) {
+        fs.writeFileSync(this.deps.db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
+      }
+      return this.cachedBranchName
     }
 
     const tracked = await runGit(['ls-files', '-z'], opts)
@@ -345,7 +442,12 @@ export class SyncPipeline {
       }
     }
 
-    return await this.getCurrentBranchName(opts, branch)
+    const resolvedBranch = await this.getCurrentBranchName(opts, branch)
+    const postIdx = fs.statSync(path.join(gitDir, 'index'), { throwIfNoEntry: false })
+    const postHead = fs.statSync(path.join(gitDir, 'HEAD'), { throwIfNoEntry: false })
+    this.preflightCacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${postIdx?.mtimeMs ?? 0}\0${postHead?.mtimeMs ?? 0}`
+    this.cachedBranchName = resolvedBranch
+    return resolvedBranch
   }
 
   public async getAheadBehind(cfg: GitConfig, token: string): Promise<{ ahead: number; behind: number }> {
@@ -503,10 +605,7 @@ export class SyncPipeline {
 
   private async tryExtractGitBlob(refPath: string, outPath: string, opts: GitExecOptions): Promise<boolean> {
     try {
-      const buf = await runGitBuffer(['show', refPath], opts)
-      if (!buf || buf.length === 0) return false
-      fs.writeFileSync(outPath, buf)
-      return true
+      return await streamGitStdoutToFile(['show', refPath], outPath, opts)
     } catch {
       return false
     }
@@ -880,7 +979,7 @@ export class SyncPipeline {
           if (!finalCheck.ok) {
             throw new SyncIntegrityError(`最终合并结果完整性校验失败: ${finalCheck.detail}`)
           }
-          const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync')
+          const swapRes = db.swapWorkingDatabaseFromFile(chosenFinalPath, 'pre-sync', { skipVerify: true })
           changedNoteIds = swapRes.changedNoteIds
           swappedVersion = db.getDataVersion()
           // Mark snapshot DIRTY until Git tree + data/notes.sqlite are finalized below.

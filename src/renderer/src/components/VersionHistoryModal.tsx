@@ -16,6 +16,9 @@ interface VersionHistoryModalProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
+type VersionMetaItem = Omit<NoteVersion, 'contentMd'> & { contentMd?: string }
+const DIFF_PAGE_SIZE = 400
+
 export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   open,
   noteId,
@@ -27,22 +30,30 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   onToast
 }) => {
   const confirm = useConfirm()
-  const [versions, setVersions] = useState<NoteVersion[]>([])
+  const [versions, setVersions] = useState<VersionMetaItem[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
+  const [selectedFull, setSelectedFull] = useState<NoteVersion | null>(null)
+  const [loadingVersion, setLoadingVersion] = useState(false)
+  const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_SIZE)
   const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
   const [loading, setLoading] = useState(false)
   const [restoring, setRestoring] = useState(false)
   const [snapshotting, setSnapshotting] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
   const loadSeq = useRef(0)
+  const versionDetailSeq = useRef(0)
 
   const loadVersions = useCallback(async () => {
     if (!noteId) return
     const seq = ++loadSeq.current
     setLoading(true)
     setLoadFailed(false)
+    setSelectedFull(null)
     try {
-      const list = await window.api.listNoteVersions(noteId)
+      // Load lightweight version metadata (<10 KB IPC) instead of all 50 full content_md snapshots (10-30 MB)
+      const list = window.api.listNoteVersionsMeta
+        ? await window.api.listNoteVersionsMeta(noteId)
+        : await window.api.listNoteVersions(noteId)
       if (loadSeq.current !== seq) return
       setVersions(list)
       setSelectedId(list[0]?.id ?? null)
@@ -57,19 +68,63 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
     if (open && noteId) {
       void loadVersions()
     }
-    return () => { loadSeq.current++ }
+    return () => {
+      loadSeq.current++
+      versionDetailSeq.current++
+    }
   }, [open, noteId, loadVersions])
 
-  const selected = !loading && !loadFailed
+  const selectedMeta = !loading && !loadFailed
     ? versions.find((v) => v.noteId === noteId && v.id === selectedId) ?? null
     : null
+
+  // Fetch full contentMd lazily ONLY for the currently selected snapshot
+  useEffect(() => {
+    if (!open || !selectedMeta) {
+      setSelectedFull(null)
+      setLoadingVersion(false)
+      return
+    }
+    if (selectedMeta.contentMd !== undefined) {
+      setSelectedFull(selectedMeta as NoteVersion)
+      setLoadingVersion(false)
+      return
+    }
+    const seq = ++versionDetailSeq.current
+    setLoadingVersion(true)
+    setSelectedFull(null)
+    void window.api
+      .getNoteVersion(selectedMeta.id)
+      .then((detail) => {
+        if (versionDetailSeq.current === seq) {
+          setSelectedFull(detail)
+          setLoadingVersion(false)
+        }
+      })
+      .catch(() => {
+        if (versionDetailSeq.current === seq) {
+          setSelectedFull(null)
+          setLoadingVersion(false)
+        }
+      })
+  }, [open, selectedMeta])
+
+  useEffect(() => {
+    setDiffRenderLimit(DIFF_PAGE_SIZE)
+  }, [selectedId, viewMode])
+
+  const selected = selectedMeta
+  const selectedContentMd =
+    selectedFull && selectedFull.id === selectedMeta?.id
+      ? selectedFull.contentMd
+      : selectedMeta?.contentMd
   const canDiff = currentContentMd !== undefined
   const activeMode: 'diff' | 'snapshot' = canDiff ? viewMode : 'snapshot'
 
   const diffResult = useMemo(() => {
-    if (!selected || !canDiff || activeMode !== 'diff') return null
-    return computeVersionDiff(selected.contentMd, currentContentMd || '')
-  }, [selected, canDiff, activeMode, currentContentMd])
+    if (!selected || selectedContentMd === undefined || !canDiff || activeMode !== 'diff') return null
+    return computeVersionDiff(selectedContentMd, currentContentMd || '')
+  }, [selected, selectedContentMd, canDiff, activeMode, currentContentMd])
 
   const handleSaveManual = async () => {
     if (!noteId || snapshotting || restoring) return
@@ -86,7 +141,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
     }
   }
 
-  const handleRestore = async (ver: NoteVersion) => {
+  const handleRestore = async (ver: VersionMetaItem) => {
     if (!noteId || restoring || snapshotting || ver.noteId !== noteId) return
     const ok = await confirm({
       title: '恢复此历史版本？',
@@ -245,12 +300,14 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
               )}
 
               <div className="flex-1 overflow-y-auto mv-thin-scroll">
-                {activeMode === 'diff' && diffResult ? (
+                {loadingVersion ? (
+                  <div className="p-8 text-center text-footnote text-secondary">正在加载版本内容…</div>
+                ) : activeMode === 'diff' && diffResult ? (
                   diffResult.rows.length === 0 ? (
                     <div className="p-8 text-center text-footnote text-tertiary">（空白内容）</div>
                   ) : (
                     <div className="py-2 font-mono text-body leading-[1.68] select-text">
-                      {diffResult.rows.map((row, idx) => {
+                      {diffResult.rows.slice(0, diffRenderLimit).map((row, idx) => {
                         const rowCls =
                           row.kind === 'added'
                             ? 'bg-success-soft/75 text-primary'
@@ -284,12 +341,23 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                           </div>
                         )
                       })}
+                      {diffResult.rows.length > diffRenderLimit && (
+                        <div className="px-4 py-3 flex justify-center">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setDiffRenderLimit((n) => n + DIFF_PAGE_SIZE)}
+                          >
+                            加载更多对比行（已显示 {diffRenderLimit} / {diffResult.rows.length} 行）
+                          </Button>
+                        </div>
+                      )}
                     </div>
                   )
                 ) : (
                   <div className="p-5">
                     <pre className="text-footnote font-mono leading-relaxed text-primary whitespace-pre-wrap break-words select-text">
-                      {selected.contentMd || '（空白内容）'}
+                      {selectedContentMd || '（空白内容）'}
                     </pre>
                   </div>
                 )}

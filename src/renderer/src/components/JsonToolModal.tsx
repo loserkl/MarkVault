@@ -1,6 +1,6 @@
 import { TabCloseButton } from '../ui'
 import { Checkbox } from '../ui'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDownAZ,
@@ -423,32 +423,49 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     return () => persistTabsNow(tabStateRef.current)
   }, [persistTabsNow])
 
+  const splitRatioRef = useRef(splitRatio)
+  splitRatioRef.current = splitRatio
+
   useEffect(() => {
     try {
       localStorage.setItem(INDENT_STORAGE_KEY, String(indent))
       localStorage.setItem(LAYOUT_STORAGE_KEY, layout)
       localStorage.setItem(WRAP_STORAGE_KEY, wrapLines ? '1' : '0')
-      localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, String(Math.round(splitRatio)))
     } catch {
       // ignore
     }
-  }, [indent, layout, wrapLines, splitRatio])
+  }, [indent, layout, wrapLines])
 
-  // Smooth draggable split divider between JSON Source and Visual Node Tree
+  // Smooth rAF-throttled draggable split divider; persist splitRatio once on mouseup (zero 120 Hz localStorage writes!)
   useEffect(() => {
     if (!draggingSplit) return
     const prevCursor = document.body.style.cursor
     document.body.style.cursor = 'col-resize'
+    let rafId = 0
+    let pendingClientX = 0
     const onMove = (e: MouseEvent) => {
-      const box = splitContainerRef.current?.getBoundingClientRect()
-      if (!box || box.width <= 0) return
-      const pct = ((e.clientX - box.left) / box.width) * 100
-      setSplitRatio(Math.max(24, Math.min(76, pct)))
+      pendingClientX = e.clientX
+      if (rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        const box = splitContainerRef.current?.getBoundingClientRect()
+        if (!box || box.width <= 0) return
+        const pct = ((pendingClientX - box.left) / box.width) * 100
+        setSplitRatio(Math.max(24, Math.min(76, pct)))
+      })
     }
-    const onUp = () => setDraggingSplit(false)
+    const onUp = () => {
+      setDraggingSplit(false)
+      try {
+        localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, String(Math.round(splitRatioRef.current)))
+      } catch {
+        // ignore
+      }
+    }
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
     return () => {
+      if (rafId) cancelAnimationFrame(rafId)
       document.body.style.cursor = prevCursor
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
@@ -502,7 +519,8 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     setSourceFindIdx(0)
   }, [sourceFindQuery, activeTabId])
 
-  const parsed = useMemo(() => parseJsonWithDiagnostics(rawText), [rawText])
+  const deferredRawText = useDeferredValue(rawText)
+  const parsed = useMemo(() => parseJsonWithDiagnostics(deferredRawText), [deferredRawText])
 
   // Cached per-tab validation status so typing in the active tab never re-parses inactive tabs
   const tabStatusById = useMemo(() => {
@@ -535,10 +553,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     return result
   }, [tabs, activeTab.id, parsed.ok])
 
-  // Reset pagination when switching tabs, searching, or parsed root changes significantly
+  // Reset pagination when switching tabs or changing tree filter (not on every typed character)
   useEffect(() => {
     setRenderLimit(TREE_RENDER_PAGE_SIZE)
-  }, [activeTabId, treeSearch, filterMatchesOnly, rawText.length])
+  }, [activeTabId, treeSearch, filterMatchesOnly])
 
   const handleSelectTab = useCallback((id: string) => {
     setTabState((prev) => (prev.activeTabId === id ? prev : { ...prev, activeTabId: id }))
@@ -606,18 +624,17 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   }, [])
 
   const commitRenameTab = useCallback(() => {
-    setRenamingTab((curr) => {
-      if (!curr) return null
-      const nextName = curr.draft.trim()
-      if (nextName) {
-        setTabState((prev) => ({
-          ...prev,
-          tabs: renameJsonTab(prev.tabs, curr.id, nextName)
-        }))
-      }
-      return null
-    })
-  }, [])
+    const curr = renamingTab
+    setRenamingTab(null)
+    if (!curr) return
+    const nextName = curr.draft.trim()
+    if (nextName) {
+      setTabState((prev) => ({
+        ...prev,
+        tabs: renameJsonTab(prev.tabs, curr.id, nextName)
+      }))
+    }
+  }, [renamingTab])
 
   // Modal-scoped multi-tab keyboard shortcuts (capture phase so ⌘W/⌘T never leak to note tabs underneath)
   useEffect(() => {
@@ -698,12 +715,30 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           autoCollapsed = Array.from(collectCollapsibleIdsByDepth(diag.value, 2))
         }
       }
-      updateActiveTab((tab) => ({
-        ...tab,
-        rawText: next,
-        history: tab.rawText !== next ? [...tab.history.slice(-24), tab.rawText] : tab.history,
-        collapsedIds: autoCollapsed ?? tab.collapsedIds
-      }))
+      updateActiveTab((tab) => {
+        if (tab.rawText === next) {
+          return autoCollapsed ? { ...tab, collapsedIds: autoCollapsed } : tab
+        }
+        // Cap per-tab undo history to both 24 entries AND 4 MB total chars so multi-tab sessions never bloat heap
+        const nextHistory = [...tab.history.slice(-23), tab.rawText]
+        let totalChars = 0
+        let keepFrom = nextHistory.length - 1
+        while (keepFrom >= 0) {
+          totalChars += nextHistory[keepFrom].length
+          if (keepFrom < nextHistory.length - 1 && totalChars > 4 * 1024 * 1024) {
+            keepFrom++
+            break
+          }
+          keepFrom--
+        }
+        const trimmedHistory = keepFrom > 0 ? nextHistory.slice(keepFrom) : nextHistory
+        return {
+          ...tab,
+          rawText: next,
+          history: trimmedHistory,
+          collapsedIds: autoCollapsed ?? tab.collapsedIds
+        }
+      })
     },
     [updateActiveTab]
   )

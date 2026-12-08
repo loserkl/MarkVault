@@ -7,7 +7,6 @@ import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { getPref, rememberPrefItem } from '../utils/prefs'
-import { hasUnfinishedTask } from '../utils/markdownTasks'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
 import { EmptyState, IconButton, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
@@ -189,25 +188,12 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (!open || !noteSearch) return
     const timer = window.setTimeout(async () => {
       try {
-        const [results, tasks] = await Promise.all([
+        const [results, taskNoteIds] = await Promise.all([
           parsed.text ? window.api.searchNotes(parsed.text) : window.api.listNotes({}).then((notes) => notes.map((note) => ({ note, snippet: note.summary }))),
-          parsed.flags.has('task') ? window.api.listNoteTasks({ includeDone: false, limit: 500 }) : Promise.resolve([])
+          parsed.flags.has('task') ? window.api.listTaskNoteIds() : Promise.resolve([])
         ])
         if (sequence.current !== request) return
-        const taskIds = new Set(tasks.filter((task) => !task.checked).map((task) => task.noteId))
-        if (parsed.flags.has('task')) {
-          const otherFilters = { ...parsed, flags: new Set([...parsed.flags].filter((flag) => flag !== 'task')) }
-          const candidates = results.filter(({ note }) => !taskIds.has(note.id) && matchNoteFilters(note, otherFilters, folders))
-          // The aggregate task IPC caps the number of scanned notes. Check the remaining
-          // candidates in bounded batches to keep the is:task filter correct in large vaults.
-          for (let index = 0; index < candidates.length; index += 20) {
-            if (sequence.current !== request) return
-            await Promise.all(candidates.slice(index, index + 20).map(async ({ note }) => {
-              const full = await window.api.getNote(note.id)
-              if (full && hasUnfinishedTask(full.contentMd)) taskIds.add(note.id)
-            }))
-          }
-        }
+        const taskIds = new Set(taskNoteIds)
         if (sequence.current === request) setSearch({ query: queryKey, results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)), failed: false })
       } catch {
         if (sequence.current === request) setSearch({ query: queryKey, results: [], failed: true })

@@ -92,11 +92,15 @@ function splitRawItems(
   }
 
   const lines = normalized.split('\n')
-  // Detect multi-column TSV pasted directly from Excel / Numbers / WPS
+  // Detect multi-column TSV pasted directly from Excel / Numbers / WPS via zero-allocation indexOf scan
   let detectedColumns = 1
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (!line || line.indexOf('\t') < 0) continue
     if (!line.trim()) continue
-    const cols = line.split('\t').length
+    let cols = 1
+    let pos = -1
+    while ((pos = line.indexOf('\t', pos + 1)) !== -1) cols++
     if (cols > detectedColumns) detectedColumns = cols
   }
 

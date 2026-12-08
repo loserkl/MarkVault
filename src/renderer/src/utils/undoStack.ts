@@ -17,6 +17,14 @@ export class UndoStack {
     this.entries = []
   }
 
+  /** Evict expired undo closures so captured objects can be GC'd promptly on memory trim. */
+  pruneExpired(): void {
+    const now = Date.now()
+    if (this.entries.some((item) => item.expiresAt <= now)) {
+      this.entries = this.entries.filter((item) => item.expiresAt > now)
+    }
+  }
+
   async undo(entry?: UndoEntry): Promise<boolean> {
     if (this.running) return false
     this.entries = this.entries.filter((item) => item.expiresAt > Date.now())

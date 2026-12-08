@@ -622,6 +622,7 @@ export interface PinnedScreenshotUpdate extends PinnedScreenshotSummary {
 export interface ScreenshotHistoryItem {
   id: string
   dataUrl: string
+  thumbnailDataUrl?: string
   width: number
   height: number
   createdAt: number

@@ -440,18 +440,39 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       setAiConfig(cfg)
     })
 
+    let bufferedDelta = ''
+    let bufferedTargetId: string | null = null
+    let deltaRafId: number | null = null
+
+    const flushDelta = () => {
+      if (deltaRafId !== null) {
+        cancelAnimationFrame(deltaRafId)
+        deltaRafId = null
+      }
+      if (!bufferedDelta || !bufferedTargetId) return
+      const chunk = bufferedDelta
+      const targetId = bufferedTargetId
+      bufferedDelta = ''
+      setMessages((prev) =>
+        prev.map((m) => (m.id === targetId ? { ...m, content: m.content + chunk } : m))
+      )
+    }
+
     const unsubStream = window.api.onAiStreamEvent((ev: AiStreamEvent) => {
       if (ev.requestId !== activeReqIdRef.current) return
       const targetMsgId = activeAssistantIdRef.current
       if (!targetMsgId) return
 
       if (ev.type === 'delta' && ev.delta) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === targetMsgId ? { ...m, content: m.content + ev.delta } : m))
-        )
+        bufferedTargetId = targetMsgId
+        bufferedDelta += ev.delta
+        if (deltaRafId === null) {
+          deltaRafId = requestAnimationFrame(flushDelta)
+        }
       } else if (ev.type === 'done') {
-        setMessages((prev) =>
-          prev.map((m) =>
+        flushDelta()
+        setMessages((prev) => {
+          const next = prev.map((m) =>
             m.id === targetMsgId
               ? {
                   ...m,
@@ -460,11 +481,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 }
               : m
           )
-        )
+          // Cap retained chat history to 60 messages to bound memory over long sessions
+          return next.length > 60 ? next.slice(-60) : next
+        })
         activeReqIdRef.current = null
         activeAssistantIdRef.current = null
         setStreamingReqId(null)
       } else if (ev.type === 'error') {
+        flushDelta()
         setMessages((prev) =>
           prev.map((m) =>
             m.id === targetMsgId
@@ -486,6 +510,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     })
 
     return () => {
+      if (deltaRafId !== null) cancelAnimationFrame(deltaRafId)
+      bufferedDelta = ''
       unsubCfg()
       unsubStream()
       if (activeReqIdRef.current) {
@@ -762,7 +788,8 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }
 
   const canInsert = Boolean(note && !note.isDeleted)
-  const noteBodyLength = note?.contentMd.trim().length || 0
+  // Avoid copying full note.contentMd via .trim() on every autosave render
+  const noteBodyLength = note?.contentMd.length || 0
   const isContextTruncated = !activeSelection && includeNoteContext && noteBodyLength > MAX_NOTE_CONTEXT_CHARS
   const lastAssistantId = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {

@@ -47,22 +47,40 @@ import type { SlashRecipe } from './editor/slashCommands'
 import { InspectorPanel } from './editor/InspectorPanel'
 import { EditorFooter } from './editor/EditorFooter'
 import { commitFocusedNodeViewDraft } from './editor/nodeViewDraft'
-import {
-  EMPTY_FORMAT_STATE,
-  RichMarkdownEditor,
-  type ActiveFormatState,
-  type RichEditorHandle,
-  type SelectionAiPayload,
-  type SelectionPluginPayload,
-  type TableEditRequest
+import type {
+  ActiveFormatState,
+  RichEditorHandle,
+  SelectionAiPayload,
+  SelectionPluginPayload,
+  TableEditRequest
 } from './editor/RichMarkdownEditor'
 import type { SelectionPluginOption } from './editor/SelectionBubble'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
+
+const EMPTY_FORMAT_STATE: ActiveFormatState = {
+  h1: false,
+  h2: false,
+  h3: false,
+  bold: false,
+  italic: false,
+  underline: false,
+  highlight: false,
+  strike: false,
+  code: false,
+  blockquote: false,
+  bulletList: false,
+  orderedList: false,
+  taskList: false
+}
 
 const codeCopyTimers = new WeakMap<HTMLButtonElement, number>()
 import type { PreviewPaneHandle } from './editor/PreviewPane'
 import type { AiSelectionContext } from './AiAssistantPanel'
 
+// Lazy-load Tiptap / lowlight RichMarkdownEditor so WelcomeScreen, HomeDashboard & Split-only sessions skip ~750 KB JS!
+const RichMarkdownEditor = lazy(() =>
+  import('./editor/RichMarkdownEditor').then((m) => ({ default: m.RichMarkdownEditor }))
+)
 const SplitCodeEditor = lazy(() => import('./editor/SplitCodeEditor'))
 const PreviewPane = lazy(() => import('./editor/PreviewPane'))
 const AiAssistantPanel = lazy(() => import('./AiAssistantPanel'))
@@ -214,8 +232,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const showOutline = inspectorOpen && inspectorTab === 'outline'
   const [outlineEverOpened, setOutlineEverOpened] = useState(inspectorOpen)
   const [storedWidth, setOutlineWidth] = usePref('inspectorWidth')
-  const outlineWidth = inspectorTab === 'ai' && localStorage.getItem('mv:inspectorWidth') === null ? 360 : storedWidth
+  const [hasCustomWidth, setHasCustomWidth] = useState(
+    () => localStorage.getItem('mv:inspectorWidth') !== null
+  )
+  const [dragOutlineWidth, setDragOutlineWidth] = useState<number | null>(null)
+  const outlineWidth = dragOutlineWidth ?? (inspectorTab === 'ai' && !hasCustomWidth ? 360 : storedWidth)
   const [draggingOutline, setDraggingOutline] = useState(false)
+  const noteRef = useRef(note)
+  noteRef.current = note
   const outlineDragRef = useRef<{ startX: number; startWidth: number }>({
     startX: 0,
     startWidth: 260
@@ -240,7 +264,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   if (lightboxSrc) lastLightboxSrcRef.current = lightboxSrc
   const [tableModal, setTableModal] = useState<{ noteId: string; edit?: TableEditRequest } | null>(null)
   const tableModalOpen = !!tableModal && tableModal.noteId === note?.id && !note.isDeleted
-  const openTableModal = () => { if (note && !note.isDeleted) setTableModal({ noteId: note.id }) }
+  const openTableModal = useCallback(() => {
+    const cur = noteRef.current
+    if (cur && !cur.isDeleted) setTableModal({ noteId: cur.id })
+  }, [])
   useEffect(() => {
     setTableModal((current) => current?.noteId === note?.id ? current : null)
   }, [note?.id])
@@ -348,17 +375,31 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const handlePluginWithSelection = useCallback(
     (source: 'rich' | 'split', payload: SelectionPluginPayload) => {
-      if (!note || note.isDeleted) return
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted) return
       onOpenPluginWithSelection?.(payload.pluginId, {
-        noteId: note.id,
+        noteId: cur.id,
         source,
         text: payload.text,
         from: payload.from,
         to: payload.to
       })
     },
-    [note, onOpenPluginWithSelection]
+    [onOpenPluginWithSelection]
   )
+  const handleRichPluginWithSelection = useCallback(
+    (payload: SelectionPluginPayload) => handlePluginWithSelection('rich', payload),
+    [handlePluginWithSelection]
+  )
+  const handleSplitPluginWithSelection = useCallback(
+    (payload: SelectionPluginPayload) => handlePluginWithSelection('split', payload),
+    [handlePluginWithSelection]
+  )
+  const handleOpenWikiLinkCb = useCallback((title: string) => void onOpenWikiLink(title), [onOpenWikiLink])
+  const handleEditTable = useCallback((edit: TableEditRequest) => {
+    const cur = noteRef.current
+    if (cur) setTableModal({ noteId: cur.id, edit })
+  }, [])
 
   useEffect(() => {
     if (!editorHandleRef) return
@@ -549,7 +590,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
-          setOutlineWidth(pendingWidth)
+          // Update local visual state only during drag; persist to localStorage ONCE on mouseup (zero 60 Hz sync I/O!)
+          setDragOutlineWidth(pendingWidth)
         })
       }
     }
@@ -558,6 +600,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         cancelAnimationFrame(rafId)
         rafId = null
       }
+      setDragOutlineWidth(null)
+      setHasCustomWidth(true)
       setOutlineWidth(pendingWidth)
       setDraggingOutline(false)
     }
@@ -741,11 +785,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const handleAskAiWithSelection = useCallback(
     (source: 'rich' | 'split', payload: SelectionAiPayload) => {
-      if (!note) return
+      const cur = noteRef.current
+      if (!cur) return
       aiSelectionSeqRef.current += 1
       setAiSelectionRequest({
         id: aiSelectionSeqRef.current,
-        noteId: note.id,
+        noteId: cur.id,
         source,
         action: payload.action,
         text: payload.text,
@@ -759,8 +804,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         onToggleAiPanel?.()
       }
     },
-    [note, onOpenAiPanel, onToggleAiPanel, showAiPanel]
+    [onOpenAiPanel, onToggleAiPanel, showAiPanel]
   )
+  const handleRichAskAiWithSelection = useCallback(
+    (payload: SelectionAiPayload) => handleAskAiWithSelection('rich', payload),
+    [handleAskAiWithSelection]
+  )
+  const handleSplitAskAiWithSelection = useCallback(
+    (payload: SelectionAiPayload) => handleAskAiWithSelection('split', payload),
+    [handleAskAiWithSelection]
+  )
+  const handlePickImageRich = useCallback(() => void handlePickImage(), [handlePickImage])
 
   const handleReplaceSelectionFromAi = useCallback(
     (
@@ -832,7 +886,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   if (!note) {
     if (emptyView) {
-      return <main className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</main>
+      return <div className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</div>
     }
     return (
       <main className={`${documentShellClass} flex mv-ambient-hero`}>
@@ -1292,37 +1346,37 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
             {viewMode === 'edit' && (
-              <RichMarkdownEditor
-                ref={richRef}
-                note={note}
-                isDark={isDark}
-                showFormatBar={showFormatBar}
-                toolbar={formatBar}
-                heading={documentHeading}
-                typewriterMode={typewriterMode}
-                paragraphFocus={paragraphFocus}
-                trackActiveHeading={showOutline}
-                onActiveHeadingChange={setActiveHeadingIdx}
-                onHeadingsChange={handleRichHeadingsChange}
-                onDirty={onDirty}
-                onChangeContent={onChangeContent}
-                onOpenWikiLink={(title) => void onOpenWikiLink(title)}
-                onOpenImageLightbox={(src) => setLightboxSrc(src)}
-                onPickImage={() => void handlePickImage()}
-                onOpenTableModal={openTableModal}
-                onEditTable={(edit) => setTableModal({ noteId: note.id, edit })}
-                onActiveFormatChange={setActiveFormat}
-                onAiRecipe={handleAiRecipe}
-                onAskAiWithSelection={(payload) => handleAskAiWithSelection('rich', payload)}
-                selectionPlugins={selectionPlugins}
-                onPluginWithSelection={
-                  onOpenPluginWithSelection
-                    ? (payload) => handlePluginWithSelection('rich', payload)
-                    : undefined
-                }
-                onOpenPluginCenter={onOpenPluginCenter}
-                onToast={onToast}
-              />
+              <Suspense fallback={<div className="flex-1 bg-window" />}>
+                <RichMarkdownEditor
+                  ref={richRef}
+                  note={note}
+                  isDark={isDark}
+                  showFormatBar={showFormatBar}
+                  toolbar={formatBar}
+                  heading={documentHeading}
+                  typewriterMode={typewriterMode}
+                  paragraphFocus={paragraphFocus}
+                  trackActiveHeading={showOutline}
+                  onActiveHeadingChange={setActiveHeadingIdx}
+                  onHeadingsChange={handleRichHeadingsChange}
+                  onDirty={onDirty}
+                  onChangeContent={onChangeContent}
+                  onOpenWikiLink={handleOpenWikiLinkCb}
+                  onOpenImageLightbox={setLightboxSrc}
+                  onPickImage={handlePickImageRich}
+                  onOpenTableModal={openTableModal}
+                  onEditTable={handleEditTable}
+                  onActiveFormatChange={setActiveFormat}
+                  onAiRecipe={handleAiRecipe}
+                  onAskAiWithSelection={handleRichAskAiWithSelection}
+                  selectionPlugins={selectionPlugins}
+                  onPluginWithSelection={
+                    onOpenPluginWithSelection ? handleRichPluginWithSelection : undefined
+                  }
+                  onOpenPluginCenter={onOpenPluginCenter}
+                  onToast={onToast}
+                />
+              </Suspense>
             )}
 
             {viewMode === 'split' && (
@@ -1337,11 +1391,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
                   onAiRecipe={handleAiRecipe}
-                  onAskAiWithSelection={(payload) => handleAskAiWithSelection('split', payload)}
+                  onAskAiWithSelection={handleSplitAskAiWithSelection}
                   onPluginWithSelection={
-                    onOpenPluginWithSelection
-                      ? (payload) => handlePluginWithSelection('split', payload)
-                      : undefined
+                    onOpenPluginWithSelection ? handleSplitPluginWithSelection : undefined
                   }
                   onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}

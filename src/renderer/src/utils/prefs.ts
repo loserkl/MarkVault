@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from 'react'
 
-export const ACCENTS = ['indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
+export const ACCENTS = ['ice', 'indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
 export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
 export const DOC_WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
 export const LIST_MODES = ['card', 'compact', 'title'] as const
@@ -25,7 +25,7 @@ const strings = (raw: string | null): string[] => {
 }
 
 const readers = {
-  accent: choices(ACCENTS, 'indigo'),
+  accent: choices(ACCENTS, 'ice'),
   density: choices(DENSITIES, 'standard'),
   docWidth: choices(DOC_WIDTHS, 'standard'),
   lineHeight: choices(['1.6', '1.75', '1.9'] as const, '1.75'),
@@ -42,7 +42,7 @@ const readers = {
   recentSlash: strings,
   tabOrder: strings,
   pinnedTabs: strings,
-  railLabels: enabled,
+  railLabels: defaultOn,
   fontSize: number(13, 20, 15),
   fontStyle: choices(['sans', 'serif', 'mono'] as const, 'sans'),
   formatBar: defaultOn,

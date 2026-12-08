@@ -111,6 +111,10 @@ export class GitSyncService {
     void this.workerClient?.dispose()
   }
 
+  public async disposeIdleWorker(): Promise<boolean> {
+    return this.workerClient ? this.workerClient.disposeIfIdle() : false
+  }
+
   public pause(): SyncStatus {
     return this.scheduler.pause()
   }

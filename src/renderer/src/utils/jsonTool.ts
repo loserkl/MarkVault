@@ -59,8 +59,31 @@ export function getIndentString(indent: JsonIndent): string {
   return ' '.repeat(indent)
 }
 
+const MAX_NESTED_JSON_CHECK_LEN = 32_768
+const STICKY_JSON_NUMBER_RE = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y
+
+/** Zero-allocation UTF-8 byte length calculation (avoids allocating TextEncoder Uint8Array on every keystroke). */
+function utf8ByteLength(str: string): number {
+  let bytes = 0
+  for (let i = 0; i < str.length; i++) {
+    const code = str.charCodeAt(i)
+    if (code < 0x80) {
+      bytes += 1
+    } else if (code < 0x800) {
+      bytes += 2
+    } else if (code >= 0xd800 && code <= 0xdbff) {
+      // Surrogate pair (4 UTF-8 bytes)
+      bytes += 4
+      i++
+    } else {
+      bytes += 3
+    }
+  }
+  return bytes
+}
+
 export function isNestedJsonString(val: unknown): boolean {
-  if (typeof val !== 'string') return false
+  if (typeof val !== 'string' || val.length > MAX_NESTED_JSON_CHECK_LEN) return false
   const trimmed = val.trim()
   if (trimmed.length < 2) return false
   const first = trimmed[0]
@@ -221,7 +244,8 @@ function locateJsonSyntaxErrorOffset(raw: string): number {
       i += 4
       return true
     }
-    const numMatch = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/.exec(raw.slice(i))
+    STICKY_JSON_NUMBER_RE.lastIndex = i
+    const numMatch = STICKY_JSON_NUMBER_RE.exec(raw)
     if (numMatch) {
       i += numMatch[0].length
       return true
@@ -266,8 +290,7 @@ function computeJsonStats(value: unknown, raw: string): JsonStats {
         ? Object.keys(value as Record<string, unknown>).length
         : 1
 
-  const byteSize =
-    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(raw).length : raw.length
+  const byteSize = utf8ByteLength(raw)
 
   return { nodeCount, maxDepth, byteSize, rootType, topLevelSize }
 }

@@ -58,8 +58,8 @@ const DEFAULT_CONFIG: PersistedScreenshotConfig = {
 const MAX_HISTORY_ITEMS = 8
 const MAX_HISTORY_TOTAL_BYTES = 18 * 1024 * 1024
 const MAX_ACTIVE_PINS = 16
-/** Auto-recycle idle standby capture window after 3 minutes so it uses 0 MB when screenshots aren't used */
-const WARM_CAPTURE_IDLE_MS = 3 * 60_000
+/** Auto-recycle idle standby capture window after 90 seconds so it uses 0 MB when screenshots aren't used */
+const WARM_CAPTURE_IDLE_MS = 90_000
 /** Minimal compositor settle delay (~3 frames at 60Hz) after hiding main/widget windows before screen grab */
 const HIDE_SETTLE_DELAY_MS = 55
 
@@ -705,7 +705,19 @@ export class ScreenshotService {
   private pushHistory(item: ScreenshotHistoryItem): void {
     const idx = this.history.findIndex((h) => h.dataUrl === item.dataUrl)
     if (idx >= 0) this.history.splice(idx, 1)
-    this.history.unshift(item)
+    let entryItem = item
+    if (!entryItem.thumbnailDataUrl) {
+      try {
+        const raw = dataUrlToBuffer(item.dataUrl)
+        const img = nativeImage.createFromBuffer(raw)
+        if (!img.isEmpty()) {
+          entryItem = { ...item, thumbnailDataUrl: makeThumbnailDataUrl(img) }
+        }
+      } catch {
+        // fallback to dataUrl
+      }
+    }
+    this.history.unshift(entryItem)
     if (this.history.length > MAX_HISTORY_ITEMS) {
       this.history.length = MAX_HISTORY_ITEMS
     }
@@ -728,7 +740,12 @@ export class ScreenshotService {
   getMemoryStats(): { historyCount: number; historyBytes: number; activePinCount: number } {
     let historyBytes = 0
     for (const item of this.history) {
-      historyBytes += item.dataUrl.length
+      historyBytes += item.dataUrl.length + (item.thumbnailDataUrl?.length ?? 0)
+    }
+    for (const entry of this.pins.values()) {
+      if (!entry.win.isDestroyed()) {
+        historyBytes += entry.dataUrl.length + entry.thumbnailDataUrl.length
+      }
     }
     return {
       historyCount: this.history.length,
@@ -757,11 +774,19 @@ export class ScreenshotService {
     }
   }
 
+  private stateSubscribers = 0
+
+  /** Track whether ScreenshotPluginModal is currently listening so closed modal skips 18 MB base64 IPC broadcasts. */
+  setStateSubscribed(subscribed: boolean): void {
+    this.stateSubscribers = Math.max(0, this.stateSubscribers + (subscribed ? 1 : -1))
+  }
+
   private broadcastState(updatedPinId?: string): void {
-    const state = this.getState()
-    const mainWin = this.deps.getMainWindow()
-    if (mainWin && !mainWin.isDestroyed()) {
-      mainWin.webContents.send('screenshot:state-changed', state)
+    if (this.stateSubscribers > 0) {
+      const mainWin = this.deps.getMainWindow()
+      if (mainWin && !mainWin.isDestroyed()) {
+        mainWin.webContents.send('screenshot:state-changed', this.getState())
+      }
     }
     for (const entry of this.pins.values()) {
       if (!entry.win.isDestroyed()) {
@@ -885,7 +910,7 @@ export class ScreenshotService {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
-        backgroundThrottling: false
+        spellcheck: false
       }
     })
 
@@ -994,11 +1019,13 @@ export class ScreenshotService {
     try {
       const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
       const b = display.bounds
+      // Keep idle pre-warmed window tiny (16x16) to avoid allocating a 30-60 MB 5K transparent GPU surface;
+      // startInteractiveCapture expands it to full displayRect right before reveal.
       this.ensureWarmCaptureWindow({
         x: Math.round(b.x),
         y: Math.round(b.y),
-        width: Math.round(b.width),
-        height: Math.round(b.height)
+        width: 16,
+        height: 16
       })
       this.scheduleWarmCaptureIdleDestroy()
     } catch {
@@ -1033,6 +1060,11 @@ export class ScreenshotService {
       win.setOpacity(0)
       win.setIgnoreMouseEvents(true)
       win.hide()
+      // Shrink parked standby window to 16x16 to immediately drop the full-screen Retina GPU backing store
+      const b = win.getBounds()
+      win.setResizable(true)
+      win.setBounds({ x: b.x, y: b.y, width: 16, height: 16 }, false)
+      win.setResizable(false)
       if (!win.webContents.isDestroyed()) {
         win.webContents.send('capture:reset')
       }
@@ -1540,11 +1572,15 @@ export class ScreenshotService {
         if (buf.length === 0) {
           return { canceled: true }
         }
-        const img = nativeImage.createFromBuffer(buf)
-        if (img.isEmpty()) {
-          return { error: '无法读取截图数据，请检查系统屏幕录制权限' }
+        // Read PNG dimensions from header in ~0.01ms without decoding full Retina bitmap into nativeImage
+        let pixelSize = readImageHeaderSize(buf, 'image/png')
+        if (!pixelSize) {
+          const img = nativeImage.createFromBuffer(buf)
+          if (img.isEmpty()) {
+            return { error: '无法读取截图数据，请检查系统屏幕录制权限' }
+          }
+          pixelSize = img.getSize()
         }
-        const pixelSize = img.getSize()
         const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
         const sf = display.scaleFactor || 1
         const logicalWidth = Math.max(1, Math.round(pixelSize.width / sf))
@@ -1675,7 +1711,8 @@ export class ScreenshotService {
     const pinned = this.pinImage({
       dataUrl: res.dataUrl,
       width: res.width,
-      height: res.height
+      height: res.height,
+      skipHistory: true
     })
     return { ...res, pinId: pinned?.id }
   }
@@ -1686,7 +1723,8 @@ export class ScreenshotService {
     const pinned = this.pinImage({
       dataUrl: res.dataUrl,
       width: res.width,
-      height: res.height
+      height: res.height,
+      skipHistory: true
     })
     return { ...res, pinId: pinned?.id }
   }
@@ -1785,7 +1823,8 @@ export class ScreenshotService {
         preload: this.deps.preloadPath,
         sandbox: true,
         contextIsolation: true,
-        nodeIntegration: false
+        nodeIntegration: false,
+        spellcheck: false
       }
     })
 
@@ -1822,6 +1861,7 @@ export class ScreenshotService {
       this.pushHistory({
         id: `hist-${id}`,
         dataUrl: input.dataUrl,
+        thumbnailDataUrl: thumb,
         width: logicalW,
         height: logicalH,
         createdAt: entry.createdAt
@@ -1842,8 +1882,10 @@ export class ScreenshotService {
     })
 
     win.on('closed', () => {
-      this.pins.delete(id)
-      this.broadcastState()
+      // Only broadcast when this pin was closed externally (closePin / closeAllPins already deleted it)
+      if (this.pins.delete(id)) {
+        this.broadcastState()
+      }
     })
 
     win.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -2020,7 +2062,8 @@ export class ScreenshotService {
         if (img.isEmpty()) return false
         pngBuf = img.toPNG()
       }
-      const blob = new Blob([new Uint8Array(pngBuf)], { type: 'image/png' })
+      const pngView = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
+      const blob = new Blob([pngView], { type: 'image/png' })
       await clipboard.write([new ClipboardItem({ 'image/png': blob })])
       return true
     } catch {

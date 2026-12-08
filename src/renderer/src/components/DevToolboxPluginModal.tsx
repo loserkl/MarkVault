@@ -1,5 +1,5 @@
 import { Checkbox } from '../ui'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { diffLines } from 'diff'
 import {
   ArrowLeftRight,
@@ -14,6 +14,7 @@ import {
 import type { InstalledPluginRecord } from '@shared/types'
 import { Button, SegmentedControl, PluginSheet } from '../ui'
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
+import { base64ToUtf8, utf8ToBase64 } from '../utils/pluginRuntime'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type ToolboxTab = 'timestamp' | 'codec' | 'regex' | 'diff'
@@ -61,20 +62,6 @@ function parseTimestampToken(raw: string): Date | null {
   return Number.isNaN(d.getTime()) ? null : d
 }
 
-function utf8ToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text)
-  let bin = ''
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
-  return btoa(bin)
-}
-
-function base64ToUtf8(b64: string): string {
-  const bin = atob(b64.trim())
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-  return new TextDecoder().decode(bytes)
-}
-
 function escapeHtmlEntities(text: string): string {
   return text
     .replace(/&/g, '&amp;')
@@ -104,6 +91,84 @@ const REGEX_PRESETS: Array<{ label: string; pattern: string; flags: string }> = 
   { label: '中文字符', pattern: '[\\u4e00-\\u9fa5]+', flags: 'g' }
 ]
 
+const DIFF_PAGE_LINES = 500
+
+/** Isolated 1 Hz live clock strip so ticking never re-renders the rest of DevToolboxPluginModal. */
+const LiveClockStrip = React.memo(function LiveClockStrip({
+  active,
+  copiedId,
+  onCopy
+}: {
+  active: boolean
+  copiedId: string | null
+  onCopy: (text: string, label: string, key: string) => void
+}) {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!active) return
+    let timer: number | null = null
+    const sync = () => {
+      if (timer !== null) {
+        window.clearInterval(timer)
+        timer = null
+      }
+      if (document.hidden) return
+      setNowMs(Date.now())
+      timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      if (timer !== null) window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+    }
+  }, [active])
+
+  const nowSec = String(Math.floor(nowMs / 1000))
+  const nowMsStr = String(nowMs)
+  const nowReadable = formatLocalDateTime(new Date(nowMs))
+
+  return (
+    <div className="flex items-center gap-2.5 flex-wrap text-caption">
+      <span className="font-semibold text-secondary">当前时间:</span>
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        onClick={() => onCopy(nowSec, '秒级时间戳', 'now-sec')}
+        className="font-mono"
+        title="点击复制 10 位秒级时间戳"
+      >
+        {nowSec} <span className="text-tertiary text-caption">秒</span>
+        {copiedId === 'now-sec' && <span className="ml-1 text-success">✓</span>}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        onClick={() => onCopy(nowMsStr, '毫秒时间戳', 'now-ms')}
+        className="font-mono"
+        title="点击复制 13 位毫秒时间戳"
+      >
+        {nowMsStr} <span className="text-tertiary text-caption">毫秒</span>
+        {copiedId === 'now-ms' && <span className="ml-1 text-success">✓</span>}
+      </Button>
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        onClick={() => onCopy(nowReadable, '格式化日期', 'now-date')}
+        className="font-mono"
+        title="点击复制当前日期时间"
+      >
+        {nowReadable}
+        {copiedId === 'now-date' && <span className="ml-1 text-success">✓</span>}
+      </Button>
+    </div>
+  )
+})
+
 export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   open,
   initialText,
@@ -118,8 +183,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   onToast
 }) => {
   const [tab, setTab] = useState<ToolboxTab>('timestamp')
-  const [nowMs, setNowMs] = useState(() => Date.now())
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_LINES)
+  const copyTimerRef = useRef<number | null>(null)
 
   // 1. Timestamp state
   const [tsInput, setTsInput] = useState(() => `${Math.floor(Date.now() / 1000)}\n${formatLocalDateTime(new Date())}`)
@@ -184,13 +250,11 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     setRegexSample(trimmed)
   }, [open, initialText])
 
-  // Live clock tick ONLY while modal is open and timestamp tab is active (zero background overhead!)
   useEffect(() => {
-    if (!open || tab !== 'timestamp') return
-    setNowMs(Date.now())
-    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [open, tab])
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
 
   const copyText = useCallback(
     async (text: string, label: string, key: string) => {
@@ -198,7 +262,11 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
       try {
         await navigator.clipboard.writeText(text)
         setCopiedId(key)
-        window.setTimeout(() => setCopiedId((prev) => (prev === key ? null : prev)), 1300)
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => {
+          copyTimerRef.current = null
+          setCopiedId((prev) => (prev === key ? null : prev))
+        }, 1300)
         onToast?.(`已复制${label}`, 'success')
       } catch {
         onToast?.('复制失败', 'error')
@@ -207,8 +275,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     [onToast]
   )
 
-  // Batch timestamp conversion
+  // Batch timestamp conversion (computed ONLY when timestamp tab is active)
   const tsRows = useMemo(() => {
+    if (tab !== 'timestamp') return []
     const lines = tsInput.replace(/\r\n/g, '\n').split('\n')
     return lines
       .map((raw) => raw.trim())
@@ -234,18 +303,20 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           sec: String(Math.floor(d.getTime() / 1000))
         }
       })
-  }, [tsInput])
+  }, [tab, tsInput])
 
   const tsBatchText = useMemo(
     () =>
-      tsRows
-        .map((r) => {
-          if (!r.ok) return `${r.input} => [无效]`
-          const primary = 'sec' in r && tsOutputOnlyValue ? r.sec : r.out
-          return tsOutputOnlyValue ? primary : `${r.input}  =>  ${r.out}`
-        })
-        .join('\n'),
-    [tsRows, tsOutputOnlyValue]
+      tab !== 'timestamp'
+        ? ''
+        : tsRows
+            .map((r) => {
+              if (!r.ok) return `${r.input} => [无效]`
+              const primary = 'sec' in r && tsOutputOnlyValue ? r.sec : r.out
+              return tsOutputOnlyValue ? primary : `${r.input}  =>  ${r.out}`
+            })
+            .join('\n'),
+    [tab, tsRows, tsOutputOnlyValue]
   )
 
   const runCodec = useCallback(
@@ -275,15 +346,26 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   )
 
   const regexResult = useMemo(() => {
-    if (!regexPattern) return { ok: true as const, matches: [] as string[], error: '' }
+    if (tab !== 'regex' || !regexPattern) {
+      return { ok: true as const, matches: [] as string[], totalRaw: 0, error: '' }
+    }
     try {
       const safeFlags = regexFlags.includes('g') ? regexFlags : `${regexFlags}g`
       const re = new RegExp(regexPattern, safeFlags)
       const list: string[] = []
       let m: RegExpExecArray | null
       let guard = 0
+      const deadline = performance.now() + 80
       while ((m = re.exec(regexSample)) !== null && guard < 5000) {
         guard++
+        if ((guard & 63) === 0 && performance.now() > deadline) {
+          return {
+            ok: false as const,
+            matches: [] as string[],
+            totalRaw: 0,
+            error: '正则匹配耗时过长（已中断以防卡顿，请精简表达式）'
+          }
+        }
         list.push(m[0])
         if (m[0].length === 0) re.lastIndex++
       }
@@ -297,9 +379,16 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         error: err instanceof Error ? err.message : String(err)
       }
     }
-  }, [regexPattern, regexFlags, regexSample, regexDedupe])
+  }, [tab, regexPattern, regexFlags, regexSample, regexDedupe])
 
-  const diffParts = useMemo(() => diffLines(diffLeft, diffRight), [diffLeft, diffRight])
+  const diffParts = useMemo(
+    () => (tab === 'diff' ? diffLines(diffLeft, diffRight) : []),
+    [tab, diffLeft, diffRight]
+  )
+  useEffect(() => {
+    setDiffRenderLimit(DIFF_PAGE_LINES)
+  }, [diffLeft, diffRight, tab])
+
   const diffStats = useMemo(() => {
     let added = 0
     let removed = 0
@@ -311,16 +400,25 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     return { added, removed }
   }, [diffParts])
 
+  const diffFlatRows = useMemo(() => {
+    if (tab !== 'diff') return [] as Array<{ kind: 'add' | 'del' | 'ctx'; text: string }>
+    const rows: Array<{ kind: 'add' | 'del' | 'ctx'; text: string }> = []
+    for (const part of diffParts) {
+      const kind: 'add' | 'del' | 'ctx' = part.added ? 'add' : part.removed ? 'del' : 'ctx'
+      const lines = part.value.replace(/\n$/, '').split('\n')
+      for (const l of lines) rows.push({ kind, text: l })
+    }
+    return rows
+  }, [tab, diffParts])
+
   const unifiedDiffText = useMemo(
     () =>
-      diffParts
-        .flatMap((part) => {
-          const prefix = part.added ? '+ ' : part.removed ? '- ' : '  '
-          const lines = part.value.replace(/\n$/, '').split('\n')
-          return lines.map((l) => `${prefix}${l}`)
-        })
-        .join('\n'),
-    [diffParts]
+      tab !== 'diff'
+        ? ''
+        : diffFlatRows
+            .map((r) => `${r.kind === 'add' ? '+ ' : r.kind === 'del' ? '- ' : '  '}${r.text}`)
+            .join('\n'),
+    [tab, diffFlatRows]
   )
 
   const headerExtra = (
@@ -343,11 +441,6 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
       />
     </div>
   )
-
-  const nowDate = new Date(nowMs)
-  const nowSec = String(Math.floor(nowMs / 1000))
-  const nowMsStr = String(nowMs)
-  const nowReadable = formatLocalDateTime(nowDate)
 
   return (
     <PluginSheet
@@ -385,38 +478,13 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 1: Timestamp */}
         {tab === 'timestamp' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            {/* Live Current Clock Strip */}
+            {/* Live Current Clock Strip (isolated component so 1 Hz tick never re-renders rest of modal) */}
             <div className="shrink-0 px-5 py-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-3 flex-wrap">
-              <div className="flex items-center gap-2.5 flex-wrap text-caption">
-                <span className="font-semibold text-secondary">当前时间:</span>
-                <Button variant="secondary" size="sm"
-                  type="button"
-                  onClick={() => void copyText(nowSec, '秒级时间戳', 'now-sec')}
-                  className="font-mono"
-                  title="点击复制 10 位秒级时间戳"
-                >
-                  {nowSec} <span className="text-tertiary text-caption">秒</span>
-                  {copiedId === 'now-sec' && <span className="ml-1 text-success">✓</span>}
-                </Button>
-                <Button variant="secondary" size="sm"
-                  type="button"
-                  onClick={() => void copyText(nowMsStr, '毫秒时间戳', 'now-ms')}
-                  className="font-mono"
-                  title="点击复制 13 位毫秒时间戳"
-                >
-                  {nowMsStr} <span className="text-tertiary text-caption">毫秒</span>
-                  {copiedId === 'now-ms' && <span className="ml-1 text-success">✓</span>}
-                </Button>
-                <Button variant="secondary" size="sm"
-                  type="button"
-                  onClick={() => void copyText(nowReadable, '格式化日期', 'now-date')}
-                  className="font-mono"
-                  title="点击复制当前日期时间"
-                >
-                  {nowReadable}
-                  {copiedId === 'now-date' && <span className="ml-1 text-success">✓</span>}
-                </Button>
-              </div>
+              <LiveClockStrip
+                active={open && tab === 'timestamp'}
+                copiedId={copiedId}
+                onCopy={(text, label, key) => void copyText(text, label, key)}
+              />
 
               <div className="flex items-center gap-2">
                 <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
@@ -459,7 +527,10 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   <span className="font-semibold">批量输入（每行一条时间戳或日期）</span>
                   <Button variant="link" size="sm"
                     type="button"
-                    onClick={() => setTsInput(`${nowSec}\n${nowMsStr}\n${nowReadable}`)}
+                    onClick={() => {
+                      const d = new Date()
+                      setTsInput(`${Math.floor(d.getTime() / 1000)}\n${d.getTime()}\n${formatLocalDateTime(d)}`)
+                    }}
                   >
                     填入当前
                   </Button>
@@ -769,26 +840,38 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
             </div>
 
             <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3 bg-window font-mono text-body leading-[21px] select-text">
-              {diffParts.map((part, idx) => {
-                const lines = part.value.replace(/\n$/, '').split('\n')
-                const rowCls = part.added
-                  ? 'bg-success-soft/75 text-primary'
-                  : part.removed
-                    ? 'bg-danger-soft/75 text-primary'
-                    : 'text-secondary'
-                const marker = part.added ? '+' : part.removed ? '-' : ' '
-                const markerCls = part.added
-                  ? 'text-success font-bold'
-                  : part.removed
-                    ? 'text-danger font-bold'
-                    : 'text-tertiary'
-                return lines.map((line, li) => (
-                  <div key={`${idx}-${li}`} className={`px-2.5 rounded-sm flex gap-2 ${rowCls}`}>
+              {diffFlatRows.slice(0, diffRenderLimit).map((row, idx) => {
+                const rowCls =
+                  row.kind === 'add'
+                    ? 'bg-success-soft/75 text-primary'
+                    : row.kind === 'del'
+                      ? 'bg-danger-soft/75 text-primary'
+                      : 'text-secondary'
+                const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '
+                const markerCls =
+                  row.kind === 'add'
+                    ? 'text-success font-bold'
+                    : row.kind === 'del'
+                      ? 'text-danger font-bold'
+                      : 'text-tertiary'
+                return (
+                  <div key={idx} className={`px-2.5 rounded-sm flex gap-2 ${rowCls}`}>
                     <span className={`w-3 shrink-0 select-none ${markerCls}`}>{marker}</span>
-                    <span className="whitespace-pre-wrap break-all">{line || ' '}</span>
+                    <span className="whitespace-pre-wrap break-all">{row.text || ' '}</span>
                   </div>
-                ))
+                )
               })}
+              {diffFlatRows.length > diffRenderLimit && (
+                <div className="pt-3 flex justify-center">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setDiffRenderLimit((n) => n + DIFF_PAGE_LINES)}
+                  >
+                    展开更多差异行（已显示 {diffRenderLimit} / {diffFlatRows.length} 行）
+                  </Button>
+                </div>
+              )}
             </div>
           </div>
         )}

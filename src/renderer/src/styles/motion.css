@@ -349,11 +349,9 @@
   transform: rotate(90deg);
 }
 
-/* Smooth Sidebar Collapse/Expand (disabled during manual drag resize for 120fps tracking) */
+/* Keep surrounding controls in place as soon as the list opens or closes. */
 .mv-sidebar-shell {
-  transition:
-    width var(--mv-dur-slow) var(--mv-ease-out),
-    opacity var(--mv-dur-slow) var(--mv-ease-out);
+  transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-sidebar-shell[data-dragging='true'] {

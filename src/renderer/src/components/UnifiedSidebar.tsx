@@ -1,5 +1,5 @@
 import React from 'react'
-import type { Folder, InstalledPluginRecord, NoteSummary, SyncStatus, Tag, VaultStats } from '@shared/types'
+import type { Folder, InstalledPluginRecord, NoteSummary, Tag, VaultStats } from '@shared/types'
 import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'
 import { NavRail } from './NavRail'
 import { NoteListPanel } from './NoteListPanel'
@@ -30,7 +30,6 @@ export interface UnifiedSidebarProps {
   onBatchNotes: (ids: string[], action: NoteBatchAction) => Promise<void>
   onManageTags: () => void
   stats: VaultStats | null
-  syncStatus: SyncStatus
   selection: NavSelection
   selectedNoteId: string | null
   filterText: string
@@ -66,9 +65,6 @@ export interface UnifiedSidebarProps {
   emptyingTrash?: boolean
   onSwitchVault: () => void
   onOpenVaultInOs: () => void
-  onSyncNow: () => Promise<{ ok: boolean; message: string } | undefined>
-  onResumeSync: () => void
-  onOpenSyncLogs?: () => void
   onOpenHelp?: () => void
   dueReminderCount?: number
   pendingReminderCount?: number
@@ -88,9 +84,9 @@ export interface UnifiedSidebarProps {
 
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
-    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, syncStatus, homeActive, onOpenHome,
-    onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs, onSyncNow,
-    onResumeSync, onOpenSyncLogs, onOpenHelp, dueReminderCount, pendingReminderCount,
+    width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, homeActive, onOpenHome,
+    onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs,
+    onOpenHelp, dueReminderCount, pendingReminderCount,
     onOpenDailyNote, onOpenDailyHub, onOpenInsights, onOpenTasks, pinnedPlugins,
     onOpenPluginCenter, onOpenPlugin, onToggleWidget, onOpenSettings,
     onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder,
@@ -98,10 +94,9 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
   } = props
   return (
     <>
-      <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags} syncStatus={syncStatus}
+      <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags}
         onSelectNav={onSelectNav} onManageTags={onManageTags} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
-        onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onSyncNow={onSyncNow}
-        onResumeSync={onResumeSync} onOpenSyncLogs={onOpenSyncLogs} onOpenHelp={onOpenHelp}
+        onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onOpenHelp={onOpenHelp}
         dueReminderCount={dueReminderCount} pendingReminderCount={pendingReminderCount}
         onOpenDailyNote={onOpenDailyNote} onOpenDailyHub={onOpenDailyHub}
         onOpenInsights={onOpenInsights} onOpenTasks={onOpenTasks} pinnedPlugins={pinnedPlugins}

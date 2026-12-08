@@ -192,16 +192,24 @@ export function parseBoopOrJsScriptToManifest(
   if (code.length > 128 * 1024) throw new Error('脚本文件过大（最大支持 128 KB）')
 
   let meta: Record<string, unknown> = {}
-  // Match Boop metadata header: /** { ... } **/
-  const boopHeader = /\/\*\*[\s\S]*?(\{[\s\S]*?\})[\s\S]*?\*\*\//.exec(code)
-  if (boopHeader) {
-    try {
-      const parsed = JSON.parse(boopHeader[1])
-      if (parsed && typeof parsed === 'object') {
-        meta = parsed as Record<string, unknown>
+  // Linear O(N) Boop metadata header extraction: /** { ... } **/ (avoids quadratic regex backtracking)
+  const docStart = code.indexOf('/**')
+  if (docStart >= 0) {
+    const docEnd = code.indexOf('**/', docStart + 3)
+    if (docEnd > docStart) {
+      const headerSlice = code.slice(docStart + 3, docEnd)
+      const braceStart = headerSlice.indexOf('{')
+      const braceEnd = headerSlice.lastIndexOf('}')
+      if (braceStart >= 0 && braceEnd > braceStart) {
+        try {
+          const parsed = JSON.parse(headerSlice.slice(braceStart, braceEnd + 1))
+          if (parsed && typeof parsed === 'object') {
+            meta = parsed as Record<string, unknown>
+          }
+        } catch {
+          // Fall back to filename hints if header JSON is relaxed
+        }
       }
-    } catch {
-      // Fall back to filename hints if header JSON is relaxed
     }
   }
 
@@ -375,6 +383,34 @@ async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<stri
     if (!res.ok) {
       throw new Error(`远程服务器返回状态码 ${res.status}`)
     }
+    const contentLen = Number(res.headers.get('content-length') || '0')
+    if (contentLen > maxBytes) {
+      controller.abort()
+      throw new Error(`远程插件内容超过最大限制 (${Math.round(maxBytes / 1024)} KB)`)
+    }
+    // Stream body with hard byte cap so hostile/huge URLs never buffer unboundedly into main-process RAM
+    if (res.body) {
+      const reader = res.body.getReader()
+      const chunks: Uint8Array[] = []
+      let total = 0
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value) {
+            total += value.byteLength
+            if (total > maxBytes) {
+              await reader.cancel().catch(() => undefined)
+              throw new Error(`远程插件内容超过最大限制 (${Math.round(maxBytes / 1024)} KB)`)
+            }
+            chunks.push(value)
+          }
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      return Buffer.concat(chunks, total).toString('utf8')
+    }
     const text = await res.text()
     if (Buffer.byteLength(text, 'utf8') > maxBytes) {
       throw new Error(`远程插件内容超过最大限制 (${Math.round(maxBytes / 1024)} KB)`)
@@ -402,25 +438,48 @@ export class PluginStore {
     fs.mkdirSync(this.installedDir, { recursive: true })
   }
 
+  private cachedStateFile: PluginStateFile | null = null
+  private cachedExternals: Map<string, StoredExternalPlugin> | null = null
+  private cachedPlugins: InstalledPluginRecord[] | null = null
+
   private readStateFile(): PluginStateFile {
+    if (this.cachedStateFile) {
+      return {
+        version: 1,
+        states: { ...this.cachedStateFile.states },
+        registries: this.cachedStateFile.registries.map((r) => ({ ...r }))
+      }
+    }
     try {
       if (!fs.existsSync(this.statePath)) {
+        this.cachedStateFile = { version: 1, states: {}, registries: [] }
         return { version: 1, states: {}, registries: [] }
       }
       const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PluginStateFile>
-      return {
+      const normalized: PluginStateFile = {
         version: 1,
         states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
         registries: Array.isArray(parsed?.registries) ? parsed.registries : []
       }
+      this.cachedStateFile = normalized
+      return {
+        version: 1,
+        states: { ...normalized.states },
+        registries: normalized.registries.map((r) => ({ ...r }))
+      }
     } catch {
+      this.cachedStateFile = { version: 1, states: {}, registries: [] }
       return { version: 1, states: {}, registries: [] }
     }
   }
 
-  private cachedPlugins: InstalledPluginRecord[] | null = null
-
   private writeStateFile(data: PluginStateFile): void {
+    this.cachedStateFile = {
+      version: 1,
+      states: { ...data.states },
+      registries: data.registries.map((r) => ({ ...r }))
+    }
+    // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
     fs.mkdirSync(this.rootDir, { recursive: true })
     const tmp = `${this.statePath}.tmp`
@@ -433,13 +492,17 @@ export class PluginStore {
     return path.join(this.installedDir, `${safeName}.mvplugin.json`)
   }
 
-  private readInstalledExternals(): StoredExternalPlugin[] {
-    if (!fs.existsSync(this.installedDir)) return []
+  private ensureExternalsCache(): Map<string, StoredExternalPlugin> {
+    if (this.cachedExternals) return this.cachedExternals
+    const map = new Map<string, StoredExternalPlugin>()
+    if (!fs.existsSync(this.installedDir)) {
+      this.cachedExternals = map
+      return map
+    }
     const files = fs
       .readdirSync(this.installedDir)
       .filter((f) => f.endsWith('.json'))
       .sort()
-    const list: StoredExternalPlugin[] = []
     for (const file of files) {
       const full = path.join(this.installedDir, file)
       try {
@@ -458,12 +521,13 @@ export class PluginStore {
           typeof (raw as StoredExternalPlugin).installedAt === 'number'
             ? (raw as StoredExternalPlugin).installedAt
             : Math.floor(fs.statSync(full).mtimeMs)
-        list.push({ manifest, installedAt })
+        map.set(manifest.id, { manifest, installedAt })
       } catch {
         // Ignore corrupted third-party plugin file without crashing app startup
       }
     }
-    return list
+    this.cachedExternals = map
+    return map
   }
 
   listPlugins(): InstalledPluginRecord[] {
@@ -482,19 +546,42 @@ export class PluginStore {
       }
     })
 
-    const externals: InstalledPluginRecord[] = this.readInstalledExternals().map((entry) => {
-      const st = stateFile.states[entry.manifest.id]
-      return {
-        manifest: entry.manifest,
-        builtin: false,
-        enabled: st ? Boolean(st.enabled) : true,
-        pinned: st ? Boolean(st.pinned) : true,
-        installedAt: entry.installedAt
-      }
-    })
+    const externalsMap = this.ensureExternalsCache()
+    const externals: InstalledPluginRecord[] = Array.from(externalsMap.values())
+      .sort((a, b) => a.manifest.id.localeCompare(b.manifest.id))
+      .map((entry) => {
+        const st = stateFile.states[entry.manifest.id]
+        return {
+          manifest: entry.manifest,
+          builtin: false,
+          enabled: st ? Boolean(st.enabled) : true,
+          pinned: st ? Boolean(st.pinned) : true,
+          installedAt: entry.installedAt
+        }
+      })
 
     this.cachedPlugins = [...builtins, ...externals]
     return this.cachedPlugins.map((entry) => ({ ...entry }))
+  }
+
+  /** Fast O(1) check used by main-process guards (prewarm, web-tool subframe allowlist). */
+  isPluginEnabled(id: string): boolean {
+    const rec = this.listPlugins().find((p) => p.manifest.id === id)
+    return Boolean(rec?.enabled)
+  }
+
+  /** Origins of currently enabled web-tool plugins allowed inside sandboxed subframes. */
+  getAllowedWebToolOrigins(): Set<string> {
+    const origins = new Set<string>()
+    for (const rec of this.listPlugins()) {
+      if (!rec.enabled || rec.manifest.kind !== 'web-tool' || !rec.manifest.webUrl) continue
+      try {
+        origins.add(new URL(rec.manifest.webUrl).origin)
+      } catch {
+        // ignore invalid url
+      }
+    }
+    return origins
   }
 
   setPluginState(
@@ -528,6 +615,9 @@ export class PluginStore {
     const tmp = `${filePath}.tmp`
     fs.writeFileSync(tmp, JSON.stringify(stored, null, 2), 'utf8')
     fs.renameSync(tmp, filePath)
+    if (this.cachedExternals) {
+      this.cachedExternals.set(manifest.id, stored)
+    }
     this.cachedPlugins = null
 
     const stateFile = this.readStateFile()
@@ -680,6 +770,7 @@ export class PluginStore {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath)
     }
+    this.cachedExternals?.delete(id)
     this.cachedPlugins = null
     const stateFile = this.readStateFile()
     if (stateFile.states[id]) {

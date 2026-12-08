@@ -154,7 +154,14 @@ export function mergeSqliteDatabases(params: {
   }
 
   try {
+    // Cap SQLite page caches during merge & disable fsync on disposable temp output DB
+    localDb.pragma('cache_size = -4000')
+    remoteDb.pragma('cache_size = -4000')
+    baseDb?.pragma('cache_size = -2000')
     outDb.pragma('journal_mode = DELETE') // Keep output file single-file clean for Git
+    outDb.pragma('synchronous = OFF')
+    outDb.pragma('cache_size = -4000')
+    outDb.pragma('temp_store = FILE')
     outDb.pragma('foreign_keys = OFF')
     outDb.exec(MAIN_DB_SCHEMA_SQL)
 
@@ -258,15 +265,42 @@ export function mergeSqliteDatabases(params: {
     const finalAttachments = Array.from(attBySha.values())
 
     // 4. Merge notes (3-way conflict detection + conflict copy preservation!)
-    const localNotes = new Map(
-      readAll<RawNote>(localDb, `SELECT * FROM notes`).map((r) => [r.id, r])
-    )
-    const remoteNotes = new Map(
-      readAll<RawNote>(remoteDb, `SELECT * FROM notes`).map((r) => [r.id, r])
-    )
-    const baseNotes = new Map(readAll<RawNote>(baseDb, `SELECT * FROM notes`).map((r) => [r.id, r]))
+    // Read only lightweight metadata columns during diff so full content_md blobs are NEVER
+    // loaded into 3-4 simultaneous JS Maps (streams winning rows 1-by-1 in writeTx below).
+    interface NoteMergeMeta {
+      id: string
+      title: string
+      content_hash: string
+      revision: number
+      is_deleted: number
+      deleted_at: number | null
+      updated_at: number
+      updated_by: string
+    }
+    interface BaseNoteMeta {
+      id: string
+      content_hash: string
+      is_deleted: number
+    }
+    type NoteWritePlan =
+      | { kind: 'copy'; source: 'local' | 'remote'; id: string; overrideRevision?: number; overrideUpdatedAt?: number }
+      | {
+          kind: 'conflict_copy'
+          source: 'local' | 'remote'
+          sourceId: string
+          conflictId: string
+          conflictTitle: string
+          winnerId: string
+        }
 
-    const finalNotes: RawNote[] = []
+    const META_SQL = `SELECT id, title, content_hash, revision, is_deleted, deleted_at, updated_at, updated_by FROM notes`
+    const localNotes = new Map(readAll<NoteMergeMeta>(localDb, META_SQL).map((r) => [r.id, r]))
+    const remoteNotes = new Map(readAll<NoteMergeMeta>(remoteDb, META_SQL).map((r) => [r.id, r]))
+    const baseNotes = new Map(
+      readAll<BaseNoteMeta>(baseDb, `SELECT id, content_hash, is_deleted FROM notes`).map((r) => [r.id, r])
+    )
+
+    const noteWritePlans: NoteWritePlan[] = []
     // Track conflict copy cloning so we can copy note_tags & note_attachments too
     const conflictCopySourceMap = new Map<string, string>() // newConflictId -> originalNoteId
 
@@ -276,11 +310,11 @@ export function mergeSqliteDatabases(params: {
       const b = baseNotes.get(id)
 
       if (l && !r) {
-        finalNotes.push(l)
+        noteWritePlans.push({ kind: 'copy', source: 'local', id })
         continue
       }
       if (!l && r) {
-        finalNotes.push(r)
+        noteWritePlans.push({ kind: 'copy', source: 'remote', id })
         if (!r.is_deleted) report.insertedNotes++
         continue
       }
@@ -288,7 +322,7 @@ export function mergeSqliteDatabases(params: {
 
       if (l.is_deleted && r.is_deleted && isPurgedNote(l) !== isPurgedNote(r)) {
         // A newer trash timestamp must not bring a permanently cleared note back into the trash.
-        finalNotes.push(isPurgedNote(l) ? l : r)
+        noteWritePlans.push({ kind: 'copy', source: isPurgedNote(l) ? 'local' : 'remote', id })
         if (!isPurgedNote(l)) report.updatedNotes++
         continue
       }
@@ -298,8 +332,7 @@ export function mergeSqliteDatabases(params: {
 
       if (sameContent && sameDeleted) {
         // Metadata-only or identical: LWW by updated_at
-        const winner = r.updated_at >= l.updated_at ? r : l
-        finalNotes.push(winner)
+        noteWritePlans.push({ kind: 'copy', source: r.updated_at >= l.updated_at ? 'remote' : 'local', id })
         continue
       }
 
@@ -308,12 +341,12 @@ export function mergeSqliteDatabases(params: {
         const remoteChangedContent = r.content_hash !== b.content_hash || r.is_deleted !== b.is_deleted
 
         if (!localChangedContent && remoteChangedContent) {
-          finalNotes.push(r)
+          noteWritePlans.push({ kind: 'copy', source: 'remote', id })
           report.updatedNotes++
           continue
         }
         if (localChangedContent && !remoteChangedContent) {
-          finalNotes.push(l)
+          noteWritePlans.push({ kind: 'copy', source: 'local', id })
           continue
         }
       }
@@ -321,11 +354,12 @@ export function mergeSqliteDatabases(params: {
       // True concurrent conflict between local and remote!
       // Special case: one side deleted while the other side edited -> preserve the live edited note!
       if (l.is_deleted !== r.is_deleted) {
-        const liveNote = l.is_deleted ? r : l
-        finalNotes.push({
-          ...liveNote,
-          revision: Math.max(l.revision, r.revision) + 1,
-          updated_at: Math.max(l.updated_at, r.updated_at, now)
+        noteWritePlans.push({
+          kind: 'copy',
+          source: l.is_deleted ? 'remote' : 'local',
+          id,
+          overrideRevision: Math.max(l.revision, r.revision) + 1,
+          overrideUpdatedAt: Math.max(l.updated_at, r.updated_at, now)
         })
         if (l.is_deleted) report.updatedNotes++
         continue
@@ -333,7 +367,7 @@ export function mergeSqliteDatabases(params: {
 
       // Both sides deleted -> keep newer tombstone
       if (l.is_deleted && r.is_deleted) {
-        finalNotes.push(r.updated_at >= l.updated_at ? r : l)
+        noteWritePlans.push({ kind: 'copy', source: r.updated_at >= l.updated_at ? 'remote' : 'local', id })
         continue
       }
 
@@ -342,32 +376,31 @@ export function mergeSqliteDatabases(params: {
       const winner = localWins ? l : r
       const loser = localWins ? r : l
 
-      finalNotes.push({
-        ...winner,
-        revision: Math.max(l.revision, r.revision) + 1
+      noteWritePlans.push({
+        kind: 'copy',
+        source: localWins ? 'local' : 'remote',
+        id: winner.id,
+        overrideRevision: Math.max(l.revision, r.revision) + 1
       })
 
       const conflictId = ulid()
       const deviceTag = loser.updated_by ? loser.updated_by : localWins ? '远端' : '本机'
       const conflictTitle = `${loser.title} [冲突副本 - ${deviceTag} ${formatConflictStamp(loser.updated_at)}]`
-      const conflictNote: RawNote = {
-        ...loser,
-        id: conflictId,
-        title: conflictTitle,
-        content_hash: sha256String(`${conflictTitle}\n${loser.content_md}`),
-        revision: 1,
-        is_pinned: 0,
-        is_conflict_copy: 1,
-        conflict_source_id: winner.id,
-        is_deleted: 0,
-        deleted_at: null,
-        updated_at: now
-      }
-      finalNotes.push(conflictNote)
+      noteWritePlans.push({
+        kind: 'conflict_copy',
+        source: localWins ? 'remote' : 'local',
+        sourceId: loser.id,
+        conflictId,
+        conflictTitle,
+        winnerId: winner.id
+      })
       conflictCopySourceMap.set(conflictId, winner.id)
       report.conflictCopiesCreated++
       report.conflictNoteTitles.push(conflictTitle)
     }
+    localNotes.clear()
+    remoteNotes.clear()
+    baseNotes.clear()
 
     // 5. Merge note_tags (remapped tag_id, LWW by updated_at)
     const noteTagsMap = new Map<string, RawNoteTag>()
@@ -472,6 +505,8 @@ export function mergeSqliteDatabases(params: {
         )
       }
 
+      const selLocalNote = localDb.prepare(`SELECT * FROM notes WHERE id = ?`)
+      const selRemoteNote = remoteDb.prepare(`SELECT * FROM notes WHERE id = ?`)
       const insNote = outDb.prepare(
         `INSERT INTO notes (
           id, folder_id, title, content_md, summary, content_hash, revision,
@@ -479,26 +514,53 @@ export function mergeSqliteDatabases(params: {
           is_deleted, deleted_at, created_at, updated_at, updated_by
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      for (const n of finalNotes) {
-        insNote.run(
-          n.id,
-          n.folder_id,
-          n.title,
-          n.content_md,
-          n.summary,
-          n.content_hash,
-          n.revision,
-          n.word_count,
-          n.is_pinned,
-          n.is_favorite,
-          n.is_conflict_copy,
-          n.conflict_source_id,
-          n.is_deleted,
-          n.deleted_at,
-          n.created_at,
-          n.updated_at,
-          n.updated_by
-        )
+      for (const plan of noteWritePlans) {
+        const stmt = plan.source === 'local' ? selLocalNote : selRemoteNote
+        if (plan.kind === 'copy') {
+          const n = stmt.get(plan.id) as RawNote | undefined
+          if (!n) continue
+          insNote.run(
+            n.id,
+            n.folder_id,
+            n.title,
+            n.content_md,
+            n.summary,
+            n.content_hash,
+            plan.overrideRevision ?? n.revision,
+            n.word_count,
+            n.is_pinned,
+            n.is_favorite,
+            n.is_conflict_copy,
+            n.conflict_source_id,
+            n.is_deleted,
+            n.deleted_at,
+            n.created_at,
+            plan.overrideUpdatedAt ?? n.updated_at,
+            n.updated_by
+          )
+        } else {
+          const loser = stmt.get(plan.sourceId) as RawNote | undefined
+          if (!loser) continue
+          insNote.run(
+            plan.conflictId,
+            loser.folder_id,
+            plan.conflictTitle,
+            loser.content_md,
+            loser.summary,
+            sha256String(`${plan.conflictTitle}\n${loser.content_md}`),
+            1,
+            loser.word_count,
+            0,
+            loser.is_favorite,
+            1,
+            plan.winnerId,
+            0,
+            null,
+            loser.created_at,
+            now,
+            loser.updated_by
+          )
+        }
       }
 
       const insNT = outDb.prepare(
@@ -562,7 +624,7 @@ export function mergeSqliteDatabases(params: {
     })
 
     writeTx()
-    outDb.exec('VACUUM')
+    // outDb was created brand new and populated in a single atomic transaction — no fragmentation to VACUUM.
     return report
   } finally {
     try {

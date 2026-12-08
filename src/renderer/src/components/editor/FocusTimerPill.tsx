@@ -1,19 +1,15 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Coffee, Pause, Play, RotateCcw, Timer } from 'lucide-react'
-import type { FocusTimerState } from '@shared/types'
-import { Button, Popover, SegmentedControl, Tooltip, useToast } from '../../ui'
+import { Button, Popover, SegmentedControl, Tooltip } from '../../ui'
 import { usePref } from '../../utils/prefs'
+import { useFocusTimer } from '../../hooks/useFocusTimer'
 
 export function FocusTimerPill() {
-  const [state, setState] = useState<FocusTimerState | null>(null)
-  const [clock, setClock] = useState(Date.now())
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [work, setWork] = usePref('focusWorkMinutes')
   const [rest, setRest] = usePref('focusBreakMinutes')
   const [completed, setCompleted] = useState(0)
-  const [pending, setPending] = useState(false)
-  const generation = useRef(0)
-  const toast = useToast()
+  const { state, pending, paused, time, execute, startPause } = useFocusTimer(work)
 
   const refreshCompleted = useCallback(async () => {
     try {
@@ -24,20 +20,6 @@ export function FocusTimerPill() {
     }
   }, [])
 
-  useEffect(() => {
-    let current = true
-    const initial = generation.current
-    const stop = window.api.onFocusStateChanged((value) => {
-      generation.current++
-      setState(value)
-      setClock(Date.now())
-    })
-    void window.api.getFocusState().then((value) => {
-      if (current && initial === generation.current) setState(value)
-    }).catch(() => undefined)
-    return () => { current = false; stop() }
-  }, [])
-
   // Only query daily focus completion count while the popover is actually open
   useEffect(() => {
     if (!anchor) return
@@ -46,34 +28,7 @@ export function FocusTimerPill() {
     return () => stopReminders()
   }, [anchor, refreshCompleted])
 
-  useEffect(() => {
-    if (!state?.running) return
-    const refresh = () => { if (!document.hidden) setClock(Date.now()) }
-    refresh()
-    const interval = window.setInterval(refresh, 1000)
-    document.addEventListener('visibilitychange', refresh)
-    return () => {
-      window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', refresh)
-    }
-  }, [state?.running])
-
-  const execute = async (operation: () => Promise<FocusTimerState>) => {
-    if (pending) return
-    setPending(true)
-    try {
-      setState(await operation())
-      setClock(Date.now())
-    } catch (error) {
-      toast({ kind: 'error', message: `计时器操作失败：${String(error)}，请重试` })
-    } finally {
-      setPending(false)
-    }
-  }
-  const seconds = state?.running && state.endAt ? Math.max(0, Math.ceil((state.endAt - clock) / 1000)) : state?.remainingSeconds ?? work * 60
-  const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
   const resting = state?.kind === 'break'
-  const paused = !!state && state.remainingSeconds < state.presetMinutes * 60
   const preset = work === 25 && rest === 5 ? '25' : work === 50 && rest === 10 ? '50' : 'custom'
   const [custom, setCustom] = useState(false)
 
@@ -92,8 +47,7 @@ export function FocusTimerPill() {
         </div>
         <div className="py-2 text-center text-doc-title font-semibold tabular-nums tracking-tight text-primary">{time}</div>
         <div className="grid grid-cols-2 gap-2">
-          <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={15}/> : <Play size={15}/>} onClick={() => void execute(() =>
-            state?.running ? window.api.pauseFocusTimer() : paused ? window.api.startFocusTimer() : window.api.startFocusTimer({ kind: 'focus', presetMinutes: work, label: '专注' }))}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
+          <Button variant="primary" loading={pending} disabled={!state} icon={state?.running ? <Pause size={15}/> : <Play size={15}/>} onClick={startPause}>{state?.running ? '暂停' : paused ? '继续' : '开始'}</Button>
           <Button disabled={pending || !state} icon={<RotateCcw size={15}/>} onClick={() => void execute(async () => {
             await window.api.pauseFocusTimer()
             await window.api.resetFocusTimer(work)

@@ -109,6 +109,8 @@ CREATE TABLE IF NOT EXISTS reminders (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notes_title_nocase ON notes(is_deleted, title COLLATE NOCASE);
+CREATE INDEX IF NOT EXISTS idx_notes_trash ON notes(is_deleted, deleted_at);
+CREATE INDEX IF NOT EXISTS idx_notes_favorite ON notes(is_deleted, is_favorite, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(is_deleted, is_done, remind_at);
 `
 

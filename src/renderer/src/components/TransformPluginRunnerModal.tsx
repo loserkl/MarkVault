@@ -60,11 +60,20 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
   const runSeqRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const loadedPluginIdRef = useRef<string | null>(null)
+  const latestInputRef = useRef(input)
+  latestInputRef.current = input
+  const lastPluginRef = useRef<PluginManifest | null>(plugin)
+  if (plugin) lastPluginRef.current = plugin
+  const displayPlugin = plugin ?? lastPluginRef.current
 
   useEffect(() => {
     if (!open || !plugin) return
+    loadedPluginIdRef.current = null
     if (initialText) {
       setInput(initialText)
+      loadedPluginIdRef.current = plugin.id
       return
     }
     try {
@@ -73,26 +82,42 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     } catch {
       setInput(plugin.sampleInput ?? '')
     }
+    loadedPluginIdRef.current = plugin.id
   }, [open, plugin, initialText])
 
+  // Debounce localStorage persistence (400ms) and guard with loadedPluginIdRef so switching
+  // Plugin A -> Plugin B never overwrites Plugin B's saved draft with Plugin A's stale text.
   useEffect(() => {
-    if (!plugin) return
-    try {
-      if (input.length <= 256 * 1024) {
-        localStorage.setItem(`mv:pluginDraft:${plugin.id}`, input)
+    if (!open || !plugin || loadedPluginIdRef.current !== plugin.id) return
+    const pluginId = plugin.id
+    const saveDraft = () => {
+      try {
+        const text = latestInputRef.current
+        if (text.length <= 256 * 1024) {
+          localStorage.setItem(`mv:pluginDraft:${pluginId}`, text)
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
     }
-  }, [plugin, input])
+    const timer = window.setTimeout(saveDraft, 400)
+    return () => {
+      window.clearTimeout(timer)
+      if (loadedPluginIdRef.current === pluginId) saveDraft()
+    }
+  }, [open, plugin, input])
 
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      abortRef.current?.abort()
+      abortRef.current = null
     }
   }, [])
 
   const runPlugin = useCallback(async (targetPlugin: PluginManifest, text: string) => {
+    abortRef.current?.abort()
+    abortRef.current = null
     const seq = ++runSeqRef.current
     if (!text) {
       setExecResult({ ok: true, output: '' })
@@ -100,9 +125,14 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       return
     }
     if (targetPlugin.kind === 'script' && targetPlugin.scriptCode) {
+      const controller = new AbortController()
+      abortRef.current = controller
       setRunning(true)
-      const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text)
-      if (seq !== runSeqRef.current) return
+      const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text, 2000, {
+        signal: controller.signal,
+        runKey: `plugin:${targetPlugin.id}:${seq}`
+      })
+      if (seq !== runSeqRef.current || controller.signal.aborted) return
       setExecResult(res)
       setRunning(false)
       return
@@ -113,10 +143,14 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     setRunning(false)
   }, [])
 
-  // Debounce live execution slightly for sandboxed scripts (instant for declarative transforms)
+  // Debounce live execution for scripts & large declarative inputs; cancel in-flight script on close/switch
   useEffect(() => {
-    if (!open || !plugin) return
-    const delay = plugin.kind === 'script' ? 140 : 0
+    if (!open || !plugin) {
+      abortRef.current?.abort()
+      abortRef.current = null
+      return
+    }
+    const delay = plugin.kind === 'script' ? 160 : input.length > 32_768 ? 120 : 0
     const timer = window.setTimeout(() => {
       void runPlugin(plugin, input)
     }, delay)
@@ -149,15 +183,16 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     }
   }, [onToast])
 
-  if (!plugin) return null
+  if (!displayPlugin) return null
+  const activePlugin = displayPlugin
 
-  const outLang = plugin.outputLanguage || 'text'
+  const outLang = activePlugin.outputLanguage || 'text'
   const formatMarkdownBlock = (body: string) =>
     outLang === 'markdown' ? `\n${body}\n` : `\n\`\`\`${outLang}\n${body}\n\`\`\`\n`
 
   return (
     <PluginSheet
-      pluginId={plugin.id}
+      pluginId={activePlugin.id}
       onPrimary={() => {
         if (!execResult.ok || !execResult.output) return
         if (canReplaceSelection && onReplaceSelection) {
@@ -168,8 +203,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         void handleCopy()
       }}
       open={open}
-      title={plugin.name}
-      subtitle={`${plugin.description || '文本转换插件'} · v${plugin.version} · ${plugin.author}`}
+      title={activePlugin.name}
+      subtitle={`${activePlugin.description || '文本转换插件'} · v${activePlugin.version} · ${activePlugin.author}`}
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -177,7 +212,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       headerExtra={
         <PluginQuickSwitcher
           plugins={plugins}
-          activeId={plugin.id}
+          activeId={activePlugin.id}
           onSwitchPlugin={onSwitchPlugin}
           onOpenPluginCenter={onOpenPluginCenter}
         />
@@ -188,7 +223,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         {/* Toolbar + Pipeline / Sandbox Badge */}
         <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap text-caption text-secondary">
-            {plugin.kind === 'script' ? (
+            {activePlugin.kind === 'script' ? (
               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-success-soft text-success font-medium">
                 <ShieldCheck className="w-3.5 h-3.5" strokeWidth={2} />
                 <span>Boop / JS 零权限沙箱执行（2s 超时保护）</span>
@@ -196,7 +231,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             ) : (
               <>
                 <span className="font-semibold text-tertiary">流水线:</span>
-                {(plugin.steps ?? []).map((step, i) => (
+                {(activePlugin.steps ?? []).map((step, i) => (
                   <span
                     key={i}
                     className="px-1.5 py-0.5 rounded-md bg-window dark:bg-elevated border border-separator/75 font-mono text-caption text-secondary"
@@ -209,19 +244,19 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {plugin.kind === 'script' && (
+            {activePlugin.kind === 'script' && (
               <Button
                 variant="secondary"
                 size="sm"
                 disabled={running}
                 icon={<Play className="w-3 h-3" strokeWidth={2} />}
-                onClick={() => void runPlugin(plugin, input)}
+                onClick={() => void runPlugin(activePlugin, input)}
               >
                 重新运行
               </Button>
             )}
-            {plugin.sampleInput && (
-              <Button variant="secondary" size="sm" onClick={() => setInput(plugin.sampleInput || '')}>
+            {activePlugin.sampleInput && (
+              <Button variant="secondary" size="sm" onClick={() => setInput(activePlugin.sampleInput || '')}>
                 加载示例
               </Button>
             )}
@@ -282,7 +317,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 disabled={!execResult.ok || !execResult.output}
                 onClick={() => {
                   if (!execResult.ok) return
-                  onCreateNoteWithText(plugin.name, formatMarkdownBlock(execResult.output))
+                  onCreateNoteWithText(activePlugin.name, formatMarkdownBlock(execResult.output))
                   onClose()
                 }}
               >
@@ -290,7 +325,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               </IconButton>
             )}
             {onExportPlugin && (
-              <IconButton label="导出 .mvplugin.json 插件包" onClick={() => onExportPlugin(plugin.id)}>
+              <IconButton label="导出 .mvplugin.json 插件包" onClick={() => onExportPlugin(activePlugin.id)}>
                 <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}

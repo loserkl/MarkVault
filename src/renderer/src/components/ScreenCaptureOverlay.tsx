@@ -832,12 +832,26 @@ export default function ScreenCaptureOverlay() {
       lastSnapBucketRef.current = ''
       if (cursorPosRef.current) scheduleLiveDraw()
     })
+    return () => {
+      if (samplerRafRef.current !== null) {
+        window.cancelAnimationFrame(samplerRafRef.current)
+        samplerRafRef.current = null
+      }
+    }
   }, [drawLiveOverlay, imageEl, scheduleLiveDraw, session?.id, sourceCrop, viewport.height, viewport.width])
 
-  // Layer 2 (GPU Committed Annotations): redrawn ONLY when committed selection or annotations array changes!
+  // Layer 2 (GPU Committed Annotations): allocate full-screen DPR backing store ONLY when annotations exist
+  // (saves ~30-60 MB GPU VRAM on 4K/5K captures without annotations!)
   useEffect(() => {
     const committedCanvas = committedCanvasRef.current
     if (!committedCanvas || !session) return
+    if (!selection || annotations.length === 0) {
+      if (committedCanvas.width !== 0 || committedCanvas.height !== 0) {
+        committedCanvas.width = 0
+        committedCanvas.height = 0
+      }
+      return
+    }
     const dpr = window.devicePixelRatio || 1
     const vw = viewport.width
     const vh = viewport.height
@@ -852,17 +866,15 @@ export default function ScreenCaptureOverlay() {
     cctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     cctx.clearRect(0, 0, vw, vh)
 
-    if (selection && annotations.length > 0) {
-      cctx.save()
-      cctx.beginPath()
-      cctx.rect(selection.x, selection.y, selection.width, selection.height)
-      cctx.clip()
-      const backdrop = { bgCanvas: bgCanvasRef.current, surface: surfaceRef.current }
-      for (const item of annotations) {
-        drawAnnotationItem(cctx, item, backdrop)
-      }
-      cctx.restore()
+    cctx.save()
+    cctx.beginPath()
+    cctx.rect(selection.x, selection.y, selection.width, selection.height)
+    cctx.clip()
+    const backdrop = { bgCanvas: bgCanvasRef.current, surface: surfaceRef.current }
+    for (const item of annotations) {
+      drawAnnotationItem(cctx, item, backdrop)
     }
+    cctx.restore()
   }, [annotations, selection, session, viewport.height, viewport.width])
 
   // Re-paint Layer 3 whenever low-frequency React state changes (selection commit, snapMode, colorFormat, dragging toggle)

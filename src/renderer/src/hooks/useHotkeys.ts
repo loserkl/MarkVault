@@ -40,12 +40,41 @@ export function useHotkeys(bindings: Hotkey[], enabled = true) {
 
     const dispatch = (event: KeyboardEvent, capturePhase: boolean) => {
       if (event.defaultPrevented) return
-      if (isHotkeyRecordingActive()) return
       const hasCommandModifier = event.metaKey || event.ctrlKey || event.altKey
       // High-priority capture phase handles all command-modifier hotkeys BEFORE editors/inputs can swallow them;
       // bubble phase handles plain single-key shortcuts (Space/Enter/Escape/P/S/Backspace) after inputs/menus.
       if (capturePhase !== hasCommandModifier) return
-      if (!hasCommandModifier && (event.isComposing || event.keyCode === 229)) return
+      if (!hasCommandModifier) {
+        if (event.isComposing || event.keyCode === 229) return
+        // Fast-skip normal character typing inside editable targets BEFORE any DOM queries!
+        const k = event.key
+        if (
+          k !== 'Escape' &&
+          k !== 'Enter' &&
+          k !== ' ' &&
+          k !== 'Backspace' &&
+          k !== 'F10' &&
+          k !== 'p' &&
+          k !== 'P' &&
+          k !== 's' &&
+          k !== 'S'
+        ) {
+          return
+        }
+        if (k !== 'Escape') {
+          const target = event.target as HTMLElement | null
+          if (
+            target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable)
+          ) {
+            return
+          }
+        }
+      }
+      if (isHotkeyRecordingActive()) return
       const overlay = isWorkspaceOverlayOpen()
       const binding = current.current.find(
         (item) =>

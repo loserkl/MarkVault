@@ -68,6 +68,7 @@ export class SyncScheduler {
   private behind = 0
   private lastError: string | null = null
   private errorKind: SyncErrorKind | undefined = undefined
+  private lastEmittedState: SyncStatus['state'] | null = null
 
   private periodicTimer: ReturnType<typeof setTimeout> | null = null
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -150,7 +151,10 @@ export class SyncScheduler {
    */
   public notifyLocalChange(): void {
     const cfg = this.deps.getConfig()
-    this.emitStatus()
+    // Avoid firing 3 SQLite queries + IPC broadcast on every keystroke pause when already in 'pending' state
+    if (this.running || this.lastEmittedState !== 'pending') {
+      this.emitStatus()
+    }
 
     if (!cfg.autoSyncEnabled || this.paused || !cfg.remoteUrl.trim()) return
     if (this.blocked || this.offline) return
@@ -267,7 +271,9 @@ export class SyncScheduler {
     if (message !== undefined) {
       this.statusMessage = message
     }
-    this.deps.onStatusChange?.(this.getStatus())
+    const status = this.getStatus()
+    this.lastEmittedState = status.state
+    this.deps.onStatusChange?.(status)
   }
 
   private clearTimers(): void {

@@ -4,10 +4,10 @@ import type { SyncLog, SyncPhase, SyncStatus } from '@shared/types'
 import { formatDateTime, formatRelativeTime } from '../utils/format'
 import { Button, Popover, Tooltip, Kbd, useToast } from '../ui'
 import { shortcut } from '../data/shortcuts'
+import { useVisibilityInterval } from '../hooks/useVisibilityInterval'
 
 interface SyncStatusPillProps {
   status: SyncStatus
-  compact?: boolean
   onSyncNow: () => Promise<{ ok: boolean; message: string } | undefined>
   onResumeSync: () => void
   onOpenSyncSettings: (highlightIssue?: boolean) => void
@@ -33,7 +33,7 @@ function formatCountdown(targetMs: number | null, nowMs: number): string {
   return seconds < 60 ? `${seconds} 秒后重试` : `${Math.ceil(seconds / 60)} 分钟后重试`
 }
 
-export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compact = false, onSyncNow, onResumeSync, onOpenSyncSettings, onOpenSyncLogs, onOpenConflicts }: SyncStatusPillProps) {
+export const SyncStatusPill = React.memo(function SyncStatusPill({ status, onSyncNow, onResumeSync, onOpenSyncSettings, onOpenSyncLogs, onOpenConflicts }: SyncStatusPillProps) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [nowMs, setNowMs] = useState(Date.now())
   const [logs, setLogs] = useState<SyncLog[]>([])
@@ -50,17 +50,13 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
   const [failed, setFailed] = useState(false)
   const toast = useToast()
 
-  useEffect(() => {
-    if (!status.lastSyncedAt && status.state !== 'backoff') return
-    const intervalMs = status.state === 'backoff' ? 10_000 : 60_000
-    const tick = () => { if (!document.hidden) setNowMs(Date.now()) }
-    const timer = window.setInterval(tick, intervalMs)
-    document.addEventListener('visibilitychange', tick)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', tick)
-    }
-  }, [status.lastSyncedAt, status.state])
+  const refreshIntervalMs =
+    !status.lastSyncedAt && status.state !== 'backoff'
+      ? null
+      : status.state === 'backoff'
+        ? 10_000
+        : 60_000
+  useVisibilityInterval(() => setNowMs(Date.now()), refreshIntervalMs)
   useEffect(() => {
     if (!anchor) return
     let current = true
@@ -97,16 +93,15 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, compa
     action()
   }
   return <>
-    <Tooltip label={label} side={compact ? 'right' : 'top'}>
+    <Tooltip label={label} side="top">
       <Button variant="plain" size="xs" type="button" aria-label={`同步状态：${label}`} aria-expanded={!!anchor}
-        className={compact ? 'mv-rail-sync mv-keyboard-focus titlebar-no-drag' : 'mv-keyboard-focus flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption hover:bg-subtle'}
+        className="mv-keyboard-focus flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption hover:bg-subtle"
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
-        {status.state === 'syncing' && !compact ? <RefreshCw size={12} className="shrink-0 animate-spin text-accent"/> : <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/>}
-        {!compact && <span className="mv-sync-label truncate">{label}</span>}
-        {compact && <span className="mv-rail-label">{label}</span>}
+        {status.state === 'syncing' ? <RefreshCw size={12} className="shrink-0 animate-spin text-accent"/> : <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/>}
+        <span className="mv-sync-label truncate">{label}</span>
       </Button>
     </Tooltip>
-    <Popover label="同步中心" open={!!anchor} anchorEl={anchor} align="right" placement={compact ? 'right-start' : 'bottom'} widthClass="w-[320px] max-w-[calc(100vw-16px)]" onClose={() => setAnchor(null)}>
+    <Popover label="同步中心" open={!!anchor} anchorEl={anchor} align="right" placement="bottom" widthClass="w-[320px] max-w-[calc(100vw-16px)]" onClose={() => setAnchor(null)}>
       <div className="space-y-3 p-3">
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5 text-body font-semibold"><span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/><span className="truncate">{label}</span></span>

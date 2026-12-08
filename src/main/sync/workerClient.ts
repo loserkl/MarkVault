@@ -24,8 +24,11 @@ export function resolveSyncWorkerPath(): string | null {
  * VACUUM INTO snapshots, integrity checks, and 3-way row-level merges off the
  * Electron main thread so typing & IPC stay completely responsive.
  */
+const WORKER_IDLE_TERMINATE_MS = 45_000
+
 export class SyncWorkerClient {
   private worker: Worker | null = null
+  private idleTimer: ReturnType<typeof setTimeout> | null = null
   private nextId = 1
   private pending = new Map<
     number,
@@ -48,7 +51,24 @@ export class SyncWorkerClient {
     return resolveSyncWorkerPath()
   }
 
+  private clearIdleTimer(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer)
+      this.idleTimer = null
+    }
+  }
+
+  private scheduleIdleTerminate(): void {
+    this.clearIdleTimer()
+    if (!this.worker || this.pending.size > 0) return
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      void this.disposeIfIdle()
+    }, WORKER_IDLE_TERMINATE_MS)
+  }
+
   private ensureWorker(): Worker {
+    this.clearIdleTimer()
     if (this.worker) return this.worker
     const scriptPath = this.getWorkerPath()
     if (!scriptPath) {
@@ -61,12 +81,17 @@ export class SyncWorkerClient {
       if (!entry) return
       this.pending.delete(msg.id)
       entry.resolve(msg)
+      if (this.pending.size === 0) {
+        this.scheduleIdleTerminate()
+      }
     })
     w.on('error', (err) => {
+      this.clearIdleTimer()
       this.failAllPending(err instanceof Error ? err : new Error(String(err)))
       this.worker = null
     })
     w.on('exit', (code) => {
+      this.clearIdleTimer()
       if (code !== 0) {
         this.failAllPending(new Error(`SyncWorker exited with code ${code}`))
       }
@@ -121,7 +146,18 @@ export class SyncWorkerClient {
     return res.report!
   }
 
+  /** Terminate the worker thread if no sync operation is in flight (reclaims ~25-50 MB RSS). */
+  public async disposeIfIdle(): Promise<boolean> {
+    if (!this.worker || this.pending.size > 0) return false
+    this.clearIdleTimer()
+    const w = this.worker
+    this.worker = null
+    await w.terminate().catch(() => {})
+    return true
+  }
+
   public async dispose(): Promise<void> {
+    this.clearIdleTimer()
     if (this.worker) {
       const w = this.worker
       this.worker = null

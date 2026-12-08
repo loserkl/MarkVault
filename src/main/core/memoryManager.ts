@@ -24,6 +24,8 @@ export interface MemoryManagerDeps {
   reclaimDatabaseMemory: () => Promise<number> | number
   clearSessionCaches: (deep: boolean) => Promise<void>
   destroyIdleAuxWindows: () => boolean
+  disposeIdleSyncWorker?: () => Promise<boolean> | boolean
+  triggerMainGc?: () => boolean
   trimScreenshotHistory: (maxItems: number) => number
   notifyRendererTrim: (mode: MemoryReleaseMode) => void
   onAutoTrimmed?: (result: MemoryReleaseResult) => void
@@ -169,10 +171,17 @@ export class MemoryManager {
         // ignore busy DB during active write
       }
 
-      // 2. Destroy hidden idle auxiliary windows (e.g. background widget process)
+      // 2. Destroy hidden idle auxiliary windows & idle background sync worker
       try {
         if (this.deps.destroyIdleAuxWindows()) {
           actions.push('销毁后台空闲小工具进程')
+        }
+      } catch {
+        // ignore
+      }
+      try {
+        if (await this.deps.disposeIdleSyncWorker?.()) {
+          actions.push('回收空闲后台同步线程')
         }
       } catch {
         // ignore
@@ -199,19 +208,27 @@ export class MemoryManager {
         // ignore
       }
 
-      // 5. Clear Chromium HTTP / decoded resource caches (+ V8 code cache on deep manual release)
+      // 5. Clear Chromium HTTP / decoded resource caches (preserve V8 code caches to avoid recompile CPU spikes)
       try {
         await this.deps.clearSessionCaches(mode === 'deep')
-        actions.push(mode === 'deep' ? '清理 Chromium 缓存与字节码缓存' : '清理 Chromium 资源缓存')
+        actions.push('清理 Chromium 资源缓存')
       } catch {
         // ignore
       }
 
       // 6. Trigger V8 GC in main process when exposed
       try {
-        const maybeGc = (globalThis as { gc?: () => void }).gc
-        if (typeof maybeGc === 'function') {
-          maybeGc()
+        let ranGc = false
+        if (this.deps.triggerMainGc) {
+          ranGc = Boolean(this.deps.triggerMainGc())
+        } else {
+          const maybeGc = (globalThis as { gc?: () => void }).gc
+          if (typeof maybeGc === 'function') {
+            maybeGc()
+            ranGc = true
+          }
+        }
+        if (ranGc) {
           actions.push('触发主进程 GC')
         }
       } catch {

@@ -229,6 +229,7 @@ export interface HighPriorityTapAdapter {
   setPaused: (paused: boolean) => void
   reclaim: () => void
   refreshStatus: () => void
+  suspend?: () => void
   stop: () => void
 }
 
@@ -409,8 +410,12 @@ export class GlobalShortcutManager {
           tap.reclaim()
         }
       } else {
-        tap.configure([])
-        tap.setPaused(true)
+        if (typeof tap.suspend === 'function') {
+          tap.suspend()
+        } else {
+          tap.configure([])
+          tap.setPaused(true)
+        }
       }
     }
 
@@ -507,7 +512,14 @@ export class GlobalShortcutManager {
   }
 
   refreshHighPriorityStatus(): void {
+    if (!this.highPriorityEnabled || this.paused) return
+    if (this.deps.isAccessibilityTrusted && !this.deps.isAccessibilityTrusted()) return
     this.deps.highPriorityTap?.refreshStatus()
+  }
+
+  /** Fast O(1) pause check without querying macOS Accessibility XPC or allocating state objects. */
+  isPaused(): boolean {
+    return this.paused
   }
 
   setHighPriorityEnabled(enabled: boolean): GlobalShortcutsState {
@@ -559,7 +571,28 @@ export class GlobalShortcutManager {
   }
 
   getEntry(id: GlobalShortcutId): GlobalShortcutEntry | undefined {
-    return this.getState().items.find((item) => item.id === id)
+    const def = DEFINITION_MAP.get(id)
+    if (!def) return undefined
+    const item = this.items.get(def.id) ?? {
+      accelerator: def.defaultAccelerator,
+      enabled: true
+    }
+    const st = this.statusMap.get(def.id) ?? {
+      registered: false,
+      conflictWith: null,
+      error: null
+    }
+    return {
+      id: def.id,
+      label: def.label,
+      description: def.description,
+      accelerator: item.accelerator,
+      defaultAccelerator: def.defaultAccelerator,
+      enabled: item.enabled,
+      registered: st.registered,
+      conflictWith: st.conflictWith,
+      error: st.error
+    }
   }
 
   updateItem(id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch): GlobalShortcutsState {

@@ -120,11 +120,22 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     setRawInput(initialText)
   }, [open, initialText])
 
+  const latestRawInputRef = useRef(rawInput)
+  latestRawInputRef.current = rawInput
+
   useEffect(() => {
-    try {
-      if (rawInput.length <= 512 * 1024) localStorage.setItem(DRAFT_KEY, rawInput)
-    } catch {
-      // ignore
+    const saveDraft = () => {
+      try {
+        const text = latestRawInputRef.current
+        if (text.length <= 512 * 1024) localStorage.setItem(DRAFT_KEY, text)
+      } catch {
+        // ignore
+      }
+    }
+    const timer = window.setTimeout(saveDraft, 400)
+    return () => {
+      window.clearTimeout(timer)
+      saveDraft()
     }
   }, [rawInput])
 
@@ -612,7 +623,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
 
               {result.batches.length > 1 && (
                 <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll">
-                  {result.batches.map((batch, idx) => (
+                  {result.batches.slice(0, 24).map((batch, idx) => (
                     <Button variant="plain" size="sm"
                       key={idx}
                       type="button"
@@ -626,6 +637,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                       {copiedKey === `batch-${idx}` ? `已复制 #${idx + 1}` : `复制第 ${idx + 1} 批`}
                     </Button>
                   ))}
+                  {result.batches.length > 24 && (
+                    <span className="px-1.5 text-caption text-tertiary shrink-0">
+                      …共 {result.batches.length} 批
+                    </span>
+                  )}
                 </div>
               )}
             </div>

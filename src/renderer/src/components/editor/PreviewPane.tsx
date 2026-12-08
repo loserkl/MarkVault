@@ -3,6 +3,7 @@ import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, use
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { renderMarkdownWithToc, type TocHeading } from '../../utils/markdown'
+import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 import { Button, EmptyState } from '../../ui'
 
@@ -53,6 +54,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     // Debounce heavy markdown-it + hljs + KaTeX + sanitize-html compilation during live typing in split mode,
     // while keeping note switching and initial mount instantaneous!
     const [renderedMd, setRenderedMd] = useState(note.contentMd)
+    const [katexVersion, setKatexVersion] = useState(() => (getLoadedKatex() ? 1 : 0))
     const lastNoteIdRef = useRef(note.id)
     const viewStates = useRef(new ViewStateCache<number>())
     useEffect(() => {
@@ -78,7 +80,25 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
 
     const effectiveMd = lastNoteIdRef.current !== note.id ? note.contentMd : renderedMd
 
-    const previewResult = useMemo(() => renderMarkdownWithToc(effectiveMd || ''), [effectiveMd])
+    const previewResult = useMemo(
+      () => renderMarkdownWithToc(effectiveMd || ''),
+      // Re-run once KaTeX finishes lazy-loading on first math note
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [effectiveMd, katexVersion]
+    )
+
+    useEffect(() => {
+      if (!previewResult.hasMath || getLoadedKatex()) return
+      let alive = true
+      void loadKatex()
+        .then(() => {
+          if (alive) setKatexVersion((v) => v + 1)
+        })
+        .catch(() => undefined)
+      return () => {
+        alive = false
+      }
+    }, [previewResult.hasMath])
 
     useEffect(() => {
       onHeadingsChange(note.id, previewResult.headings)
@@ -125,13 +145,25 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       return () => clearTimeout(timer)
     }, [previewResult.html, previewResult.hasMermaid, isDark, previewRef])
 
-    // Track active heading in Preview / Split mode while scrolling (passive & rAF-coalesced)
+    // Track active heading in Preview / Split mode while scrolling (caches heading elements per render)
     useEffect(() => {
       if (!trackActiveHeading) return
       const container = previewRef.current
       if (!container) return
       let rafId: number | null = null
       lastActiveIdxRef.current = -1
+      let cachedHeadingEls: HTMLElement[] | null = null
+
+      const getHeadingEls = (): HTMLElement[] => {
+        if (!cachedHeadingEls) {
+          cachedHeadingEls = Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'article h1, article h2, article h3, article h4, article h5, article h6'
+            )
+          ).filter((el) => Boolean(el.textContent?.trim()))
+        }
+        return cachedHeadingEls
+      }
 
       const unlockScrollSpy = () => {
         scrollSpyLockUntilRef.current = 0
@@ -140,11 +172,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       const computeActive = (force = false) => {
         rafId = null
         if (!force && performance.now() < scrollSpyLockUntilRef.current) return
-        const headingEls = Array.from(
-          container.querySelectorAll<HTMLElement>(
-            'article h1, article h2, article h3, article h4, article h5, article h6'
-          )
-        ).filter((el) => Boolean(el.textContent?.trim()))
+        const headingEls = getHeadingEls()
         if (headingEls.length === 0) {
           if (force || lastActiveIdxRef.current !== -1) {
             lastActiveIdxRef.current = -1
