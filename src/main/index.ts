@@ -43,7 +43,9 @@ import type {
   GlobalShortcutUpdatePatch,
   ImportProgress,
   ImportResult,
+  MemoryPolicy,
   MemoryReleaseMode,
+  MemoryReleaseTarget,
   NoteQueryFilter,
   NoteUpdatePatch,
   NotificationPreferences,
@@ -59,7 +61,7 @@ import { focusSessionOutcome } from '../shared/focusSession'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
-import { MemoryManager } from './core/memoryManager'
+import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
@@ -88,8 +90,9 @@ try {
   // ignore if V8 flag disallowed
 }
 
-// Cap Chromium HTTP disk cache to 50 MB so long-running sessions stay lean
+// Cap Chromium HTTP disk cache to 50 MB and tighten V8 old-space GC ceiling to 512 MB so long-running sessions reclaim garbage early
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024))
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512')
 
 // Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) and HTML sanitizer
 // (sanitize-html + postcss) on demand so Electron main process startup stays fast and lean (~10-15 MB saved).
@@ -1645,6 +1648,9 @@ function openVault(vaultPath: string): { vaultPath: string } {
     requestRendererFlush,
     isOnline: () => net.isOnline()
   })
+  if (memoryManager) {
+    activeSync.setWorkerIdleTerminateMs(memoryManager.getPolicyProfile().workerIdleTerminateMs)
+  }
   activeSync.startScheduler()
   sendToAllWindows('sync:status-changed', activeSync.getStatus())
 
@@ -2220,9 +2226,29 @@ function registerIpcHandlers(): void {
     return memoryManager.getStats()
   })
 
-  handle('app:release-memory', (_e, mode?: MemoryReleaseMode) => {
+  handle(
+    'app:release-memory',
+    (_e, mode?: MemoryReleaseMode, target?: MemoryReleaseTarget) => {
+      if (!memoryManager) throw new Error('内存管理服务尚未就绪')
+      const safeMode: MemoryReleaseMode = mode === 'gentle' ? 'gentle' : 'deep'
+      const allowedTargets: ReadonlySet<MemoryReleaseTarget> = new Set([
+        'all',
+        'renderer',
+        'sqlite',
+        'screenshots',
+        'workers',
+        'chromium'
+      ])
+      const safeTarget: MemoryReleaseTarget =
+        target && allowedTargets.has(target) ? target : 'all'
+      return memoryManager.release(safeMode, 'manual', safeTarget)
+    }
+  )
+
+  handle('app:set-memory-policy', (_e, policy: MemoryPolicy) => {
     if (!memoryManager) throw new Error('内存管理服务尚未就绪')
-    return memoryManager.release(mode === 'gentle' ? 'gentle' : 'deep', 'manual')
+    const saved = configStore.setMemoryPolicy(policy)
+    return memoryManager.setPolicy(saved)
   })
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
@@ -3650,22 +3676,98 @@ app.whenReady().then(() => {
     highPriorityTap: macEventTap
   })
 
+  const applyMemoryPolicyProfile = (profile: MemoryPolicyProfile): void => {
+    activeSync?.setWorkerIdleTerminateMs(profile.workerIdleTerminateMs)
+    pluginScriptRunner.setIdleTerminateMs(
+      Math.max(10_000, Math.round(profile.workerIdleTerminateMs * 0.67))
+    )
+    screenshotService?.setHistoryBudget(profile.screenshotMaxItems, profile.screenshotMaxBytes)
+  }
+
+  const resolveProcessRoles = (): Map<number, string> => {
+    const roles = screenshotService?.getProcessRoleMap() ?? new Map<number, string>()
+    try {
+      roles.set(process.pid, '主进程')
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const pid = mainWindow.webContents.getOSProcessId()
+        if (pid > 0) roles.set(pid, '主窗口渲染')
+      }
+      if (widgetWindow && !widgetWindow.isDestroyed()) {
+        const pid = widgetWindow.webContents.getOSProcessId()
+        if (pid > 0) roles.set(pid, '桌面小工具')
+      }
+      if (alertWindow && !alertWindow.isDestroyed()) {
+        const pid = alertWindow.webContents.getOSProcessId()
+        if (pid > 0) roles.set(pid, '提醒弹窗')
+      }
+    } catch {
+      // ignore closing window
+    }
+    return roles
+  }
+
   memoryManager = new MemoryManager({
-    getAppMetrics: () =>
-      app.getAppMetrics().map((m) => ({
+    initialPolicy: configStore.getMemoryPolicy(),
+    getAppMetrics: () => {
+      const roles = resolveProcessRoles()
+      return app.getAppMetrics().map((m) => ({
+        pid: m.pid,
         type: m.type,
+        role:
+          roles.get(m.pid) ??
+          (m.serviceName?.includes('Network') ? '网络服务' : undefined) ??
+          (m.name && m.name !== m.type ? m.name : undefined),
         workingSetSizeKb: m.memory?.workingSetSize ?? 0,
-        privateBytesKb: m.memory?.privateBytes
-      })),
+        privateBytesKb: m.memory?.privateBytes,
+        cpuPercent: m.cpu?.percentCPUUsage
+      }))
+    },
     getProcessMemoryUsage: () => process.memoryUsage(),
+    getSystemMemory: () => {
+      try {
+        const info = process.getSystemMemoryInfo()
+        const totalBytes = Math.max(0, Math.round((info.total ?? 0) * 1024))
+        let availableKb = info.free ?? 0
+        if (process.platform === 'darwin') {
+          // On macOS, free excludes reclaimable purgeable & file-backed cache pages
+          availableKb = (info.free ?? 0) + (info.purgeable ?? 0) + (info.fileBacked ?? 0)
+        } else if (
+          process.platform === 'linux' &&
+          typeof info.available === 'number' &&
+          info.available > 0
+        ) {
+          availableKb = info.available
+        }
+        const freeBytes = Math.min(totalBytes, Math.max(0, Math.round(availableKb * 1024)))
+        return { totalBytes, freeBytes }
+      } catch {
+        return { totalBytes: 0, freeBytes: 0 }
+      }
+    },
     getWindowCount: () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed()).length,
     getScreenshotMemoryStats: () =>
       screenshotService?.getMemoryStats() ?? {
         historyCount: 0,
         historyBytes: 0,
+        pinBytes: 0,
         activePinCount: 0
       },
-    reclaimDatabaseMemory: () => (activeDb ? activeDb.reclaimMemory() : 0),
+    getSqliteMemoryStats: () =>
+      activeDb?.getMemoryStats() ?? {
+        dbCount: 0,
+        pageCacheBytes: 0,
+        walBytes: 0
+      },
+    getWorkerMemoryStats: () => ({
+      syncWorkerAlive: activeSync?.isWorkerAlive() ?? false,
+      scriptWorkerAlive: pluginScriptRunner.isWorkerAlive()
+    }),
+    getAuxWindowStats: () => ({
+      widgetAlive: Boolean(widgetWindow && !widgetWindow.isDestroyed()),
+      warmCaptureAlive: screenshotService?.isWarmCaptureAlive() ?? false,
+      alertAlive: Boolean(alertWindow && !alertWindow.isDestroyed())
+    }),
+    reclaimDatabaseMemory: (mode) => (activeDb ? activeDb.reclaimMemory(mode) : 0),
     clearSessionCaches: async () => {
       await session.defaultSession.clearCache()
     },
@@ -3704,8 +3806,12 @@ app.whenReady().then(() => {
       screenshotService?.trimHistoryForMemoryPressure(maxItems) ?? 0,
     notifyRendererTrim: (mode) => {
       sendToAllWindows('app:memory-trim', mode)
+    },
+    onPolicyChanged: (_policy, profile) => {
+      applyMemoryPolicyProfile(profile)
     }
   })
+  applyMemoryPolicyProfile(memoryManager.getPolicyProfile())
   memoryManager.start()
   nativeTheme.themeSource = configStore.getAppConfig().theme
 
@@ -3821,7 +3927,13 @@ app.whenReady().then(() => {
   screen.on('display-removed', repositionWidget)
   screen.on('display-metrics-changed', repositionWidget)
 
-  // System wake & unlock triggers (B2 + missed reminders catch-up + pressure trim + reclaim hotkeys)
+  // System sleep / lock / wake triggers (sleep trim + missed reminders catch-up + pressure trim + reclaim hotkeys)
+  powerMonitor.on('suspend', () => {
+    void memoryManager?.notifySystemSleep()
+  })
+  powerMonitor.on('lock-screen', () => {
+    void memoryManager?.notifySystemSleep()
+  })
   powerMonitor.on('resume', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()

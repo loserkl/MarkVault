@@ -3,14 +3,24 @@ import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VaultDatabase } from '../src/main/core/database'
+import { ConfigStore } from '../src/main/core/configStore'
 import {
   classifyMemoryLevel,
+  computeEffectiveThresholds,
+  detectOsMemoryPressure,
   MEMORY_AUTO_TRIM_THRESHOLD_BYTES,
   MEMORY_ELEVATED_BYTES,
   MEMORY_HIGH_BYTES,
+  MEMORY_POLICY_PROFILES,
   MemoryManager,
   summarizeProcessMetrics
 } from '../src/main/core/memoryManager'
+import { BoundedCache } from '../src/renderer/src/utils/boundedCache'
+import {
+  getRendererCacheBreakdown,
+  registerMemoryCache,
+  runMemoryTrimHandlers
+} from '../src/renderer/src/utils/cacheRegistry'
 
 describe('MemoryManager & Active Memory Reclamation', () => {
   const tempDirs: string[] = []
@@ -176,8 +186,136 @@ describe('MemoryManager & Active Memory Reclamation', () => {
       expect(db.reclaimMemory()).toBe(2)
       // Database remains fully readable/writable right after shrink_memory
       expect(db.getNote(created.id)?.title).toBe('内存测试笔记')
+      const memStats = db.getMemoryStats()
+      expect(memStats.dbCount).toBe(2)
+      expect(memStats.pageCacheBytes).toBeGreaterThanOrEqual(0)
+      expect(db.reclaimMemory('gentle')).toBe(2)
     } finally {
       db.close()
+    }
+  })
+
+  it('adapts thresholds to policy & OS memory pressure, supports targeted subsystem cleanup, sleep trim, and persists memory policy', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-mem-policy-'))
+    tempDirs.push(dir)
+
+    // ConfigStore persistence
+    const store = new ConfigStore(dir)
+    expect(store.getMemoryPolicy()).toBe('balanced')
+    expect(store.setMemoryPolicy('eco')).toBe('eco')
+    expect(new ConfigStore(dir).getMemoryPolicy()).toBe('eco')
+
+    // Adaptive OS pressure detection & threshold tightening
+    expect(detectOsMemoryPressure(16 * 1024 ** 3, 8 * 1024 ** 3)).toBe('normal')
+    expect(detectOsMemoryPressure(16 * 1024 ** 3, 1024 ** 3)).toBe('low')
+    expect(detectOsMemoryPressure(16 * 1024 ** 3, 400 * 1024 ** 2)).toBe('critical')
+
+    const normalTh = computeEffectiveThresholds('eco', 16 * 1024 ** 3, 8 * 1024 ** 3)
+    const criticalTh = computeEffectiveThresholds('eco', 16 * 1024 ** 3, 400 * 1024 ** 2)
+    expect(normalTh.autoTrimBytes).toBe(MEMORY_POLICY_PROFILES.eco.autoTrimBytes)
+    expect(criticalTh.autoTrimBytes).toBeLessThan(normalTh.autoTrimBytes)
+    expect(criticalTh.osPressure).toBe('critical')
+
+    // Targeted per-subsystem release invokes ONLY requested subsystem
+    const reclaimDatabaseMemory = vi.fn(() => 2)
+    const clearSessionCaches = vi.fn(async () => undefined)
+    const destroyIdleAuxWindows = vi.fn(() => true)
+    const disposeIdleSyncWorker = vi.fn(async () => true)
+    const trimScreenshotHistory = vi.fn(() => 4096)
+    const notifyRendererTrim = vi.fn()
+    const onPolicyChanged = vi.fn()
+
+    const manager = new MemoryManager({
+      initialPolicy: 'eco',
+      getAppMetrics: () => [
+        { pid: 101, type: 'Browser', role: '主进程', workingSetSizeKb: 100_000 },
+        { pid: 102, type: 'Tab', role: '主窗口渲染', workingSetSizeKb: 180_000 }
+      ],
+      getProcessMemoryUsage: () => process.memoryUsage(),
+      getSystemMemory: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }),
+      getWindowCount: () => 1,
+      getScreenshotMemoryStats: () => ({
+        historyCount: 3,
+        historyBytes: 4 * 1024 * 1024,
+        pinBytes: 1024 * 1024,
+        activePinCount: 1
+      }),
+      getSqliteMemoryStats: () => ({ dbCount: 2, pageCacheBytes: 2 * 1024 * 1024, walBytes: 512 * 1024 }),
+      getWorkerMemoryStats: () => ({ syncWorkerAlive: true, scriptWorkerAlive: false }),
+      getAuxWindowStats: () => ({ widgetAlive: false, warmCaptureAlive: false, alertAlive: false }),
+      reclaimDatabaseMemory,
+      clearSessionCaches,
+      destroyIdleAuxWindows,
+      disposeIdleSyncWorker,
+      trimScreenshotHistory,
+      notifyRendererTrim,
+      onPolicyChanged
+    })
+
+    const sqliteOnly = await manager.release('deep', 'manual', 'sqlite')
+    expect(sqliteOnly.target).toBe('sqlite')
+    expect(reclaimDatabaseMemory).toHaveBeenCalledWith('deep')
+    expect(clearSessionCaches).not.toHaveBeenCalled()
+    expect(trimScreenshotHistory).not.toHaveBeenCalled()
+    expect(notifyRendererTrim).not.toHaveBeenCalled()
+    expect(sqliteOnly.stats.processes[0].role).toBe('主窗口渲染')
+    expect(sqliteOnly.stats.subsystems.sqlite.dbCount).toBe(2)
+    expect(sqliteOnly.stats.subsystems.screenshots.pinBytes).toBe(1024 * 1024)
+
+    // Policy switch triggers callback & updates thresholds live
+    const updatedStats = manager.setPolicy('performance')
+    expect(updatedStats.policy).toBe('performance')
+    expect(onPolicyChanged).toHaveBeenCalledWith('performance', MEMORY_POLICY_PROFILES.performance)
+
+    // System sleep triggers immediate gentle trim
+    const sleepRes = await manager.notifySystemSleep()
+    expect(sleepRes?.reason).toBe('sleep')
+    expect(sleepRes?.mode).toBe('gentle')
+    expect(notifyRendererTrim).toHaveBeenCalledWith('gentle')
+  })
+
+  it('supports tiered BoundedCache.trimTo and observable cacheRegistry gentle vs deep reclamation', () => {
+    const cache = new BoundedCache<string, string>(10, 1000)
+    for (let i = 0; i < 6; i++) {
+      cache.set(`k${i}`, `v${i}`, 100)
+    }
+    expect(cache.getStats()).toEqual({ entries: 6, bytes: 600, maxEntries: 10, maxBytes: 1000 })
+
+    // Touch k0 so it stays hot during gentle trim
+    expect(cache.get('k0')).toBe('v0')
+
+    const unregister = registerMemoryCache({
+      id: 'test-tiered-cache',
+      label: '测试分级缓存',
+      getStats: () => {
+        const st = cache.getStats()
+        return { entries: st.entries, approxBytes: st.bytes }
+      },
+      trim: (mode) => {
+        if (mode === 'gentle') cache.trimTo(2, 250)
+        else cache.clear()
+      }
+    })
+
+    try {
+      const before = getRendererCacheBreakdown().find((c) => c.id === 'test-tiered-cache')
+      expect(before).toEqual({
+        id: 'test-tiered-cache',
+        label: '测试分级缓存',
+        entries: 6,
+        approxBytes: 600
+      })
+
+      runMemoryTrimHandlers('gentle')
+      expect(cache.getStats().entries).toBe(2)
+      expect(cache.get('k0')).toBe('v0') // hot entry preserved!
+      expect(cache.get('k1')).toBeUndefined() // oldest cold entry evicted!
+
+      runMemoryTrimHandlers('deep')
+      expect(cache.getStats().entries).toBe(0)
+      expect(cache.getStats().bytes).toBe(0)
+    } finally {
+      unregister()
     }
   })
 })

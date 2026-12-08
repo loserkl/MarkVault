@@ -2694,18 +2694,57 @@ flowchart LR
   }
 
   /**
-   * Reclaim unused SQLite page cache memory from both working & FTS5 search databases
-   * and run a non-blocking passive WAL checkpoint so long-running sessions stay lean.
+   * Read lightweight SQLite page-cache & WAL memory footprint without acquiring write locks.
    */
-  public reclaimMemory(): number {
+  public getMemoryStats(): { dbCount: number; pageCacheBytes: number; walBytes: number } {
+    let dbCount = 0
+    let pageCacheBytes = 0
+    let walBytes = 0
+    const pairs: Array<{ conn: Database.Database | null; walPath: string }> = [
+      { conn: this.db, walPath: `${this.paths.workingDb}-wal` },
+      { conn: this.searchDb, walPath: `${this.paths.searchDb}-wal` }
+    ]
+    for (const { conn, walPath } of pairs) {
+      if (!conn || !conn.open) continue
+      dbCount += 1
+      try {
+        const pageSize = Number(conn.pragma('page_size', { simple: true }) ?? 4096)
+        const pageCount = Number(conn.pragma('page_count', { simple: true }) ?? 0)
+        const rawCache = Number(conn.pragma('cache_size', { simple: true }) ?? -2000)
+        const cacheCapBytes =
+          rawCache < 0 ? Math.abs(rawCache) * 1024 : rawCache * Math.max(1024, pageSize)
+        const dbBytes = Math.max(0, pageCount * pageSize)
+        pageCacheBytes += Math.min(cacheCapBytes, dbBytes)
+      } catch {
+        // ignore transient busy state
+      }
+      try {
+        if (fs.existsSync(walPath)) {
+          walBytes += fs.statSync(walPath).size
+        }
+      } catch {
+        // ignore missing WAL
+      }
+    }
+    return { dbCount, pageCacheBytes, walBytes }
+  }
+
+  /**
+   * Reclaim unused SQLite page cache memory from both working & FTS5 search databases
+   * and run a WAL checkpoint (`PASSIVE` on gentle trim, `TRUNCATE` on deep trim).
+   */
+  public reclaimMemory(mode: 'gentle' | 'deep' = 'deep'): number {
     let shrunk = 0
     for (const conn of [this.db, this.searchDb]) {
       try {
         if (!conn || !conn.open) continue
-        // Try TRUNCATE first when idle to reclaim WAL file disk/mapped pages, falling back to PASSIVE
-        try {
-          conn.pragma('wal_checkpoint(TRUNCATE)')
-        } catch {
+        if (mode === 'deep') {
+          try {
+            conn.pragma('wal_checkpoint(TRUNCATE)')
+          } catch {
+            conn.pragma('wal_checkpoint(PASSIVE)')
+          }
+        } else {
           conn.pragma('wal_checkpoint(PASSIVE)')
         }
         conn.pragma('shrink_memory')
@@ -2713,6 +2752,9 @@ flowchart LR
       } catch {
         // ignore transient busy state
       }
+    }
+    if (mode === 'deep') {
+      this.searchStmtCache.clear()
     }
     return shrunk
   }

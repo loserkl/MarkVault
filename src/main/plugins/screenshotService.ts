@@ -446,6 +446,8 @@ export class ScreenshotService {
   private warmCaptureWin: BrowserWindow | null = null
   private warmCaptureReady = false
   private warmIdleTimer: ReturnType<typeof setTimeout> | null = null
+  private maxHistoryItems = MAX_HISTORY_ITEMS
+  private maxHistoryTotalBytes = MAX_HISTORY_TOTAL_BYTES
   private destroyed = false
   private captureEscRegistered = false
   private capturing = false
@@ -718,17 +720,61 @@ export class ScreenshotService {
       }
     }
     this.history.unshift(entryItem)
-    if (this.history.length > MAX_HISTORY_ITEMS) {
-      this.history.length = MAX_HISTORY_ITEMS
+    this.enforceHistoryBudget()
+  }
+
+  private enforceHistoryBudget(): boolean {
+    const prevLen = this.history.length
+    if (this.history.length > this.maxHistoryItems) {
+      this.history.length = this.maxHistoryItems
     }
     let totalBytes = 0
     for (let i = 0; i < this.history.length; i++) {
       totalBytes += this.history[i].dataUrl.length
-      if (i > 0 && totalBytes > MAX_HISTORY_TOTAL_BYTES) {
+      if (i > 0 && totalBytes > this.maxHistoryTotalBytes) {
         this.history.length = i
         break
       }
     }
+    return this.history.length !== prevLen
+  }
+
+  /** Dynamically adjust screenshot history memory budget when user changes MemoryPolicy. */
+  setHistoryBudget(maxItems: number, maxTotalBytes: number): void {
+    this.maxHistoryItems = Math.max(1, Math.min(16, Math.round(maxItems)))
+    this.maxHistoryTotalBytes = Math.max(2 * 1024 * 1024, Math.round(maxTotalBytes))
+    if (this.enforceHistoryBudget()) {
+      this.broadcastState()
+    }
+  }
+
+  isWarmCaptureAlive(): boolean {
+    return Boolean(this.warmCaptureWin && !this.warmCaptureWin.isDestroyed())
+  }
+
+  getProcessRoleMap(): Map<number, string> {
+    const map = new Map<number, string>()
+    try {
+      if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
+        const pid = this.warmCaptureWin.webContents.getOSProcessId()
+        if (pid > 0) map.set(pid, '截图遮罩窗口')
+      }
+      if (this.activeCapture && !this.activeCapture.win.isDestroyed()) {
+        const pid = this.activeCapture.win.webContents.getOSProcessId()
+        if (pid > 0) map.set(pid, '截图遮罩窗口')
+      }
+      let pinIndex = 0
+      for (const entry of this.pins.values()) {
+        if (!entry.win.isDestroyed()) {
+          pinIndex += 1
+          const pid = entry.win.webContents.getOSProcessId()
+          if (pid > 0) map.set(pid, pinIndex > 1 ? `贴图窗口 #${pinIndex}` : '贴图窗口')
+        }
+      }
+    } catch {
+      // ignore if window closing
+    }
+    return map
   }
 
   clearHistory(): ScreenshotState {
@@ -737,19 +783,26 @@ export class ScreenshotService {
     return this.getState()
   }
 
-  getMemoryStats(): { historyCount: number; historyBytes: number; activePinCount: number } {
+  getMemoryStats(): {
+    historyCount: number
+    historyBytes: number
+    pinBytes: number
+    activePinCount: number
+  } {
     let historyBytes = 0
     for (const item of this.history) {
       historyBytes += item.dataUrl.length + (item.thumbnailDataUrl?.length ?? 0)
     }
+    let pinBytes = 0
     for (const entry of this.pins.values()) {
       if (!entry.win.isDestroyed()) {
-        historyBytes += entry.dataUrl.length + entry.thumbnailDataUrl.length
+        pinBytes += entry.dataUrl.length + entry.thumbnailDataUrl.length
       }
     }
     return {
       historyCount: this.history.length,
       historyBytes,
+      pinBytes,
       activePinCount: this.getPinCount()
     }
   }

@@ -8,6 +8,7 @@ import type {
   AppConfig,
   GitConfig,
   GitConfigUpdate,
+  MemoryPolicy,
   NotificationPreferences,
   ThemeMode,
   WidgetState
@@ -58,6 +59,7 @@ interface PersistedAppConfig {
     autoHide?: boolean
   }
   notificationPrefs?: NotificationPreferences
+  memoryPolicy?: MemoryPolicy
   aiConfig?: {
     provider: AiProviderPreset
     baseUrl: string
@@ -163,6 +165,22 @@ export class ConfigStore {
       changed = true
     }
     if (changed) this.save()
+  }
+
+  public getMemoryPolicy(): MemoryPolicy {
+    const raw = this.data.memoryPolicy
+    if (raw === 'eco' || raw === 'balanced' || raw === 'performance') return raw
+    return 'balanced'
+  }
+
+  public setMemoryPolicy(policy: MemoryPolicy): MemoryPolicy {
+    const valid: MemoryPolicy =
+      policy === 'eco' || policy === 'performance' ? policy : 'balanced'
+    if (this.data.memoryPolicy !== valid) {
+      this.data.memoryPolicy = valid
+      this.save()
+    }
+    return valid
   }
 
   public getAppConfig(): AppConfig {

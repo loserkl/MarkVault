@@ -83,11 +83,16 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
         ? 'bg-warning'
         : 'bg-success'
 
+  const policyText =
+    stats?.policy === 'eco' ? '省内存' : stats?.policy === 'performance' ? '性能' : '均衡'
   const label = stats ? formatCompactMb(stats.totalWorkingSetBytes) : '内存'
 
   return (
     <>
-      <Tooltip label={`应用内存 ${label}（左键查看可视化监控 · 右键一键释放）`} side={tooltipSide}>
+      <Tooltip
+        label={`应用内存 ${label}（${policyText}模式 · 左键精细监控与子系统管理 · 右键一键深度释放）`}
+        side={tooltipSide}
+      >
         <Button
           variant="plain"
           size="xs"
@@ -104,12 +109,12 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
       </Tooltip>
 
       <Popover
-        label="内存监控与释放"
+        label="内存监控与精细管理"
         open={!!anchor}
         anchorEl={anchor}
         align="right"
         placement="bottom"
-        widthClass="w-[348px] max-w-[calc(100vw-16px)]"
+        widthClass="w-[376px] max-w-[calc(100vw-16px)]"
         onClose={() => setAnchor(null)}
       >
         <Suspense fallback={<div className="p-4 text-footnote text-secondary">正在读取内存…</div>}>

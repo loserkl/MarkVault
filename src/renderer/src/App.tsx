@@ -2222,9 +2222,10 @@ export default function App() {
       setImportProgress(progress)
     })
 
-    const unsubMemoryTrim = window.api.onMemoryTrim(() => {
-      runMemoryTrimHandlers()
+    const unsubMemoryTrim = window.api.onMemoryTrim((mode) => {
+      runMemoryTrimHandlers(mode)
       undoStack.current.pruneExpired()
+      window.api.clearRendererBlinkCache?.()
     })
 
     return () => {

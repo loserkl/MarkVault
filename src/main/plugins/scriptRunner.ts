@@ -21,7 +21,7 @@ interface WorkerRunResponse {
 }
 
 const MAX_OUTPUT_CHARS = 2 * 1024 * 1024 // 2M chars hard cap to prevent OOM IPC clones
-const IDLE_TERMINATE_MS = 30_000
+const DEFAULT_IDLE_TERMINATE_MS = 30_000
 
 /**
  * Self-contained inline worker executed in a dedicated Node worker_threads V8 isolate.
@@ -122,8 +122,20 @@ interface ActiveJob {
 export class PluginScriptRunner {
   private worker: Worker | null = null
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private idleTerminateMs = DEFAULT_IDLE_TERMINATE_MS
   private activeJob: ActiveJob | null = null
   private seq = 0
+
+  public isWorkerAlive(): boolean {
+    return this.worker !== null
+  }
+
+  public setIdleTerminateMs(ms: number): void {
+    this.idleTerminateMs = Math.max(5_000, Math.min(5 * 60_000, Math.round(ms)))
+    if (this.worker && !this.activeJob) {
+      this.scheduleIdleTerminate()
+    }
+  }
 
   private clearIdleTimer(): void {
     if (this.idleTimer) {
@@ -138,7 +150,7 @@ export class PluginScriptRunner {
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null
       void this.disposeIfIdle()
-    }, IDLE_TERMINATE_MS)
+    }, this.idleTerminateMs)
   }
 
   private terminateWorker(): void {

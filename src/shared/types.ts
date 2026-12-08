@@ -691,6 +691,59 @@ export interface CaptureCompleteResult {
 
 export type AppMemoryLevel = 'healthy' | 'elevated' | 'high'
 export type MemoryReleaseMode = 'gentle' | 'deep'
+export type MemoryPolicy = 'eco' | 'balanced' | 'performance'
+export type MemoryReleaseTarget = 'all' | 'renderer' | 'sqlite' | 'screenshots' | 'workers' | 'chromium'
+export type OsMemoryPressure = 'normal' | 'low' | 'critical'
+
+export interface AppMemoryProcessInfo {
+  pid: number
+  type: string
+  role: string
+  workingSetBytes: number
+  privateBytes?: number
+  cpuPercent?: number
+}
+
+export interface MemorySubsystemsStats {
+  sqlite: {
+    dbCount: number
+    pageCacheBytes: number
+    walBytes: number
+  }
+  workers: {
+    syncWorkerAlive: boolean
+    scriptWorkerAlive: boolean
+  }
+  auxWindows: {
+    widgetAlive: boolean
+    warmCaptureAlive: boolean
+    alertAlive: boolean
+    activePinCount: number
+  }
+  screenshots: {
+    historyCount: number
+    historyBytes: number
+    pinBytes: number
+  }
+}
+
+export interface RendererBlinkResourceUsage {
+  imagesBytes: number
+  scriptsBytes: number
+  cssBytes: number
+  fontsBytes: number
+  otherBytes: number
+  totalBytes: number
+  jsHeapUsedBytes?: number
+  jsHeapTotalBytes?: number
+}
+
+export interface RendererCacheBreakdownItem {
+  id: string
+  label: string
+  entries: number
+  approxBytes: number
+}
 
 export interface AppMemorySample {
   at: number
@@ -701,12 +754,19 @@ export interface AppMemorySample {
 }
 
 export interface AppMemoryStats {
+  policy: MemoryPolicy
   totalWorkingSetBytes: number
   mainRssBytes: number
   mainHeapUsedBytes: number
+  mainHeapTotalBytes: number
+  mainExternalBytes: number
+  mainArrayBuffersBytes: number
   rendererBytes: number
   gpuBytes: number
   otherBytes: number
+  osTotalBytes: number
+  osFreeBytes: number
+  osPressure: OsMemoryPressure
   processCount: number
   windowCount: number
   screenshotHistoryCount: number
@@ -719,11 +779,15 @@ export interface AppMemoryStats {
   lastTrimAt: number | null
   lastFreedBytes: number
   autoTrimCount: number
+  processes: AppMemoryProcessInfo[]
+  subsystems: MemorySubsystemsStats
   history: AppMemorySample[]
 }
 
 export interface MemoryReleaseResult {
   mode: MemoryReleaseMode
+  target: MemoryReleaseTarget
+  reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep'
   beforeBytes: number
   afterBytes: number
   freedBytes: number

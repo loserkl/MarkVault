@@ -1,5 +1,5 @@
 import type { Folder, NoteSummary } from '@shared/types'
-import { registerMemoryTrimHandler } from './cacheRegistry'
+import { registerMemoryCache } from './cacheRegistry'
 
 const cache = new Map<string, { data: NoteSummary | null; fetchedAt: number }>()
 const TTL = 15_000
@@ -15,7 +15,35 @@ export function clearWikiPreviewCache() {
   generation++
 }
 
-registerMemoryTrimHandler(clearWikiPreviewCache)
+registerMemoryCache({
+  id: 'wiki-preview',
+  label: '双链与目录预览缓存',
+  getStats: () => {
+    const folderBytes = cachedFolders ? cachedFolders.data.length * 160 : 0
+    return {
+      entries: cache.size + (cachedFolders ? 1 : 0),
+      approxBytes: cache.size * 512 + folderBytes
+    }
+  },
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      const now = Date.now()
+      for (const [k, v] of cache) {
+        if (now - v.fetchedAt >= TTL) cache.delete(k)
+      }
+      while (cache.size > 40) {
+        const oldest = cache.keys().next().value
+        if (oldest === undefined) break
+        cache.delete(oldest)
+      }
+      if (cachedFolders && now - cachedFolders.fetchedAt >= FOLDERS_TTL) {
+        cachedFolders = null
+      }
+    } else {
+      clearWikiPreviewCache()
+    }
+  }
+})
 
 export async function fetchCachedFolders(): Promise<Folder[]> {
   if (cachedFolders && Date.now() - cachedFolders.fetchedAt < FOLDERS_TTL) {

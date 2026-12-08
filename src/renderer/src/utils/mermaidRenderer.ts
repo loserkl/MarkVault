@@ -6,7 +6,7 @@
  */
 
 import { BoundedCache } from './boundedCache'
-import { registerMemoryTrimHandler } from './cacheRegistry'
+import { registerMemoryCache } from './cacheRegistry'
 
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
@@ -21,7 +21,21 @@ export function clearMermaidCache(): void {
   cacheGeneration++
 }
 
-registerMemoryTrimHandler(clearMermaidCache)
+registerMemoryCache({
+  id: 'mermaid-svg',
+  label: 'Mermaid 图表 SVG 缓存',
+  getStats: () => {
+    const st = mermaidSvgCache.getStats()
+    return { entries: st.entries, approxBytes: st.bytes }
+  },
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      mermaidSvgCache.trimTo(6, 768 * 1024)
+    } else {
+      clearMermaidCache()
+    }
+  }
+})
 
 function escapeMermaidErrorHtml(str: string): string {
   return str

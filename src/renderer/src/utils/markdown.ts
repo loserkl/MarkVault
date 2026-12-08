@@ -17,7 +17,7 @@ import {
 } from './mermaidRenderer'
 import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
-import { registerMemoryTrimHandler } from './cacheRegistry'
+import { registerMemoryCache } from './cacheRegistry'
 
 const hljsPreviewCache = new BoundedCache<string, string>(160, 1024 * 1024)
 const katexPreviewCache = new BoundedCache<string, string>(240, 512 * 1024)
@@ -27,7 +27,23 @@ export function clearMarkdownPreviewCaches(): void {
   katexPreviewCache.clear()
 }
 
-registerMemoryTrimHandler(clearMarkdownPreviewCaches)
+registerMemoryCache({
+  id: 'markdown-preview',
+  label: 'Markdown 预览与公式缓存',
+  getStats: () => {
+    const h = hljsPreviewCache.getStats()
+    const k = katexPreviewCache.getStats()
+    return { entries: h.entries + k.entries, approxBytes: h.bytes + k.bytes }
+  },
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      hljsPreviewCache.trimTo(40, 256 * 1024)
+      katexPreviewCache.trimTo(60, 128 * 1024)
+    } else {
+      clearMarkdownPreviewCaches()
+    }
+  }
+})
 
 export type { TocHeading }
 export {

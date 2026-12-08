@@ -115,6 +115,14 @@ export class GitSyncService {
     return this.workerClient ? this.workerClient.disposeIfIdle() : false
   }
 
+  public isWorkerAlive(): boolean {
+    return this.workerClient ? this.workerClient.isWorkerAlive() : false
+  }
+
+  public setWorkerIdleTerminateMs(ms: number): void {
+    this.workerClient?.setIdleTerminateMs(ms)
+  }
+
   public pause(): SyncStatus {
     return this.scheduler.pause()
   }

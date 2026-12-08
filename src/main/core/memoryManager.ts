@@ -1,49 +1,184 @@
 import type {
   AppMemoryLevel,
+  AppMemoryProcessInfo,
   AppMemorySample,
   AppMemoryStats,
+  MemoryPolicy,
   MemoryReleaseMode,
-  MemoryReleaseResult
+  MemoryReleaseResult,
+  MemoryReleaseTarget,
+  MemorySubsystemsStats,
+  OsMemoryPressure
 } from '../../shared/types'
 
 export interface ProcessMetricSample {
+  pid?: number
   type: string
+  role?: string
   workingSetSizeKb: number
   privateBytesKb?: number
+  cpuPercent?: number
+}
+
+export interface MemoryPolicyProfile {
+  policy: MemoryPolicy
+  elevatedBytes: number
+  autoTrimBytes: number
+  highBytes: number
+  criticalBytes: number
+  backgroundTrimDelayMs: number
+  autoTrimCooldownMs: number
+  workerIdleTerminateMs: number
+  screenshotMaxItems: number
+  screenshotMaxBytes: number
+  screenshotSoftKeep: number
+}
+
+export const MEMORY_ELEVATED_BYTES = 450 * 1024 * 1024
+export const MEMORY_HIGH_BYTES = 750 * 1024 * 1024
+export const MEMORY_AUTO_TRIM_THRESHOLD_BYTES = 620 * 1024 * 1024
+
+export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> = {
+  eco: {
+    policy: 'eco',
+    elevatedBytes: 320 * 1024 * 1024,
+    autoTrimBytes: 420 * 1024 * 1024,
+    highBytes: 560 * 1024 * 1024,
+    criticalBytes: 720 * 1024 * 1024,
+    backgroundTrimDelayMs: 25_000,
+    autoTrimCooldownMs: 2 * 60_000,
+    workerIdleTerminateMs: 15_000,
+    screenshotMaxItems: 4,
+    screenshotMaxBytes: 6 * 1024 * 1024,
+    screenshotSoftKeep: 1
+  },
+  balanced: {
+    policy: 'balanced',
+    elevatedBytes: MEMORY_ELEVATED_BYTES,
+    autoTrimBytes: MEMORY_AUTO_TRIM_THRESHOLD_BYTES,
+    highBytes: MEMORY_HIGH_BYTES,
+    criticalBytes: 960 * 1024 * 1024,
+    backgroundTrimDelayMs: 60_000,
+    autoTrimCooldownMs: 4 * 60_000,
+    workerIdleTerminateMs: 45_000,
+    screenshotMaxItems: 8,
+    screenshotMaxBytes: 14 * 1024 * 1024,
+    screenshotSoftKeep: 2
+  },
+  performance: {
+    policy: 'performance',
+    elevatedBytes: 600 * 1024 * 1024,
+    autoTrimBytes: 850 * 1024 * 1024,
+    highBytes: 1050 * 1024 * 1024,
+    criticalBytes: 1350 * 1024 * 1024,
+    backgroundTrimDelayMs: 3 * 60_000,
+    autoTrimCooldownMs: 8 * 60_000,
+    workerIdleTerminateMs: 90_000,
+    screenshotMaxItems: 10,
+    screenshotMaxBytes: 24 * 1024 * 1024,
+    screenshotSoftKeep: 4
+  }
 }
 
 export interface MemoryManagerDeps {
+  initialPolicy?: MemoryPolicy
   getAppMetrics: () => ProcessMetricSample[]
   getProcessMemoryUsage: () => NodeJS.MemoryUsage
+  getSystemMemory?: () => { totalBytes: number; freeBytes: number }
   getWindowCount: () => number
   getScreenshotMemoryStats: () => {
     historyCount: number
     historyBytes: number
+    pinBytes?: number
     activePinCount: number
   }
-  reclaimDatabaseMemory: () => Promise<number> | number
+  getSqliteMemoryStats?: () => {
+    dbCount: number
+    pageCacheBytes: number
+    walBytes: number
+  }
+  getWorkerMemoryStats?: () => {
+    syncWorkerAlive: boolean
+    scriptWorkerAlive: boolean
+  }
+  getAuxWindowStats?: () => {
+    widgetAlive: boolean
+    warmCaptureAlive: boolean
+    alertAlive: boolean
+  }
+  reclaimDatabaseMemory: (mode?: MemoryReleaseMode) => Promise<number> | number
   clearSessionCaches: (deep: boolean) => Promise<void>
   destroyIdleAuxWindows: () => boolean
   disposeIdleSyncWorker?: () => Promise<boolean> | boolean
   triggerMainGc?: () => boolean
   trimScreenshotHistory: (maxItems: number) => number
   notifyRendererTrim: (mode: MemoryReleaseMode) => void
+  onPolicyChanged?: (policy: MemoryPolicy, profile: MemoryPolicyProfile) => void
   onAutoTrimmed?: (result: MemoryReleaseResult) => void
 }
 
-export const MEMORY_ELEVATED_BYTES = 450 * 1024 * 1024
-export const MEMORY_HIGH_BYTES = 750 * 1024 * 1024
-export const MEMORY_AUTO_TRIM_THRESHOLD_BYTES = 620 * 1024 * 1024
-const MONITOR_INTERVAL_MS = 60_000
-const BACKGROUND_TRIM_DELAY_MS = 2 * 60_000
-const AUTO_TRIM_COOLDOWN_MS = 5 * 60_000
+const MONITOR_INTERVAL_MS = 45_000
 const MAX_HISTORY_POINTS = 24
 const MIN_SAMPLE_GAP_MS = 10_000
+const MIN_ADAPTIVE_THRESHOLD_BYTES = 240 * 1024 * 1024
 
-export function classifyMemoryLevel(totalBytes: number): AppMemoryLevel {
-  if (totalBytes >= MEMORY_HIGH_BYTES) return 'high'
-  if (totalBytes >= MEMORY_ELEVATED_BYTES) return 'elevated'
+export function detectOsMemoryPressure(totalBytes: number, freeBytes: number): OsMemoryPressure {
+  if (!Number.isFinite(totalBytes) || totalBytes <= 0 || !Number.isFinite(freeBytes) || freeBytes < 0) {
+    return 'normal'
+  }
+  const freeRatio = freeBytes / totalBytes
+  if (freeRatio < 0.06 || freeBytes < 512 * 1024 * 1024) return 'critical'
+  if (freeRatio < 0.12 || freeBytes < 1200 * 1024 * 1024) return 'low'
+  return 'normal'
+}
+
+export function computeEffectiveThresholds(
+  policy: MemoryPolicy,
+  osTotalBytes: number,
+  osFreeBytes: number
+): {
+  elevatedBytes: number
+  autoTrimBytes: number
+  highBytes: number
+  criticalBytes: number
+  osPressure: OsMemoryPressure
+} {
+  const profile = MEMORY_POLICY_PROFILES[policy] ?? MEMORY_POLICY_PROFILES.balanced
+  const osPressure = detectOsMemoryPressure(osTotalBytes, osFreeBytes)
+  const isSmallRamDevice = osTotalBytes > 0 && osTotalBytes <= 8.5 * 1024 * 1024 * 1024
+
+  let scale = 1
+  if (osPressure === 'critical') scale = 0.8
+  else if (osPressure === 'low' || isSmallRamDevice) scale = 0.9
+
+  const scaled = (v: number) => Math.max(MIN_ADAPTIVE_THRESHOLD_BYTES, Math.round(v * scale))
+  return {
+    elevatedBytes: scaled(profile.elevatedBytes),
+    autoTrimBytes: scaled(profile.autoTrimBytes),
+    highBytes: scaled(profile.highBytes),
+    criticalBytes: scaled(profile.criticalBytes),
+    osPressure
+  }
+}
+
+export function classifyMemoryLevel(
+  totalBytes: number,
+  elevatedBytes = MEMORY_ELEVATED_BYTES,
+  highBytes = MEMORY_HIGH_BYTES
+): AppMemoryLevel {
+  if (totalBytes >= highBytes) return 'high'
+  if (totalBytes >= elevatedBytes) return 'elevated'
   return 'healthy'
+}
+
+function defaultRoleForProcessType(type: string): string {
+  const kind = (type || '').toLowerCase()
+  if (kind === 'browser') return '主进程'
+  if (kind === 'tab' || kind === 'renderer') return '渲染进程'
+  if (kind === 'gpu') return 'GPU 合成进程'
+  if (kind === 'utility') return '网络与系统服务'
+  if (kind === 'zygote') return '进程孵化器'
+  return type || '辅助进程'
 }
 
 export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[]): {
@@ -53,15 +188,21 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
   gpuBytes: number
   otherBytes: number
   processCount: number
+  processes: AppMemoryProcessInfo[]
 } {
   let mainBytes = 0
   let rendererBytes = 0
   let gpuBytes = 0
   let otherBytes = 0
+  const processes: AppMemoryProcessInfo[] = []
 
   for (const sample of samples) {
     const kb = Math.max(0, Number.isFinite(sample.workingSetSizeKb) ? sample.workingSetSizeKb : 0)
     const bytes = Math.round(kb * 1024)
+    const privateBytes =
+      typeof sample.privateBytesKb === 'number' && Number.isFinite(sample.privateBytesKb)
+        ? Math.max(0, Math.round(sample.privateBytesKb * 1024))
+        : undefined
     const kind = (sample.type || '').toLowerCase()
     if (kind === 'browser') {
       mainBytes += bytes
@@ -72,7 +213,20 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
     } else {
       otherBytes += bytes
     }
+    processes.push({
+      pid: sample.pid ?? 0,
+      type: sample.type || 'Unknown',
+      role: sample.role || defaultRoleForProcessType(sample.type),
+      workingSetBytes: bytes,
+      privateBytes,
+      cpuPercent:
+        typeof sample.cpuPercent === 'number' && Number.isFinite(sample.cpuPercent)
+          ? Math.round(sample.cpuPercent * 10) / 10
+          : undefined
+    })
   }
+
+  processes.sort((a, b) => b.workingSetBytes - a.workingSetBytes)
 
   return {
     totalWorkingSetBytes: mainBytes + rendererBytes + gpuBytes + otherBytes,
@@ -80,12 +234,14 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
     rendererBytes,
     gpuBytes,
     otherBytes,
-    processCount: samples.length
+    processCount: samples.length,
+    processes
   }
 }
 
 export class MemoryManager {
   private readonly deps: MemoryManagerDeps
+  private policy: MemoryPolicy
   private monitorTimer: ReturnType<typeof setInterval> | null = null
   private backgroundTimer: ReturnType<typeof setTimeout> | null = null
   private releasingPromise: Promise<MemoryReleaseResult> | null = null
@@ -97,6 +253,38 @@ export class MemoryManager {
 
   constructor(deps: MemoryManagerDeps) {
     this.deps = deps
+    this.policy = deps.initialPolicy ?? 'balanced'
+  }
+
+  getPolicy(): MemoryPolicy {
+    return this.policy
+  }
+
+  getPolicyProfile(): MemoryPolicyProfile {
+    return MEMORY_POLICY_PROFILES[this.policy] ?? MEMORY_POLICY_PROFILES.balanced
+  }
+
+  setPolicy(nextPolicy: MemoryPolicy): AppMemoryStats {
+    const valid: MemoryPolicy =
+      nextPolicy === 'eco' || nextPolicy === 'performance' ? nextPolicy : 'balanced'
+    this.policy = valid
+    const profile = this.getPolicyProfile()
+    this.deps.onPolicyChanged?.(valid, profile)
+    if (this.backgroundTimer) {
+      // Re-arm pending background trim with new policy delay
+      this.notifyWindowBackgrounded()
+    }
+    return this.getStats(true)
+  }
+
+  private getSystemMemory(): { totalBytes: number; freeBytes: number } {
+    if (this.deps.getSystemMemory) {
+      return this.deps.getSystemMemory()
+    }
+    // Without platform-aware available-memory metrics (e.g. Electron's process.getSystemMemoryInfo
+    // which accounts for macOS purgeable/fileBacked & Linux MemAvailable), avoid misclassifying
+    // macOS's intentionally small os.freemem() as critical pressure.
+    return { totalBytes: 0, freeBytes: 0 }
   }
 
   private pushSample(sample: AppMemorySample, force = false): void {
@@ -114,7 +302,24 @@ export class MemoryManager {
     const samples = this.deps.getAppMetrics()
     const summary = summarizeProcessMetrics(samples)
     const mem = this.deps.getProcessMemoryUsage()
+    const sys = this.getSystemMemory()
+    const effective = computeEffectiveThresholds(this.policy, sys.totalBytes, sys.freeBytes)
     const shot = this.deps.getScreenshotMemoryStats()
+    const sqlite = this.deps.getSqliteMemoryStats?.() ?? {
+      dbCount: 0,
+      pageCacheBytes: 0,
+      walBytes: 0
+    }
+    const workers = this.deps.getWorkerMemoryStats?.() ?? {
+      syncWorkerAlive: false,
+      scriptWorkerAlive: false
+    }
+    const aux = this.deps.getAuxWindowStats?.() ?? {
+      widgetAlive: false,
+      warmCaptureAlive: false,
+      alertAlive: false
+    }
+
     const totalWorkingSetBytes =
       summary.totalWorkingSetBytes > 0 ? summary.totalWorkingSetBytes : mem.rss
     const mainRssBytes = summary.mainBytes > 0 ? summary.mainBytes : mem.rss
@@ -130,113 +335,162 @@ export class MemoryManager {
       recordForce
     )
 
+    const subsystems: MemorySubsystemsStats = {
+      sqlite,
+      workers,
+      auxWindows: {
+        ...aux,
+        activePinCount: shot.activePinCount
+      },
+      screenshots: {
+        historyCount: shot.historyCount,
+        historyBytes: shot.historyBytes,
+        pinBytes: shot.pinBytes ?? 0
+      }
+    }
+
     return {
+      policy: this.policy,
       totalWorkingSetBytes,
       mainRssBytes,
       mainHeapUsedBytes: mem.heapUsed,
+      mainHeapTotalBytes: mem.heapTotal,
+      mainExternalBytes: mem.external,
+      mainArrayBuffersBytes: mem.arrayBuffers,
       rendererBytes: summary.rendererBytes,
       gpuBytes: summary.gpuBytes,
       otherBytes: summary.otherBytes,
+      osTotalBytes: sys.totalBytes,
+      osFreeBytes: sys.freeBytes,
+      osPressure: effective.osPressure,
       processCount: Math.max(1, summary.processCount),
       windowCount: this.deps.getWindowCount(),
       screenshotHistoryCount: shot.historyCount,
-      screenshotHistoryBytes: shot.historyBytes,
+      screenshotHistoryBytes: shot.historyBytes + (shot.pinBytes ?? 0),
       activePinCount: shot.activePinCount,
-      level: classifyMemoryLevel(totalWorkingSetBytes),
-      elevatedThresholdBytes: MEMORY_ELEVATED_BYTES,
-      highThresholdBytes: MEMORY_HIGH_BYTES,
-      autoTrimThresholdBytes: MEMORY_AUTO_TRIM_THRESHOLD_BYTES,
+      level: classifyMemoryLevel(totalWorkingSetBytes, effective.elevatedBytes, effective.highBytes),
+      elevatedThresholdBytes: effective.elevatedBytes,
+      highThresholdBytes: effective.highBytes,
+      autoTrimThresholdBytes: effective.autoTrimBytes,
       lastTrimAt: this.lastTrimAt,
       lastFreedBytes: this.lastFreedBytes,
       autoTrimCount: this.autoTrimCount,
+      processes: summary.processes,
+      subsystems,
       history: this.history.slice()
     }
   }
 
   async release(
     mode: MemoryReleaseMode = 'deep',
-    reason: 'manual' | 'idle' | 'pressure' | 'resume' = 'manual'
+    reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep' = 'manual',
+    target: MemoryReleaseTarget = 'all'
   ): Promise<MemoryReleaseResult> {
     if (this.releasingPromise) return this.releasingPromise
 
     const run = (async (): Promise<MemoryReleaseResult> => {
+      const profile = this.getPolicyProfile()
       const before = this.getStats(true)
       const actions: string[] = []
+      const runAll = target === 'all'
 
-      // 1. Reclaim SQLite page caches & passive WAL checkpoint (safe while open)
-      try {
-        const shrunkDbs = await this.deps.reclaimDatabaseMemory()
-        if (shrunkDbs > 0) actions.push('回收 SQLite 页缓存')
-      } catch {
-        // ignore busy DB during active write
-      }
-
-      // 2. Destroy hidden idle auxiliary windows & idle background sync worker
-      try {
-        if (this.deps.destroyIdleAuxWindows()) {
-          actions.push('销毁后台空闲小工具进程')
+      // 1. Reclaim SQLite page caches & WAL checkpoint (PASSIVE on gentle, TRUNCATE on deep)
+      if (runAll || target === 'sqlite') {
+        try {
+          const shrunkDbs = await this.deps.reclaimDatabaseMemory(mode)
+          if (shrunkDbs > 0) {
+            actions.push(mode === 'deep' ? '回收 SQLite 页缓存并截断 WAL' : '回收 SQLite 页缓存')
+          }
+        } catch {
+          // ignore busy DB during active write
         }
-      } catch {
-        // ignore
       }
-      try {
-        if (await this.deps.disposeIdleSyncWorker?.()) {
-          actions.push('回收空闲后台同步线程')
+
+      // 2. Destroy hidden idle auxiliary windows & idle background workers (sync / plugin script)
+      if (runAll || target === 'workers') {
+        try {
+          if (this.deps.destroyIdleAuxWindows()) {
+            actions.push('销毁后台空闲辅助窗口进程')
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
-      }
-
-      // 3. Clear renderer-side in-memory caches (Mermaid SVGs, Wiki previews)
-      try {
-        this.deps.notifyRendererTrim(mode)
-        actions.push('清理渲染器图表与预览缓存')
-      } catch {
-        // ignore
-      }
-
-      // 4. Trim screenshot history image buffers (manual deep clears all; pressure trims to 2 recent)
-      try {
-        if (mode === 'deep') {
-          const freedHist = this.deps.trimScreenshotHistory(0)
-          if (freedHist > 0) actions.push('清空截图历史缓存')
-        } else if (before.totalWorkingSetBytes >= MEMORY_HIGH_BYTES) {
-          const freedHist = this.deps.trimScreenshotHistory(2)
-          if (freedHist > 0) actions.push('精简截图历史缓存')
+        try {
+          if (await this.deps.disposeIdleSyncWorker?.()) {
+            actions.push('回收空闲同步与插件脚本线程')
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
       }
 
-      // 5. Clear Chromium HTTP / decoded resource caches (preserve V8 code caches to avoid recompile CPU spikes)
-      try {
-        await this.deps.clearSessionCaches(mode === 'deep')
-        actions.push('清理 Chromium 资源缓存')
-      } catch {
-        // ignore
+      // 3. Tiered renderer cache reclamation (JS LRU caches + Blink webFrame.clearCache)
+      if (runAll || target === 'renderer') {
+        try {
+          this.deps.notifyRendererTrim(mode)
+          actions.push(
+            mode === 'deep'
+              ? '清空渲染器 JS 与 Blink 图像缓存'
+              : '裁剪渲染器冷缓存并清理 Blink 缓存'
+          )
+        } catch {
+          // ignore
+        }
+      }
+
+      // 4. Trim screenshot history image buffers (never closes active user pins)
+      if (runAll || target === 'screenshots') {
+        try {
+          if (mode === 'deep' || target === 'screenshots') {
+            const freedHist = this.deps.trimScreenshotHistory(0)
+            if (freedHist > 0) actions.push('清空截图历史图像缓存')
+          } else if (
+            before.totalWorkingSetBytes >= before.highThresholdBytes ||
+            before.subsystems.screenshots.historyBytes > profile.screenshotMaxBytes / 2
+          ) {
+            const freedHist = this.deps.trimScreenshotHistory(profile.screenshotSoftKeep)
+            if (freedHist > 0) {
+              actions.push(`精简截图历史缓存至最近 ${profile.screenshotSoftKeep} 张`)
+            }
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // 5. Clear Chromium HTTP / decoded resource caches (preserve V8 code caches)
+      if (runAll || target === 'chromium') {
+        try {
+          await this.deps.clearSessionCaches(mode === 'deep')
+          actions.push('清理 Chromium 网络与资源缓存')
+        } catch {
+          // ignore
+        }
       }
 
       // 6. Trigger V8 GC in main process when exposed
-      try {
-        let ranGc = false
-        if (this.deps.triggerMainGc) {
-          ranGc = Boolean(this.deps.triggerMainGc())
-        } else {
-          const maybeGc = (globalThis as { gc?: () => void }).gc
-          if (typeof maybeGc === 'function') {
-            maybeGc()
-            ranGc = true
+      if (runAll || target === 'workers' || target === 'screenshots' || target === 'sqlite') {
+        try {
+          let ranGc = false
+          if (this.deps.triggerMainGc) {
+            ranGc = Boolean(this.deps.triggerMainGc())
+          } else {
+            const maybeGc = (globalThis as { gc?: () => void }).gc
+            if (typeof maybeGc === 'function') {
+              maybeGc()
+              ranGc = true
+            }
           }
+          if (ranGc) {
+            actions.push('触发主进程 V8 GC')
+          }
+        } catch {
+          // ignore
         }
-        if (ranGc) {
-          actions.push('触发主进程 GC')
-        }
-      } catch {
-        // ignore
       }
 
-      // Give Chromium a brief settle window to release reclaimed pages before re-measuring
-      await new Promise((r) => setTimeout(r, 140))
+      // Give Chromium/V8 a brief settle window to return reclaimed pages before re-measuring
+      await new Promise((r) => setTimeout(r, runAll && mode === 'deep' ? 160 : 120))
 
       const after = this.getStats(true)
       const freedBytes = Math.max(0, before.totalWorkingSetBytes - after.totalWorkingSetBytes)
@@ -249,6 +503,8 @@ export class MemoryManager {
 
       const result: MemoryReleaseResult = {
         mode,
+        target,
+        reason,
         beforeBytes: before.totalWorkingSetBytes,
         afterBytes: after.totalWorkingSetBytes,
         freedBytes,
@@ -275,24 +531,47 @@ export class MemoryManager {
     }
   }
 
-  /** Trigger automatic gentle trim when total working set exceeds pressure threshold (with cooldown). */
-  async checkPressureAndTrim(reason: 'pressure' | 'resume' = 'pressure'): Promise<MemoryReleaseResult | null> {
+  /**
+   * Automatic adaptive pressure reclamation:
+   * - Runs gentle trim once total working set exceeds adaptive autoTrim threshold
+   * - Escalates to deep trim only when crossing critical runaway threshold
+   */
+  async checkPressureAndTrim(
+    reason: 'pressure' | 'resume' = 'pressure'
+  ): Promise<MemoryReleaseResult | null> {
+    const profile = this.getPolicyProfile()
     const now = Date.now()
-    if (now - this.lastAutoTrimAt < AUTO_TRIM_COOLDOWN_MS) return null
+    if (now - this.lastAutoTrimAt < profile.autoTrimCooldownMs) return null
+
     const stats = this.getStats()
-    if (stats.totalWorkingSetBytes < MEMORY_AUTO_TRIM_THRESHOLD_BYTES) return null
-    return this.release('gentle', reason)
+    if (stats.totalWorkingSetBytes < stats.autoTrimThresholdBytes) return null
+
+    const sys = this.getSystemMemory()
+    const effective = computeEffectiveThresholds(this.policy, sys.totalBytes, sys.freeBytes)
+    const escalatedMode: MemoryReleaseMode =
+      stats.totalWorkingSetBytes >= effective.criticalBytes ? 'deep' : 'gentle'
+    return this.release(escalatedMode, reason, 'all')
+  }
+
+  /** Immediate gentle trim on system sleep / screen lock so idle laptops hold minimal RAM. */
+  async notifySystemSleep(): Promise<MemoryReleaseResult | null> {
+    this.cancelBackgroundTrim()
+    const profile = this.getPolicyProfile()
+    const now = Date.now()
+    if (now - this.lastAutoTrimAt < Math.min(60_000, profile.autoTrimCooldownMs)) return null
+    return this.release('gentle', 'sleep', 'all')
   }
 
   /** Schedule a gentle background trim after the main window is minimized or hidden to tray. */
   notifyWindowBackgrounded(): void {
     this.cancelBackgroundTrim()
+    const profile = this.getPolicyProfile()
     this.backgroundTimer = setTimeout(() => {
       this.backgroundTimer = null
       const now = Date.now()
-      if (now - this.lastAutoTrimAt < AUTO_TRIM_COOLDOWN_MS) return
-      void this.release('gentle', 'idle').catch(() => undefined)
-    }, BACKGROUND_TRIM_DELAY_MS)
+      if (now - this.lastAutoTrimAt < profile.autoTrimCooldownMs) return
+      void this.release('gentle', 'idle', 'all').catch(() => undefined)
+    }, profile.backgroundTrimDelayMs)
   }
 
   cancelBackgroundTrim(): void {

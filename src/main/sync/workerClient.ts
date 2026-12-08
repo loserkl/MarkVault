@@ -24,11 +24,12 @@ export function resolveSyncWorkerPath(): string | null {
  * VACUUM INTO snapshots, integrity checks, and 3-way row-level merges off the
  * Electron main thread so typing & IPC stay completely responsive.
  */
-const WORKER_IDLE_TERMINATE_MS = 45_000
+const DEFAULT_WORKER_IDLE_TERMINATE_MS = 45_000
 
 export class SyncWorkerClient {
   private worker: Worker | null = null
   private idleTimer: ReturnType<typeof setTimeout> | null = null
+  private idleTerminateMs = DEFAULT_WORKER_IDLE_TERMINATE_MS
   private nextId = 1
   private pending = new Map<
     number,
@@ -42,6 +43,17 @@ export class SyncWorkerClient {
 
   public isAvailable(): boolean {
     return Boolean(this.getWorkerPath())
+  }
+
+  public isWorkerAlive(): boolean {
+    return this.worker !== null
+  }
+
+  public setIdleTerminateMs(ms: number): void {
+    this.idleTerminateMs = Math.max(5_000, Math.min(5 * 60_000, Math.round(ms)))
+    if (this.worker && this.pending.size === 0) {
+      this.scheduleIdleTerminate()
+    }
   }
 
   private getWorkerPath(): string | null {
@@ -64,7 +76,7 @@ export class SyncWorkerClient {
     this.idleTimer = setTimeout(() => {
       this.idleTimer = null
       void this.disposeIfIdle()
-    }, WORKER_IDLE_TERMINATE_MS)
+    }, this.idleTerminateMs)
   }
 
   private ensureWorker(): Worker {

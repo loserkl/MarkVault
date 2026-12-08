@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type {
   AiChatMessage,
   AiConfig,
@@ -33,8 +33,10 @@ import type {
   ImportResult,
   InstalledPluginRecord,
   LocalBackupInfo,
+  MemoryPolicy,
   MemoryReleaseMode,
   MemoryReleaseResult,
+  MemoryReleaseTarget,
   Note,
   NoteQueryFilter,
   NoteSummary,
@@ -53,6 +55,7 @@ import type {
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
+  RendererBlinkResourceUsage,
   ScreenshotCaptureResult,
   ScreenshotState,
   SearchResult,
@@ -72,8 +75,59 @@ export const api = {
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
   getMemoryStats: (): Promise<AppMemoryStats> => ipcRenderer.invoke('app:get-memory-stats'),
-  releaseMemory: (mode?: MemoryReleaseMode): Promise<MemoryReleaseResult> =>
-    ipcRenderer.invoke('app:release-memory', mode),
+  releaseMemory: (
+    mode?: MemoryReleaseMode,
+    target?: MemoryReleaseTarget
+  ): Promise<MemoryReleaseResult> => ipcRenderer.invoke('app:release-memory', mode, target),
+  setMemoryPolicy: (policy: MemoryPolicy): Promise<AppMemoryStats> =>
+    ipcRenderer.invoke('app:set-memory-policy', policy),
+  getRendererMemoryInfo: (): RendererBlinkResourceUsage => {
+    try {
+      const usage = webFrame.getResourceUsage()
+      const imagesBytes = Math.max(0, Math.round(usage.images?.size ?? 0))
+      const scriptsBytes = Math.max(0, Math.round(usage.scripts?.size ?? 0))
+      const cssBytes = Math.max(0, Math.round(usage.cssStyleSheets?.size ?? 0))
+      const fontsBytes = Math.max(0, Math.round(usage.fonts?.size ?? 0))
+      const otherBytes = Math.max(
+        0,
+        Math.round((usage.other?.size ?? 0) + (usage.xslStyleSheets?.size ?? 0))
+      )
+      const perfMem = (
+        performance as unknown as {
+          memory?: { usedJSHeapSize?: number; totalJSHeapSize?: number }
+        }
+      )?.memory
+      return {
+        imagesBytes,
+        scriptsBytes,
+        cssBytes,
+        fontsBytes,
+        otherBytes,
+        totalBytes: imagesBytes + scriptsBytes + cssBytes + fontsBytes + otherBytes,
+        jsHeapUsedBytes:
+          typeof perfMem?.usedJSHeapSize === 'number' ? perfMem.usedJSHeapSize : undefined,
+        jsHeapTotalBytes:
+          typeof perfMem?.totalJSHeapSize === 'number' ? perfMem.totalJSHeapSize : undefined
+      }
+    } catch {
+      return {
+        imagesBytes: 0,
+        scriptsBytes: 0,
+        cssBytes: 0,
+        fontsBytes: 0,
+        otherBytes: 0,
+        totalBytes: 0
+      }
+    }
+  },
+  clearRendererBlinkCache: (): boolean => {
+    try {
+      webFrame.clearCache()
+      return true
+    } catch {
+      return false
+    }
+  },
   setTheme: (theme: ThemeMode): Promise<AppConfig> => ipcRenderer.invoke('app:set-theme', theme),
   setDeviceName: (name: string): Promise<AppConfig> =>
     ipcRenderer.invoke('app:set-device-name', name),

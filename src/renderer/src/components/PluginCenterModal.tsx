@@ -27,6 +27,7 @@ import type {
 import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, Switch } from '../ui'
 import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
+import { registerMemoryCache } from '../utils/cacheRegistry'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -141,6 +142,22 @@ const REGISTRY_CACHE_TTL_MS = 5 * 60_000
 let cachedRemoteRegistriesKey = ''
 let cachedRemoteRegistriesAt = 0
 let cachedRemotePlugins: RemotePluginEntry[] = []
+
+registerMemoryCache({
+  id: 'plugin-registry',
+  label: '远程插件市场缓存',
+  getStats: () => ({
+    entries: cachedRemotePlugins.length,
+    approxBytes: cachedRemotePlugins.length * 1024
+  }),
+  trim: (mode) => {
+    if (mode === 'deep' || Date.now() - cachedRemoteRegistriesAt >= REGISTRY_CACHE_TTL_MS) {
+      cachedRemoteRegistriesKey = ''
+      cachedRemoteRegistriesAt = 0
+      cachedRemotePlugins = []
+    }
+  }
+})
 
 export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   open,

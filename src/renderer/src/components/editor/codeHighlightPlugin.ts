@@ -3,7 +3,7 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import { clearCodeDetectCache, detectCodeLanguage, lowlight } from './lowlightSetup'
 import { BoundedCache } from '../../utils/boundedCache'
-import { registerMemoryTrimHandler } from '../../utils/cacheRegistry'
+import { registerMemoryCache } from '../../utils/cacheRegistry'
 
 interface HighlightSpan {
   from: number
@@ -35,7 +35,21 @@ export function clearCodeHighlightCache(): void {
   clearCodeDetectCache()
 }
 
-registerMemoryTrimHandler(clearCodeHighlightCache)
+registerMemoryCache({
+  id: 'code-highlight',
+  label: '代码语法高亮缓存',
+  getStats: () => {
+    const st = spanCache.getStats()
+    return { entries: st.entries, approxBytes: st.bytes }
+  },
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      spanCache.trimTo(48, 1024 * 1024)
+    } else {
+      clearCodeHighlightCache()
+    }
+  }
+})
 
 /** Dual 32-bit FNV-1a hash so spanCache keys stay ~24 bytes instead of retaining 32 KB code strings in Map keys. */
 function hashCodeKey(lang: string, code: string): string {
