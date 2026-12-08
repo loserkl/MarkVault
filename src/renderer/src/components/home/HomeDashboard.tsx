@@ -3,10 +3,30 @@
  * 作者：Mr. Tang
  */
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
-import { Activity, ArrowRight, Bell, CalendarDays, ChevronDown, FileText, FolderOpen, House, LayoutTemplate, ListTodo, PanelLeftOpen, PictureInPicture2, Pin, Plus, Search, Sparkles, Star, Tags, Upload } from 'lucide-react'
+import {
+  Activity,
+  ArrowRight,
+  Bell,
+  CalendarDays,
+  ChevronDown,
+  FileText,
+  FolderOpen,
+  House,
+  LayoutTemplate,
+  ListTodo,
+  PanelLeftOpen,
+  PictureInPicture2,
+  Pin,
+  Plus,
+  Search,
+  Sparkles,
+  Star,
+  Tags,
+  Upload
+} from 'lucide-react'
 import type { DailySummary, Folder, HeatmapDay, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, Tag, VaultInsights } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { Button, Card, Checkbox, IconButton, Kbd, LazyPresence, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
+import { Button, Checkbox, IconButton, Kbd, LazyPresence, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
 import type { NavSelection } from '../../hooks/useVault'
 import { usePref } from '../../utils/prefs'
@@ -24,6 +44,18 @@ const ReminderEditorSheet = lazy(() =>
 )
 
 const EMPTY_DAYS: HeatmapDay[] = []
+
+function cleanNoteExcerpt(raw: string): string {
+  return raw
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/^[-*+]\s+\[[ xX]\]\s+/gm, '')
+    .replace(/^[>\-*+]\s+/gm, '')
+    .replace(/[*_`~]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
 
 interface HomeData {
   daily: DailySummary | null
@@ -85,13 +117,15 @@ const QuickMemoForm = memo(function QuickMemoForm({
   return (
     <form className="mv-home-capture" onSubmit={(event) => { event.preventDefault(); void submit() }}>
       <input
-        className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none"
+        className="min-w-0 flex-1 bg-transparent py-1.5 text-body text-primary placeholder:text-tertiary outline-none select-text"
         aria-label="记一条闪念"
-        placeholder="记一条闪念…"
+        placeholder="记下此刻灵感，回车追加到今日日记…"
         value={memo}
         onChange={(event) => setMemo(event.target.value)}
       />
-      <Button variant="plain" size="sm" type="submit" disabled={!memo.trim()} loading={busy}>追加</Button>
+      <Button variant={memo.trim() ? 'primary' : 'plain'} size="xs" type="submit" disabled={!memo.trim()} loading={busy}>
+        追加
+      </Button>
     </form>
   )
 })
@@ -130,10 +164,10 @@ const QuickReminderForm = memo(function QuickReminderForm({
     <>
       <form className="mv-home-capture mb-2" onSubmit={(event) => { event.preventDefault(); void submit() }}>
         <input
-          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none"
+          className="min-w-0 flex-1 bg-transparent py-1.5 text-body text-primary placeholder:text-tertiary outline-none select-text"
           aria-label="快速添加提醒"
           aria-describedby={remindTime !== null ? 'mv-home-reminder-time' : undefined}
-          placeholder="如：明早 9 点开周会"
+          placeholder="如：明早 9 点开周会…"
           value={text}
           onChange={(event) => {
             const next = event.target.value
@@ -141,11 +175,13 @@ const QuickReminderForm = memo(function QuickReminderForm({
             setText(next)
           }}
         />
-        <Button variant="plain" size="sm" type="submit" disabled={!text.trim()} loading={busy}>添加</Button>
+        <Button variant={text.trim() ? 'primary' : 'plain'} size="xs" type="submit" disabled={!text.trim()} loading={busy}>
+          添加
+        </Button>
       </form>
       {remindTime !== null && (
-        <p id="mv-home-reminder-time" className="mb-2 text-footnote text-accent">
-          {formatFriendlyRemindTime(remindTime, nowMs)}提醒
+        <p id="mv-home-reminder-time" className="mb-2 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
+          <span>将在 {formatFriendlyRemindTime(remindTime, nowMs)} 提醒</span>
         </p>
       )}
     </>
@@ -200,6 +236,7 @@ export function HomeDashboard({
   const lastReloadAtRef = useRef(0)
   const scheduledReloadRef = useRef<number | undefined>(undefined)
   const skeleton = useDelayedLoading(loading)
+
   const reload = useCallback(async () => {
     if (scheduledReloadRef.current !== undefined) {
       window.clearTimeout(scheduledReloadRef.current)
@@ -211,7 +248,9 @@ export function HomeDashboard({
     setFailed(false)
     try {
       const [daily, reminders, tasks, insights, recent, pinned] = await Promise.all([
-        window.api.getDailySummary(), window.api.listReminders(), window.api.listNoteTasks({ includeDone: false, limit: 13 }),
+        window.api.getDailySummary(),
+        window.api.listReminders(),
+        window.api.listNoteTasks({ includeDone: false, limit: 13 }),
         window.api.getVaultInsights(112),
         window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 6 }),
         window.api.listNotes({ pinnedOnly: true, limit: 8 })
@@ -323,20 +362,22 @@ export function HomeDashboard({
     try {
       const completed = await window.api.toggleReminderDone(item.id, true)
       await reload()
-      toast({ kind: 'success', message: '提醒已完成', action: {
-        label: '撤销',
-        onClick: () => {
-          void (async () => {
-            if (completed.remindAt !== item.remindAt) {
-              await window.api.updateReminder(item.id, { remindAt: item.remindAt })
-            }
-            // The existing completion IPC also resets the notification marker.
-            // This makes a reverted reminder eligible to notify again.
-            await window.api.toggleReminderDone(item.id, false)
-            await reload()
-          })().catch((error) => handleError('撤销提醒', error))
+      toast({
+        kind: 'success',
+        message: '提醒已完成',
+        action: {
+          label: '撤销',
+          onClick: () => {
+            void (async () => {
+              if (completed.remindAt !== item.remindAt) {
+                await window.api.updateReminder(item.id, { remindAt: item.remindAt })
+              }
+              await window.api.toggleReminderDone(item.id, false)
+              await reload()
+            })().catch((error) => handleError('撤销提醒', error))
+          }
         }
-      } })
+      })
     } catch (error) {
       handleError('完成提醒', error)
     } finally {
@@ -369,34 +410,61 @@ export function HomeDashboard({
     }
   }
 
-  const reminders = useMemo(() => (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)), [data?.reminders])
-  const tasks = useMemo(() => (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt), [data?.tasks])
+  const reminders = useMemo(
+    () => (data?.reminders ?? []).filter((item) => !item.isDone).sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity)),
+    [data?.reminders]
+  )
+  const tasks = useMemo(
+    () => (data?.tasks ?? []).filter((item) => !item.checked).sort((a, b) => b.updatedAt - a.updatedAt),
+    [data?.tasks]
+  )
   const recent = data?.recent ?? []
   const pinned = data?.pinned ?? []
   const insights = data?.insights
-  const rootFolders = useMemo(() => folders.filter((folder) => folder.parentId === null).slice(0, 5), [folders])
-  const popularTags = useMemo(() => (
-    tags.filter((tag) => (tag.noteCount ?? 0) > 0)
-      .sort((left, right) => (right.noteCount ?? 0) - (left.noteCount ?? 0))
-      .slice(0, 6)
-  ), [tags])
+  const folderNameById = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders])
+  const rootFolders = useMemo(() => folders.filter((folder) => folder.parentId === null).slice(0, 6), [folders])
+  const popularTags = useMemo(
+    () =>
+      tags
+        .filter((tag) => (tag.noteCount ?? 0) > 0)
+        .sort((left, right) => (right.noteCount ?? 0) - (left.noteCount ?? 0))
+        .slice(0, 8),
+    [tags]
+  )
   const actions = [
     { label: '从模板新建', icon: LayoutTemplate, onClick: onOpenTemplates },
     { label: '导入文件', icon: Upload, onClick: onImportFiles },
     { label: '收藏夹', icon: Star, onClick: () => onNavigate({ type: 'favorites' }) },
     { label: '桌面小工具', icon: PictureInPicture2, onClick: onToggleWidget }
   ]
-  const skeletonRows = skeleton ? <div className="space-y-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
+  const skeletonRows = skeleton ? <div className="space-y-2.5 pt-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
+  const skeletonCards = skeleton ? (
+    <div className="mv-home-notes-grid">
+      {[0, 1, 2].map((i) => (
+        <div key={i} className="mv-home-note-card">
+          <div className="space-y-2">
+            <Skeleton className="h-4 w-2/3" />
+            <Skeleton className="h-3.5 w-full" />
+            <Skeleton className="h-3.5 w-4/5" />
+          </div>
+          <div className="mv-home-note-card-footer">
+            <Skeleton className="h-3.5 w-14" />
+            <Skeleton className="h-3.5 w-12" />
+          </div>
+        </div>
+      ))}
+    </div>
+  ) : null
 
   return (
     <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页">
       <div className={`mv-tabs titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
           <IconButton label="展开侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
-            <PanelLeftOpen size={16} />
+            <PanelLeftOpen size={16} strokeWidth={1.75} />
           </IconButton>
         )}
-        <div className="flex shrink-0 items-center gap-1.5 font-medium">
+        <div className="flex shrink-0 items-center gap-1.5 font-medium text-primary">
           <House size={15} strokeWidth={1.75} aria-hidden="true" />首页
         </div>
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
@@ -409,243 +477,523 @@ export function HomeDashboard({
               onInstallPluginFromFile={onInstallPluginFromFile}
             />
           )}
-          <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16}/></IconButton>
+          <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
+
+      <div className="mv-home-scroll min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
         <div className="mv-home-content">
-          <header className="mv-home-welcome">
-            <div className="mv-home-welcome-heading">
+          {/* 1. Open Editorial Header + Spotlight Command Dock */}
+          <header className="mv-home-header">
+            <div className="mv-home-header-top">
               <div className="min-w-0">
-                <p className="mb-1.5 flex items-center gap-1.5 text-footnote font-medium text-secondary">
-                  <CalendarDays size={14} strokeWidth={1.75} aria-hidden="true" />
-                  {now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}
-                </p>
-                <h1 className="break-words text-display tracking-tight">{greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}</h1>
+                <div className="mv-home-date-meta">
+                  <span className="inline-flex items-center gap-1.5">
+                    <CalendarDays size={13} strokeWidth={1.75} aria-hidden="true" />
+                    {now.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' })}
+                  </span>
+                  {insights && insights.currentStreak > 0 && (
+                    <>
+                      <span className="mv-home-meta-dot" aria-hidden="true" />
+                      <span className="mv-home-streak-pill">连续写作 {insights.currentStreak} 天</span>
+                    </>
+                  )}
+                  {insights && insights.currentStreak === 0 && insights.wordsThisWeek > 0 && (
+                    <>
+                      <span className="mv-home-meta-dot" aria-hidden="true" />
+                      <span className="tabular-nums text-tertiary">本周已写 {insights.wordsThisWeek.toLocaleString()} 字</span>
+                    </>
+                  )}
+                </div>
+                <h1 className="break-words text-display tracking-tight text-primary">
+                  {greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}
+                </h1>
               </div>
-              <Button variant="primary" size="lg" icon={<Plus size={16}/>} onClick={() => onCreateNote()}>新建笔记</Button>
-            </div>
-            <div className="mv-home-quick-actions">
-              <Button variant="secondary" size="lg" className="mv-home-search" onClick={onSearch}>
-                <Search size={16} strokeWidth={1.75} className="shrink-0 text-accent" />
-                <span className="min-w-0 flex-1 truncate text-left font-normal text-tertiary">搜索笔记、文件夹和命令</span>
-                <Kbd keys={shortcut('search')} isMac={isMac} />
-              </Button>
-              {currentNote && (
-                <Button variant="secondary" size="lg" className="mv-home-resume" title={currentNote.title || '无标题笔记'} onClick={() => onOpenNote(currentNote.id)}>
-                  <FileText size={16} strokeWidth={1.75} className="shrink-0 text-accent" />
-                  <span className="shrink-0 text-footnote font-normal text-secondary">继续编辑</span>
-                  <span className="min-w-0 flex-1 truncate text-left">{currentNote.title || '无标题笔记'}</span>
-                  <ArrowRight size={14} strokeWidth={1.75} className="shrink-0 text-tertiary" />
+
+              <div className="mv-home-header-cta">
+                <Button variant="secondary" size="md" icon={<CalendarDays size={15} strokeWidth={1.75} />} onClick={onOpenDaily}>
+                  今日日记
                 </Button>
+                <Button variant="primary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
+                  新建笔记
+                </Button>
+              </div>
+            </div>
+
+            <div className="mv-home-dock" data-single={!currentNote}>
+              <button
+                type="button"
+                data-composite-row
+                className="mv-home-dock-btn mv-keyboard-focus"
+                onClick={onSearch}
+              >
+                <Search size={15} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-body text-tertiary">
+                  搜索笔记、文件夹、标签或命令…
+                </span>
+                <Kbd keys={shortcut('search')} isMac={isMac} />
+              </button>
+
+              {currentNote && (
+                <>
+                  <span className="mv-home-dock-sep" aria-hidden="true" />
+                  <button
+                    type="button"
+                    data-composite-row
+                    className="mv-home-dock-btn mv-keyboard-focus group"
+                    title={currentNote.title || '无标题笔记'}
+                    onClick={() => onOpenNote(currentNote.id)}
+                  >
+                    <span className="mv-home-dock-resume-tag">继续编辑</span>
+                    <span className="min-w-0 flex-1 truncate text-body font-medium text-primary group-hover:text-accent transition-colors">
+                      {currentNote.title || '无标题笔记'}
+                    </span>
+                    <ArrowRight size={14} strokeWidth={1.75} className="shrink-0 text-tertiary group-hover:text-accent group-hover:translate-x-0.5 transition-[color,transform]" aria-hidden="true" />
+                  </button>
+                </>
               )}
+            </div>
+
+            <div role="group" aria-label="常用操作" className="mv-home-utility-strip">
+              {actions.map(({ label, icon: ActionIcon, onClick }) => (
+                <button
+                  key={label}
+                  type="button"
+                  data-composite-row
+                  className="mv-home-utility-pill mv-keyboard-focus"
+                  onClick={onClick}
+                >
+                  <ActionIcon size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
           </header>
-          <div role="group" aria-label="常用操作" className="mv-home-shortcuts">
-            {actions.map(({ label, icon: ActionIcon, onClick }) => (
-              <Button key={label} variant="plain" className="mv-home-shortcut" onClick={onClick}>
-                <span className="mv-home-shortcut-icon" aria-hidden="true"><ActionIcon size={16} strokeWidth={1.75} /></span>
-                <span className="min-w-0 flex-1 truncate text-left">{label}</span>
-                <ArrowRight size={14} strokeWidth={1.75} className="shrink-0 text-tertiary" aria-hidden="true" />
+
+          {failed && (
+            <div role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-lg bg-danger-soft px-3.5 py-2.5 text-body text-danger">
+              <span>首页数据加载失败</span>
+              <Button size="sm" onClick={() => void reload()}>重试</Button>
+            </div>
+          )}
+
+          {/* 2. Pinned Notes Ribbon (compact, borderless flow) */}
+          {pinned.length > 0 && (
+            <section className="mv-home-pinned-bar" aria-label="已固定笔记">
+              <span className="mv-home-pinned-label">
+                <Pin size={13} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                已固定
+              </span>
+              {pinned.map((note) => (
+                <button
+                  key={note.id}
+                  type="button"
+                  data-composite-row
+                  className="mv-home-pin-chip mv-keyboard-focus"
+                  title={note.title || '无标题笔记'}
+                  onClick={() => onOpenNote(note.id)}
+                >
+                  <FileText size={12} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{note.title || '无标题笔记'}</span>
+                </button>
+              ))}
+            </section>
+          )}
+
+          {/* 3. Recent Notes Editorial Paper Grid */}
+          <section className="mv-home-section" aria-label="最近编辑">
+            <div className="mv-home-section-head">
+              <h2 className="mv-home-section-title">
+                <FileText size={15} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                <span>最近编辑</span>
+                {recent.length > 0 && <span className="mv-home-section-count">{recent.length}</span>}
+              </h2>
+              <Button variant="link" onClick={() => onNavigate({ type: 'all' })}>
+                全部笔记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
               </Button>
-            ))}
-          </div>
-          {failed && <div role="alert" className="mb-4 flex items-center justify-between gap-2 rounded-lg bg-danger-soft p-3 text-body text-danger">首页数据加载失败<Button size="sm" onClick={() => void reload()}>重试</Button></div>}
-          <div className="mv-home-grid">
-            <div className="mv-home-stack">
-              {!!pinned.length && (
-                <section className="mv-card mv-home-panel p-4" aria-label="已固定笔记">
-                  <h2 className="mb-3 flex items-center gap-2 text-body font-semibold">
-                    <Pin size={15} strokeWidth={1.75} className="text-accent" aria-hidden="true" />已固定
-                  </h2>
-                  <div className="mv-home-pinned">
-                    {pinned.map((note) => (
-                      <Button variant="plain" size="md" key={note.id} className="mv-home-pin" title={note.title || '无标题笔记'} onClick={() => onOpenNote(note.id)}>
-                        <FileText size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate text-left">{note.title || '无标题笔记'}</span>
-                        <ArrowRight size={13} strokeWidth={1.75} className="shrink-0 text-tertiary" aria-hidden="true" />
-                      </Button>
+            </div>
+
+            {!data ? (
+              skeletonCards
+            ) : recent.length > 0 ? (
+              <div className="mv-home-notes-grid">
+                {recent.map((note) => {
+                  const title = note.title || '无标题笔记'
+                  const excerpt = cleanNoteExcerpt(note.summary)
+                  const showExcerpt = Boolean(excerpt && excerpt !== title.trim())
+                  const folderName = note.folderId ? folderNameById.get(note.folderId) : undefined
+                  return (
+                    <button
+                      key={note.id}
+                      type="button"
+                      data-composite-row
+                      className="mv-home-note-card mv-keyboard-focus group"
+                      onClick={() => onOpenNote(note.id)}
+                    >
+                      <div className="min-w-0">
+                        <div className="truncate text-callout font-semibold text-primary group-hover:text-accent transition-colors">
+                          {title}
+                        </div>
+                        <p className="mt-1.5 line-clamp-2 text-footnote leading-relaxed text-secondary">
+                          {showExcerpt ? excerpt : '点击继续撰写这篇笔记…'}
+                        </p>
+                      </div>
+
+                      <div className="mv-home-note-card-footer">
+                        <span className="min-w-0 truncate">
+                          {note.tags[0] ? (
+                            <TagPill tag={note.tags[0]} />
+                          ) : folderName ? (
+                            <span className="inline-flex items-center gap-1 text-caption text-tertiary">
+                              <FolderOpen size={11} strokeWidth={1.75} aria-hidden="true" />
+                              <span className="truncate">{folderName}</span>
+                            </span>
+                          ) : (
+                            <span className="text-caption text-tertiary">笔记</span>
+                          )}
+                        </span>
+                        <span className="shrink-0 whitespace-nowrap text-caption tabular-nums text-tertiary">
+                          {formatRelativeTime(note.updatedAt)}
+                        </span>
+                      </div>
+                    </button>
+                  )
+                })}
+              </div>
+            ) : (
+              <div className="mv-home-empty-card">
+                <div>
+                  <p className="text-body font-medium text-primary">还没有最近编辑的笔记</p>
+                  <p className="mt-0.5 text-footnote text-tertiary">创建你的第一篇 Markdown 笔记，或从模板快速开始</p>
+                </div>
+                <Button variant="primary" size="sm" icon={<Plus size={14} strokeWidth={2} />} onClick={() => onCreateNote()}>
+                  写第一篇笔记
+                </Button>
+              </div>
+            )}
+          </section>
+
+          {/* 4. Symmetrical 2x2 Today's Bento Workspace */}
+          <section className="mv-home-section" aria-label="今日工作台">
+            <div className="mv-home-section-head">
+              <h2 className="mv-home-section-title">
+                <Sparkles size={15} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                <span>今日工作台</span>
+              </h2>
+            </div>
+
+            <div className="mv-home-bento">
+              {/* Bento 1: Today's Daily Memos */}
+              <div className="mv-home-bento-card">
+                <div className="mv-home-card-head">
+                  <h3 className="mv-home-panel-title">
+                    <span className="mv-home-card-icon" aria-hidden="true">
+                      <CalendarDays size={14} strokeWidth={1.75} />
+                    </span>
+                    <span>今日闪念</span>
+                    {data?.daily && data.daily.memos.length > 0 && (
+                      <span className="mv-home-section-count">{data.daily.memos.length}</span>
+                    )}
+                  </h3>
+                  <Button variant="link" onClick={onOpenDaily}>
+                    打开日记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
+
+                <QuickMemoForm onSubmit={handleAppendMemo} />
+
+                {!data ? (
+                  skeletonRows
+                ) : data.daily?.memos.length ? (
+                  <div className="mv-home-memo-list">
+                    {data.daily.memos.slice(-3).reverse().map((entry, index) => (
+                      <div key={index} className="mv-home-memo-item">
+                        <span className="mv-home-memo-time">{entry.time}</span>
+                        <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
+                          {entry.text}
+                        </span>
+                      </div>
                     ))}
                   </div>
-                </section>
-              )}
-              <Card
-                title={<span className="mv-home-panel-title"><FileText size={15} strokeWidth={1.75} aria-hidden="true" />最近编辑</span>}
-                action={<Button variant="link" onClick={() => onNavigate({ type: 'all' })}>全部笔记 <ArrowRight size={13} aria-hidden="true" /></Button>}
-                className="mv-home-panel"
-              >
-                {!data ? skeletonRows : recent.length ? (
-                  <ul className="mv-home-recent-list">
-                    {recent.map((note) => {
-                      const summary = note.summary.replace(/^#{1,6}\s+/, '').trim()
+                ) : (
+                  <p className="mv-home-empty">今天还没有闪念，随时写下灵感会自动归档到今日日记。</p>
+                )}
+              </div>
+
+              {/* Bento 2: Scheduled Reminders */}
+              <div className="mv-home-bento-card">
+                <div className="mv-home-card-head">
+                  <h3 className="mv-home-panel-title">
+                    <span className="mv-home-card-icon" aria-hidden="true">
+                      <Bell size={14} strokeWidth={1.75} />
+                    </span>
+                    <span>定时提醒</span>
+                    {data && <span className="mv-home-section-count">{reminders.length}</span>}
+                  </h3>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconButton size="xs" label="新建提醒" disabled={reminderSaving} onClick={() => setEditing('create')}>
+                      <Plus size={14} strokeWidth={2} />
+                    </IconButton>
+                    <Button variant="link" onClick={onReminders}>
+                      全部 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+
+                <QuickReminderForm
+                  nowMs={now.getTime()}
+                  busy={reminderSaving}
+                  draftRef={reminderDraftRef}
+                  resetTick={reminderResetTick}
+                  onSubmit={handleAddQuickReminder}
+                />
+
+                {!data ? (
+                  skeletonRows
+                ) : reminders.length > 0 ? (
+                  <div className="divide-y divide-separator/60">
+                    {reminders.slice(0, 4).map((item) => {
+                      const overdue = Boolean(item.remindAt && item.remindAt <= now.getTime())
                       return (
-                        <li key={note.id}>
-                          <Button variant="plain" className="mv-home-note-row" onClick={() => onOpenNote(note.id)}>
-                            <span className="min-w-0">
-                              <span className="block truncate text-body font-medium text-primary">{note.title || '无标题笔记'}</span>
-                              {summary && summary !== note.title.trim() && <span className="block truncate text-caption font-normal text-tertiary">{summary}</span>}
+                        <div key={item.id} className="flex min-h-10 items-center gap-2 py-1">
+                          <Checkbox
+                            aria-label={`完成提醒 ${item.title}`}
+                            checked={false}
+                            disabled={busyReminders.has(item.id)}
+                            onChange={() => void completeReminder(item)}
+                          />
+                          <button
+                            type="button"
+                            data-composite-row
+                            className="mv-keyboard-focus min-w-0 flex-1 rounded-md px-2 py-1 -mx-1 text-left hover:bg-subtle transition-colors"
+                            onClick={() => setEditing(item)}
+                          >
+                            <span className="block truncate text-body font-medium text-primary">{item.title}</span>
+                            <span className={`block text-caption tabular-nums ${overdue ? 'text-danger' : 'text-tertiary'}`}>
+                              {item.remindAt ? formatFriendlyRemindTime(item.remindAt, now.getTime()) : '无具体时间'}
                             </span>
-                            <span className="mv-home-note-meta">
-                              {note.tags[0] && <TagPill tag={note.tags[0]} />}
-                              <span className="shrink-0 whitespace-nowrap text-caption font-normal tabular-nums text-tertiary">{formatRelativeTime(note.updatedAt)}</span>
+                          </button>
+                          {overdue && (
+                            <span className="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-micro font-medium text-danger">
+                              已到期
                             </span>
+                          )}
+                          <Button
+                            size="xs"
+                            variant="plain"
+                            onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}
+                          >
+                            稍后 <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
                           </Button>
-                        </li>
+                        </div>
                       )
                     })}
-                  </ul>
-                ) : <p className="mv-home-empty">暂无最近编辑的笔记</p>}
-              </Card>
-              <Card
-                title={<span className="mv-home-panel-title"><Tags size={15} strokeWidth={1.75} aria-hidden="true" />标签</span>}
-                action={<Button variant="link" onClick={onManageTags}>管理标签 <ArrowRight size={13} aria-hidden="true" /></Button>}
-                className="mv-home-panel"
-              >
+                  </div>
+                ) : (
+                  <p className="mv-home-empty">没有待处理的提醒，轻松专注当下。</p>
+                )}
+              </div>
+
+              {/* Bento 3: Cross-Note Markdown Tasks */}
+              <div className="mv-home-bento-card">
+                <div className="mv-home-card-head">
+                  <h3 className="mv-home-panel-title">
+                    <span className="mv-home-card-icon" aria-hidden="true">
+                      <ListTodo size={14} strokeWidth={1.75} />
+                    </span>
+                    <span>笔记待办</span>
+                    {data && <span className="mv-home-section-count">{tasks.length > 12 ? '12+' : tasks.length}</span>}
+                  </h3>
+                  <Button variant="link" onClick={onTasks}>
+                    全部待办 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
+
+                {!data ? (
+                  skeletonRows
+                ) : tasks.length > 0 ? (
+                  <div className="divide-y divide-separator/60">
+                    {tasks.slice(0, 6).map((task) => (
+                      <div key={taskKey(task)} className="flex min-h-9 items-center gap-2.5 py-1">
+                        <Checkbox
+                          aria-label={`完成待办 ${task.text}`}
+                          checked={false}
+                          disabled={pendingTasks.has(taskKey(task))}
+                          onChange={() => void completeTask(task)}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-body text-primary">{task.text}</span>
+                        <Button
+                          variant="plain"
+                          size="xs"
+                          className="max-w-[40%] min-w-0 bg-subtle/70 text-secondary"
+                          title={task.noteTitle}
+                          onClick={() => onOpenNote(task.noteId)}
+                        >
+                          <span className="truncate">{task.noteTitle}</span>
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mv-home-empty">笔记里的所有待办事项都已清空。</p>
+                )}
+              </div>
+
+              {/* Bento 4: Writing Pulse (Metrics + Heatmap) + Embedded Focus Strip */}
+              <div className="mv-home-bento-card">
+                <div className="mv-home-card-head">
+                  <h3 className="mv-home-panel-title">
+                    <span className="mv-home-card-icon" aria-hidden="true">
+                      <Activity size={14} strokeWidth={1.75} />
+                    </span>
+                    <span>写作脉搏与专注</span>
+                  </h3>
+                  <Button variant="link" onClick={onInsights}>
+                    详细统计 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
+
+                {!data ? (
+                  skeletonRows
+                ) : (
+                  <>
+                    <dl className="mv-home-metrics">
+                      <div className="mv-home-metric-tile">
+                        <dt>本周字数</dt>
+                        <dd>{insights?.wordsThisWeek.toLocaleString() ?? '0'}</dd>
+                      </div>
+                      <div className="mv-home-metric-tile">
+                        <dt>本周笔记</dt>
+                        <dd>{insights?.notesThisWeek ?? 0}<small>篇</small></dd>
+                      </div>
+                      <div className="mv-home-metric-tile">
+                        <dt>连续写作</dt>
+                        <dd>{insights?.currentStreak ?? 0}<small>天</small></dd>
+                      </div>
+                    </dl>
+                    <button
+                      type="button"
+                      data-composite-row
+                      className="mv-home-heatmap-wrap mv-keyboard-focus"
+                      onClick={onInsights}
+                    >
+                      <Heatmap days={insights?.heatmap ?? EMPTY_DAYS} />
+                    </button>
+                  </>
+                )}
+
+                <HomeFocusCard embedded />
+              </div>
+            </div>
+          </section>
+
+          {/* 5. Airy Knowledge Navigation Footer Shelf */}
+          {(rootFolders.length > 0 || popularTags.length > 0) && (
+            <footer className="mv-home-shelf" aria-label="知识库导航">
+              <div>
+                <div className="mv-home-shelf-head">
+                  <span className="mv-home-shelf-title">
+                    <FolderOpen size={13} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                    文件夹
+                  </span>
+                  <Button variant="link" onClick={() => onNavigate({ type: 'tree' })}>
+                    文件目录 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
+                {rootFolders.length > 0 ? (
+                  <div className="mv-home-shelf-pills">
+                    {rootFolders.map((folder) => (
+                      <button
+                        key={folder.id}
+                        type="button"
+                        data-composite-row
+                        className="mv-home-shelf-chip mv-keyboard-focus"
+                        aria-label={`打开文件夹 ${folder.name}`}
+                        onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
+                      >
+                        <FolderOpen size={13} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
+                        <span className="truncate">{folder.name}</span>
+                        <span className="shrink-0 text-caption tabular-nums text-tertiary">{folder.noteCount ?? 0}</span>
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-caption text-tertiary">暂无文件夹</p>
+                )}
+              </div>
+
+              <div>
+                <div className="mv-home-shelf-head">
+                  <span className="mv-home-shelf-title">
+                    <Tags size={13} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
+                    常用标签
+                  </span>
+                  <Button variant="link" onClick={onManageTags}>
+                    管理标签 <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                  </Button>
+                </div>
                 {popularTags.length > 0 ? (
-                  <div className="mv-home-tags">
+                  <div className="mv-home-shelf-pills">
                     {popularTags.map((tag) => (
-                      <Button
+                      <button
                         key={tag.id}
-                        variant="secondary"
-                        size="md"
-                        className="min-w-0 justify-start px-2"
+                        type="button"
+                        data-composite-row
+                        className="mv-home-shelf-chip is-tag mv-keyboard-focus"
                         aria-label={`筛选标签 ${tag.name}`}
                         onClick={() => onNavigate({ type: 'tag', tagId: tag.id })}
                       >
                         <span className="mv-tag-dot" style={{ background: resolveTagColor(tag) }} aria-hidden="true" />
-                        <span className="min-w-0 flex-1 truncate text-left">{tag.name}</span>
+                        <span className="truncate">{tag.name}</span>
                         <span className="shrink-0 text-caption tabular-nums text-tertiary">{tag.noteCount}</span>
-                      </Button>
+                      </button>
                     ))}
                   </div>
-                ) : <p className="mv-home-empty">暂无已使用的标签</p>}
-              </Card>
-            </div>
-            <div className="mv-home-stack">
-              <Card
-                title={<span className="mv-home-panel-title"><CalendarDays size={15} strokeWidth={1.75} aria-hidden="true" />今日日记</span>}
-                action={<Button variant="link" onClick={onOpenDaily}>打开日记 <ArrowRight size={13} aria-hidden="true" /></Button>}
-                className="mv-home-panel"
-              >
-                <QuickMemoForm onSubmit={handleAppendMemo} />
-                {!data ? skeletonRows : data.daily?.memos.length ? (
-                  <div className="mt-2 divide-y divide-separator">
-                    {data.daily.memos.slice(-3).reverse().map((entry, index) => (
-                      <div key={index} className="flex gap-3 py-1.5 text-body">
-                        <span className="shrink-0 tabular-nums text-tertiary">{entry.time}</span>
-                        <span className="min-w-0 flex-1 line-clamp-2 break-words">{entry.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : <p className="mv-home-empty">今天还没有闪念</p>}
-              </Card>
-              <Card
-                title={<span className="mv-home-panel-title"><Bell size={15} strokeWidth={1.75} aria-hidden="true" />提醒 {data && <small>{reminders.length}</small>}</span>}
-                action={
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <IconButton label="新建提醒" disabled={reminderSaving} onClick={() => setEditing('create')}><Plus size={15} /></IconButton>
-                    <Button variant="link" onClick={onReminders}>全部提醒 <ArrowRight size={13} aria-hidden="true" /></Button>
-                  </div>
-                }
-                className="mv-home-panel"
-              >
-                <QuickReminderForm nowMs={now.getTime()} busy={reminderSaving} draftRef={reminderDraftRef} resetTick={reminderResetTick} onSubmit={handleAddQuickReminder} />
-                {!data ? skeletonRows : reminders.length ? reminders.slice(0, 5).map((item) => (
-                  <div key={item.id} className="flex min-h-10 items-center gap-2 border-b border-separator/60 py-1 last:border-0">
-                    <Checkbox aria-label={`完成提醒 ${item.title}`} checked={false} disabled={busyReminders.has(item.id)} onChange={() => void completeReminder(item)}/>
-                    <button type="button" data-composite-row className="mv-keyboard-focus min-w-0 flex-1 text-left rounded-md px-2 py-1 -mx-2 hover:bg-subtle transition-colors" onClick={() => setEditing(item)}>
-                      <span className="block truncate text-body">{item.title}</span>
-                      <span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt, now.getTime()) : '无具体时间'}</span>
-                    </button>
-                    {item.remindAt && item.remindAt <= now.getTime() && <span className="shrink-0 text-caption text-danger">已到期</span>}
-                    <Button size="xs" variant="plain" onClick={(event) => setSnooze({ reminder: item, anchor: event.currentTarget })}>稍后 <ChevronDown size={12} aria-hidden="true" /></Button>
-                  </div>
-                )) : <p className="mv-home-empty">没有待处理的提醒</p>}
-              </Card>
-              <Card
-                title={<span className="mv-home-panel-title"><ListTodo size={15} strokeWidth={1.75} aria-hidden="true" />笔记待办 {data && <small>{tasks.length > 12 ? '12+' : tasks.length}</small>}</span>}
-                action={<Button variant="link" onClick={onTasks}>全部待办 <ArrowRight size={13} aria-hidden="true" /></Button>}
-                className="mv-home-panel"
-              >
-                {!data ? skeletonRows : tasks.length ? tasks.slice(0, 6).map((task) => (
-                  <div key={taskKey(task)} className="flex min-h-8 items-center gap-2 border-b border-separator/60 last:border-0">
-                    <Checkbox aria-label={`完成待办 ${task.text}`} checked={false} disabled={pendingTasks.has(taskKey(task))} onChange={() => void completeTask(task)}/>
-                    <span className="min-w-0 flex-1 truncate text-body">{task.text}</span>
-                    <Button variant="plain" size="xs" className="max-w-[38%] min-w-0" title={task.noteTitle} onClick={() => onOpenNote(task.noteId)}>
-                      <span className="truncate">{task.noteTitle}</span>
-                    </Button>
-                  </div>
-                )) : <p className="mv-home-empty">暂无待办</p>}
-              </Card>
-            </div>
-            <div className="mv-home-stack mv-home-tools">
-              <Card
-                title={<span className="mv-home-panel-title"><FolderOpen size={15} strokeWidth={1.75} aria-hidden="true" />文件夹</span>}
-                action={<Button variant="link" onClick={() => onNavigate({ type: 'tree' })}>文件目录 <ArrowRight size={13} aria-hidden="true" /></Button>}
-                className="mv-home-panel"
-              >
-                {rootFolders.length > 0 ? (
-                  <ul className="mv-home-folders">
-                    {rootFolders.map((folder) => (
-                      <li key={folder.id}>
-                        <Button
-                          variant="plain"
-                          size="md"
-                          className="w-full min-w-0 justify-start px-2"
-                          aria-label={`打开文件夹 ${folder.name}`}
-                          onClick={() => onNavigate({ type: 'folder', folderId: folder.id })}
-                        >
-                          <FolderOpen size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
-                          <span className="min-w-0 flex-1 truncate text-left">{folder.name}</span>
-                          <span className="shrink-0 text-caption tabular-nums text-tertiary">{folder.noteCount ?? 0} 篇</span>
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : <p className="mv-home-empty">暂无文件夹</p>}
-              </Card>
-              <HomeFocusCard />
-              <Card
-                title={<span className="mv-home-panel-title"><Activity size={15} strokeWidth={1.75} aria-hidden="true" />写作统计</span>}
-                action={<IconButton label="查看写作统计" onClick={onInsights}><ArrowRight size={14}/></IconButton>}
-                className="mv-home-panel"
-              >
-                {!data ? skeletonRows : (
-                  <>
-                    <dl className="mv-home-metrics">
-                      <div><dt>本周字数</dt><dd>{insights?.wordsThisWeek.toLocaleString() ?? '0'}</dd></div>
-                      <div><dt>本周笔记</dt><dd>{insights?.notesThisWeek ?? 0}<small>篇</small></dd></div>
-                      <div><dt>连续写作</dt><dd>{insights?.currentStreak ?? 0}<small>天</small></dd></div>
-                    </dl>
-                    <button type="button" data-composite-row className="mv-keyboard-focus mt-3 block w-full rounded-md text-left" onClick={onInsights}>
-                      <Heatmap days={insights?.heatmap ?? EMPTY_DAYS}/>
-                    </button>
-                  </>
+                ) : (
+                  <p className="text-caption text-tertiary">暂无已使用的标签</p>
                 )}
-              </Card>
-            </div>
-          </div>
+              </div>
+            </footer>
+          )}
         </div>
       </div>
+
       <PortalMenu open={!!snooze} anchorEl={snooze?.anchor} onClose={() => setSnooze(null)}>
-        {[{ label: '10 分钟', minutes: 10 }, { label: '1 小时', minutes: 60 }, { label: now.getHours() >= 20 ? '明晚 20:00' : '今晚 20:00', hour: 20, day: 0 }, { label: '明天 9:00', hour: 9, day: 1 }].map((option) =>
-          <MenuItem key={option.label} label={option.label} onSelect={() => {
-            if (!snooze) return
-            const date = new Date()
-            date.setDate(date.getDate() + (option.day ?? 0))
-            date.setHours(option.hour ?? 0, 0, 0, 0)
-            if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1)
-            const minutes = option.minutes ?? Math.ceil((date.getTime() - Date.now()) / 60_000)
-            void window.api.snoozeReminder(snooze.reminder.id, minutes).then(reload).catch((error) => handleError('稍后提醒', error))
-          }}/>)}
+        {[
+          { label: '10 分钟', minutes: 10 },
+          { label: '1 小时', minutes: 60 },
+          { label: now.getHours() >= 20 ? '明晚 20:00' : '今晚 20:00', hour: 20, day: 0 },
+          { label: '明天 9:00', hour: 9, day: 1 }
+        ].map((option) => (
+          <MenuItem
+            key={option.label}
+            label={option.label}
+            onSelect={() => {
+              if (!snooze) return
+              const date = new Date()
+              date.setDate(date.getDate() + (option.day ?? 0))
+              date.setHours(option.hour ?? 0, 0, 0, 0)
+              if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1)
+              const minutes = option.minutes ?? Math.ceil((date.getTime() - Date.now()) / 60_000)
+              void window.api.snoozeReminder(snooze.reminder.id, minutes).then(reload).catch((error) => handleError('稍后提醒', error))
+            }}
+          />
+        ))}
       </PortalMenu>
+
       <LazyPresence open={!!editing}>
         <Suspense fallback={null}>
-          <ReminderEditorSheet open={!!editing} mode={editing && editing !== 'create' ? 'edit' : 'create'} editingItem={editing === 'create' ? null : editing} initialTitle={editing === 'create' ? reminderDraftRef.current : ''} onClose={() => setEditing(null)}
+          <ReminderEditorSheet
+            open={!!editing}
+            mode={editing && editing !== 'create' ? 'edit' : 'create'}
+            editingItem={editing === 'create' ? null : editing}
+            initialTitle={editing === 'create' ? reminderDraftRef.current : ''}
+            onClose={() => setEditing(null)}
             onSave={async (payload) => {
               try {
-                if (editing && editing !== 'create') await window.api.updateReminder(editing.id, { ...payload, noteId: payload.noteId ?? editing.noteId })
-                else {
+                if (editing && editing !== 'create') {
+                  await window.api.updateReminder(editing.id, { ...payload, noteId: payload.noteId ?? editing.noteId })
+                } else {
                   await window.api.createReminder(payload)
                   setReminderResetTick((n) => n + 1)
                 }
@@ -655,7 +1003,8 @@ export function HomeDashboard({
                 handleError('保存提醒', error)
                 throw error
               }
-            }}/>
+            }}
+          />
         </Suspense>
       </LazyPresence>
     </main>
