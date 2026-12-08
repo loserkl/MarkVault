@@ -8,6 +8,7 @@ import type { ReminderDraftSavePayload } from '../ReminderEditorSheet'
 interface WidgetReminderEditorProps {
   mode: 'create' | 'edit'
   initialTitle?: string
+  initialDetail?: string
   initialRemindAt?: number | null
   initialRepeatRule?: ReminderRepeatRule
   editingItem?: ReminderItem | null
@@ -62,6 +63,7 @@ const REPEAT_OPTIONS: Array<{ value: ReminderRepeatRule; label: string }> = [
 export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
   mode,
   initialTitle = '',
+  initialDetail = '',
   initialRemindAt = null,
   initialRepeatRule = 'none',
   editingItem = null,
@@ -69,13 +71,14 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
   onCancel
 }) => {
   const [title, setTitle] = useState(editingItem?.title ?? initialTitle)
-  const [detail, setDetail] = useState(editingItem?.detail ?? '')
+  const [detail, setDetail] = useState(editingItem?.detail ?? initialDetail)
   const [remindAt, setRemindAt] = useState<number | null>(
     editingItem ? editingItem.remindAt : initialRemindAt
   )
   const [repeatRule, setRepeatRule] = useState<ReminderRepeatRule>(
     editingItem?.repeatRule ?? initialRepeatRule
   )
+  const [selectedPreset, setSelectedPreset] = useState<string | null>(null)
   const [important, setImportant] = useState<boolean>((editingItem?.priority ?? 0) >= 1)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -140,10 +143,11 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
             ref={titleRef}
             label="待办内容"
             placeholder="输入待办标题…"
+            disabled={saving}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing) return
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter') {
                 e.preventDefault()
                 void submit()
@@ -155,6 +159,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
             autoGrow
             aria-label="备注（可选）"
             placeholder="补充细节或链接（可选）…"
+            disabled={saving}
             value={detail}
             onChange={(e) => setDetail(e.target.value)}
           />
@@ -173,12 +178,16 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
 
           <div className="flex flex-wrap gap-1">
             {buildQuickTimePresets().map((preset) => {
-              const active = preset.label === '无时间' && remindAt === null
+              const active = preset.label === '无时间' ? remindAt === null : preset.label === selectedPreset
               return (
                 <FilterChip
                   key={preset.label}
                   active={active}
-                  onClick={() => setRemindAt(preset.compute())}
+                  disabled={saving}
+                  onClick={() => {
+                    setSelectedPreset(preset.label)
+                    setRemindAt(preset.compute())
+                  }}
                 >
                   {preset.label}
                 </FilterChip>
@@ -190,7 +199,9 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
             type="datetime-local"
             aria-label="自定义提醒时间"
             value={toDatetimeLocalValue(remindAt)}
+            disabled={saving}
             onChange={(e) => {
+              setSelectedPreset(null)
               const raw = e.target.value
               if (!raw) {
                 setRemindAt(null)
@@ -215,6 +226,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
                   <FilterChip
                     key={opt.value}
                     active={repeatRule === opt.value}
+                    disabled={saving}
                     onClick={() => setRepeatRule(opt.value)}
                   >
                     {opt.label}
@@ -229,7 +241,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
               <Icon as={Flag} size="xs" className="text-warning" />
               标记为重要
             </span>
-            <Switch ariaLabel="标记为重要" checked={important} onChange={setImportant} />
+            <Switch ariaLabel="标记为重要" checked={important} disabled={saving} onChange={setImportant} />
           </div>
         </Card>
       </div>

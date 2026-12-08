@@ -43,6 +43,17 @@ export interface VisibleJsonTreeRow {
   previewText: string
 }
 
+export interface JsonTextMatch {
+  from: number
+  to: number
+}
+
+export interface JsonSourceRange extends JsonTextMatch {
+  keyFrom?: number
+  keyTo?: number
+  parentId?: string
+}
+
 export function getJsonValueType(value: unknown): JsonValueType {
   if (value === null) return 'null'
   if (Array.isArray(value)) return 'array'
@@ -99,18 +110,233 @@ export function isNestedJsonString(val: unknown): boolean {
   }
 }
 
+function appendJsonPathSegment(parent: string, segment: JsonPathSegment): string {
+  if (typeof segment === 'number') return `${parent}[${segment}]`
+  if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(segment)) return `${parent}.${segment}`
+  return `${parent}[${JSON.stringify(segment)}]`
+}
+
 export function formatJsonPath(path: readonly JsonPathSegment[]): string {
-  let out = '$'
-  for (const seg of path) {
-    if (typeof seg === 'number') {
-      out += `[${seg}]`
-    } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(seg)) {
-      out += `.${seg}`
-    } else {
-      out += `[${JSON.stringify(seg)}]`
+  let id = '$'
+  for (const segment of path) id = appendJsonPathSegment(id, segment)
+  return id
+}
+
+function literalSearchPattern(query: string, flags: string): RegExp {
+  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), flags)
+}
+
+/** Match literal text in the original source, preserving UTF-16 editor offsets during case folding. */
+export function findJsonTextMatches(
+  text: string,
+  query: string,
+  caseSensitive = false,
+  maxMatches = Infinity
+): JsonTextMatch[] {
+  if (!text || !query || maxMatches <= 0) return []
+  const pattern = literalSearchPattern(query, caseSensitive ? 'gu' : 'giu')
+  const matches: JsonTextMatch[] = []
+  for (const match of text.matchAll(pattern)) {
+    matches.push({ from: match.index, to: match.index + match[0].length })
+    if (matches.length >= maxMatches) break
+  }
+  return matches
+}
+
+/** Compact source-search index so even one-character queries avoid one heap object per match. */
+export class JsonTextMatchIndex {
+  private constructor(private readonly offsets: Uint32Array) {}
+
+  static build(text: string, query: string, caseSensitive = false): JsonTextMatchIndex {
+    if (!text || !query) return new JsonTextMatchIndex(new Uint32Array(0))
+    const pattern = literalSearchPattern(query, caseSensitive ? 'gu' : 'giu')
+    let offsets = new Uint32Array(128)
+    let count = 0
+    for (const match of text.matchAll(pattern)) {
+      if (count * 2 === offsets.length) {
+        const next = new Uint32Array(offsets.length * 2)
+        next.set(offsets)
+        offsets = next
+      }
+      offsets[count * 2] = match.index
+      offsets[count * 2 + 1] = match.index + match[0].length
+      count++
+    }
+    return new JsonTextMatchIndex(offsets.subarray(0, count * 2))
+  }
+
+  get length(): number { return this.offsets.length / 2 }
+
+  at(index: number): JsonTextMatch | undefined {
+    if (index < 0 || index >= this.length) return undefined
+    return { from: this.offsets[index * 2], to: this.offsets[index * 2 + 1] }
+  }
+
+  firstIntersecting(from: number): number {
+    let low = 0
+    let high = this.length
+    while (low < high) {
+      const middle = (low + high) >>> 1
+      if (this.offsets[middle * 2 + 1] <= from) low = middle + 1
+      else high = middle
+    }
+    return low
+  }
+}
+
+type IndexedSourceEntry = {
+  id: string
+  range: JsonSourceRange
+  subtreeEnd: number
+  discarded?: boolean
+}
+
+/** Index original value and object-key offsets without reserializing or normalizing the source. */
+export function getJsonSourceRanges(raw: string): Map<string, JsonSourceRange> {
+  let cursor = 0
+  const entries: IndexedSourceEntry[] = []
+  type Frame = {
+    entryIndex: number
+    close: '}' | ']'
+    state: 'first' | 'next' | 'after'
+    nextIndex: number
+    keys: Map<string, number> | null
+  }
+  const stack: Frame[] = []
+
+  const skipWhitespace = () => {
+    while (cursor < raw.length && /[ \t\r\n]/.test(raw[cursor])) cursor++
+  }
+  const readString = () => {
+    if (raw[cursor++] !== '"') throw new Error('Invalid JSON string')
+    while (cursor < raw.length) {
+      const character = raw[cursor++]
+      if (character === '"') return
+      if (character === '\\') {
+        const escape = raw[cursor++]
+        if (escape === 'u') {
+          if (!/^[\da-fA-F]{4}$/.test(raw.slice(cursor, cursor + 4))) throw new Error('Invalid JSON escape')
+          cursor += 4
+        } else if (!escape || !'"\\/bfnrt'.includes(escape)) {
+          throw new Error('Invalid JSON escape')
+        }
+      } else if (character.charCodeAt(0) < 0x20) {
+        throw new Error('Invalid JSON string')
+      }
+    }
+    throw new Error('Unterminated JSON string')
+  }
+  const complete = (entryIndex: number) => {
+    entries[entryIndex].range.to = cursor
+    entries[entryIndex].subtreeEnd = entries.length
+  }
+  const readValue = (id: string, parentId?: string, keyFrom?: number, keyTo?: number) => {
+    skipWhitespace()
+    const entryIndex = entries.length
+    const range: JsonSourceRange = { from: cursor, to: cursor, parentId, keyFrom, keyTo }
+    entries.push({ id, range, subtreeEnd: entryIndex + 1 })
+    const character = raw[cursor]
+    if (character === '{' || character === '[') {
+      cursor++
+      stack.push({
+        entryIndex,
+        close: character === '{' ? '}' : ']',
+        state: 'first',
+        nextIndex: 0,
+        keys: character === '{' ? new Map() : null
+      })
+      return
+    }
+    if (character === '"') readString()
+    else if (raw.startsWith('true', cursor) || raw.startsWith('null', cursor)) cursor += 4
+    else if (raw.startsWith('false', cursor)) cursor += 5
+    else {
+      STICKY_JSON_NUMBER_RE.lastIndex = cursor
+      const match = STICKY_JSON_NUMBER_RE.exec(raw)
+      if (!match) throw new Error('Invalid JSON value')
+      cursor = STICKY_JSON_NUMBER_RE.lastIndex
+    }
+    complete(entryIndex)
+  }
+
+  try {
+    readValue('$')
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]
+      skipWhitespace()
+      if (raw[cursor] === frame.close && frame.state !== 'next') {
+        cursor++
+        complete(frame.entryIndex)
+        stack.pop()
+        continue
+      }
+      if (frame.state === 'after') {
+        if (raw[cursor++] !== ',') throw new Error('Invalid JSON delimiter')
+        frame.state = 'next'
+        continue
+      }
+      const parentId = entries[frame.entryIndex].id
+      frame.state = 'after'
+      if (frame.keys) {
+        const keyFrom = cursor
+        readString()
+        const keyTo = cursor
+        const key = JSON.parse(raw.slice(keyFrom, keyTo)) as string
+        skipWhitespace()
+        if (raw[cursor++] !== ':') throw new Error('Invalid JSON object')
+        const previous = frame.keys.get(key)
+        if (previous !== undefined) entries[previous].discarded = true
+        frame.keys.set(key, entries.length)
+        readValue(appendJsonPathSegment(parentId, key), parentId, keyFrom, keyTo)
+      } else {
+        readValue(appendJsonPathSegment(parentId, frame.nextIndex++), parentId)
+      }
+    }
+    skipWhitespace()
+    if (cursor !== raw.length) return new Map()
+  } catch {
+    return new Map()
+  }
+
+  // Entries are in source order. Skip each overwritten object's entire old subtree, even
+  // if the replacement is a scalar, so every indexed path agrees with JSON.parse.
+  const result = new Map<string, JsonSourceRange>()
+  for (let index = 0; index < entries.length;) {
+    const entry = entries[index]
+    if (entry.discarded) index = entry.subtreeEnd
+    else {
+      result.set(entry.id, entry.range)
+      index++
     }
   }
-  return out
+  return result
+}
+
+const sourceRangeOrder = new WeakMap<ReadonlyMap<string, JsonSourceRange>, string[]>()
+
+/** Locate the most specific surviving JSON path containing an offset, including its key. */
+export function findJsonPathAtOffset(ranges: ReadonlyMap<string, JsonSourceRange>, offset: number): string | null {
+  let ids = sourceRangeOrder.get(ranges)
+  if (!ids) {
+    ids = Array.from(ranges.keys())
+    sourceRangeOrder.set(ranges, ids)
+  }
+  let left = 0
+  let right = ids.length
+  while (left < right) {
+    const mid = (left + right) >>> 1
+    const range = ranges.get(ids[mid])!
+    if ((range.keyFrom ?? range.from) <= offset) left = mid + 1
+    else right = mid
+  }
+  let id: string | undefined = ids[left - 1]
+  while (id !== undefined) {
+    const range = ranges.get(id)
+    if (!range) return null
+    if ((range.keyFrom ?? range.from) <= offset && offset < range.to) return id
+    id = range.parentId
+  }
+  return null
 }
 
 export function formatBracketPath(path: readonly JsonPathSegment[]): string {
@@ -741,110 +967,237 @@ export function collectCollapsibleIdsByDepth(
   return collapsed
 }
 
+interface JsonTreeNode {
+  id: string
+  key: JsonPathSegment | null
+  value: unknown
+  type: JsonValueType
+  childCount: number
+  objectKeys: string[] | null
+}
+
+type TreeVisitDecision = 'descend' | 'skip' | 'stop'
+
+/** Depth-first traversal holding only the current branch, even for very large arrays. */
+function walkJsonTree(
+  root: unknown,
+  visit: (node: JsonTreeNode, path: readonly JsonPathSegment[], ancestors: readonly string[]) => TreeVisitDecision
+): void {
+  type Frame = { node: JsonTreeNode; nextChild: number }
+  const frameFor = (value: unknown, key: JsonPathSegment | null, id: string): Frame => {
+    const type = getJsonValueType(value)
+    const objectKeys = type === 'object' ? Object.keys(value as Record<string, unknown>) : null
+    const childCount = type === 'array' ? (value as unknown[]).length : objectKeys?.length ?? 0
+    return { node: { id, key, value, type, childCount, objectKeys }, nextChild: -1 }
+  }
+  const stack = [frameFor(root, null, '$')]
+  const path: JsonPathSegment[] = []
+  const ancestors: string[] = []
+  while (stack.length > 0) {
+    const frame = stack[stack.length - 1]
+    const { node } = frame
+    if (frame.nextChild === -1) {
+      const decision = visit(node, path, ancestors)
+      if (decision === 'stop') return
+      frame.nextChild = decision === 'descend' ? 0 : node.childCount
+    }
+    if (frame.nextChild < node.childCount) {
+      const index = frame.nextChild++
+      const key = node.objectKeys ? node.objectKeys[index] : index
+      const value = node.objectKeys
+        ? (node.value as Record<string, unknown>)[key]
+        : (node.value as unknown[])[index]
+      path.push(key)
+      ancestors.push(node.id)
+      stack.push(frameFor(value, key, appendJsonPathSegment(node.id, key)))
+    } else {
+      stack.pop()
+      if (stack.length > 0) {
+        path.pop()
+        ancestors.pop()
+      }
+    }
+  }
+}
+
+export interface JsonTreeMatches {
+  query: string
+  matchIds: Set<string>
+  ancestorIds: Set<string>
+}
+
+/** Normalize complete bracket-notation paths as well as the workbench's mixed dot/bracket paths. */
+function normalizeExplicitJsonPath(query: string): string | null {
+  if (!query.startsWith('$')) return null
+  let cursor = 1
+  let id = '$'
+  while (cursor < query.length) {
+    if (query[cursor] === '.') {
+      const match = /^[A-Za-z_$][A-Za-z0-9_$]*/.exec(query.slice(cursor + 1))
+      if (!match) return null
+      id = appendJsonPathSegment(id, match[0])
+      cursor += match[0].length + 1
+    } else if (query[cursor] === '[') {
+      const start = ++cursor
+      if (query[cursor] === '"') {
+        cursor++
+        while (cursor < query.length && query[cursor] !== '"') {
+          cursor += query[cursor] === '\\' ? 2 : 1
+        }
+        if (query[cursor] !== '"' || query[cursor + 1] !== ']') return null
+        try {
+          id = appendJsonPathSegment(id, JSON.parse(query.slice(start, cursor + 1)))
+        } catch {
+          return null
+        }
+        cursor += 2
+      } else {
+        const match = /^(?:0|[1-9]\d*)\]/.exec(query.slice(start))
+        if (!match) return null
+        const index = Number(match[0].slice(0, -1))
+        if (!Number.isSafeInteger(index)) return null
+        id = appendJsonPathSegment(id, index)
+        cursor += match[0].length
+      }
+    } else return null
+  }
+  return id
+}
+
+/** Search results use preorder so navigation is stable even when matches fall on later pages. */
+export function getJsonTreeMatches(root: unknown, searchQuery: string): JsonTreeMatches {
+  const query = searchQuery.trim()
+  const matchIds = new Set<string>()
+  const ancestorIds = new Set<string>()
+  if (!query) return { query, matchIds, ancestorIds }
+  if (query === '$') {
+    matchIds.add('$')
+    return { query, matchIds, ancestorIds }
+  }
+
+  const pathSearch = query.startsWith('$.') || query.startsWith('$[')
+  const pathQuery = pathSearch ? normalizeExplicitJsonPath(query) ?? query : query
+  const pattern = literalSearchPattern(pathQuery, 'iu')
+  const pathPattern = pathSearch ? new RegExp(`^${pattern.source}`, 'iu') : null
+  const exactPathPattern = pathSearch ? new RegExp(`^${pattern.source}$`, 'iu') : null
+  let foundExactPath = false
+  const markAncestors = (ids: Set<string>, ancestors: readonly string[]) => {
+    for (let index = ancestors.length - 1; index >= 0; index--) {
+      if (ids.has(ancestors[index])) break
+      ids.add(ancestors[index])
+    }
+  }
+  walkJsonTree(root, (node, _path, ancestors) => {
+    if (exactPathPattern?.test(node.id)) {
+      if (!foundExactPath) {
+        foundExactPath = true
+        matchIds.clear()
+        ancestorIds.clear()
+      }
+      matchIds.add(node.id)
+      markAncestors(ancestorIds, ancestors)
+      // Descendant paths are always longer than the exact query.
+      return 'skip'
+    }
+    const selfMatches = pathPattern
+      ? !foundExactPath && pathPattern.test(node.id)
+      : (node.key !== null && pattern.test(String(node.key))) ||
+        (node.type !== 'object' && node.type !== 'array' && pattern.test(String(node.value)))
+    if (selfMatches) {
+      matchIds.add(node.id)
+      markAncestors(ancestorIds, ancestors)
+    }
+    return 'descend'
+  })
+  return { query, matchIds, ancestorIds }
+}
+
+export interface VisibleJsonTreePage {
+  rows: VisibleJsonTreeRow[]
+  matchIds: Set<string>
+  totalMatches: number
+  hasMore: boolean
+  hasPrevious: boolean
+  startIndex: number
+}
+
 export function buildVisibleTreeRows(
   root: unknown,
   collapsedIds: ReadonlySet<string>,
   searchQuery: string,
-  filterMatchesOnly: boolean
-): { rows: VisibleJsonTreeRow[]; matchIds: Set<string>; totalMatches: number } {
-  const q = searchQuery.trim().toLowerCase()
-  const matchIds = new Set<string>()
-  const ancestorOfMatchIds = new Set<string>()
+  filterMatchesOnly: boolean,
+  maxRows = Infinity,
+  targetId?: string,
+  pageStart = 0,
+  searchIndex?: JsonTreeMatches
+): VisibleJsonTreePage {
+  const query = searchQuery.trim()
+  const matches = searchIndex?.query === query ? searchIndex : getJsonTreeMatches(root, query)
+  const { matchIds, ancestorIds } = matches
+  const pageSize = Number.isFinite(maxRows) ? Math.max(0, Math.floor(maxRows)) : Infinity
+  let startIndex = Number.isFinite(pageStart) ? Math.max(0, Math.floor(pageStart)) : 0
+  const walkVisible = (
+    visit: (node: JsonTreeNode, path: readonly JsonPathSegment[], expanded: boolean) => boolean
+  ) => {
+    walkJsonTree(root, (node, path) => {
+      if (query && filterMatchesOnly && !matchIds.has(node.id) && !ancestorIds.has(node.id)) return 'skip'
+      const expanded = node.childCount > 0 && (ancestorIds.has(node.id) || !collapsedIds.has(node.id))
+      if (!visit(node, path, expanded)) return 'stop'
+      return expanded ? 'descend' : 'skip'
+    })
+  }
 
-  if (q) {
-    const markMatches = (
-      val: unknown,
-      key: string | number | null,
-      path: JsonPathSegment[]
-    ): boolean => {
-      const id = formatJsonPath(path)
-      const type = getJsonValueType(val)
-      let selfMatches = false
-
-      if (key !== null && String(key).toLowerCase().includes(q)) {
-        selfMatches = true
-      } else if (id.toLowerCase().includes(q)) {
-        selfMatches = true
-      } else if (type !== 'object' && type !== 'array') {
-        if (String(val).toLowerCase().includes(q)) {
-          selfMatches = true
-        }
+  // Count visible rows to the target without creating earlier rendered row objects. Only
+  // build the requested page to keep DOM size and expensive per-node metadata bounded.
+  if (targetId !== undefined) {
+    let visibleIndex = 0
+    walkVisible((node) => {
+      if (node.id !== targetId) {
+        visibleIndex++
+        return true
       }
-
-      if (selfMatches) matchIds.add(id)
-
-      let childMatched = false
-      if (type === 'array') {
-        const arr = val as unknown[]
-        for (let i = 0; i < arr.length; i++) {
-          if (markMatches(arr[i], i, [...path, i])) childMatched = true
-        }
-      } else if (type === 'object') {
-        for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
-          if (markMatches(v, k, [...path, k])) childMatched = true
-        }
+      if (visibleIndex < startIndex || visibleIndex >= startIndex + pageSize) {
+        startIndex = Math.max(0, visibleIndex - (Number.isFinite(pageSize) ? Math.floor(pageSize / 2) : 0))
       }
-
-      if (childMatched) ancestorOfMatchIds.add(id)
-      return selfMatches || childMatched
-    }
-    markMatches(root, null, [])
+      return false
+    })
   }
 
   const rows: VisibleJsonTreeRow[] = []
-  const visit = (
-    val: unknown,
-    key: string | number | null,
-    path: JsonPathSegment[],
-    depth: number
-  ) => {
-    const id = formatJsonPath(path)
-    const type = getJsonValueType(val)
-    const isMatch = matchIds.has(id)
-    const hasMatchedDescendant = ancestorOfMatchIds.has(id)
-
-    if (q && filterMatchesOnly && !isMatch && !hasMatchedDescendant) {
-      return
+  let hasMore = false
+  let visibleIndex = 0
+  walkVisible((node, path, expanded) => {
+    if (visibleIndex++ < startIndex) return true
+    if (rows.length >= pageSize) {
+      hasMore = true
+      return false
     }
-
-    const entries =
-      type === 'array'
-        ? (val as unknown[]).map((v, idx) => [idx, v] as const)
-        : type === 'object'
-          ? Object.entries(val as Record<string, unknown>)
-          : []
-
-    const childCount = entries.length
-    const isExpandable = (type === 'object' || type === 'array') && childCount > 0
-    // Auto-expand ancestors of search matches so matches are always immediately visible
-    const isExpanded = isExpandable && (hasMatchedDescendant || !collapsedIds.has(id))
-
+    const { id, key, value, type, childCount } = node
+    const expandable = childCount > 0
     rows.push({
       id,
-      path,
+      path: [...path],
       jsonPath: id,
       bracketPath: formatBracketPath(path),
       key,
-      value: val,
+      value,
       type,
-      depth,
+      depth: path.length,
       childCount,
-      isExpandable,
-      isExpanded,
-      isMatch,
-      hasNestedJsonString: isNestedJsonString(val),
-      previewText: isExpandable && !isExpanded ? buildCollapsedPreview(val, type) : ''
+      isExpandable: expandable,
+      isExpanded: expanded,
+      isMatch: matchIds.has(id),
+      hasNestedJsonString: isNestedJsonString(value),
+      previewText: expandable && !expanded ? buildCollapsedPreview(value, type) : ''
     })
-
-    if (isExpanded) {
-      for (const [childKey, childVal] of entries) {
-        visit(childVal, childKey, [...path, childKey], depth + 1)
-      }
-    }
+    return true
+  })
+  // Edits or folding can shorten the tree while the user is on a later page.
+  if (!rows.length && pageSize > 0 && visibleIndex > 0 && startIndex >= visibleIndex) {
+    return buildVisibleTreeRows(root, collapsedIds, query, filterMatchesOnly, pageSize,
+      undefined, Math.max(0, visibleIndex - pageSize), matches)
   }
-
-  visit(root, null, [], 0)
-  return { rows, matchIds, totalMatches: matchIds.size }
+  return { rows, matchIds, totalMatches: matchIds.size, hasMore, hasPrevious: startIndex > 0, startIndex }
 }
 
 /**

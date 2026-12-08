@@ -19,6 +19,16 @@ export const MAX_PIN_OPACITY = 1
 export const MIN_PIN_EDGE = 72
 export const COLLAPSED_PIN_SIZE = 56
 
+/** Electron can return an empty display ID. Only fall back when there is one screen. */
+export function findCaptureDisplaySource<T extends { display_id: string }>(
+  sources: readonly T[],
+  displayId: number,
+  displayCount: number
+): T | undefined {
+  return sources.find((source) => source.display_id === String(displayId)) ??
+    (displayCount === 1 && sources.length === 1 ? sources[0] : undefined)
+}
+
 const clamp = (value: number, min: number, max: number): number =>
   Math.max(min, Math.min(max, value))
 

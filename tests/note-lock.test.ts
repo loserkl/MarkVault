@@ -130,6 +130,42 @@ describe('Note Privacy Lock (Password, Redaction & 3-Way Sync)', () => {
         expect(dbMerged.getLockStatus(false).hint).toBe('同步提示')
         expect(dbMerged.getNote(nA.id)?.isLocked).toBe(true)
         expect(dbMerged.getLockStatus(false).lockedNoteCount).toBe(1)
+
+        // Daily note memo redaction + folderHasLockedNotes + emptyTrash skipLocked protection
+        const dailyRes = dbMerged.appendDailyMemo('私密速记内容', '2026-12-08')
+        dbMerged.setNoteLocked(dailyRes.note.id, true)
+        expect(dbMerged.getDailySummary('2026-12-08', false).memos).toHaveLength(0)
+        expect(dbMerged.getDailySummary('2026-12-08', true).memos.length).toBeGreaterThan(0)
+
+        const folder = dbMerged.createFolder('私密目录', null)
+        const nestedFolder = dbMerged.createFolder('子目录', folder.id)
+        const lockedInFolder = dbMerged.createNote({ folderId: nestedFolder.id, title: '机密', contentMd: 'top secret' })
+        dbMerged.setNoteLocked(lockedInFolder.id, true)
+        expect(dbMerged.folderHasLockedNotes(folder.id)).toBe(true)
+        expect(dbMerged.folderHasLockedNotes(nestedFolder.id)).toBe(true)
+
+        // Merge invariant: clearing password on one device must unlock concurrently locked notes on the other
+        dbMerged.clearLockPassword('sync2026')
+        const snapCleared = path.join(outDir, 'cleared.sqlite')
+        const mergedClearedPath = path.join(outDir, 'merged-cleared.sqlite')
+        dbMerged.vacuumWorkingInto(snapCleared)
+        mergeSqliteDatabases({
+          localDbPath: snapA,
+          remoteDbPath: snapCleared,
+          baseDbPath: null,
+          outputDbPath: mergedClearedPath
+        })
+        const clearedVaultDir = makeTempDir('mv-lock-cleared-')
+        fs.mkdirSync(path.join(clearedVaultDir, 'data'), { recursive: true })
+        fs.copyFileSync(mergedClearedPath, path.join(clearedVaultDir, 'data', 'notes.sqlite'))
+        const dbAfterClear = new VaultDatabase(clearedVaultDir, 'DeviceD')
+        try {
+          expect(dbAfterClear.hasLockPassword()).toBe(false)
+          expect(dbAfterClear.getNote(nA.id)?.isLocked).toBe(false)
+          expect(dbAfterClear.getLockStatus(false).lockedNoteCount).toBe(0)
+        } finally {
+          dbAfterClear.close()
+        }
       } finally {
         dbMerged.close()
       }

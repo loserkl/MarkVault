@@ -303,7 +303,7 @@ const AiMarkdownBody: React.FC<{ text: string; streaming?: boolean }> = React.me
     }
 
     return (
-      <div className="space-y-2 text-footnote text-primary/95 leading-[1.72] break-words select-text">
+      <div className="space-y-2 text-body text-primary/95 leading-[1.72] break-words select-text">
         {blocks.map((block, bIdx) => {
           if (block.kind === 'code') {
             return <AiCodeBlock key={bIdx} lang={block.lang} content={block.content} />
@@ -882,7 +882,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
               {isContextTruncated && (
                 <span
                   title={`当前笔记共 ${noteBodyLength} 字，为控制上下文长度已截取前 ${MAX_NOTE_CONTEXT_CHARS} 字`}
-                  className="px-1.5 py-0.5 rounded-sm bg-warning-soft text-warning text-micro font-medium"
+                  className="px-1.5 py-0.5 rounded-sm bg-warning-soft text-warning text-caption font-medium"
                 >
                   前 {MAX_NOTE_CONTEXT_CHARS} 字
                 </span>
@@ -970,7 +970,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                         />
                         <span className="text-footnote font-semibold truncate">{recipe.label}</span>
                       </div>
-                      <span className="text-caption text-tertiary leading-snug line-clamp-2">
+                      <span className="text-footnote text-tertiary leading-snug line-clamp-2">
                         {recipe.subtitle}
                       </span>
                     </button>
@@ -984,7 +984,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
             {messages.map((msg) =>
               msg.role === 'user' ? (
                 <div key={msg.id} className="flex justify-end mv-note-enter">
-                  <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-footnote text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
+                  <div className="max-w-[88%] px-3.5 py-2.5 rounded-xl rounded-br-md bg-subtle border border-separator/80 text-body text-primary leading-relaxed whitespace-pre-wrap break-words select-text">
                     {msg.content}
                   </div>
                 </div>

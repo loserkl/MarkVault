@@ -87,18 +87,11 @@ export default function PinnedScreenshotWindow() {
         return updated.dataUrl ? (updated as PinnedScreenshotDetail) : null
       })
     })
-    const offTheme = window.api.onThemeChanged((theme) => {
-      const dark =
-        theme === 'dark' ||
-        (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-      document.documentElement.classList.toggle('dark', dark)
-    })
     const onResize = () => setCompactBar(window.innerWidth < 310)
     window.addEventListener('resize', onResize)
     return () => {
       active = false
       offPin()
-      offTheme()
       window.removeEventListener('resize', onResize)
       if (hudTimerRef.current !== null) window.clearTimeout(hudTimerRef.current)
       if (dragRef.current?.rafId !== null && dragRef.current?.rafId !== undefined) {
@@ -264,6 +257,13 @@ export default function PinnedScreenshotWindow() {
     const drag = dragRef.current
     if (!drag || drag.pointerId !== e.pointerId) return
     if (drag.rafId !== null) window.cancelAnimationFrame(drag.rafId)
+    if (pinId && e.type === 'pointerup') {
+      window.api.movePinWindow(
+        pinId,
+        drag.startWinX + (e.screenX - drag.startMouseX),
+        drag.startWinY + (e.screenY - drag.startMouseY)
+      )
+    }
     dragRef.current = null
     setDragging(false)
     try {
@@ -271,7 +271,7 @@ export default function PinnedScreenshotWindow() {
     } catch {
       // ignore if already released
     }
-  }, [])
+  }, [pinId])
 
   const flushWheelQueue = useCallback(async () => {
     if (!pinId || wheelFlushingRef.current) return

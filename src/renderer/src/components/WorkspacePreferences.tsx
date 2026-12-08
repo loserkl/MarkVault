@@ -9,7 +9,7 @@ export function PreferenceRow({ label, description, children }: { label: string;
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2.5">
       <div>
         <div className="text-body font-medium">{label}</div>
-        {description && <p className="text-caption text-tertiary">{description}</p>}
+        {description && <p className="text-footnote text-tertiary">{description}</p>}
       </div>
       {children}
     </div>
@@ -46,7 +46,7 @@ const accentNames: Record<(typeof ACCENTS)[number], string> = {
   graphite: '石墨'
 }
 
-export function AppearancePreferences() {
+export function AppearancePreferences({ showAccents = true }: { showAccents?: boolean }) {
   const [accent, setAccent] = usePref('accent')
   const [density, setDensity] = usePref('density')
   const [listMode, setListMode] = usePref('listMode')
@@ -55,7 +55,7 @@ export function AppearancePreferences() {
   const [fontStyle] = usePref('fontStyle')
   return (
     <div className="space-y-4 p-4">
-      <div>
+      {showAccents && <div>
         <h3 className="mb-2 text-body font-medium">强调色</h3>
         <div className="flex flex-wrap gap-x-5 gap-y-3" role="group" aria-label="强调色">
           {ACCENTS.map((id) => (
@@ -67,7 +67,7 @@ export function AppearancePreferences() {
             </Tooltip>
           ))}
         </div>
-      </div>
+      </div>}
       <div className="mv-appearance-controls">
         <div className="space-y-2">
           <PreferenceRow label="界面密度">
@@ -90,7 +90,7 @@ export function AppearancePreferences() {
             </div>
             <div className="min-w-0 flex-1 bg-list p-1.5">
               <div className="rounded-sm bg-selected px-2" style={{ paddingBlock: 'var(--mv-card-py)' }}>
-                <strong style={{ fontSize }}>MarkVault 笔记示例</strong>
+                <strong className="block truncate" style={{ fontSize }}>MarkVault 笔记示例</strong>
                 {listMode === 'card' && <p className="mb-1 text-caption text-secondary">整理想法与写作计划</p>}
                 {listMode !== 'title' && <TagPill tag={{ name: '写作' }} />}
               </div>

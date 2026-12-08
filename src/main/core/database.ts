@@ -201,6 +201,7 @@ export class VaultDatabase {
   private stmtCache = new Map<string, Database.Statement>()
   private searchStmtCache = new Map<string, Database.Statement>()
   private closed = false
+  private periodicBackupPending = false
 
   private prep(sql: string): Database.Statement {
     let stmt = this.stmtCache.get(sql)
@@ -734,10 +735,7 @@ flowchart LR
       if (!integrity.ok) {
         throw new Error(`快照完整性校验未通过，已中止覆盖以保护原数据: ${integrity.detail}`)
       }
-      // Atomic replace (works reliably on macOS & Windows)
-      if (fs.existsSync(this.paths.snapshotDb)) {
-        fs.unlinkSync(this.paths.snapshotDb)
-      }
+      // Replace in place so a failed rename leaves the previous snapshot intact.
       fs.renameSync(tmpPath, this.paths.snapshotDb)
     } catch (err) {
       try {
@@ -792,14 +790,19 @@ flowchart LR
     const rows = this.db
       .prepare(`SELECT * FROM notes WHERE is_deleted = 0 AND is_locked = 0 ORDER BY created_at ASC`)
       .all() as NoteRow[]
+    const tagsByNote = this.getTagsMapForNotes(rows.map((row) => row.id))
 
+    const createdDirs = new Set([this.paths.exportsDir])
     const usedPaths = new Set<string>()
     let count = 0
 
     for (const row of rows) {
       const segs = getFolderSegments(row.folder_id)
       const targetDir = path.join(this.paths.exportsDir, ...segs)
-      fs.mkdirSync(targetDir, { recursive: true })
+      if (!createdDirs.has(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true })
+        createdDirs.add(targetDir)
+      }
 
       const baseName = sanitizeFileName(row.title || '无标题笔记', 'note')
       let fileName = `${baseName}.md`
@@ -811,7 +814,7 @@ flowchart LR
       }
       usedPaths.add(fullPath.toLowerCase())
 
-      const tags = this.getTagsForNote(row.id)
+      const tags = tagsByNote.get(row.id) ?? []
       const depth = segs.length + 1 // exports/ + folder segments
       const relPrefix = '../'.repeat(depth)
       const rewrittenContent = row.content_md.replace(
@@ -931,6 +934,22 @@ flowchart LR
       updatedAt: row.updated_at,
       updatedBy: row.updated_by
     }
+  }
+
+  public folderHasLockedNotes(id: string): boolean {
+    return this.prep(
+      `WITH RECURSIVE descendant_folders(id) AS (
+         VALUES (?)
+         UNION
+         SELECT f.id FROM folders f
+         JOIN descendant_folders parent ON f.parent_id = parent.id
+         WHERE f.is_deleted = 0
+       )
+       SELECT 1 FROM descendant_folders folder
+       JOIN notes n ON n.folder_id = folder.id
+       WHERE n.is_deleted = 0 AND n.is_locked = 1
+       LIMIT 1`
+    ).get(id) !== undefined
   }
 
   public deleteFolder(id: string): void {
@@ -1445,15 +1464,16 @@ flowchart LR
     return this.getNote(id)
   }
 
-  public emptyTrash(): number {
+  public emptyTrash(options?: { skipLocked?: boolean }): number {
     const now = Date.now()
+    const skipLocked = Boolean(options?.skipLocked)
     const clearedNotes = this.db.transaction(() => {
       const rows = this.db
         .prepare(
           `UPDATE notes
            SET content_md = '', summary = '', content_hash = '', word_count = 0,
                deleted_at = NULL, updated_at = ?, updated_by = ?
-           WHERE is_deleted = 1 AND deleted_at IS NOT NULL
+           WHERE is_deleted = 1 AND deleted_at IS NOT NULL${skipLocked ? ' AND is_locked = 0' : ''}
            RETURNING id`
         )
         .all(now, this.deviceName) as Array<{ id: string }>
@@ -2585,47 +2605,61 @@ flowchart LR
     return this.scanBackupFiles()
   }
 
+  private isPeriodicLocalBackupDue(): boolean {
+    const newest = this.scanBackupFiles()[0]
+    return !newest || Date.now() - newest.createdAt >= 60 * 60 * 1000
+  }
+
   public ensurePeriodicLocalBackup(): void {
     try {
-      const existing = this.scanBackupFiles()
-      const oneHourMs = 60 * 60 * 1000
-      if (existing.length > 0 && Date.now() - existing[0].createdAt < oneHourMs) {
-        return
+      if (!this.closed && !this.periodicBackupPending && this.isPeriodicLocalBackupDue()) {
+        this.createLocalBackup('auto')
       }
-      this.createLocalBackup('auto')
     } catch {
       // ignore startup backup failure
     }
   }
 
-  public createLocalBackup(tag = 'manual'): LocalBackupInfo {
+  public async ensurePeriodicLocalBackupAsync(
+    snapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
+  ): Promise<void> {
+    if (!snapshot) {
+      this.ensurePeriodicLocalBackup()
+      return
+    }
+    if (this.closed || this.periodicBackupPending || !this.isPeriodicLocalBackupDue()) return
+
+    const { targetPath, tmpPath } = this.prepareLocalBackupPaths('auto')
+    this.periodicBackupPending = true
+    try {
+      // The worker opens its own WAL reader and verifies the resulting database before returning.
+      await snapshot(this.paths.workingDb, tmpPath)
+      if (!this.closed) this.publishLocalBackup(tmpPath, targetPath)
+    } finally {
+      this.periodicBackupPending = false
+      this.removeLocalBackupTempFile(tmpPath)
+    }
+  }
+
+  private prepareLocalBackupPaths(tag: string): { targetPath: string; tmpPath: string } {
     fs.mkdirSync(this.paths.backupsDir, { recursive: true })
     const d = new Date()
     const pad = (n: number) => String(n).padStart(2, '0')
     const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
-    const fileName = `backup-${stamp}-${tag}.sqlite`
-    const targetPath = path.join(this.paths.backupsDir, fileName)
-    const tmpPath = `${targetPath}.tmp`
+    const targetPath = path.join(this.paths.backupsDir, `backup-${stamp}-${tag}.sqlite`)
+    return { targetPath, tmpPath: `${targetPath}.${crypto.randomUUID()}.tmp` }
+  }
 
-    const escaped = tmpPath.replace(/'/g, "''")
+  private removeLocalBackupTempFile(tmpPath: string): void {
     try {
-      this.db.exec(`VACUUM INTO '${escaped}'`)
-      const check = verifySqliteFile(tmpPath, true, true)
-      if (!check.ok) {
-        throw new Error(`备份完整性校验失败: ${check.detail}`)
-      }
-      fs.renameSync(tmpPath, targetPath)
-    } catch (err) {
-      if (fs.existsSync(tmpPath)) {
-        try {
-          fs.unlinkSync(tmpPath)
-        } catch {
-          // ignore
-        }
-      }
-      throw err
+      fs.rmSync(tmpPath, { force: true })
+    } catch {
+      // best effort cleanup
     }
+  }
 
+  private publishLocalBackup(tmpPath: string, targetPath: string): LocalBackupInfo {
+    fs.renameSync(tmpPath, targetPath)
     // Retain the latest 12 rolling backups so disk stays clean & lightweight
     const all = this.scanBackupFiles()
     for (const stale of all.slice(12)) {
@@ -2638,10 +2672,24 @@ flowchart LR
 
     const stat = fs.statSync(targetPath)
     return {
-      fileName,
+      fileName: path.basename(targetPath),
       fullPath: targetPath,
       sizeBytes: stat.size,
       createdAt: stat.mtimeMs
+    }
+  }
+
+  public createLocalBackup(tag = 'manual'): LocalBackupInfo {
+    const { targetPath, tmpPath } = this.prepareLocalBackupPaths(tag)
+    try {
+      this.vacuumWorkingInto(tmpPath)
+      const check = verifySqliteFile(tmpPath, true, true)
+      if (!check.ok) {
+        throw new Error(`备份完整性校验失败: ${check.detail}`)
+      }
+      return this.publishLocalBackup(tmpPath, targetPath)
+    } finally {
+      this.removeLocalBackupTempFile(tmpPath)
     }
   }
 
@@ -2655,7 +2703,6 @@ flowchart LR
       if (!check.ok) {
         throw new Error(`导出的备份完整性校验未通过: ${check.detail}`)
       }
-      if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath)
       fs.renameSync(tmpPath, outputPath)
       return { filePath: outputPath, sizeBytes: fs.statSync(outputPath).size }
     } catch (err) {
@@ -3092,12 +3139,18 @@ flowchart LR
   }
 
   public deleteReminder(id: string): boolean {
+    return this.setReminderDeleted(id, true)
+  }
+
+  public restoreReminder(id: string): boolean {
+    return this.setReminderDeleted(id, false)
+  }
+
+  private setReminderDeleted(id: string, deleted: boolean): boolean {
     const now = Date.now()
-    const info = this.db
-      .prepare(
-        `UPDATE reminders SET is_deleted = 1, updated_at = ?, updated_by = ? WHERE id = ? AND is_deleted = 0`
-      )
-      .run(now, this.deviceName, id)
+    const info = this.prep(
+      `UPDATE reminders SET is_deleted = ?, updated_at = ?, updated_by = ? WHERE id = ? AND is_deleted = ?`
+    ).run(deleted ? 1 : 0, now, this.deviceName, id, deleted ? 0 : 1)
     if (info.changes > 0) {
       this.bumpDataVersion()
       return true
@@ -3149,18 +3202,17 @@ flowchart LR
   } {
     const d = new Date(nowMs)
     const startOfDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
-    const endOfDay = startOfDay + 24 * 60 * 60 * 1000 - 1
+    const startOfTomorrow = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime()
 
-    const row = this.db
-      .prepare(
+    const row = this.prep(
         `SELECT
            SUM(CASE WHEN is_done = 0 THEN 1 ELSE 0 END) AS pending_count,
            SUM(CASE WHEN is_done = 0 AND remind_at IS NOT NULL AND remind_at <= ? THEN 1 ELSE 0 END) AS due_count,
-           SUM(CASE WHEN done_at IS NOT NULL AND done_at >= ? AND done_at <= ? THEN 1 ELSE 0 END) AS done_today
+           SUM(CASE WHEN done_at IS NOT NULL AND done_at >= ? AND done_at < ? THEN 1 ELSE 0 END) AS done_today
          FROM reminders
          WHERE is_deleted = 0`
       )
-      .get(nowMs, startOfDay, endOfDay) as
+      .get(nowMs, startOfDay, startOfTomorrow) as
       | { pending_count: number | null; due_count: number | null; done_today: number | null }
       | undefined
 
@@ -3263,13 +3315,20 @@ flowchart LR
     }
   }
 
-  public getDailySummary(dateKey?: string): DailySummary {
+  public findDailyNoteId(dateKey?: string): string | null {
+    const targetKey = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
+      ? dateKey
+      : formatLocalDateKey(Date.now())
+    return this.findDailyNoteRow(targetKey)?.id ?? null
+  }
+
+  public getDailySummary(dateKey?: string, includeLockedMemos = false): DailySummary {
     const targetKey = dateKey && /^\d{4}-\d{2}-\d{2}$/.test(dateKey)
       ? dateKey
       : formatLocalDateKey(Date.now())
     const title = formatDailyNoteTitle(targetKey)
     const row = this.findDailyNoteRow(targetKey)
-    const memos = row ? parseDailyMemos(row.content_md) : []
+    const memos = row && (!row.is_locked || includeLockedMemos) ? parseDailyMemos(row.content_md) : []
     const counts = this.getReminderBadgeCounts()
 
     return {
@@ -3771,12 +3830,15 @@ function insertMemoIntoDailyMarkdown(md: string, bulletLine: string): string {
 
 function parseDailyMemos(md: string): DailyMemoEntry[] {
   const memos: DailyMemoEntry[] = []
-  const lines = md.split('\n')
-  for (const line of lines) {
-    const m = /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/.exec(line.trim())
-    if (m) {
-      memos.push({ time: m[1], text: m[2].trim() })
+  let current: { time: string; lines: string[] } | undefined
+  for (const line of [...md.split(/\r?\n/), '']) {
+    if (current && line.startsWith('  ')) {
+      current.lines.push(line.slice(2))
+      continue
     }
+    if (current) memos.push({ time: current.time, text: current.lines.join('\n') })
+    const m = /^[-*]\s+(?:\*\*)?(\d{2}:\d{2})(?:\*\*)?\s+(.+)$/.exec(line.trim())
+    current = m ? { time: m[1], lines: [m[2]] } : undefined
   }
   return memos.reverse()
 }

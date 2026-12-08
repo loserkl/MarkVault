@@ -99,6 +99,10 @@
   color: var(--mv-text-secondary);
 }
 
+:root[data-theme="monochrome"] .mv-nav-rail .mv-rail-button {
+  color: var(--mv-text-primary);
+}
+
 .mv-nav-rail .mv-rail-button:hover {
   background: var(--mv-bg-subtle-hover);
   color: var(--mv-text-primary);
@@ -136,7 +140,7 @@
   min-width: 16px;
   height: 16px;
   padding: 0 3px;
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   line-height: 16px;
   border-radius: var(--mv-radius-sm);
@@ -259,14 +263,14 @@
 
 .mv-library-title {
   color: var(--mv-text-primary);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
 }
 
 .mv-list-count {
   margin-inline-start: 5px;
   color: var(--mv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   font-weight: 500;
 }
@@ -281,7 +285,7 @@
   height: 32px;
   padding-left: 30px;
   padding-inline-end: 50px;
-  font-size: 12px;
+  font-size: 13px;
   background: transparent;
   color: var(--mv-text-primary);
 }
@@ -338,7 +342,7 @@
   padding: 8px 8px 3px;
   background: var(--mv-bg-list);
   color: var(--mv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 
@@ -350,14 +354,14 @@
 
 .mv-note-card-title {
   font-size: var(--mv-ui-font);
-  line-height: 18px;
+  line-height: 20px;
   font-weight: 600;
 }
 
 .mv-note-card-summary {
   margin-top: 3px;
-  font-size: 12px;
-  line-height: 17px;
+  font-size: 13px;
+  line-height: 19px;
   color: var(--mv-text-secondary);
 }
 
@@ -366,13 +370,13 @@
 }
 
 .mv-note-card-chip {
-  max-height: 18px;
-  padding: 1px 5px;
+  max-height: 20px;
+  padding: 1px 6px;
   border-radius: 5px;
   background: var(--mv-bg-subtle);
   color: var(--mv-text-secondary);
-  font-size: 11px;
-  line-height: 16px;
+  font-size: 12px;
+  line-height: 17px;
 }
 
 .mv-library-list {
@@ -433,7 +437,7 @@
   width: auto;
   gap: 5px;
   padding-inline: 6px;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -741,7 +745,7 @@
   height: var(--mv-statusbar-height);
   border-top: 1px solid var(--mv-separator);
   background: var(--mv-bg-window);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .mv-outline-panel {
@@ -762,8 +766,8 @@
   padding-block: 5px;
   padding-right: 3px;
   color: var(--mv-text-secondary);
-  font-size: 13px;
-  line-height: 18px;
+  font-size: 14px;
+  line-height: 20px;
   border-radius: 5px;
 }
 
@@ -788,8 +792,8 @@
   border-radius: 8px;
   background: var(--mv-bg-subtle);
   color: var(--mv-text-secondary);
-  font-size: 12px;
-  line-height: 18px;
+  font-size: 13px;
+  line-height: 19px;
 }
 
 .mv-document-heading {
@@ -825,11 +829,11 @@
 .mv-document-meta {
   min-height: 26px;
   color: var(--mv-text-tertiary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .mv-document-heading .mv-document-meta button {
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .mv-document-folder {
@@ -954,9 +958,9 @@
   align-self: stretch;
   padding: 3px 17px 2px;
   color: var(--mv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
-  line-height: 15px;
+  line-height: 16px;
 }
 
 :root[data-rail-labels="true"] .mv-rail-separator {
@@ -995,7 +999,7 @@
   background: var(--mv-bg-window);
   color: var(--mv-text-primary);
   padding: 4px 8px;
-  font-size: 13px;
+  font-size: 14px;
   outline: none;
   transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
@@ -1007,6 +1011,10 @@
 .mv-pref-input:focus {
   border-color: var(--mv-fill-accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--mv-fill-accent) 20%, transparent);
+}
+
+.mv-theme-options {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
 }
 
 .mv-appearance-controls {
@@ -1128,7 +1136,7 @@
 }
 
 .mv-v3-inspector .mv-outline-panel { border-left: 0; }
-.mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 5px; }
+.mv-v3-inspector .mv-control-track button { min-width: 0; padding-inline: 3px; font-size: 12px; }
 
 .mv-palette-v3 {
   width: min(760px, 90vw);
@@ -1138,7 +1146,7 @@
 }
 
 .mv-palette-preview { flex: 0 0 45%; }
-.mv-palette-preview-markdown { --mv-font-size: 13px; font-size: 13px; }
+.mv-palette-preview-markdown { --mv-font-size: 14px; font-size: 14px; }
 .mv-palette-mark { border-radius: 3px; padding-inline: 1px; background: var(--mv-fill-accent-soft); color: var(--mv-fill-accent); }
 
 .mv-goal-ring {

@@ -12,7 +12,6 @@ import {
   globalShortcut,
   Menu,
   nativeImage,
-  nativeTheme,
   screen,
   shell,
   webContents
@@ -22,12 +21,14 @@ import type {
   CaptureCompleteResult,
   CaptureDetectedWindow,
   CaptureOverlaySession,
+  MemoryPolicy,
   PinnedScreenshotDetail,
   PinnedScreenshotSummary,
   ScreenshotCaptureResult,
   ScreenshotConfig,
   ScreenshotHistoryItem,
-  ScreenshotState
+  ScreenshotState,
+  ThemeMode
 } from '../../shared/types'
 import {
   clampPinOpacity,
@@ -38,6 +39,7 @@ import {
   computeRotatedPinBounds,
   computeZoomedPinBounds,
   detectPngScaleFactor,
+  findCaptureDisplaySource,
   MIN_PIN_EDGE,
   type PinBounds
 } from '../../shared/pinGeometry'
@@ -100,6 +102,7 @@ interface ActiveCaptureSession {
   rendererHydrated: boolean
   shown: boolean
   fallbackShowTimer: ReturnType<typeof setTimeout> | null
+  windowDetection: AbortController
   windows: CaptureDetectedWindow[]
   win: BrowserWindow
 }
@@ -108,6 +111,8 @@ export interface ScreenshotServiceDeps {
   userDataDir: string
   preloadPath: string
   getRendererEntryUrl: () => string
+  getTheme?: () => ThemeMode
+  getMemoryPolicy?: () => MemoryPolicy
   getMainWindow: () => BrowserWindow | null
   ensureMainWindow: (focus?: boolean) => void
   onStateChanged: () => void
@@ -276,6 +281,7 @@ JSON.stringify(out);
 `.trim()
 
 const WIN32_WINDOW_LIST_PS = `
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type @"
 using System;
@@ -284,44 +290,54 @@ using System.Runtime.InteropServices;
 using System.Text;
 public class MVWinEnum {
   public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
-  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr dpiContext);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr dpiContext);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc lpEnumFunc, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern int GetWindowTextLength(IntPtr hWnd);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
   [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hWnd, int attr, out RECT rect, int size);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
-  public static List<string> List() {
-    try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch {}
-    var res = new List<string>();
-    EnumWindows((h, l) => {
-      if (!IsWindowVisible(h) || IsIconic(h)) return true;
-      int len = GetWindowTextLength(h);
-      if (len <= 0) return true;
-      var sb = new StringBuilder(len + 1);
-      GetWindowText(h, sb, sb.Capacity);
-      string title = sb.ToString().Trim();
-      if (title.Length == 0 || title == "MarkVault 截图" || title == "Program Manager") return true;
-      RECT r;
-      if (DwmGetWindowAttribute(h, 9, out r, Marshal.SizeOf(typeof(RECT))) != 0) {
-        if (!GetWindowRect(h, out r)) return true;
-      }
-      int w = r.Right - r.Left;
-      int hgt = r.Bottom - r.Top;
-      if (w < 36 || hgt < 28) return true;
-      string safeTitle = title.Replace("\\\\", "\\\\\\\\").Replace("\\"", "\\\\\\"").Replace("\\r", "").Replace("\\n", " ");
-      if (safeTitle.Length > 60) safeTitle = safeTitle.Substring(0, 60);
-      res.Add("{\\"ownerName\\":\\"" + safeTitle + "\\",\\"title\\":\\"\\",\\"x\\":" + r.Left + ",\\"y\\":" + r.Top + ",\\"width\\":" + w + ",\\"height\\":" + hgt + "}");
-      return res.Count < 32;
-    }, IntPtr.Zero);
-    return res;
+  public class WindowInfo {
+    public string ownerName, title;
+    public int x, y, width, height;
+  }
+  public static List<WindowInfo> List() {
+    var previousDpi = SetThreadDpiAwarenessContext(new IntPtr(-4));
+    var result = new List<WindowInfo>();
+    try {
+      EnumWindows((h, l) => {
+        if (!IsWindowVisible(h) || IsIconic(h)) return true;
+        int len = GetWindowTextLength(h);
+        if (len <= 0) return true;
+        var buffer = new StringBuilder(len + 1);
+        GetWindowText(h, buffer, buffer.Capacity);
+        string title = buffer.ToString().Trim();
+        if (title.Length == 0 || title == "MarkVault 截图" || title == "Program Manager") return true;
+        RECT rect;
+        if (DwmGetWindowAttribute(h, 9, out rect, Marshal.SizeOf(typeof(RECT))) != 0) {
+          if (!GetWindowRect(h, out rect)) return true;
+        }
+        int width = rect.Right - rect.Left;
+        int height = rect.Bottom - rect.Top;
+        if (width < 36 || height < 28) return true;
+        if (title.Length > 60) title = title.Substring(0, Char.IsHighSurrogate(title[59]) ? 59 : 60);
+        result.Add(new WindowInfo { ownerName = title, title = "", x = rect.Left, y = rect.Top, width = width, height = height });
+        return result.Count < 32;
+      }, IntPtr.Zero);
+    } finally {
+      if (previousDpi != IntPtr.Zero) SetThreadDpiAwarenessContext(previousDpi);
+    }
+    return result;
   }
 }
 "@
-"[" + ([string]::Join(",", [MVWinEnum]::List()) ) + "]"
+ConvertTo-Json -InputObject @( [MVWinEnum]::List() ) -Compress
 `.trim()
+
+// -Command can reparse quote and newline characters passed through CreateProcess.
+const WIN32_WINDOW_LIST_COMMAND = Buffer.from(WIN32_WINDOW_LIST_PS, 'utf16le').toString('base64')
 
 function filterWindowsForDisplay(
   raw: CaptureDetectedWindow[],
@@ -363,11 +379,12 @@ function convertWinPhysicalToDip(
     // fallback below
   }
   const sf = Number.isFinite(fallbackScale) && fallbackScale > 0 ? fallbackScale : 1
+  const origin = screen.screenToDipPoint({ x: raw.x, y: raw.y })
   return {
     ownerName: raw.ownerName,
     title: raw.title,
-    x: Math.round(raw.x / sf),
-    y: Math.round(raw.y / sf),
+    x: origin.x,
+    y: origin.y,
     width: Math.round(raw.width / sf),
     height: Math.round(raw.height / sf)
   }
@@ -375,14 +392,15 @@ function convertWinPhysicalToDip(
 
 function detectOnScreenWindowsWin(
   displayBounds: PinBounds,
-  scaleFactor: number
+  scaleFactor: number,
+  signal: AbortSignal
 ): Promise<CaptureDetectedWindow[]> {
   if (process.platform !== 'win32') return Promise.resolve([])
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', WIN32_WINDOW_LIST_PS],
-      { timeout: 4500, maxBuffer: 512 * 1024, windowsHide: true },
+      ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-EncodedCommand', WIN32_WINDOW_LIST_COMMAND],
+      { timeout: 4500, maxBuffer: 512 * 1024, windowsHide: true, signal },
       (error, stdout) => {
         if (error || !stdout) {
           resolve([])
@@ -408,20 +426,21 @@ function detectOnScreenWindowsWin(
 
 function detectOnScreenWindows(
   displayBounds: PinBounds,
-  scaleFactor: number
+  scaleFactor: number,
+  signal: AbortSignal
 ): Promise<CaptureDetectedWindow[]> {
-  if (process.platform === 'darwin') return detectOnScreenWindowsMac(displayBounds)
-  if (process.platform === 'win32') return detectOnScreenWindowsWin(displayBounds, scaleFactor)
+  if (process.platform === 'darwin') return detectOnScreenWindowsMac(displayBounds, signal)
+  if (process.platform === 'win32') return detectOnScreenWindowsWin(displayBounds, scaleFactor, signal)
   return Promise.resolve([])
 }
 
-function detectOnScreenWindowsMac(displayBounds: PinBounds): Promise<CaptureDetectedWindow[]> {
+function detectOnScreenWindowsMac(displayBounds: PinBounds, signal: AbortSignal): Promise<CaptureDetectedWindow[]> {
   if (process.platform !== 'darwin') return Promise.resolve([])
   return new Promise((resolve) => {
     execFile(
       '/usr/bin/osascript',
       ['-l', 'JavaScript', '-e', MACOS_WINDOW_LIST_JXA],
-      { timeout: 600, maxBuffer: 512 * 1024 },
+      { timeout: 600, maxBuffer: 512 * 1024, signal },
       (error, stdout) => {
         if (error || !stdout) {
           resolve([])
@@ -966,12 +985,14 @@ export class ScreenshotService {
   private scheduleWarmCaptureIdleDestroy(): void {
     this.clearWarmIdleTimer()
     if (this.destroyed || !this.warmCaptureWin || this.warmCaptureWin.isDestroyed()) return
+    const policy = this.deps.getMemoryPolicy?.() ?? 'balanced'
+    const delay = policy === 'eco' ? 250 : policy === 'balanced' ? 30_000 : WARM_CAPTURE_IDLE_MS
     this.warmIdleTimer = setTimeout(() => {
       this.warmIdleTimer = null
       if (!this.activeCapture) {
         this.destroyWarmCaptureWindow()
       }
-    }, WARM_CAPTURE_IDLE_MS)
+    }, delay)
   }
 
   private createCaptureBrowserWindow(displayRect: PinBounds): BrowserWindow {
@@ -1056,6 +1077,7 @@ export class ScreenshotService {
       }
       const cur = this.activeCapture
       if (cur && cur.win === win) {
+        cur.windowDetection.abort()
         this.unregisterCaptureEscShortcut()
         if (cur.fallbackShowTimer) {
           clearTimeout(cur.fallbackShowTimer)
@@ -1083,7 +1105,7 @@ export class ScreenshotService {
     const urlObj = new URL(baseUrl)
     const params = new URLSearchParams({
       warm: '1',
-      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+      theme: this.deps.getTheme?.() ?? 'system'
     })
     urlObj.hash = `capture?${params.toString()}`
     void win.loadURL(urlObj.href)
@@ -1106,8 +1128,7 @@ export class ScreenshotService {
   }
 
   /**
-   * Pre-warm a hidden, 0-bitmap capture overlay renderer after startup so first screenshot
-   * skips the ~400ms BrowserWindow/Chromium cold boot. Auto-destroys after 3 min idle.
+   * Pre-warm a hidden capture overlay with no screenshot pixels allocated.
    */
   prewarmCaptureOverlay(): void {
     if (this.destroyed || this.activeCapture || this.capturing) return
@@ -1131,7 +1152,7 @@ export class ScreenshotService {
     }
   }
 
-  /** Destroy idle standby capture overlay window (called on 3-min idle timer or memory pressure). */
+  /** Destroy the idle capture overlay on timeout or memory pressure. */
   destroyWarmCaptureWindow(): boolean {
     this.clearWarmIdleTimer()
     if (this.activeCapture) return false
@@ -1181,7 +1202,6 @@ export class ScreenshotService {
       id: cur.id,
       imageUrl: `capture-frame://frame/${encodeURIComponent(cur.id)}`,
       imageMime: cur.imageMime,
-      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
       displayBounds: cur.displayBounds,
       windowBounds: cur.windowBounds,
       pixelWidth: cur.pixelWidth,
@@ -1247,6 +1267,7 @@ export class ScreenshotService {
     const tmpBmp = `${tmpBase}.bmp`
     const tmpPng = `${tmpBase}.png`
     let retainedTmpFile: string | null = null
+    const windowDetection = new AbortController()
 
     try {
       // Always hide desktop widget immediately so it never obstructs or appears inside the screenshot
@@ -1282,7 +1303,7 @@ export class ScreenshotService {
 
       // Ensure warm capture window (overlapping cold boot with screencapture!) & enumerate windows in parallel
       const win = this.ensureWarmCaptureWindow(displayRect)
-      const windowsPromise = detectOnScreenWindows(displayRect, sf)
+      const windowsPromise = detectOnScreenWindows(displayRect, sf, windowDetection.signal)
 
       let tmpFilePath: string | null = null
       let memoryBuffer: Buffer | null = null
@@ -1317,6 +1338,7 @@ export class ScreenshotService {
       }
 
       if (!tmpFilePath && !this.destroyed) {
+        let timeout: ReturnType<typeof setTimeout> | undefined
         const sources = await Promise.race([
           desktopCapturer.getSources({
             types: ['screen'],
@@ -1325,9 +1347,11 @@ export class ScreenshotService {
               height: Math.max(1, Math.round(b.height * sf))
             }
           }),
-          new Promise<Electron.DesktopCapturerSource[]>((resolve) => setTimeout(() => resolve([]), 10_000))
-        ])
-        const matched = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
+          new Promise<Electron.DesktopCapturerSource[]>((resolve) => {
+            timeout = setTimeout(() => resolve([]), 10_000)
+          })
+        ]).finally(() => clearTimeout(timeout))
+        const matched = findCaptureDisplaySource(sources, display.id, screen.getAllDisplays().length)
         if (matched && !matched.thumbnail.isEmpty()) {
           const sz = matched.thumbnail.getSize()
           const bgra = matched.thumbnail.toBitmap()
@@ -1350,7 +1374,9 @@ export class ScreenshotService {
         this.scheduleWarmCaptureIdleDestroy()
         return {
           started: false,
-          error: '未能获取屏幕画面，请在「系统设置 → 隐私与安全性 → 屏幕录制」中授权 MarkVault'
+          error: process.platform === 'darwin'
+            ? '未能获取屏幕画面，请在「系统设置 → 隐私与安全性 → 屏幕录制」中授权 MarkVault'
+            : '未能获取当前屏幕的画面。请确认桌面已解锁，并将指针移到要截取的显示器后重试'
         }
       }
 
@@ -1416,6 +1442,7 @@ export class ScreenshotService {
         rendererHydrated: false,
         shown: false,
         fallbackShowTimer: null,
+        windowDetection,
         windows: [],
         win
       }
@@ -1455,6 +1482,7 @@ export class ScreenshotService {
       return { started: false, error: err instanceof Error ? err.message : String(err) }
     } finally {
       this.capturing = false
+      if (this.activeCapture?.windowDetection !== windowDetection) windowDetection.abort()
       for (const f of [tmpBmp, tmpPng]) {
         if (f !== retainedTmpFile) {
           this.cleanupTempFile(f)
@@ -1529,6 +1557,7 @@ export class ScreenshotService {
       cur.fallbackShowTimer = null
     }
     this.activeCapture = null
+    cur.windowDetection.abort()
     this.cleanupTempFile(cur.tmpFilePath)
     cur.tmpFilePath = null
     cur.memoryBuffer = null
@@ -1559,6 +1588,7 @@ export class ScreenshotService {
       cur.fallbackShowTimer = null
     }
     this.activeCapture = null
+    cur.windowDetection.abort()
     this.cleanupTempFile(cur.tmpFilePath)
     cur.tmpFilePath = null
     cur.memoryBuffer = null
@@ -1631,7 +1661,6 @@ export class ScreenshotService {
     if (input.action === 'workbench') {
       if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
       if (this.deps.onEditInWorkbench) {
-        this.deps.ensureMainWindow(true)
         this.deps.onEditInWorkbench({
           dataUrl: input.dataUrl,
           width: logicalW,
@@ -1729,7 +1758,14 @@ export class ScreenshotService {
 
     const pixelSize = img.getSize()
     const cursor = screen.getCursorScreenPoint()
-    const display = screen.getDisplayNearestPoint(cursor)
+    const display = input.exactPosition
+      ? screen.getDisplayMatching({
+          x: Math.round(input.exactPosition.x),
+          y: Math.round(input.exactPosition.y),
+          width: Math.max(1, Math.round(input.width ?? 1)),
+          height: Math.max(1, Math.round(input.height ?? 1))
+        })
+      : screen.getDisplayNearestPoint(cursor)
     const sf = display.scaleFactor || 1
     const logicalW = Math.max(
       MIN_PIN_EDGE,
@@ -1757,7 +1793,7 @@ export class ScreenshotService {
           const cur = existing.win.getBounds()
           const targetW = Math.max(MIN_PIN_EDGE, Math.round(logicalW * existing.zoom))
           const targetH = Math.max(MIN_PIN_EDGE, Math.round(logicalH * existing.zoom))
-          const pos = clampPinPositionToArea(cur.x, cur.y, targetW, targetH, display.workArea)
+          const pos = clampPinPositionToArea(cur.x, cur.y, targetW, targetH, screen.getDisplayMatching(cur).workArea)
           existing.win.setAspectRatio(targetW / Math.max(1, targetH))
           existing.win.setBounds({ x: pos.x, y: pos.y, width: targetW, height: targetH })
         }
@@ -1911,7 +1947,7 @@ export class ScreenshotService {
     const urlObj = new URL(baseUrl)
     const params = new URLSearchParams({
       id,
-      theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light'
+      theme: this.deps.getTheme?.() ?? 'system'
     })
     urlObj.hash = `pin?${params.toString()}`
     void win.loadURL(urlObj.href)
@@ -2124,7 +2160,6 @@ export class ScreenshotService {
   editPinInWorkbench(id: string): boolean {
     const entry = this.pins.get(id)
     if (!entry || !this.deps.onEditInWorkbench) return false
-    this.deps.ensureMainWindow(true)
     this.deps.onEditInWorkbench({
       pinId: entry.id,
       dataUrl: entry.dataUrl,

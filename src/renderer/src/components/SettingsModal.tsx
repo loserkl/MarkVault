@@ -793,14 +793,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {tab === 'appearance' && (
               <>
               <SettingsGroup title="界面主题">
-                  <div role="group" aria-label="界面主题" className="grid grid-cols-3 gap-2 p-4">
-                    {(
-                      [
-                        { id: 'system' as ThemeMode, label: '跟随系统' },
-                        { id: 'light' as ThemeMode, label: '浅色' },
-                        { id: 'dark' as ThemeMode, label: '深色' }
-                      ]
-                    ).map((opt) => {
+                  <div role="group" aria-label="界面主题" className="mv-theme-options grid gap-2 p-4">
+                    {([
+                      { id: 'system', label: '跟随系统' },
+                      { id: 'light', label: '浅色' },
+                      { id: 'dark', label: '深色' },
+                      { id: 'monochrome', label: '纯黑白' }
+                    ] satisfies { id: ThemeMode; label: string }[]).map((opt) => {
                       const active = appConfig.theme === opt.id
                       return (
                         <button data-composite-row
@@ -847,6 +846,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                   <div className="h-1.5 w-4/5 rounded-xs bg-black/10" />
                                 </div>
                               </>
+                            ) : opt.id === 'monochrome' ? (
+                              <div className="flex h-full w-full bg-black">
+                                <div className="w-1/3 border-r border-white/30 p-1.5 space-y-1">
+                                  <div className="h-1.5 w-1.5 rounded-sm bg-white" />
+                                  <div className="h-1 w-full rounded-xs bg-white" />
+                                  <div className="h-1 w-3/4 rounded-xs bg-white/60" />
+                                </div>
+                                <div className="flex-1 p-2 space-y-1.5">
+                                  <div className="h-2 w-2/3 rounded-xs bg-white" />
+                                  <div className="h-1 w-full rounded-xs bg-white/50" />
+                                  <div className="h-1 w-4/5 rounded-xs bg-white/50" />
+                                </div>
+                              </div>
                             ) : (
                               <>
                                 <div className="w-1/3 h-full bg-preview-dark-sidebar border-r border-white/[0.1] p-1.5 space-y-1">
@@ -871,7 +883,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     })}
                   </div>
               </SettingsGroup>
-              <SettingsGroup title="颜色与布局"><AppearancePreferences /></SettingsGroup>
+              <SettingsGroup title="颜色与布局"><AppearancePreferences showAccents={appConfig.theme !== 'monochrome'} /></SettingsGroup>
               </>
             )}
 
@@ -1711,7 +1723,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         {appConfig.platform === 'darwin'
                           ? 'macOS (Apple Silicon / Intel)'
                           : appConfig.platform === 'win32'
-                            ? 'Windows (x64)'
+                            ? 'Windows (x64 / ARM64)'
                             : appConfig.platform}
                       </span>
                     }
@@ -1800,8 +1812,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         key={item.title}
                         className="p-3 rounded-lg bg-subtle/60 border border-separator/70 space-y-1"
                       >
-                        <div className="text-footnote font-semibold text-primary">{item.title}</div>
-                        <p className="text-caption text-secondary leading-relaxed">{item.detail}</p>
+                        <div className="text-body font-semibold text-primary">{item.title}</div>
+                        <p className="text-footnote text-secondary leading-relaxed">{item.detail}</p>
                       </div>
                     ))}
                   </div>
@@ -1821,7 +1833,7 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
   children
 }) => (
   <div className="space-y-2">
-    <div className="px-1.5 text-caption font-semibold text-secondary tracking-wide">{title}</div>
+    <div className="px-1.5 text-footnote font-semibold text-secondary tracking-wide">{title}</div>
     <div className="mv-card divide-y divide-separator overflow-hidden">
       {children}
     </div>
@@ -1836,7 +1848,7 @@ const SettingsRow: React.FC<{
   <div className="min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
     <div className="min-w-0 flex-1 basis-[200px]">
       <div className="text-body font-medium text-primary">{label}</div>
-      {description && <div className="text-caption text-tertiary mt-0.5">{description}</div>}
+      {description && <div className="text-footnote text-tertiary mt-0.5">{description}</div>}
     </div>
     <div className="shrink-0">{control}</div>
   </div>
@@ -1844,7 +1856,7 @@ const SettingsRow: React.FC<{
 
 const StatTile: React.FC<{ label: string; value: string }> = ({ label, value }) => (
   <div className="p-3.5 rounded-xl mv-surface-card">
-    <div className="text-caption text-secondary">{label}</div>
+    <div className="text-footnote text-secondary">{label}</div>
     <div className="mt-1 text-headline text-primary tabular-nums">{value}</div>
   </div>
 )

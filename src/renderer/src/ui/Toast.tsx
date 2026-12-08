@@ -72,7 +72,7 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
       className={`pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
       <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
-      <span className="break-words min-w-0">{item.message}</span>
+      <span className="break-words min-w-0" title={item.message}>{item.message}</span>
       {item.action && (
         <Button size="xs" variant="plain" onClick={() => {
           dismiss(item.id)
@@ -89,9 +89,22 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
 export const ToastProvider: React.FC<{ children: React.ReactNode; compact?: boolean }> = ({ children, compact = false }) => {
   const [items, setItems] = useState<ToastItem[]>([])
   const idRef = useRef(0)
+  const removalTimers = useRef(new Map<number, number>())
+  useEffect(() => {
+    const timers = removalTimers.current
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer)
+      timers.clear()
+    }
+  }, [])
   const dismiss = useCallback((id: number) => {
+    const timers = removalTimers.current
+    if (timers.has(id)) return
     setItems((previous) => previous.map((item) => item.id === id ? { ...item, closing: true } : item))
-    window.setTimeout(() => setItems((previous) => previous.filter((item) => item.id !== id)), 180)
+    timers.set(id, window.setTimeout(() => {
+      timers.delete(id)
+      setItems((previous) => previous.filter((item) => item.id !== id))
+    }, 180))
   }, [])
   const showToast = useCallback<ShowToastFn>((input) => {
     const item = { ...(typeof input === 'string' ? { message: input } : input), id: ++idRef.current, createdAt: Date.now() }

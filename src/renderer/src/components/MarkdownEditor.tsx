@@ -1288,6 +1288,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       <main className={`${documentShellClass} flex flex-col`}>
         {tabsBar}
         <LockedNoteView
+          noteId={note.id}
           title={note.title}
           hint={lockStatus?.hint}
           onUnlock={onUnlockNotes ?? (async () => false)}

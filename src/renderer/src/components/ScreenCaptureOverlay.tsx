@@ -553,9 +553,6 @@ export default function ScreenCaptureOverlay() {
   const applyIncomingSession = useCallback(
     (next: CaptureOverlaySession) => {
       if (sessionRef.current?.id === next.id) return
-      if (next.theme) {
-        document.documentElement.classList.toggle('dark', next.theme === 'dark')
-      }
       resetInteractionState()
       setImageEl(null)
       const nextW = Math.max(1, Math.round(next.windowBounds?.width || window.innerWidth))
@@ -854,9 +851,9 @@ export default function ScreenCaptureOverlay() {
   }, [colorFormat, dragging, scheduleLiveDraw, selection, session, snapMode, viewport])
 
   useEffect(() => {
-    if (pendingText) {
-      window.setTimeout(() => textInputRef.current?.focus(), 16)
-    }
+    if (!pendingText) return
+    const frame = window.requestAnimationFrame(() => textInputRef.current?.focus())
+    return () => window.cancelAnimationFrame(frame)
   }, [pendingText])
 
   const updateSnapAt = useCallback(

@@ -7,6 +7,7 @@ import path from 'path'
 import os from 'os'
 import { Readable } from 'stream'
 import { execFile } from 'child_process'
+import { pathToFileURL } from 'url'
 import { promisify } from 'util'
 import mammoth from 'mammoth'
 import TurndownService from 'turndown'
@@ -636,31 +637,45 @@ async function convertLegacyDocToDocx(docFilePath: string): Promise<{ tmpDocx: s
     }
 
     if (process.platform === 'win32') {
-      // 1. Try LibreOffice soffice
-      try {
-        await execFileAsync(
-          'soffice',
-          ['--headless', '--convert-to', 'docx', '--outdir', tmpDir, docFilePath],
-          { timeout: 45000, windowsHide: true }
-        )
-        if (fs.existsSync(tmpDocx)) {
-          return { tmpDocx, cleanup }
+      const libreOfficePaths = [
+        process.env.ProgramW6432,
+        process.env.ProgramFiles,
+        process.env['ProgramFiles(x86)']
+      ].flatMap((dir) => dir ? [path.join(dir, 'LibreOffice', 'program')] : [])
+      const installed = ['soffice.com', 'soffice.exe']
+        .flatMap((name) => libreOfficePaths.map((dir) => path.join(dir, name)))
+        .find((candidate) => fs.existsSync(candidate))
+      for (const soffice of installed ? [installed] : ['soffice.com', 'soffice.exe']) {
+        try {
+          await execFileAsync(
+            soffice,
+            [
+              `-env:UserInstallation=${pathToFileURL(path.join(tmpDir, 'lo-profile')).href}`,
+              '--headless', '--convert-to', 'docx', '--outdir', tmpDir, docFilePath
+            ],
+            { timeout: 45000, windowsHide: true }
+          )
+          if (fs.existsSync(tmpDocx)) return { tmpDocx, cleanup }
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue
         }
-      } catch {
-        // Fallback to Word COM via PowerShell
+        break
       }
 
       try {
         const psScript = [
-          `$word = New-Object -ComObject Word.Application`,
-          `$word.Visible = $false`,
-          `$word.AutomationSecurity = 3`,
-          `$word.DisplayAlerts = 0`,
-          `try { $doc = $word.Documents.Open($env:MV_DOC_IN, $false, $true, $false); ` +
-            `try { $doc.SaveAs([ref]$env:MV_DOC_OUT, [ref]16) } finally { $doc.Close(0) } ` +
-            `} finally { $word.Quit(0) }`
-        ].join('; ')
-        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+          "$ErrorActionPreference = 'Stop'",
+          '$word = New-Object -ComObject Word.Application',
+          'try {',
+          '  $word.Visible = $false',
+          '  $word.AutomationSecurity = 3',
+          '  $word.DisplayAlerts = 0',
+          '  $doc = $word.Documents.Open($env:MV_DOC_IN, $false, $true, $false)',
+          '  try { $doc.SaveAs2($env:MV_DOC_OUT, 12) } finally { $doc.Close(0) }',
+          '} finally { $word.Quit(0) }'
+        ].join('\n')
+        const encodedScript = Buffer.from(psScript, 'utf16le').toString('base64')
+        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedScript], {
           timeout: 45000,
           windowsHide: true,
           env: {
@@ -731,7 +746,7 @@ export async function importWordFiles(
       warningsCount: warnings.length
     })
     const ext = path.extname(filePath).toLowerCase()
-    const rawTitle = path.basename(filePath, ext)
+    const rawTitle = path.basename(filePath, path.extname(filePath))
     let docxPath = filePath
     let cleanup: (() => void) | null = null
 
@@ -1244,7 +1259,8 @@ export async function importMarkdownFiles(
 }
 
 /**
- * Recursively import a directory of Markdown files, mirroring folder hierarchy and copying local images.
+ * Import supported documents recursively, preserving their folder hierarchy and referenced images.
+ * Scan each directory once and keep only eligible file paths in the import plan.
  */
 export async function importMarkdownFolder(
   db: VaultDatabase,
@@ -1255,10 +1271,12 @@ export async function importMarkdownFolder(
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
   let extractedImages = 0
+  const folderIds = new Map<string, string | null>()
   const createdFolderIds = new Set<string>()
   const maybeYield = createYieldClock()
 
-  const rootName = path.basename(dirPath)
+  const sourceRoot = path.resolve(dirPath)
+  const rootName = path.basename(sourceRoot) || '导入的文件夹'
   options.onProgress?.({
     phase: 'preparing',
     label: '正在扫描文件夹…',
@@ -1272,106 +1290,66 @@ export async function importMarkdownFolder(
     warningsCount: 0
   })
 
-  const totalFiles = countMarkdownFiles(dirPath)
-  let processed = 0
-
-  const rootFolderId = db.findOrCreateFolderPath([rootName], targetFolderId)
-  if (rootFolderId) createdFolderIds.add(rootFolderId)
-
-  const walk = async (currentDir: string, parentFolderId: string | null): Promise<void> => {
-    const entries = fs
-      .readdirSync(currentDir, { withFileTypes: true })
-      .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+  const files: string[] = []
+  const scan = async (currentDir: string): Promise<void> => {
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(currentDir, { withFileTypes: true })
+    } catch (err) {
+      warnings.push(`无法读取文件夹 ${path.relative(sourceRoot, currentDir) || rootName}: ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
     for (const entry of entries) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      if (isIgnoredImportFileName(entry.name)) continue
       const fullPath = path.join(currentDir, entry.name)
-      if (entry.isDirectory()) {
-        // Only create subfolder if it contains markdown files somewhere inside
-        if (containsMarkdownFiles(fullPath)) {
-          const subId = db.findOrCreateFolderPath([entry.name], parentFolderId)
-          if (subId) createdFolderIds.add(subId)
-          await walk(fullPath, subId)
-        }
-      } else if (entry.isFile() && /\.(md|markdown|txt)$/i.test(entry.name)) {
-        const displayPath = path.relative(dirPath, fullPath).replace(/\\/g, '/')
-        options.onProgress?.({
-          phase: 'importing',
-          label: '正在导入文件夹笔记…',
-          currentItem: displayPath,
-          percent: totalFiles > 0 ? Math.round((processed / totalFiles) * 100) : 0,
-          completed: processed,
-          total: totalFiles,
-          importedNotes: importedNotes.length,
-          importedFolders: createdFolderIds.size,
-          extractedImages,
-          warningsCount: warnings.length
-        })
-        try {
-          const res = await importSingleMarkdownFile(db, fullPath, parentFolderId, options, warnings, dirPath, true)
-          importedNotes.push(res.note)
-          extractedImages += res.extractedImages
-        } catch (err) {
-          warnings.push(
-            `导入 ${fullPath} 失败: ${err instanceof Error ? err.message : String(err)}`
-          )
-        }
-        processed++
-        options.onProgress?.({
-          phase: 'importing',
-          label: '正在导入文件夹笔记…',
-          currentItem: displayPath,
-          percent: totalFiles > 0 ? Math.round((processed / totalFiles) * 100) : 100,
-          completed: processed,
-          total: totalFiles,
-          importedNotes: importedNotes.length,
-          importedFolders: createdFolderIds.size,
-          extractedImages,
-          warningsCount: warnings.length
-        })
-        await maybeYield()
-      }
+      if (entry.isDirectory()) await scan(fullPath)
+      else if (entry.isFile() && isImportableFolderDocExt(path.extname(entry.name))) files.push(fullPath)
+      await maybeYield()
     }
   }
 
-  await walk(dirPath, rootFolderId)
+  await scan(sourceRoot)
+  const totalFiles = files.length
+  if (!totalFiles) return { importedNotes, importedFolders: 0, extractedImages, warnings }
 
-  return {
-    importedNotes,
-    importedFolders: createdFolderIds.size,
-    extractedImages,
-    warnings
+  const resolveFolderId = (directory: string): string | null => {
+    if (folderIds.has(directory)) return folderIds.get(directory)!
+    const isRoot = directory === sourceRoot
+    const parentId = isRoot ? targetFolderId : resolveFolderId(path.dirname(directory))
+    const id = db.findOrCreateFolderPath([isRoot ? rootName : path.basename(directory)], parentId)
+    folderIds.set(directory, id)
+    if (id) createdFolderIds.add(id)
+    return id
   }
-}
 
-function countMarkdownFiles(dir: string): number {
-  let entries: fs.Dirent[]
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return 0
+  const reportProgress = (filePath: string, completed: number) => {
+    options.onProgress?.({
+      phase: 'importing',
+      label: '正在导入文件夹文档…',
+      currentItem: path.relative(sourceRoot, filePath).split(path.sep).join('/'),
+      percent: Math.round((completed / totalFiles) * 100),
+      completed,
+      total: totalFiles,
+      importedNotes: importedNotes.length,
+      importedFolders: createdFolderIds.size,
+      extractedImages,
+      warningsCount: warnings.length
+    })
   }
-  let count = 0
-  for (const e of entries) {
-    if (e.name.startsWith('.') || e.name === 'node_modules') continue
-    if (e.isFile() && /\.(md|markdown|txt)$/i.test(e.name)) count++
-    else if (e.isDirectory()) count += countMarkdownFiles(path.join(dir, e.name))
-  }
-  return count
-}
 
-function containsMarkdownFiles(dir: string): boolean {
-  let entries: fs.Dirent[]
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true })
-  } catch {
-    return false
+  for (let i = 0; i < files.length; i++) {
+    const filePath = files[i]
+    reportProgress(filePath, i)
+    const result = await importFolderDocument(db, filePath, resolveFolderId(path.dirname(filePath)), sourceRoot, options)
+    importedNotes.push(...result.importedNotes)
+    extractedImages += result.extractedImages
+    warnings.push(...result.warnings)
+    reportProgress(filePath, i + 1)
+    await maybeYield()
   }
-  for (const e of entries) {
-    if (e.name.startsWith('.') || e.name === 'node_modules') continue
-    if (e.isFile() && /\.(md|markdown|txt)$/i.test(e.name)) return true
-    if (e.isDirectory() && containsMarkdownFiles(path.join(dir, e.name))) return true
-  }
-  return false
+
+  return { importedNotes, importedFolders: createdFolderIds.size, extractedImages, warnings }
 }
 
 // ==================== Export Engine ====================
@@ -1998,8 +1976,7 @@ export async function importExcelOrCsvFiles(
       warningsCount: warnings.length
     })
     try {
-      const ext = path.extname(filePath).toLowerCase()
-      const title = path.basename(filePath, ext) || '导入表格'
+      const title = path.basename(filePath, path.extname(filePath)) || '导入表格'
       const buf = fs.readFileSync(filePath)
       const workbook = XLSX.read(buf, { type: 'buffer' })
 
@@ -2413,6 +2390,7 @@ const IMPORTABLE_FOLDER_DOC_EXTS = new Set([
   '.md',
   '.markdown',
   '.txt',
+  '.json',
   '.docx',
   '.doc',
   '.xlsx',
@@ -2442,7 +2420,49 @@ function isIgnoredImportSegment(segment: string): boolean {
 }
 
 function isIgnoredImportFileName(name: string): boolean {
-  return isIgnoredImportSegment(name) || /^(thumbs\.db|desktop\.ini)$/i.test(name)
+  return isIgnoredImportSegment(name) || name.startsWith('~$') || /^(thumbs\.db|desktop\.ini)$/i.test(name)
+}
+
+async function importFolderDocument(
+  db: VaultDatabase,
+  filePath: string,
+  targetFolderId: string | null,
+  sourceRoot: string,
+  options: { localizeRemoteImages?: boolean }
+): Promise<ImportResult> {
+  const ext = path.extname(filePath).toLowerCase()
+  switch (ext) {
+    case '.docx':
+    case '.doc':
+      return importWordFiles(db, [filePath], targetFolderId)
+    case '.xlsx':
+    case '.xls':
+    case '.csv':
+    case '.tsv':
+      return importExcelOrCsvFiles(db, [filePath], targetFolderId)
+    case '.pdf':
+      return importPdfFiles(db, [filePath], targetFolderId)
+    case '.html':
+    case '.htm':
+      return importHtmlFiles(db, [filePath], targetFolderId, sourceRoot)
+    case '.rtf':
+      return importRtfFiles(db, [filePath], targetFolderId)
+    case '.md':
+    case '.markdown':
+    case '.txt':
+    case '.json': {
+      const warnings: string[] = []
+      try {
+        const result = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings, sourceRoot, true)
+        return { importedNotes: [result.note], importedFolders: 0, extractedImages: result.extractedImages, warnings }
+      } catch (err) {
+        warnings.push(`导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`)
+        return { importedNotes: [], importedFolders: 0, extractedImages: 0, warnings }
+      }
+    }
+    default:
+      return { importedNotes: [], importedFolders: 0, extractedImages: 0, warnings: [] }
+  }
 }
 
 function decodeZipFileName(bytes: string[] | Uint8Array | Buffer): string {
@@ -2916,35 +2936,7 @@ export async function importZipFolder(
           warningsCount: warnings.length
         })
 
-        if (ext === '.md' || ext === '.markdown' || ext === '.txt') {
-          try {
-            const res = await importSingleMarkdownFile(
-              db,
-              fullPath,
-              parentFolderId,
-              options,
-              warnings,
-              extractRoot!,
-              true
-            )
-            importedNotes.push(res.note)
-            extractedImages += res.extractedImages
-          } catch (err) {
-            warnings.push(
-              `导入 ${entry.name} 失败: ${err instanceof Error ? err.message : String(err)}`
-            )
-          }
-        } else if (ext === '.docx' || ext === '.doc') {
-          absorbSubResult(await importWordFiles(db, [fullPath], parentFolderId))
-        } else if (ext === '.xlsx' || ext === '.xls' || ext === '.csv' || ext === '.tsv') {
-          absorbSubResult(await importExcelOrCsvFiles(db, [fullPath], parentFolderId))
-        } else if (ext === '.pdf') {
-          absorbSubResult(await importPdfFiles(db, [fullPath], parentFolderId))
-        } else if (ext === '.html' || ext === '.htm') {
-          absorbSubResult(await importHtmlFiles(db, [fullPath], parentFolderId, extractRoot!))
-        } else if (ext === '.rtf') {
-          absorbSubResult(await importRtfFiles(db, [fullPath], parentFolderId))
-        }
+        absorbSubResult(await importFolderDocument(db, fullPath, parentFolderId, extractRoot!, options))
 
         processedDocs++
         onProgress?.({

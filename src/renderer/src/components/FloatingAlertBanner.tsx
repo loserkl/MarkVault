@@ -13,31 +13,13 @@ export const FloatingAlertBanner: React.FC = () => {
   const [hovered, setHovered] = useState(false)
 
   useEffect(() => {
-    let activeTheme: 'system' | 'light' | 'dark' = 'system'
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const apply = () => {
-      const dark = activeTheme === 'dark' || (activeTheme === 'system' && mq.matches)
-      document.documentElement.classList.toggle('dark', dark)
-    }
-    void window.api.getAppConfig().then((cfg) => {
-      activeTheme = cfg.theme
-      apply()
-    })
-    mq.addEventListener('change', apply)
-    const unsub = window.api.onThemeChanged((next) => {
-      activeTheme = next
-      apply()
-    })
+    let live = true
+    void window.api.listActiveAlerts().then((items) => { if (live) setAlerts(items) }).catch(() => undefined)
+    const unsub = window.api.onAlertsChanged(setAlerts)
     return () => {
-      mq.removeEventListener('change', apply)
+      live = false
       unsub()
     }
-  }, [])
-
-  useEffect(() => {
-    void window.api.listActiveAlerts().then(setAlerts)
-    const unsub = window.api.onAlertsChanged(setAlerts)
-    return () => unsub()
   }, [])
 
   const current = alerts[0] ?? null

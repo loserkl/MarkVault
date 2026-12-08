@@ -1,8 +1,10 @@
+import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
-import type { InstalledPluginRecord, PluginManifest, ThemeMode } from '@shared/types'
+import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import {
   Button,
+  ConfirmProvider,
   Skeleton,
   StandalonePluginContext,
   useToast,
@@ -32,18 +34,22 @@ const PluginCenterModal = React.lazy(() =>
   import('./PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
 )
 
+const WORKBENCH_COMPONENTS = {
+  'builtin.api-client': React.lazy(() => import('./workbench/ApiClientTool')),
+  'builtin.clipboard-history': React.lazy(() => import('./workbench/ClipboardHistoryTool')),
+  'builtin.ocr-tool': React.lazy(() => import('./workbench/OcrTool')),
+  'builtin.qr-tool': React.lazy(() => import('./workbench/QrTool')),
+  'builtin.diagram-tool': React.lazy(() => import('./workbench/DiagramTool')),
+  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool'))
+}
+const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
+
 function readInitialPluginId(): string {
   const [, query = ''] = window.location.hash.split('?', 2)
   const raw = new URLSearchParams(query).get('id')?.trim()
+  if (raw === '__warm-standby__') return '__warm-standby__'
   if (!raw || raw === 'center' || raw === 'plugin-center') return '__plugin-center__'
   return raw
-}
-
-function applyThemeToDocument(theme: ThemeMode): void {
-  const dark =
-    theme === 'dark' ||
-    (theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches)
-  document.documentElement.classList.toggle('dark', Boolean(dark))
 }
 
 const PluginFallback: React.FC = () => (
@@ -66,10 +72,11 @@ const PluginPaintedSignal: React.FC<{ ready: boolean; onReady: () => void }> = (
   const notifiedRef = useRef(false)
   useEffect(() => {
     if (!ready || notifiedRef.current) return
-    notifiedRef.current = true
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
+        if (notifiedRef.current) return
+        notifiedRef.current = true
         onReady()
       })
     })
@@ -86,8 +93,9 @@ export const StandalonePluginHost: React.FC = () => {
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [configLoaded, setConfigLoaded] = useState(false)
   const [windowRevealed, setWindowRevealed] = useState(false)
+  const [windowVisible, setWindowVisible] = useState(true)
+  const [overlayResetKey, setOverlayResetKey] = useState(0)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [hasActiveVault, setHasActiveVault] = useState(false)
@@ -95,6 +103,7 @@ export const StandalonePluginHost: React.FC = () => {
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const activeIdRef = useRef(activeId)
   activeIdRef.current = activeId
+  const initRequest = useRef<ReturnType<typeof window.api.getPluginWindowInitState> | null>(null)
 
   const handleWindowReady = useCallback(() => {
     setWindowRevealed(true)
@@ -108,38 +117,61 @@ export const StandalonePluginHost: React.FC = () => {
     [toast]
   )
 
-  const refreshPlugins = useCallback(async () => {
-    try {
-      const list = await window.api.listPlugins()
-      if (Array.isArray(list)) setPlugins(list)
-    } catch {
-      // ignore transient error
-    } finally {
-      setLoading(false)
+  const pluginActive = windowVisible && activeId !== '__warm-standby__'
+  useEffect(() => {
+    if (!pluginActive) return
+    let generation = 0
+    const refresh = () => {
+      const request = ++generation
+      void window.api.listPlugins().then((list) => {
+        if (request === generation && Array.isArray(list)) setPlugins(list)
+      }).catch(() => undefined).finally(() => {
+        if (request === generation) setLoading(false)
+      })
     }
+    const unsubscribe = window.api.onPluginsChanged(refresh)
+    refresh()
+    return () => {
+      generation++
+      unsubscribe()
+    }
+  }, [pluginActive])
+
+  useEffect(() => {
+    let live = true
+    const request = initRequest.current ??= window.api.getPluginWindowInitState()
+    void request.then((init) => {
+      if (!live) return
+      initRequest.current = null
+      if (!init) return
+      if (init.pluginId && init.pluginId !== activeIdRef.current) setActiveId(init.pluginId)
+      if (init.editPayload) setEditPayload(init.editPayload)
+    }).catch(() => {
+      if (live) initRequest.current = null
+    })
+    return () => { live = false }
   }, [])
 
   useEffect(() => {
-    void refreshPlugins()
-    void Promise.all([
-      window.api
-        .getAppConfig()
-        .then((cfg) => {
-          setHasActiveVault(Boolean(cfg.currentVaultPath))
-          setIsMac(cfg.platform === 'darwin')
-          applyThemeToDocument(cfg.theme)
-        })
-        .catch(() => undefined),
-      window.api
-        .consumePluginWindowEditPayload?.()
-        .then((payload) => {
-          if (payload) setEditPayload(payload)
-        })
-        .catch(() => undefined)
-    ]).finally(() => {
-      setConfigLoaded(true)
-    })
-  }, [refreshPlugins])
+    if (!pluginActive) return
+    let generation = 0
+    const refresh = () => {
+      const request = ++generation
+      void window.api.getAppConfig().then((cfg) => {
+        if (request !== generation) return
+        setHasActiveVault(Boolean(cfg.currentVaultPath))
+        setIsMac(cfg.platform === 'darwin')
+      }).catch(() => undefined)
+    }
+    refresh()
+    const unsubscribe = window.api.onVaultReloaded(refresh)
+    window.addEventListener('focus', refresh)
+    return () => {
+      generation++
+      unsubscribe()
+      window.removeEventListener('focus', refresh)
+    }
+  }, [pluginActive])
 
   const handleSwitchPlugin = useCallback(
     async (nextId: string) => {
@@ -150,6 +182,15 @@ export const StandalonePluginHost: React.FC = () => {
       const normalized =
         !nextId || nextId === 'center' || nextId === 'plugin-center' ? '__plugin-center__' : nextId
       if (normalized === activeIdRef.current) return
+      const wasStandby = activeIdRef.current === '__warm-standby__'
+      if (wasStandby) {
+        if (normalized !== 'builtin.screenshot-pin:manager') {
+          setEditPayload(null)
+        }
+        setWindowVisible(true)
+        setActiveId(normalized)
+        return
+      }
       try {
         const res = await window.api.updatePluginWindowActive(normalized)
         if (res?.redirected) return
@@ -159,28 +200,38 @@ export const StandalonePluginHost: React.FC = () => {
       if (normalized !== 'builtin.screenshot-pin:manager') {
         setEditPayload(null)
       }
+      setOverlayResetKey((k) => k + 1)
+      window.dispatchEvent(new Event('blur'))
+      setWindowVisible(true)
       setActiveId(normalized)
     },
     []
   )
 
   useEffect(() => {
-    const offTheme = window.api.onThemeChanged((theme) => applyThemeToDocument(theme))
-    const offPlugins = window.api.onPluginsChanged(() => void refreshPlugins())
     const offSwitch = window.api.onPluginWindowSwitch((nextId) => {
       void handleSwitchPlugin(nextId)
     })
+    const offVisibility = window.api.onPluginWindowVisibility?.((visible) => {
+      setWindowVisible(visible)
+      if (!visible) {
+        setEditPayload(null)
+        setWindowRevealed(false)
+        setOverlayResetKey((k) => k + 1)
+        window.dispatchEvent(new Event('blur'))
+      }
+    })
     const offEdit = window.api.onScreenshotEditInWorkbench((payload) => {
+      setWindowVisible(true)
       setEditPayload(payload)
       void handleSwitchPlugin('builtin.screenshot-pin:manager')
     })
     return () => {
-      offTheme()
-      offPlugins()
       offSwitch()
+      offVisibility?.()
       offEdit()
     }
-  }, [refreshPlugins, handleSwitchPlugin])
+  }, [handleSwitchPlugin])
 
   const handleCloseWindow = useCallback(() => {
     void window.api.closePluginWindow()
@@ -345,6 +396,9 @@ export const StandalonePluginHost: React.FC = () => {
   )
 
   const renderActivePlugin = (): React.ReactNode => {
+    if (activeId === '__warm-standby__') {
+      return <div className="fixed inset-0 bg-window" />
+    }
     if (activeId === '__plugin-center__') {
       return (
         <PluginCenterModal
@@ -416,7 +470,7 @@ export const StandalonePluginHost: React.FC = () => {
     if (activeId === 'builtin.screenshot-pin:manager' || activeId === 'builtin.screenshot-pin') {
       return (
         <ScreenshotPluginModal
-          open
+          open={windowVisible}
           editPayload={editPayload}
           plugins={plugins}
           hasActiveNote={hasActiveVault}
@@ -432,6 +486,14 @@ export const StandalonePluginHost: React.FC = () => {
 
     if (loading) {
       return windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />
+    }
+
+    if (isWorkbenchPlugin(activeId) && activeCustomRecord?.enabled) {
+      const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS] ?? DataWorkbenchTools
+      return <Tool key={activeId} pluginId={activeId} plugins={plugins} hasActiveNote={hasActiveVault}
+        onClose={handleCloseWindow} onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+        onOpenPluginCenter={handleOpenPluginCenter} onInsertToNote={handleInsertToNote}
+        onCreateNoteWithText={handleCreateNoteWithText} onToast={showToast} />
     }
 
     if (activeCustomRecord && activeCustomRecord.enabled) {
@@ -498,16 +560,18 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
-  const readyToReveal = configLoaded && !loading
+  const readyToReveal = !loading || (!isWorkbenchPlugin(activeId) && activeId.startsWith('builtin.')) || activeId === '__plugin-center__'
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
-      <Suspense
-        fallback={windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />}
-      >
-        {renderActivePlugin()}
-        <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
-      </Suspense>
+      <ConfirmProvider key={overlayResetKey}>
+        {pluginActive && <Suspense
+          fallback={windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />}
+        >
+          {renderActivePlugin()}
+          <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
+        </Suspense>}
+      </ConfirmProvider>
     </StandalonePluginContext.Provider>
   )
 }

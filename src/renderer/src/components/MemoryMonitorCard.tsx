@@ -429,7 +429,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
           <div className="min-w-0">
             <div className="text-caption font-medium text-secondary">内存策略</div>
             {!compact && (
-              <div className="text-micro text-tertiary truncate">{POLICY_HINTS[activePolicy]}</div>
+              <div className="text-caption text-tertiary truncate">{POLICY_HINTS[activePolicy]}</div>
             )}
           </div>
           <SegmentedControl
@@ -564,7 +564,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
           {lastReleaseBanner.actions.map((act) => (
             <span
               key={act}
-              className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success text-micro"
+              className="px-1.5 py-0.5 rounded-sm bg-success-soft text-success text-caption"
             >
               {act}
             </span>
@@ -591,7 +591,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                 )}
                 子系统精细清理与进程明细
               </span>
-              <span className="text-micro text-tertiary tabular-nums">
+              <span className="text-caption text-tertiary tabular-nums">
                 V8 堆 {formatMb(stats.mainHeapUsedBytes)}
               </span>
             </Button>
@@ -601,13 +601,13 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
             <div className={`space-y-2.5 ${compact ? 'px-2.5 pb-2.5 pt-1 border-t border-separator/50' : 'p-3'}`}>
               {/* Targeted Subsystem Controls */}
               <div className="space-y-1.5">
-                <div className="text-micro font-semibold text-tertiary">按子系统精细回收</div>
+                <div className="text-caption font-semibold text-tertiary">按子系统精细回收</div>
 
                 {/* 1. Renderer Blink + JS Caches */}
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <div className="min-w-0">
                     <div className="text-primary font-medium truncate">渲染缓存（Blink + JS）</div>
-                    <div className="text-micro text-tertiary tabular-nums truncate">
+                    <div className="text-caption text-tertiary tabular-nums truncate">
                       Blink {formatBytes(rendererTelemetry.blink.totalBytes)}（图{' '}
                       {formatBytes(rendererTelemetry.blink.imagesBytes)}） · JS 缓存{' '}
                       {formatBytes(jsCacheTotalBytes)}（{jsCacheTotalEntries} 项）
@@ -639,7 +639,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <div className="min-w-0">
                     <div className="text-primary font-medium truncate">SQLite 数据库页缓存</div>
-                    <div className="text-micro text-tertiary tabular-nums truncate">
+                    <div className="text-caption text-tertiary tabular-nums truncate">
                       {stats.subsystems.sqlite.dbCount} 个库 · 页缓存{' '}
                       {formatBytes(stats.subsystems.sqlite.pageCacheBytes)} · WAL{' '}
                       {formatBytes(stats.subsystems.sqlite.walBytes)}
@@ -663,7 +663,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <div className="min-w-0">
                     <div className="text-primary font-medium truncate">截图历史与贴图缓存</div>
-                    <div className="text-micro text-tertiary tabular-nums truncate">
+                    <div className="text-caption text-tertiary tabular-nums truncate">
                       历史 {stats.subsystems.screenshots.historyCount} 张（
                       {formatBytes(stats.subsystems.screenshots.historyBytes)}） · 活跃贴图{' '}
                       {stats.activePinCount} 个（{formatBytes(stats.subsystems.screenshots.pinBytes)}）
@@ -687,7 +687,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <div className="min-w-0">
                     <div className="text-primary font-medium truncate">后台线程与空闲窗口</div>
-                    <div className="text-micro text-tertiary truncate">
+                    <div className="text-caption text-tertiary truncate">
                       {activeWorkerLabels.length > 0
                         ? `运行中：${activeWorkerLabels.join('、')}`
                         : '当前无常驻空闲线程或隐藏窗口'}
@@ -711,7 +711,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                 <div className="flex items-center justify-between gap-2 text-caption">
                   <div className="min-w-0">
                     <div className="text-primary font-medium truncate">Chromium 网络与解码缓存</div>
-                    <div className="text-micro text-tertiary tabular-nums truncate">
+                    <div className="text-caption text-tertiary tabular-nums truncate">
                       主进程 V8 堆 {formatMb(stats.mainHeapUsedBytes)} /{' '}
                       {formatMb(stats.mainHeapTotalBytes)}
                       {stats.mainArrayBuffersBytes > 0
@@ -734,12 +734,12 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
               {/* Renderer JS LRU Breakdown (non-empty modules) */}
               {!compact && rendererTelemetry.jsCaches.length > 0 && (
                 <div className="pt-2 border-t border-separator/50 space-y-1">
-                  <div className="text-micro font-semibold text-tertiary">已加载模块缓存占用</div>
+                  <div className="text-caption font-semibold text-tertiary">已加载模块缓存占用</div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {rendererTelemetry.jsCaches.map((c) => (
                       <div
                         key={c.id}
-                        className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-window/70 border border-separator/50 text-micro tabular-nums"
+                        className="flex items-center justify-between gap-1.5 px-2 py-1 rounded-md bg-window/70 border border-separator/50 text-caption tabular-nums"
                       >
                         <span className="text-secondary truncate">{c.label}</span>
                         <span className="text-primary shrink-0">
@@ -754,7 +754,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
               {/* Live Process List */}
               {stats.processes.length > 0 && (
                 <div className="pt-2 border-t border-separator/50 space-y-1">
-                  <div className="flex items-center justify-between text-micro font-semibold text-tertiary">
+                  <div className="flex items-center justify-between text-caption font-semibold text-tertiary">
                     <span>实时进程明细（{stats.processes.length}）</span>
                     <span>工作集{stats.processes.some((p) => p.privateBytes) ? ' / 私有' : ''}</span>
                   </div>
@@ -762,7 +762,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
                     {stats.processes.map((proc, idx) => (
                       <div
                         key={`${proc.pid}-${idx}`}
-                        className="flex items-center justify-between gap-2 text-micro tabular-nums px-2 py-1 rounded-md bg-window/70 border border-separator/40"
+                        className="flex items-center justify-between gap-2 text-caption tabular-nums px-2 py-1 rounded-md bg-window/70 border border-separator/40"
                       >
                         <div className="flex items-center gap-1.5 min-w-0">
                           <span className="font-medium text-primary truncate">{proc.role}</span>

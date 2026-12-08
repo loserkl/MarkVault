@@ -7,12 +7,13 @@ import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react'
 import { Button, IconButton, Sheet, TextField } from '../ui'
 
 interface LockedNoteViewProps {
+  noteId: string
   title: string
   hint?: string
   onUnlock: (password: string) => Promise<boolean>
 }
 
-export const LockedNoteView: React.FC<LockedNoteViewProps> = ({ title, hint, onUnlock }) => {
+export const LockedNoteView: React.FC<LockedNoteViewProps> = ({ noteId, title, hint, onUnlock }) => {
   const [password, setPassword] = useState('')
   const [showPwd, setShowPwd] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -24,7 +25,7 @@ export const LockedNoteView: React.FC<LockedNoteViewProps> = ({ title, hint, onU
     setError('')
     const timer = window.setTimeout(() => inputRef.current?.focus(), 40)
     return () => window.clearTimeout(timer)
-  }, [title])
+  }, [noteId])
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()

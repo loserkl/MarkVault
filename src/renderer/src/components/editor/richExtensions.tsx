@@ -58,7 +58,7 @@ import {
 import { createCodeHighlightPlugin } from './codeHighlightPlugin'
 import { formatCode } from './codeFormatter'
 import { useNodeViewDraftInput } from './nodeViewDraft'
-import { continueAfterNode, UnifiedBlockKeymapExtension } from './blockKeymap'
+import { continueAfterNode, getMountedEditorView, UnifiedBlockKeymapExtension } from './blockKeymap'
 import { ActiveBlockFocusExtension, activeBlockFocusPluginKey } from './activeBlockFocus'
 
 export { activeBlockFocusPluginKey }
@@ -69,6 +69,7 @@ import {
 } from './markdownBridge'
 
 export const EditorThemeContext = createContext<boolean>(false)
+export const EditorEditableContext = createContext<boolean>(true)
 
 export interface RichEditorCallbacks {
   onOpenWikiLink: (title: string) => void
@@ -298,7 +299,7 @@ const createCodeBlockCardView = (
       }
     }, [])
 
-    const isEditable = editor.isEditable
+    const isEditable = useContext(EditorEditableContext) && editor.isEditable
     const rawLang = String(node.attrs.language || '').trim()
     const normalizedLang = normalizeCodeLanguage(rawLang)
     const codeText = node.textContent || ''
@@ -389,7 +390,9 @@ const createCodeBlockCardView = (
       if (normalizedLang === 'auto' && detectedNow && detectedNow !== 'auto') {
         tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: detectedNow })
       }
-      editor.view.dispatch(tr)
+      const view = getMountedEditorView(editor)
+      if (!view) return
+      view.dispatch(tr)
       setFormattedState(true)
       if (formatTimerRef.current) clearTimeout(formatTimerRef.current)
       formatTimerRef.current = setTimeout(() => setFormattedState(false), 1500)
@@ -538,6 +541,7 @@ const createCodeBlockCardView = (
               contentEditable={false}
               aria-hidden="true"
               onMouseDown={(e) => e.preventDefault()}
+              style={{ whiteSpace: 'pre' }}
               className="mv-rich-code-gutter shrink-0 select-none text-right font-mono tabular-nums whitespace-pre"
             >
               {gutterLinesText}
@@ -606,8 +610,11 @@ export function createCodeBlockCardExtension(
                       state.schema.text(result.formatted)
                     )
                   : state.tr.delete(pos + 1, pos + node.nodeSize - 1)
-                this.editor.view.dispatch(tr)
-                onToast?.('代码已格式化', 'success')
+                const view = getMountedEditorView(this.editor)
+                if (view) {
+                  view.dispatch(tr)
+                  onToast?.('代码已格式化', 'success')
+                }
               }
               return true
             }
@@ -659,7 +666,7 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
   const kind = (CALLOUT_CONFIG[node.attrs.kind as CalloutKind]
     ? node.attrs.kind
     : 'note') as CalloutKind
-  const isEditable = editor.isEditable
+  const isEditable = useContext(EditorEditableContext) && editor.isEditable
 
   return (
     <NodeViewWrapper
@@ -776,7 +783,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
   const finishing = useRef(false)
   const katexReady = useKatexReady()
 
-  const isEditable = editor.isEditable
+  const isEditable = useContext(EditorEditableContext) && editor.isEditable
 
   useEffect(() => {
     setDraft(latex)
@@ -948,6 +955,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   const finishing = useRef(false)
   const katexReady = useKatexReady()
 
+  const isEditable = useContext(EditorEditableContext) && editor.isEditable
   const save = () => {
     const value = draft.trim()
     if (value && value !== latex) updateAttributes({ latex: value })
@@ -955,12 +963,12 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
   const inputRef = useNodeViewDraftInput<HTMLInputElement>(editing, save)
 
   useEffect(() => {
-    if (!editing || !editor.isEditable) return
+    if (!editing || !isEditable) return
     const raf = requestAnimationFrame(() => {
       inputRef.current?.focus({ preventScroll: true })
     })
     return () => cancelAnimationFrame(raf)
-  }, [editing, editor.isEditable, inputRef])
+  }, [editing, isEditable, inputRef])
 
   const finish = (keepDraft: boolean) => {
     finishing.current = true
@@ -980,7 +988,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
     }
   }, [latex, katexReady])
 
-  if (editing && editor.isEditable) {
+  if (editing && isEditable) {
     return (
       <NodeViewWrapper as="span" contentEditable={false} className="inline-flex items-center gap-1 mx-0.5">
         <input
@@ -1010,18 +1018,19 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
 
   return (
     <NodeViewWrapper as="span" contentEditable={false} className="inline-block align-baseline">
-      {editor.isEditable ? (
-        <Button variant="plain" size="xs"
+      {isEditable ? (
+        <button
           type="button"
+          data-composite-row
           aria-label={latex ? `编辑行内公式：${latex}` : '编辑行内公式'}
           onClick={() => {
             setDraft(latex)
             setEditing(true)
           }}
-          className="mv-keyboard-focus rounded-sm px-1 select-none hover:bg-subtle"
+          className="mv-keyboard-focus inline-flex items-baseline rounded-sm px-1 py-0.5 select-none hover:bg-subtle"
         >
           <span dangerouslySetInnerHTML={{ __html: html }} />
-        </Button>
+        </button>
       ) : (
         <span className="px-1" dangerouslySetInnerHTML={{ __html: html }} />
       )}
@@ -1084,7 +1093,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
   const editingRef = useRef(editing)
   editingRef.current = editing
 
-  const isEditable = editor.isEditable
+  const isEditable = useContext(EditorEditableContext) && editor.isEditable
   const activeCode = editing ? draft : code
   const cardHostRef = useRef<HTMLDivElement | null>(null)
   const [hasBeenVisible, setHasBeenVisible] = useState(
@@ -1350,7 +1359,7 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
   const storedSummary =
     typeof node.attrs.summary === 'string' ? node.attrs.summary : '点击展开详情'
   const [titleDraft, setTitleDraft] = useState(storedSummary)
-  const isEditable = editor.isEditable
+  const isEditable = useContext(EditorEditableContext) && editor.isEditable
 
   useEffect(() => {
     setTitleDraft(storedSummary)
@@ -1426,8 +1435,9 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
               const pos = getPos()
               if (typeof pos === 'number') {
                 const moveFocus = () => {
-                  if (editor.isDestroyed || editor.view.isDestroyed) return
-                  const { state, view } = editor
+                  const view = getMountedEditorView(editor)
+                  if (!view) return
+                  const { state } = editor
                   const curNode = state.doc.nodeAt(pos)
                   if (!curNode) return
                   const selection = Selection.findFrom(state.doc.resolve(pos + 1), 1, true)
@@ -1746,7 +1756,7 @@ const createVaultImageView = (
     )
     const activeWidth = widthAttr
     const alignment = ['left', 'center', 'right'].includes(node.attrs.alignment) ? node.attrs.alignment : null
-    const isEditable = editor.isEditable
+    const isEditable = useContext(EditorEditableContext) && editor.isEditable
 
     const [editingCaption, setEditingCaption] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
@@ -1815,7 +1825,7 @@ const createVaultImageView = (
                     e.stopPropagation()
                     updateAttributes({ width: preset })
                   }}
-                  className="px-1.5 h-5 rounded-sm text-caption tabular-nums"
+                  className="px-1.5 h-6 rounded-sm text-caption tabular-nums"
                 >
                   {label}
                 </Button>
@@ -1834,7 +1844,7 @@ const createVaultImageView = (
                     type="button"
                     aria-label={['图片左对齐', '图片居中', '图片右对齐'][index]}
                     aria-pressed={alignment === value}
-                    className="h-5 w-5 px-0 rounded-sm"
+                    className="h-6 w-6 px-0 rounded-sm"
                     onClick={(event) => {
                       event.stopPropagation()
                       updateAttributes({ alignment: alignment === value ? null : value })
@@ -1991,6 +2001,11 @@ export function createVaultImageExtension(onOpenImageLightbox: (src: string) => 
 // ==================== 8. Aligned Table Cell & Header ====================
 
 const textAlignAttr = {
+  align: {
+    default: null,
+    parseHTML: () => null,
+    renderHTML: () => ({})
+  },
   textAlign: {
     default: null,
     parseHTML: (el: HTMLElement) => el.style.textAlign || el.getAttribute('align') || null,

@@ -3,6 +3,7 @@
  * 作者：Mr. Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -73,10 +74,17 @@ import type {
   VaultInsights,
   VaultReloadPayload,
   VaultStats,
+  WidgetData,
   WidgetState
 } from '../shared/types'
 
 export const api = {
+  workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
+  workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
+  cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
+  readWorkbenchClipboard: (imageOnly = false): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly),
+  writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),
+
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
   getMemoryStats: (): Promise<AppMemoryStats> => ipcRenderer.invoke('app:get-memory-stats'),
@@ -325,26 +333,32 @@ export const api = {
   // Reminders, Daily Journal & Desktop Floating Widget
   listReminders: (options?: { includeDone?: boolean }): Promise<ReminderItem[]> =>
     ipcRenderer.invoke('reminders:list', options),
-  createReminder: (input: ReminderCreateInput): Promise<ReminderItem> =>
-    ipcRenderer.invoke('reminders:create', input),
-  updateReminder: (id: string, patch: ReminderUpdatePatch): Promise<ReminderItem> =>
-    ipcRenderer.invoke('reminders:update', id, patch),
-  toggleReminderDone: (id: string, done?: boolean): Promise<ReminderItem> =>
-    ipcRenderer.invoke('reminders:toggle-done', id, done),
-  snoozeReminder: (id: string, minutes: number): Promise<ReminderItem> =>
-    ipcRenderer.invoke('reminders:snooze', id, minutes),
-  deleteReminder: (id: string): Promise<boolean> => ipcRenderer.invoke('reminders:delete', id),
+  getReminderCounts: (): Promise<Pick<DailySummary, 'pendingCount' | 'dueCount' | 'completedTodayCount'>> =>
+    ipcRenderer.invoke('reminders:get-counts'),
+  createReminder: (input: ReminderCreateInput, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:create', input, vaultPath),
+  updateReminder: (id: string, patch: ReminderUpdatePatch, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:update', id, patch, vaultPath),
+  toggleReminderDone: (id: string, done?: boolean, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:toggle-done', id, done, vaultPath),
+  snoozeReminder: (id: string, minutes: number, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:snooze', id, minutes, vaultPath),
+  deleteReminder: (id: string, vaultPath?: string): Promise<boolean> => ipcRenderer.invoke('reminders:delete', id, vaultPath),
+  restoreReminder: (id: string, vaultPath?: string): Promise<boolean> =>
+    ipcRenderer.invoke('reminders:restore', id, vaultPath),
 
   getDailySummary: (dateKey?: string): Promise<DailySummary | null> =>
     ipcRenderer.invoke('daily:summary', dateKey),
-  openOrCreateDailyNote: (dateKey?: string): Promise<{ note: Note; created: boolean }> =>
-    ipcRenderer.invoke('daily:open-or-create', dateKey),
+  openOrCreateDailyNote: (dateKey?: string, vaultPath?: string): Promise<{ note: Note; created: boolean }> =>
+    ipcRenderer.invoke('daily:open-or-create', dateKey, vaultPath),
   appendDailyMemo: (
     text: string,
-    dateKey?: string
+    dateKey?: string,
+    vaultPath?: string
   ): Promise<{ note: Note; memo: DailyMemoEntry; createdNote: boolean }> =>
-    ipcRenderer.invoke('daily:append-memo', text, dateKey),
+    ipcRenderer.invoke('daily:append-memo', text, dateKey, vaultPath),
 
+  getWidgetData: (): Promise<WidgetData> => ipcRenderer.invoke('widget:get-data'),
   getWidgetState: (): Promise<WidgetState> => ipcRenderer.invoke('widget:get-state'),
   updateWidgetPreferences: (patch: { shortcut?: string; autoHide?: boolean }): Promise<WidgetState> => ipcRenderer.invoke('widget:update-settings', patch),
   openWidget: (): Promise<WidgetState> => ipcRenderer.invoke('widget:open'),
@@ -386,6 +400,7 @@ export const api = {
     presetMinutes?: number
     label?: string
     logToDaily?: boolean
+    reset?: boolean
   }): Promise<FocusTimerState> => ipcRenderer.invoke('focus:update-config', patch),
 
   // Vault Insights, Cross-Note Task Aggregator & Custom Templates
@@ -543,6 +558,9 @@ export const api = {
     ipcRenderer.invoke('plugins:run-script', scriptCode, input, timeoutMs, runKey),
   cancelScriptPlugin: (runKey?: string): Promise<boolean> =>
     ipcRenderer.invoke('plugins:cancel-script', runKey),
+  readJsonWorkbenchDraft: (): Promise<string | null> => ipcRenderer.invoke('plugins:read-json-draft'),
+  writeJsonWorkbenchDraft: (contents: string | null): Promise<void> =>
+    ipcRenderer.invoke('plugins:write-json-draft', contents),
   openPluginWindow: (pluginId: string): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:open', pluginId),
   setPluginWindowPinned: (pinned: boolean): Promise<boolean> =>
@@ -551,6 +569,15 @@ export const api = {
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
   notifyPluginWindowReady: (): void => ipcRenderer.send('plugin-window:ready'),
+  getPluginWindowInitState: (): Promise<{
+    pluginId: string
+    editPayload: {
+      pinId?: string
+      dataUrl: string
+      width: number
+      height: number
+    } | null
+  } | null> => ipcRenderer.invoke('plugin-window:get-init-state'),
   consumePluginWindowEditPayload: (): Promise<{
     pinId?: string
     dataUrl: string
@@ -575,6 +602,11 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, pluginId: string) => callback(pluginId)
     ipcRenderer.on('plugin-window:switch', handler)
     return () => ipcRenderer.removeListener('plugin-window:switch', handler)
+  },
+  onPluginWindowVisibility: (callback: (visible: boolean) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, visible: boolean) => callback(Boolean(visible))
+    ipcRenderer.on('plugin-window:visibility', handler)
+    return () => ipcRenderer.removeListener('plugin-window:visibility', handler)
   },
 
   // Screenshot & Screen-Pin Floating Windows

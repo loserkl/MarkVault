@@ -18,6 +18,7 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  nativeImage,
   net,
   Notification,
   powerMonitor,
@@ -38,7 +39,6 @@ import type {
   ConflictResolution,
   FloatingAlertPayload,
   FocusTimerState,
-  FocusTimerKind,
   GitAuthType,
   GitConfigUpdate,
   GlobalShortcutId,
@@ -63,7 +63,10 @@ import type {
   ThemeMode,
   WidgetState
 } from '../shared/types'
+import type { ApiWorkbenchRequest, ClipboardWorkbenchItem } from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
+import { usesDarkPalette } from '../shared/theme'
+import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
@@ -105,7 +108,10 @@ app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768')
 let converterModulePromise: Promise<typeof import('./core/converter')> | null = null
 function loadConverter(): Promise<typeof import('./core/converter')> {
   if (!converterModulePromise) {
-    converterModulePromise = import('./core/converter')
+    converterModulePromise = import('./core/converter').catch((err) => {
+      converterModulePromise = null
+      throw err
+    })
   }
   return converterModulePromise
 }
@@ -113,7 +119,10 @@ function loadConverter(): Promise<typeof import('./core/converter')> {
 let noteHtmlModulePromise: Promise<typeof import('../shared/noteHtml')> | null = null
 function loadNoteHtml(): Promise<typeof import('../shared/noteHtml')> {
   if (!noteHtmlModulePromise) {
-    noteHtmlModulePromise = import('../shared/noteHtml')
+    noteHtmlModulePromise = import('../shared/noteHtml').catch((err) => {
+      noteHtmlModulePromise = null
+      throw err
+    })
   }
   return noteHtmlModulePromise
 }
@@ -121,7 +130,10 @@ function loadNoteHtml(): Promise<typeof import('../shared/noteHtml')> {
 let publishHtmlModulePromise: Promise<typeof import('../shared/publishHtml')> | null = null
 function loadPublishHtml(): Promise<typeof import('../shared/publishHtml')> {
   if (!publishHtmlModulePromise) {
-    publishHtmlModulePromise = import('../shared/publishHtml')
+    publishHtmlModulePromise = import('../shared/publishHtml').catch((err) => {
+      publishHtmlModulePromise = null
+      throw err
+    })
   }
   return publishHtmlModulePromise
 }
@@ -195,6 +207,7 @@ let widgetTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let widgetCompact = false
 let widgetAnchoredToTray = false
 let widgetTransitioning = false
+let widgetBlurPending = false
 let widgetRequestedVisible = false
 let widgetIdleTimer: ReturnType<typeof setTimeout> | null = null
 let widgetShortcutOk = false
@@ -212,9 +225,10 @@ let focusState: FocusTimerState = {
 }
 let focusCompleteTimer: ReturnType<typeof setTimeout> | null = null
 let focusTrayTickTimer: ReturnType<typeof setInterval> | null = null
+let focusSessionVaultPath: string | null | undefined
 let trayClickTimer: ReturnType<typeof setTimeout> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
-let lastOnlineState = true
+let jsonDraftWrite = Promise.resolve()
 let isQuitting = false
 const pendingFlushResolvers = new Map<string, () => void>()
 const activeAiStreams = new Map<string, AbortController>()
@@ -224,6 +238,8 @@ interface StandalonePluginWindowEntry {
   label: string
   win: BrowserWindow
   pinned: boolean
+  hidden: boolean
+  standbyMounted: boolean
   openedFromBackground: boolean
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
@@ -232,12 +248,24 @@ interface StandalonePluginWindowEntry {
   contentPainted: boolean
   revealed: boolean
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
+  idleDestroyTimer: ReturnType<typeof setTimeout> | null
 }
 
 const MAX_STANDALONE_PLUGIN_WINDOWS = 3
+const WARM_STANDBY_PLUGIN_ID = '__warm-standby__'
 const standalonePluginWindows = new Map<string, StandalonePluginWindowEntry>()
 let standalonePluginTransitioning = false
 let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
+let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
+const workbenchJobs = new Map<number, AbortController>()
+
+function cancelWorkbenchJob(senderId: number): void {
+  const controller = workbenchJobs.get(senderId)
+  if (controller) {
+    controller.abort(new Error('操作已取消'))
+    workbenchJobs.delete(senderId)
+  }
+}
 
 function runDbWrite<T>(fn: () => Promise<T> | T): Promise<T> {
   return activeWriteGate.runWrite(fn)
@@ -299,6 +327,25 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   }
 }
 
+function refreshSyncNetworkWatcher(): void {
+  if (onlineWatcherTimer) clearInterval(onlineWatcherTimer)
+  onlineWatcherTimer = null
+  const sync = activeSync
+  if (!activeDb || !sync) return
+  const cfg = configStore.getGitConfig(activeDb.paths.root)
+  if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
+
+  let wasOnline = net.isOnline()
+  if (!wasOnline) sync.notifyNetworkOffline()
+  onlineWatcherTimer = setInterval(() => {
+    const online = net.isOnline()
+    if (online === wasOnline) return
+    wasOnline = online
+    if (online) sync.notifyNetworkOnline()
+    else sync.notifyNetworkOffline()
+  }, 30_000)
+}
+
 function getRendererEntryBaseUrl(): string {
   if (rendererEntryUrl) return rendererEntryUrl.split('#', 1)[0]
   const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
@@ -306,6 +353,11 @@ function getRendererEntryBaseUrl(): string {
     '#',
     1
   )[0]
+}
+
+function workspaceBackgroundColor(theme = configStore.getAppConfig().theme): string {
+  if (theme === 'monochrome') return '#000000'
+  return usesDarkPalette(theme, nativeTheme.shouldUseDarkColors) ? '#152536' : '#fcfdff'
 }
 
 function isAllowedWebToolSubframe(
@@ -328,11 +380,12 @@ function beginStandalonePluginTransitionGuard(): void {
   standalonePluginTransitionTimer = setTimeout(() => {
     standalonePluginTransitionTimer = null
     standalonePluginTransitioning = false
-  }, 500)
+  }, 650)
 }
 
 function normalizeStandalonePluginId(rawId: string): string {
   const trimmed = String(rawId || '').trim()
+  if (trimmed === WARM_STANDBY_PLUGIN_ID) return WARM_STANDBY_PLUGIN_ID
   if (!trimmed || trimmed === 'center' || trimmed === 'plugin-center' || trimmed === '__plugin-center__') {
     return '__plugin-center__'
   }
@@ -340,10 +393,33 @@ function normalizeStandalonePluginId(rawId: string): string {
 }
 
 function resolveStandalonePluginLabel(pluginId: string): string {
+  if (pluginId === WARM_STANDBY_PLUGIN_ID) return '独立插件'
   if (pluginId === '__plugin-center__') return '插件中心'
   if (pluginId === 'builtin.screenshot-pin:manager') return '截图与贴图管理'
   const found = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
   return found?.manifest.name || pluginId
+}
+
+const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
+
+function computeStandalonePluginBounds(pluginId: string) {
+  const cursor = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
+  const wa = display.workArea
+  const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
+  const preferredW =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 980
+      : 1060
+  const preferredH =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 660
+      : 720
+  return fitWindowToWorkArea(wa, { width: preferredW, height: preferredH }, STANDALONE_PLUGIN_MIN_SIZE, 48)
 }
 
 function findStandalonePluginEntryBySender(
@@ -369,11 +445,32 @@ function isStandalonePluginWebContents(
   return false
 }
 
+function clearStandalonePluginBackgroundFlags(): void {
+  for (const entry of standalonePluginWindows.values()) {
+    entry.openedFromBackground = false
+  }
+}
+
+function isMainWorkspaceForeground(): boolean {
+  if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible() || mainWindow.isMinimized()) {
+    return false
+  }
+  if (mainWindow.isFocused()) return true
+  const focused = BrowserWindow.getFocusedWindow()
+  if (!focused || focused.isDestroyed()) return false
+  for (const entry of standalonePluginWindows.values()) {
+    if (entry.win === focused && !entry.openedFromBackground) return true
+  }
+  return false
+}
+
 function showStandalonePluginWindowOnActiveSpace(
   entry: StandalonePluginWindowEntry,
   recenterIfOtherDisplay: boolean
 ): void {
   if (entry.win.isDestroyed()) return
+  entry.hidden = false
+  entry.win.webContents.setBackgroundThrottling(true)
   beginStandalonePluginTransitionGuard()
 
   if (recenterIfOtherDisplay) {
@@ -381,23 +478,29 @@ function showStandalonePluginWindowOnActiveSpace(
     const targetDisplay = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
     const currentBounds = entry.win.getBounds()
     const currentDisplay = screen.getDisplayMatching(currentBounds)
-    if (currentDisplay.id !== targetDisplay.id) {
-      const wa = targetDisplay.workArea
-      const nextW = Math.min(currentBounds.width, Math.max(620, wa.width - 48))
-      const nextH = Math.min(currentBounds.height, Math.max(420, wa.height - 48))
-      const nextX = Math.round(wa.x + (wa.width - nextW) / 2)
-      const nextY = Math.round(wa.y + (wa.height - nextH) / 2)
-      entry.win.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false)
+    const workArea = targetDisplay.workArea
+    if (currentDisplay.id !== targetDisplay.id ||
+        currentBounds.width > workArea.width || currentBounds.height > workArea.height) {
+      const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(workArea, currentBounds, STANDALONE_PLUGIN_MIN_SIZE, 48)
+      entry.win.setMinimumSize(minWidth, minHeight)
+      entry.win.setBounds(bounds, false)
     }
   }
 
   if (process.platform === 'darwin') {
-    // If MarkVault was hidden (Cmd+H / app.hide), hide mainWindow before unhiding NSApp
-    // so mainWindow NEVER pops back up when launching an independent plugin window.
+    // Whenever a standalone plugin is opened while mainWindow is in the background
+    // (either NSApp hidden or mainWindow sitting behind other apps/Spaces), hide mainWindow
+    // BEFORE activating NSApp so macOS NEVER drags mainWindow to the front or jumps Spaces.
+    if (
+      (app.isHidden() || entry.openedFromBackground) &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
     if (app.isHidden()) {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-        mainWindow.hide()
-      }
       app.show()
     }
     entry.win.setVisibleOnAllWorkspaces(true, {
@@ -432,26 +535,65 @@ function showStandalonePluginWindowOnActiveSpace(
 }
 
 function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry, force = false): void {
-  if (entry.revealed || entry.win.isDestroyed()) return
+  if (
+    entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
+    entry.hidden ||
+    entry.revealed ||
+    entry.win.isDestroyed()
+  ) {
+    return
+  }
   if (!force && (!entry.readyToShow || !entry.contentPainted)) return
   entry.revealed = true
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
   }
-  showStandalonePluginWindowOnActiveSpace(entry, false)
-  if (entry.pendingEditPayload) {
-    const payload = entry.pendingEditPayload
-    entry.pendingEditPayload = null
-    setTimeout(() => {
-      if (!entry.win.isDestroyed()) {
-        entry.win.webContents.send('screenshot:edit-in-workbench', payload)
-      }
-    }, 60)
+  showStandalonePluginWindowOnActiveSpace(entry, true)
+  deliverStandalonePluginEdit(entry)
+}
+
+function deliverStandalonePluginEdit(entry: StandalonePluginWindowEntry): void {
+  if (!entry.contentPainted || entry.hidden || entry.win.isDestroyed() || !entry.pendingEditPayload) return
+  const payload = entry.pendingEditPayload
+  entry.pendingEditPayload = null
+  entry.win.webContents.send('screenshot:edit-in-workbench', payload)
+}
+
+function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): void {
+  if (entry.idleDestroyTimer) clearTimeout(entry.idleDestroyTimer)
+  entry.idleDestroyTimer = null
+}
+
+function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
+  clearStandalonePluginIdleTimer(entry)
+  entry.idleDestroyTimer = setTimeout(() => {
+    entry.idleDestroyTimer = null
+    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+  }, delayMs)
+}
+
+function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  clearStandalonePluginIdleTimer(entry)
+  if (entry.hidden) {
+    entry.hidden = false
+    entry.win.webContents.setBackgroundThrottling(false)
+    entry.win.webContents.send('plugin-window:visibility', true)
+  }
+  if (entry.revealed) {
+    showStandalonePluginWindowOnActiveSpace(entry, true)
+    deliverStandalonePluginEdit(entry)
+  } else if (entry.readyToShow && entry.contentPainted) {
+    revealStandalonePluginWindowIfReady(entry)
+  } else if (entry.readyToShow && !entry.revealFallbackTimer) {
+    entry.revealFallbackTimer = setTimeout(() => {
+      entry.revealFallbackTimer = null
+      revealStandalonePluginWindowIfReady(entry, true)
+    }, 650)
   }
 }
 
-function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   if (entry.spaceRestoreTimer) {
     clearTimeout(entry.spaceRestoreTimer)
     entry.spaceRestoreTimer = null
@@ -460,6 +602,89 @@ function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
   }
+  const win = entry.win
+  if (win.isDestroyed() || entry.hidden) return
+
+  cancelWorkbenchJob(win.webContents.id)
+  entry.hidden = true
+  entry.revealed = false
+  entry.contentPainted = false
+  entry.pendingEditPayload = null
+  win.webContents.send('plugin-window:visibility', false)
+  win.webContents.setBackgroundThrottling(true)
+  const policy = configStore.getMemoryPolicy()
+  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000)
+  if (policy !== 'performance') {
+    for (const other of standalonePluginWindows.values()) {
+      if (other !== entry && other.hidden) scheduleStandalonePluginRecycling(other, 250)
+    }
+  }
+  // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
+  globalShortcutManager?.setPaused(false)
+  beginStandalonePluginTransitionGuard()
+
+  const otherVisiblePlugins = Array.from(standalonePluginWindows.values())
+    .filter((other) => other !== entry && !other.hidden && !other.win.isDestroyed() && other.win.isVisible() && !other.win.isMinimized())
+    .sort((a, b) => b.lastFocusedAt - a.lastFocusedAt)
+
+  if (otherVisiblePlugins.length > 0) {
+    win.hide()
+    otherVisiblePlugins[0].win.focus()
+    return
+  }
+
+  const shouldStayIndependent =
+    !isQuitting &&
+    (entry.openedFromBackground ||
+      !mainWindow ||
+      mainWindow.isDestroyed() ||
+      !mainWindow.isVisible() ||
+      mainWindow.isMinimized())
+
+  if (process.platform === 'darwin') {
+    const hasVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
+      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
+    )
+    if (shouldStayIndependent) {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isFocused()) {
+        mainWindow.hide()
+      }
+      if (!hasVisibleAuxOverlay) {
+        // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
+        // previous external app without ever promoting or flashing mainWindow.
+        app.hide()
+        win.hide()
+      } else {
+        win.blur()
+        win.hide()
+      }
+      return
+    }
+    win.hide()
+    return
+  }
+
+  if (shouldStayIndependent) {
+    win.blur()
+  }
+  win.hide()
+}
+
+function destroyStandalonePluginWindow(
+  entry: StandalonePluginWindowEntry,
+  options?: { silent?: boolean }
+): void {
+  clearStandalonePluginIdleTimer(entry)
+  entry.pendingEditPayload = null
+  if (entry.spaceRestoreTimer) {
+    clearTimeout(entry.spaceRestoreTimer)
+    entry.spaceRestoreTimer = null
+  }
+  if (entry.revealFallbackTimer) {
+    clearTimeout(entry.revealFallbackTimer)
+    entry.revealFallbackTimer = null
+  }
+  const wasVisible = !entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()
   for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
     if (val === entry) standalonePluginWindows.delete(key)
   }
@@ -467,9 +692,15 @@ function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void
   if (win.isDestroyed()) return
 
   const wcId = win.webContents.id
+  cancelWorkbenchJob(wcId)
   screenshotService?.clearSubscribersForWebContents(wcId)
+  if (!isQuitting && wasVisible) {
+    globalShortcutManager?.setPaused(false)
+  }
 
   const shouldHideAppOnMac =
+    !options?.silent &&
+    wasVisible &&
     process.platform === 'darwin' &&
     !isQuitting &&
     !BrowserWindow.getAllWindows().some(
@@ -481,23 +712,33 @@ function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void
       mainWindow.isMinimized() ||
       entry.openedFromBackground)
 
-  win.destroy()
   if (shouldHideAppOnMac) {
     beginStandalonePluginTransitionGuard()
     app.hide()
   }
+  win.destroy()
 }
 
 function closeAllStandalonePluginWindows(): void {
+  if (standalonePrewarmTimer) {
+    clearTimeout(standalonePrewarmTimer)
+    standalonePrewarmTimer = null
+  }
   if (standalonePluginTransitionTimer) {
     clearTimeout(standalonePluginTransitionTimer)
     standalonePluginTransitionTimer = null
   }
   standalonePluginTransitioning = false
   for (const entry of Array.from(standalonePluginWindows.values())) {
+    clearStandalonePluginIdleTimer(entry)
+    entry.pendingEditPayload = null
     if (entry.spaceRestoreTimer) {
       clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
+    }
+    if (entry.revealFallbackTimer) {
+      clearTimeout(entry.revealFallbackTimer)
+      entry.revealFallbackTimer = null
     }
     if (!entry.win.isDestroyed()) {
       screenshotService?.clearSubscribersForWebContents(entry.win.webContents.id)
@@ -514,8 +755,10 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
     const mod = isMac ? input.meta && !input.control : input.control && !input.meta
     if (!mod || input.alt) return
     if (!input.shift && input.code === 'KeyW') {
+      // Let JsonToolModal handle Mod+W in renderer to close individual tabs before closing the window
+      if (entry.pluginId === 'builtin.json-workbench') return
       event.preventDefault()
-      destroyStandalonePluginWindow(entry)
+      hideStandalonePluginWindow(entry)
       return
     }
     if (input.shift && !globalShortcutManager?.isPaused()) {
@@ -534,83 +777,19 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
   })
 }
 
-function openStandalonePluginWindow(
-  rawPluginId: string,
-  options?: { editPayload?: { pinId?: string; dataUrl: string; width: number; height: number } }
-): boolean {
-  if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
-    void screenshotService?.triggerGlobalCapture()
-    return true
-  }
-
-  const pluginId = normalizeStandalonePluginId(rawPluginId)
-  const mainCurrentlyFocused = Boolean(
-    mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
-  )
-  const openedFromBackground = !mainCurrentlyFocused
-
-  const existing = standalonePluginWindows.get(pluginId)
-  if (existing && !existing.win.isDestroyed()) {
-    existing.openedFromBackground = openedFromBackground
-    if (existing.revealed) {
-      showStandalonePluginWindowOnActiveSpace(existing, true)
-    }
-    if (options?.editPayload) {
-      if (existing.win.webContents.isLoading() || !existing.revealed) {
-        existing.pendingEditPayload = options.editPayload
-      } else {
-        existing.win.webContents.send('screenshot:edit-in-workbench', options.editPayload)
-      }
-    }
-    return true
-  }
-
-  // Enforce strict memory cap: at most MAX_STANDALONE_PLUGIN_WINDOWS live at once
-  while (standalonePluginWindows.size >= MAX_STANDALONE_PLUGIN_WINDOWS) {
-    const candidates = Array.from(standalonePluginWindows.values()).sort((a, b) => {
-      if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
-      return a.lastFocusedAt - b.lastFocusedAt
-    })
-    const victim = candidates[0]
-    if (!victim) break
-    destroyStandalonePluginWindow(victim)
-  }
-
+function createStandalonePluginEntry(
+  pluginId: string,
+  openedFromBackground: boolean,
+  editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
+): StandalonePluginWindowEntry {
+  const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
   const configuredTheme = configStore.getAppConfig().theme
-  const isDark =
-    configuredTheme === 'dark' ||
-    (configuredTheme === 'system' && nativeTheme.shouldUseDarkColors)
   const isMac = process.platform === 'darwin'
-  const cursor = screen.getCursorScreenPoint()
-  const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
-  const wa = display.workArea
-
-  const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
-  const preferredW =
-    pluginId === 'builtin.sql-escape' ||
-    pluginId === 'builtin.dev-toolbox' ||
-    pluginMeta?.manifest.kind === 'transform'
-      ? 980
-      : 1060
-  const preferredH =
-    pluginId === 'builtin.sql-escape' ||
-    pluginId === 'builtin.dev-toolbox' ||
-    pluginMeta?.manifest.kind === 'transform'
-      ? 660
-      : 720
-  const width = Math.min(preferredW, Math.max(620, wa.width - 48))
-  const height = Math.min(preferredH, Math.max(420, wa.height - 48))
-  const x = Math.round(wa.x + (wa.width - width) / 2)
-  const y = Math.round(wa.y + (wa.height - height) / 2)
+  const bounds = computeStandalonePluginBounds(pluginId)
 
   const win = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    minWidth: 620,
-    minHeight: 420,
+    ...bounds,
     show: false,
     frame: false,
     resizable: true,
@@ -619,7 +798,7 @@ function openStandalonePluginWindow(
     hasShadow: true,
     acceptFirstMouse: true,
     title: `${label} — MarkVault`,
-    backgroundColor: isDark ? '#152536' : '#fcfdff',
+    backgroundColor: workspaceBackgroundColor(configuredTheme),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -638,14 +817,17 @@ function openStandalonePluginWindow(
     label,
     win,
     pinned: false,
+    hidden: isStandby,
+    standbyMounted: false,
     openedFromBackground,
     lastFocusedAt: Date.now(),
-    pendingEditPayload: options?.editPayload ?? null,
+    pendingEditPayload: editPayload,
     spaceRestoreTimer: null,
     readyToShow: false,
     contentPainted: false,
     revealed: false,
-    revealFallbackTimer: null
+    revealFallbackTimer: null,
+    idleDestroyTimer: null
   }
   standalonePluginWindows.set(pluginId, entry)
 
@@ -656,9 +838,12 @@ function openStandalonePluginWindow(
   win.on('close', (event) => {
     if (isQuitting) return
     event.preventDefault()
-    destroyStandalonePluginWindow(entry)
+    hideStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
+    cancelWorkbenchJob(wcId)
+    clearStandalonePluginIdleTimer(entry)
+    entry.pendingEditPayload = null
     if (entry.spaceRestoreTimer) {
       clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
@@ -686,6 +871,7 @@ function openStandalonePluginWindow(
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
     entry.readyToShow = true
+    if (entry.pluginId === WARM_STANDBY_PLUGIN_ID || entry.hidden) return
     if (entry.contentPainted) {
       revealStandalonePluginWindowIfReady(entry)
     } else if (!entry.revealFallbackTimer) {
@@ -733,10 +919,90 @@ function openStandalonePluginWindow(
   const target = new URL(getRendererEntryBaseUrl())
   const params = new URLSearchParams({
     id: pluginId,
-    theme: isDark ? 'dark' : 'light'
+    theme: configuredTheme
   })
   target.hash = `plugin?${params}`
   void win.loadURL(target.href)
+  return entry
+}
+
+function prewarmStandalonePluginStandby(): void {
+  if (isQuitting) return
+  if (configStore.getMemoryPolicy() !== 'performance') return
+  if (standalonePluginWindows.size > 0) return
+  const entry = createStandalonePluginEntry(WARM_STANDBY_PLUGIN_ID, true, null)
+  scheduleStandalonePluginRecycling(entry, 90_000)
+}
+
+function openStandalonePluginWindow(
+  rawPluginId: string,
+  options?: { editPayload?: { pinId?: string; dataUrl: string; width: number; height: number } }
+): boolean {
+  if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
+    void screenshotService?.triggerGlobalCapture()
+    return true
+  }
+
+  const pluginId = normalizeStandalonePluginId(rawPluginId)
+  const openedFromBackground = !isMainWorkspaceForeground()
+
+  const existing = standalonePluginWindows.get(pluginId)
+  if (existing && !existing.win.isDestroyed()) {
+    existing.openedFromBackground = openedFromBackground
+    if (options?.editPayload) existing.pendingEditPayload = options.editPayload
+    resumeStandalonePluginWindow(existing)
+    return true
+  }
+
+  // Instant first-open path: claim pre-warmed standby shell only after StandalonePluginHost has mounted IPC listeners
+  const standby = standalonePluginWindows.get(WARM_STANDBY_PLUGIN_ID)
+  if (
+    standby &&
+    standby.standbyMounted &&
+    !standby.win.isDestroyed() &&
+    !standby.win.webContents.isLoading()
+  ) {
+    clearStandalonePluginIdleTimer(standby)
+    standalonePluginWindows.delete(WARM_STANDBY_PLUGIN_ID)
+    standby.pluginId = pluginId
+    standby.label = resolveStandalonePluginLabel(pluginId)
+    standby.openedFromBackground = openedFromBackground
+    standby.hidden = false
+    standby.contentPainted = false
+    standby.revealed = false
+    standby.pendingEditPayload = options?.editPayload ?? null
+    standalonePluginWindows.set(pluginId, standby)
+
+    const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(pluginId)
+    standby.win.setMinimumSize(minWidth, minHeight)
+    standby.win.setBounds(bounds, false)
+    standby.win.setTitle(`${standby.label} — MarkVault`)
+    standby.win.webContents.setBackgroundThrottling(false)
+    standby.win.webContents.send('plugin-window:switch', pluginId)
+    if (standby.revealFallbackTimer) clearTimeout(standby.revealFallbackTimer)
+    standby.revealFallbackTimer = setTimeout(() => {
+      standby.revealFallbackTimer = null
+      revealStandalonePluginWindowIfReady(standby, true)
+    }, 650)
+    return true
+  }
+
+  // Enforce memory cap: evict standby first, then hidden LRU windows, then unpinned visible LRU
+  while (standalonePluginWindows.size >= MAX_STANDALONE_PLUGIN_WINDOWS) {
+    const candidates = Array.from(standalonePluginWindows.values()).sort((a, b) => {
+      const aStandby = a.pluginId === WARM_STANDBY_PLUGIN_ID ? 0 : 1
+      const bStandby = b.pluginId === WARM_STANDBY_PLUGIN_ID ? 0 : 1
+      if (aStandby !== bStandby) return aStandby - bStandby
+      if (a.hidden !== b.hidden) return a.hidden ? -1 : 1
+      if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
+      return a.lastFocusedAt - b.lastFocusedAt
+    })
+    const victim = candidates[0]
+    if (!victim) break
+    destroyStandalonePluginWindow(victim, { silent: true })
+  }
+
+  createStandalonePluginEntry(pluginId, openedFromBackground, options?.editPayload ?? null)
   return true
 }
 
@@ -766,6 +1032,7 @@ function ensureMainWindow(focus = true): BrowserWindow {
     createWindow()
   }
   if (focus && mainWindow && !mainWindow.isDestroyed()) {
+    clearStandalonePluginBackgroundFlags()
     const alreadyFront =
       mainWindow.isVisible() &&
       !mainWindow.isMinimized() &&
@@ -890,9 +1157,6 @@ function openOrUpdateFloatingAlertWindow(): void {
   const y = Math.round(wa.y + 14)
 
   const configuredAlertTheme = configStore.getAppConfig().theme
-  const alertDark =
-    configuredAlertTheme === 'dark' ||
-    (configuredAlertTheme === 'system' && nativeTheme.shouldUseDarkColors)
   alertReadyToShow = false
   alertContentPainted = false
   alertRevealed = false
@@ -917,7 +1181,7 @@ function openOrUpdateFloatingAlertWindow(): void {
     hasShadow: true,
     alwaysOnTop: true,
     title: 'MarkVault 提醒通知',
-    backgroundColor: isMac ? '#00000000' : alertDark ? '#1b2e42' : '#ffffff',
+    backgroundColor: isMac ? '#00000000' : workspaceBackgroundColor(configuredAlertTheme),
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
@@ -984,7 +1248,7 @@ function openOrUpdateFloatingAlertWindow(): void {
   alertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
   const baseEntry = rendererEntryUrl.split('#', 1)[0]
-  void alertWindow.loadURL(`${baseEntry}#alert?theme=${alertDark ? 'dark' : 'light'}`)
+  void alertWindow.loadURL(`${baseEntry}#alert?theme=${configuredAlertTheme}`)
 }
 
 function dismissFloatingAlert(alertId?: string): FloatingAlertPayload[] {
@@ -1059,10 +1323,13 @@ function clearFocusTimers(): void {
 }
 
 function completeFocusSession(): void {
+  if (!focusState.running) return
   clearFocusTimers()
   const finishedMins = focusState.presetMinutes
   const topic = focusState.label.trim()
   const outcome = focusSessionOutcome(focusState.kind, finishedMins, topic, focusState.logToDaily)
+  const sessionDb = activeDb?.paths.root === focusSessionVaultPath ? activeDb : null
+  focusSessionVaultPath = undefined
 
   focusState = {
     ...focusState,
@@ -1071,7 +1338,7 @@ function completeFocusSession(): void {
     remainingSeconds: finishedMins * 60
   }
   trayFocusBadgeText = ''
-  refreshTrayMenu()
+  updateTrayPresentation()
   broadcastFocusState()
 
   deliverNotification(
@@ -1085,10 +1352,16 @@ function completeFocusSession(): void {
     () => openWidgetWindow({ forceCompact: false })
   )
 
-  if (outcome.memo && activeDb) {
+  if (outcome.memo && sessionDb) {
     const memoLine = outcome.memo
-    void runDbWrite(() => requireDb().appendDailyMemo(memoLine))
+    void runDbWrite(() => {
+      if (activeDb !== sessionDb || sessionDb.isClosed()) return null
+      const existingId = sessionDb.findDailyNoteId()
+      if (existingId) assertNoteUnlocked(sessionDb, existingId)
+      return sessionDb.appendDailyMemo(memoLine)
+    })
       .then((res) => {
+        if (!res || activeDb !== sessionDb) return
         activeSync?.notifyLocalChange()
         sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
         sendToAllWindows('reminders:changed')
@@ -1103,29 +1376,30 @@ function formatTimeNowHm(): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function startFocusTimer(options?: {
-  kind?: FocusTimerKind
-  presetMinutes?: number
-  label?: string
-  logToDaily?: boolean
-}): FocusTimerState {
+type FocusTimerOptions = Partial<Pick<FocusTimerState, 'kind' | 'presetMinutes' | 'label' | 'logToDaily'>>
+type FocusTimerConfigPatch = FocusTimerOptions & { reset?: boolean }
+
+function focusPresetMinutes(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(1, Math.min(180, Math.round(value)))
+    : undefined
+}
+
+function startFocusTimer(options?: FocusTimerOptions): FocusTimerState {
+  if (focusState.running && !options) return getFocusTimerState()
   clearFocusTimers()
-  const preset =
-    options?.presetMinutes !== undefined
-      ? Math.max(1, Math.min(180, Math.round(options.presetMinutes)))
-      : focusState.presetMinutes
-  const label = options?.label !== undefined ? options.label.slice(0, 60) : focusState.label
-  const logToDaily = options?.logToDaily !== undefined ? options.logToDaily : focusState.logToDaily
-  const secs =
-    options?.presetMinutes !== undefined
-      ? preset * 60
-      : focusState.remainingSeconds > 0
-        ? focusState.remainingSeconds
-        : preset * 60
+  const requestedPreset = focusPresetMinutes(options?.presetMinutes)
+  const preset = requestedPreset ?? focusState.presetMinutes
+  const kind = options?.kind === 'focus' || options?.kind === 'break' ? options.kind : focusState.kind
+  const label = typeof options?.label === 'string' ? options.label.slice(0, 60) : focusState.label
+  const logToDaily = typeof options?.logToDaily === 'boolean' ? options.logToDaily : focusState.logToDaily
+  const newSession = focusSessionVaultPath === undefined || requestedPreset !== undefined || kind !== focusState.kind
+  if (newSession) focusSessionVaultPath = activeDb?.paths.root ?? null
+  const secs = newSession || focusState.remainingSeconds <= 0 ? preset * 60 : getFocusTimerState().remainingSeconds
 
   const endAt = Date.now() + secs * 1000
   focusState = {
-    kind: options?.kind === 'focus' || options?.kind === 'break' ? options.kind : focusState.kind,
+    kind,
     running: true,
     presetMinutes: preset,
     remainingSeconds: secs,
@@ -1135,7 +1409,7 @@ function startFocusTimer(options?: {
   }
 
   trayFocusBadgeText = formatFocusClock(secs)
-  refreshTrayMenu()
+  updateTrayPresentation()
 
   focusCompleteTimer = setTimeout(() => {
     completeFocusSession()
@@ -1151,8 +1425,11 @@ function startFocusTimer(options?: {
       completeFocusSession()
       return
     }
-    trayFocusBadgeText = formatFocusClock(left)
-    updateTrayTitle()
+    const badge = formatFocusClock(left)
+    if (trayFocusBadgeText !== badge) {
+      trayFocusBadgeText = badge
+      updateTrayPresentation()
+    }
   }, 1000)
 
   return broadcastFocusState()
@@ -1167,48 +1444,36 @@ function pauseFocusTimer(): FocusTimerState {
     endAt: null
   }
   trayFocusBadgeText = ''
-  refreshTrayMenu()
+  updateTrayPresentation()
   return broadcastFocusState()
 }
 
 function resetFocusTimer(presetMinutes?: number): FocusTimerState {
-  clearFocusTimers()
-  const nextPreset =
-    presetMinutes !== undefined
-      ? Math.max(1, Math.min(180, Math.round(presetMinutes)))
-      : focusState.presetMinutes
-  focusState = {
-    ...focusState,
-    running: false,
-    presetMinutes: nextPreset,
-    remainingSeconds: nextPreset * 60,
-    endAt: null
-  }
-  trayFocusBadgeText = ''
-  refreshTrayMenu()
-  return broadcastFocusState()
+  return updateFocusConfig({ presetMinutes, reset: true })
 }
 
-function updateFocusConfig(patch: {
-  kind?: FocusTimerKind
-  presetMinutes?: number
-  label?: string
-  logToDaily?: boolean
-}): FocusTimerState {
-  const nextPreset =
-    patch.presetMinutes !== undefined && !focusState.running
-      ? Math.max(1, Math.min(180, Math.round(patch.presetMinutes)))
-      : focusState.presetMinutes
+function updateFocusConfig(patch: FocusTimerConfigPatch): FocusTimerState {
+  const reset = patch.reset === true
+  const running = focusState.running && !reset
+  const requestedPreset = running ? undefined : focusPresetMinutes(patch.presetMinutes)
+  const nextPreset = requestedPreset ?? focusState.presetMinutes
+  const kind = !running && (patch.kind === 'focus' || patch.kind === 'break') ? patch.kind : focusState.kind
+  const resetRemaining = reset || requestedPreset !== undefined || kind !== focusState.kind
+  if (resetRemaining) focusSessionVaultPath = undefined
+  if (reset) {
+    clearFocusTimers()
+    trayFocusBadgeText = ''
+    updateTrayPresentation()
+  }
   focusState = {
     ...focusState,
-    kind: !focusState.running && (patch.kind === 'focus' || patch.kind === 'break') ? patch.kind : focusState.kind,
+    kind,
+    running,
     presetMinutes: nextPreset,
-    remainingSeconds:
-      patch.presetMinutes !== undefined && !focusState.running
-        ? nextPreset * 60
-        : focusState.remainingSeconds,
-    label: patch.label !== undefined ? patch.label.slice(0, 60) : focusState.label,
-    logToDaily: patch.logToDaily !== undefined ? patch.logToDaily : focusState.logToDaily
+    endAt: reset ? null : focusState.endAt,
+    remainingSeconds: resetRemaining ? nextPreset * 60 : focusState.remainingSeconds,
+    label: typeof patch.label === 'string' ? patch.label.slice(0, 60) : focusState.label,
+    logToDaily: typeof patch.logToDaily === 'boolean' ? patch.logToDaily : focusState.logToDaily
   }
   return broadcastFocusState()
 }
@@ -1227,6 +1492,7 @@ const WIDGET_MAX_WIDTH = 480
 const WIDGET_MAX_HEIGHT = 760
 const WIDGET_COMPACT_WIDTH = 348
 const WIDGET_COMPACT_HEIGHT = 44
+const WIDGET_RETAIN_AFTER_HIDE_MS = 90_000
 
 function buildTrayContextMenu(): Menu {
   const counts = activeDb
@@ -1390,16 +1656,12 @@ function buildTrayContextMenu(): Menu {
   return Menu.buildFromTemplate(menuTemplate)
 }
 
-function updateTrayTitle(): void {
-  if (!appTray || appTray.isDestroyed() || process.platform !== 'darwin') return
-  appTray.setTitle(trayFocusBadgeText ? ` ${trayFocusBadgeText}` : trayReminderCounts.dueCount ? ` ${trayReminderCounts.dueCount}` : '')
-}
-
-function refreshTrayMenu(): void {
+function updateTrayPresentation(): void {
   if (!appTray || appTray.isDestroyed()) return
-  trayReminderCounts = activeDb ? activeDb.getReminderBadgeCounts() : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
   const counts = trayReminderCounts
-  updateTrayTitle()
+  if (process.platform === 'darwin') {
+    appTray.setTitle(trayFocusBadgeText ? ` ${trayFocusBadgeText}` : counts.dueCount ? ` ${counts.dueCount}` : '')
+  }
   const trayActionHint =
     process.platform === 'win32'
       ? '左键小工具 · 双击主窗口 · 右键菜单'
@@ -1413,6 +1675,12 @@ function refreshTrayMenu(): void {
           ? `MarkVault · ${counts.pendingCount} 条待办（${trayActionHint}）`
           : `MarkVault · ${trayActionHint}`
   )
+}
+
+function refreshTrayMenu(): void {
+  if (!appTray || appTray.isDestroyed()) return
+  trayReminderCounts = activeDb ? activeDb.getReminderBadgeCounts() : { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+  updateTrayPresentation()
 }
 
 function setupAppTray(): void {
@@ -1446,6 +1714,10 @@ function setupAppTray(): void {
     }
     // Right-click opens full quick-action menu without blocking instant left-click popover
     appTray.on('right-click', () => {
+      if (trayClickTimer) {
+        clearTimeout(trayClickTimer)
+        trayClickTimer = null
+      }
       if (appTray && !appTray.isDestroyed()) {
         appTray.popUpContextMenu(buildTrayContextMenu())
       }
@@ -1591,6 +1863,19 @@ function broadcastWidgetState(): WidgetState {
   return st
 }
 
+function saveWidgetBounds(patch: Partial<Omit<WidgetState, 'open'>>): void {
+  const saved = configStore.getWidgetBounds()
+  if (Object.entries(patch).some(([key, value]) => saved[key as keyof typeof saved] !== value)) {
+    configStore.updateWidgetBounds(patch)
+  }
+}
+
+function isTransientTrayWidget(): boolean {
+  if (!widgetAnchoredToTray || widgetCompact) return false
+  const { alwaysOnTop, autoHide } = configStore.getWidgetBounds()
+  return !alwaysOnTop && autoHide
+}
+
 function clampRectIntoDisplay(
   x: number,
   y: number,
@@ -1662,22 +1947,60 @@ function clampWidgetPosition(
   }
 }
 
-function revealWidgetWindowIfReady(force = false): void {
-  if (widgetRevealed || !widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
-  if (!force && (!widgetReadyToShow || !widgetContentPainted)) return
-  widgetRevealed = true
+function clearWidgetRevealFallback(): void {
   if (widgetRevealFallbackTimer) {
     clearTimeout(widgetRevealFallbackTimer)
     widgetRevealFallbackTimer = null
   }
-  widgetWindow.show()
-  widgetWindow.moveTop()
-  widgetWindow.focus()
+}
+
+function applyWidgetWindowPolicy(win: BrowserWindow): boolean {
+  const pinned = configStore.getWidgetBounds().alwaysOnTop
+  if (process.platform === 'darwin') {
+    const keepTop = pinned || widgetAnchoredToTray
+    win.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
+    win.setVisibleOnAllWorkspaces(keepTop, {
+      visibleOnFullScreen: keepTop,
+      skipTransformProcessType: true
+    })
+    return keepTop
+  }
+  win.setAlwaysOnTop(pinned)
+  return pinned
+}
+
+function showAppForWidget(): void {
+  if (process.platform !== 'darwin' || !app.isHidden()) return
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide()
+  app.show()
+}
+
+function revealWidgetWindowIfReady(allowMissingPaint = false): void {
+  const win = widgetWindow
+  if (!widgetRequestedVisible || !win || win.isDestroyed()) return
+  if (!widgetRevealed) {
+    if (!widgetReadyToShow) return
+    if (!widgetContentPainted && !allowMissingPaint) {
+      if (!widgetRevealFallbackTimer) {
+        widgetRevealFallbackTimer = setTimeout(() => {
+          widgetRevealFallbackTimer = null
+          if (widgetWindow === win) revealWidgetWindowIfReady(true)
+        }, 600)
+      }
+      return
+    }
+    widgetRevealed = true
+    clearWidgetRevealFallback()
+  }
+  beginWidgetTransitionGuard()
+  showAppForWidget()
+  applyWidgetWindowPolicy(win)
+  win.show()
+  win.moveTop()
+  win.focus()
   if (process.platform === 'darwin') {
     app.focus({ steal: true })
   }
-  refreshTrayMenu()
-  broadcastWidgetState()
 }
 
 function beginWidgetTransitionGuard(): void {
@@ -1686,6 +2009,12 @@ function beginWidgetTransitionGuard(): void {
   widgetTransitionTimer = setTimeout(() => {
     widgetTransitionTimer = null
     widgetTransitioning = false
+    if (widgetBlurPending) {
+      widgetBlurPending = false
+      if (widgetRequestedVisible && widgetWindow?.isVisible() && !widgetWindow.isFocused() && isTransientTrayWidget()) {
+        closeWidgetWindow()
+      }
+    }
   }, 360)
 }
 
@@ -1697,43 +2026,25 @@ interface OpenWidgetOptions {
 function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetRequestedVisible = true
   beginWidgetTransitionGuard()
+  showAppForWidget()
   if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
-      setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
-    } else if (options.anchorToTrayBounds) {
+      return setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
+    }
+    if (options.anchorToTrayBounds) {
       const b = widgetWindow.getBounds()
       const pos = computeTrayAnchorPosition(options.anchorToTrayBounds, b.width, b.height)
-      beginWidgetTransitionGuard()
       widgetAnchoredToTray = true
       widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
-      configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
+      saveWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
     }
-    if (process.platform === 'darwin') {
-      if (app.isHidden()) {
-        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-          mainWindow.hide()
-        }
-        app.show()
-      }
-      const keepTop = configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray
-      widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
-      widgetWindow.setVisibleOnAllWorkspaces(true, {
-        visibleOnFullScreen: true,
-        skipTransformProcessType: true
-      })
-    }
-    widgetWindow.show()
-    widgetWindow.moveTop()
-    widgetWindow.focus()
-    if (process.platform === 'darwin') {
-      app.focus({ steal: true })
-    }
-    refreshTrayMenu()
+    revealWidgetWindowIfReady()
     return broadcastWidgetState()
   }
 
   const isMac = process.platform === 'darwin'
+  const isWindows = process.platform === 'win32'
   const saved = configStore.getWidgetBounds()
   const startCompact = options.forceCompact !== undefined ? options.forceCompact : false
   widgetCompact = startCompact
@@ -1774,8 +2085,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     alwaysOnTop: saved.alwaysOnTop,
     acceptFirstMouse: true,
     title: 'MarkVault 桌面小工具',
-    backgroundColor: '#00000000',
-    transparent: !isMac,
+    backgroundColor: isWindows ? workspaceBackgroundColor() : '#00000000',
+    transparent: !isMac && !isWindows,
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
@@ -1795,25 +2106,13 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   if (!isMac) {
     widgetWindow.setMenu(null)
   }
-  if (isMac) {
-    if (app.isHidden()) {
-      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
-        mainWindow.hide()
-      }
-      app.show()
-    }
-    const keepTop = saved.alwaysOnTop || widgetAnchoredToTray
-    widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
-    widgetWindow.setVisibleOnAllWorkspaces(true, {
-      visibleOnFullScreen: true,
-      skipTransformProcessType: true
-    })
-  }
+  const win = widgetWindow
 
   const persistBoundsDebounced = (fromUserMove: boolean) => {
     if (widgetTransitioning) return
-    if (fromUserMove) {
+    if (fromUserMove && widgetAnchoredToTray) {
       widgetAnchoredToTray = false
+      applyWidgetWindowPolicy(win)
     }
     if (widgetSaveBoundsTimer) clearTimeout(widgetSaveBoundsTimer)
     widgetSaveBoundsTimer = setTimeout(() => {
@@ -1822,9 +2121,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       const b = widgetWindow.getBounds()
       if (widgetCompact) {
         // Never overwrite saved expanded width/height while in mini capsule mode
-        configStore.updateWidgetBounds({ x: b.x, y: b.y, anchoredToTray: widgetAnchoredToTray })
+        saveWidgetBounds({ x: b.x, y: b.y, anchoredToTray: widgetAnchoredToTray })
       } else {
-        configStore.updateWidgetBounds({
+        saveWidgetBounds({
           x: b.x,
           y: b.y,
           width: b.width,
@@ -1839,27 +2138,20 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   widgetReadyToShow = false
   widgetContentPainted = false
   widgetRevealed = false
-  if (widgetRevealFallbackTimer) {
-    clearTimeout(widgetRevealFallbackTimer)
-    widgetRevealFallbackTimer = null
-  }
+  clearWidgetRevealFallback()
 
   widgetWindow.on('moved', () => persistBoundsDebounced(true))
   widgetWindow.on('resized', () => persistBoundsDebounced(false))
   widgetWindow.once('ready-to-show', () => {
-    if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
+    if (widgetWindow !== win || win.isDestroyed()) return
     widgetReadyToShow = true
-    if (widgetContentPainted) {
-      revealWidgetWindowIfReady()
-    } else if (!widgetRevealFallbackTimer) {
-      widgetRevealFallbackTimer = setTimeout(() => {
-        widgetRevealFallbackTimer = null
-        revealWidgetWindowIfReady(true)
-      }, 600)
-    }
+    revealWidgetWindowIfReady()
   })
+  widgetWindow.on('focus', () => { widgetBlurPending = false })
   widgetWindow.on('blur', () => {
-    if (widgetRequestedVisible && widgetAnchoredToTray && !configStore.getWidgetBounds().alwaysOnTop && configStore.getWidgetBounds().autoHide && !widgetTransitioning) closeWidgetWindow()
+    if (!widgetRequestedVisible || !isTransientTrayWidget()) return
+    if (widgetTransitioning) widgetBlurPending = true
+    else closeWidgetWindow()
   })
   widgetWindow.on('close', (event) => {
     if (isQuitting) return
@@ -1871,10 +2163,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     widgetReadyToShow = false
     widgetContentPainted = false
     widgetRevealed = false
-    if (widgetRevealFallbackTimer) {
-      clearTimeout(widgetRevealFallbackTimer)
-      widgetRevealFallbackTimer = null
-    }
+    clearWidgetRevealFallback()
     if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
     if (widgetSaveBoundsTimer) {
       clearTimeout(widgetSaveBoundsTimer)
@@ -1885,12 +2174,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       widgetTransitionTimer = null
     }
     widgetTransitioning = false
+    widgetBlurPending = false
     widgetCompact = false
     widgetWindow = null
-    if (!focusState.running && trayFocusBadgeText) {
-      trayFocusBadgeText = ''
-    }
-    refreshTrayMenu()
     broadcastWidgetState()
   })
 
@@ -1898,6 +2184,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   attachWidgetWindowInputShortcuts(widgetWindow)
   widgetWindow.webContents.on('will-frame-navigate', (event) => event.preventDefault())
   widgetWindow.webContents.on('will-redirect', (event) => event.preventDefault())
+  widgetWindow.webContents.on('render-process-gone', () => {
+    if (!win.isDestroyed()) win.destroy()
+  })
   widgetWindow.webContents.setWindowOpenHandler(({ url }) => {
     const scheme = URL.parse(url)?.protocol
     if (scheme === 'https:' || scheme === 'http:' || scheme === 'mailto:') {
@@ -1907,48 +2196,47 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   })
 
   const entry = new URL(rendererEntryUrl.split('#', 1)[0])
-  const parameters = new URLSearchParams({ theme: nativeTheme.shouldUseDarkColors ? 'dark' : 'light', compact: String(startCompact) })
+  const parameters = new URLSearchParams({ theme: configStore.getAppConfig().theme, compact: String(startCompact) })
   entry.hash = `widget?${parameters}`
-  void widgetWindow.loadURL(entry.href)
+  void win.loadURL(entry.href).catch((error) => {
+    if (win.isDestroyed()) return
+    console.error('[MarkVault widget load]', error)
+    win.destroy()
+  })
   return broadcastWidgetState()
 }
 
-function closeWidgetWindow(): WidgetState {
-  if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
-    beginWidgetTransitionGuard()
-    if (widgetSaveBoundsTimer) {
-      clearTimeout(widgetSaveBoundsTimer)
-      widgetSaveBoundsTimer = null
-    }
-    const b = widgetWindow.getBounds()
-    if (widgetCompact) {
-      configStore.updateWidgetBounds({
-        x: b.x,
-        y: b.y,
-        compact: false,
-        anchoredToTray: widgetAnchoredToTray
-      })
-    } else {
-      configStore.updateWidgetBounds({
-        x: b.x,
-        y: b.y,
-        width: b.width,
-        height: b.height,
-        compact: false,
-        anchoredToTray: widgetAnchoredToTray
-      })
-    }
-    widgetRequestedVisible = false
-    widgetWindow.hide()
-    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== widgetWindow && window.isVisible() && !window.isMinimized())) app.hide()
-    if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
-    const hiddenWindow = widgetWindow
-    widgetIdleTimer = setTimeout(() => {
-      widgetIdleTimer = null
-      if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
-    }, 90_000)
+function parkWidgetWindow(win: BrowserWindow): void {
+  beginWidgetTransitionGuard()
+  widgetBlurPending = false
+  clearWidgetRevealFallback()
+  if (widgetSaveBoundsTimer) {
+    clearTimeout(widgetSaveBoundsTimer)
+    widgetSaveBoundsTimer = null
   }
-  refreshTrayMenu()
+  const { x, y, width, height } = win.getBounds()
+  saveWidgetBounds({
+    x,
+    y,
+    ...(!widgetCompact && { width, height }),
+    compact: false,
+    anchoredToTray: widgetAnchoredToTray
+  })
+  widgetRequestedVisible = false
+  win.hide()
+  if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
+  widgetIdleTimer = setTimeout(() => {
+    widgetIdleTimer = null
+    if (widgetWindow === win && !widgetRequestedVisible && !win.isDestroyed()) win.destroy()
+  }, WIDGET_RETAIN_AFTER_HIDE_MS)
+}
+
+function closeWidgetWindow(): WidgetState {
+  const win = widgetWindow
+  if (widgetRequestedVisible && win && !win.isDestroyed()) {
+    parkWidgetWindow(win)
+    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== win && window.isVisible() && !window.isMinimized())) app.hide()
+  }
   return broadcastWidgetState()
 }
 
@@ -1956,35 +2244,22 @@ function hideWidgetForCapture(): { wasVisible: boolean; shouldRestore: boolean }
   if (!widgetWindow || widgetWindow.isDestroyed() || !widgetWindow.isVisible()) {
     return { wasVisible: false, shouldRestore: false }
   }
-  const saved = configStore.getWidgetBounds()
-  const isTransientPopover = widgetAnchoredToTray && !saved.alwaysOnTop && saved.autoHide && !widgetCompact
-  beginWidgetTransitionGuard()
-  if (isTransientPopover) {
+  if (isTransientTrayWidget()) {
     // Transient tray popover: dismiss cleanly without triggering app.hide() so capture panel opens smoothly
-    widgetRequestedVisible = false
-    widgetWindow.hide()
-    if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
-    const hiddenWindow = widgetWindow
-    widgetIdleTimer = setTimeout(() => {
-      widgetIdleTimer = null
-      if (!widgetRequestedVisible && !hiddenWindow.isDestroyed()) hiddenWindow.destroy()
-    }, 90_000)
-    refreshTrayMenu()
+    parkWidgetWindow(widgetWindow)
     broadcastWidgetState()
     return { wasVisible: true, shouldRestore: false }
   }
   // Pinned / floating desktop widget or mini-bar: hide during capture and restore unobtrusively afterwards
+  beginWidgetTransitionGuard()
   widgetWindow.hide()
   return { wasVisible: true, shouldRestore: true }
 }
 
 function restoreWidgetAfterCapture(): void {
-  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
+  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed() || widgetWindow.isVisible()) return
   beginWidgetTransitionGuard()
-  const keepTop = configStore.getWidgetBounds().alwaysOnTop || widgetCompact
-  if (process.platform === 'darwin') {
-    widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
-  }
+  const keepTop = applyWidgetWindowPolicy(widgetWindow)
   widgetWindow.showInactive()
   if (keepTop) {
     widgetWindow.moveTop()
@@ -2016,25 +2291,14 @@ function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
   if (widgetWindow.isVisible() && (widgetAnchoredToTray || widgetWindow.isFocused())) {
     return closeWidgetWindow()
   }
-  if (effectiveBounds) {
-    const b = widgetWindow.getBounds()
-    const pos = computeTrayAnchorPosition(effectiveBounds, b.width, b.height)
-    beginWidgetTransitionGuard()
-    widgetAnchoredToTray = true
-    widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
-    configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
-  }
-  widgetWindow.show()
-  widgetWindow.focus()
-  refreshTrayMenu()
-  return broadcastWidgetState()
+  return openWidgetWindow({ anchorToTrayBounds: effectiveBounds })
 }
 
 function setWidgetCompact(
   compact: boolean,
   anchorTrayBounds?: Electron.Rectangle | null
 ): WidgetState {
-  if (!widgetWindow || widgetWindow.isDestroyed()) {
+  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) {
     return openWidgetWindow({ forceCompact: compact, anchorToTrayBounds: anchorTrayBounds })
   }
 
@@ -2060,9 +2324,10 @@ function setWidgetCompact(
   const targetH = compact ? WIDGET_COMPACT_HEIGHT : expandedH
 
   let targetPos: { x: number; y: number }
-  if (anchorTrayBounds && anchorTrayBounds.width > 0) {
+  const trayBounds = anchorTrayBounds ?? (widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null)
+  if (trayBounds && trayBounds.width > 0) {
     widgetAnchoredToTray = true
-    targetPos = computeTrayAnchorPosition(anchorTrayBounds, targetW, targetH)
+    targetPos = computeTrayAnchorPosition(trayBounds, targetW, targetH)
   } else {
     const display =
       screen.getDisplayNearestPoint({
@@ -2090,8 +2355,8 @@ function setWidgetCompact(
       false
     )
   } else {
-    widgetWindow.setMinimumSize(WIDGET_MIN_WIDTH, WIDGET_MIN_HEIGHT)
     widgetWindow.setMaximumSize(WIDGET_MAX_WIDTH, WIDGET_MAX_HEIGHT)
+    widgetWindow.setMinimumSize(WIDGET_MIN_WIDTH, WIDGET_MIN_HEIGHT)
     widgetWindow.setResizable(true)
     widgetWindow.setBounds(
       { x: targetPos.x, y: targetPos.y, width: targetW, height: targetH },
@@ -2099,48 +2364,26 @@ function setWidgetCompact(
     )
   }
 
-  configStore.updateWidgetBounds({
+  saveWidgetBounds({
     ...preservedDims,
     x: targetPos.x,
     y: targetPos.y,
     compact,
     anchoredToTray: widgetAnchoredToTray
   })
-  widgetWindow.show()
-  widgetWindow.focus()
-  refreshTrayMenu()
+  revealWidgetWindowIfReady()
   return broadcastWidgetState()
 }
 
 function dockWidgetToTray(): WidgetState {
   const trayBounds = appTray && !appTray.isDestroyed() ? appTray.getBounds() : null
-  if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) {
-    return openWidgetWindow({ anchorToTrayBounds: trayBounds, forceCompact: false })
-  }
-  const b = widgetWindow.getBounds()
-  const pos = computeTrayAnchorPosition(trayBounds, b.width, b.height)
-  beginWidgetTransitionGuard()
-  widgetAnchoredToTray = true
-  widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
-  configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
-  widgetWindow.show()
-  widgetWindow.focus()
-  refreshTrayMenu()
-  return broadcastWidgetState()
+  return openWidgetWindow({ anchorToTrayBounds: trayBounds, forceCompact: widgetRequestedVisible ? undefined : false })
 }
 
 function setWidgetAlwaysOnTop(pinned: boolean): WidgetState {
-  configStore.updateWidgetBounds({ alwaysOnTop: pinned })
+  saveWidgetBounds({ alwaysOnTop: pinned })
   if (widgetWindow && !widgetWindow.isDestroyed()) {
-    if (process.platform === 'darwin') {
-      widgetWindow.setAlwaysOnTop(pinned, pinned ? 'pop-up-menu' : 'normal')
-      widgetWindow.setVisibleOnAllWorkspaces(pinned || widgetAnchoredToTray, {
-        visibleOnFullScreen: true,
-        skipTransformProcessType: true
-      })
-    } else {
-      widgetWindow.setAlwaysOnTop(pinned)
-    }
+    applyWidgetWindowPolicy(widgetWindow)
   }
   return broadcastWidgetState()
 }
@@ -2240,6 +2483,7 @@ async function closeActiveVaultAsync(): Promise<void> {
   activeReminderScheduler = null
   activeSync = null
   activeDb = null
+  refreshSyncNetworkWatcher()
   lockSessionUnlocked = false
 
   if (prevReminder) {
@@ -2286,19 +2530,6 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
     activeDb = db
     configStore.setCurrentVaultPath(resolved)
 
-    // Defer rolling VACUUM INTO backup by 10s so startup/vault switching is instant
-    startupBackupTimer = setTimeout(() => {
-      startupBackupTimer = null
-      if (activeDb !== db || db.isClosed()) return
-      void writeGate
-        .runWrite(() => {
-          if (activeDb === db && !db.isClosed()) {
-            db.ensurePeriodicLocalBackup()
-          }
-        })
-        .catch(() => undefined)
-    }, 10_000)
-
     const sync = new GitSyncService({
       db,
       writeGate,
@@ -2324,7 +2555,13 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
       sync.setWorkerIdleTerminateMs(memoryManager.getPolicyProfile().workerIdleTerminateMs)
     }
     sync.startScheduler()
-    sendToAllWindows('sync:status-changed', sync.getStatus())
+    refreshSyncNetworkWatcher()
+
+    startupBackupTimer = setTimeout(() => {
+      startupBackupTimer = null
+      if (activeSync !== sync || activeDb !== db || db.isClosed()) return
+      void sync.ensurePeriodicLocalBackup().catch(() => undefined)
+    }, 10_000)
 
     activeReminderScheduler = new ReminderScheduler({
       db,
@@ -2335,22 +2572,18 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
     refreshTrayMenu()
     sendToAllWindows('reminders:changed')
 
-    // Startup catch-up (B6): if unpushed commits or unsnapshotted changes exist 20s after opening, sync once
-    startupSyncTimer = setTimeout(() => {
-      startupSyncTimer = null
-      if (activeSync !== sync || activeDb !== db || db.isClosed()) return
-      const cfg = configStore.getGitConfig(resolved)
-      if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
-      void sync
-        .refreshAheadBehind()
-        .then(({ ahead }) => {
-          if (activeSync !== sync || activeDb !== db || db.isClosed()) return
-          if (ahead > 0 || db.hasUnsnapshottedChanges()) {
-            void sync.syncNow('startup')
-          }
-        })
-        .catch(() => undefined)
-    }, 20_000)
+    const cfg = configStore.getGitConfig(resolved)
+    if (cfg.autoSyncEnabled && cfg.remoteUrl.trim()) {
+      startupSyncTimer = setTimeout(() => {
+        startupSyncTimer = null
+        if (activeSync !== sync || activeDb !== db || db.isClosed() || isQuitting) return
+        const latest = configStore.getGitConfig(resolved)
+        if (!latest.autoSyncEnabled || !latest.remoteUrl.trim()) return
+        const status = sync.getStatus()
+        if (status.state === 'pending') void sync.syncNow('startup')
+        else if (status.state === 'idle' || status.state === 'synced') sync.notifyWindowFocus()
+      }, 20_000)
+    }
 
     return { vaultPath: resolved }
   })
@@ -2540,7 +2773,7 @@ function buildAppMenu(): void {
           click: () => sendMenuActionToMainWindow('import-any')
         },
         {
-          label: '导入 Markdown 文件夹…',
+          label: '导入文件夹…',
           click: () => sendMenuActionToMainWindow('import-md-folder')
         },
         {
@@ -2725,15 +2958,14 @@ function buildAppMenu(): void {
 
 function createWindow(): void {
   const isMac = process.platform === 'darwin'
+  const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
+  const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 960, height: 620 })
   mainWindow = new BrowserWindow({
-    width: 1360,
-    height: 860,
-    minWidth: 960,
-    minHeight: 620,
+    ...bounds,
     show: false,
     title: 'MarkVault',
     acceptFirstMouse: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#152536' : '#fcfdff',
+    backgroundColor: workspaceBackgroundColor(),
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
@@ -2757,7 +2989,8 @@ function createWindow(): void {
   })
 
   mainWindow.on('focus', () => {
-    activeSync?.notifyWindowFocus()
+    clearStandalonePluginBackgroundFlags()
+    if (!startupSyncTimer) activeSync?.notifyWindowFocus()
     memoryManager?.cancelBackgroundTrim()
     globalShortcutManager?.refreshHighPriorityStatus()
   })
@@ -2864,7 +3097,7 @@ function createWindow(): void {
 
   const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
   rendererEntryUrl = new URL(devUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html'))).href
-  void mainWindow.loadURL(rendererEntryUrl)
+  void mainWindow.loadURL(`${getRendererEntryBaseUrl()}#workspace?theme=${configStore.getAppConfig().theme}`)
 }
 
 function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
@@ -2918,9 +3151,18 @@ function registerIpcHandlers(): void {
 
   handle('app:set-theme', (_e, theme: ThemeMode) => {
     configStore.setTheme(theme)
-    nativeTheme.themeSource = theme
     const updated = configStore.getAppConfig()
-    sendToAllWindows('theme:changed', theme)
+    nativeTheme.themeSource = updated.theme === 'monochrome' ? 'dark' : updated.theme
+    mainWindow?.setBackgroundColor(workspaceBackgroundColor(updated.theme))
+    if (process.platform === 'win32' && widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.setBackgroundColor(workspaceBackgroundColor(updated.theme))
+    }
+    for (const { win } of standalonePluginWindows.values()) {
+      if (!win.isDestroyed()) win.setBackgroundColor(workspaceBackgroundColor(updated.theme))
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('theme:changed', updated.theme)
+    }
     return updated
   })
 
@@ -3032,6 +3274,8 @@ function registerIpcHandlers(): void {
       db.restoreFromSqliteBackup(targetPath!)
       activeSync?.notifyLocalChange()
     })
+    lockSessionUnlocked = false
+    broadcastLockState()
     activeReminderScheduler?.rearm()
     sendToRenderer('vault:reloaded', { changedNoteIds: [] })
     return { restoredFrom: targetPath }
@@ -3058,7 +3302,11 @@ function registerIpcHandlers(): void {
 
   handle('folders:delete', (_e, id: string) =>
     runDbWrite(() => {
-      requireDb().deleteFolder(id)
+      const db = requireDb()
+      if (!lockSessionUnlocked && db.folderHasLockedNotes(id)) {
+        throw new Error('该文件夹内包含已加锁笔记，请先解锁后再删除')
+      }
+      db.deleteFolder(id)
       activeSync?.notifyLocalChange()
       return true
     })
@@ -3138,7 +3386,7 @@ function registerIpcHandlers(): void {
 
   handle('notes:empty-trash', () =>
     runDbWrite(() => {
-      const count = requireDb().emptyTrash()
+      const count = requireDb().emptyTrash({ skipLocked: !lockSessionUnlocked })
       if (count > 0) activeSync?.notifyLocalChange()
       return count
     })
@@ -3148,21 +3396,40 @@ function registerIpcHandlers(): void {
     'notes:resolve-conflict',
     (_e, conflictNoteId: string, action: 'keep_as_normal' | 'delete') =>
       runDbWrite(() => {
-        requireDb().resolveConflictCopy(conflictNoteId, action)
+        const db = requireDb()
+        assertNoteUnlocked(db, conflictNoteId)
+        db.resolveConflictCopy(conflictNoteId, action)
         activeSync?.notifyLocalChange()
         return true
       })
   )
 
-  handle('conflict:get-pair', (_e, copyId: string) =>
-    requireDb().getConflictPair(copyId)
-  )
+  handle('conflict:get-pair', (_e, copyId: string) => {
+    const db = requireDb()
+    assertNoteUnlocked(db, copyId)
+    const pair = db.getConflictPair(copyId)
+    if (pair?.original) {
+      assertNoteUnlocked(db, pair.original.id)
+    }
+    return pair
+      ? {
+          copy: redactNoteIfLocked(pair.copy)!,
+          original: redactNoteIfLocked(pair.original)
+        }
+      : null
+  })
 
   handle('conflict:resolve', (_e, copyId: string, resolution: ConflictResolution) =>
     runDbWrite(() => {
-      const note = requireDb().resolveConflictPair(copyId, resolution)
+      const db = requireDb()
+      assertNoteUnlocked(db, copyId)
+      const pair = db.getConflictPair(copyId)
+      if (pair?.original) {
+        assertNoteUnlocked(db, pair.original.id)
+      }
+      const note = db.resolveConflictPair(copyId, resolution)
       activeSync?.notifyLocalChange()
-      return note
+      return redactNoteIfLocked(note)
     })
   )
 
@@ -3539,14 +3806,14 @@ function registerIpcHandlers(): void {
       filters: [
         {
           name: '所有支持的格式',
-          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'zip']
+          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'json', 'zip']
         },
         { name: 'ZIP 文件夹压缩包', extensions: ['zip'] },
         { name: 'Word 文档', extensions: ['docx', 'doc'] },
         { name: 'Excel / CSV 表格', extensions: ['xlsx', 'xls', 'csv', 'tsv'] },
         { name: 'PDF 文档', extensions: ['pdf'] },
         { name: 'HTML / RTF 文档', extensions: ['html', 'htm', 'rtf'] },
-        { name: 'Markdown / 纯文本', extensions: ['md', 'markdown', 'txt'] }
+        { name: 'Markdown / 纯文本 / JSON', extensions: ['md', 'markdown', 'txt', 'json'] }
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return null
@@ -3560,7 +3827,7 @@ function registerIpcHandlers(): void {
     async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const initialDb = requireDb()
       const res = await showOpenDialogSafe(e.sender, {
-        title: '选择包含 Markdown 笔记的文件夹批量导入',
+        title: '选择文档文件夹（自动跳过不支持的格式）',
         properties: ['openDirectory']
       })
       if (res.canceled || res.filePaths.length === 0) return null
@@ -3631,6 +3898,7 @@ function registerIpcHandlers(): void {
 
       const converter = await loadConverter()
       const db = requireSameDb(initialDb)
+      assertNoteUnlocked(db, noteId)
       if (format === 'md') {
         converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
       } else if (format === 'md_zip') {
@@ -3677,6 +3945,7 @@ function registerIpcHandlers(): void {
     const db = requireDb()
     const updated = configStore.updateGitConfig(db.paths.root, patch)
     activeSync?.onConfigUpdated()
+    refreshSyncNetworkWatcher()
     return updated
   })
 
@@ -3764,64 +4033,95 @@ function registerIpcHandlers(): void {
   })
 
   // ==================== Reminders, Daily Notes & Desktop Floating Widget ====================
+  const writeReminderOrDaily = <T>(vaultPath: string | undefined, write: (db: VaultDatabase) => T): Promise<T> => {
+    const db = requireDb()
+    if (vaultPath !== undefined && db.paths.root !== vaultPath) {
+      throw new Error('笔记仓库已切换')
+    }
+    return runDbWrite(() => write(requireSameDb(db)))
+  }
+
   handle('reminders:list', (_e, options?: { includeDone?: boolean }) => {
     if (!activeDb) return []
     return activeDb.listReminders(options)
   })
+  handle('reminders:get-counts', () =>
+    activeDb?.getReminderBadgeCounts() ?? { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
+  )
 
-  handle('reminders:create', async (_e, input: ReminderCreateInput) => {
-    const item = await runDbWrite(() => requireDb().createReminder(input))
+  handle('reminders:create', async (_e, input: ReminderCreateInput, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.createReminder(input))
     notifyRemindersMutated(true)
     return item
   })
 
-  handle('reminders:update', async (_e, id: string, patch: ReminderUpdatePatch) => {
-    const item = await runDbWrite(() => requireDb().updateReminder(id, patch))
+  handle('reminders:update', async (_e, id: string, patch: ReminderUpdatePatch, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.updateReminder(id, patch))
     notifyRemindersMutated(true)
     return item
   })
 
-  handle('reminders:toggle-done', async (_e, id: string, done?: boolean) => {
-    const item = await runDbWrite(() => requireDb().toggleReminderDone(id, done))
+  handle('reminders:toggle-done', async (_e, id: string, done?: boolean, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.toggleReminderDone(id, done))
     notifyRemindersMutated(true)
     return item
   })
 
-  handle('reminders:snooze', async (_e, id: string, minutes: number) => {
-    const item = await runDbWrite(() => requireDb().snoozeReminder(id, minutes))
+  handle('reminders:snooze', async (_e, id: string, minutes: number, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.snoozeReminder(id, minutes))
     notifyRemindersMutated(true)
     return item
   })
 
-  handle('reminders:delete', async (_e, id: string) => {
-    const ok = await runDbWrite(() => requireDb().deleteReminder(id))
-    notifyRemindersMutated(true)
+  handle('reminders:delete', async (_e, id: string, vaultPath?: string) => {
+    const ok = await writeReminderOrDaily(vaultPath, (db) => db.deleteReminder(id))
+    if (ok) notifyRemindersMutated(true)
+    return ok
+  })
+
+  handle('reminders:restore', async (_e, id: string, vaultPath?: string) => {
+    const ok = await writeReminderOrDaily(vaultPath, (db) => db.restoreReminder(id))
+    if (ok) notifyRemindersMutated(true)
     return ok
   })
 
   handle('daily:summary', (_e, dateKey?: string) => {
     if (!activeDb) return null
-    return activeDb.getDailySummary(dateKey)
+    return activeDb.getDailySummary(dateKey, lockSessionUnlocked)
   })
 
-  handle('daily:open-or-create', async (_e, dateKey?: string) => {
-    const res = await runDbWrite(() => requireDb().openOrCreateDailyNote(dateKey))
+  handle('daily:open-or-create', async (_e, dateKey?: string, vaultPath?: string) => {
+    const res = await writeReminderOrDaily(vaultPath, (db) => db.openOrCreateDailyNote(dateKey))
     if (res.created) {
       activeSync?.notifyLocalChange()
       sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
     }
     sendToAllWindows('reminders:changed')
-    return res
+    return { ...res, note: redactNoteIfLocked(res.note)! }
   })
 
-  handle('daily:append-memo', async (_e, text: string, dateKey?: string) => {
-    const res = await runDbWrite(() => requireDb().appendDailyMemo(text, dateKey))
+  handle('daily:append-memo', async (_e, text: string, dateKey?: string, vaultPath?: string) => {
+    const res = await writeReminderOrDaily(vaultPath, (db) => {
+      const existingId = db.findDailyNoteId(dateKey)
+      if (existingId) {
+        assertNoteUnlocked(db, existingId)
+      }
+      return db.appendDailyMemo(text, dateKey)
+    })
     activeSync?.notifyLocalChange()
     sendToAllWindows('vault:reloaded', { changedNoteIds: [res.note.id], localSource: true })
     sendToAllWindows('reminders:changed')
-    return res
+    return { ...res, note: redactNoteIfLocked(res.note)! }
   })
 
+  handle('widget:get-data', () => {
+    const db = activeDb
+    return {
+      vaultPath: db?.paths.root ?? null,
+      reminders: db?.listReminders({ includeDone: true }) ?? [],
+      summary: db?.getDailySummary(undefined, lockSessionUnlocked) ?? null
+    }
+  })
   handle('widget:get-state', () => getWidgetState())
   handle('widget:update-settings', (_event, patch: { shortcut?: string; autoHide?: boolean }) => updateWidgetPreferences(patch))
   handle('widget:open', () => openWidgetWindow({ forceCompact: false }))
@@ -3833,6 +4133,10 @@ function registerIpcHandlers(): void {
 
   handle('widget:show-main', (_e, noteId?: string | null) => {
     ensureMainWindow(true)
+    if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed() && isTransientTrayWidget()) {
+      parkWidgetWindow(widgetWindow)
+      broadcastWidgetState()
+    }
     if (noteId) {
       sendToRenderer('app:open-note', noteId)
     }
@@ -3890,14 +4194,11 @@ function registerIpcHandlers(): void {
   handle('focus:get-state', () => getFocusTimerState())
   handle(
     'focus:start',
-    (_e, options?: { kind?: FocusTimerKind; presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
-      startFocusTimer(options)
+    (_e, options?: FocusTimerOptions) => startFocusTimer(options)
   )
   handle('focus:pause', () => pauseFocusTimer())
   handle('focus:reset', (_e, presetMinutes?: number) => resetFocusTimer(presetMinutes))
-  handle('focus:update-config', (_e, patch: { kind?: FocusTimerKind; presetMinutes?: number; label?: string; logToDaily?: boolean }) =>
-    updateFocusConfig(patch)
-  )
+  handle('focus:update-config', (_e, patch: FocusTimerConfigPatch) => updateFocusConfig(patch))
 
   // ==================== Vault Insights, Cross-Note Tasks & Custom Templates ====================
   handle('insights:get', (_e, days?: number) => {
@@ -3916,12 +4217,16 @@ function registerIpcHandlers(): void {
   })
 
   handle('tasks:toggle', async (_e, noteId: string, lineIndex: number) => {
-    const updated = await runDbWrite(() => requireDb().toggleNoteTaskLine(noteId, lineIndex))
+    const updated = await runDbWrite(() => {
+      const db = requireDb()
+      assertNoteUnlocked(db, noteId)
+      return db.toggleNoteTaskLine(noteId, lineIndex)
+    })
     if (updated) {
       activeSync?.notifyLocalChange()
       sendToAllWindows('vault:reloaded', { changedNoteIds: [updated.id], localSource: true })
     }
-    return updated
+    return redactNoteIfLocked(updated)
   })
 
   handle('templates:list-custom', () => {
@@ -4196,6 +4501,106 @@ function registerIpcHandlers(): void {
   })
 
   // Independent Standalone Plugin Windows (never wake mainWindow)
+  const jsonDraftPath = path.join(app.getPath('userData'), 'json-workbench-draft.json')
+  handle('plugins:read-json-draft', async () => {
+    await jsonDraftWrite
+    try {
+      return await fs.promises.readFile(jsonDraftPath, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  })
+  handle('plugins:write-json-draft', (_e, contents: string | null) => {
+    const write = jsonDraftWrite.then(async () => {
+      if (contents === null) {
+        await fs.promises.rm(jsonDraftPath, { force: true })
+        return
+      }
+      if (typeof contents !== 'string') throw new Error('JSON 草稿格式无效')
+      const tempPath = `${jsonDraftPath}.${process.pid}.tmp`
+      try {
+        await fs.promises.writeFile(tempPath, contents, { encoding: 'utf8', mode: 0o600 })
+        await fs.promises.rename(tempPath, jsonDraftPath)
+      } catch (error) {
+        await fs.promises.rm(tempPath, { force: true }).catch(() => undefined)
+        throw error
+      }
+    })
+    jsonDraftWrite = write.catch(() => undefined)
+    return write
+  })
+  const requireWorkbench = (sender: Electron.WebContents, ids: string[]) => {
+    const entry = findStandalonePluginEntryBySender(sender)
+    if (!entry || entry.hidden || !ids.includes(entry.pluginId)) throw new Error('此工具当前不可用')
+  }
+  const runWorkbenchJob = async <T>(sender: Electron.WebContents, ids: string[], work: (signal: AbortSignal) => Promise<T>) => {
+    requireWorkbench(sender, ids)
+    cancelWorkbenchJob(sender.id)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(new Error('操作超时')), 60_000)
+    workbenchJobs.set(sender.id, controller)
+    try {
+      return await work(controller.signal)
+    } finally {
+      clearTimeout(timeout)
+      if (workbenchJobs.get(sender.id) === controller) workbenchJobs.delete(sender.id)
+    }
+  }
+  handle('workbench:request', (e, input: ApiWorkbenchRequest) =>
+    runWorkbenchJob(e.sender, ['builtin.api-client'], async (signal) => {
+      const { sendWorkbenchRequest } = await import('./plugins/workbenchService')
+      return sendWorkbenchRequest(input, signal)
+    })
+  )
+  handle('workbench:ocr', (e, dataUrl: string, language: 'auto' | 'zh' | 'en') =>
+    runWorkbenchJob(e.sender, ['builtin.ocr-tool'], async (signal) => {
+      const { recognizeWorkbenchImage } = await import('./plugins/workbenchService')
+      return recognizeWorkbenchImage(dataUrl, language, app.getAppPath(), app.isPackaged ? process.resourcesPath : null, signal)
+    })
+  )
+  handle('workbench:cancel', (e) => {
+    cancelWorkbenchJob(e.sender.id)
+  })
+  handle('workbench:read-clipboard', async (e, imageOnly = false): Promise<ClipboardWorkbenchItem | null> => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.ocr-tool', 'builtin.qr-tool'])
+    if (!imageOnly) {
+      const text = await clipboard.readText()
+      if (text && text.length <= 250_000) return { kind: 'text', value: text }
+    }
+    let image: Electron.NativeImage | undefined
+    for (const item of await clipboard.read()) {
+      const type = item.types.find((value) => value === 'image/png') ?? item.types.find((value) => value.startsWith('image/'))
+      if (!type) continue
+      const blob = await item.getType(type)
+      if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
+      image = nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()))
+      if (!image.isEmpty()) break
+    }
+    if (!image || image.isEmpty()) return null
+    const size = image.getSize()
+    const maxDimension = imageOnly ? 3200 : 1800
+    if (Math.max(size.width, size.height) > maxDimension) {
+      const scale = maxDimension / Math.max(size.width, size.height)
+      image = image.resize({ width: Math.max(1, Math.round(size.width * scale)), height: Math.max(1, Math.round(size.height * scale)) })
+    }
+    let data = image.toPNG()
+    if (data.length > 1_000_000 && !imageOnly) {
+      const dimensions = image.getSize()
+      const scale = Math.min(1, 900 / Math.max(dimensions.width, dimensions.height))
+      data = image.resize({ width: Math.max(1, Math.round(dimensions.width * scale)), height: Math.max(1, Math.round(dimensions.height * scale)) }).toPNG()
+    }
+    if (data.length > (imageOnly ? 10 * 1024 * 1024 : 1_300_000)) return null
+    return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64') }
+  })
+  handle('workbench:write-image', async (e, dataUrl: string) => {
+    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.qr-tool'])
+    if (typeof dataUrl !== 'string' || dataUrl.length > 4 * 1024 * 1024 || !/^data:image\/png;base64,/.test(dataUrl)) throw new Error('图片格式无效')
+    const image = nativeImage.createFromDataURL(dataUrl)
+    if (image.isEmpty()) throw new Error('图片为空')
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+    return true
+  })
   handle('plugin-window:open', (_e, pluginId: string) => openStandalonePluginWindow(pluginId))
   handle('plugin-window:set-pinned', (e, pinned: boolean) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
@@ -4229,8 +4634,19 @@ function registerIpcHandlers(): void {
   handle('plugin-window:close', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry) return false
-    destroyStandalonePluginWindow(entry)
+    hideStandalonePluginWindow(entry)
     return true
+  })
+  handle('plugin-window:get-init-state', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return null
+    entry.standbyMounted = true
+    const editPayload = entry.pendingEditPayload
+    entry.pendingEditPayload = null
+    return {
+      pluginId: entry.pluginId,
+      editPayload
+    }
   })
   handle('plugin-window:consume-edit-payload', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
@@ -4241,14 +4657,15 @@ function registerIpcHandlers(): void {
   })
   ipcMain.on('plugin-window:ready', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry || entry.win.isDestroyed()) return
+    if (!entry || entry.hidden || entry.win.isDestroyed()) return
     entry.contentPainted = true
     revealStandalonePluginWindowIfReady(entry)
+    deliverStandalonePluginEdit(entry)
   })
   ipcMain.on('widget:ready', (e) => {
     if (!widgetWindow || widgetWindow.isDestroyed() || widgetWindow.webContents.id !== e.sender.id) return
     widgetContentPainted = true
-    revealWidgetWindowIfReady()
+    if (!widgetRevealed) revealWidgetWindowIfReady()
   })
   ipcMain.on('alert:ready', (e) => {
     if (!alertWindow || alertWindow.isDestroyed() || alertWindow.webContents.id !== e.sender.id) return
@@ -4274,18 +4691,24 @@ function registerIpcHandlers(): void {
     if (nextId === entry.pluginId) return { ok: true }
     const existing = standalonePluginWindows.get(nextId)
     if (existing && existing !== entry && !existing.win.isDestroyed()) {
-      showStandalonePluginWindowOnActiveSpace(existing, true)
+      existing.openedFromBackground = entry.openedFromBackground
+      resumeStandalonePluginWindow(existing)
       return { ok: true, redirected: true }
     }
+    cancelWorkbenchJob(e.sender.id)
     standalonePluginWindows.delete(entry.pluginId)
     entry.pluginId = nextId
     entry.label = resolveStandalonePluginLabel(nextId)
     standalonePluginWindows.set(nextId, entry)
     entry.win.setTitle(`${entry.label} — MarkVault`)
+    if (entry.hidden) {
+      showStandalonePluginWindowOnActiveSpace(entry, false)
+    }
     return { ok: true }
   })
   handle('plugin-window:insert-to-main', (_e, markdown: string) => {
     if (!activeDb || !markdown) return false
+    clearStandalonePluginBackgroundFlags()
     const win = ensureMainWindow(true)
     if (!win || win.isDestroyed()) return false
     win.webContents.send('screenshot:insert-markdown', markdown)
@@ -4383,7 +4806,7 @@ function registerIpcHandlers(): void {
     screenshotService?.setStateSubscribed(active, e.sender.id)
     // Pre-warm standby capture overlay on-demand when entering the screenshot workbench,
     // avoiding an unused ~85 MB Renderer process during normal note-taking startup.
-    if (active && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
+    if (active && configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
       screenshotService?.prewarmCaptureOverlay()
     }
   })
@@ -4443,6 +4866,8 @@ app.whenReady().then(async () => {
     userDataDir: app.getPath('userData'),
     preloadPath: path.join(__dirname, '../preload/index.js'),
     getRendererEntryUrl: () => rendererEntryUrl,
+    getTheme: () => configStore.getAppConfig().theme,
+    getMemoryPolicy: () => configStore.getMemoryPolicy(),
     getMainWindow: () => mainWindow,
     ensureMainWindow: (focus = true) => {
       ensureMainWindow(focus)
@@ -4557,7 +4982,16 @@ app.whenReady().then(async () => {
       for (const entry of standalonePluginWindows.values()) {
         if (!entry.win.isDestroyed()) {
           const pid = entry.win.webContents.getOSProcessId()
-          if (pid > 0) roles.set(pid, `独立插件：${entry.label}`)
+          if (pid > 0) {
+            roles.set(
+              pid,
+              entry.pluginId === WARM_STANDBY_PLUGIN_ID
+                ? '插件快速启动常驻'
+                : entry.hidden
+                  ? `独立插件（待命）：${entry.label}`
+                  : `独立插件：${entry.label}`
+            )
+          }
         }
       }
     } catch {
@@ -4660,6 +5094,12 @@ app.whenReady().then(async () => {
       if (screenshotService?.destroyWarmCaptureWindow()) {
         destroyed = true
       }
+      for (const entry of Array.from(standalonePluginWindows.values())) {
+        if (entry.hidden && !entry.win.isDestroyed()) {
+          destroyStandalonePluginWindow(entry, { silent: true })
+          destroyed = true
+        }
+      }
       return destroyed
     },
     trimScreenshotHistory: (maxItems) =>
@@ -4673,7 +5113,8 @@ app.whenReady().then(async () => {
   })
   applyMemoryPolicyProfile(memoryManager.getPolicyProfile())
   memoryManager.start()
-  nativeTheme.themeSource = configStore.getAppConfig().theme
+  const initialTheme = configStore.getAppConfig().theme
+  nativeTheme.themeSource = initialTheme === 'monochrome' ? 'dark' : initialTheme
 
   // Serve active capture frame zero-copy via capture-frame://frame/<sessionId>
   protocol.handle('capture-frame', async (request) => {
@@ -4774,11 +5215,20 @@ app.whenReady().then(async () => {
 
   // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
   globalShortcutManager.registerAll()
+  if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
+  standalonePrewarmTimer = setTimeout(() => {
+    standalonePrewarmTimer = null
+    prewarmStandalonePluginStandby()
+  }, 3500)
   const repositionWidget = () => {
     screenshotService?.repositionAllPinsOnDisplayChange()
     if (!widgetWindow || widgetWindow.isDestroyed()) return
     const bounds = widgetWindow.getBounds()
-    const position = clampWidgetPosition(bounds.x, bounds.y, bounds.width, bounds.height)
+    const trayBounds = widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null
+    const position = trayBounds
+      ? computeTrayAnchorPosition(trayBounds, bounds.width, bounds.height)
+      : clampWidgetPosition(bounds.x, bounds.y, bounds.width, bounds.height)
+    if (position.x === bounds.x && position.y === bounds.y) return
     beginWidgetTransitionGuard()
     widgetWindow.setBounds({
       x: position.x,
@@ -4786,18 +5236,27 @@ app.whenReady().then(async () => {
       width: bounds.width,
       height: bounds.height
     })
-    configStore.updateWidgetBounds(position)
+    saveWidgetBounds(position)
   }
   screen.on('display-removed', repositionWidget)
   screen.on('display-metrics-changed', repositionWidget)
 
-  // System sleep / lock / wake triggers (sleep trim + auto-relock private notes + missed reminders catch-up)
+  // System sleep / lock / wake triggers (best-effort flush before auto-relocking private notes + sleep trim)
+  const flushThenRelock = (): void => {
+    if (!lockSessionUnlocked) return
+    void Promise.race([
+      requestRendererFlush().catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 400))
+    ]).finally(() => {
+      relockNoteSession()
+    })
+  }
   powerMonitor.on('suspend', () => {
-    relockNoteSession()
+    flushThenRelock()
     void memoryManager?.notifySystemSleep()
   })
   powerMonitor.on('lock-screen', () => {
-    relockNoteSession()
+    flushThenRelock()
     void memoryManager?.notifySystemSleep()
   })
   powerMonitor.on('resume', () => {
@@ -4811,21 +5270,6 @@ app.whenReady().then(async () => {
     activeReminderScheduler?.notifySystemResume()
     globalShortcutManager?.reclaimAll()
   })
-
-  // Periodic online state monitor (30s): skip polling when no remote auto-sync is configured
-  lastOnlineState = net.isOnline()
-  onlineWatcherTimer = setInterval(() => {
-    if (!activeDb || !activeSync) return
-    const cfg = configStore.getGitConfig(activeDb.paths.root)
-    if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
-    const nowOnline = net.isOnline()
-    if (nowOnline && !lastOnlineState) {
-      activeSync.notifyNetworkOnline()
-    } else if (!nowOnline && lastOnlineState) {
-      activeSync.notifyNetworkOffline()
-    }
-    lastOnlineState = nowOnline
-  }, 30_000)
 
   app.on('activate', () => {
     // Tray panel & standalone plugin windows have their own independent lifecycle
@@ -4890,6 +5334,7 @@ app.on('before-quit', (event) => {
       }
     } finally {
       clearFocusTimers()
+      await jsonDraftWrite
       if (trayClickTimer) {
         clearTimeout(trayClickTimer)
         trayClickTimer = null

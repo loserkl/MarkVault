@@ -268,11 +268,11 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             <h3 className="text-caption font-semibold text-primary">
               全局快捷键（任意应用可用）
             </h3>
-            <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-micro text-success">
+            <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-caption text-success">
               {activeCount}/{state.items.filter((i) => i.enabled).length} 已生效
             </span>
             {state.engine === 'event-tap' && (
-              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-micro text-accent">
+              <span className="rounded-full bg-accent-soft px-1.5 py-0.5 text-caption text-accent">
                 最高优先级 CGEventTap
               </span>
             )}
@@ -288,9 +288,9 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             <div key={item.id} className="flex min-h-8 items-center justify-between gap-2 py-1 text-footnote">
               <dt className="flex min-w-0 items-center gap-1.5 truncate">
                 <span className="truncate text-primary">{item.label}</span>
-                {!item.enabled && <span className="shrink-0 text-micro text-tertiary">已关</span>}
+                {!item.enabled && <span className="shrink-0 text-caption text-tertiary">已关</span>}
                 {item.enabled && !item.registered && (
-                  <span className="shrink-0 text-micro text-warning">冲突</span>
+                  <span className="shrink-0 text-caption text-warning">冲突</span>
                 )}
               </dt>
               <dd className="shrink-0">
@@ -317,7 +317,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
             </p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-micro">
+        <div className="flex flex-wrap items-center gap-1.5 text-caption">
           <span className="inline-flex items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-success">
             <CheckCircle2 size={12} strokeWidth={1.75} />
             {activeCount} 项已生效
@@ -347,15 +347,15 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                     系统最高优先级引擎（CGEventTap）
                   </span>
                   {state.engine === 'event-tap' ? (
-                    <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-micro text-success">
+                    <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-caption text-success">
                       运行中 · 高优先级
                     </span>
                   ) : state.highPriorityEnabled && !state.accessibilityTrusted ? (
-                    <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-micro text-warning">
+                    <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-caption text-warning">
                       等待辅助功能授权
                     </span>
                   ) : (
-                    <span className="rounded-full bg-elevated px-1.5 py-0.5 text-micro text-tertiary">
+                    <span className="rounded-full bg-elevated px-1.5 py-0.5 text-caption text-tertiary">
                       标准引擎
                     </span>
                   )}
@@ -493,15 +493,15 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-footnote font-medium text-primary">{item.label}</span>
                   {!item.enabled ? (
-                    <span className="rounded-full bg-subtle px-1.5 py-0.5 text-micro text-tertiary">
+                    <span className="rounded-full bg-subtle px-1.5 py-0.5 text-caption text-tertiary">
                       已关闭
                     </span>
                   ) : item.registered ? (
-                    <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-micro text-success">
+                    <span className="rounded-full bg-success-soft px-1.5 py-0.5 text-caption text-success">
                       {state.engine === 'event-tap' ? '已生效 · 最高优先级' : '已生效'}
                     </span>
                   ) : (
-                    <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-micro text-warning">
+                    <span className="rounded-full bg-warning-soft px-1.5 py-0.5 text-caption text-warning">
                       {item.error || '被占用'}
                     </span>
                   )}

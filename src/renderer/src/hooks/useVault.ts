@@ -183,11 +183,13 @@ export function useVault(vaultPath: string | null) {
       return
     }
     void refreshMetadata()
+    return () => { metaSeqRef.current++ }
   }, [vaultPath, refreshMetadata])
 
   useEffect(() => {
     if (!vaultPath) return
     void refreshNotesList()
+    return () => { listSeqRef.current++ }
   }, [vaultPath, refreshNotesList])
 
   const activeListTitle = useMemo(() => {

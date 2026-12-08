@@ -46,7 +46,8 @@ describe('Daily Journal, Quick Memos, Reminders & Zero-Polling Scheduler', () =>
       expect(reopened.note.contentMd).toBe(existingContent)
 
       const m1 = db.appendDailyMemo('买咖啡豆和牛奶', '2026-12-06')
-      const m2 = db.appendDailyMemo('下午 3 点同步项目进度', '2026-12-06')
+      const multiLineMemo = '下午 3 点同步项目进度\n\n- **15:30** 二次复核'
+      const m2 = db.appendDailyMemo(multiLineMemo, '2026-12-06')
       expect(m2.note.contentMd).toContain('## 闪念记录')
       expect(m2.note.contentMd).toContain('买咖啡豆和牛奶')
       expect(m2.note.contentMd).toContain('下午 3 点同步项目进度')
@@ -55,7 +56,7 @@ describe('Daily Journal, Quick Memos, Reminders & Zero-Polling Scheduler', () =>
       const summary = db.getDailySummary('2026-12-06')
       expect(summary.noteId).toBe(first.note.id)
       expect(summary.memos.length).toBe(2)
-      expect(summary.memos[0].text).toBe('下午 3 点同步项目进度')
+      expect(summary.memos[0].text).toBe(multiLineMemo)
       expect(summary.memos[1].text).toBe('买咖啡豆和牛奶')
     } finally {
       db.close()
@@ -106,6 +107,11 @@ describe('Daily Journal, Quick Memos, Reminders & Zero-Polling Scheduler', () =>
       // Completing a non-recurring reminder marks it done
       const done = db.toggleReminderDone(futureItem.id)
       expect(done.isDone).toBe(true)
+      expect(db.deleteReminder(done.id)).toBe(true)
+      expect(db.getReminder(done.id)).toBeNull()
+      expect(db.restoreReminder(done.id)).toBe(true)
+      expect(db.restoreReminder(done.id)).toBe(false)
+      expect(db.getReminder(done.id)).toMatchObject({ id: done.id, isDone: true, doneAt: done.doneAt })
 
       scheduler.stop()
     } finally {

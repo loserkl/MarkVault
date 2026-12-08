@@ -19,9 +19,25 @@ const MOD_ENTER_EXIT_BLOCKS = [
 ] as const
 const INNER_LIST_OR_CODE = ['listItem', 'taskItem', 'codeBlock'] as const
 
+/**
+ * Safely returns the live mounted ProseMirror EditorView, or null if the editor is
+ * missing, destroyed, or not yet mounted (preventing Tiptap v3's unmounted view proxy throws).
+ */
+export function getMountedEditorView(editor: Editor | null | undefined): Editor['view'] | null {
+  if (!editor || editor.isDestroyed) return null
+  try {
+    const view = editor.view
+    if (!view || view.isDestroyed) return null
+    if (!view.dom) return null
+    return view
+  } catch {
+    return null
+  }
+}
+
 function isComposing(editor: Editor): boolean {
   try {
-    return Boolean(editor.view?.composing)
+    return Boolean(getMountedEditorView(editor)?.composing)
   } catch {
     return false
   }
@@ -48,10 +64,15 @@ export function focusViewWithoutScroll(view: Editor['view'] | null | undefined):
   }
 }
 
+export function focusEditorWithoutScroll(editor: Editor | null | undefined): void {
+  focusViewWithoutScroll(getMountedEditorView(editor))
+}
+
 function safeEndOfTextblock(editor: Editor, dir: 'up' | 'down'): boolean | null {
   try {
-    if (editor.view && !editor.view.isDestroyed && typeof editor.view.endOfTextblock === 'function') {
-      return editor.view.endOfTextblock(dir)
+    const view = getMountedEditorView(editor)
+    if (view && typeof view.endOfTextblock === 'function') {
+      return view.endOfTextblock(dir)
     }
   } catch {
     // Headless / test environments without layout metrics fall back to logical offsets
@@ -79,8 +100,9 @@ export function findAncestorDepth(state: EditorState, names: readonly string[]):
  */
 export function continueAfterNode(editor: Editor, pos: number | undefined): boolean {
   if (editor.isDestroyed || !editor.isEditable || typeof pos !== 'number') return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const node = state.doc.nodeAt(pos)
   if (!node) return false
 
@@ -113,8 +135,9 @@ export function continueAfterNode(editor: Editor, pos: number | undefined): bool
  */
 export function insertParagraphBeforeNode(editor: Editor, pos: number): boolean {
   if (editor.isDestroyed || !editor.isEditable) return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const $before = state.doc.resolve(pos)
   const paragraph = state.schema.nodes.paragraph
   if (!$before.parent.canReplaceWith($before.index(), $before.index(), paragraph)) return false
@@ -130,8 +153,9 @@ export function insertParagraphBeforeNode(editor: Editor, pos: number): boolean 
  * second press falls through to ProseMirror's default whole-document select-all.
  */
 export function selectAncestorContentFirst(editor: Editor, depth: number): boolean {
-  const { state, view } = editor
-  if (depth <= 0 || view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (depth <= 0 || !view) return false
+  const { state } = editor
   const { $from, from, to } = state.selection
   const start = $from.start(depth)
   const end = $from.end(depth)
@@ -153,8 +177,9 @@ export function insertContainerCard(
   attrs: Record<string, unknown>
 ): boolean {
   if (editor.isDestroyed || !editor.isEditable) return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
 
   const cardType = state.schema.nodes[type]
   const paragraph = state.schema.nodes.paragraph
@@ -205,8 +230,9 @@ export function insertContainerCard(
  */
 export function focusOrAppendTrailingParagraph(editor: Editor): boolean {
   if (editor.isDestroyed || !editor.isEditable) return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
 
   const paragraph = state.schema.nodes.paragraph
   const lastChild = state.doc.lastChild
@@ -255,7 +281,9 @@ export function handleContainerEnter(editor: Editor): boolean {
  */
 export function handleCardBackspace(editor: Editor): boolean {
   if (isComposing(editor)) return false
-  const { state, view } = editor
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const { selection } = state
   if (!selection.empty) return false
 
@@ -302,7 +330,9 @@ export function handleCardBackspace(editor: Editor): boolean {
  */
 export function handleBlockquoteBackspace(editor: Editor): boolean {
   if (isComposing(editor)) return false
-  const { state, view } = editor
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const { selection } = state
   if (!selection.empty) return false
 
@@ -353,7 +383,9 @@ export function handleBlockquoteBackspace(editor: Editor): boolean {
  */
 export function handleCodeBlockEnter(editor: Editor): boolean {
   if (isComposing(editor)) return false
-  const { state, view } = editor
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const { $from, from, to } = state.selection
   if ($from.parent.type.name !== 'codeBlock') return false
 
@@ -426,7 +458,9 @@ function isAtAllAncestorBoundary(
  */
 export function handleBlockBoundaryArrow(editor: Editor, dir: 'up' | 'down'): boolean {
   if (isComposing(editor)) return false
-  const { state, view } = editor
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const { selection, doc } = state
   if (!selection.empty) return false
   const { $from } = selection
@@ -516,8 +550,9 @@ export function handleBlockBoundaryArrow(editor: Editor, dir: 'up' | 'down'): bo
  */
 export function moveCurrentBlock(editor: Editor, dir: 'up' | 'down'): boolean {
   if (isComposing(editor) || editor.isDestroyed || !editor.isEditable) return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
   const { $from } = state.selection
   if ($from.depth < 1) return false
 
@@ -571,8 +606,9 @@ export function setTableColumnAlignment(
   align: 'left' | 'center' | 'right' | null
 ): boolean {
   if (editor.isDestroyed || !editor.isEditable) return false
-  const { state, view } = editor
-  if (view.isDestroyed) return false
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  const { state } = editor
 
   const tableDepth = findAncestorDepth(state, ['table'])
   const cellDepth = findAncestorDepth(state, ['tableCell', 'tableHeader'])
@@ -848,7 +884,9 @@ export function applyScopedBlockFormat(
   action: ScopedBlockFormatAction
 ): boolean {
   if (!editor || editor.isDestroyed) return false
-  focusViewWithoutScroll(editor.view)
+  const view = getMountedEditorView(editor)
+  if (!view) return false
+  focusViewWithoutScroll(view)
   return editor
     .chain()
     .focus(null, { scrollIntoView: false })

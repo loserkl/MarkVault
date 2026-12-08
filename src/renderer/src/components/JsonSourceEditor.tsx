@@ -1,0 +1,232 @@
+import { useEffect, useImperativeHandle, useRef, type Ref } from 'react'
+import { Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { HighlightStyle, StreamLanguage, indentUnit, syntaxHighlighting } from '@codemirror/language'
+import { tags } from '@lezer/highlight'
+import { Decoration, EditorView, ViewPlugin, drawSelection, keymap, lineNumbers, placeholder, type DecorationSet, type ViewUpdate } from '@codemirror/view'
+import { getIndentString, JsonTextMatchIndex, type JsonIndent } from '../utils/jsonTool'
+
+type TextRange = { from: number; to: number }
+
+export interface JsonSourceEditorHandle {
+  focus(): void
+  selection(): TextRange & { text: string }
+  reveal(range: TextRange, focus?: boolean): void
+}
+
+interface JsonSourceEditorProps {
+  ref: Ref<JsonSourceEditorHandle>
+  value: string
+  indent: JsonIndent
+  wrapLines: boolean
+  matches: JsonTextMatchIndex
+  activeMatch: TextRange | null
+  linkedRange: TextRange | null
+  errorLine: number | null
+  onChange: (value: string) => void
+  onPasteAll: (value: string) => boolean
+  onFormat: () => void
+}
+
+const jsonLanguage = StreamLanguage.define({
+  token(stream) {
+    if (stream.eatSpace()) return null
+    if (stream.eat('"')) {
+      while (!stream.eol()) {
+        const char = stream.next()
+        if (char === '\\') stream.next()
+        else if (char === '"') break
+      }
+      return stream.match(/^\s*:/, false) ? 'propertyName' : 'string'
+    }
+    if (stream.match(/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/)) return 'number'
+    if (stream.match(/^(?:true|false|null)\b/)) return 'atom'
+    if (stream.match(/^[{}\[\],:]/)) return 'punctuation'
+    stream.next()
+    return null
+  }
+})
+
+const jsonHighlight = HighlightStyle.define([
+  { tag: tags.propertyName, color: 'var(--mv-hljs-attr)' },
+  { tag: tags.string, color: 'var(--mv-hljs-string)' },
+  { tag: tags.number, color: 'var(--mv-hljs-number)' },
+  { tag: tags.atom, color: 'var(--mv-hljs-built-in)' },
+  { tag: tags.punctuation, color: 'var(--mv-hljs-punctuation)' }
+])
+
+type Highlights = Pick<JsonSourceEditorProps, 'matches' | 'activeMatch' | 'linkedRange' | 'errorLine'>
+const noHighlights: Highlights = { matches: JsonTextMatchIndex.build('', ''), activeMatch: null, linkedRange: null, errorLine: null }
+const setHighlights = StateEffect.define<Highlights>()
+const highlightField = StateField.define<Highlights>({
+  create: () => noHighlights,
+  update(previous, transaction) {
+    let value = transaction.docChanged ? noHighlights : previous
+    for (const effect of transaction.effects) {
+      if (effect.is(setHighlights)) value = effect.value
+    }
+    return value
+  }
+})
+
+const matchMark = Decoration.mark({ class: 'mv-find-match mv-json-source-match' })
+const activeMark = Decoration.mark({ class: 'mv-find-match mv-find-match-active mv-json-source-match' })
+const linkedMark = Decoration.mark({ class: 'mv-json-source-linked' })
+const linkedActiveMark = Decoration.mark({ class: 'mv-find-match mv-find-match-active mv-json-source-match mv-json-source-linked-active' })
+const errorMark = Decoration.line({ class: 'mv-json-source-error-line' })
+
+const searchDecorations = ViewPlugin.fromClass(class {
+  decorations: DecorationSet
+
+  constructor(view: EditorView) {
+    this.decorations = this.build(view)
+  }
+
+  update(update: ViewUpdate) {
+    if (update.docChanged || update.viewportChanged ||
+        update.startState.field(highlightField) !== update.state.field(highlightField)) {
+      this.decorations = this.build(update.view)
+    }
+  }
+
+  private build(view: EditorView): DecorationSet {
+    const { matches, activeMatch, linkedRange, errorLine } = view.state.field(highlightField)
+    const ranges = []
+    const length = view.state.doc.length
+    // Only build marks that intersect the editor's actual rendered viewport.
+    for (const visible of view.visibleRanges) {
+      for (let index = matches.firstIntersecting(visible.from); index < matches.length; index++) {
+        const match = matches.at(index)!
+        if (match.from >= visible.to) break
+        if (match.from < 0 || match.to > length || match.to <= match.from) continue
+        const active = activeMatch?.from === match.from && activeMatch.to === match.to
+        const from = Math.max(match.from, visible.from)
+        const to = Math.min(match.to, visible.to)
+        if (from < to) ranges.push((active ? activeMark : matchMark).range(from, to))
+      }
+      if (linkedRange && linkedRange.from >= 0 && linkedRange.to <= length) {
+        const from = Math.max(linkedRange.from, visible.from)
+        const to = Math.min(linkedRange.to, visible.to)
+        if (from < to) ranges.push((activeMatch ? linkedMark : linkedActiveMark).range(from, to))
+      }
+    }
+    if (errorLine && errorLine <= view.state.doc.lines) {
+      ranges.push(errorMark.range(view.state.doc.line(errorLine).from))
+    }
+    return Decoration.set(ranges, true)
+  }
+}, { decorations: (plugin) => plugin.decorations })
+
+const editorTheme = EditorView.theme({
+  '&': { height: '100%', minWidth: '0', color: 'var(--mv-code-card-text)', fontSize: 'var(--mv-ui-font)' },
+  '&.cm-focused': { outline: 'none' },
+  '.cm-scroller': { overflow: 'auto', fontFamily: 'inherit', lineHeight: '22px' },
+  '.cm-content': { padding: '12px 0', caretColor: 'var(--mv-fill-accent)', minWidth: '0' },
+  '.cm-line': { padding: '0 14px' },
+  '.cm-gutters': { backgroundColor: 'var(--mv-code-card-gutter-bg)', color: 'var(--mv-code-card-gutter-text)', borderRight: '1px solid var(--mv-separator)' },
+  '.cm-lineNumbers .cm-gutterElement': { padding: '0 10px 0 8px', minWidth: '38px' },
+  '.cm-cursor': { borderLeftColor: 'var(--mv-fill-accent)' },
+  '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: 'var(--mv-cm-selection)' },
+  '.cm-placeholder': { color: 'var(--mv-text-tertiary)' }
+})
+
+export function JsonSourceEditor(props: JsonSourceEditorProps) {
+  const { value, indent, wrapLines, matches, activeMatch, linkedRange, errorLine } = props
+  const hostRef = useRef<HTMLDivElement>(null)
+  const viewRef = useRef<EditorView | null>(null)
+  const currentProps = useRef(props)
+  currentProps.current = props
+  const emittedValue = useRef(value)
+  const wrapCompartment = useRef(new Compartment())
+  const indentCompartment = useRef(new Compartment())
+
+  useImperativeHandle(props.ref, () => ({
+    focus: () => viewRef.current?.focus(),
+    selection: () => {
+      const view = viewRef.current
+      if (!view) return { from: 0, to: 0, text: '' }
+      const { from, to } = view.state.selection.main
+      return { from, to, text: view.state.sliceDoc(from, to) }
+    },
+    reveal: (range, focus = false) => {
+      const view = viewRef.current
+      if (!view) return
+      const from = Math.max(0, Math.min(range.from, view.state.doc.length))
+      const to = Math.max(from, Math.min(range.to, view.state.doc.length))
+      view.dispatch({
+        selection: { anchor: from, head: to },
+        effects: EditorView.scrollIntoView(from, { y: 'center', x: 'center' })
+      })
+      if (focus) view.focus()
+    }
+  }), [])
+
+  useEffect(() => {
+    if (!hostRef.current) return
+    const initial = currentProps.current
+    emittedValue.current = initial.value
+    const view = new EditorView({
+      parent: hostRef.current,
+      state: EditorState.create({
+        doc: initial.value,
+        extensions: [
+          EditorState.lineSeparator.of('\n'),
+          EditorView.contentAttributes.of({ 'aria-label': 'JSON 源码', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off' }),
+          lineNumbers(), drawSelection(), history(),
+          wrapCompartment.current.of(initial.wrapLines ? EditorView.lineWrapping : []),
+          indentCompartment.current.of(indentUnit.of(getIndentString(initial.indent))),
+          jsonLanguage, syntaxHighlighting(jsonHighlight), editorTheme,
+          highlightField, searchDecorations,
+          placeholder('粘贴或输入 JSON…'),
+          keymap.of([
+            { key: 'Mod-Shift-f', run: () => { currentProps.current.onFormat(); return true } },
+            indentWithTab, ...defaultKeymap, ...historyKeymap
+          ]),
+          EditorView.domEventHandlers({
+            paste(event, currentView) {
+              const pasted = event.clipboardData?.getData('text')
+              const { from, to } = currentView.state.selection.main
+              if (!pasted || (from !== 0 || to !== currentView.state.doc.length) && currentView.state.doc.toString().trim()) return false
+              return currentProps.current.onPasteAll(pasted)
+            }
+          }),
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return
+            const next = update.state.doc.toString()
+            if (next === emittedValue.current) return
+            emittedValue.current = next
+            currentProps.current.onChange(next)
+          })
+        ]
+      })
+    })
+    viewRef.current = view
+    return () => {
+      viewRef.current = null
+      view.destroy()
+    }
+  }, [])
+
+  useEffect(() => {
+    const view = viewRef.current
+    if (!view || value === emittedValue.current) return
+    emittedValue.current = value
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: value },
+      annotations: Transaction.addToHistory.of(false)
+    })
+  }, [value])
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: [
+      wrapCompartment.current.reconfigure(wrapLines ? EditorView.lineWrapping : []),
+      indentCompartment.current.reconfigure(indentUnit.of(getIndentString(indent)))
+    ] })
+  }, [indent, wrapLines])
+
+  useEffect(() => {
+    viewRef.current?.dispatch({ effects: setHighlights.of({ matches, activeMatch, linkedRange, errorLine }) })
+  }, [matches, activeMatch, linkedRange, errorLine, value])
+
+  return <div ref={hostRef} className="mv-json-source-editor flex-1 min-w-0 min-h-0 font-mono select-text" />
+}

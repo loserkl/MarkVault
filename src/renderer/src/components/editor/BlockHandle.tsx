@@ -6,6 +6,7 @@ import { Selection, TextSelection } from '@tiptap/pm/state'
 import { ArrowDown, ArrowUp, Copy, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, useToast } from '../../ui'
 import { moveSibling } from '../../utils/blockOrder'
+import { getMountedEditorView } from './blockKeymap'
 import { commitFocusedNodeViewDraft } from './nodeViewDraft'
 
 interface BlockTarget {
@@ -27,12 +28,14 @@ function findBlockElement(root: HTMLElement, target: EventTarget | null): HTMLEl
 }
 
 function targetAt(editor: Editor, target: EventTarget | null): BlockTarget | null {
-  const root = editor.view.dom
+  const view = getMountedEditorView(editor)
+  if (!view) return null
+  const root = view.dom
   const element = findBlockElement(root, target)
   if (!element) return null
   if (element.tagName === 'LI') {
     try {
-      const $pos = editor.state.doc.resolve(editor.view.posAtDOM(element, 0))
+      const $pos = editor.state.doc.resolve(view.posAtDOM(element, 0))
       for (let depth = $pos.depth; depth > 0; depth--) {
         const node = $pos.node(depth)
         if (node.type.name === 'listItem' || node.type.name === 'taskItem') {
@@ -42,7 +45,7 @@ function targetAt(editor: Editor, target: EventTarget | null): BlockTarget | nul
     } catch { return null }
   }
   try {
-    const rawPos = editor.view.posAtDOM(element, 0)
+    const rawPos = view.posAtDOM(element, 0)
     const $pos = editor.state.doc.resolve(rawPos)
     const pos = $pos.depth >= 1 ? $pos.before(1) : rawPos
     const node = editor.state.doc.nodeAt(pos)
@@ -92,9 +95,11 @@ function applyHandleTransform(
 
 export const BlockHandle = memo(function BlockHandle({
   editor,
+  editable,
   disabled
 }: {
   editor: Editor | null
+  editable: boolean
   disabled: boolean
 }) {
   const [menu, setMenu] = useState<{ block: BlockTarget; anchor: HTMLButtonElement } | null>(null)
@@ -118,17 +123,23 @@ export const BlockHandle = memo(function BlockHandle({
   }
 
   useEffect(() => {
+    if (!editable) {
+      setMenu(null)
+      hideHandle()
+      return
+    }
     if (disabled && !menuRef.current) {
       hideHandle()
     }
-  }, [disabled])
+  }, [disabled, editable])
 
   const isCurrent = (block: BlockTarget) => editor && !editor.isDestroyed &&
     editor.state.doc.nodeAt(block.pos)?.eq(block.node)
 
   const move = (source: BlockTarget, dest: BlockTarget, after: boolean) => {
-    if (!editor || !isCurrent(source) || !isCurrent(dest) || source.pos === dest.pos) return
-    const { state, view } = editor
+    const view = getMountedEditorView(editor)
+    if (!editor || !view || !isCurrent(source) || !isCurrent(dest) || source.pos === dest.pos) return
+    const { state } = editor
     const $source = state.doc.resolve(source.pos)
     const $dest = state.doc.resolve(dest.pos)
     if ($source.parent !== $dest.parent) return
@@ -149,8 +160,10 @@ export const BlockHandle = memo(function BlockHandle({
   }
 
   useEffect(() => {
-    if (!editor || !editor.isEditable) return
-    const root = editor.view.dom
+    if (!editable || !editor || editor.isDestroyed) return
+    const view = getMountedEditorView(editor)
+    if (!view) return
+    const root = view.dom
     const scrollHost = root.closest('.mv-rich-scroll')
     const syncHostRect = () => {
       if (!scrollHost) {
@@ -268,9 +281,9 @@ export const BlockHandle = memo(function BlockHandle({
       window.removeEventListener('dragend', clear)
       scrollHost?.removeEventListener('scroll', onScroll)
     }
-  }, [editor])
+  }, [editor, editable])
 
-  if (!editor || !editor.isEditable) return null
+  if (!editable || !editor || editor.isDestroyed) return null
 
   const resolveActiveBlock = (): BlockTarget | null => {
     if (menu?.block) return menu.block
@@ -279,8 +292,9 @@ export const BlockHandle = memo(function BlockHandle({
 
   const insertAfter = () => {
     const block = resolveActiveBlock()
-    if (!block || !isCurrent(block)) return
-    const { state, view } = editor
+    const view = getMountedEditorView(editor)
+    if (!view || !block || !isCurrent(block)) return
+    const { state } = editor
     const $pos = state.doc.resolve(block.pos)
     const paragraph = state.schema.nodes.paragraph.create(null, state.schema.text('/'))
     const isList = block.node.type.name === 'listItem' || block.node.type.name === 'taskItem'

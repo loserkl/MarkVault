@@ -15,8 +15,8 @@ mac:
   files:
     - 'out/**'
     - 'package.json'
-    - '!node_modules/better-sqlite3/{deps,src,binding.gyp}'
-    - '!node_modules/better-sqlite3/{deps,src}/**'
+    - '!node_modules/better-sqlite3/{bin,build,deps,src,binding.gyp}'
+    - '!node_modules/better-sqlite3/{bin,build,deps,src}/**'
     - '!node_modules/better-sqlite3/prebuilds/!(darwin-${arch}).node'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
@@ -25,6 +25,8 @@ mac:
   extraResources:
     - from: build/mac/markvault-hotkey-tap
       to: bin/markvault-hotkey-tap
+    - from: build/mac/markvault-ocr
+      to: bin/markvault-ocr
   target:
     - target: dmg
       arch:
@@ -40,13 +42,16 @@ dmg:
   format: ULFO
   artifactName: ${productName}-${version}-${arch}.${ext}
 win:
+  extraResources:
+    - from: native/windows/markvault-ocr.ps1
+      to: bin/markvault-ocr.ps1
   icon: build/icon.png
   executableName: MarkVault
   files:
     - 'out/**'
     - 'package.json'
-    - '!node_modules/better-sqlite3/{deps,src,binding.gyp}'
-    - '!node_modules/better-sqlite3/{deps,src}/**'
+    - '!node_modules/better-sqlite3/{bin,build,deps,src,binding.gyp}'
+    - '!node_modules/better-sqlite3/{bin,build,deps,src}/**'
     - '!node_modules/better-sqlite3/prebuilds/!(win32-${arch}).node'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
@@ -56,11 +61,14 @@ win:
     - target: nsis
       arch:
         - x64
+        - arm64
     - target: portable
       arch:
         - x64
+        - arm64
 nsis:
   artifactName: ${productName}-${version}-setup-${arch}.${ext}
+  buildUniversalInstaller: false
   shortcutName: MarkVault
   uninstallDisplayName: MarkVault
   createDesktopShortcut: always
@@ -68,4 +76,5 @@ nsis:
   allowToChangeInstallationDirectory: true
 portable:
   artifactName: ${productName}-${version}-portable-${arch}.${ext}
-npmRebuild: true
+  buildUniversalInstaller: false
+npmRebuild: false

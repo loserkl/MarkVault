@@ -31,6 +31,8 @@ export class GitSyncService {
   private readonly db: VaultDatabase
   private readonly getConfig: () => GitConfig
   private readonly getToken: () => string
+  private readonly offloadSnapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
+  private stopped = false
 
   constructor(params: {
     db: VaultDatabase
@@ -61,6 +63,7 @@ export class GitSyncService {
     const wantsWorker = params.useWorker ?? true
     const candidateWorker = wantsWorker ? new SyncWorkerClient() : null
     this.workerClient = candidateWorker && candidateWorker.isAvailable() ? candidateWorker : null
+    this.offloadSnapshot = params.offloadSnapshot ?? this.workerClient?.snapshot.bind(this.workerClient)
 
     const logs = this.db.listSyncLogs(1)
     const initialLastSyncedAt =
@@ -78,11 +81,7 @@ export class GitSyncService {
       requestRendererFlush: params.requestRendererFlush,
       isOnline: params.isOnline,
       staleLockMs: params.staleLockMs,
-      offloadSnapshot:
-        params.offloadSnapshot ??
-        (this.workerClient
-          ? (wPath, tPath) => this.workerClient!.snapshot(wPath, tPath)
-          : undefined),
+      offloadSnapshot: this.offloadSnapshot,
       offloadMerge:
         params.offloadMerge ??
         (this.workerClient ? (p) => this.workerClient!.merge(p) : undefined),
@@ -101,6 +100,7 @@ export class GitSyncService {
   }
 
   public startScheduler(): void {
+    this.stopped = false
     this.scheduler.start()
     void this.refreshAheadBehind().catch(() => undefined)
   }
@@ -111,8 +111,16 @@ export class GitSyncService {
   }
 
   public stopScheduler(): void {
+    this.stopped = true
     this.scheduler.stop()
     void this.workerClient?.dispose()
+  }
+
+  public async ensurePeriodicLocalBackup(): Promise<void> {
+    await this.writeGate.runWrite(() => {
+      if (this.stopped || this.db.isClosed()) return
+      return this.db.ensurePeriodicLocalBackupAsync(this.offloadSnapshot)
+    })
   }
 
   public waitForIdle(timeoutMs = 5_000): Promise<void> {

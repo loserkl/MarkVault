@@ -540,10 +540,7 @@ export class SyncPipeline {
     try {
       await this.createVerifiedSnapshot(tmpPath)
       capturedVersion = readSqliteDataVersion(tmpPath) ?? dataVer
-      // Atomic replace
-      if (fs.existsSync(db.paths.snapshotDb)) {
-        fs.unlinkSync(db.paths.snapshotDb)
-      }
+      // Replace in place so a Windows sharing violation preserves the previous snapshot.
       fs.renameSync(tmpPath, db.paths.snapshotDb)
       // Record exact snapshotted version so any concurrent edit (data_version > capturedVersion) stays pending
       db.setMeta('last_snapshot_version', String(capturedVersion))

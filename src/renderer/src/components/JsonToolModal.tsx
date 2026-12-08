@@ -14,11 +14,11 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
+  Crosshair,
   FilePlus2,
   FileText,
   Filter,
   Languages,
-  Maximize2,
   Minimize2,
   Pencil,
   Plus,
@@ -35,6 +35,7 @@ import {
 import type { InstalledPluginRecord } from '@shared/types'
 import { Button, formatShortcut, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { JsonSourceEditor, type JsonSourceEditorHandle } from './JsonSourceEditor'
 import {
   addChildAtPath,
   buildVisibleTreeRows,
@@ -46,10 +47,15 @@ import {
   deleteNodeAtPath,
   duplicateJsonTab,
   escapeJsonString,
+  findJsonPathAtOffset,
+  findJsonTextMatches,
   formatByteSize,
   formatJson,
   getIndentString,
   getQuickJsonStatus,
+  getJsonSourceRanges,
+  getJsonTreeMatches,
+  JsonTextMatchIndex,
   hydrateJsonTabs,
   MAX_JSON_WORKBENCH_TABS,
   minifyJson,
@@ -65,6 +71,7 @@ import {
   unicodeDecodeJson,
   type JsonIndent,
   type JsonPathSegment,
+  type JsonTextMatch,
   type JsonValueType,
   type JsonWorkbenchTab,
   type VisibleJsonTreeRow
@@ -94,8 +101,9 @@ const LAYOUT_STORAGE_KEY = 'mv:jsonTool:layout'
 const SPLIT_RATIO_STORAGE_KEY = 'mv:jsonTool:splitRatio'
 const WRAP_STORAGE_KEY = 'mv:jsonTool:wrapLines'
 const MAX_PERSIST_CHARS = 512 * 1024
+const DISK_DRAFT_KEY = 'mv:jsonTool:diskDraft'
 const TREE_RENDER_PAGE_SIZE = 400
-const MAX_GUTTER_LINES = 20000
+const NO_TEXT_MATCHES = JsonTextMatchIndex.build('', '')
 
 const SAMPLE_JSON = `{
   "code": 200,
@@ -125,22 +133,30 @@ const SAMPLE_JSON = `{
   }
 }`
 
-function highlightMatch(text: string, query: string): React.ReactNode {
-  const q = query.trim()
-  if (!q) return text
-  const lower = text.toLowerCase()
-  const needle = q.toLowerCase()
-  const idx = lower.indexOf(needle)
-  if (idx < 0) return text
-  return (
-    <>
-      {text.slice(0, idx)}
-      <mark className="bg-warning-soft text-primary rounded-xs px-0.5 font-medium">
-        {text.slice(idx, idx + q.length)}
-      </mark>
-      {text.slice(idx + q.length)}
-    </>
-  )
+function highlightMatch(text: string, query: string, active = false, preview = false): React.ReactNode {
+  const needle = query.trim()
+  let content = text
+  let before = ''
+  let after = ''
+  if (preview && text.length > 240) {
+    const first = needle ? findJsonTextMatches(text, needle, false, 1)[0] : undefined
+    const start = Math.max(0, (first?.from ?? 0) - 12)
+    const end = Math.min(text.length, Math.max(start + 180, (first?.to ?? 0) + 60))
+    content = text.slice(start, end)
+    before = start > 0 ? '…' : ''
+    after = end < text.length ? '…' : ''
+  }
+  const matches = findJsonTextMatches(content, needle)
+  if (!matches.length) return `${before}${content}${after}`
+  const fragments: React.ReactNode[] = [before]
+  let offset = 0
+  for (const match of matches) {
+    fragments.push(content.slice(offset, match.from))
+    fragments.push(<mark key={match.from} className={`mv-find-match${active ? ' mv-find-match-active' : ''}`}>{content.slice(match.from, match.to)}</mark>)
+    offset = match.to
+  }
+  fragments.push(content.slice(offset), after)
+  return fragments
 }
 
 function getTypeBadgeStyle(type: JsonValueType): { label: string; cls: string } {
@@ -163,7 +179,48 @@ function getTypeBadgeStyle(type: JsonValueType): { label: string; cls: string } 
   }
 }
 
-export const JsonToolModal: React.FC<JsonToolModalProps> = ({
+type JsonTabState = ReturnType<typeof hydrateJsonTabs>
+
+function readLocalDraft() {
+  try {
+    return {
+      needsDisk: localStorage.getItem(DISK_DRAFT_KEY) === '1',
+      state: hydrateJsonTabs(localStorage.getItem(TABS_STORAGE_KEY), localStorage.getItem(DRAFT_STORAGE_KEY))
+    }
+  } catch {
+    return { needsDisk: false, state: hydrateJsonTabs(null, null) }
+  }
+}
+
+export const JsonToolModal: React.FC<JsonToolModalProps> = (props) => {
+  const [local] = useState(readLocalDraft)
+  const [initialTabs, setInitialTabs] = useState<JsonTabState | null>(local.needsDisk ? null : local.state)
+  const notifyRef = useRef(props.onToast)
+  notifyRef.current = props.onToast
+  useEffect(() => {
+    if (!local.needsDisk) return
+    let live = true
+    void window.api.readJsonWorkbenchDraft().then((saved) => {
+      if (live) setInitialTabs(saved ? hydrateJsonTabs(saved) : local.state)
+    }).catch(() => {
+      if (!live) return
+      setInitialTabs(local.state)
+      notifyRef.current?.('读取大型 JSON 草稿失败', 'error')
+    })
+    return () => { live = false }
+  }, [local])
+
+  if (!initialTabs) {
+    return (
+      <PluginSheet pluginId="builtin.json-workbench" title="JSON 工具" open={props.open} onClose={props.onClose}>
+        <p role="status" className="m-auto text-secondary">正在读取 JSON 草稿…</p>
+      </PluginSheet>
+    )
+  }
+  return <JsonWorkbench {...props} initialTabs={initialTabs} />
+}
+
+const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }> = ({
   open,
   initialText,
   plugins,
@@ -175,21 +232,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   onInsertToNote,
   onReplaceSelection,
   onCreateNoteWithJson,
-  onToast
+  onToast,
+  initialTabs
 }) => {
-  const [tabState, setTabState] = useState<{
-    tabs: JsonWorkbenchTab[]
-    activeTabId: string
-  }>(() => {
-    try {
-      return hydrateJsonTabs(
-        localStorage.getItem(TABS_STORAGE_KEY),
-        localStorage.getItem(DRAFT_STORAGE_KEY)
-      )
-    } catch {
-      return hydrateJsonTabs(null, null)
-    }
-  })
+  const [tabState, setTabState] = useState<JsonTabState>(initialTabs)
 
   const { tabs, activeTabId } = tabState
   const activeTab = useMemo(
@@ -298,8 +344,13 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   const [draggingSplit, setDraggingSplit] = useState(false)
   const [sourceFindOpen, setSourceFindOpen] = useState(false)
   const [sourceFindQuery, setSourceFindQuery] = useState('')
-  const [sourceFindIdx, setSourceFindIdx] = useState(0)
-  const [renderLimit, setRenderLimit] = useState<number>(TREE_RENDER_PAGE_SIZE)
+  const [sourceFindIdx, setSourceFindIdx] = useState(-1)
+  const [sourceCaseSensitive, setSourceCaseSensitive] = useState(false)
+  const [treePageStart, setTreePageStart] = useState(0)
+  const [treePageTarget, setTreePageTarget] = useState<string | null>(null)
+  const [treeTargetId, setTreeTargetId] = useState<string | null>(null)
+  const [linkedSource, setLinkedSource] = useState<{ text: string; tabId: string; range: JsonTextMatch } | null>(null)
+  const [sourceReveal, setSourceReveal] = useState<{ range: JsonTextMatch; focus: boolean } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [renamingTab, setRenamingTab] = useState<{ id: string; draft: string } | null>(null)
   const [tabCtxMenu, setTabCtxMenu] = useState<{
@@ -322,10 +373,12 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     valueDraft: string
   } | null>(null)
 
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const gutterRef = useRef<HTMLDivElement | null>(null)
+  const sourceEditorRef = useRef<JsonSourceEditorHandle | null>(null)
+  const focusNewSourceTab = useRef(false)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const sourceFindInputRef = useRef<HTMLInputElement | null>(null)
+  const treeFindInputRef = useRef<HTMLInputElement | null>(null)
+  const treeScrollRef = useRef<HTMLDivElement | null>(null)
   const activeTabBtnRef = useRef<HTMLDivElement | null>(null)
   const lastInitialTextRef = useRef<string | null | undefined>(undefined)
   const copyTimerRef = useRef<number | null>(null)
@@ -358,8 +411,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   useEffect(() => {
     if (!open) return
     activeTabBtnRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    if (textareaRef.current) textareaRef.current.scrollTop = 0
-    if (gutterRef.current) gutterRef.current.scrollTop = 0
+    if (focusNewSourceTab.current) {
+      focusNewSourceTab.current = false
+      sourceEditorRef.current?.focus()
+    }
   }, [open, activeTabId, tabs.length])
 
   // Reset initialText tracker when modal closes so reopening the same code block works cleanly
@@ -399,14 +454,34 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   }, [open, initialText, indent])
 
   // Debounced persist of all tabs to localStorage (+ immediate flush on close/unmount)
-  const persistTabsNow = useCallback((state: { tabs: JsonWorkbenchTab[]; activeTabId: string }) => {
+  const lastSaved = useRef(initialTabs)
+  const persistTabsNow = useCallback((state: JsonTabState) => {
+    const previous = lastSaved.current
+    if (previous.activeTabId === state.activeTabId && previous.tabs.length === state.tabs.length &&
+      state.tabs.every((tab, i) => tab.id === previous.tabs[i].id && tab.title === previous.tabs[i].title &&
+        tab.rawText === previous.tabs[i].rawText)) return
+
+    const useDisk = state.tabs.reduce((total, tab) => total + tab.rawText.length, 0) > MAX_PERSIST_CHARS
     try {
-      const serialized = serializeJsonTabs(state.tabs, state.activeTabId, MAX_PERSIST_CHARS)
-      localStorage.setItem(TABS_STORAGE_KEY, serialized)
+      if (useDisk) {
+        localStorage.setItem(DISK_DRAFT_KEY, '1')
+        void window.api.writeJsonWorkbenchDraft(serializeJsonTabs(state.tabs, state.activeTabId, Infinity))
+          .catch(() => {
+            if (lastSaved.current === state) lastSaved.current = previous
+            notify('保存大型 JSON 草稿失败', 'error')
+          })
+      } else {
+        localStorage.setItem(TABS_STORAGE_KEY, serializeJsonTabs(state.tabs, state.activeTabId, MAX_PERSIST_CHARS))
+        if (localStorage.getItem(DISK_DRAFT_KEY) === '1') {
+          localStorage.removeItem(DISK_DRAFT_KEY)
+          void window.api.writeJsonWorkbenchDraft(null).catch(() => undefined)
+        }
+      }
+      lastSaved.current = state
     } catch {
-      // ignore storage quota errors
+      notify('保存 JSON 草稿失败', 'error')
     }
-  }, [])
+  }, [notify])
 
   useEffect(() => {
     const timer = window.setTimeout(() => persistTabsNow(tabState), 180)
@@ -472,55 +547,126 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     }
   }, [draggingSplit])
 
-  // Source-pane case-insensitive match offsets for ⌘F quick search
+  const deferredRawText = useDeferredValue(rawText, '')
+  const parsed = useMemo(() => parseJsonWithDiagnostics(deferredRawText), [deferredRawText])
+  const deferredSourceQuery = useDeferredValue(sourceFindQuery)
+  const sourceSearchReady = deferredRawText === rawText && deferredSourceQuery === sourceFindQuery
   const sourceFindMatches = useMemo(() => {
-    const q = sourceFindQuery.trim()
-    if (!sourceFindOpen || !q || !rawText) return [] as number[]
-    const hay = rawText.toLowerCase()
-    const needle = q.toLowerCase()
-    const offsets: number[] = []
-    let pos = 0
-    while (offsets.length < 2000) {
-      const idx = hay.indexOf(needle, pos)
-      if (idx < 0) break
-      offsets.push(idx)
-      pos = idx + Math.max(1, needle.length)
-    }
-    return offsets
-  }, [sourceFindOpen, sourceFindQuery, rawText])
+    if (!sourceFindOpen || !sourceSearchReady || !sourceFindQuery) return NO_TEXT_MATCHES
+    return JsonTextMatchIndex.build(rawText, sourceFindQuery, sourceCaseSensitive)
+  }, [sourceFindOpen, sourceSearchReady, sourceFindQuery, sourceCaseSensitive, rawText])
+  const sourceActiveMatch = useMemo(() => sourceFindMatches.at(sourceFindIdx) ?? null, [sourceFindMatches, sourceFindIdx])
+  const sourceSearchKey = `${activeTabId}\u0000${sourceCaseSensitive}\u0000${sourceFindQuery}`
+  const previousSourceSearch = useRef('')
+  const sourceRangeIndex = useRef<{ text: string; ranges: ReturnType<typeof getJsonSourceRanges> } | null>(null)
 
-  const jumpToSourceMatch = useCallback(
-    (index: number, keepFindFocus = true) => {
-      if (sourceFindMatches.length === 0) return
-      const wrapped = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
-      setSourceFindIdx(wrapped)
-      const offset = sourceFindMatches[wrapped]
-      const len = sourceFindQuery.trim().length
-      requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (!el) return
-        el.focus({ preventScroll: true })
-        el.setSelectionRange(offset, offset + len)
-        let linesBefore = 0
-        for (let i = 0; i < offset; i++) {
-          if (rawText.charCodeAt(i) === 10) linesBefore++
-        }
-        el.scrollTop = Math.max(0, (linesBefore - 4) * 22)
-        if (gutterRef.current) gutterRef.current.scrollTop = el.scrollTop
-        if (keepFindFocus) {
-          sourceFindInputRef.current?.focus({ preventScroll: true })
-        }
-      })
-    },
-    [sourceFindMatches, sourceFindQuery, rawText]
-  )
+  // Build the source position index only when the user navigates between the two panes.
+  const readSourceRanges = useCallback(() => {
+    if (!parsed.ok || deferredRawText !== rawText) return null
+    if (sourceRangeIndex.current?.text !== rawText) {
+      sourceRangeIndex.current = { text: rawText, ranges: getJsonSourceRanges(rawText) }
+    }
+    return sourceRangeIndex.current.ranges
+  }, [parsed.ok, deferredRawText, rawText])
 
   useEffect(() => {
-    setSourceFindIdx(0)
-  }, [sourceFindQuery, activeTabId])
+    sourceRangeIndex.current = null
+    setLinkedSource(null)
+  }, [activeTabId, rawText])
 
-  const deferredRawText = useDeferredValue(rawText)
-  const parsed = useMemo(() => parseJsonWithDiagnostics(deferredRawText), [deferredRawText])
+  const showTreeNode = useCallback((id: string) => {
+    const ranges = readSourceRanges()
+    if (!ranges?.has(id)) return
+    setCollapsedIds((ids) => {
+      const expanded = new Set(ids)
+      for (let parentId = ranges.get(id)?.parentId; parentId; parentId = ranges.get(parentId)?.parentId) {
+        expanded.delete(parentId)
+      }
+      return expanded
+    })
+    setSelectedNodeId(id)
+    setTreePageTarget(id)
+    setTreeTargetId(id)
+  }, [readSourceRanges, setCollapsedIds, setSelectedNodeId])
+
+  const locateTreeFromSource = useCallback((offset?: number) => {
+    if (!parsed.ok || deferredRawText !== rawText) {
+      notify('请先修复 JSON 语法错误', 'info')
+      return
+    }
+    const ranges = readSourceRanges()
+    const position = offset ?? sourceEditorRef.current?.selection().from ?? 0
+    const id = ranges ? findJsonPathAtOffset(ranges, position) : null
+    if (!id) return
+    if (layout === 'code') setLayout('split')
+    setTreeSearch('')
+    showTreeNode(id)
+  }, [parsed.ok, deferredRawText, rawText, layout, notify, readSourceRanges, setTreeSearch, showTreeNode])
+
+  const jumpToSourceMatch = useCallback((index: number) => {
+    if (!sourceFindMatches.length) return
+    const wrapped = ((index % sourceFindMatches.length) + sourceFindMatches.length) % sourceFindMatches.length
+    const match = sourceFindMatches.at(wrapped)!
+    setSourceFindIdx(wrapped)
+    setLinkedSource(null)
+    setSourceReveal({ range: match, focus: false })
+    if (layout === 'split' && !treeSearch.trim()) {
+      const ranges = readSourceRanges()
+      const id = ranges ? findJsonPathAtOffset(ranges, match.from) : null
+      if (id) showTreeNode(id)
+    }
+  }, [sourceFindMatches, layout, treeSearch, readSourceRanges, showTreeNode])
+
+  useEffect(() => {
+    if (!sourceFindOpen) {
+      previousSourceSearch.current = ''
+      return
+    }
+    if (!sourceSearchReady) return
+    if (previousSourceSearch.current !== sourceSearchKey) {
+      previousSourceSearch.current = sourceSearchKey
+      if (sourceFindMatches.length) jumpToSourceMatch(0)
+      else setSourceFindIdx(-1)
+      return
+    }
+    setSourceFindIdx((index) => sourceFindMatches.length ? Math.max(0, Math.min(index, sourceFindMatches.length - 1)) : -1)
+  }, [sourceFindOpen, sourceSearchReady, sourceSearchKey, sourceFindMatches, jumpToSourceMatch])
+
+  useEffect(() => {
+    if (!sourceReveal || layout === 'tree') return
+    sourceEditorRef.current?.reveal(sourceReveal.range, sourceReveal.focus)
+    setSourceReveal(null)
+  }, [sourceReveal, layout])
+
+  useEffect(() => {
+    if (sourceFindOpen && layout !== 'tree') sourceFindInputRef.current?.focus()
+  }, [sourceFindOpen, layout])
+
+  const previousWrapLines = useRef(wrapLines)
+  useEffect(() => {
+    const changed = previousWrapLines.current !== wrapLines
+    previousWrapLines.current = wrapLines
+    if (changed && sourceFindOpen && sourceActiveMatch && layout !== 'tree') {
+      sourceEditorRef.current?.reveal(sourceActiveMatch)
+    }
+  }, [wrapLines, sourceFindOpen, sourceActiveMatch, layout])
+
+  const openSourceFind = useCallback(() => {
+    const selected = sourceEditorRef.current?.selection().text ?? ''
+    if (selected && selected.length <= 256 && !selected.includes('\n') &&
+      (!sourceFindOpen || document.activeElement?.closest('.mv-json-source-editor'))) {
+      setSourceFindQuery(selected)
+    }
+    setSourceFindOpen(true)
+    sourceFindInputRef.current?.focus()
+    sourceFindInputRef.current?.select()
+  }, [sourceFindOpen])
+
+  const closeSourceFind = useCallback(() => {
+    setSourceFindOpen(false)
+    setLinkedSource(null)
+    sourceEditorRef.current?.focus()
+  }, [])
 
   // Cached per-tab validation status so typing in the active tab never re-parses inactive tabs
   const tabStatusById = useMemo(() => {
@@ -541,12 +687,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           cache.set(tab.id, { text: tab.rawText, status })
           result.set(tab.id, status)
         } else {
-          // Deferred parse hasn't caught up with latest rawText yet: avoid poisoning cache with stale status
-          const cached = cache.get(tab.id)
-          result.set(
-            tab.id,
-            cached && cached.text === tab.rawText ? cached.status : getQuickJsonStatus(tab.rawText)
-          )
+          result.set(tab.id, cache.get(tab.id)?.status ?? 'empty')
         }
         continue
       }
@@ -562,10 +703,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     return result
   }, [tabs, activeTab.id, deferredRawText, parsed.ok])
 
-  // Reset pagination when switching tabs or changing tree filter (not on every typed character)
   useEffect(() => {
-    setRenderLimit(TREE_RENDER_PAGE_SIZE)
-  }, [activeTabId, treeSearch, filterMatchesOnly])
+    setTreePageStart(0)
+    setTreePageTarget(null)
+    setTreeTargetId(null)
+  }, [activeTabId])
 
   const handleSelectTab = useCallback((id: string) => {
     setTabState((prev) => (prev.activeTabId === id ? prev : { ...prev, activeTabId: id }))
@@ -579,6 +721,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
       notify(`最多同时打开 ${MAX_JSON_WORKBENCH_TABS} 个 JSON 页签`, 'info')
       return
     }
+    focusNewSourceTab.current = true
     setTabState((prev) => {
       const nextTab = createJsonTab({ title: nextJsonTabTitle(prev.tabs, 'JSON') })
       return {
@@ -589,7 +732,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     setEditingNode(null)
     setAddingChild(null)
     setRenamingTab(null)
-    requestAnimationFrame(() => textareaRef.current?.focus())
   }, [notify])
 
   const handleCloseTab = useCallback((targetId: string) => {
@@ -686,17 +828,143 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [open, layout, handleCreateTab, handleCloseTab, handleSelectTab, onClose])
 
+  const deferredTreeSearch = useDeferredValue(treeSearch)
+  const treeSearchReady = deferredRawText === rawText && deferredTreeSearch === treeSearch
+  const treeMatchIndex = useMemo(() => parsed.ok && layout !== 'code'
+    ? getJsonTreeMatches(parsed.value, deferredTreeSearch)
+    : undefined, [parsed, deferredTreeSearch, layout])
+  const treeMatchIds = useMemo(() => [...(treeMatchIndex?.matchIds ?? [])], [treeMatchIndex])
+  const activeTreeMatchIndex = treeMatchIds.indexOf(selectedNodeId)
   const treeData = useMemo(() => {
-    if (!parsed.ok) {
-      return { rows: [] as VisibleJsonTreeRow[], matchIds: new Set<string>(), totalMatches: 0 }
+    if (!parsed.ok || layout === 'code') {
+      return { rows: [] as VisibleJsonTreeRow[], totalMatches: 0, hasMore: false, hasPrevious: false, startIndex: 0 }
     }
-    return buildVisibleTreeRows(parsed.value, collapsedIds, treeSearch, filterMatchesOnly)
-  }, [parsed, collapsedIds, treeSearch, filterMatchesOnly])
+    return buildVisibleTreeRows(parsed.value, collapsedIds, deferredTreeSearch, filterMatchesOnly,
+      TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex)
+  }, [parsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex])
 
   const selectedRow = useMemo(() => {
     if (treeData.rows.length === 0) return null
-    return treeData.rows.find((r) => r.id === selectedNodeId) ?? treeData.rows[0]
+    return treeData.rows.find((r) => r.id === selectedNodeId) ?? null
   }, [treeData.rows, selectedNodeId])
+
+  const revealSourceForNode = useCallback((id: string, enterSplit = false) => {
+    if (layout === 'tree' && !enterSplit) return
+    const ranges = readSourceRanges()
+    const source = ranges?.get(id)
+    if (!source) return
+    const { from, to, keyFrom, keyTo } = source
+    const container = rawText[from] === '{' || rawText[from] === '['
+    const needle = treeSearch.trim()
+    let range: JsonTextMatch = { from, to: container ? from + 1 : to }
+    if (needle && !container) {
+      const match = findJsonTextMatches(rawText.slice(from, to), needle, false, 1)[0]
+      if (match) range = { from: from + match.from, to: from + match.to }
+      else if (keyFrom !== undefined && keyTo !== undefined) range = { from: keyFrom, to: keyTo }
+    } else if (keyFrom !== undefined && keyTo !== undefined) {
+      range = { from: keyFrom, to: keyTo }
+    }
+    if (layout === 'tree') setLayout('split')
+    setLinkedSource({ text: rawText, tabId: activeTabId, range })
+    setSourceReveal({ range, focus: false })
+  }, [layout, readSourceRanges, rawText, treeSearch, activeTabId])
+
+  const jumpToTreeMatch = useCallback((index: number) => {
+    if (!treeSearchReady || !treeMatchIds.length) return
+    const wrapped = ((index % treeMatchIds.length) + treeMatchIds.length) % treeMatchIds.length
+    const id = treeMatchIds[wrapped]
+    setSelectedNodeId(id)
+    if (!treeData.rows.some((row) => row.id === id)) {
+      setTreePageStart(treeData.startIndex)
+      setTreePageTarget(id)
+    }
+    setTreeTargetId(id)
+    revealSourceForNode(id)
+  }, [treeSearchReady, treeMatchIds, setSelectedNodeId, revealSourceForNode, treeData.rows, treeData.startIndex])
+
+  const previousTreeSearch = useRef('')
+  useEffect(() => {
+    if (!treeSearchReady || layout === 'code') return
+    const key = `${activeTabId}\u0000${treeSearch}`
+    if (previousTreeSearch.current === key) return
+    previousTreeSearch.current = key
+    if (treeMatchIds.length) jumpToTreeMatch(0)
+  }, [activeTabId, treeSearch, treeSearchReady, treeMatchIds, layout, jumpToTreeMatch])
+
+  useEffect(() => {
+    if (!treeTargetId) return
+    const scroller = treeScrollRef.current
+    if (!scroller) return
+    const row = Array.from(scroller.querySelectorAll<HTMLElement>('[data-json-node-id]'))
+      .find((element) => element.dataset.jsonNodeId === treeTargetId)
+    if (!row) return
+    const frame = requestAnimationFrame(() => {
+      const view = scroller.getBoundingClientRect()
+      const bounds = row.getBoundingClientRect()
+      if (bounds.top < view.top || bounds.bottom > view.bottom) {
+        scroller.scrollTop += bounds.top - view.top - (scroller.clientHeight - bounds.height) / 2
+      }
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [treeTargetId, treeData.rows])
+
+  const updateTreeSearch = useCallback((query: string) => {
+    setTreePageStart(0)
+    setTreePageTarget(null)
+    setTreeTargetId(null)
+    if (!treeSearch.trim() && query.trim()) setFilterMatchesOnly(true)
+    setTreeSearch(query)
+  }, [treeSearch, setFilterMatchesOnly, setTreeSearch])
+
+  const changeTreePage = (direction: -1 | 1) => {
+    setTreePageTarget(null)
+    setTreeTargetId(null)
+    setTreePageStart(Math.max(0, treeData.startIndex + direction * TREE_RENDER_PAGE_SIZE))
+    treeScrollRef.current?.scrollTo({ top: 0 })
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const handleMatchKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.altKey) return
+      if (event.key === 'Escape' && sourceFindOpen &&
+          (sourceFindInputRef.current === document.activeElement || document.activeElement?.closest('.mv-json-source-editor'))) {
+        event.preventDefault()
+        event.stopPropagation()
+        closeSourceFind()
+        return
+      }
+      const nextMatch = event.key === 'F3' || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'g')
+      const treeFocused = layout === 'tree' || treeFindInputRef.current === document.activeElement ||
+        Boolean(treeScrollRef.current?.contains(document.activeElement))
+      const openFind = (event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'f'
+      if (openFind) {
+        event.preventDefault()
+        event.stopPropagation()
+        if (treeFocused) {
+          treeFindInputRef.current?.focus()
+          treeFindInputRef.current?.select()
+        } else {
+          openSourceFind()
+        }
+        return
+      }
+      if (!nextMatch) return
+      event.preventDefault()
+      event.stopPropagation()
+      const delta = event.shiftKey ? -1 : 1
+      if (treeFocused) {
+        if (treeMatchIds.length) jumpToTreeMatch(activeTreeMatchIndex < 0 ? (delta < 0 ? -1 : 0) : activeTreeMatchIndex + delta)
+        else treeFindInputRef.current?.focus()
+      } else if (sourceFindOpen) {
+        jumpToSourceMatch(sourceFindIdx < 0 ? (delta < 0 ? -1 : 0) : sourceFindIdx + delta)
+      } else {
+        openSourceFind()
+      }
+    }
+    window.addEventListener('keydown', handleMatchKey, true)
+    return () => window.removeEventListener('keydown', handleMatchKey, true)
+  }, [open, layout, sourceFindOpen, sourceFindIdx, activeTreeMatchIndex, treeMatchIds.length, jumpToTreeMatch, jumpToSourceMatch, openSourceFind, closeSourceFind])
 
   const lineCount = useMemo(() => {
     if (!rawText) return 1
@@ -706,14 +974,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     }
     return count
   }, [rawText])
-
-  // Single-node memoized line number text (avoids mounting thousands of <div> elements per keystroke!)
-  const gutterLineCount = Math.min(lineCount, MAX_GUTTER_LINES)
-  const gutterNumbersText = useMemo(() => {
-    const arr = new Array<string>(gutterLineCount)
-    for (let i = 0; i < gutterLineCount; i++) arr[i] = String(i + 1)
-    return arr.join('\n')
-  }, [gutterLineCount])
 
   const pushAndSetText = useCallback(
     (next: string, collapseIfHuge = false) => {
@@ -872,24 +1132,21 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
   const jumpToErrorLine = useCallback(() => {
     if (parsed.ok) return
     if (layout === 'tree') setLayout('split')
-    requestAnimationFrame(() => {
-      const el = textareaRef.current
-      if (!el) return
-      el.focus()
-      const pos = Math.max(0, Math.min(parsed.offset, rawText.length))
-      el.setSelectionRange(pos, Math.min(rawText.length, pos + 1))
-      const approxLineHeight = 22
-      el.scrollTop = Math.max(0, (parsed.line - 4) * approxLineHeight)
-    })
+    const pos = Math.max(0, Math.min(parsed.offset, rawText.length))
+    setSourceReveal({ range: { from: pos, to: Math.min(rawText.length, pos + 1) }, focus: true })
   }, [parsed, layout, rawText.length])
 
   const applyTreeMutation = useCallback(
     (nextRoot: unknown, toastMsg: string) => {
+      if (deferredRawText !== rawText) {
+        notify('正在更新节点树，请稍后再编辑', 'info')
+        return
+      }
       const nextText = JSON.stringify(nextRoot, null, getIndentString(indent))
       pushAndSetText(nextText)
       notify(toastMsg, 'success')
     },
-    [indent, pushAndSetText, notify]
+    [indent, pushAndSetText, notify, deferredRawText, rawText]
   )
 
   const toggleNodeCollapse = useCallback((id: string) => {
@@ -979,10 +1236,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     onClose()
   }, [onCreateNoteWithJson, rawText, indent, activeTab.title, onClose])
 
-  const visibleSlicedRows = useMemo(
-    () => treeData.rows.slice(0, renderLimit),
-    [treeData.rows, renderLimit]
-  )
 
   const headerExtra = (
     <div className="flex items-center gap-2">
@@ -1008,11 +1261,6 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     <PluginSheet
       pluginId="builtin.json-workbench"
       onPrimary={() => handleFormat()}
-      onFind={() => {
-        if (layout === 'tree') setLayout('split')
-        setSourceFindOpen(true)
-        requestAnimationFrame(() => { sourceFindInputRef.current?.focus(); sourceFindInputRef.current?.select() })
-      }}
       open={open}
       title="JSON 工具"
       subtitle="格式化、修复与节点树预览"
@@ -1103,10 +1351,10 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                           setRenamingTab(null)
                         }
                       }}
-                      className="w-24 h-5 px-1 rounded-sm bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
+                      className="w-24 h-6 px-1.5 rounded-sm bg-window border border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   ) : (
-                    <span className="truncate text-footnote leading-none">{tab.title}</span>
+                    <span className="truncate text-footnote">{tab.title}</span>
                   )}
 
                   {(tabs.length > 1 || tab.rawText.trim().length > 0) && !isRenaming && (
@@ -1296,7 +1544,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 danger
                 onClick={() => {
                   pushAndSetText('')
-                  setTreeSearch('')
+                  updateTreeSearch('')
                   setEditingNode(null)
                   setAddingChild(null)
                 }}
@@ -1350,7 +1598,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                 layout === 'split' ? 'shrink-0' : 'flex-1'
               }`}
             >
-              <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption text-tertiary">
+              <div className="min-h-9 shrink-0 px-3 py-1 border-b border-separator/60 flex items-center justify-between gap-1.5 flex-wrap text-caption text-tertiary">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">JSON 源码</span>
                   {parsed.ok ? (
@@ -1365,19 +1613,13 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   ) : null}
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 flex-wrap">
                   <Button variant="plain" size="sm"
                     type="button"
-                    onClick={() => {
-                      setSourceFindOpen((v) => {
-                        const next = !v
-                        if (next) {
-                          requestAnimationFrame(() => sourceFindInputRef.current?.focus())
-                        }
-                        return next
-                      })
-                    }}
+                    onClick={sourceFindOpen ? closeSourceFind : openSourceFind}
                     title={`在源码中查找 (${formatShortcut('Mod+F')})`}
+                    aria-label="在源码中查找"
+                    aria-pressed={sourceFindOpen}
                     className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       sourceFindOpen
                         ? 'bg-accent-soft text-accent font-medium'
@@ -1387,10 +1629,15 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                     <Search className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">查找</span>
                   </Button>
+                  <IconButton size="sm" label="定位到节点树" disabled={!parsed.ok || deferredRawText !== rawText}
+                    onClick={() => locateTreeFromSource()}>
+                    <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
                   <Button variant="plain" size="sm"
                     type="button"
                     onClick={() => setWrapLines((v) => !v)}
-                    title={wrapLines ? '关闭自动换行（恢复行号对齐）' : '开启长行自动换行'}
+                    title={wrapLines ? '关闭自动换行' : '开启长行自动换行'}
+                    aria-label={wrapLines ? '关闭自动换行' : '开启长行自动换行'}
                     className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-caption transition-colors ${
                       wrapLines
                         ? 'bg-accent-soft text-accent font-medium'
@@ -1426,53 +1673,52 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   <input
                     ref={sourceFindInputRef}
                     type="text"
+                    aria-label="源码搜索"
                     value={sourceFindQuery}
                     onChange={(e) => setSourceFindQuery(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return
                       if (e.key === 'Enter') {
                         e.preventDefault()
-                        jumpToSourceMatch(sourceFindIdx + (e.shiftKey ? -1 : 1))
+                        jumpToSourceMatch(sourceFindIdx < 0 ? (e.shiftKey ? -1 : 0) : sourceFindIdx + (e.shiftKey ? -1 : 1))
                       } else if (e.key === 'Escape') {
                         e.preventDefault()
                         e.stopPropagation()
-                        setSourceFindOpen(false)
-                        textareaRef.current?.focus()
+                        closeSourceFind()
                       }
                     }}
                     placeholder="在源码中查找…"
                     className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator/80 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
-                  <span className="text-caption font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
-                    {sourceFindQuery.trim()
-                      ? sourceFindMatches.length > 0
-                        ? `${Math.min(sourceFindIdx + 1, sourceFindMatches.length)}/${sourceFindMatches.length}`
-                        : '0/0'
-                      : ''}
+                  <Button variant="plain" size="xs" aria-label="区分大小写" aria-pressed={sourceCaseSensitive}
+                    title="区分大小写" onClick={() => { setSourceCaseSensitive((value) => !value); sourceFindInputRef.current?.focus() }}
+                    className={sourceCaseSensitive ? 'bg-accent-soft text-accent font-semibold' : 'text-secondary'}>
+                    Aa
+                  </Button>
+                  <span role="status" aria-live="polite" className="text-caption font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
+                    {!sourceFindQuery ? '' : !sourceSearchReady ? '查找中…' : sourceFindMatches.length
+                      ? `${Math.max(0, sourceFindIdx + 1)}/${sourceFindMatches.length}` : '无结果'}
                   </span>
                   <IconButton size="xs"
                     type="button"
                     disabled={sourceFindMatches.length === 0}
-                    onClick={() => jumpToSourceMatch(sourceFindIdx - 1)}
-                    label="上一个匹配 (Shift+Enter)"
+                    onClick={() => { jumpToSourceMatch(sourceFindIdx < 0 ? -1 : sourceFindIdx - 1); sourceFindInputRef.current?.focus() }}
+                    label="上一个源码匹配 (Shift+Enter)"
                   >
                     <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
                   </IconButton>
                   <IconButton size="xs"
                     type="button"
                     disabled={sourceFindMatches.length === 0}
-                    onClick={() => jumpToSourceMatch(sourceFindIdx + 1)}
-                    label="下一个匹配 (Enter)"
+                    onClick={() => { jumpToSourceMatch(sourceFindIdx + 1); sourceFindInputRef.current?.focus() }}
+                    label="下一个源码匹配 (Enter)"
                   >
                     <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
                   </IconButton>
                   <IconButton size="xs"
                     type="button"
                     label="关闭源码查找"
-                    onClick={() => {
-                      setSourceFindOpen(false)
-                      textareaRef.current?.focus()
-                    }}
+                    onClick={closeSourceFind}
                   >
                     <X className="w-3.5 h-3.5" strokeWidth={2} />
                   </IconButton>
@@ -1480,83 +1726,25 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               )}
 
               <div className="flex-1 min-h-0 relative flex overflow-hidden bg-[var(--mv-code-card-bg)]">
-                {/* Zero-Lag Memoized Line Gutter (hidden when soft line-wrap is enabled) */}
-                {!wrapLines && (
-                  <div
-                    ref={gutterRef}
-                    aria-hidden="true"
-                    className="w-11 shrink-0 relative py-3 pr-2.5 pl-1.5 bg-[var(--mv-code-card-gutter-bg)] border-r border-separator/50 text-right font-mono text-footnote leading-[22px] text-tertiary/80 overflow-hidden select-none tabular-nums"
-                  >
-                    {!parsed.ok &&
-                      rawText.trim().length > 0 &&
-                      parsed.line >= 1 &&
-                      parsed.line <= gutterLineCount && (
-                        <div
-                          style={{ top: `${12 + (parsed.line - 1) * 22}px` }}
-                          className="absolute left-0 right-0 h-[22px] bg-danger-soft/90 text-danger font-bold pr-2.5 pointer-events-none"
-                        >
-                          {parsed.line}
-                        </div>
-                      )}
-                    <pre className="m-0 font-mono text-footnote leading-[22px] whitespace-pre">
-                      {gutterNumbersText}
-                    </pre>
-                  </div>
-                )}
-
-                {/* Source Textarea */}
-                <textarea
-                  ref={textareaRef}
+                <JsonSourceEditor
+                  key={activeTabId}
+                  ref={sourceEditorRef}
                   value={rawText}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  placeholder="粘贴或输入 JSON…"
-                  onScroll={(e) => {
-                    if (gutterRef.current) {
-                      gutterRef.current.scrollTop = e.currentTarget.scrollTop
-                    }
+                  indent={indent}
+                  wrapLines={wrapLines}
+                  matches={sourceFindMatches}
+                  activeMatch={sourceActiveMatch}
+                  linkedRange={linkedSource?.tabId === activeTabId && linkedSource.text === rawText ? linkedSource.range : null}
+                  errorLine={!parsed.ok && deferredRawText === rawText && rawText.trim() ? parsed.line : null}
+                  onChange={setRawText}
+                  onPasteAll={(text) => {
+                    if (!autoFormatOnPaste) return false
+                    const formatted = formatJson(text, indent)
+                    if (!formatted.ok) return false
+                    pushAndSetText(formatted.text, true)
+                    return true
                   }}
-                  onChange={(e) => setRawText(e.target.value)}
-                  onPaste={(e) => {
-                    if (!autoFormatOnPaste) return
-                    const pasted = e.clipboardData?.getData('text')
-                    if (!pasted) return
-                    // Auto-format when pasting into an empty editor or replacing entire selection
-                    const el = e.currentTarget
-                    const replacingAll =
-                      el.selectionStart === 0 && el.selectionEnd === rawText.length
-                    if (!rawText.trim() || replacingAll) {
-                      const formatted = formatJson(pasted, indent)
-                      if (formatted.ok) {
-                        e.preventDefault()
-                        pushAndSetText(formatted.text, true)
-                      }
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                    if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'f') {
-                      e.preventDefault()
-                      handleFormat()
-                      return
-                    }
-                    if (e.key === 'Tab') {
-                      e.preventDefault()
-                      const el = e.currentTarget
-                      const start = el.selectionStart
-                      const end = el.selectionEnd
-                      const tabStr = getIndentString(indent)
-                      const next = rawText.slice(0, start) + tabStr + rawText.slice(end)
-                      setRawText(next)
-                      requestAnimationFrame(() => {
-                        el.selectionStart = el.selectionEnd = start + tabStr.length
-                      })
-                    }
-                  }}
-                  className={`flex-1 min-w-0 h-full py-3 px-3.5 bg-transparent font-mono text-body leading-[22px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
-                    wrapLines ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
-                  }`}
+                  onFormat={handleFormat}
                 />
               </div>
 
@@ -1608,59 +1796,72 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
           {layout !== 'code' && (
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window overflow-hidden">
               {/* Node Tree Controls Header */}
-              <div className="shrink-0 px-3.5 py-2 border-b border-separator/60 flex items-center justify-between gap-2 flex-wrap">
-                <div className="relative flex-1 min-w-[180px] max-w-[320px]">
+              <div className="shrink-0 px-3 py-2 border-b border-separator/60 space-y-1.5">
+                <div className="flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
                   <Search
                     className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
                     strokeWidth={1.75}
                   />
                   <input
+                    ref={treeFindInputRef}
                     type="text"
+                    aria-label="节点搜索"
                     value={treeSearch}
-                    onChange={(e) => setTreeSearch(e.target.value)}
+                    onChange={(e) => updateTreeSearch(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Escape' && treeSearch) {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        jumpToTreeMatch(activeTreeMatchIndex < 0 ? (e.shiftKey ? -1 : 0) : activeTreeMatchIndex + (e.shiftKey ? -1 : 1))
+                      } else if (e.key === 'Escape' && treeSearch) {
                         e.preventDefault()
                         e.stopPropagation()
-                        setTreeSearch('')
+                        updateTreeSearch('')
                       }
                     }}
-                    placeholder="搜索 Key / Value / 路径…"
-                    className="w-full h-7 pl-7 pr-14 rounded-md bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-caption text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
+                    placeholder="搜索键、值或 $.路径…"
+                    className="w-full h-8 pl-7 pr-7 rounded-md bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
                   />
                   {treeSearch && (
                     <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                      <span className="text-caption font-mono tabular-nums text-accent font-medium">
-                        {treeData.totalMatches}
-                      </span>
                       <IconButton size="xs"
                         type="button"
                         label="清空节点搜索"
-                        onClick={() => setTreeSearch('')}
+                        onClick={() => { updateTreeSearch(''); treeFindInputRef.current?.focus() }}
                       >
                         <X className="w-3 h-3" strokeWidth={2} />
                       </IconButton>
                     </div>
                   )}
                 </div>
+                {treeSearch.trim() && <>
+                  <span role="status" aria-live="polite" className="shrink-0 text-caption font-mono tabular-nums text-secondary whitespace-nowrap">
+                    {!treeSearchReady ? '查找中…' : treeMatchIds.length ? `${activeTreeMatchIndex + 1}/${treeMatchIds.length}` : '无结果'}
+                  </span>
+                  <IconButton size="xs" label="上一个节点匹配 (Shift+Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
+                    onClick={() => { jumpToTreeMatch(activeTreeMatchIndex < 0 ? -1 : activeTreeMatchIndex - 1); treeFindInputRef.current?.focus() }}>
+                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+                  </IconButton>
+                  <IconButton size="xs" label="下一个节点匹配 (Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
+                    onClick={() => { jumpToTreeMatch(activeTreeMatchIndex + 1); treeFindInputRef.current?.focus() }}>
+                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                  </IconButton>
+                </>}
+                </div>
 
-                <div className="flex items-center gap-1 shrink-0">
+                <div className="flex items-center gap-1 flex-wrap">
                   {treeSearch.trim() && (
-                    <Button variant="plain" size="sm"
-                      type="button"
-                      onClick={() => setFilterMatchesOnly((v) => !v)}
+                    <Button variant="secondary" size="xs" pressed={filterMatchesOnly}
+                      onClick={() => { setTreePageStart(0); setFilterMatchesOnly((v) => !v) }}
                       title="仅显示匹配节点及其祖先路径"
-                      className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-caption font-medium transition-colors ${
-                        filterMatchesOnly
-                          ? 'bg-accent-soft text-accent'
-                          : 'text-secondary hover:bg-subtle hover:text-primary'
-                      }`}
+                      className="transition-colors"
                     >
                       <Filter className="w-3 h-3" strokeWidth={2} />
                       <span>仅匹配</span>
                     </Button>
                   )}
+                  <div className="flex-1" />
 
                   {/* Quick Depth Fold Pills */}
                   <div className="inline-flex items-center rounded-md bg-subtle/80 p-0.5 text-caption">
@@ -1695,7 +1896,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
               </div>
 
               {/* Scrollable Interactive Node Tree Canvas */}
-              <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body">
+              <div ref={treeScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll px-2.5 py-2 font-mono text-body" aria-label="JSON 节点列表">
                 {!rawText.trim() ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
                     <div className="w-11 h-11 rounded-xl bg-subtle flex items-center justify-center text-tertiary">
@@ -1750,21 +1951,21 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       </Button>
                     </div>
                   </div>
-                ) : treeData.rows.length === 0 ? (
+                ) : treeData.rows.length === 0 && !treeData.hasPrevious ? (
                   <div className="py-12 text-center font-sans space-y-2">
                     <div className="text-footnote text-secondary">
                       未找到包含「{treeSearch}」的节点
                     </div>
                     <Button variant="link" size="xs"
                       type="button"
-                      onClick={() => setTreeSearch('')}
+                      onClick={() => updateTreeSearch('')}
                     >
                       清除搜索条件
                     </Button>
                   </div>
                 ) : (
                   <div className="space-y-[1px]">
-                    {visibleSlicedRows.map((row) => {
+                    {treeData.rows.map((row) => {
                       const isSelected = selectedRow?.id === row.id
                       const isEditing = editingNode?.id === row.id
                       const isAddingHere = addingChild?.parentId === row.id
@@ -1773,7 +1974,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       return (
                         <React.Fragment key={row.id}>
                           <div
-                            onClick={() => setSelectedNodeId(row.id)}
+                            data-json-node-id={row.id}
+                            data-json-node-match={row.isMatch || undefined}
+                            data-json-node-active={isSelected || undefined}
+                            onClick={() => {
+                              setSelectedNodeId(row.id)
+                              setTreeTargetId(null)
+                              revealSourceForNode(row.id)
+                            }}
                             onDoubleClick={() => {
                               if (row.isExpandable) {
                                 toggleNodeCollapse(row.id)
@@ -1789,11 +1997,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                               }
                             }}
                             style={{ paddingLeft: `${indentPx}px` }}
-                            className={`group relative min-h-[28px] pr-2 py-[3px] rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
+                            className={`mv-json-node group relative min-h-[28px] pr-2 py-[3px] rounded-md flex items-center gap-1.5 cursor-pointer transition-colors ${
                               isSelected
                                 ? 'bg-accent-soft/90 ring-1 ring-accent/20'
                                 : row.isMatch
-                                  ? 'bg-warning-soft/50 hover:bg-warning-soft/70'
+                                  ? 'bg-subtle/60 hover:bg-subtle-hover'
                                   : 'hover:bg-subtle/75'
                             }`}
                           >
@@ -1835,11 +2043,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                               </span>
                             ) : typeof row.key === 'number' ? (
                               <span className="text-caption text-tertiary px-1 rounded-sm bg-subtle/80 shrink-0 tabular-nums">
-                                [{row.key}]
+                                {highlightMatch(`[${row.key}]`, deferredTreeSearch, isSelected && row.isMatch)}
                               </span>
                             ) : (
-                              <span className="text-primary font-medium shrink-0">
-                                {treeSearch ? highlightMatch(row.key, treeSearch) : row.key}
+                              <span title={row.key} className="text-primary font-medium shrink-0 max-w-[42%] truncate">
+                                {highlightMatch(row.key, deferredTreeSearch, isSelected && row.isMatch, true)}
                                 <span className="text-tertiary font-normal">:</span>
                               </span>
                             )}
@@ -1911,13 +2119,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                               ) : row.type === 'string' ? (
                                 <>
                                   <span
-                                    title={String(row.value)}
+                                    title={typeof row.value === 'string' && row.value.length <= 2000 ? row.value : '使用定位源码或复制节点值查看完整内容'}
                                     className="text-[var(--mv-hljs-string)] truncate select-text"
                                   >
                                     &quot;
-                                    {treeSearch
-                                      ? highlightMatch(String(row.value), treeSearch)
-                                      : String(row.value)}
+                                    {highlightMatch(String(row.value), deferredTreeSearch, isSelected && row.isMatch, true)}
                                     &quot;
                                   </span>
                                   {row.hasNestedJsonString && (
@@ -1936,16 +2142,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                 </>
                               ) : row.type === 'number' ? (
                                 <span className="text-[var(--mv-hljs-number)] select-text">
-                                  {treeSearch
-                                    ? highlightMatch(String(row.value), treeSearch)
-                                    : String(row.value)}
+                                  {highlightMatch(String(row.value), deferredTreeSearch, isSelected && row.isMatch)}
                                 </span>
                               ) : row.type === 'boolean' ? (
                                 <span className="text-[var(--mv-hljs-built-in)] font-semibold select-text">
-                                  {String(row.value)}
+                                  {highlightMatch(String(row.value), deferredTreeSearch, isSelected && row.isMatch)}
                                 </span>
                               ) : (
-                                <span className="text-tertiary italic select-text">null</span>
+                                <span className="text-tertiary italic select-text">{highlightMatch('null', deferredTreeSearch, isSelected && row.isMatch)}</span>
                               )}
                             </div>
 
@@ -1953,7 +2157,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                             {!isEditing && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 flex items-center gap-0.5 shrink-0 font-sans transition-opacity"
+                                className="mv-json-node-actions absolute right-1 top-1/2 -translate-y-1/2 opacity-0 pointer-events-none group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 flex items-center gap-0.5 font-sans transition-opacity"
                               >
                                 <Button variant="plain" size="xs"
                                   type="button"
@@ -1961,7 +2165,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                                   onClick={() =>
                                     void handleCopyText(row.jsonPath, ' JSONPath', `path:${row.id}`)
                                   }
-                                  className="h-5 px-1.5 rounded-sm bg-window/90 dark:bg-elevated/90 border border-separator/70 text-caption text-secondary hover:text-accent hover:border-accent/40 transition-colors"
+                                  className="h-6 px-1.5 rounded-sm bg-window/90 dark:bg-elevated/90 border border-separator/70 text-caption text-secondary hover:text-accent hover:border-accent/40 transition-colors"
                                 >
                                   {copiedId === `path:${row.id}` ? '已复制' : '路径'}
                                 </Button>
@@ -2106,16 +2310,11 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       )
                     })}
 
-                    {treeData.rows.length > renderLimit && (
-                      <div className="pt-2 pb-3 flex justify-center font-sans">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => setRenderLimit((n) => n + TREE_RENDER_PAGE_SIZE)}
-                        >
-                          加载更多节点（已显示 {renderLimit} / {treeData.rows.length}）
-                        </Button>
+                    {(treeData.hasMore || treeData.hasPrevious) && (
+                      <div className="pt-2 pb-3 flex justify-center items-center gap-2 font-sans text-caption text-secondary">
+                        <Button variant="secondary" size="sm" disabled={!treeData.hasPrevious} onClick={() => changeTreePage(-1)}>上一页</Button>
+                        <span>节点 {treeData.startIndex + 1}–{treeData.startIndex + treeData.rows.length}</span>
+                        <Button variant="secondary" size="sm" disabled={!treeData.hasMore} onClick={() => changeTreePage(1)}>下一页</Button>
                       </div>
                     )}
                   </div>
@@ -2141,11 +2340,14 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                       title="点击复制 JSONPath"
                       className="font-mono text-footnote text-primary hover:text-accent truncate transition-colors"
                     >
-                      {selectedRow.jsonPath}
+                      {highlightMatch(selectedRow.jsonPath, deferredTreeSearch, selectedRow.isMatch)}
                     </button>
                   </div>
 
                   <div className="flex items-center gap-1.5 shrink-0">
+                    <IconButton size="xs" label="定位到源码" onClick={() => revealSourceForNode(selectedRow.id, true)}>
+                      <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
                     <Button variant="plain" size="xs"
                       type="button"
                       onClick={() =>

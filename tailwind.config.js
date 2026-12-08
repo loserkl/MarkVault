@@ -88,14 +88,14 @@ module.exports = {
         tooltip: "var(--mv-z-tooltip)"
       },
       fontSize: {
-        micro: ['10px', { lineHeight: '14px' }],
-        display: ['28px', { lineHeight: '36px', fontWeight: '700' }],
-        caption: ['11px', { lineHeight: '14px' }],
-        footnote: ['12px', { lineHeight: '16px' }],
-        body: ['var(--mv-ui-font)', { lineHeight: '18px' }],
-        callout: ['14px', { lineHeight: '20px', fontWeight: '500' }],
-        headline: ['15px', { lineHeight: '20px', fontWeight: '600' }],
-        title: ['22px', { lineHeight: '28px', fontWeight: '700' }],
+        micro: ['11px', { lineHeight: '15px' }],
+        display: ['30px', { lineHeight: '38px', fontWeight: '700' }],
+        caption: ['12px', { lineHeight: '17px' }],
+        footnote: ['13px', { lineHeight: '19px' }],
+        body: ['var(--mv-ui-font)', { lineHeight: '21px' }],
+        callout: ['15px', { lineHeight: '22px', fontWeight: '500' }],
+        headline: ['16px', { lineHeight: '23px', fontWeight: '600' }],
+        title: ['24px', { lineHeight: '32px', fontWeight: '700' }],
         'doc-title': ['32px', { lineHeight: '40px', fontWeight: '700' }]
       },
       borderRadius: {

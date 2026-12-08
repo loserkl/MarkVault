@@ -730,7 +730,7 @@ export function HomeDashboard({
                               </span>
                             </button>
                             {overdue && (
-                              <span className="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-micro font-medium text-danger">
+                              <span className="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-caption font-medium text-danger">
                                 已到期
                               </span>
                             )}

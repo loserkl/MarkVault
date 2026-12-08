@@ -2,6 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { WORKBENCH_PLUGIN_MANIFESTS } from '../src/shared/workbenchPlugins'
 import {
   normalizeRemotePluginUrl,
   parseBoopOrJsScriptToManifest,
@@ -108,7 +109,7 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 })
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
-  it('ships with 4 builtin plugins enabled & pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
+  it('ships with 16 builtin plugins enabled and the original 4 pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)
 
@@ -117,9 +118,11 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
       'builtin.json-workbench',
       'builtin.sql-escape',
       'builtin.dev-toolbox',
-      'builtin.screenshot-pin'
+      'builtin.screenshot-pin',
+      ...WORKBENCH_PLUGIN_MANIFESTS.map((manifest) => manifest.id)
     ])
-    expect(initial.every((p) => p.builtin && p.enabled && p.pinned)).toBe(true)
+    expect(initial.every((p) => p.builtin && p.enabled)).toBe(true)
+    expect(initial.filter((p) => p.pinned).map((p) => p.manifest.id)).toEqual(initial.slice(0, 4).map((p) => p.manifest.id))
 
     // Toggle builtin plugin off & persist across new PluginStore instance
     store.setPluginState('builtin.json-workbench', { enabled: false, pinned: false })
@@ -153,7 +156,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     )
     const { installed, plugins } = store.installFromFile(pkgPath)
     expect(installed.builtin).toBe(false)
-    expect(plugins).toHaveLength(5)
+    expect(plugins).toHaveLength(17)
 
     // Install a community Boop .js script directly from disk
     const boopPath = path.join(dir, 'ReverseLines.js')
@@ -165,7 +168,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const boopInstall = store.installFromFile(boopPath)
     expect(boopInstall.installed.manifest.kind).toBe('script')
     expect(boopInstall.installed.manifest.name).toBe('倒序排列行')
-    expect(boopInstall.plugins).toHaveLength(6)
+    expect(boopInstall.plugins).toHaveLength(18)
 
     // Manage remote plugin registries
     const regs = store.addRegistry('团队插件源', 'https://github.com/org/repo/blob/main/registry.json')
@@ -177,7 +180,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(() => store.uninstallPlugin('builtin.json-workbench')).toThrow(/内置插件不可卸载/)
 
     // External plugins uninstall cleanly
-    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(5)
+    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(17)
   })
 
   it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {
@@ -323,10 +326,15 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(triggerBody).toContain("openStandalonePluginWindow('builtin.dev-toolbox')")
     expect(triggerBody).not.toContain('global:open-plugin:')
 
-    // Memory bounds: capped concurrent standalone plugin windows + immediate destroy on close
+    // Memory bounds & independent warm hide-on-close lifecycle
     expect(mainSrc).toContain('MAX_STANDALONE_PLUGIN_WINDOWS = 3')
+    expect(mainSrc).toContain('function hideStandalonePluginWindow(')
     expect(mainSrc).toContain('function destroyStandalonePluginWindow(')
+    expect(mainSrc).toContain('function prewarmStandalonePluginStandby(')
     expect(mainSrc).toContain("openStandalonePluginWindow('__plugin-center__')")
+    const hideMatch = mainSrc.match(/function hideStandalonePluginWindow\([\s\S]*?\n\}/)
+    expect(hideMatch).toBeTruthy()
+    expect(hideMatch![0]).toContain('app.hide()\n        win.hide()')
 
     // Keep mainWindow hidden (not destroyed) on macOS red-close so reopening from Dock has 0 reload/jump
     const closeMatch = mainSrc.match(/mainWindow\.on\('close',[\s\S]*?\n  \}\)/)

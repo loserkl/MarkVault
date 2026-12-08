@@ -67,14 +67,17 @@ import {
 import {
   activeBlockFocusPluginKey,
   createRichEditorExtensions,
+  EditorEditableContext,
   EditorThemeContext,
   findHighlightPluginKey
 } from './richExtensions'
 import {
   applyScopedBlockFormat,
+  focusEditorWithoutScroll,
   focusOrAppendTrailingParagraph,
   focusViewWithoutScroll,
   getActiveTableColumnAlignment,
+  getMountedEditorView,
   handleContainerModEnter,
   insertContainerCard,
   setTableColumnAlignment
@@ -481,6 +484,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const paragraphFocusRef = useRef<boolean>(paragraphFocus)
     paragraphFocusRef.current = paragraphFocus
     const editorRef = useRef<ReturnType<typeof useEditor>>(null)
+    const pendingFocusRef = useRef<boolean>(false)
+    const pendingScrollRatioRef = useRef<number | null>(null)
     const editorWrapRef = useRef<HTMLDivElement | null>(null)
     const canvasRef = useRef<HTMLDivElement | null>(null)
     const slashMenuElRef = useRef<HTMLDivElement | null>(null)
@@ -856,6 +861,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       extensions,
       content: initialHtml,
       editable: !note.isDeleted,
+      immediatelyRender: false,
       shouldRerenderOnTransaction: false,
       editorProps,
       onUpdate: ({ editor: ed }) => {
@@ -906,11 +912,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     }
 
     const computeTableToolbarPos = useCallback((): { x: number; y: number } | null => {
-      if (!editor || editor.isDestroyed || !editor.isEditable || !editor.isActive('table')) {
+      const view = getMountedEditorView(editor)
+      if (!editor || !view || !editor.isEditable || !editor.isActive('table')) {
         return null
       }
       try {
-        const { state, view } = editor
+        const { state } = editor
         if (!view.hasFocus()) return null
         const domAt = view.domAtPos(state.selection.from)
         const el =
@@ -942,9 +949,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     // Sync active format state, selection bubble, slash menu, and floating table toolbar
     // Coalesced via rAF & equality-checked so typing/moving cursor never triggers needless React renders!
     const updateUiOverlays = useCallback(() => {
-      if (!editor || editor.isDestroyed) return
+      const view = getMountedEditorView(editor)
+      if (!editor || !view) return
 
-      const { state, view } = editor
+      const { state } = editor
       const { from, to, empty, $from } = state.selection
       const focused = view.hasFocus()
       const dragging = isPointerDraggingRef.current
@@ -1147,7 +1155,23 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     // Refresh format state immediately when user opens the FormatBar
     useEffect(() => {
-      if (editor && !editor.isDestroyed) editor.view.dom.spellcheck = spellcheck
+      const view = getMountedEditorView(editor)
+      if (!view) return
+      view.dom.spellcheck = spellcheck
+      if (pendingScrollRatioRef.current !== null) {
+        const ratio = pendingScrollRatioRef.current
+        pendingScrollRatioRef.current = null
+        requestAnimationFrame(() => {
+          const el = editorWrapRef.current
+          if (!el) return
+          const max = el.scrollHeight - el.clientHeight
+          if (max > 0) el.scrollTop = Math.round(max * ratio)
+        })
+      }
+      if (pendingFocusRef.current) {
+        pendingFocusRef.current = false
+        focusViewWithoutScroll(view)
+      }
     }, [editor, spellcheck])
 
     useEffect(() => {
@@ -1156,8 +1180,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     // Sync paragraphFocus flag into ActiveBlockFocusExtension (zero decorations when off!)
     useEffect(() => {
-      if (!editor || editor.isDestroyed || editor.view.isDestroyed) return
-      editor.view.dispatch(
+      const view = getMountedEditorView(editor)
+      if (!editor || !view) return
+      view.dispatch(
         editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: paragraphFocus })
       )
     }, [editor, paragraphFocus])
@@ -1253,22 +1278,26 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (noteChanged) {
             // Reset EditorState in-place so Undo history from the previous note is wiped
             // without destroying/recreating Tiptap Editor, Schema, or React extensions!
-            const freshState = EditorState.create({
-              doc: editor.state.doc,
-              plugins: editor.state.plugins
-            })
-            editor.view.updateState(freshState)
-            if (paragraphFocusRef.current) {
-              editor.view.dispatch(
-                editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
-              )
+            const view = getMountedEditorView(editor)
+            if (view) {
+              const freshState = EditorState.create({
+                doc: editor.state.doc,
+                plugins: editor.state.plugins
+              })
+              view.updateState(freshState)
+              if (paragraphFocusRef.current) {
+                view.dispatch(
+                  editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
+                )
+              }
+              const remembered = noteViewStates.current.get(note.id)
+              if (remembered) {
+                const doc = editor.state.doc
+                const limit = doc.content.size
+                view.dispatch(editor.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(remembered.anchor, limit)), doc.resolve(Math.min(remembered.head, limit)))))
+              }
             }
             const remembered = noteViewStates.current.get(note.id)
-            if (remembered) {
-              const doc = editor.state.doc
-              const limit = doc.content.size
-              editor.view.dispatch(editor.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(remembered.anchor, limit)), doc.resolve(Math.min(remembered.head, limit)))))
-            }
             if (editorWrapRef.current) {
               editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0
               requestAnimationFrame(() => { if (loadedNoteIdRef.current === note.id && editorWrapRef.current) editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0 })
@@ -1309,11 +1338,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     const resolveHeadingDomElements = useCallback((): HTMLElement[] => {
       const ed = editorRef.current
-      if (!ed || ed.isDestroyed || ed.view.isDestroyed) return []
+      const view = getMountedEditorView(ed)
+      if (!ed || !view) return []
       const { positions } = collectLiveDocHeadings(ed.state.doc)
       const els: HTMLElement[] = []
       for (const pos of positions) {
-        const dom = ed.view.nodeDOM(pos)
+        const dom = view.nodeDOM(pos)
         if (dom instanceof HTMLElement) {
           els.push(dom)
         }
@@ -1514,7 +1544,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           if (linkPopover) {
             e.preventDefault()
             setLinkPopover(null)
-            editor?.commands.focus()
+            focusEditorWithoutScroll(editor)
           }
         }
       }
@@ -1556,7 +1586,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
       const onWrapKeyDown = (e: KeyboardEvent) => {
         const mod = e.metaKey || e.ctrlKey
-        if (!mod || !editor.isEditable) return
+        if (!mod || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return
         if (document.activeElement?.closest('[data-hotkey-recording="true"]')) return
         const target = e.target as HTMLElement | null
         if (target?.closest('input, textarea, select')) return
@@ -1592,13 +1622,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         scrollToMatch = true,
         caseSensitive = findCaseRef.current
       ) => {
-        if (!editor || editor.isDestroyed) return
+        const view = getMountedEditorView(editor)
+        if (!editor || !view) return
         const tr = editor.state.tr.setMeta(findHighlightPluginKey, {
           query,
           activeIndex,
           caseSensitive
         })
-        editor.view.dispatch(tr)
+        view.dispatch(tr)
         const state = findHighlightPluginKey.getState(editor.state)
         const total = state?.matches.length ?? 0
         const current = total > 0 ? (state?.activeIndex ?? 0) + 1 : 0
@@ -1608,7 +1639,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const active = state.matches[state.activeIndex]
           if (active) {
             try {
-              const coords = editor.view.coordsAtPos(active.from)
+              const coords = view.coordsAtPos(active.from)
               const wrap = editorWrapRef.current
               if (wrap) {
                 const wrapRect = wrap.getBoundingClientRect()
@@ -1626,19 +1657,21 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     dispatchFindRef.current = dispatchFind
 
     const handleReplaceCurrent = useCallback(() => {
-      if (!editor || editor.isDestroyed || !editor.isEditable) return
+      const view = getMountedEditorView(editor)
+      if (!editor || !view || !editor.isEditable) return
       const state = findHighlightPluginKey.getState(editor.state)
       if (!state || state.matches.length === 0) return
       const active = state.matches[state.activeIndex]
       if (!active) return
       const nextIdx = state.activeIndex
       const tr = editor.state.tr.insertText(replaceQuery, active.from, active.to)
-      editor.view.dispatch(tr)
+      view.dispatch(tr)
       dispatchFind(findQueryRef.current, nextIdx, true, findCaseRef.current)
     }, [editor, replaceQuery, dispatchFind])
 
     const handleReplaceAll = useCallback(() => {
-      if (!editor || editor.isDestroyed || !editor.isEditable) return
+      const view = getMountedEditorView(editor)
+      if (!editor || !view || !editor.isEditable) return
       const state = findHighlightPluginKey.getState(editor.state)
       if (!state || state.matches.length === 0) return
       const count = state.matches.length
@@ -1648,7 +1681,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const m = state.matches[i]
         tr.insertText(replaceQuery, m.from, m.to)
       }
-      editor.view.dispatch(tr)
+      view.dispatch(tr)
       dispatchFind(findQueryRef.current, 0, false, findCaseRef.current)
       onToastRef.current(`已替换 ${count} 处匹配（支持 ${formatShortcut('Mod+Z')} 一键撤销）`, 'success')
     }, [editor, replaceQuery, dispatchFind])
@@ -1659,7 +1692,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       setFindQuery('')
       setFindMatchInfo({ current: 0, total: 0 })
       dispatchFind('', 0, false)
-      focusViewWithoutScroll(editor?.view)
+      focusEditorWithoutScroll(editor)
     }, [dispatchFind, editor])
 
     // Allow Escape anywhere in the editor to dismiss FindBar before leaking to focus-mode Escape
@@ -1880,9 +1913,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const executeSlashItem = useCallback(
       (item: RichSlashItem) => {
         const menu = slashMenuRef.current
-        if (!editor || !menu) return
+        if (!editor || editor.isDestroyed || !getMountedEditorView(editor) || !menu) return
         rememberPrefItem('recentSlash', item.id, 3)
-        editor.chain().focus().deleteRange({ from: menu.from, to: menu.to }).run()
+        const docSize = editor.state.doc.content.size
+        const from = Math.max(0, Math.min(menu.from, docSize))
+        const to = Math.max(from, Math.min(menu.to, docSize))
+        editor.chain().focus().deleteRange({ from, to }).run()
         setSlashMenu(null)
         item.run()
       },
@@ -1983,26 +2019,28 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const executeWikiItem = useCallback(
       (title: string) => {
         const menu = wikiMenuRef.current
-        if (!editor || !menu) return
+        if (!editor || editor.isDestroyed || !getMountedEditorView(editor) || !menu) return
         const cleanTitle = title.trim()
         if (!cleanTitle) return
         // Consume optional trailing `]]` immediately after cursor if already typed
-        let deleteTo = menu.to
+        const docSize = editor.state.doc.content.size
+        const from = Math.max(0, Math.min(menu.from, docSize))
+        let deleteTo = Math.max(from, Math.min(menu.to, docSize))
         try {
           const afterText = editor.state.doc.textBetween(
-            menu.to,
-            Math.min(editor.state.doc.content.size, menu.to + 2),
+            deleteTo,
+            Math.min(docSize, deleteTo + 2),
             '',
             ''
           )
-          if (afterText === ']]') deleteTo += 2
+          if (afterText === ']]') deleteTo = Math.min(docSize, deleteTo + 2)
         } catch {
           // ignore
         }
         editor
           .chain()
           .focus()
-          .deleteRange({ from: menu.from, to: deleteTo })
+          .deleteRange({ from, to: deleteTo })
           .insertContent({ type: 'wikiLink', attrs: { title: cleanTitle } })
           .run()
         setWikiMenu(null)
@@ -2049,11 +2087,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     }, [Boolean(wikiMenu), executeWikiItem])
 
     const openLinkEditor = useCallback(() => {
-      if (!editor || !editor.isEditable) return
+      const view = getMountedEditorView(editor)
+      if (!editor || !view || !editor.isEditable) return
       const existingHref = String(editor.getAttributes('link').href || '')
       setLinkInput(existingHref || 'https://')
       try {
-        const coords = editor.view.coordsAtPos(editor.state.selection.from)
+        const coords = view.coordsAtPos(editor.state.selection.from)
         setLinkPopover({
           x: Math.max(170, Math.min(window.innerWidth - 170, coords.left)),
           y: coords.bottom + 10,
@@ -2079,12 +2118,21 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       ref,
       () => {
         const focusChain = () => {
-          if (!editor) return null
-          focusViewWithoutScroll(editor.view)
+          const view = getMountedEditorView(editor)
+          if (!editor || !view) return null
+          focusViewWithoutScroll(view)
           return editor.chain().focus(null, { scrollIntoView: false })
         }
         return {
-          focus: () => focusViewWithoutScroll(editor?.view),
+          focus: () => {
+            const view = getMountedEditorView(editor)
+            if (view) {
+              pendingFocusRef.current = false
+              focusViewWithoutScroll(view)
+            } else {
+              pendingFocusRef.current = true
+            }
+          },
           undo: () => focusChain()?.undo().run(),
           redo: () => focusChain()?.redo().run(),
           toggleHeading: (level) =>
@@ -2104,7 +2152,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               ? focusChain()?.setCodeBlock({ language: lang }).run()
               : focusChain()?.setCodeBlock().run(),
           insertMarkdownBlock: (md) => {
-            if (!editor) return
+            if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return
             const html = markdownToTiptapHtml(md)
             // Never nest a <table> inside an existing <td>; move right after enclosing table first!
             if (html.includes('<table') && editor.isActive('table')) {
@@ -2185,22 +2233,27 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             return max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
           },
           setScrollRatio: (ratio) => {
+            const clamped = Math.max(0, Math.min(1, ratio))
+            if (!getMountedEditorView(editor)) {
+              pendingScrollRatioRef.current = clamped
+              return
+            }
             const el = editorWrapRef.current
             if (!el) return
-            const clamped = Math.max(0, Math.min(1, ratio))
+            pendingScrollRatioRef.current = null
             requestAnimationFrame(() => {
               const max = el.scrollHeight - el.clientHeight
               if (max > 0) el.scrollTop = Math.round(max * clamped)
             })
           },
           replaceFullMarkdown: (md) => {
-            if (!editor || editor.isDestroyed || !editor.isEditable) return
+            if (!editor || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return
             // Uses an undoable ProseMirror transaction so the user can press Cmd+Z right after polish!
             editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
             flushSerializedMarkdown()
           },
           replaceRangeWithMarkdown: (from, to, md, rawText = false) => {
-            if (!editor || editor.isDestroyed || !editor.isEditable) return false
+            if (!editor || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return false
             const docSize = editor.state.doc.content.size
             if (from < 0 || to > docSize || from >= to) return false
             const trimmed = md.trim()
@@ -2209,7 +2262,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const $to = editor.state.doc.resolve(to)
             const isInsideSingleBlock = $from.sameParent($to)
             if (rawText || ($from.parent.type.name === 'codeBlock' && isInsideSingleBlock)) {
-              focusViewWithoutScroll(editor.view)
+              focusEditorWithoutScroll(editor)
               editor
                 .chain()
                 .focus(null, { scrollIntoView: false })
@@ -2223,7 +2276,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const singleParagraphMatch = /^<p>([\s\S]*?)<\/p>$/.exec(html.trim())
             const contentToInsert =
               isInsideSingleBlock && singleParagraphMatch ? singleParagraphMatch[1] : html
-            focusViewWithoutScroll(editor.view)
+            focusEditorWithoutScroll(editor)
             editor
               .chain()
               .focus(null, { scrollIntoView: false })
@@ -2238,10 +2291,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     )
 
     const applyLink = () => {
-      if (!editor || !editor.isEditable) return
+      if (!editor || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return
       const url = linkInput.trim()
       if (typeof linkPopover?.pos === 'number' && editor.state.selection.empty) {
-        editor.commands.setTextSelection(linkPopover.pos)
+        const clampedPos = Math.max(0, Math.min(linkPopover.pos, editor.state.doc.content.size))
+        editor.commands.setTextSelection(clampedPos)
       }
       if (!url) {
         editor.chain().focus().extendMarkRange('link').unsetLink().run()
@@ -2324,6 +2378,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     return (
       <EditorThemeContext.Provider value={isDark}>
+        <EditorEditableContext.Provider value={!note.isDeleted}>
         <div
           ref={editorWrapRef}
           onMouseDown={(e) => {
@@ -2364,7 +2419,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const target = event.target as HTMLElement
             if (target.closest('.mv-rich-prosemirror input[type="checkbox"]')) {
               requestAnimationFrame(() => {
-                if (!editor.isDestroyed) focusViewWithoutScroll(editor.view)
+                focusEditorWithoutScroll(editor)
               })
             }
           }}
@@ -2413,7 +2468,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 }`}
               >
                 <div className="flex items-center gap-1.5">
-                  {editor?.isEditable && (
+                  {editor && !note.isDeleted && (
                     <IconButton size="xs"
                       type="button"
 
@@ -2461,7 +2516,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     placeholder="在当前笔记中查找…"
                     className="w-44 text-footnote bg-transparent text-primary placeholder:text-tertiary focus:outline-none select-text"
                   />
-                  <Button variant="plain" size="sm"
+                  <Button variant="plain" size="xs"
                     type="button"
                     title={findCaseSensitive ? '区分大小写：已开启' : '区分大小写：已关闭'}
                     aria-label="区分大小写"
@@ -2508,7 +2563,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   </IconButton>
                 </div>
 
-                {replaceOpen && editor?.isEditable && (
+                {replaceOpen && editor && !note.isDeleted && (
                   <div className="flex items-center gap-1.5 pl-6 pt-1 border-t border-separator/70 mv-slide-down">
                     <Replace className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
                     <input
@@ -2670,7 +2725,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               document.body
             )}
 
-          <BlockHandle editor={editor} disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)} />
+          <BlockHandle editor={editor} editable={!note.isDeleted} disabled={note.isDeleted || Boolean(slashMenu || wikiMenu || linkPopover || bubblePos)} />
           <SlashMenu menu={slashMenu} groups={slashGroups} menuRef={slashMenuElRef}
             renderIcon={(command) => command.icon} onSelect={executeSlashItem}
             onHoverIdx={(index) => setSlashMenu((previous) => previous ? { ...previous, activeIdx: index } : null)} />
@@ -2756,7 +2811,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 }}
                 className="mv-link-popover fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
               >
-                {linkPopover.editing && editor?.isEditable ? (
+                {linkPopover.editing && editor && !note.isDeleted ? (
                   <>
                     <input
                       ref={linkInputRef}
@@ -2770,7 +2825,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         } else if (e.key === 'Escape') {
                           e.preventDefault()
                           setLinkPopover(null)
-                          focusViewWithoutScroll(editor?.view)
+                          focusEditorWithoutScroll(editor)
                         }
                       }}
                       placeholder="https://example.com"
@@ -2789,7 +2844,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       label="取消"
                       onClick={() => {
                         setLinkPopover(null)
-                        focusViewWithoutScroll(editor?.view)
+                        focusEditorWithoutScroll(editor)
                       }}
                     >
                       <X className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -2812,7 +2867,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         <span>打开</span>
                       </Button>
                     )}
-                    {editor?.isEditable && (
+                    {editor && !note.isDeleted && (
                       <>
                         <Button variant="plain" size="xs"
                           type="button"
@@ -2826,8 +2881,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                         <Button variant="danger" size="xs"
                           type="button"
                           onClick={() => {
+                            if (editor.isDestroyed || !getMountedEditorView(editor)) return
                             if (typeof linkPopover.pos === 'number') {
-                              editor.commands.setTextSelection(linkPopover.pos)
+                              const clampedPos = Math.max(0, Math.min(linkPopover.pos, editor.state.doc.content.size))
+                              editor.commands.setTextSelection(clampedPos)
                             }
                             editor.chain().focus().extendMarkRange('link').unsetLink().run()
                             setLinkPopover(null)
@@ -2845,7 +2902,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             )}
 
           {/* Inline WikiLink Prompt with Live Suggestions (z-70) */}
-          <Sheet open={wikiPromptOpen} title="插入双链笔记" size="sm" hideHeader onClose={() => { setWikiPromptOpen(false); editor?.commands.focus() }}>
+          <Sheet open={wikiPromptOpen} title="插入双链笔记" size="sm" hideHeader onClose={() => { setWikiPromptOpen(false); focusEditorWithoutScroll(editor) }}>
                 <div className="p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <div className="text-headline text-primary">插入双链笔记</div>
@@ -2880,7 +2937,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                       } else if (e.key === 'Escape') {
                         e.preventDefault()
                         setWikiPromptOpen(false)
-                        editor?.commands.focus()
+                        focusEditorWithoutScroll(editor)
                       }
                     }}
                     placeholder="搜索已有笔记或输入新标题…"
@@ -2926,7 +2983,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   <div className="flex justify-end gap-2">
                     <Button
                       variant="secondary"
-                      onClick={() => { setWikiPromptOpen(false); editor?.commands.focus() }}
+                      onClick={() => { setWikiPromptOpen(false); focusEditorWithoutScroll(editor) }}
                     >
                       取消
                     </Button>
@@ -2949,6 +3006,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 </div>
           </Sheet>
         </div>
+        </EditorEditableContext.Provider>
       </EditorThemeContext.Provider>
     )
   }

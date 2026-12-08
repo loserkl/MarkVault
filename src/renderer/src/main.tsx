@@ -5,6 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { ConfirmProvider, ToastProvider } from './ui'
 
 import { bindAppearancePreferences } from './utils/prefs'
+import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
 
 bindAppearancePreferences()
 
@@ -14,28 +15,44 @@ const isAlertMode = routeHash === '#alert'
 const isPinMode = routeHash === '#pin'
 const isCaptureMode = routeHash === '#capture'
 const isPluginMode = routeHash === '#plugin'
+const routeOptions = new URLSearchParams(routeParameters)
+const root = document.documentElement
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)')
+let theme = normalizeThemeMode(routeOptions.get('theme'))
+const applyTheme = () => {
+  root.dataset.theme = theme
+  root.classList.toggle('dark', usesDarkPalette(theme, colorScheme.matches))
+}
+applyTheme()
+colorScheme.addEventListener('change', applyTheme)
+let configIsCurrent = true
+const unsubscribeTheme = window.api.onThemeChanged((next) => {
+  configIsCurrent = false
+  theme = next
+  applyTheme()
+})
+void window.api.getAppConfig().then((config) => {
+  if (!configIsCurrent || config.theme === theme) return
+  theme = config.theme
+  applyTheme()
+}).catch(() => undefined)
+window.addEventListener('pagehide', () => {
+  configIsCurrent = false
+  colorScheme.removeEventListener('change', applyTheme)
+  unsubscribeTheme()
+}, { once: true })
+
 if (isWidgetMode) {
-  document.documentElement.dataset.widget = 'true'
-  document.documentElement.dataset.widgetCompact = new URLSearchParams(routeParameters).get('compact') ?? 'false'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+  root.dataset.widget = 'true'
+  root.dataset.widgetCompact = routeOptions.get('compact') ?? 'false'
 } else if (isAlertMode) {
-  document.documentElement.dataset.alert = 'true'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+  root.dataset.alert = 'true'
 } else if (isPinMode) {
-  document.documentElement.dataset.pin = 'true'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+  root.dataset.pin = 'true'
 } else if (isCaptureMode) {
-  document.documentElement.dataset.capture = 'true'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+  root.dataset.capture = 'true'
 } else if (isPluginMode) {
-  document.documentElement.dataset.plugin = 'true'
-  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
-} else {
-  // Synchronously match nativeTheme.themeSource before first paint so dark-mode startup never flashes white
-  document.documentElement.classList.toggle(
-    'dark',
-    Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches)
-  )
+  root.dataset.plugin = 'true'
 }
 
 // Strict lazy entry split: Standalone Plugin, Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!

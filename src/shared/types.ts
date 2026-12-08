@@ -193,7 +193,7 @@ export interface VaultStats {
   orphanAttachmentBytes: number
 }
 
-export type ThemeMode = 'system' | 'light' | 'dark'
+export type ThemeMode = 'system' | 'light' | 'dark' | 'monochrome'
 
 export interface AppConfig {
   currentVaultPath: string | null
@@ -361,6 +361,12 @@ export interface DailySummary {
   pendingCount: number
   dueCount: number
   completedTodayCount: number
+}
+
+export interface WidgetData {
+  vaultPath: string | null
+  reminders: ReminderItem[]
+  summary: DailySummary | null
 }
 
 export interface WidgetState {
@@ -661,8 +667,6 @@ export interface CaptureOverlaySession {
   /** Zero-copy local protocol URL (capture-frame://frame/<id>) avoiding multi-MB IPC cloning */
   imageUrl?: string
   imageMime?: string
-  /** Active OS theme so pre-warmed overlay windows stay synced across light/dark switches */
-  theme?: 'dark' | 'light'
   displayBounds: { x: number; y: number; width: number; height: number }
   windowBounds: { x: number; y: number; width: number; height: number }
   pixelWidth: number

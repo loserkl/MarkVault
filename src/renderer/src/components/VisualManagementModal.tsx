@@ -448,22 +448,22 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
           <div className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>应用工作集</span>
                   <Cpu className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {memoryStats ? formatMb(memoryStats.totalWorkingSetBytes) : '读取中…'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   主进程 V8 堆 {memoryStats ? formatMb(memoryStats.mainHeapUsedBytes) : '—'}
                 </div>
               </div>
 
               <div className="mv-card p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>系统内存余量</span>
-                  <span className="tabular-nums text-micro">
+                  <span className="tabular-nums text-caption">
                     {memoryStats && memoryStats.osTotalBytes > 0 ? `${100 - osUsedPct}% 可用` : '—'}
                   </span>
                 </div>
@@ -487,14 +487,14 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
               </div>
 
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>活跃进程与窗口</span>
                   <Sparkles className="w-3.5 h-3.5 text-success" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {memoryStats ? `${memoryStats.processCount} / ${memoryStats.windowCount}` : '—'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   {memoryStats
                     ? `${memoryStats.activePinCount} 贴图 · ${memoryStats.screenshotHistoryCount} 截图缓存`
                     : '进程 / 窗口'}
@@ -502,7 +502,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
               </div>
 
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>自动优化策略</span>
                   <ShieldCheck className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                 </div>
@@ -513,7 +513,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       ? '性能优先'
                       : '均衡模式'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   累计自动回收 {memoryStats?.autoTrimCount ?? 0} 次
                 </div>
               </div>
@@ -622,7 +622,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                           <span className="text-footnote font-semibold text-primary">
                             {formatBytes(seg.bytes)}
                           </span>
-                          <span className="text-micro text-tertiary">{Math.round(seg.pct)}%</span>
+                          <span className="text-caption text-tertiary">{Math.round(seg.pct)}%</span>
                         </div>
                       </div>
                     ))}
@@ -659,7 +659,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                         <div className="text-caption font-medium text-primary truncate">
                           {item.label}
                         </div>
-                        <div className="text-micro text-tertiary truncate">{item.detail}</div>
+                        <div className="text-caption text-tertiary truncate">{item.detail}</div>
                       </div>
                     </div>
                   ))}
@@ -772,53 +772,53 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
           <div className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>累计字数</span>
                   <TrendingUp className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {insights ? insights.totalWords.toLocaleString() : '—'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   共 {insights?.totalNotes ?? 0} 篇有效笔记
                 </div>
               </div>
 
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>连续写作</span>
                   <Flame className="w-3.5 h-3.5 text-warning" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {insights ? `${insights.currentStreak} 天` : '—'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   近 16 周活跃 {insights?.activeDays ?? 0} 天 · 最长 {insights?.longestStreak ?? 0} 天
                 </div>
               </div>
 
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>本周写作产出</span>
                   <Activity className="w-3.5 h-3.5 text-success" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {insights ? `${insights.notesThisWeek} 篇` : '—'}
                 </div>
-                <div className="text-micro text-tertiary tabular-nums">
+                <div className="text-caption text-tertiary tabular-nums">
                   本周累计 {(insights?.wordsThisWeek ?? 0).toLocaleString()} 字
                 </div>
               </div>
 
               <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-caption text-tertiary">
+                <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>未完成待办</span>
                   <CheckSquare className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                 </div>
                 <div className="text-headline font-semibold text-primary tabular-nums">
                   {openTaskCount}
                 </div>
-                <div className="text-micro text-tertiary">跨全部笔记实时聚合</div>
+                <div className="text-caption text-tertiary">跨全部笔记实时聚合</div>
               </div>
             </div>
 
@@ -829,7 +829,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                   <Calendar className="w-4 h-4 text-accent" strokeWidth={1.75} />
                   近 16 周写作活跃热力图
                 </span>
-                <div className="flex items-center gap-1 text-micro text-tertiary">
+                <div className="flex items-center gap-1 text-caption text-tertiary">
                   <span>少</span>
                   {[0, 1, 2, 3, 5].map((lvl) => (
                     <span key={lvl} className={`w-2.5 h-2.5 rounded-sm border ${heatCellClass(lvl)}`} />
@@ -1057,7 +1057,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                         {formatDateTime(log.syncedAt).slice(5, 16)}
                       </span>
                       <span className="text-secondary truncate flex-1">{log.message}</span>
-                      <span className="text-micro text-tertiary tabular-nums shrink-0">
+                      <span className="text-caption text-tertiary tabular-nums shrink-0">
                         {log.durationMs}ms
                       </span>
                     </div>
@@ -1106,12 +1106,12 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                               {rec.manifest.name}
                             </span>
                             {rec.builtin && (
-                              <span className="px-1 py-0.5 rounded-sm bg-accent-soft text-accent text-micro shrink-0">
+                              <span className="px-1 py-0.5 rounded-sm bg-accent-soft text-accent text-caption shrink-0">
                                 内置
                               </span>
                             )}
                           </div>
-                          <div className="text-micro text-tertiary truncate">
+                          <div className="text-caption text-tertiary truncate">
                             {rec.manifest.description}
                           </div>
                         </div>
@@ -1181,7 +1181,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                       系统全局热键矩阵（{activeShortcutCount}/{enabledShortcutCount} 已生效）
                     </span>
                     <span
-                      className={`px-1.5 py-0.5 rounded-sm text-micro font-medium ${
+                      className={`px-1.5 py-0.5 rounded-sm text-caption font-medium ${
                         shortcuts.engine === 'event-tap'
                           ? 'bg-success-soft text-success'
                           : 'bg-subtle text-tertiary'

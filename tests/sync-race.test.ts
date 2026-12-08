@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { execFileSync } from 'child_process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { VaultDatabase } from '../src/main/core/database'
 import { GitSyncService, cloneVaultFromGit } from '../src/main/core/gitSync'
 import { defaultGitConfig } from '../src/main/core/configStore'
@@ -27,6 +27,48 @@ afterEach(() => {
 })
 
 describe('P0 Sync Race Protection (S1: WriteGate + 2nd-Stage Merge)', () => {
+  it('preserves existing snapshots and exported backups when Windows blocks replacement', async () => {
+    const db = new VaultDatabase(makeTempDir('mv-snapshot-locked-'), 'Windows', { deferStartupBackup: true })
+    const sync = new GitSyncService({ db, getConfig: defaultGitConfig, getToken: () => '', useWorker: false })
+    const backupPath = path.join(db.paths.root, 'exported.sqlite')
+    const note = db.createNote({ title: 'Atomic backup', contentMd: 'Before the update' })
+    db.createSnapshot(true)
+    db.exportDatabaseBackup(backupPath)
+    const oldSnapshot = fs.readFileSync(db.paths.snapshotDb)
+    const oldBackup = fs.readFileSync(backupPath)
+    const oldVersion = db.getMeta('last_snapshot_version')
+    db.updateNote(note.id, { contentMd: 'After the update' })
+
+    const renameSync = fs.renameSync
+    const blockedRename = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (to === db.paths.snapshotDb || to === backupPath) {
+        throw Object.assign(new Error('Windows sharing violation'), { code: 'EPERM' })
+      }
+      renameSync(from, to)
+    })
+    try {
+      expect(() => db.createSnapshot(true)).toThrow('Windows sharing violation')
+      expect(() => db.exportDatabaseBackup(backupPath)).toThrow('Windows sharing violation')
+      expect((await sync.syncNow('manual')).ok).toBe(false)
+      expect(fs.readFileSync(db.paths.snapshotDb).equals(oldSnapshot)).toBe(true)
+      expect(fs.readFileSync(backupPath).equals(oldBackup)).toBe(true)
+      expect(db.getMeta('last_snapshot_version')).toBe(oldVersion)
+      expect(db.hasUnsnapshottedChanges()).toBe(true)
+      expect(fs.readdirSync(db.paths.dataDir)).toEqual(['notes.sqlite'])
+      expect(fs.readdirSync(db.paths.root).some((name) => name.endsWith('.tmp'))).toBe(false)
+
+      blockedRename.mockRestore()
+      expect((await sync.syncNow('manual')).ok).toBe(true)
+      db.exportDatabaseBackup(backupPath)
+      expect(fs.readFileSync(db.paths.snapshotDb).equals(oldSnapshot)).toBe(false)
+      expect(fs.readFileSync(backupPath).equals(oldBackup)).toBe(false)
+    } finally {
+      blockedRename.mockRestore()
+      sync.stopScheduler()
+      db.close()
+    }
+  })
+
   it('preserves local edits made after snapshot and before remote integration, then pushes them cleanly', async () => {
     const remoteBareDir = makeTempDir('mv-race-remote-')
     execFileSync('git', ['init', '--bare', '-b', 'main', remoteBareDir])

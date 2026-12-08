@@ -348,7 +348,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                       </span>
 
                       {isCollapsed && node.descendantCount > 0 && (
-                        <span className="mt-[2px] px-1 py-0 rounded-sm bg-subtle text-micro font-mono tabular-nums text-tertiary shrink-0">
+                        <span className="mt-[2px] px-1 py-0 rounded-sm bg-subtle text-caption font-mono tabular-nums text-tertiary shrink-0">
                           +{node.descendantCount}
                         </span>
                       )}

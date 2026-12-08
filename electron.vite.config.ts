@@ -18,7 +18,9 @@ export default defineConfig({
       alias: {
         '@shared': resolve('src/shared'),
         // Use Node CJS build of fflate (pulled in by docx) so Rollup emits clean CJS without ESM worker URL shims
-        fflate: resolve('node_modules/fflate/lib/node.cjs')
+        fflate: resolve('node_modules/fflate/lib/node.cjs'),
+        // Use CJS build of turndown so Rollup bundles @mixmark-io/domino instead of leaving an unbundled require() in turndown.es.js
+        turndown: resolve('node_modules/turndown/lib/turndown.cjs.js')
       }
     }
   },

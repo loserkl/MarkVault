@@ -1,9 +1,24 @@
 import { describe, expect, it } from 'vitest'
+import { fitWindowToWorkArea } from '../src/shared/windowLayout'
 import {
   clampModalRectToViewport,
   computeResizedModal,
   type ModalRectState
 } from '../src/renderer/src/utils/modalResize'
+
+it('keeps desktop windows inside a high-DPI Windows work area with a left-side monitor', () => {
+  const area = { x: -910, y: 0, width: 910, height: 480 }
+  expect(fitWindowToWorkArea(area, { width: 1360, height: 860 }, { width: 960, height: 620 })).toEqual({
+    ...area, minWidth: 910, minHeight: 480
+  })
+  const smallArea = { x: -600, y: 30, width: 600, height: 400 }
+  expect(fitWindowToWorkArea(smallArea, { width: 1060, height: 720 }, { width: 620, height: 420 }, 48)).toEqual({
+    ...smallArea, minWidth: 600, minHeight: 400
+  })
+  expect(fitWindowToWorkArea(area, { width: 1060, height: 720 }, { width: 620, height: 420 }, 48)).toEqual({
+    x: -886, y: 24, width: 862, height: 432, minWidth: 620, minHeight: 420
+  })
+})
 
 describe('Modal free drag resizing geometry', () => {
   const baseBounds = {

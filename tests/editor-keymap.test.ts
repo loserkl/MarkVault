@@ -11,7 +11,9 @@ import { Table, TableRow, TableHeader, TableCell } from '@tiptap/extension-table
 import {
   continueAfterNode,
   findAncestorDepth,
+  focusEditorWithoutScroll,
   focusOrAppendTrailingParagraph,
+  getMountedEditorView,
   handleBlockBoundaryArrow,
   handleBlockquoteBackspace,
   handleCardBackspace,
@@ -81,6 +83,7 @@ function createHarness(doc: ReturnType<typeof schema.node>, cursorPos: number) {
     view: {
       isDestroyed: false,
       composing: false,
+      dom: {} as HTMLElement,
       dispatch,
       focus: () => {}
     },
@@ -482,5 +485,30 @@ describe('Rich Editor Block Keymap & Cursor Stability', () => {
       ])
     ])
     expect(serializeProseMirrorDocToMarkdown(doc)).toBe('## Part A Part B')
+  })
+
+  it('getMountedEditorView & focusEditorWithoutScroll safely handle unmounted Tiptap v3 view proxy throws', () => {
+    const throwingProxyView = new Proxy(
+      { isDestroyed: false, editable: true },
+      {
+        get(target, key) {
+          if (key in target) return Reflect.get(target, key)
+          throw new Error(
+            `[tiptap error]: The editor view is not available. Cannot access view['${String(key)}']. The editor may not be mounted yet.`
+          )
+        }
+      }
+    )
+    const unmountedEditor = {
+      isDestroyed: false,
+      isEditable: true,
+      get view() {
+        return throwingProxyView
+      }
+    } as unknown as Editor
+
+    expect(getMountedEditorView(unmountedEditor)).toBeNull()
+    expect(() => focusEditorWithoutScroll(unmountedEditor)).not.toThrow()
+    expect(getMountedEditorView(null)).toBeNull()
   })
 })

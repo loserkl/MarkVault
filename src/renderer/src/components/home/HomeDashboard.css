@@ -57,7 +57,7 @@
   gap: 8px;
   margin-bottom: 4px;
   color: var(--mv-text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -73,11 +73,11 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 1px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
   background: var(--mv-fill-accent-soft);
   color: var(--mv-fill-accent);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -149,13 +149,13 @@
   max-width: 300px;
   align-items: center;
   gap: 7px;
-  height: 28px;
-  padding: 0 10px 0 6px;
+  height: 30px;
+  padding: 0 11px 0 7px;
   border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 26%, var(--mv-separator));
   border-radius: 999px;
   background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
   color: var(--mv-text-primary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   box-shadow: var(--mv-shadow-xs);
   transition:
@@ -170,26 +170,26 @@
 
 .mv-home-resume-badge {
   flex: none;
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--mv-fill-accent);
   color: var(--mv-text-on-accent);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
 }
 
 .mv-home-pin-chip {
   display: inline-flex;
-  max-width: 190px;
+  max-width: 200px;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 10px;
+  height: 30px;
+  padding: 0 11px;
   border: 1px solid var(--mv-separator);
   border-radius: 999px;
   background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   box-shadow: var(--mv-shadow-xs);
   transition:
@@ -216,13 +216,13 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--mv-radius-md);
   background: transparent;
   color: var(--mv-text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
@@ -280,17 +280,17 @@
   align-items: center;
   gap: 7px;
   color: var(--mv-text-primary);
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
 
 .mv-home-section-count {
-  padding: 1px 6px;
+  padding: 1px 7px;
   border-radius: 999px;
   background: var(--mv-bg-subtle);
   color: var(--mv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
@@ -396,7 +396,7 @@
   min-width: 0;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--mv-text-primary);
 }
@@ -415,7 +415,7 @@
 .mv-home-empty {
   padding-block: 10px;
   color: var(--mv-text-tertiary);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 /* ==================== Inline Capture Forms ==================== */
@@ -464,7 +464,7 @@
 
 .mv-home-memo-time {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--mv-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -485,14 +485,14 @@
 
 .mv-home-metrics dt {
   color: var(--mv-text-tertiary);
-  font-size: 11px;
+  font-size: 12px;
   margin-bottom: 2px;
   white-space: nowrap;
 }
 
 .mv-home-metrics dd {
-  font-size: 17px;
-  line-height: 22px;
+  font-size: 19px;
+  line-height: 24px;
   font-weight: 600;
   color: var(--mv-text-primary);
   font-variant-numeric: tabular-nums;
@@ -501,7 +501,7 @@
 
 .mv-home-metrics small {
   margin-inline-start: 2px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--mv-text-secondary);
 }
@@ -624,7 +624,7 @@
   align-items: center;
   gap: 6px;
   color: var(--mv-text-secondary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -639,13 +639,13 @@
   max-width: 100%;
   align-items: center;
   gap: 5px;
-  height: 28px;
-  padding: 0 9px;
+  height: 30px;
+  padding: 0 10px;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-md);
   background: color-mix(in srgb, var(--mv-bg-subtle) 65%, var(--mv-bg-elevated));
   color: var(--mv-text-primary);
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
@@ -654,9 +654,9 @@
 }
 
 .mv-home-index-chip.is-tag {
-  height: 26px;
+  height: 28px;
   border-radius: 999px;
-  padding: 0 10px;
+  padding: 0 11px;
 }
 
 .mv-home-index-chip:hover {

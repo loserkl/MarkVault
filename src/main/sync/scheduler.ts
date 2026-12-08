@@ -125,10 +125,11 @@ export class SyncScheduler {
   public async waitForIdle(timeoutMs = 5_000): Promise<void> {
     const active = this.activeRunPromise
     if (!active) return
+    let timer: ReturnType<typeof setTimeout> | undefined
     await Promise.race([
       active.catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
-    ])
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, timeoutMs) })
+    ]).finally(() => clearTimeout(timer))
   }
 
   public async runExclusiveMaintenance<T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
@@ -231,7 +232,7 @@ export class SyncScheduler {
    * Window regained focus -> sync if > 5 minutes since last successful sync.
    */
   public notifyWindowFocus(): void {
-    if (this.disposed) return
+    if (this.disposed || this.running || this.retryTimer) return
     const cfg = this.deps.getConfig()
     if (!cfg.autoSyncEnabled || this.paused || this.blocked || this.offline || !cfg.remoteUrl.trim()) {
       return

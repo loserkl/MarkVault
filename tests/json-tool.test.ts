@@ -10,10 +10,15 @@ import {
   deleteNodeAtPath,
   duplicateJsonTab,
   escapeJsonString,
+  findJsonPathAtOffset,
+  findJsonTextMatches,
   formatBracketPath,
   formatJson,
   formatJsonPath,
   getQuickJsonStatus,
+  getJsonSourceRanges,
+  getJsonTreeMatches,
+  JsonTextMatchIndex,
   hydrateJsonTabs,
   isNestedJsonString,
   minifyJson,
@@ -165,6 +170,11 @@ describe('JSON Tool Engine (Formatting, Smart Repair, Diagnostics & Node Tree)',
     const searched = buildVisibleTreeRows(sample, collapsedDepth1, 'B-200', true)
     expect(searched.totalMatches).toBe(1)
     expect(searched.rows.map((r) => r.id)).toEqual(['$', '$.items', '$.items[1]', '$.items[1].sku'])
+    const firstPage = buildVisibleTreeRows(sample, collapsedDepth1, 'B-200', true, 2)
+    expect(firstPage.rows.map((r) => r.id)).toEqual(['$', '$.items'])
+    expect(firstPage.totalMatches).toBe(1)
+    expect(firstPage.hasMore).toBe(true)
+    expect(buildVisibleTreeRows(sample, collapsedDepth1, '', false, 4).hasMore).toBe(false)
 
     // Immutable tree mutations
     expect(parseTypedInputValue('42')).toBe(42)
@@ -182,6 +192,107 @@ describe('JSON Tool Engine (Formatting, Smart Repair, Diagnostics & Node Tree)',
 
     const afterDelete = deleteNodeAtPath(withAdded, ['items', 1]) as typeof sample
     expect(afterDelete.items.map((x) => x.sku)).toEqual(['A-100', 'C-300'])
+  })
+
+  it('finds every literal source match in original Unicode offsets and supports case and result limits', () => {
+    const raw = 'İ Foo foo .* .*[0] 🎉 Σς'
+    expect(findJsonTextMatches(raw, 'foo')).toEqual([{ from: 2, to: 5 }, { from: 6, to: 9 }])
+    expect(findJsonTextMatches(raw, 'foo', true)).toEqual([{ from: 6, to: 9 }])
+    expect(findJsonTextMatches(raw, '.*').map(({ from, to }) => raw.slice(from, to))).toEqual(['.*', '.*'])
+    expect(findJsonTextMatches(raw, '🎉')).toEqual([{ from: 19, to: 21 }])
+    expect(findJsonTextMatches(raw, 'Σ').map(({ from, to }) => raw.slice(from, to))).toEqual(['Σ', 'ς'])
+    expect(findJsonTextMatches(raw, 'foo', false, 1)).toEqual([{ from: 2, to: 5 }])
+    expect(findJsonTextMatches(raw, '')).toEqual([])
+    expect(findJsonTextMatches('one\ntwo', 'e\nt')).toEqual([{ from: 2, to: 5 }])
+    const compact = JsonTextMatchIndex.build(raw, 'foo')
+    expect(compact.length).toBe(2)
+    expect(compact.at(0)).toEqual({ from: 2, to: 5 })
+    expect(compact.at(1)).toEqual({ from: 6, to: 9 })
+    expect(compact.firstIntersecting(3)).toBe(0)
+    expect(compact.firstIntersecting(5)).toBe(1)
+    expect(compact.firstIntersecting(9)).toBe(2)
+    const repeated = JsonTextMatchIndex.build('a'.repeat(5000), 'a')
+    expect(repeated.length).toBe(5000)
+    expect(repeated.at(4999)).toEqual({ from: 4999, to: 5000 })
+  })
+
+  it('indexes exact JSON value/key offsets, preserves escaped keys and resolves duplicate keys to their latest value', () => {
+    const raw = String.raw`{
+  "a": {"old": 1},
+  "\u0061": [{"line\n\"": "a\\b"}, true, null, -1.2e+3],
+  "0": false
+}`
+    const ranges = getJsonSourceRanges(raw)
+    const root = ranges.get('$')!
+    const array = ranges.get('$.a')!
+    const escapedPath = formatJsonPath(['a', 0, 'line\n"'])
+    const escaped = ranges.get(escapedPath)!
+    const valueAt = (path: string) => {
+      const range = ranges.get(path)!
+      return raw.slice(range.from, range.to)
+    }
+    expect(root.from).toBe(0)
+    expect(root.to).toBe(raw.length)
+    expect(ranges.has('$.a.old')).toBe(false)
+    expect(valueAt('$.a')).toBe(String.raw`[{"line\n\"": "a\\b"}, true, null, -1.2e+3]`)
+    expect(raw.slice(array.keyFrom!, array.keyTo!)).toBe(String.raw`"\u0061"`)
+    expect(array.parentId).toBe('$')
+    expect(escaped.parentId).toBe('$.a[0]')
+    expect(valueAt(escapedPath)).toBe(String.raw`"a\\b"`)
+    expect(valueAt('$.a[1]')).toBe('true')
+    expect(valueAt('$.a[2]')).toBe('null')
+    expect(valueAt('$.a[3]')).toBe('-1.2e+3')
+    expect(valueAt('$["0"]')).toBe('false')
+
+    expect(findJsonPathAtOffset(ranges, escaped.keyFrom! + 1)).toBe(escapedPath)
+    expect(findJsonPathAtOffset(ranges, escaped.from + 1)).toBe(escapedPath)
+    expect(findJsonPathAtOffset(ranges, raw.indexOf('true') + 1)).toBe('$.a[1]')
+    expect(findJsonPathAtOffset(ranges, raw.indexOf('old'))).toBe('$')
+    expect(findJsonPathAtOffset(ranges, raw.indexOf(', true'))).toBe('$.a')
+    expect(findJsonPathAtOffset(ranges, raw.length)).toBe(null)
+
+    const minified = '{"a":{"x":1},"a":{"y":2},"a":3}'
+    expect([...getJsonSourceRanges(minified).keys()]).toEqual(['$', '$.a'])
+    const scalar = getJsonSourceRanges('  "你好"  ')
+    expect(scalar.get('$')).toMatchObject({ from: 2, to: 6 })
+    for (const invalid of ['', '[1,]', '{"a":1,}', '{"a"1}', '"\\q"', '01']) {
+      expect(getJsonSourceRanges(invalid).size).toBe(0)
+    }
+  })
+
+  it('separates literal key/value matching from path lookup and preserves complete match order beyond a bounded tree page', () => {
+    const nested = { order: { id: 1, approved: true, note: null }, other: 'ORDER' }
+    expect([...getJsonTreeMatches(nested, 'order').matchIds]).toEqual(['$.order', '$.other'])
+    expect([...getJsonTreeMatches(nested, '$.order').matchIds]).toEqual(['$.order'])
+    expect([...getJsonTreeMatches(nested, '$["order"]["approved"]').matchIds]).toEqual(['$.order.approved'])
+    expect([...getJsonTreeMatches(nested, '$.order.ap').matchIds]).toEqual(['$.order.approved'])
+    expect([...getJsonTreeMatches(nested, 'true').matchIds]).toEqual(['$.order.approved'])
+    expect([...getJsonTreeMatches(nested, 'null').matchIds]).toEqual(['$.order.note'])
+
+    const many = Array.from({ length: 2000 }, (_, index) => index % 2 ? 'find me' : 'other')
+    const index = getJsonTreeMatches(many, 'find me')
+    const first = buildVisibleTreeRows(many, new Set(['$']), 'find me', true, 20, undefined, 0, index)
+    expect(first.rows).toHaveLength(20)
+    expect(first.totalMatches).toBe(1000)
+    expect(first.hasPrevious).toBe(false)
+    expect(first.hasMore).toBe(true)
+    expect([...first.matchIds].slice(0, 3)).toEqual(['$[1]', '$[3]', '$[5]'])
+    expect([...first.matchIds].at(-1)).toBe('$[1999]')
+    const target = buildVisibleTreeRows(many, new Set(['$']), 'find me', true, 20, '$[1599]', 0, index)
+    expect(target.rows).toHaveLength(20)
+    expect(target.rows[10].id).toBe('$[1599]')
+    expect(target.startIndex).toBe(790)
+    expect(target.hasPrevious).toBe(true)
+    expect(target.hasMore).toBe(true)
+    const existing = buildVisibleTreeRows(many, new Set(['$']), 'find me', true, 20, '$[1599]', 795, index)
+    expect(existing.startIndex).toBe(795)
+    expect(existing.rows[5].id).toBe('$[1599]')
+    const tail = buildVisibleTreeRows(many, new Set(['$']), 'find me', true, 20, '$[1999]', 0, index)
+    expect(tail.rows.at(-1)?.id).toBe('$[1999]')
+    expect(tail.hasMore).toBe(false)
+    const shortened = buildVisibleTreeRows([1, 2], new Set(), '', false, 20, undefined, 800)
+    expect(shortened.rows.map((row) => row.id)).toEqual(['$', '$[0]', '$[1]'])
+    expect(shortened.hasPrevious).toBe(false)
   })
 
   it('supports multi-tab lifecycle: legacy migration, create, duplicate, rename, close, smart note-snippet opening, and bounded persistence', () => {

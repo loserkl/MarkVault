@@ -12,6 +12,7 @@ import {
   computeSelectionToolbarPos,
   computeZoomedPinBounds,
   detectPngScaleFactor,
+  findCaptureDisplaySource,
   MAX_PIN_OPACITY,
   MAX_PIN_ZOOM,
   MIN_PIN_EDGE,
@@ -266,8 +267,9 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
       path.join(process.cwd(), 'src/main/plugins/screenshotService.ts'),
       'utf8'
     )
-    expect(serviceSrc).toContain('SetProcessDpiAwarenessContext')
+    expect(serviceSrc).toContain('SetThreadDpiAwarenessContext')
     expect(serviceSrc).toContain('screen.screenToDipRect')
+    expect(serviceSrc).toContain("'-EncodedCommand', WIN32_WINDOW_LIST_COMMAND")
     expect(serviceSrc).toContain('transparent: isMac')
     expect(serviceSrc).toContain('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
     expect(serviceSrc).toContain('windowsHide: true')
@@ -289,6 +291,17 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     const converterSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/core/converter.ts'), 'utf8')
     expect(converterSrc).toContain('windowsHide: true')
     expect(converterSrc).toContain('MV_DOC_IN')
+  })
+
+  it('never substitutes another monitor when the requested capture source is missing', () => {
+    const primary = { display_id: '1', name: 'Primary' }
+    const secondary = { display_id: '2', name: 'Secondary' }
+    const unknown = { display_id: '', name: 'Unknown' }
+    expect(findCaptureDisplaySource([primary, secondary], 2, 2)).toBe(secondary)
+    expect(findCaptureDisplaySource([primary, unknown], 2, 2)).toBeUndefined()
+    expect(findCaptureDisplaySource([primary], 2, 2)).toBeUndefined()
+    expect(findCaptureDisplaySource([unknown], 2, 1)).toBe(unknown)
+    expect(findCaptureDisplaySource([], 2, 1)).toBeUndefined()
   })
 
   it('registers builtin.screenshot-pin in PluginStore with camera icon and Mod+Shift+A shortcut', () => {

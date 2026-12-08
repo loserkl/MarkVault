@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { normalizeThemeMode } from '../../shared/theme'
 import type {
   AiConfig,
   AiConfigUpdate,
@@ -128,6 +129,7 @@ export class ConfigStore {
       return {
         ...defaults,
         ...parsed,
+        theme: normalizeThemeMode(parsed.theme),
         recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
         vaultGitConfigs: parsed.vaultGitConfigs || {}
       }
@@ -210,7 +212,9 @@ export class ConfigStore {
   }
 
   public setTheme(theme: ThemeMode): void {
-    this.data.theme = theme
+    const next = normalizeThemeMode(theme)
+    if (next === this.data.theme) return
+    this.data.theme = next
     this.save()
   }
 

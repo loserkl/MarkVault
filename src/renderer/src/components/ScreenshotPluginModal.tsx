@@ -209,7 +209,18 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   }, [])
 
   useEffect(() => {
-    if (!open || !editPayload?.dataUrl) return
+    if (!open) {
+      setActiveImage(null)
+      setAnnotations([])
+      setRedoStack([])
+      setStepCounter(1)
+      setPendingText(null)
+      setRecordingField(null)
+      draftRef.current = null
+      clearDraftLayer()
+      return
+    }
+    if (!editPayload?.dataUrl) return
     setActiveImage({
       dataUrl: editPayload.dataUrl,
       width: editPayload.width,
@@ -218,6 +229,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     })
     setAnnotations([])
     setRedoStack([])
+    setStepCounter(1)
     draftRef.current = null
     clearDraftLayer()
     setPendingText(null)
@@ -1196,7 +1208,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   </div>
 
                   <div className="flex items-center justify-between border-t border-separator pt-2">
-                    <span className="text-micro text-tertiary">
+                    <span className="text-caption text-tertiary">
                       点「录制」后按组合键，Esc 取消
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -1230,7 +1242,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
                   <Pin className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                   <span>当前固定在屏幕的贴图</span>
-                  <span className="rounded-full bg-subtle px-1.5 py-0.5 text-micro tabular-nums text-secondary">
+                  <span className="rounded-full bg-subtle px-1.5 py-0.5 text-caption tabular-nums text-secondary">
                     {pins.length}
                   </span>
                 </div>
@@ -1293,17 +1305,17 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                         </div>
                         <div className="flex flex-wrap items-center gap-1">
                           {pin.collapsed && (
-                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-micro text-secondary">
+                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-caption text-secondary">
                               已折叠
                             </span>
                           )}
                           {pin.clickThrough && (
-                            <span className="rounded-sm bg-warning/15 px-1 py-0.5 text-micro text-warning">
+                            <span className="rounded-sm bg-warning/15 px-1 py-0.5 text-caption text-warning">
                               鼠标穿透
                             </span>
                           )}
                           {!pin.visible && (
-                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-micro text-tertiary">
+                            <span className="rounded-sm bg-subtle px-1 py-0.5 text-caption text-tertiary">
                               已隐藏
                             </span>
                           )}
@@ -1400,7 +1412,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                         />
                       </button>
                       <div className="mt-1.5 flex items-center justify-between">
-                        <span className="text-micro tabular-nums text-tertiary">
+                        <span className="text-caption tabular-nums text-tertiary">
                           {item.width}×{item.height}
                         </span>
                         <div className="flex items-center gap-0.5">

@@ -77,7 +77,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
             )}
             <div className="space-y-1 min-w-0">
               <div id={titleId} className="text-headline text-primary">{options.title}</div>
-              <p id={messageId} className="text-footnote text-secondary leading-relaxed whitespace-pre-line">
+              <p id={messageId} className="text-body text-secondary leading-relaxed whitespace-pre-line">
                 {options.message}
               </p>
             </div>

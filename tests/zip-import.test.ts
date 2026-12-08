@@ -109,6 +109,28 @@ function buildRawZip(
   return Buffer.concat([...localParts, centralDir, eocd])
 }
 
+function buildTextPdf(): Buffer {
+  const stream = 'BT /F1 18 Tf 40 100 Td (PDF document content) Tj ET\n'
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 240 160] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}endstream`
+  ]
+  let pdf = '%PDF-1.4\n'
+  const offsets: number[] = []
+  for (const [index, object] of objects.entries()) {
+    offsets.push(Buffer.byteLength(pdf))
+    pdf += `${index + 1} 0 obj\n${object}\nendobj\n`
+  }
+  const xrefOffset = Buffer.byteLength(pdf)
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
+  pdf += offsets.map((offset) => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`
+  return Buffer.from(pdf)
+}
+
 afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
@@ -121,6 +143,121 @@ afterEach(() => {
 })
 
 describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Security', () => {
+  it.each(['folder chooser', 'drag and drop'] as const)('imports all supported nested documents and skips unsupported entries via %s', async (route) => {
+    const vaultDir = makeTempDir('folder-formats-vault')
+    const sourceDir = path.join(makeTempDir('folder-formats-source'), '资料 汇总')
+    const db = new VaultDatabase(vaultDir, 'Test device')
+    const writeFixture = (name: string, content: string | Buffer) => {
+      const file = path.join(sourceDir, name)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+
+    try {
+      const seed = db.createNote({ title: '原始 Word 笔记', contentMd: 'Word document content' })
+      const wordPath = path.join(sourceDir, '文档', 'Word', '会议纪要.DOCX')
+      fs.mkdirSync(path.dirname(wordPath), { recursive: true })
+      await exportNoteToDocxFile(db, seed.id, wordPath)
+      const workbook = XLSX.utils.book_new()
+      XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['项目', '状态'], ['导入', '完成']]), '清单')
+
+      writeFixture('文档/说明.MD', '# 说明\n\n![流程图](../图片/banner.png)')
+      writeFixture('文档/PDF/技术报告.PDF', buildTextPdf())
+      writeFixture('交换数据/接口.JSON', '{\n  "status": "ready"\n}')
+      writeFixture('交换数据/排期.XLSX', XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer)
+      writeFixture('网页/摘要.HTML', '<html><head><title>网页摘要</title></head><body><h1>网页内容</h1><img src="../图片/banner.png" alt="头图"/></body></html>')
+      writeFixture('备忘.TXT', '纯文本内容')
+      writeFixture('图片/banner.png', TINY_PNG_BUFFER)
+      writeFixture('文档/无效目录/内层/movie.mp4', 'unsupported video data')
+      writeFixture('文档/临时文档/~$会议纪要.DOCX', 'Office temporary file')
+      writeFixture('未支持文件.bin', 'unsupported binary data')
+      writeFixture('Desktop.ini', '[.ShellClassInfo]')
+      writeFixture('.private/hidden.MD', '# 忽略隐藏文件')
+      writeFixture('__MACOSX/文档/._说明.MD', 'AppleDouble metadata')
+      writeFixture('node_modules/dependency/README.MD', '# 忽略依赖')
+      fs.mkdirSync(path.join(sourceDir, '空目录'), { recursive: true })
+      const externalDir = makeTempDir('folder-external')
+      fs.writeFileSync(path.join(externalDir, 'external.MD'), '# 不应导入链接目标')
+      fs.symlinkSync(externalDir, path.join(sourceDir, '链接目录'), process.platform === 'win32' ? 'junction' : 'dir')
+      if (process.platform !== 'win32') {
+        fs.symlinkSync(path.join(externalDir, 'external.MD'), path.join(sourceDir, 'linked.MD'), 'file')
+      }
+
+      const target = db.createFolder('项目空间', null)
+      const events: ImportProgressEvent[] = []
+      const onProgress = (event: ImportProgressEvent) => events.push(event)
+      const result = route === 'folder chooser'
+        ? await importMarkdownFolder(db, sourceDir, target.id, { onProgress })
+        : await importAnySupportedPaths(db, [sourceDir], target.id, onProgress)
+
+      expect(result.warnings).toEqual([])
+      expect(result.extractedImages).toBe(2)
+      expect(result.importedFolders).toBe(6)
+      expect(result.importedNotes.map((note) => note.title).sort()).toEqual([
+        '说明', '会议纪要', '技术报告', '接口', '排期', '网页摘要', '备忘'
+      ].sort())
+
+      const folders = db.listFolders()
+      const root = folders.find((folder) => folder.name === '资料 汇总' && folder.parentId === target.id)
+      expect(root).toBeDefined()
+      const docs = folders.find((folder) => folder.name === '文档' && folder.parentId === root!.id)
+      const word = folders.find((folder) => folder.name === 'Word' && folder.parentId === docs!.id)
+      const pdf = folders.find((folder) => folder.name === 'PDF' && folder.parentId === docs!.id)
+      const exchange = folders.find((folder) => folder.name === '交换数据' && folder.parentId === root!.id)
+      const html = folders.find((folder) => folder.name === '网页' && folder.parentId === root!.id)
+      expect([docs, word, pdf, exchange, html].every(Boolean)).toBe(true)
+      expect(folders.some((folder) => ['图片', '空目录', '无效目录', '内层', '临时文档', '.private', '__MACOSX', 'node_modules', '链接目录'].includes(folder.name))).toBe(false)
+
+      const notes = new Map(result.importedNotes.map((summary) => [summary.title, db.getNote(summary.id)!]))
+      expect(notes.get('会议纪要')).toMatchObject({ folderId: word!.id, contentMd: expect.stringContaining('Word document content') })
+      expect(notes.get('技术报告')).toMatchObject({ folderId: pdf!.id, contentMd: expect.stringContaining('PDF document content') })
+      expect(notes.get('接口')).toMatchObject({ folderId: exchange!.id, contentMd: '{\n  "status": "ready"\n}' })
+      expect(notes.get('排期')).toMatchObject({ folderId: exchange!.id, contentMd: expect.stringContaining('| 导入 | 完成 |') })
+      expect(notes.get('备忘')).toMatchObject({ folderId: root!.id, contentMd: '纯文本内容' })
+
+      const mdImage = notes.get('说明')!.contentMd.match(/!\[流程图\]\((assets\/[^)]+)\)/)?.[1]
+      const htmlImage = notes.get('网页摘要')!.contentMd.match(/!\[头图\]\((assets\/[^)]+)\)/)?.[1]
+      expect(notes.get('说明')!.folderId).toBe(docs!.id)
+      expect(notes.get('网页摘要')!.folderId).toBe(html!.id)
+      expect(mdImage).toBeDefined()
+      expect(htmlImage).toBe(mdImage)
+      expect(fs.readFileSync(path.join(vaultDir, mdImage!))).toEqual(TINY_PNG_BUFFER)
+
+      const progress = events.filter((event) => event.percent !== null).map((event) => event.percent!)
+      expect(progress.at(-1)).toBe(100)
+      expect(progress).toEqual([...progress].sort((a, b) => a - b))
+      expect(events.at(-1)?.importedNotes).toBe(7)
+      expect(events.at(-1)?.warningsCount).toBe(0)
+    } finally {
+      db.close()
+    }
+  })
+
+  it.each(['folder chooser', 'drag and drop'] as const)('returns silently without creating folders when no supported files exist via %s', async (route) => {
+    const db = new VaultDatabase(makeTempDir('empty-folder-vault'), 'Test device')
+    const source = makeTempDir('empty-folder-source')
+    const empty = path.join(source, '空文件夹')
+    const unsupported = path.join(source, '仅非文档')
+    fs.mkdirSync(empty)
+    fs.mkdirSync(path.join(unsupported, '内层'), { recursive: true })
+    fs.writeFileSync(path.join(unsupported, '内层', 'movie.mp4'), 'video')
+    fs.writeFileSync(path.join(unsupported, '内层', '~$temp.DOCX'), 'Office temporary document')
+    fs.writeFileSync(path.join(unsupported, 'photo.png'), TINY_PNG_BUFFER)
+
+    try {
+      const before = db.listFolders().length
+      for (const dir of [empty, unsupported]) {
+        const result = route === 'folder chooser'
+          ? await importMarkdownFolder(db, dir)
+          : await importAnySupportedPaths(db, [dir])
+        expect(result).toEqual({ importedNotes: [], importedFolders: 0, extractedImages: 0, warnings: [] })
+      }
+      expect(db.listFolders()).toHaveLength(before)
+    } finally {
+      db.close()
+    }
+  })
+
   it('round-trips MarkVault exportToMarkdownZip preserving nested folders, frontmatter tags, and relative assets/', async () => {
     const srcVaultDir = makeTempDir('src-vault')
     const dstVaultDir = makeTempDir('dst-vault')
@@ -194,7 +331,7 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
     }
   })
 
-  it('imports a multi-format zipped folder (MD/TXT/DOCX/XLSX/HTML + images) and ignores macOS/Windows junk files', async () => {
+  it('imports a multi-format zipped folder (MD/TXT/JSON/DOCX/XLSX/HTML + images) and ignores macOS/Windows junk files', async () => {
     const vaultDir = makeTempDir('multi-vault')
     const workDir = makeTempDir('multi-work')
     const db = new VaultDatabase(vaultDir, 'MacBook')
@@ -226,10 +363,12 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
         '<html><head><title>网页摘要</title></head><body><h1>标题</h1><img src="../shared/banner.png" alt="头图"/></body></html>'
       )
       zip.file('项目资料/备忘.txt', '纯文本备忘内容')
+      zip.file('项目资料/配置.JSON', '{\n  "project": "MarkVault"\n}')
       // Junk and unsupported entries that must be cleanly skipped
       zip.file('__MACOSX/项目资料/文档/._说明.md', Buffer.from([0x00, 0x05, 0x16, 0x07]))
       zip.file('项目资料/.DS_Store', Buffer.from([0x00, 0x01]))
       zip.file('项目资料/Thumbs.db', Buffer.from([0x00, 0x02]))
+      zip.file('项目资料/临时/~$方案.docx', Buffer.from('Office temporary file'))
       zip.file('项目资料/空目录/', null, { dir: true })
       zip.file('项目资料/video.mp4', Buffer.from('fake-video-bytes'))
 
@@ -237,7 +376,7 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
       fs.writeFileSync(zipPath, await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }))
 
       const res = await importZipFolder(db, zipPath, null)
-      expect(res.importedNotes.length).toBe(5)
+      expect(res.importedNotes.length).toBe(6)
       expect(res.extractedImages).toBe(3) // 2 in MD + 1 in HTML
       expect(res.warnings).toEqual([])
 
@@ -250,7 +389,7 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
         .map((f) => f.name)
         .sort()
       expect(childNames).toEqual(['Word', '文档', '表格', '网页'].sort())
-      expect(folders.some((f) => ['img', 'shared', '空目录', '__MACOSX'].includes(f.name))).toBe(false)
+      expect(folders.some((f) => ['img', 'shared', '空目录', '__MACOSX', '临时'].includes(f.name))).toBe(false)
 
       const noteTitles = res.importedNotes.map((n) => n.title)
       expect(noteTitles).toContain('说明')
@@ -258,6 +397,8 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
       expect(noteTitles).toContain('排期')
       expect(noteTitles).toContain('网页摘要')
       expect(noteTitles).toContain('备忘')
+      expect(noteTitles).toContain('配置')
+      expect(db.getNote(res.importedNotes.find((n) => n.title === '配置')!.id)!.contentMd).toBe('{\n  "project": "MarkVault"\n}')
 
       const htmlSummary = db.getNote(res.importedNotes.find((n) => n.title === '网页摘要')!.id)!
       expect(htmlSummary.contentMd).toMatch(/!\[头图\]\(assets\//)

@@ -633,6 +633,7 @@ export function mergeSqliteDatabases(params: {
       const syncedMetaKeys = ['note_lock_hash', 'note_lock_hint']
       const selLocalMeta = localDb.prepare(`SELECT value, updated_at FROM app_meta WHERE key = ?`)
       const selRemoteMeta = remoteDb.prepare(`SELECT value, updated_at FROM app_meta WHERE key = ?`)
+      let winningLockHash = ''
       for (const key of syncedMetaKeys) {
         const lRow = selLocalMeta.get(key) as { value: string; updated_at: number } | undefined
         const rRow = selRemoteMeta.get(key) as { value: string; updated_at: number } | undefined
@@ -648,7 +649,13 @@ export function mergeSqliteDatabases(params: {
                 : null
         if (chosen) {
           insMeta.run(key, chosen.value, chosen.updated_at)
+          if (key === 'note_lock_hash') winningLockHash = chosen.value
         }
+      }
+      // Invariant: if vault lock password was cleared (empty/missing hash), unlock any concurrently locked notes
+      // so no note can ever become permanently locked without a password to unlock it.
+      if (!winningLockHash.startsWith('scrypt$')) {
+        outDb.prepare(`UPDATE notes SET is_locked = 0 WHERE is_locked = 1`).run()
       }
     })
 

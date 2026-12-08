@@ -39,7 +39,7 @@ export function HomeFocusCard({ embedded = false }: HomeFocusCardProps) {
                   {state ? time : '—:—'}
                 </span>
                 <span
-                  className={`rounded-full px-2 py-0.5 text-micro font-medium ${
+                  className={`rounded-full px-2 py-0.5 text-caption font-medium ${
                     running
                       ? 'bg-accent-soft text-accent'
                       : paused

@@ -10,8 +10,8 @@ import type { WidgetController } from './useWidget'
 export interface ReminderDraft {
   item?: ReminderItem
   title?: string
+  detail?: string
   remindAt?: number | null
-  ignoreNatural?: boolean
   repeatRule?: ReminderRepeatRule
   fromQuick?: boolean
 }
@@ -31,11 +31,8 @@ interface Props {
   setSaving: (saving: boolean) => void
 }
 
-function sameDay(left: number, right: number) {
-  return new Date(left).toDateString() === new Date(right).toDateString()
-}
 export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQuickDraft, saving, setSaving }: Props) {
-  const { reminders, now, summary, reload, report, toast, run } = controller
+  const { reminders, now, summary, vaultPath, reload, report, toast, run } = controller
   const { text: quick, ignoreNatural: ignored, pickedTime } = quickDraft
   const refocusAfterSave = useRef(false)
   useEffect(() => {
@@ -74,7 +71,6 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       title: natural?.remindAt ? natural.cleanTitle || quick : quick,
       remindAt: suggestedTime,
       repeatRule: natural?.repeatRule,
-      ignoreNatural: ignored,
       fromQuick: true
     })
   }
@@ -87,7 +83,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         remindAt: suggestedTime,
         repeatRule: suggestedTime ? natural?.repeatRule ?? 'none' : 'none',
         priority: 0
-      })
+      }, vaultPath ?? undefined)
       setQuickDraft(emptyQuickReminder)
       await reload()
       toast({ kind: 'success', message: '已添加待办' })
@@ -118,22 +114,22 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const toggle = useCallback(
     (item: ReminderItem) =>
       void mutate(item, '更新提醒', async () => {
-        await window.api.toggleReminderDone(item.id, !item.isDone)
+        await window.api.toggleReminderDone(item.id, !item.isDone, vaultPath ?? undefined)
       }),
-    [mutate]
+    [mutate, vaultPath]
   )
   const snooze = useCallback(
     (item: ReminderItem, minutes: number) =>
       void mutate(item, '稍后提醒', async () => {
-        await window.api.snoozeReminder(item.id, minutes)
+        await window.api.snoozeReminder(item.id, minutes, vaultPath ?? undefined)
         toast({ kind: 'success', message: `将在 ${minutes} 分钟后提醒` })
       }),
-    [mutate, toast]
+    [mutate, toast, vaultPath]
   )
   const remove = useCallback(
     (item: ReminderItem) =>
       void mutate(item, '删除提醒', async () => {
-        if (!(await window.api.deleteReminder(item.id))) return
+        if (!(await window.api.deleteReminder(item.id, vaultPath ?? undefined))) return
         toast({
           kind: 'info',
           message: '已删除提醒',
@@ -143,15 +139,9 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               void run(
                 '恢复提醒',
                 async () => {
-                  const restored = await window.api.createReminder({
-                    title: item.title,
-                    detail: item.detail,
-                    remindAt: item.remindAt,
-                    repeatRule: item.repeatRule,
-                    priority: item.priority,
-                    noteId: item.noteId
-                  })
-                  if (item.isDone) await window.api.updateReminder(restored.id, { isDone: true })
+                  if (!(await window.api.restoreReminder(item.id, vaultPath ?? undefined))) {
+                    throw new Error('提醒已经恢复或已不存在')
+                  }
                   await reload()
                 },
                 '已恢复提醒'
@@ -159,18 +149,15 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           }
         })
       }),
-    [mutate, reload, toast, run]
+    [mutate, reload, toast, run, vaultPath]
   )
   const edit = useCallback((item: ReminderItem) => openDraft({ item }), [openDraft])
   const openNote = useCallback(
     (id: string) => void run('打开笔记', () => window.api.showMainWindow(id)),
     [run]
   )
-  // Quantize reminder buckets to 15s so 1s focus countdown ticks don't re-sort or re-render every ReminderRow
-  const nowBucket = Math.floor(now / 15_000) * 15_000
-  const minuteBucket = Math.floor(now / 60_000) * 60_000
-  const { active, groups, completed, historical } = useMemo(() => {
-    const dayStart = new Date(nowBucket)
+  const { pending, groups, completed, historical, dayStartMs } = useMemo(() => {
+    const dayStart = new Date(now)
     dayStart.setHours(0, 0, 0, 0)
     const tomorrow = new Date(dayStart)
     tomorrow.setDate(tomorrow.getDate() + 1)
@@ -178,37 +165,36 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     afterTomorrow.setDate(afterTomorrow.getDate() + 1)
     const tomorrowMs = tomorrow.getTime()
     const afterTomorrowMs = afterTomorrow.getTime()
-    const active = reminders
-      .filter((item) => !item.isDone)
-      .sort((a, b) => (a.remindAt ?? Infinity) - (b.remindAt ?? Infinity))
-    return {
-      active,
-      groups: [
-        { label: '已到期', items: active.filter((item) => item.remindAt !== null && item.remindAt <= nowBucket) },
-        {
-          label: '今天',
-          items: active.filter(
-            (item) => item.remindAt === null || (item.remindAt > nowBucket && item.remindAt < tomorrowMs)
-          )
-        },
-        {
-          label: '明天',
-          items: active.filter(
-            (item) =>
-              item.remindAt !== null &&
-              item.remindAt >= tomorrowMs &&
-              item.remindAt < afterTomorrowMs
-          )
-        },
-        {
-          label: '以后',
-          items: active.filter((item) => item.remindAt !== null && item.remindAt >= afterTomorrowMs)
-        }
-      ],
-      completed: reminders.filter((item) => item.isDone && item.doneAt && sameDay(item.doneAt, nowBucket)),
-      historical: reminders.filter((item) => item.isDone && (!item.doneAt || !sameDay(item.doneAt, nowBucket)))
+    const dayStartMs = dayStart.getTime()
+    const due: ReminderItem[] = []
+    const today: ReminderItem[] = []
+    const nextDay: ReminderItem[] = []
+    const later: ReminderItem[] = []
+    const completed: ReminderItem[] = []
+    const historical: ReminderItem[] = []
+    for (const item of reminders) {
+      if (item.isDone) {
+        const bucket = item.doneAt !== null && item.doneAt >= dayStartMs && item.doneAt < tomorrowMs
+          ? completed : historical
+        bucket.push(item)
+      } else if (item.remindAt !== null && item.remindAt <= now) due.push(item)
+      else if (item.remindAt === null || item.remindAt < tomorrowMs) today.push(item)
+      else if (item.remindAt < afterTomorrowMs) nextDay.push(item)
+      else later.push(item)
     }
-  }, [reminders, nowBucket])
+    return {
+      pending: due.length + today.length + nextDay.length + later.length,
+      groups: [
+        { label: '已到期', items: due },
+        { label: '今天', items: today },
+        { label: '明天', items: nextDay },
+        { label: '以后', items: later }
+      ],
+      completed,
+      historical,
+      dayStartMs
+    }
+  }, [reminders, now])
   const done = summary?.completedTodayCount ?? completed.length
   const total = done + groups[0].items.length + groups[1].items.length
   const progress = total ? Math.round((done / total) * 100) : 0
@@ -217,9 +203,9 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       key={item.id}
       item={item}
       now={
-        item.remindAt && !item.isDone && item.remindAt > nowBucket && item.remindAt - nowBucket < 86_400_000
-          ? nowBucket
-          : minuteBucket
+        !item.isDone && item.remindAt !== null && item.remindAt - now <= 300_000
+          ? Math.min(item.remindAt, now)
+          : dayStartMs
       }
       busy={busy.has(item.id)}
       onToggle={toggle}
@@ -246,7 +232,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
                 setQuickDraft((previous) => ({ ...previous, text, ignoreNatural: false }))
               }}
               onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+                if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return
                 event.preventDefault()
                 event.metaKey || event.ctrlKey ? details() : void save()
               }}
@@ -293,7 +279,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         </Card>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
-        {!active.length && (
+        {!pending && (
           <EmptyState
             compact
             icon={<Icon as={Bell} size="lg" />}
@@ -363,7 +349,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
         ) : (
           <div className="flex justify-between text-footnote text-tertiary">
             <span>今天暂无待办</span>
-            <span>{active.length} 项待处理</span>
+            <span>{pending} 项待处理</span>
           </div>
         )}
       </footer>

@@ -3,7 +3,7 @@
  * 作者：Mr. Tang
  */
 import { shortcut } from '../../data/shortcuts'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Pin,
   Settings2,
@@ -22,13 +22,18 @@ import { Button, CloseButton, EmptyState, Icon, IconButton, Skeleton } from '../
 import { usePref } from '../../utils/prefs'
 import { useHotkeys } from '../../hooks/useHotkeys'
 import type { ReminderDraftSavePayload } from '../ReminderEditorSheet'
-import { useWidget, type WidgetTab } from './useWidget'
+import { formatFocusCountdown, useFocusCountdown, useWidget, type WidgetController, type WidgetTab } from './useWidget'
 import { WidgetMiniBar } from './WidgetMiniBar'
 import { WidgetTodos, type ReminderDraft, type QuickReminderInput, emptyQuickReminder } from './WidgetTodos'
 import { WidgetMemos } from './WidgetMemos'
 import { WidgetFocus } from './WidgetFocus'
 import { WidgetSettings } from './WidgetSettings'
 import { WidgetReminderEditor } from './WidgetReminderEditor'
+
+function FocusTabLabel({ focus, paused, state }: Pick<WidgetController, 'focus' | 'paused' | 'state'>) {
+  const seconds = useFocusCountdown(focus, state?.open ?? true)
+  return <>{focus.running || paused ? `专注 ${formatFocusCountdown(seconds)}` : '专注'}</>
+}
 
 export function WidgetShell() {
   const controller = useWidget()
@@ -40,7 +45,7 @@ export function WidgetShell() {
     loading,
     failed,
     hasVault,
-    time,
+    vaultPath,
     now,
     reminders,
     reload,
@@ -63,6 +68,17 @@ export function WidgetShell() {
   const [draft, setDraft] = useState<ReminderDraft | null>(null)
   const quickInput = useRef<HTMLInputElement>(null)
   const pendingQuickFocus = useRef(false)
+  const previousVault = useRef(vaultPath)
+  useLayoutEffect(() => {
+    if (previousVault.current === vaultPath) return
+    if (previousVault.current !== null && (quickDraft.text.trim() || memoDraft.trim() || draft)) {
+      toast({ message: '笔记仓库已切换，小工具草稿已清空', kind: 'info' })
+    }
+    previousVault.current = vaultPath
+    setDraft(null)
+    setQuickDraft(emptyQuickReminder)
+    setMemoDraft('')
+  }, [vaultPath, quickDraft.text, memoDraft, draft, toast])
   const openDraft = useCallback((next: ReminderDraft) => setDraft(next), [])
   const lastWidgetActionRef = useRef<{ action: string; at: number }>({ action: '', at: 0 })
   const claimWidgetAction = useCallback((action: string): boolean => {
@@ -116,10 +132,13 @@ export function WidgetShell() {
   const saveDraft = async (payload: ReminderDraftSavePayload) => {
     setSavingDraft(true)
     try {
-      if (draft?.item) await window.api.updateReminder(draft.item.id, { ...payload, noteId: draft.item.noteId })
+      if (draft?.item) await window.api.updateReminder(draft.item.id, payload, vaultPath ?? undefined)
       else {
-        await window.api.createReminder(payload)
-        if (draft?.fromQuick) setQuickDraft(emptyQuickReminder)
+        await window.api.createReminder(payload, vaultPath ?? undefined)
+        if (draft?.fromQuick) {
+          setQuickDraft(emptyQuickReminder)
+          pendingQuickFocus.current = true
+        }
       }
       await reload()
       toast({ kind: 'success', message: draft?.item ? '提醒已更新' : '已添加提醒' })
@@ -184,10 +203,10 @@ export function WidgetShell() {
   const notifiedWidgetReadyRef = useRef(false)
   useEffect(() => {
     if (notifiedWidgetReadyRef.current || controller.loading) return
-    notifiedWidgetReadyRef.current = true
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
+        notifiedWidgetReadyRef.current = true
         window.api.notifyWidgetReady?.()
       })
     })
@@ -221,36 +240,33 @@ export function WidgetShell() {
   }, [toast])
 
   const handleShowMainWindow = useCallback(() => {
-    void window.api.showMainWindow()
-  }, [])
+    void run('显示主窗口', () => window.api.showMainWindow())
+  }, [run])
 
   const handleQuickSearchInMain = useCallback(() => {
-    void window.api.triggerGlobalShortcut('quickSearch')
-  }, [])
+    void run('打开搜索', () => window.api.triggerGlobalShortcut('quickSearch'))
+  }, [run])
 
   const handleQuickNewNoteInMain = useCallback(() => {
-    void window.api.triggerGlobalShortcut('newNote')
-  }, [])
+    void run('新建笔记', () => window.api.triggerGlobalShortcut('newNote'))
+  }, [run])
 
-  const due = reminders.filter(
-    (item) => !item.isDone && item.remindAt !== null && item.remindAt <= now
-  ).length
-  const date = new Date(now)
-    .toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
-    .replace(/星期/g, '周').replace('日周', '日 周')
+  const due = useMemo(() => reminders.reduce(
+    (count, item) => count + Number(!item.isDone && item.remindAt !== null && item.remindAt <= now), 0
+  ), [reminders, now])
+  const date = new Date(now).toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })
   const tabs: Array<{ value: WidgetTab; label: string; icon: typeof ListTodo }> = [
     { value: 'tasks', label: '待办', icon: ListTodo },
     { value: 'memo', label: '闪念', icon: NotebookPen },
-    { value: 'focus', label: focus.running || controller.paused ? `专注 ${time}` : '专注', icon: Timer }
+    { value: 'focus', label: '专注', icon: Timer }
   ]
   return (
     <div
-      className={`mv-widget-shell select-none h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong flex flex-col ${
-        resizing ? 'mv-widget-resizing' : ''
-      }`}
+      className="mv-widget-shell select-none h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong flex flex-col"
+      aria-busy={resizing}
     >
       {compact ? (
-        <WidgetMiniBar controller={controller} onQuickAdd={quickAddFromMini} />
+        <WidgetMiniBar controller={controller} due={due} onQuickAdd={quickAddFromMini} onCapture={handleQuickCapture} />
       ) : (
         <>
           <header className="titlebar-drag h-[50px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
@@ -353,6 +369,7 @@ export function WidgetShell() {
             <WidgetReminderEditor
               mode={draft.item ? 'edit' : 'create'}
               initialTitle={draft.title ?? ''}
+              initialDetail={draft.detail ?? ''}
               initialRemindAt={draft.remindAt ?? null}
               initialRepeatRule={draft.repeatRule}
               editingItem={draft.item}
@@ -368,7 +385,9 @@ export function WidgetShell() {
                     type="button"
                     role="tab"
                     aria-selected={tab === item.value}
-                    aria-label={item.value === 'focus' ? '专注' : item.label}
+                    aria-label={item.label}
+                    id={`widget-tab-${item.value}`}
+                    aria-controls="widget-tab-panel"
                     tabIndex={tab === item.value ? 0 : -1}
                     onClick={() => chooseTab(item.value)}
                     onKeyDown={(event) => {
@@ -382,26 +401,26 @@ export function WidgetShell() {
                     className="mv-widget-tab mv-keyboard-focus flex flex-1 min-w-0 h-10 items-center justify-center gap-1.5 text-footnote font-medium"
                   >
                     <Icon as={item.icon} size="sm" />
-                    <span className="truncate tabular-nums">{item.label}</span>
+                    <span className="truncate tabular-nums">
+                      {item.value === 'focus' ? <FocusTabLabel focus={focus} paused={controller.paused} state={state} /> : item.label}
+                    </span>
                     {item.value === 'tasks' && due > 0 && <span className="text-caption text-danger tabular-nums">{due}</span>}
                   </button>
                 ))}
               </div>
-              {loading ? (
+              <div id="widget-tab-panel" role="tabpanel" aria-labelledby={`widget-tab-${tab}`} className="flex min-h-0 flex-1 flex-col">
+              {failed && (
+                <div className="mx-3 mt-2 shrink-0 rounded-md bg-danger-soft px-2.5 py-1 text-danger flex items-center justify-between gap-2 text-footnote" role="alert">
+                  读取笔记仓库失败
+                  <Button variant="link" onClick={() => void reload()}>重试</Button>
+                </div>
+              )}
+              {loading && tab !== 'focus' ? (
                 <div className="p-3 space-y-3">
                   <Skeleton className="h-24" />
                   <Skeleton className="h-12" />
                   <Skeleton className="h-12" />
                   <Skeleton className="h-12" />
-                </div>
-              ) : failed ? (
-                <div className="p-3">
-                  <div className="rounded-lg bg-danger-soft p-3 text-danger flex items-center justify-between gap-2 text-body">
-                    加载失败
-                    <Button variant="link" onClick={() => void reload()}>
-                      重试
-                    </Button>
-                  </div>
                 </div>
               ) : !hasVault && tab !== 'focus' ? (
                 <EmptyState
@@ -420,6 +439,7 @@ export function WidgetShell() {
                 />
               ) : tab === 'tasks' ? (
                 <WidgetTodos
+                  key={vaultPath}
                   controller={controller}
                   openDraft={openDraft}
                   inputRef={quickInput}
@@ -429,10 +449,11 @@ export function WidgetShell() {
                   setSaving={setSavingQuick}
                 />
               ) : tab === 'memo' ? (
-                <WidgetMemos controller={controller} openDraft={openDraft} text={memoDraft} setText={setMemoDraft} saving={savingMemo} setSaving={setSavingMemo} />
+                <WidgetMemos key={vaultPath} controller={controller} openDraft={openDraft} text={memoDraft} setText={setMemoDraft} saving={savingMemo} setSaving={setSavingMemo} />
               ) : (
                 <WidgetFocus controller={controller} />
               )}
+              </div>
             </>
           )}
         </>

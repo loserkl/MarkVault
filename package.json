@@ -6,7 +6,7 @@
   "author": "MarkVault",
   "license": "MIT",
   "scripts": {
-    "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs",
+    "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs && node scripts/build-mac-ocr-helper.mjs",
     "dev": "npm run build:hotkey-helper && node scripts/run-dev.mjs",
     "build": "npm run typecheck && npm run build:hotkey-helper && electron-vite build && node scripts/check-css.mjs --built",
     "preview": "electron-vite preview",
@@ -14,11 +14,10 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "rebuild": "electron-builder install-app-deps",
-    "postinstall": "electron-builder install-app-deps",
     "test": "node scripts/check-css.mjs && node scripts/run-tests.mjs",
     "build:mac": "npm run build && electron-builder --mac",
     "install:mac": "npm run build && electron-builder --mac dmg --arm64 && rm -rf /Applications/MarkVault.app && cp -R dist/mac-arm64/MarkVault.app /Applications/MarkVault.app && xattr -cr /Applications/MarkVault.app",
-    "build:win": "npm run build && electron-builder --win"
+    "build:win": "npm run build && electron-builder --publish never --win"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
@@ -42,6 +41,7 @@
     "@types/better-sqlite3": "^7.6.12",
     "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.13.4",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.8",
     "@types/react-dom": "^19.0.4",
     "@types/sanitize-html": "^2.16.0",
@@ -54,6 +54,8 @@
     "electron-builder": "^26.18.0",
     "electron-vite": "^3.0.0",
     "highlight.js": "^11.11.1",
+    "js-yaml": "^4.3.2",
+    "jsqr": "^1.4.0",
     "jszip": "^3.10.1",
     "katex": "^0.19.1",
     "lowlight": "^3.3.0",
@@ -63,6 +65,7 @@
     "markdown-it-task-lists": "^2.1.1",
     "mermaid": "^12.4.1",
     "postcss": "^8.5.1",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "sanitize-html": "^2.18.2",

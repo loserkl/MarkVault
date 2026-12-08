@@ -229,7 +229,7 @@ export function useNoteAutosave({
   const handleChangeTitle = useCallback(
     (title: string) => {
       const curr = activeNoteRef.current
-      if (!curr || curr.isDeleted) return
+      if (!curr || curr.isDeleted || curr.lockedContentRedacted) return
       const next = { ...curr, title }
       activeNoteRef.current = next
       setActiveNote(next)
@@ -241,13 +241,28 @@ export function useNoteAutosave({
   const handleChangeContent = useCallback(
     (contentMd: string) => {
       const curr = activeNoteRef.current
-      if (!curr || curr.isDeleted) return
+      if (!curr || curr.isDeleted || curr.lockedContentRedacted) return
       const next = { ...curr, contentMd }
       activeNoteRef.current = next
       setActiveNote(next)
       scheduleSave(curr, curr.title, contentMd)
     },
     [scheduleSave]
+  )
+
+  const discardPendingForNote = useCallback(
+    (noteId?: string) => {
+      if (pendingRef.current && (!noteId || pendingRef.current.noteId === noteId)) {
+        pendingRef.current = null
+        if (saveTimerRef.current) {
+          clearTimeout(saveTimerRef.current)
+          saveTimerRef.current = null
+        }
+        setSavingState(false)
+        setSaveFailed(false)
+      }
+    },
+    [setSavingState]
   )
 
   const flushPendingSave = useCallback(() => {
@@ -334,6 +349,7 @@ export function useNoteAutosave({
     saveFailed,
     markDirty,
     flushPendingSave,
+    discardPendingForNote,
     selectNote,
     handleChangeTitle,
     handleChangeContent,

@@ -57,12 +57,13 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const hasPos = /\b(?:absolute|fixed|sticky)\b/.test(className)
   const hasJustify = /\bjustify-/.test(className)
   const hasPx = /\bpx-/.test(className)
-  const sizeClass =
-    variant === 'link'
-      ? 'text-footnote'
-      : hasPx
-        ? sizes[size].replace(/\bpx-\S+\s*/g, '')
-        : sizes[size]
+  const hasH = /\bh-/.test(className)
+  const hasTextSize = /\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b/.test(className)
+  let resolvedSize = sizes[size]
+  if (hasPx) resolvedSize = resolvedSize.replace(/\bpx-\S+\s*/g, '')
+  if (hasH) resolvedSize = resolvedSize.replace(/\bh-\S+\s*/g, '')
+  if (hasTextSize) resolvedSize = resolvedSize.replace(/\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b\s*/g, '')
+  const sizeClass = variant === 'link' ? (hasTextSize ? '' : 'text-footnote') : resolvedSize.trim()
   const appearanceClass = pressed
     ? variant === 'secondary'
       ? 'bg-accent-soft hover:bg-accent/15 text-accent border border-accent/35'

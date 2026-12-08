@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { isWorkbenchPlugin, WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
   InstalledPluginRecord,
   PluginCategory,
@@ -108,7 +109,8 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     compatibility: 'markvault',
     shortcut: 'Mod+Shift+A',
     outputLanguage: 'markdown'
-  }
+  },
+  ...WORKBENCH_PLUGIN_MANIFESTS
 ]
 
 interface PluginStateEntry {
@@ -549,7 +551,7 @@ export class PluginStore {
         manifest,
         builtin: true,
         enabled: st ? Boolean(st.enabled) : true,
-        pinned: st ? Boolean(st.pinned) : true,
+        pinned: st ? Boolean(st.pinned) : !isWorkbenchPlugin(manifest.id),
         installedAt: 0
       }
     })

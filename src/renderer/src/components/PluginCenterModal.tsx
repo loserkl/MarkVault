@@ -1,5 +1,5 @@
 import { Select } from '../ui'
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useContext, useEffect, useMemo, useState } from 'react'
 import {
   Check,
   Download,
@@ -23,7 +23,7 @@ import type {
   PluginRegistrySource,
   PluginTransformStep
 } from '@shared/types'
-import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, Switch } from '../ui'
+import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, StandalonePluginContext, Switch } from '../ui'
 import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
@@ -176,6 +176,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 }) => {
   const [tab, setTab] = useState<CenterTab>('installed')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const standaloneCtx = useContext(StandalonePluginContext)
+  const openPluginFromCenter = (pluginId: string) => {
+    if (!standaloneCtx?.standalone) onClose()
+    onOpenPlugin(pluginId)
+  }
 
   // Online Market & Registry state
   const [catalogSearch, setCatalogSearch] = useState('')
@@ -460,8 +465,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       setCustomShortName('')
       setCustomDesc('')
       if (openAfter) {
-        onClose()
-        onOpenPlugin(manifest.id)
+        openPluginFromCenter(manifest.id)
       } else {
         setTab('installed')
       }
@@ -579,7 +583,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
                         <div className="min-w-0 space-y-1">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-body font-semibold text-primary">{manifest.name}</h3>
+                            <h3 className="text-callout font-semibold text-primary">{manifest.name}</h3>
                             <span className="text-caption font-mono text-tertiary">
                               v{manifest.version}
                             </span>
@@ -594,7 +598,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               </span>
                             )}
                           </div>
-                          <p className="text-caption text-secondary leading-relaxed">
+                          <p className="text-footnote text-secondary leading-relaxed">
                             {manifest.description}
                           </p>
                         </div>
@@ -607,8 +611,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           disabled={!record.enabled}
                           icon={<Play className="w-3 h-3 fill-current" strokeWidth={2} />}
                           onClick={() => {
-                            onClose()
-                            onOpenPlugin(manifest.id)
+                            openPluginFromCenter(manifest.id)
                           }}
                         >
                           打开
@@ -664,7 +667,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
             <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1.5 text-caption font-semibold text-primary">
+                <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
                   <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
                   <span>从在线链接直接安装（支持 .mvplugin.json 与 GitHub/Boop 社区 .js 脚本）</span>
                 </div>
@@ -688,7 +691,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
                   placeholder="粘贴 .json 或 .js 插件链接…"
-                  className="flex-1 min-w-0 h-7 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="flex-1 min-w-0 h-8 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-footnote font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
                   variant="primary"
@@ -804,7 +807,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   value={catalogSearch}
                   onChange={(e) => setCatalogSearch(e.target.value)}
                   placeholder="搜索插件名称或功能…"
-                  className="w-full h-7 pl-7 pr-2.5 rounded-md bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-caption text-primary focus:outline-none select-text"
+                  className="w-full h-8 pl-7 pr-2.5 rounded-md bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-footnote text-primary focus:outline-none select-text"
                 />
               </div>
             </div>
@@ -826,16 +829,16 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       </div>
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <h4 className="text-body font-semibold text-primary truncate">
+                          <h4 className="text-callout font-semibold text-primary truncate">
                             {item.name}
                           </h4>
                           <span
-                            className={`px-1.5 py-[0.5px] rounded-full text-micro font-medium ${badge.cls}`}
+                            className={`px-1.5 py-[0.5px] rounded-full text-caption font-medium ${badge.cls}`}
                           >
                             {badge.label}
                           </span>
                         </div>
-                        <p className="text-caption text-secondary leading-relaxed">
+                        <p className="text-footnote text-secondary leading-relaxed">
                           {item.description}
                         </p>
                       </div>
@@ -856,8 +859,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             variant="secondary"
                             size="sm"
                             onClick={() => {
-                              onClose()
-                              onOpenPlugin(item.id)
+                              openPluginFromCenter(item.id)
                             }}
                           >
                             打开

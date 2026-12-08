@@ -84,6 +84,7 @@ function createHeadlessEditor(doc: ReturnType<typeof testSchema.node>, cursorPos
     view: {
       isDestroyed: false,
       composing: false,
+      dom: {} as HTMLElement,
       dispatch,
       focus: () => {}
     }

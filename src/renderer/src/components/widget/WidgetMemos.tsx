@@ -22,21 +22,17 @@ export function WidgetMemos({
   const input = useRef<HTMLTextAreaElement>(null)
   const refocusAfterSave = useRef(false)
   useEffect(() => {
-    const frame = requestAnimationFrame(() => input.current?.focus())
-    return () => cancelAnimationFrame(frame)
-  }, [])
-  useEffect(() => {
     if (!saving && refocusAfterSave.current) {
       refocusAfterSave.current = false
       input.current?.focus()
     }
   }, [saving])
-  const { summary, reload, run, report, toast, openToday } = controller
+  const { summary, vaultPath, reload, run, report, toast, openToday } = controller
   const save = async () => {
     if (!text.trim() || saving) return
     setSaving(true)
     try {
-      await window.api.appendDailyMemo(text.trim())
+      await window.api.appendDailyMemo(text.trim(), undefined, vaultPath ?? undefined)
       setText('')
       await reload()
       toast({ kind: 'success', message: '已追加到今日日记' })
@@ -62,7 +58,7 @@ export function WidgetMemos({
             disabled={saving}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.key !== 'Enter' || event.shiftKey) return
+              if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter' || event.shiftKey) return
               event.preventDefault()
               void save()
             }}
@@ -107,12 +103,9 @@ export function WidgetMemos({
           />
         ) : (
           <div className="space-y-1.5">
-            {memos
-              .slice()
-              .reverse()
-              .map((memo, index) => (
+            {memos.map((memo, index) => (
                 <div
-                  key={`${memo.time}-${index}`}
+                  key={`${memo.time}-${memos.length - index}`}
                   className="group space-y-1 p-2.5 rounded-md border border-separator bg-window transition-colors hover:border-separator-strong"
                 >
                   <div className="flex items-center justify-between gap-2 min-h-5">
@@ -133,15 +126,20 @@ export function WidgetMemos({
                       <IconButton
                         size="xs"
                         label="设为提醒"
-                        onClick={() =>
-                          openDraft({ title: memo.text.slice(0, 80), remindAt: Date.now() + 30 * 60000 })
-                        }
+                        onClick={() => {
+                          const title = memo.text.split('\n', 1)[0]
+                          openDraft({
+                            title: title.slice(0, 80),
+                            detail: title !== memo.text || title.length > 80 ? memo.text : undefined,
+                            remindAt: Date.now() + 30 * 60_000
+                          })
+                        }}
                       >
                         <Icon as={BellPlus} size="sm" />
                       </IconButton>
                     </div>
                   </div>
-                  <p className="min-w-0 text-body whitespace-pre-line break-words">{memo.text}</p>
+                  <p className="min-w-0 text-body whitespace-pre-wrap break-words">{memo.text}</p>
                 </div>
               ))}
           </div>

@@ -43,12 +43,14 @@ export const ReminderRow = React.memo(function ReminderRow({
       <div className="min-w-0 flex-1">
         <Button
           variant="link"
-          className={`w-full !justify-start text-left text-primary ${
+          className={`mv-widget-reminder-title w-full !justify-start text-left text-primary ${
             item.isDone ? 'line-through text-tertiary' : ''
           }`}
+          title={item.title}
+          disabled={busy}
           onClick={() => onEdit(item)}
         >
-          <span className="min-w-0 break-words text-body font-medium">{item.title}</span>
+          <span className="min-w-0 line-clamp-2 break-words text-body font-medium">{item.title}</span>
         </Button>
         {item.detail && (
           <p className="text-caption text-tertiary line-clamp-2 mt-0.5 break-words">{item.detail}</p>
@@ -90,7 +92,7 @@ export const ReminderRow = React.memo(function ReminderRow({
             </div>
           )}
           {!item.isDone && !overdue && (
-            <Button size="xs" variant="plain" className="!h-5 !px-1" title="改为 15 分钟后提醒" disabled={busy} onClick={() => onSnooze(item, 15)}>
+            <Button size="xs" variant="plain" className="px-1.5" title="改为 15 分钟后提醒" disabled={busy} onClick={() => onSnooze(item, 15)}>
               15分后
             </Button>
           )}

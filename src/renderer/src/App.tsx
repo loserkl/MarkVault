@@ -1,3 +1,4 @@
+import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Mr. Tang
@@ -46,6 +47,7 @@ import type {
   NoteSummary,
   PluginManifest
 } from '@shared/types'
+import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
 import {
   MarkdownEditor,
@@ -383,6 +385,7 @@ export default function App() {
     saveFailed,
     markDirty,
     flushPendingSave,
+    discardPendingForNote,
     selectNote: selectNoteInternal,
     handleChangeTitle,
     handleChangeContent,
@@ -410,8 +413,11 @@ export default function App() {
     setOpenTabs((tabs) => {
       const index = tabs.findIndex((tab) => tab.id === previous)
       if (index < 0) return tabs
+      const matchedNote = notesRef.current.find((note) => note.id === id)
       const target = tabs.find((tab) => tab.id === id) ?? {
-        id, title: notesRef.current.find((note) => note.id === id)?.title ?? '无标题笔记'
+        id,
+        title: matchedNote?.title ?? '无标题笔记',
+        isLocked: matchedNote?.isLocked
       }
       const next = tabs.filter((tab) => tab.id !== previous && tab.id !== id)
       next.splice(Math.min(index, next.length), 0, target)
@@ -518,7 +524,7 @@ export default function App() {
     const order = getPref('tabOrder')
     const restored = order.map((id) => notes.find((item) => item.id === id))
       .filter((note): note is NoteSummary => !!note && !note.isDeleted)
-      .map((note) => ({ id: note.id, title: note.title }))
+      .map((note) => ({ id: note.id, title: note.title, isLocked: note.isLocked }))
       .sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     setOpenTabs(restored)
     setRestoredTabVault(vaultPath)
@@ -620,15 +626,9 @@ export default function App() {
     }
   }, [draggingSidebar])
 
-  // System / Light / Dark theme sync
   useEffect(() => {
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const apply = () => {
-      const mode = appConfig?.theme || 'system'
-      const dark = mode === 'dark' || (mode === 'system' && mq.matches)
-      setIsDark(dark)
-      document.documentElement.classList.toggle('dark', dark)
-    }
+    const apply = () => setIsDark(usesDarkPalette(appConfig?.theme ?? 'system', mq.matches))
     apply()
     mq.addEventListener('change', apply)
     return () => mq.removeEventListener('change', apply)
@@ -700,7 +700,7 @@ export default function App() {
     async (tpl: NoteTemplate) => {
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted) return
-      if (curr.isLocked && curr.lockedContentRedacted) {
+      if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
         return
       }
@@ -1079,20 +1079,23 @@ export default function App() {
       .catch(() => undefined)
     const off = window.api.onLockStateChanged((status) => {
       setLockStatus(status)
-      if (!status.sessionUnlocked && activeNoteRef.current?.isLocked) {
+      if (status.hasPassword && !status.sessionUnlocked && activeNoteRef.current?.isLocked) {
+        const lockedId = activeNoteRef.current.id
+        discardPendingForNote(lockedId)
         setActiveNote((curr) =>
           curr && curr.isLocked
             ? { ...curr, contentMd: '', summary: '', lockedContentRedacted: true }
             : curr
         )
         setHistoryOpen(false)
+        setConflictCopyId(null)
       }
     })
     return () => {
       alive = false
       off()
     }
-  }, [vaultPath, setActiveNote])
+  }, [vaultPath, setActiveNote, discardPendingForNote])
 
   const handleUnlockNotes = useCallback(
     async (password: string): Promise<boolean> => {
@@ -1122,6 +1125,7 @@ export default function App() {
         : curr
     )
     setHistoryOpen(false)
+    setConflictCopyId(null)
     toast({ kind: 'info', message: '已重新上锁' })
   }, [flushPendingSave, setActiveNote, toast])
 
@@ -1137,6 +1141,7 @@ export default function App() {
       )
       if (locked && activeNoteRef.current?.id === noteId) {
         setHistoryOpen(false)
+        setConflictCopyId(null)
       }
       await refreshListsRef.current()
       toast({ kind: 'success', message: locked ? '笔记已加锁' : '已取消加锁' })
@@ -1452,6 +1457,12 @@ export default function App() {
           })
           return
         }
+        if (isWorkbenchPlugin(pluginId)) {
+          rememberTool(pluginId)
+          closeAllPluginModals(false)
+          void window.api.openPluginWindow(pluginId).catch((error) => toast({ kind: 'error', message: String(error) }))
+          return
+        }
         const nextInput = resolveIncomingInput()
         if (pluginId === 'builtin.json-workbench') {
           rememberTool(pluginId)
@@ -1510,6 +1521,7 @@ export default function App() {
       const existing = pluginsRef.current.find((p) => p.manifest.id === pluginId)
       if (
         existing ||
+        isWorkbenchPlugin(pluginId) ||
         pluginId === 'builtin.json-workbench' ||
         pluginId === 'builtin.sql-escape' ||
         pluginId === 'builtin.dev-toolbox' ||
@@ -1695,12 +1707,16 @@ export default function App() {
   const handleSaveAsTemplate = useCallback(
     async (noteId: string) => {
       if (!(await flushPendingSave())) return
-      const created = await window.api.saveNoteAsTemplate(noteId)
-      await refreshVaultLists()
-      toast({
-        kind: 'success',
-        message: `已保存为个人模板「${created.title}」（支持 Git 多端同步）`
-      })
+      try {
+        const created = await window.api.saveNoteAsTemplate(noteId)
+        await refreshVaultLists()
+        toast({
+          kind: 'success',
+          message: `已保存为个人模板「${created.title}」（支持 Git 多端同步）`
+        })
+      } catch (err) {
+        toast({ kind: 'error', message: err instanceof Error ? err.message : '保存模板失败' })
+      }
     },
     [flushPendingSave, refreshVaultLists, toast]
   )
@@ -1794,7 +1810,7 @@ export default function App() {
       const note = await window.api.getNote(entry.tab.id)
       if (!note || note.isDeleted) continue
       if (!(await selectNote(note.id))) { closedTabs.current.push(entry); return }
-      setOpenTabs((tabs) => { const next = tabs.filter((tab) => tab.id !== note.id); next.splice(Math.min(entry.index, next.length), 0, { id: note.id, title: note.title }); return next })
+      setOpenTabs((tabs) => { const next = tabs.filter((tab) => tab.id !== note.id); next.splice(Math.min(entry.index, next.length), 0, { id: note.id, title: note.title, isLocked: note.isLocked }); return next })
       if (entry.pinned) setPinnedTabs((ids) => [...new Set([...ids, note.id])])
       return
     }
@@ -2282,15 +2298,19 @@ export default function App() {
       setReminderBadge({ pendingCount: 0, dueCount: 0 })
       return
     }
+    let request = 0
     const refreshBadge = () => {
-      void window.api.getDailySummary().then((sum) => {
-        if (sum) {
-          setReminderBadge({ pendingCount: sum.pendingCount, dueCount: sum.dueCount })
-        }
-      })
+      const current = ++request
+      void window.api.getReminderCounts().then(({ pendingCount, dueCount }) => {
+        if (current === request) setReminderBadge({ pendingCount, dueCount })
+      }).catch(() => undefined)
     }
     refreshBadge()
-    return window.api.onRemindersChanged(refreshBadge)
+    const stop = window.api.onRemindersChanged(refreshBadge)
+    return () => {
+      request++
+      stop()
+    }
   }, [vaultPath])
 
   // IPC subscriptions (vault:reloaded & native menu bar actions) — stable deps, zero keystroke churn!
@@ -2629,7 +2649,7 @@ export default function App() {
   const handleInsertPluginOutputToNote = useCallback(
     (mdBlock: string, successMsg: string) => {
       const active = activeNoteRef.current
-      if (active?.isLocked && active.lockedContentRedacted) {
+      if (active?.isLocked && (active.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
         return
       }
@@ -3183,12 +3203,20 @@ export default function App() {
             open={helpOpen}
             initialTab={helpTab}
             isMac={isMac}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+            hasActiveNote={Boolean(
+              activeNote &&
+                !activeNote.isDeleted &&
+                !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
+            )}
             onClose={() => setHelpOpen(false)}
             onInsertExample={(snippet) => {
               commitFocusedNodeViewDraft()
               const curr = activeNoteRef.current
               if (!curr || curr.isDeleted) return
+              if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
+                toast({ kind: 'info', message: '请先解锁当前笔记' })
+                return
+              }
               handleChangeContent(`${curr.contentMd}${snippet}`)
               toast({ kind: 'success', message: '已插入语法示例' })
             }}
@@ -3535,9 +3563,11 @@ export default function App() {
           return res.ok
         }}
         onClear={async (password) => {
+          if (!(await flushPendingSave())) return false
           const res = await window.api.clearLockPassword(password)
           setLockStatus(res.status)
           if (res.ok) {
+            setOpenTabs((prev) => prev.map((t) => ({ ...t, isLocked: false })))
             await refreshVaultLists()
             const curr = activeNoteRef.current
             if (curr) {

@@ -1,0 +1,122 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, OcrRegion, OcrWorkbenchResponse } from '../../shared/workbenchTypes'
+
+const execFileAsync = promisify(execFile)
+const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+const MAX_REQUEST_BYTES = 2 * 1024 * 1024
+
+export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: AbortSignal): Promise<ApiWorkbenchResponse> {
+  if (!input || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(input.method)) throw new Error('请选择有效的 HTTP 请求方法')
+  if (typeof input.url !== 'string' || input.url.length > 8192) throw new Error('请求地址过长')
+  const url = new URL(input.url)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请输入有效的 HTTP(S) 地址，通过请求头设置认证信息')
+  if (!Array.isArray(input.headers) || input.headers.length > 64 || typeof input.body !== 'string' || Buffer.byteLength(input.body, 'utf8') > MAX_REQUEST_BYTES) throw new Error('请求内容超过限制')
+  const headers = new Headers()
+  for (const pair of input.headers) {
+    if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string' || pair[0].length > 256 || pair[1].length > 16384) throw new Error('无效的请求头')
+    headers.append(pair[0], pair[1])
+  }
+  const start = performance.now()
+  const response = await fetch(url, {
+    method: input.method,
+    headers,
+    body: input.method === 'GET' || input.method === 'HEAD' || !input.body ? undefined : input.body,
+    redirect: 'manual',
+    signal
+  })
+  const reader = response.body?.getReader()
+  const decoder = new TextDecoder()
+  const chunks: string[] = []
+  let bytes = 0
+  let truncated = false
+  try {
+    if (reader) {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        const length = Math.min(value.byteLength, MAX_RESPONSE_BYTES - bytes)
+        if (length > 0) chunks.push(decoder.decode(value.subarray(0, length), { stream: true }))
+        bytes += length
+        if (length < value.byteLength) {
+          truncated = true
+          break
+        }
+      }
+    }
+    chunks.push(decoder.decode())
+  } finally {
+    await reader?.cancel().catch(() => undefined)
+  }
+  return {
+    status: response.status, statusText: response.statusText,
+    headers: [...response.headers.entries()], body: chunks.join(''),
+    bytes, truncated, elapsedMs: Math.round(performance.now() - start)
+  }
+}
+
+export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
+  const regions = input.filter((region) => typeof region.text === 'string' && region.text.trim() &&
+    [region.x, region.y, region.width, region.height].every(Number.isFinite) && region.width > 0 && region.height > 0)
+    .sort((a, b) => a.y + a.height / 2 - (b.y + b.height / 2) || a.x - b.x)
+  const rows: OcrRegion[][] = []
+  for (const region of regions) {
+    const row = rows.at(-1)
+    const first = row?.[0]
+    if (row && first && Math.abs(region.y + region.height / 2 - first.y - first.height / 2) <= Math.max(region.height, first.height) * 0.55) row.push(region)
+    else rows.push([region])
+  }
+  const plain: string[] = []
+  const table: string[] = []
+  for (const row of rows) {
+    row.sort((a, b) => a.x - b.x)
+    const words: string[] = []
+    let last: OcrRegion | undefined
+    for (const region of row) {
+      const gap = last ? region.x - (last.x + last.width) : 0
+      const separator = last && gap > Math.max(last.height, region.height) * 1.5 ? '\t' : 
+        last && /[\u3400-\u9fff]$/.test(last.text) && /^[\u3400-\u9fff]/.test(region.text) ? '' : ' '
+      if (last) words.push(separator)
+      words.push(region.text.trim())
+      last = region
+    }
+    const line = words.join('')
+    table.push(line)
+    plain.push(line.replace(/\t/g, ' '))
+  }
+  return { text: plain.join('\n'), table: table.join('\n') }
+}
+
+export async function recognizeWorkbenchImage(
+  dataUrl: string, language: 'auto' | 'zh' | 'en',
+  appPath: string, resourcePath: string | null, signal: AbortSignal
+): Promise<OcrWorkbenchResponse> {
+  if (typeof dataUrl !== 'string' || dataUrl.length > 15 * 1024 * 1024) throw new Error('图片过大，请使用 10 MB 以内的图片')
+  const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
+  if (!match) throw new Error('请选择 PNG 或 JPEG 图片')
+  if (!['auto', 'zh', 'en'].includes(language)) throw new Error('请选择有效语言')
+  if (signal.aborted) throw signal.reason
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'markvault-ocr-'))
+  try {
+    const imagePath = path.join(dir, match[1] === 'png' ? 'source.png' : 'source.jpg')
+    await fs.writeFile(imagePath, Buffer.from(match[2], 'base64'))
+    const options = { signal, timeout: 60_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' as const }
+    let stdout: string
+    if (process.platform === 'darwin') {
+      const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr') : path.join(appPath, 'build/mac/markvault-ocr')
+      ;({ stdout } = await execFileAsync(helper, [imagePath, language], options))
+    } else if (process.platform === 'win32') {
+      const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr.ps1') : path.join(appPath, 'native/windows/markvault-ocr.ps1')
+      ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
+    } else {
+      throw new Error('系统 OCR 支持 macOS 与 Windows')
+    }
+    const data = JSON.parse(stdout)
+    return formatOcrRegions(Array.isArray(data) ? data : [])
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+  }
+}

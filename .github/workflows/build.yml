@@ -14,7 +14,7 @@ jobs:
         include:
           - os: macos-14
             platform: mac
-            cmd: npm run build:mac
+            cmd: npm run build:mac -- --publish never
           - os: windows-latest
             platform: win
             cmd: npm run build:win
@@ -32,7 +32,7 @@ jobs:
           cache: npm
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Run tests
         run: npm test
@@ -40,10 +40,115 @@ jobs:
       - name: Build installer (${{ matrix.platform }})
         run: ${{ matrix.cmd }}
 
+      - name: Smoke test Windows install, upgrade and portable launch
+        if: matrix.platform == 'win'
+        shell: pwsh
+        run: |
+          function Assert-PeMachine($file, $machine) {
+            $stream = [System.IO.File]::OpenRead((Resolve-Path -LiteralPath $file).Path)
+            $reader = [System.IO.BinaryReader]::new($stream)
+            try {
+              if ($reader.ReadUInt16() -ne 0x5a4d) { throw "Invalid executable: $file" }
+              $stream.Position = 0x3c
+              $stream.Position = $reader.ReadUInt32()
+              if (($reader.ReadUInt32() -ne 0x4550) -or ($reader.ReadUInt16() -ne $machine)) {
+                throw "Incorrect Windows architecture: $file"
+              }
+            } finally {
+              $reader.Dispose()
+            }
+          }
+
+          $version = node -p "require('./package.json').version"
+          foreach ($arch in @('x64', 'arm64')) {
+            foreach ($target in @('setup', 'portable')) {
+              $artifact = "dist/MarkVault-$version-$target-$arch.exe"
+              if (!(Test-Path $artifact -PathType Leaf)) { throw "Missing $artifact" }
+            }
+            $appDir = if ($arch -eq 'x64') { 'win-unpacked' } else { 'win-arm64-unpacked' }
+            $machine = if ($arch -eq 'x64') { 0x8664 } else { 0xaa64 }
+            Assert-PeMachine "dist/$appDir/MarkVault.exe" $machine
+            Assert-PeMachine "dist/$appDir/resources/app.asar.unpacked/node_modules/better-sqlite3/prebuilds/win32-$arch.node" $machine
+          }
+          $probeRoot = Join-Path $env:RUNNER_TEMP ("MarkVault 测试 " + [guid]::NewGuid().ToString('N'))
+          $installDir = Join-Path $probeRoot 'installed app'
+          $uninstaller = Join-Path $installDir 'Uninstall MarkVault.exe'
+          $setup = (Resolve-Path "dist/MarkVault-$version-setup-x64.exe").Path
+          $portable = (Resolve-Path "dist/MarkVault-$version-portable-x64.exe").Path
+          $profileDir = Join-Path $env:APPDATA 'MarkVault'
+          $profileMarker = Join-Path $profileDir ("upgrade-test-" + [guid]::NewGuid().ToString('N'))
+          $checkScript = Join-Path $probeRoot 'check-runtime.cjs'
+          New-Item -ItemType Directory -Path $probeRoot, $profileDir -Force | Out-Null
+          @'
+          const assert = require('node:assert/strict')
+          const fs = require('node:fs')
+          const path = require('node:path')
+          const { execFileSync } = require('node:child_process')
+          const app = path.resolve(process.argv[2])
+          const probe = path.join(__dirname, 'probe.cjs')
+          const result = path.join(__dirname, 'sqlite-ready.txt')
+          fs.rmSync(result, { force: true })
+          fs.writeFileSync(probe, `
+            const fs = require('node:fs')
+            const path = require('node:path')
+            const sqlite = path.join(process.resourcesPath, 'app.asar', 'node_modules', 'better-sqlite3')
+            const db = new (require(sqlite))(':memory:')
+            db.exec('CREATE VIRTUAL TABLE search USING fts5(content, tokenize=trigram)')
+            db.close()
+            fs.writeFileSync(process.argv[2], 'SQLite FTS5 OK')
+          `)
+          execFileSync(app, [probe, result], {
+            stdio: 'inherit',
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', TEMP: __dirname, TMP: __dirname },
+            timeout: 90000
+          })
+          assert.equal(fs.readFileSync(result, 'utf8'), 'SQLite FTS5 OK')
+          '@ | Set-Content -LiteralPath $checkScript -Encoding utf8
+
+          function Invoke-Nsis($exe, $arguments) {
+            $proc = Start-Process -FilePath $exe -ArgumentList $arguments -PassThru
+            if (!$proc.WaitForExit(120000)) {
+              $proc.Kill($true)
+              throw "Timed out running $exe"
+            }
+            if ($proc.ExitCode -ne 0) { throw "$exe exited with $($proc.ExitCode)" }
+          }
+
+          function Test-PackagedRuntime($exe) {
+            node $checkScript $exe
+            if ($LASTEXITCODE -ne 0) { throw "Packaged SQLite probe failed: $exe" }
+          }
+
+          function Remove-TestInstall {
+            $uninstallerCopy = Join-Path $probeRoot 'uninstall-probe.exe'
+            Copy-Item -LiteralPath $uninstaller -Destination $uninstallerCopy -Force
+            # NSIS otherwise forks the uninstaller and exits before it has finished.
+            Invoke-Nsis $uninstallerCopy @('/S', "_?=$installDir")
+          }
+
+          try {
+            Invoke-Nsis $setup @('/S', "/D=$installDir")
+            $installed = Join-Path $installDir 'MarkVault.exe'
+            Test-PackagedRuntime $installed
+            Set-Content -LiteralPath $profileMarker -Value 'existing settings'
+            Invoke-Nsis $setup @('/S', "/D=$installDir")
+            if ((Get-Content -LiteralPath $profileMarker) -ne 'existing settings') { throw 'Upgrade changed existing app data' }
+            Test-PackagedRuntime $installed
+            Test-PackagedRuntime $portable
+            Remove-TestInstall
+            if (Test-Path -LiteralPath $installed) { throw 'Application was not uninstalled' }
+            if (!(Test-Path -LiteralPath $profileMarker)) { throw 'Uninstaller removed existing app data' }
+          } finally {
+            if (Test-Path -LiteralPath $uninstaller) { Remove-TestInstall }
+            Remove-Item -LiteralPath $profileMarker -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $probeRoot -Recurse -Force -ErrorAction SilentlyContinue
+          }
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: markvault-${{ matrix.platform }}
+          if-no-files-found: error
           path: |
             dist/*.dmg
             dist/*.exe

@@ -2,7 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { execFileSync } from 'child_process'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import * as XLSX from 'xlsx'
 import { VaultDatabase } from '../src/main/core/database'
@@ -51,6 +51,60 @@ afterEach(() => {
 })
 
 describe('VaultDatabase: SQLite Vault, FTS5 Chinese Search, Snapshot & Orphan Cleanup', () => {
+  it('publishes one successful periodic backup, preserves retention, and cleans up worker failures', async () => {
+    const db = new VaultDatabase(makeTempDir("rolling backup's vault"), 'Test device', { deferStartupBackup: true })
+    const snapshot = vi.fn(async (_source: string, target: string) => {
+      await Promise.resolve()
+      db.vacuumWorkingInto(target)
+    })
+    const sync = new GitSyncService({
+      db,
+      getConfig: defaultGitConfig,
+      getToken: () => '',
+      useWorker: false,
+      offloadSnapshot: snapshot
+    })
+
+    try {
+      const note = db.createNote({ title: '备份恢复', contentMd: '异步备份中的内容' })
+      const fixture = db.createLocalBackup()
+      for (let index = 0; index < 12; index++) {
+        const olderPath = path.join(db.paths.backupsDir, `old-${index}.sqlite`)
+        fs.copyFileSync(fixture.fullPath, olderPath)
+        const old = new Date(Date.now() - (index + 2) * 60 * 60 * 1000)
+        fs.utimesSync(olderPath, old, old)
+      }
+      const old = new Date(Date.now() - 2 * 60 * 60 * 1000)
+      fs.utimesSync(fixture.fullPath, old, old)
+
+      snapshot.mockImplementationOnce(async (_source, target) => {
+        fs.writeFileSync(target, 'partial worker output')
+        throw new Error('snapshot failed')
+      })
+      await expect(sync.ensurePeriodicLocalBackup()).rejects.toThrow('snapshot failed')
+      expect(fs.readdirSync(db.paths.backupsDir)).toHaveLength(13)
+      expect(db.listLocalBackups()).toHaveLength(13)
+
+      await Promise.all([sync.ensurePeriodicLocalBackup(), sync.ensurePeriodicLocalBackup()])
+      await sync.ensurePeriodicLocalBackup()
+      expect(snapshot).toHaveBeenCalledTimes(2)
+      const backups = db.listLocalBackups()
+      expect(backups).toHaveLength(12)
+      expect(backups[0].fileName).toMatch(/-auto\.sqlite$/)
+      const saved = new Database(backups[0].fullPath, { readonly: true, fileMustExist: true })
+      try {
+        expect(saved.prepare('SELECT content_md FROM notes WHERE id = ?').get(note.id)).toEqual({
+          content_md: note.contentMd
+        })
+      } finally {
+        saved.close()
+      }
+    } finally {
+      sync.stopScheduler()
+      db.close()
+    }
+  })
+
   it('returns bounded recent and pinned note lists independently without changing standard list ordering', () => {
     const db = new VaultDatabase(makeTempDir('home-note-list'), 'MacBook-Pro')
     try {
