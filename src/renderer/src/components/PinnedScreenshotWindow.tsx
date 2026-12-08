@@ -31,6 +31,16 @@ export default function PinnedScreenshotWindow() {
   const [dragging, setDragging] = useState(false)
 
   const hudTimerRef = useRef<number | null>(null)
+  const notifiedReadyRef = useRef(false)
+  const signalPinReady = useCallback(() => {
+    if (notifiedReadyRef.current || !pinId) return
+    notifiedReadyRef.current = true
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        window.api.notifyPinReady?.(pinId)
+      })
+    })
+  }, [pinId])
   const detailRef = useRef<PinnedScreenshotDetail | null>(null)
   detailRef.current = detail
   const pendingZoomRef = useRef<number | null>(null)
@@ -326,7 +336,7 @@ export default function PinnedScreenshotWindow() {
   )
 
   if (!detail) {
-    return <div className="h-full w-full rounded-lg bg-window/80" />
+    return <div className="h-full w-full" />
   }
 
   const isSideways = detail.rotation === 90 || detail.rotation === 270
@@ -363,6 +373,8 @@ export default function PinnedScreenshotWindow() {
         src={detail.collapsed ? detail.thumbnailDataUrl : detail.dataUrl}
         alt="固定贴图"
         draggable={false}
+        onLoad={signalPinReady}
+        onError={signalPinReady}
         style={imageStyle}
         className={
           detail.collapsed

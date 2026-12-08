@@ -239,6 +239,10 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
   }
 }
 
+/**
+ * 多进程内存监控与分级主动回收管理器。
+ * 作者：Mr. Tang
+ */
 export class MemoryManager {
   private readonly deps: MemoryManagerDeps
   private policy: MemoryPolicy
@@ -258,10 +262,6 @@ export class MemoryManager {
   constructor(deps: MemoryManagerDeps) {
     this.deps = deps
     this.policy = deps.initialPolicy ?? 'balanced'
-  }
-
-  getPolicy(): MemoryPolicy {
-    return this.policy
   }
 
   getPolicyProfile(): MemoryPolicyProfile {

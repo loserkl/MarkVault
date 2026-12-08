@@ -117,7 +117,16 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   onToast
 }) => {
   const [shotState, setShotState] = useState<ScreenshotState | null>(null)
-  const [activeImage, setActiveImage] = useState<ActiveCanvasImage | null>(null)
+  const [activeImage, setActiveImage] = useState<ActiveCanvasImage | null>(() =>
+    editPayload?.dataUrl
+      ? {
+          dataUrl: editPayload.dataUrl,
+          width: editPayload.width,
+          height: editPayload.height,
+          editingPinId: editPayload.pinId
+        }
+      : null
+  )
   const [loadedImgEl, setLoadedImgEl] = useState<HTMLImageElement | null>(null)
   const [capturing, setCapturing] = useState(false)
 
@@ -150,26 +159,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   }, [])
 
   useEffect(() => {
-    if (!open) {
-      // Release screenshot buffers and GPU canvas backing store promptly when manager closes
-      setActiveImage(null)
-      setLoadedImgEl(null)
-      setShotState(null)
-      setAnnotations([])
-      setRedoStack([])
-      draftRef.current = null
-      clearDraftLayer()
-      setPendingText(null)
-      if (canvasRef.current) {
-        canvasRef.current.width = 0
-        canvasRef.current.height = 0
-      }
-      if (draftCanvasRef.current) {
-        draftCanvasRef.current.width = 0
-        draftCanvasRef.current.height = 0
-      }
-      return
-    }
+    if (!open) return
     let active = true
     void window.api
       .getScreenshotState()
@@ -183,12 +173,27 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     return () => {
       active = false
       off()
+    }
+  }, [open, syncState])
+
+  // Release GPU canvas backing store cleanly on unmount (after Sheet's 180ms exit fade finishes)
+  useEffect(() => {
+    return () => {
+      draftRef.current = null
+      if (draftRafRef.current !== null) {
+        window.cancelAnimationFrame(draftRafRef.current)
+        draftRafRef.current = null
+      }
       if (canvasRef.current) {
         canvasRef.current.width = 0
         canvasRef.current.height = 0
       }
+      if (draftCanvasRef.current) {
+        draftCanvasRef.current.width = 0
+        draftCanvasRef.current.height = 0
+      }
     }
-  }, [open, syncState])
+  }, [])
 
   const clearDraftLayer = useCallback(() => {
     drawStartRef.current = null

@@ -71,8 +71,9 @@
 }
 
 .mv-home-shortcuts .mv-home-shortcut:hover {
-  border-color: var(--mv-separator-strong);
-  background: var(--mv-bg-chrome);
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 32%, var(--mv-separator-strong));
+  background: color-mix(in srgb, var(--mv-fill-accent) 6%, var(--mv-bg-elevated));
+  box-shadow: var(--mv-shadow-card);
 }
 
 .mv-home-shortcut-icon {
@@ -117,11 +118,14 @@
   justify-content: start;
   padding-inline: 8px;
   border: 1px solid var(--mv-separator);
-  background: var(--mv-bg-chrome);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 80%, var(--mv-bg-elevated));
   color: var(--mv-text-primary);
 }
 
-.mv-home-pinned .mv-home-pin:hover { background: var(--mv-fill-accent-soft); }
+.mv-home-pinned .mv-home-pin:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 30%, var(--mv-separator));
+  background: var(--mv-fill-accent-soft);
+}
 
 .mv-home-tags {
   display: grid;
@@ -144,7 +148,8 @@
   width: 100%;
   min-width: 0;
   gap: 8px;
-  padding: 4px 6px;
+  padding: 4px 8px;
+  border-radius: var(--mv-radius-md);
   text-align: left;
 }
 
@@ -177,9 +182,9 @@
   box-shadow: 0 0 0 2px var(--mv-fill-accent-soft);
 }
 
-.mv-home-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.mv-home-metrics dt { color: var(--mv-text-tertiary); font-size: 11px; margin-bottom: 3px; }
-.mv-home-metrics dd { font-size: 20px; line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.mv-home-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(76px, 1fr)); gap: 8px; }
+.mv-home-metrics dt { color: var(--mv-text-tertiary); font-size: 11px; margin-bottom: 3px; white-space: nowrap; }
+.mv-home-metrics dd { font-size: clamp(16px, 1.55cqw, 20px); line-height: 24px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mv-home-metrics small { margin-inline-start: 4px; font-size: 11px; font-weight: 400; color: var(--mv-text-secondary); }
 
 .mv-home-folders { min-width: 0; }

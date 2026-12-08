@@ -1,3 +1,7 @@
+/**
+ * 基于 CodeMirror 6 的源码分屏 Markdown 编辑器组件。
+ * 作者：Mr. Tang
+ */
 import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
 import { EditorView } from '@codemirror/view'
 import { undo, redo } from '@codemirror/commands'
@@ -28,7 +32,6 @@ export interface SplitCodeEditorHandle {
 
 interface SplitCodeEditorProps {
   note: Note
-  isDark: boolean
   previewRef: React.RefObject<HTMLDivElement | null>
   selectionPlugins?: SelectionPluginOption[]
   onOpenTableModal: () => void
@@ -46,7 +49,6 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
   (
     {
       note,
-      isDark,
       previewRef,
       selectionPlugins = [],
       onOpenTableModal,
@@ -62,6 +64,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
     ref
   ) => {
     const cmContainerRef = useRef<HTMLDivElement | null>(null)
+    const slashMenuElRef = useRef<HTMLDivElement | null>(null)
     const onOpenTableModalRef = useRef(onOpenTableModal)
     onOpenTableModalRef.current = onOpenTableModal
     const onPickImageRef = useRef(onPickImage)
@@ -82,10 +85,9 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
     const { viewRef, selectionBubble, setSelectionBubble, slashMenu, setSlashMenu } = useCodeMirror({
       note,
       enabled: true,
-      livePreview: false,
-      isDark,
       containerRef: cmContainerRef,
       previewRef,
+      slashMenuElRef,
       slashCommands,
       onChangeContent,
       onDirty,
@@ -233,6 +235,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
         <SlashMenu
           menu={slashMenu}
           groups={slashGroups}
+          menuRef={slashMenuElRef}
           renderIcon={(cmd) => <cmd.icon className="w-4 h-4" strokeWidth={1.75} />}
           onSelect={executeSlashCommand}
           onHoverIdx={(idx) =>

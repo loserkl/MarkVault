@@ -34,9 +34,21 @@ export function FocusTimerPill() {
 
   return <>
     <Tooltip label={resting ? '休息计时' : '专注计时'} side="top">
-      <Button variant="plain" size="xs" type="button" className={`mv-keyboard-focus flex shrink-0 items-center gap-1 rounded-sm px-2 text-caption ${state?.running ? resting ? 'bg-success-soft text-success' : 'hover:bg-subtle bg-accent-soft text-accent' : 'hover:bg-subtle'}`}
-        aria-label="专注计时器" aria-expanded={!!anchor} onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
-        {resting ? <Coffee size={13}/> : <Timer size={13}/>}
+      <Button
+        variant="plain"
+        size="xs"
+        type="button"
+        pressed={Boolean(state?.running && !resting)}
+        className={
+          state?.running && resting
+            ? 'bg-success-soft text-success hover:bg-success/20 hover:text-success'
+            : undefined
+        }
+        aria-label="专注计时器"
+        aria-expanded={!!anchor}
+        onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
+      >
+        {resting ? <Coffee className="w-3.5 h-3.5" strokeWidth={1.75} /> : <Timer className="w-3.5 h-3.5" strokeWidth={1.75} />}
         <span className="tabular-nums">{state?.running || paused ? time : '开始专注'}</span>
       </Button>
     </Tooltip>

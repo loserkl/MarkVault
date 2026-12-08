@@ -20,13 +20,10 @@ import {
   AlertTriangle,
   RotateCcw,
   Sparkles,
-  Copy,
   FileText,
   MoreHorizontal,
   Plus,
   FilePlus2,
-  FileSymlink,
-  BookmarkPlus,
   Crosshair,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -72,9 +69,9 @@ const SORT_LABELS: Record<NoteSortBy, string> = {
   title: '按标题排序'
 }
 
-type NoteListPanelProps = Omit<UnifiedSidebarProps, 'narrowWidth' | 'dragging' | 'onResizeStart' |
+type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'dragging' | 'onResizeStart' |
   'onSwitchVault' | 'onOpenVaultInOs' |
-  'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' |
+  'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenVisualCenter' | 'onOpenInsights' | 'onOpenTasks' |
   'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
   'onImportAny' | 'onImportFolder' | 'onImportZipFolder' | 'onManageTags' | 'homeActive' | 'onOpenHome'>
@@ -171,10 +168,33 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
     const scrollStates = useRef(new ViewStateCache<number>())
-    const listViewKey = JSON.stringify(selection)
+    const listViewKey = useMemo(() => JSON.stringify(selection), [selection])
+    const listViewKeyRef = useRef(listViewKey)
+    listViewKeyRef.current = listViewKey
+    const notesLoadingRef = useRef(notesLoading)
+    notesLoadingRef.current = notesLoading
     useLayoutEffect(() => {
       if (!notesLoading && scrollAreaRef.current) scrollAreaRef.current.scrollTop = scrollStates.current.get(listViewKey) ?? 0
     }, [listViewKey, notesLoading])
+    useEffect(() => {
+      const el = scrollAreaRef.current
+      if (!el) return
+      let rafId: number | null = null
+      const onScroll = () => {
+        if (notesLoadingRef.current || rafId !== null) return
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          if (!notesLoadingRef.current && scrollAreaRef.current) {
+            scrollStates.current.set(listViewKeyRef.current, scrollAreaRef.current.scrollTop)
+          }
+        })
+      }
+      el.addEventListener('scroll', onScroll, { passive: true })
+      return () => {
+        if (rafId !== null) window.cancelAnimationFrame(rafId)
+        el.removeEventListener('scroll', onScroll)
+      }
+    }, [])
     const [locateRequest, setLocateRequest] = useState(0)
 
     useEffect(() => {
@@ -399,6 +419,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const selectedRows = visibleOrderedNotes.filter((note) => multiSelection.ids.has(note.id))
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
     const [keyboardFolderId, setKeyboardFolderId] = useState<string | null>(null)
+    const [kbNav, setKbNav] = useState(false)
     useEffect(() => {
       setKeyboardNoteId(null)
       setKeyboardFolderId(null)
@@ -464,7 +485,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const handleListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
       if (event.nativeEvent.isComposing || event.keyCode === 229 || event.defaultPrevented) return
-      if (event.target instanceof Element && event.target.closest('input, textarea, button, [role=button]')) return
+      const arrowKey =
+        event.key === 'ArrowDown' ||
+        event.key === 'ArrowUp' ||
+        event.key === 'ArrowLeft' ||
+        event.key === 'ArrowRight'
+          ? event.key
+          : null
+      if (event.target instanceof Element) {
+        if (event.target.closest('input, textarea')) return
+        const btn = event.target.closest('button, [role=button]')
+        if (btn && !(arrowKey && btn.hasAttribute('data-folder-toggle'))) return
+      }
       const mod = event.metaKey || event.ctrlKey
       const key = event.key.toLowerCase()
       if (!isTrashView && mod && key === 'a') {
@@ -478,20 +510,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         return
       }
       if (isTreeView && visibleTreeItems.length > 0) {
-        if (
-          event.key === 'ArrowDown' ||
-          event.key === 'ArrowUp' ||
-          event.key === 'ArrowLeft' ||
-          event.key === 'ArrowRight'
-        ) {
+        if (arrowKey) {
+          setKbNav(true)
           const currentCursor: TreeNavCursor | null = keyboardFolderId
             ? { kind: 'folder', id: keyboardFolderId }
             : (keyboardNoteId ?? selectedNoteId)
               ? { kind: 'note', id: (keyboardNoteId ?? selectedNoteId)! }
               : null
-          const action = resolveTreeKeyAction(visibleTreeItems, currentCursor, event.key)
+          const action = resolveTreeKeyAction(visibleTreeItems, currentCursor, arrowKey)
           if (action.type !== 'none') {
             event.preventDefault()
+            if (document.activeElement !== scrollAreaRef.current) {
+              scrollAreaRef.current?.focus({ preventScroll: true })
+            }
             if (action.type === 'expand') {
               expandFolder(action.folderId)
             } else if (action.type === 'collapse') {
@@ -539,6 +570,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         if (bounds) setCtxMenu({ note: current, x: bounds.left + 12, y: bounds.bottom })
       } else if (key === 'arrowdown' || key === 'arrowup') {
         event.preventDefault()
+        setKbNav(true)
         const step = key === 'arrowdown' ? 1 : -1
         const next = visibleOrderedNotes[Math.max(0, Math.min(visibleIds.length - 1, index + step))]
         setKeyboardNoteId(next.id)
@@ -590,7 +622,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             e.preventDefault()
             setCtxMenu({ note, x: e.clientX, y: e.clientY })
           }}
-          className="mv-tree-item mv-sidebar-note group relative h-8 px-2.5 rounded-lg flex items-center gap-2 cursor-pointer transition-colors duration-[var(--mv-dur-fast)] select-none"
+          className="mv-tree-item mv-sidebar-note group relative min-h-[var(--mv-row-h)] py-0.5 px-2.5 rounded-md flex items-center gap-2 cursor-pointer select-none"
         >
           {note.isPinned ? (
             <Pin
@@ -695,13 +727,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group h-8 px-2 rounded-lg flex items-center gap-1.5 cursor-pointer text-footnote transition-colors duration-[var(--mv-dur-fast)] select-none ${
+                    className={`group relative min-h-[var(--mv-row-h)] py-0.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer text-footnote select-none ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-subtle'
                     }`}
                   >
-                    <button data-composite-row
+                    <button data-composite-row data-folder-toggle
                       type="button"
                       title={folder.name}
                       aria-label={folder.name}
@@ -713,6 +745,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         setFolderCtxMenu({ folder, x: bounds.left, y: bounds.bottom })
                       }}
                       onClick={() => {
+                        setKbNav(false)
+                        scrollAreaRef.current?.focus({ preventScroll: true })
                         setKeyboardFolderId(folder.id)
                         setKeyboardNoteId(null)
                         toggleFolderExpand(folder.id)
@@ -728,10 +762,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       <span className="truncate flex-1 font-medium">{folder.name}</span>
                     </button>
 
-                    <div className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 shrink-0">
-                      <IconButton size="xs"
+                    <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto flex items-center gap-0.5 rounded-md bg-elevated border border-separator shadow-xs p-0.5 shrink-0">
+                      <IconButton
+                        size="xs"
                         type="button"
-
+                        nativeTooltip
                         label="在此文件夹新建笔记"
                         onClick={(e) => {
                           e.stopPropagation()
@@ -741,9 +776,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       >
                         <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </IconButton>
-                      <IconButton size="xs"
+                      <IconButton
+                        size="xs"
                         type="button"
-
+                        nativeTooltip
                         label="更多文件夹操作"
                         onClick={(e) => {
                           e.stopPropagation()
@@ -755,16 +791,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       </IconButton>
                     </div>
 
-                    <span className="group-hover:hidden group-focus-within:hidden text-caption tabular-nums text-tertiary pr-1 shrink-0">
+                    <span className="group-hover:opacity-0 group-focus-within:opacity-0 text-caption tabular-nums text-tertiary pr-1 shrink-0">
                       {totalCount}
                     </span>
                   </div>
                 )}
 
                 {(isExp || creatingParentId === folder.id) && (
-                  <div className="mv-accordion" data-open={isExp}>
-                    <div className="mv-accordion-inner">
-                      <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
+                  <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
                         {creatingParentId === folder.id && (
                           <div className="flex items-center gap-1 py-0.5">
                             <input
@@ -787,11 +821,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                               }}
                               className="flex-1 min-w-0 h-7 text-caption px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
                             />
-                            <IconButton label="确认" onClick={() => void submitCreateFolder()}>
+                            <IconButton label="确认" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCreateFolder()}>
                               <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                             </IconButton>
                             <IconButton
                               label="取消"
+                              onMouseDown={(e) => e.preventDefault()}
                               onClick={() => {
                                 setCreatingParentId(undefined)
                                 setNewFolderName('')
@@ -816,8 +851,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                             <span>新建笔记</span>
                           </Button>
                         )}
-                      </div>
-                    </div>
                   </div>
                 )}
               </div>
@@ -870,6 +903,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       else e.currentTarget.blur()
                     } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
+                      setKbNav(true)
                       setKeyboardFolderId(null)
                       setKeyboardNoteId(visibleOrderedNotes[0].id)
                       scrollAreaRef.current?.focus({ preventScroll: true })
@@ -917,7 +951,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
               <div className="mt-2.5 flex items-center justify-between gap-1 px-3 pb-2 text-caption">
                 <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
-                <Button variant="link" size="sm" type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
+                <Button variant="danger" size="xs" type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
                   {emptyingTrash ? '清空中…' : '清空废纸篓'}
                 </Button>
               </div>
@@ -931,15 +965,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             role="listbox"
             aria-label="笔记列表"
             aria-multiselectable={!isTrashView}
+            data-kb-nav={kbNav || undefined}
             aria-activedescendant={keyboardNoteId && visibleIds.includes(keyboardNoteId) ? `mv-note-option-${keyboardNoteId}` : selectedNoteId && visibleIds.includes(selectedNoteId) ? `mv-note-option-${selectedNoteId}` : undefined}
-            onScroll={(event) => { if (!notesLoading) scrollStates.current.set(listViewKey, event.currentTarget.scrollTop) }}
+            onPointerDown={() => { if (kbNav) setKbNav(false) }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKbNav(false)
+            }}
             onDragOver={(event) => {
               const bounds = event.currentTarget.getBoundingClientRect()
               if (event.clientY < bounds.top + 40) event.currentTarget.scrollTop -= 12
               else if (event.clientY > bounds.bottom - 40) event.currentTarget.scrollTop += 12
             }}
             onKeyDown={handleListKeyDown}
-            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 mv-keyboard-focus"
+            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
           >
             {showSkeleton ? (
               <div className="space-y-2 px-2 pt-2" aria-label="正在加载笔记" aria-busy="true">
@@ -961,7 +999,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   }
                 />
               ) : (
-                <div key="tree-view" className="space-y-0.5 pt-0.5 mv-view-enter">
+                <div key="tree-view" className="space-y-0.5 pt-0.5">
                   {creatingParentId === null && (
                     <div className="flex items-center gap-1 py-0.5 px-1">
                       <input
@@ -972,14 +1010,32 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         onKeyDown={(e) => {
                           if (e.nativeEvent.isComposing || e.keyCode === 229) return
                           if (e.key === 'Enter') void submitCreateFolder()
-                          if (e.key === 'Escape') setCreatingParentId(undefined)
+                          if (e.key === 'Escape') {
+                            setCreatingParentId(undefined)
+                            setNewFolderName('')
+                          }
+                        }}
+                        onBlur={(e) => {
+                          if (e.relatedTarget && e.currentTarget.parentElement?.contains(e.relatedTarget as Node)) return
+                          if (newFolderName.trim()) void submitCreateFolder()
+                          else {
+                            setCreatingParentId(undefined)
+                            setNewFolderName('')
+                          }
                         }}
                         className="flex-1 min-w-0 h-7 text-footnote px-2 rounded-md border border-accent bg-window text-primary focus:outline-none select-text"
                       />
-                      <IconButton label="确认" onClick={() => void submitCreateFolder()}>
+                      <IconButton label="确认" onMouseDown={(e) => e.preventDefault()} onClick={() => void submitCreateFolder()}>
                         <Check className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
                       </IconButton>
-                      <IconButton label="取消" onClick={() => setCreatingParentId(undefined)}>
+                      <IconButton
+                        label="取消"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => {
+                          setCreatingParentId(undefined)
+                          setNewFolderName('')
+                        }}
+                      >
                         <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </IconButton>
                     </div>
@@ -1064,7 +1120,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             ) : (
               <div
                 key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
-                className="pt-0.5 mv-view-enter"
+                className="pt-0.5"
               >
                 {groupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
@@ -1075,7 +1131,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       const hasSummary = Boolean(note.summary && note.summary.trim())
 
                       return (
-                        <div key={note.id} className="mv-note-item">
+                        <div key={note.id} className="mv-note-item" data-mode={listMode}>
                           <div
                             id={`mv-note-option-${note.id}`}
           role="option"
@@ -1128,12 +1184,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
                               {isTrashView ? (
-                                <IconButton size="xs" label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
+                                <IconButton size="xs" nativeTooltip label="放回原处" onClick={() => onRestoreNote(note.id)}><RotateCcw size={14} /></IconButton>
                               ) : (
                                 <>
-                                  <IconButton size="xs" label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
-                                  <IconButton size="xs" label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
-                                  <IconButton size="xs" label="更多笔记操作" onClick={(event) => {
+                                  <IconButton size="xs" nativeTooltip label={note.isPinned ? '取消固定' : '固定笔记'} active={note.isPinned} onClick={() => onTogglePin(note)}><Pin size={14} /></IconButton>
+                                  <IconButton size="xs" nativeTooltip label={note.isFavorite ? '取消收藏' : '收藏笔记'} active={note.isFavorite} onClick={() => onToggleFavorite(note)}><Star size={14} /></IconButton>
+                                  <IconButton size="xs" nativeTooltip label="更多笔记操作" onClick={(event) => {
                                     const rect = event.currentTarget.getBoundingClientRect()
                                     setCtxMenu({ note, x: rect.left, y: rect.bottom + 4 })
                                   }}><MoreHorizontal size={14} /></IconButton>
@@ -1200,7 +1256,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             event.preventDefault()
             if (batchTag.trim()) void runBatch({ type: 'tag', name: batchTag.trim() })
           }}>
-            <input className="mv-pref-input" list="mv-batch-tags" value={batchTag} aria-label="标签名称" placeholder="选取或新建标签" onChange={(event) => setBatchTag(event.target.value)} />
+            <input className="mv-pref-input w-full" list="mv-batch-tags" value={batchTag} aria-label="标签名称" placeholder="选取或新建标签" onChange={(event) => setBatchTag(event.target.value)} />
             <datalist id="mv-batch-tags">{tags.map((tag) => <option key={tag.id} value={tag.name} />)}</datalist>
             <Button type="submit" variant="primary" size="sm" disabled={!batchTag.trim()}>添加标签</Button>
           </form>
@@ -1259,13 +1315,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   onSortByChange(key)
                   setSortMenuOpen(false)
                 }}
-                className={`w-full h-[var(--mv-row-h)] px-2.5 rounded-lg text-left flex items-center gap-2 transition-colors select-none ${
+                className={`mv-menu-row w-full text-left flex items-center gap-2 select-none ${
                   active
-                    ? 'bg-accent-soft text-accent font-medium'
-                    : 'text-primary hover:bg-subtle'
+                    ? 'bg-accent-soft text-accent font-medium focus-visible:bg-accent-soft'
+                    : 'text-primary hover:bg-subtle focus-visible:bg-subtle'
                 }`}
               >
-                <span className="flex-1 truncate text-body">{SORT_LABELS[key]}</span>
+                <span className="flex-1 truncate text-footnote">{SORT_LABELS[key]}</span>
                 {active && (
                   <span className="inline-flex items-center gap-0.5 text-caption shrink-0">
                     {sortDir === 'asc' ? (

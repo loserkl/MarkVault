@@ -4,6 +4,10 @@ export interface UndoEntry {
   undo: () => Promise<void>
 }
 
+/**
+ * 可过期异步操作撤销栈管理类。
+ * 作者：Mr. Tang
+ */
 export class UndoStack {
   private entries: UndoEntry[] = []
   private running = false

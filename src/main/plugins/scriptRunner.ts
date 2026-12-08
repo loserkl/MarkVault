@@ -47,7 +47,8 @@ parentPort.on('message', (req) => {
     const ctxObj = Object.create(null);
     ctxObj.__mv_raw_input = inputText;
     const sandbox = vm.createContext(ctxObj, {
-      codeGeneration: { strings: false, wasm: false }
+      codeGeneration: { strings: false, wasm: false },
+      microtaskMode: 'afterEvaluate'
     });
 
     // Capture primitive String constructor before guest code runs and encode result via length-prefixed
@@ -158,6 +159,8 @@ interface ActiveJob {
  * - Reuses a single lightweight worker_threads isolate across consecutive keystrokes (no thread storm)
  * - Immediately terminates the worker if a run is cancelled, superseded by a newer keystroke, or exceeds timeout
  * - Auto-terminates after 30s idle (or immediately on MemoryManager release) so idle RAM cost is 0 MB
+ *
+ * 作者：Mr. Tang
  */
 export class PluginScriptRunner {
   private worker: Worker | null = null

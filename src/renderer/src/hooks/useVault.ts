@@ -55,6 +55,7 @@ export function useVault(vaultPath: string | null) {
   })
 
   const listSeqRef = useRef(0)
+  const metaSeqRef = useRef(0)
   const loadedScopeKeyRef = useRef('')
   const sortByRef = useRef(sortBy)
   sortByRef.current = sortBy
@@ -87,11 +88,13 @@ export function useVault(vaultPath: string | null) {
 
   const refreshMetadata = useCallback(async () => {
     if (!vaultPath) return
+    const seq = ++metaSeqRef.current
     const [fList, tList, vStats] = await Promise.all([
       window.api.listFolders(),
       window.api.listTags(),
       window.api.getVaultLightStats()
     ])
+    if (metaSeqRef.current !== seq) return
     setFolders(fList)
     setTags(tList)
     setStats(vStats)
@@ -169,7 +172,10 @@ export function useVault(vaultPath: string | null) {
 
   useEffect(() => {
     if (!vaultPath) {
+      listSeqRef.current++
+      metaSeqRef.current++
       loadedScopeKeyRef.current = ''
+      setNotesLoading(true)
       setFolders([])
       setTags([])
       setNotes([])

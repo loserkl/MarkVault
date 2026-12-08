@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 
 export interface SegmentedOption<T extends string> {
   value: T
@@ -57,7 +57,7 @@ export function SegmentedControl<T extends string>({
         onChange(options[index].value)
         itemRefs.current[index]?.focus()
       }}
-      className={`mv-control-track relative inline-flex items-center p-0.5 rounded-md ${
+      className={`mv-control-track isolate relative inline-flex items-center p-0.5 rounded-md ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -84,7 +84,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-sticky px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-sm text-footnote transition-colors duration-[var(--mv-dur-fast)] select-none active:scale-[0.97] ${
+            className={`mv-keyboard-focus relative z-[1] px-2.5 ${size === 'sm' ? 'h-5' : 'h-6'} rounded-sm text-footnote transition-[color,transform] duration-[var(--mv-dur-fast)] select-none active:scale-[0.97] ${
               fullWidth ? 'flex-1' : ''
             } ${
               active

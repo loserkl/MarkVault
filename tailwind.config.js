@@ -1,5 +1,5 @@
 const withAlpha = (variable) => ({ opacityValue }) =>
-  opacityValue === undefined || opacityValue === '1'
+  opacityValue === undefined || opacityValue === '1' || opacityValue.startsWith('var(')
     ? `var(${variable})`
     : `color-mix(in srgb, var(${variable}) calc(${opacityValue} * 100%), transparent)`
 
@@ -9,19 +9,6 @@ module.exports = {
   content: ['./src/renderer/index.html', './src/renderer/src/**/*.{js,ts,jsx,tsx}'],
   theme: {
     extend: {
-      width: {
-        rail: 'var(--mv-rail-width)',
-        'rail-item': 'var(--mv-rail-item-size)',
-        'note-list': 'var(--mv-list-width-default)'
-      },
-      maxWidth: {
-        document: 'var(--mv-doc-max-width)'
-      },
-      height: {
-        'note-tabs': 'var(--mv-tab-height)',
-        'editor-header': 'var(--mv-editor-header-height)',
-        statusbar: 'var(--mv-statusbar-height)'
-      },
       fontFamily: {
         sans: [
           '-apple-system',
@@ -62,13 +49,14 @@ module.exports = {
         subtle: withAlpha('--mv-bg-subtle'),
         'subtle-hover': withAlpha('--mv-bg-subtle-hover'),
         selected: withAlpha('--mv-bg-selected'),
-        'active-nav': withAlpha('--mv-bg-active-nav'),
         overlay: withAlpha('--mv-bg-overlay'),
         hud: withAlpha('--mv-bg-hud'),
         'hud-text': withAlpha('--mv-text-hud'),
         accent: withAlpha('--mv-fill-accent'),
         'accent-hover': withAlpha('--mv-fill-accent-hover'),
         'accent-soft': withAlpha('--mv-fill-accent-soft'),
+        important: withAlpha('--mv-fill-important'),
+        'important-soft': withAlpha('--mv-fill-important-soft'),
         ink: withAlpha('--mv-btn-ink'),
         'ink-hover': withAlpha('--mv-btn-ink-hover'),
         'on-ink': withAlpha('--mv-text-on-ink'),
@@ -102,10 +90,9 @@ module.exports = {
       fontSize: {
         micro: ['10px', { lineHeight: '14px' }],
         display: ['28px', { lineHeight: '36px', fontWeight: '700' }],
-        code: ['13px', { lineHeight: '22px' }],
-        caption: ['11px', { lineHeight: '14px', fontWeight: '400' }],
-        footnote: ['12px', { lineHeight: '16px', fontWeight: '400' }],
-        body: ['var(--mv-ui-font)', { lineHeight: '18px', fontWeight: '400' }],
+        caption: ['11px', { lineHeight: '14px' }],
+        footnote: ['12px', { lineHeight: '16px' }],
+        body: ['var(--mv-ui-font)', { lineHeight: '18px' }],
         callout: ['14px', { lineHeight: '20px', fontWeight: '500' }],
         headline: ['15px', { lineHeight: '20px', fontWeight: '600' }],
         title: ['22px', { lineHeight: '28px', fontWeight: '700' }],
@@ -121,13 +108,11 @@ module.exports = {
       boxShadow: {
         xs: 'var(--mv-shadow-xs)',
         'floating-bar': 'var(--mv-shadow-floating-bar)',
-        island: 'var(--mv-shadow-island)',
         card: 'var(--mv-shadow-card)',
-        'card-hover': 'var(--mv-shadow-card-hover)',
         popover: 'var(--mv-shadow-popover)',
         modal: 'var(--mv-shadow-modal)'
       }
     }
   },
-  plugins: [require('@tailwindcss/typography')]
+  plugins: []
 }

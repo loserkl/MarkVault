@@ -8,6 +8,7 @@ import { useVisibilityInterval } from '../hooks/useVisibilityInterval'
 
 interface SyncStatusPillProps {
   status: SyncStatus
+  tooltipSide?: 'top' | 'bottom'
   onSyncNow: () => Promise<{ ok: boolean; message: string } | undefined>
   onResumeSync: () => void
   onOpenSyncSettings: (highlightIssue?: boolean) => void
@@ -33,7 +34,7 @@ function formatCountdown(targetMs: number | null, nowMs: number): string {
   return seconds < 60 ? `${seconds} 秒后重试` : `${Math.ceil(seconds / 60)} 分钟后重试`
 }
 
-export const SyncStatusPill = React.memo(function SyncStatusPill({ status, onSyncNow, onResumeSync, onOpenSyncSettings, onOpenSyncLogs, onOpenConflicts }: SyncStatusPillProps) {
+export const SyncStatusPill = React.memo(function SyncStatusPill({ status, tooltipSide = 'top', onSyncNow, onResumeSync, onOpenSyncSettings, onOpenSyncLogs, onOpenConflicts }: SyncStatusPillProps) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
   const [nowMs, setNowMs] = useState(Date.now())
   const [logs, setLogs] = useState<SyncLog[]>([])
@@ -93,11 +94,11 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, onSyn
     action()
   }
   return <>
-    <Tooltip label={label} side="top">
+    <Tooltip label={label} side={tooltipSide}>
       <Button variant="plain" size="xs" type="button" aria-label={`同步状态：${label}`} aria-expanded={!!anchor}
-        className="mv-keyboard-focus flex h-6 min-w-0 items-center gap-1.5 rounded-md px-1.5 text-caption hover:bg-subtle"
+        className="min-w-0 px-1.5"
         onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}>
-        {status.state === 'syncing' ? <RefreshCw size={12} className="shrink-0 animate-spin text-accent"/> : <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`}/>}
+        {status.state === 'syncing' ? <RefreshCw className="w-3 h-3 shrink-0 animate-spin text-accent" strokeWidth={1.75}/> : <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`}/>}
         <span className="mv-sync-label truncate">{label}</span>
       </Button>
     </Tooltip>
@@ -127,14 +128,14 @@ export const SyncStatusPill = React.memo(function SyncStatusPill({ status, onSyn
             </div>
           )) : <p className="text-caption text-tertiary">暂无同步记录</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-1 border-t border-separator pt-2">
-          {status.state !== 'unconfigured' && <Button size="sm" variant="plain" onClick={() => {
+        <div className="flex items-center gap-1 border-t border-separator pt-2">
+          {status.state !== 'unconfigured' && <Button size="xs" variant="plain" onClick={() => {
             if (status.state === 'paused') closeAnd(onResumeSync)
             else closeAnd(() => void window.api.pauseSync().catch((error) => toast({kind:'error',message:`暂停同步失败：${String(error)}，请重试`})))
           }}>{status.state === 'paused' ? '恢复同步' : '暂停同步'}</Button>}
-          <Button size="sm" variant="plain" onClick={() => closeAnd(onOpenSyncLogs)}>查看同步日志</Button>
-          <Button size="sm" variant="plain" onClick={() => closeAnd(() => onOpenSyncSettings(status.state === 'blocked'))}>同步设置</Button>
-          <Kbd keys={shortcut('sync')}/>
+          <Button size="xs" variant="plain" onClick={() => closeAnd(onOpenSyncLogs)}>同步日志</Button>
+          <Button size="xs" variant="plain" onClick={() => closeAnd(() => onOpenSyncSettings(status.state === 'blocked'))}>同步设置</Button>
+          <Kbd keys={shortcut('sync')} className="ml-auto shrink-0" />
         </div>
       </div>
     </Popover>

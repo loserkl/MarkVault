@@ -69,15 +69,20 @@ export function useNoteAutosave({
   }, [activeNote?.id, refreshBacklinks])
 
   const drainPendingSaves = useCallback(async () => {
+    // Mesa-monitor loop: if multiple flush callers await the same in-flight save,
+    // re-check inFlightRef after each wake so two runLoop() instances never overlap.
+    while (inFlightRef.current) {
+      if (saveTimerRef.current) {
+        clearTimeout(saveTimerRef.current)
+        saveTimerRef.current = null
+      }
+      const saved = await inFlightRef.current
+      if (!saved) return false
+    }
+
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current)
       saveTimerRef.current = null
-    }
-
-    // If a save is already in-flight, wait for it to finish, then re-check if more edits queued
-    if (inFlightRef.current) {
-      const saved = await inFlightRef.current
-      if (!saved) return false
     }
 
     if (!pendingRef.current) {
@@ -149,6 +154,18 @@ export function useNoteAutosave({
           const queuedAfterSave = readPending()
           if (queuedAfterSave && queuedAfterSave.noteId === saved.id) {
             queuedAfterSave.baseRevision = saved.revision
+          }
+
+          // Synchronously advance activeNoteRef.current.revision BEFORE React's next render
+          // so edits arriving immediately after IPC resolution never queue a stale baseRevision.
+          if (activeNoteRef.current && activeNoteRef.current.id === saved.id) {
+            activeNoteRef.current = {
+              ...activeNoteRef.current,
+              summary: saved.summary,
+              wordCount: saved.wordCount,
+              updatedAt: saved.updatedAt,
+              revision: saved.revision
+            }
           }
 
           setActiveNote((prev) =>
@@ -291,11 +308,17 @@ export function useNoteAutosave({
         await refreshBacklinks(curr.id)
         return
       }
+      commitFocusedNodeViewDraft()
       if ((pendingRef.current && pendingRef.current.noteId === curr.id) || inFlightRef.current) {
         if (!(await drainPendingSaves())) return
       }
       const fresh = await window.api.getNote(curr.id)
-      if (activeNoteRef.current?.id === curr.id) {
+      // Never clobber fresh typing that started while getNote() was in-flight
+      if (
+        activeNoteRef.current?.id === curr.id &&
+        !pendingRef.current &&
+        !inFlightRef.current
+      ) {
         setActiveNote(fresh)
       }
       await refreshBacklinks(fresh?.id ?? null)
@@ -314,7 +337,6 @@ export function useNoteAutosave({
     selectNote,
     handleChangeTitle,
     handleChangeContent,
-    handleVaultReloaded,
-    refreshBacklinks
+    handleVaultReloaded
   }
 }

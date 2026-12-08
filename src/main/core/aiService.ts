@@ -1,10 +1,9 @@
+/**
+ * AI 对话、流式补全与模型列表拉取核心服务。
+ * 作者：Mr. Tang
+ */
 import type { AiChatMessage, AiFetchModelsResult, AiModelOption } from '../../shared/types'
-export {
-  AI_PROVIDER_PRESETS,
-  getAiProviderPreset,
-  parseAiPasteInput,
-  type AiProviderPresetMeta
-} from '../../shared/aiPresets'
+export { parseAiPasteInput } from '../../shared/aiPresets'
 
 export type AiFetchFn = (input: string, init?: RequestInit) => Promise<Response>
 

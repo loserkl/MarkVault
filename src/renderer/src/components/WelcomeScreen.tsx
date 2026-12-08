@@ -6,7 +6,8 @@ import {
   AlertCircle,
   Clock,
   ArrowRight,
-  HardDrive
+  HardDrive,
+  NotebookPen
 } from 'lucide-react'
 import type { GitAuthType } from '@shared/types'
 import { Button, Select, TextField } from '../ui'
@@ -110,7 +111,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   return (
     <div className="h-full w-full flex flex-col bg-shell mv-ambient-hero">
       <div
-        className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[78px]' : 'pl-4'} pr-4`}
+        className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
       </div>
@@ -119,7 +120,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         <div className="w-full max-w-2xl mv-view-enter">
           <div className="text-center mb-9">
             <div aria-hidden="true" className="mv-brand-mark inline-flex items-center justify-center w-16 h-16 rounded-xl mb-4">
-              <span className="text-doc-title leading-none tracking-tight">M</span>
+              <NotebookPen className="w-7 h-7" strokeWidth={1.75} />
             </div>
             <h1 className="text-doc-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
             <p className="mt-2 text-body text-secondary">
@@ -149,8 +150,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mv-stagger">
                 <button
                   type="button"
+                  data-composite-row
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="mv-keyboard-focus group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
                   <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-base)] group-hover:scale-105">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
@@ -169,11 +171,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
                 <button
                   type="button"
+                  data-composite-row
                   onClick={() => {
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="mv-keyboard-focus group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
                 >
                   <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-base)] group-hover:scale-105">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
@@ -306,7 +309,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                       placeholder="选择目标文件夹…"
                     />
                   </div>
-                  <Button variant="secondary" onClick={() => void handlePickCloneTarget()}>
+                  <Button variant="secondary" size="md" onClick={() => void handlePickCloneTarget()}>
                     选择文件夹
                   </Button>
                 </div>

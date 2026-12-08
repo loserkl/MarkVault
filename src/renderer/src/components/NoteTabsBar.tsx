@@ -2,10 +2,10 @@ import { TabCloseButton } from '../ui'
 import type { NoteSummary } from '@shared/types'
 import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Link2, PanelLeft, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, PanelLeft, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
-import { formatShortcut, IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
+import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
 
 export interface OpenNoteTab {
   id: string
@@ -85,36 +85,53 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     useEffect(() => {
       const strip = stripRef.current
       if (!strip) return
-      const update = () => {
-        setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+      let scrollRaf: number | null = null
+      const updateFade = () => {
         const leftFade = strip.scrollLeft > 2
         const rightFade = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2
         strip.dataset.fadeLeft = leftFade ? 'true' : 'false'
         strip.dataset.fadeRight = rightFade ? 'true' : 'false'
       }
-      const onScroll = () => update()
-      const observer = new ResizeObserver(update)
+      const updateResize = () => {
+        setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+        updateFade()
+      }
+      const onScroll = () => {
+        if (scrollRaf !== null) return
+        scrollRaf = window.requestAnimationFrame(() => {
+          scrollRaf = null
+          updateFade()
+        })
+      }
+      const onWheel = (e: WheelEvent) => {
+        if (strip.scrollWidth <= strip.clientWidth) return
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+          e.preventDefault()
+          strip.scrollLeft += e.deltaY
+        }
+      }
+      const observer = new ResizeObserver(updateResize)
       observer.observe(strip)
       for (const child of Array.from(strip.children)) observer.observe(child)
       strip.addEventListener('scroll', onScroll, { passive: true })
-      update()
+      strip.addEventListener('wheel', onWheel, { passive: false })
+      updateResize()
       return () => {
+        if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
         observer.disconnect()
         strip.removeEventListener('scroll', onScroll)
+        strip.removeEventListener('wheel', onWheel)
       }
     }, [tabs, pinnedTabs])
 
     const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
-    const backShortcut = formatShortcut(shortcut('back'), isMac)
-    const forwardShortcut = formatShortcut(shortcut('forward'), isMac)
-    const newNoteShortcut = formatShortcut(shortcut('newNote'), isMac)
 
     return (
       <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-2 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
           <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-4 h-4" strokeWidth={1.75} /></IconButton>
-            <IconButton label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+            <IconButton size="xs" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
           </div>
         )}
         {/* Clean Borderless Back / Forward Navigation */}
@@ -144,15 +161,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           ref={stripRef}
           role="tablist"
           aria-label="已打开的笔记标签"
-          onWheel={(e) => {
-            const el = stripRef.current
-            if (!el || el.scrollWidth <= el.clientWidth) return
-            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-              e.preventDefault()
-              el.scrollLeft += e.deltaY
-            }
-          }}
-          className="mv-tab-strip titlebar-no-drag min-w-0 flex items-end gap-1 overflow-x-auto"
+          className="mv-tab-strip titlebar-no-drag min-w-0 flex items-center gap-1 overflow-x-auto"
         >
           {tabs.map((t, idx) => {
             const active = t.id === activeNoteId
@@ -207,8 +216,15 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   if (!source || source === t.id || pinnedTabs.includes(source) !== pinned) return
                   event.preventDefault()
                   event.stopPropagation()
+                  event.dataTransfer.dropEffect = 'move'
                   const rect = event.currentTarget.getBoundingClientRect()
-                  setDropTarget({ id: t.id, after: event.clientX >= rect.left + rect.width / 2 })
+                  const after = event.clientX >= rect.left + rect.width / 2
+                  setDropTarget((prev) => (prev && prev.id === t.id && prev.after === after ? prev : { id: t.id, after }))
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                    setDropTarget((prev) => (prev?.id === t.id ? null : prev))
+                  }
                 }}
                 onDrop={(event) => {
                   const source = dragIdRef.current
@@ -252,16 +268,58 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           })}
         </div>
 
-        {overflow && <IconButton label="所有标签页" className="titlebar-no-drag" onClick={(event) => {
+        {overflow && <IconButton size="xs" label="所有标签页" className="titlebar-no-drag" onClick={(event) => {
           setOverflowQuery('')
           setOverflowAnchor(overflowAnchor ? null : event.currentTarget)
-        }}><ChevronDown size={15}/></IconButton>}
+        }}><ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75}/></IconButton>}
         <Popover label="所有标签页" open={!!overflowAnchor} anchorEl={overflowAnchor} onClose={() => setOverflowAnchor(null)} widthClass="w-60">
-          <div className="p-1">
-            <input className="mv-pref-input mb-2 w-full" aria-label="搜索已打开标签页" placeholder="搜索标签页" value={overflowQuery} onChange={(event) => setOverflowQuery(event.target.value)} />
-            {tabs.filter((tab) => tab.title.toLowerCase().includes(overflowQuery.trim().toLowerCase())).map((tab) =>
-              <MenuItem key={tab.id} label={tab.title || '无标题笔记'} icon={pinnedTabs.includes(tab.id) ? <Pin size={14}/> : <FileText size={14}/>} checked={activeNoteId === tab.id} onSelect={() => { setOverflowAnchor(null); onSelectTab(tab.id) }} />)}
-          </div>
+          {(() => {
+            const q = overflowQuery.trim().toLowerCase()
+            const filteredTabs = q
+              ? tabs.filter((tab) => (tab.title || '无标题笔记').toLowerCase().includes(q))
+              : tabs
+            return (
+              <div className="p-1">
+                <input
+                  className="mv-pref-input mb-2 w-full"
+                  aria-label="搜索已打开标签页"
+                  placeholder="搜索标签页"
+                  value={overflowQuery}
+                  onChange={(event) => setOverflowQuery(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+                    if (event.key === 'Enter' && filteredTabs.length > 0) {
+                      event.preventDefault()
+                      setOverflowAnchor(null)
+                      onSelectTab(filteredTabs[0].id)
+                    } else if (event.key === 'ArrowDown') {
+                      event.preventDefault()
+                      const first = event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(
+                        'button[role="menuitem"]:not(:disabled)'
+                      )
+                      first?.focus()
+                    }
+                  }}
+                />
+                {filteredTabs.length === 0 ? (
+                  <div className="px-2.5 py-3 text-center text-caption text-tertiary">没有匹配的标签页</div>
+                ) : (
+                  filteredTabs.map((tab) => (
+                    <MenuItem
+                      key={tab.id}
+                      label={tab.title || '无标题笔记'}
+                      icon={pinnedTabs.includes(tab.id) ? <Pin size={14} /> : <FileText size={14} />}
+                      checked={activeNoteId === tab.id}
+                      onSelect={() => {
+                        setOverflowAnchor(null)
+                        onSelectTab(tab.id)
+                      }}
+                    />
+                  ))
+                )}
+              </div>
+            )
+          })()}
         </Popover>
 
         {onCreateNote && (

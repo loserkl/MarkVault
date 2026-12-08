@@ -33,7 +33,7 @@ export function WidgetMiniBar({
       : `${pending.length} 项待办`
   return (
     <div
-      className="mv-widget-mini titlebar-drag flex h-full items-center gap-2 px-2.5 rounded-xl bg-window border border-separator-strong shadow-card"
+      className="mv-widget-mini titlebar-drag flex h-full items-center gap-2 px-2.5 rounded-xl bg-window"
       onDoubleClick={(event) => {
         if (!(event.target as Element).closest('button')) void setCompact(false)
       }}
@@ -51,11 +51,12 @@ export function WidgetMiniBar({
       </span>
       <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
         {onQuickAdd && (
-          <IconButton size="xs" label="快速新建待办" shortcut={shortcut('widgetAdd')} onClick={onQuickAdd}>
+          <IconButton nativeTooltip size="xs" label="快速新建待办" shortcut={shortcut('widgetAdd')} onClick={onQuickAdd}>
             <Icon as={Plus} size="sm" />
           </IconButton>
         )}
         <IconButton
+          nativeTooltip
           size="xs"
           label="立即截图"
           shortcut={shortcut('screenshotPin')}
@@ -64,6 +65,7 @@ export function WidgetMiniBar({
           <Icon as={Camera} size="sm" />
         </IconButton>
         <IconButton
+          nativeTooltip
           size="xs"
           label="回到主窗口"
           onClick={() => void window.api.showMainWindow()}
@@ -71,6 +73,7 @@ export function WidgetMiniBar({
           <Icon as={ExternalLink} size="sm" />
         </IconButton>
         <IconButton
+          nativeTooltip
           size="xs"
           label={focus.running ? '暂停专注计时' : paused ? '继续专注计时' : '开始专注计时'}
           onClick={() => void startPause()}
@@ -78,6 +81,7 @@ export function WidgetMiniBar({
           <Icon as={focus.running ? Pause : Play} size="sm" />
         </IconButton>
         <IconButton
+          nativeTooltip
           size="xs"
           label="展开小工具"
           shortcut={shortcut('widgetMini')}
@@ -85,7 +89,7 @@ export function WidgetMiniBar({
         >
           <Icon as={Maximize2} size="sm" />
         </IconButton>
-        <IconButton size="xs" label="关闭小工具" shortcut="Esc" onClick={close}>
+        <IconButton nativeTooltip size="xs" label="关闭小工具" shortcut="Esc" onClick={close}>
           <Icon as={X} size="sm" />
         </IconButton>
       </div>

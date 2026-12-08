@@ -48,7 +48,7 @@ function applyThemeToDocument(theme: ThemeMode): void {
 
 const PluginFallback: React.FC = () => (
   <div className="fixed inset-0 flex flex-col bg-window">
-    <div className="titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
+    <div className="mv-dialog-heading titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
       <Skeleton className="h-5 w-40" />
       <Skeleton className="h-6 w-24" />
     </div>
@@ -59,11 +59,35 @@ const PluginFallback: React.FC = () => (
   </div>
 )
 
+const PluginPaintedSignal: React.FC<{ ready: boolean; onReady: () => void }> = ({
+  ready,
+  onReady
+}) => {
+  const notifiedRef = useRef(false)
+  useEffect(() => {
+    if (!ready || notifiedRef.current) return
+    notifiedRef.current = true
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        onReady()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      if (raf2) cancelAnimationFrame(raf2)
+    }
+  }, [ready, onReady])
+  return null
+}
+
 export const StandalonePluginHost: React.FC = () => {
   const toast = useToast()
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [configLoaded, setConfigLoaded] = useState(false)
+  const [windowRevealed, setWindowRevealed] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [hasActiveVault, setHasActiveVault] = useState(false)
@@ -71,6 +95,11 @@ export const StandalonePluginHost: React.FC = () => {
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const activeIdRef = useRef(activeId)
   activeIdRef.current = activeId
+
+  const handleWindowReady = useCallback(() => {
+    setWindowRevealed(true)
+    window.api.notifyPluginWindowReady?.()
+  }, [])
 
   const showToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'error' = 'info') => {
@@ -92,14 +121,24 @@ export const StandalonePluginHost: React.FC = () => {
 
   useEffect(() => {
     void refreshPlugins()
-    void window.api
-      .getAppConfig()
-      .then((cfg) => {
-        setHasActiveVault(Boolean(cfg.currentVaultPath))
-        setIsMac(cfg.platform === 'darwin')
-        applyThemeToDocument(cfg.theme)
-      })
-      .catch(() => undefined)
+    void Promise.all([
+      window.api
+        .getAppConfig()
+        .then((cfg) => {
+          setHasActiveVault(Boolean(cfg.currentVaultPath))
+          setIsMac(cfg.platform === 'darwin')
+          applyThemeToDocument(cfg.theme)
+        })
+        .catch(() => undefined),
+      window.api
+        .consumePluginWindowEditPayload?.()
+        .then((payload) => {
+          if (payload) setEditPayload(payload)
+        })
+        .catch(() => undefined)
+    ]).finally(() => {
+      setConfigLoaded(true)
+    })
   }, [refreshPlugins])
 
   const handleSwitchPlugin = useCallback(
@@ -392,7 +431,7 @@ export const StandalonePluginHost: React.FC = () => {
     }
 
     if (loading) {
-      return <PluginFallback />
+      return windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />
     }
 
     if (activeCustomRecord && activeCustomRecord.enabled) {
@@ -427,7 +466,7 @@ export const StandalonePluginHost: React.FC = () => {
 
     return (
       <div className="fixed inset-0 flex flex-col bg-window">
-        <div className="titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
+        <div className="mv-dialog-heading titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
           <div className="flex items-center gap-2 text-headline text-primary">
             <Puzzle className="w-4 h-4 text-accent" strokeWidth={1.75} />
             <span>独立插件窗口</span>
@@ -459,9 +498,16 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
+  const readyToReveal = configLoaded && !loading
+
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
-      <Suspense fallback={<PluginFallback />}>{renderActivePlugin()}</Suspense>
+      <Suspense
+        fallback={windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />}
+      >
+        {renderActivePlugin()}
+        <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
+      </Suspense>
     </StandalonePluginContext.Provider>
   )
 }

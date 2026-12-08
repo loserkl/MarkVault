@@ -19,8 +19,7 @@ import {
   Settings2,
   Sparkles,
   Square,
-  Wand2,
-  X
+  Wand2
 } from 'lucide-react'
 import type { AiChatMessage, AiConfig, AiStreamEvent, Note } from '@shared/types'
 import { getAiProviderPreset } from '@shared/aiPresets'
@@ -47,10 +46,8 @@ export interface AiSelectionTarget {
 export interface AiAssistantPanelProps {
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
-  embedded?: boolean
   selectionRequest?: AiSelectionContext | null
   onClearSelectionRequest?: () => void
-  onClose: () => void
   onOpenSettings: () => void
   onInsertToNote: (markdown: string) => void
   onReplaceSelection?: (markdown: string, range: AiSelectionTarget) => void
@@ -404,11 +401,9 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
-  embedded = false,
   recipeRequest,
   selectionRequest,
   onClearSelectionRequest,
-  onClose,
   onOpenSettings,
   onInsertToNote,
   onReplaceSelection,
@@ -816,16 +811,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [messages])
 
   return (
-    <aside className={`h-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none ${embedded ? 'w-full' : 'w-[360px] border-l border-separator/60'}`}>
+    <aside className="h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
       {/* Clean Minimal Header */}
       <div className="h-10 px-3.5 border-b border-separator/50 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          {!embedded && <><span className="w-6 h-6 rounded-lg bg-elevated border border-separator flex items-center justify-center text-primary shrink-0 shadow-xs">
-            <Sparkles className="w-3.5 h-3.5" strokeWidth={1.75} />
-          </span>
-          <span className="text-body font-semibold text-primary tracking-tight shrink-0">
-            AI 助手
-          </span></>}
           <Button variant="secondary" size="xs"
             type="button"
             onClick={onOpenSettings}
@@ -845,9 +834,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <IconButton label="AI 模型设置" onClick={onOpenSettings}>
             <Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
-          {!embedded && <IconButton label="关闭 AI 助手" shortcut="Mod+J" onClick={onClose}>
-            <X className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>}
         </div>
       </div>
 

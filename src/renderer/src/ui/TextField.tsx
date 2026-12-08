@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react'
 import { DropdownSelect, type DropdownOption } from './DropdownSelect'
 
-const fieldClass = 'mv-field w-full rounded-md text-body bg-window text-primary placeholder:text-tertiary border border-separator-strong focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/20 select-text disabled:opacity-40 disabled:pointer-events-none'
+const fieldBaseClass = 'mv-field w-full rounded-md text-body bg-window text-primary placeholder:text-tertiary border focus:outline-none focus:ring-[3px] select-text disabled:opacity-40 disabled:pointer-events-none'
 
 interface TextFieldProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string
@@ -15,7 +15,7 @@ export const TextField = React.forwardRef<HTMLInputElement, TextFieldProps>(func
   const inputId = id ?? generatedId
   const field = <input {...rest} id={inputId} ref={ref} aria-invalid={error ? true : rest['aria-invalid']}
     aria-describedby={error || hint ? `${inputId}-hint` : rest['aria-describedby']}
-    className={`${fieldClass} ${controlSize === 'sm' ? 'h-7 px-2.5 text-footnote' : 'h-8 px-3'} ${error ? 'border-danger focus:border-danger focus:ring-danger/20' : ''} ${className}`}/>
+    className={`${fieldBaseClass} ${controlSize === 'sm' ? 'h-7 px-2.5 text-footnote' : 'h-8 px-3'} ${error ? 'border-danger focus:border-danger focus:ring-danger/20' : 'border-separator-strong focus:border-accent focus:ring-accent/20'} ${className}`}/>
   if (!label && !hint && !error) return field
   return <div className="space-y-1">
     {label && <label htmlFor={inputId} className="block text-footnote font-medium text-secondary">{label}</label>}

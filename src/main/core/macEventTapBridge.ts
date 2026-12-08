@@ -173,12 +173,19 @@ export interface MacEventTapBridgeDeps {
   onStatusChanged: (status: MacEventTapStatus) => void
 }
 
+/**
+ * macOS CGEventTap 高优先级全局热键守护进程桥接类。
+ * 作者：Mr. Tang
+ */
 export class MacEventTapBridge {
   private proc: ChildProcessByStdio<Writable, Readable, null> | null = null
   private stdoutBuffer = ''
   private lastBindings: MacEventTapBinding[] = []
   private paused = false
   private stopped = false
+  private recentCrashTimestamps: number[] = []
+  private nextAllowedSpawnAt = 0
+  private crashLoopHalted = false
   private status: MacEventTapStatus
 
   constructor(private readonly deps: MacEventTapBridgeDeps) {
@@ -210,13 +217,16 @@ export class MacEventTapBridge {
   }
 
   private ensureRunning(): boolean {
-    if (this.stopped) return false
+    if (this.stopped || this.crashLoopHalted) return false
     if (!this.deps.helperPath || !fs.existsSync(this.deps.helperPath)) {
       this.updateStatus({ available: false, active: false, count: 0 })
       return false
     }
     if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
       return true
+    }
+    if (Date.now() < this.nextAllowedSpawnAt) {
+      return false
     }
 
     try {
@@ -225,11 +235,18 @@ export class MacEventTapBridge {
       })
       this.proc = child
       this.stdoutBuffer = ''
+      // Prevent unhandled async EPIPE errors when writing to stdin right as helper exits
+      child.stdin.on('error', () => {
+        // ignore broken pipe
+      })
 
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
         if (this.proc !== child) return
         this.stdoutBuffer += chunk
+        if (this.stdoutBuffer.length > 256_000) {
+          this.stdoutBuffer = this.stdoutBuffer.slice(-64_000)
+        }
         let idx = this.stdoutBuffer.indexOf('\n')
         while (idx !== -1) {
           const line = this.stdoutBuffer.slice(0, idx).trim()
@@ -239,15 +256,29 @@ export class MacEventTapBridge {
         }
       })
 
+      const recordUnexpectedExit = () => {
+        const now = Date.now()
+        this.recentCrashTimestamps = this.recentCrashTimestamps.filter((ts) => now - ts < 60_000)
+        this.recentCrashTimestamps.push(now)
+        if (this.recentCrashTimestamps.length >= 5) {
+          this.crashLoopHalted = true
+        } else {
+          const backoffMs = Math.min(15_000, 500 * 2 ** (this.recentCrashTimestamps.length - 1))
+          this.nextAllowedSpawnAt = now + backoffMs
+        }
+      }
+
       child.on('exit', () => {
         if (this.proc !== child) return
         this.proc = null
+        recordUnexpectedExit()
         this.updateStatus({ active: false, count: 0 })
       })
 
       child.on('error', () => {
         if (this.proc !== child) return
         this.proc = null
+        recordUnexpectedExit()
         this.updateStatus({ active: false, count: 0 })
       })
 
@@ -309,6 +340,10 @@ export class MacEventTapBridge {
   }
 
   reclaim(): void {
+    // Manual reclaim resets any prior crash-loop halt so user/wake recovery can retry cleanly
+    this.crashLoopHalted = false
+    this.nextAllowedSpawnAt = 0
+    this.recentCrashTimestamps = []
     if (!this.ensureRunning()) return
     this.sendCommand({ cmd: 'configure', bindings: this.lastBindings })
     this.sendCommand({ cmd: 'reclaim' })

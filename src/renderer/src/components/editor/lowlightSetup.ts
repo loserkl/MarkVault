@@ -147,6 +147,54 @@ export function clearCodeDetectCache(): void {
 }
 
 /**
+ * Fast O(1) heuristic-only language detector (safe on synchronous typing hot paths — NEVER runs 29-grammar highlightAuto).
+ */
+export function detectCodeLanguageFast(code: string): string {
+  const s = code.trim()
+  if (!s) return 'auto'
+
+  const sample = s.length > MAX_DETECT_SAMPLE_LEN ? s.slice(0, MAX_DETECT_SAMPLE_LEN) : s
+  const cached = detectCache.get(sample)
+  if (cached !== undefined) {
+    detectCache.delete(sample)
+    detectCache.set(sample, cached)
+    return cached
+  }
+
+  if (
+    s.length <= MAX_JSON_PARSE_LEN &&
+    ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']')))
+  ) {
+    try {
+      JSON.parse(s)
+      return 'json'
+    } catch {
+      // fall through
+    }
+  }
+
+  if (/^\s*(SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|WITH\s+\S+\s+AS)\b/i.test(sample)) {
+    return 'sql'
+  }
+  if (/^\s*<!DOCTYPE\s+html|<html\b|<div\b|<section\b|<\?xml/i.test(sample)) {
+    return 'html'
+  }
+  if (/^\s*#!\/bin\/(ba)?sh|^\s*(export|chmod|curl|docker|kubectl|git|npm|brew)\s+/m.test(sample)) {
+    return 'bash'
+  }
+  if (/\b(public\s+class|private\s+final|@Override|System\.out\.println|package\s+[a-z0-9_.]+;)\b/.test(sample)) {
+    return 'java'
+  }
+  if (/\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|Promise<))\b/.test(sample)) {
+    return 'ts'
+  }
+  if (/\b(def\s+\w+\s*\(|import\s+\w+|from\s+\w+\s+import|elif\s+)/.test(sample)) {
+    return 'python'
+  }
+  return 'auto'
+}
+
+/**
  * Lightweight heuristic + capped cached fallback to auto-tag pasted languages
  * (JSON / SQL / HTML / YAML / Bash / Java / TS / Python) in 'auto' mode without
  * ever scanning megabytes of text across all grammars on every keystroke.
@@ -163,40 +211,14 @@ export function detectCodeLanguage(code: string): string {
     return cached
   }
 
-  let detected = 'auto'
-  if (
-    s.length <= MAX_JSON_PARSE_LEN &&
-    ((s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']')))
-  ) {
-    try {
-      JSON.parse(s)
-      detected = 'json'
-    } catch {
-      // fall through
-    }
-  }
-
+  let detected = detectCodeLanguageFast(s)
   if (detected === 'auto') {
-    if (/^\s*(SELECT|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|ALTER\s+TABLE|DROP\s+TABLE|WITH\s+\S+\s+AS)\b/i.test(sample)) {
-      detected = 'sql'
-    } else if (/^\s*<!DOCTYPE\s+html|<html\b|<div\b|<section\b|<\?xml/i.test(sample)) {
-      detected = 'html'
-    } else if (/^\s*#!\/bin\/(ba)?sh|^\s*(export|chmod|curl|docker|kubectl|git|npm|brew)\s+/m.test(sample)) {
-      detected = 'bash'
-    } else if (/\b(public\s+class|private\s+final|@Override|System\.out\.println|package\s+[a-z0-9_.]+;)\b/.test(sample)) {
-      detected = 'java'
-    } else if (/\b(interface\s+\w+|type\s+\w+\s*=|:\s*(string|number|boolean|void|Promise<))\b/.test(sample)) {
-      detected = 'ts'
-    } else if (/\b(def\s+\w+\s*\(|import\s+\w+|from\s+\w+\s+import|elif\s+)/.test(sample)) {
-      detected = 'python'
-    } else {
-      try {
-        const auto = lowlight.highlightAuto(sample)
-        const lang = (auto.data as { language?: string } | undefined)?.language
-        if (lang) detected = normalizeCodeLanguage(lang)
-      } catch {
-        // ignore
-      }
+    try {
+      const auto = lowlight.highlightAuto(sample)
+      const lang = (auto.data as { language?: string } | undefined)?.language
+      if (lang) detected = normalizeCodeLanguage(lang)
+    } catch {
+      // ignore
     }
   }
 

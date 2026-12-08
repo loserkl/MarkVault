@@ -61,16 +61,18 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               label={isActive ? `当前：${rec.manifest.name}` : `切换到 ${rec.manifest.name}`}
               shortcut={isActive ? undefined : rec.manifest.shortcut}
             >
-              <Button variant="plain" size="sm"
+              <Button
+                variant="plain"
+                size="xs"
                 type="button"
                 aria-label={label}
                 aria-pressed={isActive}
                 onClick={() => {
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
-                className={`h-6 px-2 rounded-md inline-flex items-center gap-1 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                className={`px-2 text-footnote ${
                   isActive
-                    ? 'bg-window dark:bg-elevated text-primary shadow-card'
+                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-card'
                     : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
                 }`}
               >
@@ -85,16 +87,16 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
           <Tooltip label="插件中心（管理与市场）" shortcut={shortcut('plugins')}>
             <Button
               variant="plain"
-              size="sm"
+              size="xs"
               type="button"
               aria-label="插件中心"
               aria-pressed={activeId === 'plugin-center'}
               onClick={() => {
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
-              className={`h-6 px-1.5 rounded-md inline-flex items-center gap-1 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+              className={`px-1.5 text-footnote ${
                 activeId === 'plugin-center'
-                  ? 'bg-window dark:bg-elevated text-accent shadow-card'
+                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card'
                   : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
               }`}
             >
@@ -109,15 +111,15 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             <Tooltip label={`切换其余 ${overflowPlugins.length} 个插件`}>
               <Button
                 variant="plain"
-                size="sm"
+                size="xs"
                 ref={moreBtnRef}
                 type="button"
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-expanded={menuOpen}
                 aria-label="更多插件"
-                className={`h-6 px-1.5 rounded-md inline-flex items-center gap-0.5 text-footnote font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                className={`px-1.5 gap-0.5 text-footnote ${
                   menuOpen
-                    ? 'bg-window dark:bg-elevated text-accent shadow-card'
+                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card'
                     : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
                 }`}
               >

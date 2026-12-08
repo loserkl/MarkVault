@@ -1,3 +1,7 @@
+/**
+ * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
+ * 作者：Mr. Tang
+ */
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Tags,
@@ -48,7 +52,7 @@ import {
 } from './components/MarkdownEditor'
 import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
-import type { PaletteCommandItem, RecentNoteRef } from './components/QuickSearchModal'
+import type { PaletteCommandItem } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
 import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
@@ -144,7 +148,7 @@ export default function App() {
   const confirm = useConfirm()
 
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
-  const [isDark, setIsDark] = useState(false)
+  const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
 
   // Workspace layout
   const [focusMode, setFocusMode] = useState(false)
@@ -160,6 +164,8 @@ export default function App() {
   }, [homeActive])
   const [defaultView] = usePref('defaultView')
   const [viewMode, setViewModeState] = useState<EditorViewMode>(defaultView)
+  const viewModeRef = useRef<EditorViewMode>(viewMode)
+  viewModeRef.current = viewMode
   useEffect(() => {
     commitFocusedNodeViewDraft()
     setViewModeState(defaultView)
@@ -238,7 +244,6 @@ export default function App() {
   navHistoryRef.current = navHistory
   const undoStack = useRef(new UndoStack())
   const closedTabs = useRef<Array<{ tab: OpenNoteTab; index: number; pinned: boolean }>>([])
-  const [recentNotes, setRecentNotes] = useState<RecentNoteRef[]>([])
   const navigatingHistoryRef = useRef(false)
   const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
     pendingCount: 0,
@@ -431,16 +436,27 @@ export default function App() {
     const workspace = document.querySelector<HTMLElement>('.mv-workspace')
     if (!focusMode || !workspace) return
     let shown = false
+    let rafId: number | null = null
+    let lastClientY = 999
+    let lastTarget: Element | null = null
     const update = (event: MouseEvent) => {
-      const target = event.target as Element | null
-      const reveal = event.clientY < 56 || !!target?.closest('.mv-focus-strip, .mv-toolbar, .mv-format-bar')
-      if (shown !== reveal) {
-        shown = reveal
-        workspace.dataset.focusControls = String(reveal)
-      }
+      lastClientY = event.clientY
+      lastTarget = event.target as Element | null
+      if (rafId !== null) return
+      rafId = requestAnimationFrame(() => {
+        rafId = null
+        const reveal =
+          lastClientY < 56 ||
+          Boolean(lastTarget?.closest('.mv-focus-strip, .mv-toolbar, .mv-format-bar'))
+        if (shown !== reveal) {
+          shown = reveal
+          workspace.dataset.focusControls = String(reveal)
+        }
+      })
     }
     window.addEventListener('mousemove', update, { passive: true })
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId)
       window.removeEventListener('mousemove', update)
       delete workspace.dataset.focusControls
     }
@@ -546,20 +562,22 @@ export default function App() {
     return () => narrow.removeEventListener('change', onChange)
   }, [])
 
-  // Resizable note list divider (rAF-coalesced + single localStorage write on mouseup)
+  // Resizable note list divider (direct DOM CSS-var mutation during drag -> 0 React renders at 60Hz, single commit on mouseup)
   useEffect(() => {
     if (!draggingSidebar) return
     let rafId: number | null = null
     const compact = window.innerWidth < 1100
+    const cssVar = compact ? '--mv-list-narrow-width' : '--mv-list-width'
     const setWidth = compact ? setSidebarNarrowWidth : setSidebarWidth
+    const shellEl = document.querySelector<HTMLElement>('.mv-note-list-shell')
     const railEdge = document.querySelector('.mv-nav-rail')?.getBoundingClientRect().right ?? 0
     let pendingWidth = sidebarWidthsRef.current[compact ? 'narrow' : 'wide']
     const onMove = (e: MouseEvent) => {
-      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - railEdge - 480, e.clientX - railEdge))
+      pendingWidth = Math.max(260, Math.min(380, window.innerWidth - railEdge - 480, Math.round(e.clientX - railEdge)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
-          setWidth(pendingWidth)
+          shellEl?.style.setProperty(cssVar, `${pendingWidth}px`)
         })
       }
     }
@@ -573,11 +591,13 @@ export default function App() {
       setDraggingSidebar(false)
     }
     document.body.style.cursor = 'col-resize'
-    window.addEventListener('mousemove', onMove)
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove, { passive: true })
     window.addEventListener('mouseup', onUp)
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId)
       document.body.style.cursor = ''
+      document.body.style.userSelect = ''
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
@@ -639,15 +659,16 @@ export default function App() {
       }
       const note = tagNames.size ? await window.api.getNote(created.id) : created
       if (current.type === 'trash' || current.type === 'conflicts') setSelection({ type: 'all' })
+      if (viewModeRef.current === 'preview') setViewMode('edit')
       setActiveNote(note ?? created)
       setMainView('editor')
-      await refreshVaultLists()
       setTitleFocusTrigger((value) => value + 1)
+      await refreshVaultLists()
       const location = created.folderId
       const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== location)
       if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(location ? { type: 'folder', folderId: location } : { type: 'all' }); setFilterText('') } } })
     } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
-  }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
+  }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setViewMode, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
   const handleCreateNote = useCallback(
     (folderId?: string | null) =>
       createAndOpen({
@@ -720,24 +741,6 @@ export default function App() {
     }
   }, [getCurrentTargetFolderId, handleImportResult])
 
-  const handleImportWord = useCallback(async () => {
-    try {
-      const res = await window.api.importWordDialog(getCurrentTargetFolderId())
-      await handleImportResult(res)
-    } catch {
-      // ImportProgressCard displays the error state from main process
-    }
-  }, [getCurrentTargetFolderId, handleImportResult])
-
-  const handleImportMdFiles = useCallback(async () => {
-    try {
-      const res = await window.api.importMdFilesDialog(getCurrentTargetFolderId(), false)
-      await handleImportResult(res)
-    } catch {
-      // ImportProgressCard displays the error state from main process
-    }
-  }, [getCurrentTargetFolderId, handleImportResult])
-
   const handleImportMdFolder = useCallback(async () => {
     try {
       const res = await window.api.importMdFolderDialog(getCurrentTargetFolderId(), false)
@@ -781,7 +784,7 @@ export default function App() {
   const visibleOrder = () => Array.from(document.querySelectorAll<HTMLElement>('.mv-library-list [data-note-id]')).map((row) => row.dataset.noteId!).filter(Boolean)
   const removeFromWorkspace = async (removed: Set<string>, order: string[]) => {
     setOpenTabs((tabs) => tabs.filter((tab) => !removed.has(tab.id)))
-    setRecentNotes((recent) => recent.filter((item) => !removed.has(item.id)))
+    setPref('recentNotes', getPref('recentNotes').filter((id) => !removed.has(id)))
     setPinnedTabs((ids) => ids.filter((id) => !removed.has(id)))
     setNavHistory((prev) => { const stack = prev.stack.filter((id) => !removed.has(id)); return { stack, index: Math.min(prev.index, stack.length - 1) } })
     await refreshVaultLists()
@@ -793,6 +796,7 @@ export default function App() {
     document.querySelector<HTMLElement>('.mv-library-list')?.focus({ preventScroll: true })
   }
   const restoreWorkspace = async (snapshot: ReturnType<typeof captureWorkspace>) => {
+    if (!(await flushPendingSave())) return
     setOpenTabs((current) => [...snapshot.tabs, ...current.filter((tab) => !snapshot.tabs.some((prior) => prior.id === tab.id))])
     setPinnedTabs(snapshot.pinned)
     setNavHistory(snapshot.history)
@@ -958,7 +962,7 @@ export default function App() {
       const curNote = activeNoteRef.current
       if (curNote) {
         const fresh = await window.api.getNote(curNote.id)
-        setActiveNote(fresh)
+        if (activeNoteRef.current?.id === curNote.id) setActiveNote(fresh)
       }
       if (!color) toast({ kind: 'success', message: `标签已重命名为 #${trimmed}` })
     },
@@ -1172,7 +1176,6 @@ export default function App() {
     setRestoredTabVault(null)
     setOpenTabs([])
     setNavHistory({ stack: [], index: -1 })
-    setRecentNotes([])
   }, [flushPendingSave, setActiveNote])
   const handleOpenVaultInOs = useCallback(() => void window.api.openVaultInOs(), [])
   const handleSyncNowCb = handleSyncNow
@@ -1608,13 +1611,6 @@ export default function App() {
       const pinned = getPref('pinnedTabs')
       return next.sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     })
-    setRecentNotes((prev) => {
-      const rest = prev.filter((r) => r.id !== activeNote.id)
-      return [
-        { id: activeNote.id, title: activeNote.title, updatedAt: activeNote.updatedAt },
-        ...rest
-      ].slice(0, 8)
-    })
     if (navigatingHistoryRef.current) {
       navigatingHistoryRef.current = false
     } else {
@@ -1697,28 +1693,34 @@ export default function App() {
   }, [flushPendingSave, setActiveNote, setPinnedTabs])
 
   const handleNavBack = useCallback(() => {
-    setNavHistory((prev) => {
-      if (prev.index <= 0) return prev
-      const nextIdx = prev.index - 1
-      const targetId = prev.stack[nextIdx]
-      if (targetId) {
-        navigatingHistoryRef.current = true
-        void selectNote(targetId)
+    const prev = navHistoryRef.current
+    if (prev.index <= 0) return
+    const nextIdx = prev.index - 1
+    const targetId = prev.stack[nextIdx]
+    if (!targetId) return
+    navigatingHistoryRef.current = true
+    void selectNote(targetId).then((ok) => {
+      if (ok) {
+        setNavHistory((curr) => (curr.stack[nextIdx] === targetId ? { ...curr, index: nextIdx } : curr))
+      } else {
+        navigatingHistoryRef.current = false
       }
-      return { ...prev, index: nextIdx }
     })
   }, [selectNote])
 
   const handleNavForward = useCallback(() => {
-    setNavHistory((prev) => {
-      if (prev.index < 0 || prev.index >= prev.stack.length - 1) return prev
-      const nextIdx = prev.index + 1
-      const targetId = prev.stack[nextIdx]
-      if (targetId) {
-        navigatingHistoryRef.current = true
-        void selectNote(targetId)
+    const prev = navHistoryRef.current
+    if (prev.index < 0 || prev.index >= prev.stack.length - 1) return
+    const nextIdx = prev.index + 1
+    const targetId = prev.stack[nextIdx]
+    if (!targetId) return
+    navigatingHistoryRef.current = true
+    void selectNote(targetId).then((ok) => {
+      if (ok) {
+        setNavHistory((curr) => (curr.stack[nextIdx] === targetId ? { ...curr, index: nextIdx } : curr))
+      } else {
+        navigatingHistoryRef.current = false
       }
-      return { ...prev, index: nextIdx }
     })
   }, [selectNote])
 
@@ -1879,7 +1881,7 @@ export default function App() {
         keywords: 'view edit rich wysiwyg 写作 视图 编辑',
         shortcut: formatShortcut(shortcut('write'), mac),
         icon: <PenLine className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => setViewMode('edit')
+        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') }
       },
       {
         id: 'view-split',
@@ -1889,7 +1891,7 @@ export default function App() {
         keywords: 'view split source markdown code 源码 双栏 分栏',
         shortcut: formatShortcut(shortcut('source'), mac),
         icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => setViewMode('split')
+        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') }
       },
       {
         id: 'view-preview',
@@ -1899,7 +1901,7 @@ export default function App() {
         keywords: 'view preview read 阅读 预览',
         shortcut: formatShortcut(shortcut('read'), mac),
         icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => setViewMode('preview')
+        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') }
       },
       {
         id: 'toggle-focus',
@@ -2245,8 +2247,6 @@ export default function App() {
       else if (action === 'toggle-sync-pause') {
         void (syncStateRef.current === 'paused' ? window.api.resumeSync() : window.api.pauseSync())
       } else if (action === 'import-any') void handleImportAny()
-      else if (action === 'import-word') void handleImportWord()
-      else if (action === 'import-md-files') void handleImportMdFiles()
       else if (action === 'import-md-folder') void handleImportMdFolder()
       else if (action === 'import-zip-folder') void handleImportZipFolder()
       else if (action === 'export-md') void handleExportNote('md')
@@ -2254,9 +2254,9 @@ export default function App() {
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') toggleSidebar()
       else if (action === 'toggle-ai') handleOpenAiPanel()
-      else if (action === 'view-edit') setViewMode('edit')
-      else if (action === 'view-split') setViewMode('split')
-      else if (action === 'view-preview') setViewMode('preview')
+      else if (action === 'view-edit') { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') }
+      else if (action === 'view-split') { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') }
+      else if (action === 'view-preview') { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') }
     })
 
     const unsubImportProgress = window.api.onImportProgress((progress) => {
@@ -2288,8 +2288,6 @@ export default function App() {
     openSettings,
     handleSyncNow,
     handleImportAny,
-    handleImportWord,
-    handleImportMdFiles,
     handleImportMdFolder,
     handleImportZipFolder,
     handleExportNote,
@@ -2414,9 +2412,9 @@ export default function App() {
     { id: 'reminders', scope: 'global', run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
     { id: 'templates', scope: 'global', run: () => { if (claimGlobalAction('new-from-template')) handleOpenTemplates() } },
     { id: 'list', scope: 'global', run: () => { if (claimGlobalAction('toggle-zen')) toggleSidebar() } },
-    { id: 'write', scope: 'editor', run: () => { if (claimGlobalAction('view-edit')) setViewMode('edit') } },
-    { id: 'source', scope: 'editor', run: () => { if (claimGlobalAction('view-split')) setViewMode('split') } },
-    { id: 'read', scope: 'editor', run: () => { if (claimGlobalAction('view-preview')) setViewMode('preview') } },
+    { id: 'write', scope: 'editor', run: () => { if (claimGlobalAction('view-edit')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') } } },
+    { id: 'source', scope: 'editor', run: () => { if (claimGlobalAction('view-split')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') } } },
+    { id: 'read', scope: 'editor', run: () => { if (claimGlobalAction('view-preview')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') } } },
     {
       id: 'shortcuts',
       scope: 'global',
@@ -2504,6 +2502,62 @@ export default function App() {
     }
   }, [closeAllPluginModals, handleInsertPluginOutputToNote, toast])
 
+  const handleOpenMemoryCenterCb = useCallback(() => handleOpenVisualCenter('memory'), [handleOpenVisualCenter])
+  const handleOpenSyncSettingsCb = useCallback((issue?: boolean) => openSettings('sync', Boolean(issue)), [openSettings])
+  const handleOpenConflictsCb = useCallback(() => handleSelectNav({ type: 'conflicts' }), [handleSelectNav])
+  const getTabNoteMenuCb = useCallback(
+    (id: string, anchor?: HTMLElement) => {
+      const note = activeNoteRef.current?.id === id ? activeNoteRef.current : notesRef.current.find((item) => item.id === id)
+      if (!note || note.isDeleted) return null
+      return {
+        note,
+        context: {
+          open: () => void selectNote(id),
+          pin: () => handleTogglePin(note),
+          favorite: () => handleToggleFavorite(note),
+          copyLink: () => void handleCopyWikiLink(note.title),
+          duplicate: () => void handleDuplicateNote(id),
+          saveTemplate: () => void handleSaveAsTemplate(id),
+          move: anchor ? () => openMovePicker(note, anchor) : undefined,
+          remind: () => handleSetNoteReminder(id),
+          remove: () => void handleDeleteNoteWithUndo(id)
+        }
+      }
+    },
+    [
+      selectNote,
+      handleTogglePin,
+      handleToggleFavorite,
+      handleCopyWikiLink,
+      handleDuplicateNote,
+      handleSaveAsTemplate,
+      openMovePicker,
+      handleSetNoteReminder,
+      handleDeleteNoteWithUndo
+    ]
+  )
+
+  const statusControls = useMemo(
+    () => (
+      <div className="inline-flex min-w-0 items-center gap-1">
+        <MemoryStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} onOpenStorageSettings={handleOpenMemoryCenterCb} />
+        <SyncStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
+          onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={handleOpenSyncSettingsCb}
+          onOpenConflicts={handleOpenConflictsCb} />
+      </div>
+    ),
+    [
+      homeActive,
+      handleOpenMemoryCenterCb,
+      syncStatus,
+      handleSyncNowCb,
+      handleResumeSync,
+      handleOpenSyncLogs,
+      handleOpenSyncSettingsCb,
+      handleOpenConflictsCb
+    ]
+  )
+
   if (!appConfig) {
     return <div className="h-full w-full bg-window" />
   }
@@ -2546,14 +2600,6 @@ export default function App() {
     }
   }
 
-  const statusControls = (
-    <div className="inline-flex min-w-0 items-center gap-1">
-      <MemoryStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} onOpenStorageSettings={() => handleOpenVisualCenter('memory')} />
-      <SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
-        onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={(issue) => openSettings('sync', issue)}
-        onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />
-    </div>
-  )
   const isHydratingStartup = Boolean(
     vaultPath &&
       startupHydratedVault !== vaultPath &&
@@ -2736,16 +2782,7 @@ export default function App() {
               onCloseRightTabs={handleCloseRightTabs}
               onCloseAllTabs={handleCloseAllTabs}
               onCreateNote={handleCreateNoteCb}
-              getNoteMenu={(id, anchor) => {
-                const note = activeNote?.id === id ? activeNote : notesRef.current.find((item) => item.id === id)
-                if (!note || note.isDeleted) return null
-                return { note, context: {
-                  open: () => void selectNote(id), pin: () => handleTogglePin(note), favorite: () => handleToggleFavorite(note),
-                  copyLink: () => void handleCopyWikiLink(note.title), duplicate: () => void handleDuplicateNote(id),
-                  saveTemplate: () => void handleSaveAsTemplate(id), move: anchor ? () => openMovePicker(note, anchor) : undefined,
-                  remind: () => handleSetNoteReminder(id), remove: () => void handleDeleteNoteWithUndo(id)
-                } }
-              }}
+              getNoteMenu={getTabNoteMenuCb}
               onGoBack={handleNavBack}
               onGoForward={handleNavForward}
             />
@@ -2754,14 +2791,14 @@ export default function App() {
             if (!(await flushPendingSave())) return
             await window.api.createAndAttachTag(noteId, tagName)
             const fresh = await window.api.getNote(noteId)
-            if (fresh) setActiveNote(fresh)
+            if (fresh && activeNoteRef.current?.id === noteId) setActiveNote(fresh)
             await refreshVaultLists()
           }}
           onRemoveTag={async (noteId, tagId) => {
             if (!(await flushPendingSave())) return
             await window.api.detachTag(noteId, tagId)
             const fresh = await window.api.getNote(noteId)
-            if (fresh) setActiveNote(fresh)
+            if (fresh && activeNoteRef.current?.id === noteId) setActiveNote(fresh)
             await refreshVaultLists()
           }}
           onOpenConflictCompare={(copyId) => setConflictCopyId(copyId)}
@@ -2769,10 +2806,11 @@ export default function App() {
             if (!(await flushPendingSave())) return
             await window.api.resolveConflictCopy(noteId, action)
             await refreshVaultLists()
-            if (action === 'delete') setActiveNote(null)
-            else {
+            if (action === 'delete') {
+              if (activeNoteRef.current?.id === noteId) setActiveNote(null)
+            } else {
               const fresh = await window.api.getNote(noteId)
-              setActiveNote(fresh)
+              if (activeNoteRef.current?.id === noteId) setActiveNote(fresh)
             }
             toast({ kind: 'success', message: action === 'delete' ? '已删除冲突副本' : '已保留为独立笔记' })
           }}
@@ -2820,13 +2858,68 @@ export default function App() {
 
       {focusMode && focusHint && <div role="status" className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-toast rounded-lg bg-hud px-3 py-2 text-footnote text-hud-text shadow-popover mv-animate-in">已进入专注模式 · Esc 退出 · 鼠标移到顶部显示工具栏</div>}
       <Popover label="移动到文件夹" open={!!movePicker} anchorEl={movePicker?.anchor} widthClass="w-60" onClose={() => setMovePicker(null)}>
-        {activeMovePicker && (
-          <>
-            <div className="p-1"><SearchField aria-label="搜索文件夹" placeholder="搜索文件夹" value={moveQuery} onValueChange={setMoveQuery} controlSize="sm" /></div>
-            {(!moveQuery || '根目录'.includes(moveQuery)) && <MenuItem label="根目录" checked={!activeMovePicker.note.folderId} onSelect={() => { void handleMoveNoteToFolder(activeMovePicker.note.id, null) }} />}
-            {moveFolderOptions.filter(({pathLabel}) => pathLabel.toLowerCase().includes(moveQuery.trim().toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={activeMovePicker.note.folderId === folder.id} onSelect={() => { void handleMoveNoteToFolder(activeMovePicker.note.id, folder.id) }} />)}
-          </>
-        )}
+        {activeMovePicker && (() => {
+          const q = moveQuery.trim().toLowerCase()
+          const showRoot = !q || '根目录'.includes(q)
+          const matchedFolders = q
+            ? moveFolderOptions.filter(({ pathLabel }) => pathLabel.toLowerCase().includes(q))
+            : moveFolderOptions
+          return (
+            <>
+              <div className="p-1">
+                <SearchField
+                  aria-label="搜索文件夹"
+                  placeholder="搜索文件夹"
+                  value={moveQuery}
+                  onValueChange={setMoveQuery}
+                  controlSize="sm"
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                    if (e.key === 'Enter') {
+                      if (showRoot) {
+                        e.preventDefault()
+                        setMovePicker(null)
+                        void handleMoveNoteToFolder(activeMovePicker.note.id, null)
+                      } else if (matchedFolders.length > 0) {
+                        e.preventDefault()
+                        setMovePicker(null)
+                        void handleMoveNoteToFolder(activeMovePicker.note.id, matchedFolders[0].folder.id)
+                      }
+                    } else if (e.key === 'ArrowDown') {
+                      e.preventDefault()
+                      const first = e.currentTarget.closest('[role="dialog"]')?.querySelector<HTMLButtonElement>(
+                        'button[role="menuitem"]:not(:disabled)'
+                      )
+                      first?.focus()
+                    }
+                  }}
+                />
+              </div>
+              {showRoot && (
+                <MenuItem
+                  label="根目录"
+                  checked={!activeMovePicker.note.folderId}
+                  onSelect={() => {
+                    void handleMoveNoteToFolder(activeMovePicker.note.id, null)
+                  }}
+                />
+              )}
+              {matchedFolders.map(({ folder, pathLabel }) => (
+                <MenuItem
+                  key={folder.id}
+                  label={pathLabel}
+                  checked={activeMovePicker.note.folderId === folder.id}
+                  onSelect={() => {
+                    void handleMoveNoteToFolder(activeMovePicker.note.id, folder.id)
+                  }}
+                />
+              ))}
+              {!showRoot && matchedFolders.length === 0 && (
+                <div className="px-2.5 py-3 text-center text-caption text-tertiary">没有匹配的文件夹</div>
+              )}
+            </>
+          )
+        })()}
       </Popover>
 
       <LazyPresence open={searchOpen}>
@@ -2834,7 +2927,6 @@ export default function App() {
           <QuickSearchModal
             open={searchOpen}
             onClose={() => setSearchOpen(false)}
-            recentNotes={recentNotes}
             folders={folders}
             tags={tags}
             onSelectTag={handleSelectTagFromEditor}
@@ -2922,7 +3014,7 @@ export default function App() {
             onClose={() => setHistoryOpen(false)}
             onRestored={async (nid) => {
               const loaded = await window.api.getNote(nid)
-              setActiveNote(loaded)
+              if (activeNoteRef.current?.id === nid) setActiveNote(loaded)
               await refreshVaultLists()
             }}
             onToast={handleToastCb}
@@ -3225,7 +3317,7 @@ export default function App() {
       />
 
       {globalDragOver && (
-        <div className="fixed inset-0 z-confirm bg-overlay backdrop-blur-md flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
+        <div className="fixed inset-0 z-confirm bg-overlay flex items-center justify-center p-6 pointer-events-none mv-backdrop-in">
           <div className="w-full max-w-sm p-1.5 rounded-xl mv-glass border border-accent/40 shadow-modal mv-sheet-in">
             <div className="px-8 py-7 rounded-xl border-2 border-dashed border-accent/50 bg-accent-soft/40 text-center space-y-2.5">
               <div className="w-12 h-12 rounded-xl bg-accent/15 text-accent border border-accent/25 mx-auto flex items-center justify-center shadow-card">

@@ -18,6 +18,10 @@ import { SyncWorkerClient } from '../sync/workerClient'
 
 export { cloneVaultFromGit, testRemoteGitConnection }
 
+/**
+ * 基于 SQLite 行级三方合并与 Git 仓库的同步协调服务。
+ * 作者：Mr. Tang
+ */
 export class GitSyncService {
   public readonly writeGate: WriteGate
   public readonly pipeline: SyncPipeline
@@ -98,17 +102,21 @@ export class GitSyncService {
 
   public startScheduler(): void {
     this.scheduler.start()
-    void this.refreshAheadBehind()
+    void this.refreshAheadBehind().catch(() => undefined)
   }
 
   public onConfigUpdated(): void {
     this.scheduler.onConfigUpdated()
-    void this.refreshAheadBehind()
+    void this.refreshAheadBehind().catch(() => undefined)
   }
 
   public stopScheduler(): void {
     this.scheduler.stop()
     void this.workerClient?.dispose()
+  }
+
+  public waitForIdle(timeoutMs = 5_000): Promise<void> {
+    return this.scheduler.waitForIdle(timeoutMs)
   }
 
   public async disposeIdleWorker(): Promise<boolean> {
@@ -153,7 +161,9 @@ export class GitSyncService {
 
   public async refreshAheadBehind(): Promise<{ ahead: number; behind: number }> {
     const counts = await this.pipeline.getAheadBehind(this.getConfig(), this.getToken())
-    this.scheduler.setAheadBehind(counts.ahead, counts.behind)
+    if (!this.db.isClosed()) {
+      this.scheduler.setAheadBehind(counts.ahead, counts.behind)
+    }
     return counts
   }
 
@@ -166,9 +176,10 @@ export class GitSyncService {
   }
 
   public async compressGitHistory(): Promise<{ ok: boolean; message: string; savedBytes: number }> {
-    if (this.getStatus().state === 'syncing') {
+    const res = await this.scheduler.runExclusiveMaintenance(() => this.pipeline.compressGitHistory())
+    if (!res.ok) {
       return { ok: false, message: '正在同步中，请稍后再试', savedBytes: 0 }
     }
-    return this.pipeline.compressGitHistory()
+    return res.value
   }
 }

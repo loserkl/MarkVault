@@ -79,6 +79,10 @@ interface ManagedPin {
   clickThrough: boolean
   visible: boolean
   createdAt: number
+  readyToShow: boolean
+  painted: boolean
+  revealed: boolean
+  revealFallbackTimer: ReturnType<typeof setTimeout> | null
 }
 
 interface ActiveCaptureSession {
@@ -229,9 +233,9 @@ function makeThumbnailDataUrl(img: Electron.NativeImage): string {
   return resized.toDataURL()
 }
 
-function execFileAsync(file: string, args: string[]): Promise<{ ok: boolean; code?: number }> {
+function execFileAsync(file: string, args: string[], timeoutMs = 10_000): Promise<{ ok: boolean; code?: number }> {
   return new Promise((resolve) => {
-    execFile(file, args, { windowsHide: true }, (error) => {
+    execFile(file, args, { windowsHide: true, timeout: timeoutMs }, (error) => {
       if (!error) resolve({ ok: true })
       else resolve({ ok: false, code: typeof error.code === 'number' ? error.code : 1 })
     })
@@ -434,6 +438,10 @@ function detectOnScreenWindowsMac(displayBounds: PinBounds): Promise<CaptureDete
   })
 }
 
+/**
+ * 屏幕截图、框选捕获与桌面置顶贴图（Pin）服务类。
+ * 作者：Mr. Tang
+ */
 export class ScreenshotService {
   private readonly configPath: string
   private config: PersistedScreenshotConfig
@@ -1084,6 +1092,9 @@ export class ScreenshotService {
   }
 
   private ensureWarmCaptureWindow(displayRect: PinBounds): BrowserWindow {
+    if (this.destroyed) {
+      throw new Error('ScreenshotService is destroyed')
+    }
     this.clearWarmIdleTimer()
     if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
       return this.warmCaptureWin
@@ -1209,6 +1220,9 @@ export class ScreenshotService {
     restoreMainAfter?: boolean
     delayMs?: number
   }): Promise<{ started: boolean; error?: string }> {
+    if (this.destroyed) {
+      return { started: false }
+    }
     if (this.activeCapture && !this.activeCapture.win.isDestroyed()) {
       if (!this.activeCapture.shown) {
         this.revealCaptureWindow(this.activeCapture.id)
@@ -1246,12 +1260,14 @@ export class ScreenshotService {
       if (delayMs > 0) {
         await new Promise((r) => setTimeout(r, Math.min(800, delayMs)))
       }
+      if (this.destroyed) return { started: false }
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.hide()
       }
       if (shouldHideMain || widgetHide.wasVisible) {
         await new Promise((r) => setTimeout(r, HIDE_SETTLE_DELAY_MS))
       }
+      if (this.destroyed) return { started: false }
 
       const cursor = screen.getCursorScreenPoint()
       const display = screen.getDisplayNearestPoint(cursor)
@@ -1300,14 +1316,17 @@ export class ScreenshotService {
         }
       }
 
-      if (!tmpFilePath) {
-        const sources = await desktopCapturer.getSources({
-          types: ['screen'],
-          thumbnailSize: {
-            width: Math.max(1, Math.round(b.width * sf)),
-            height: Math.max(1, Math.round(b.height * sf))
-          }
-        })
+      if (!tmpFilePath && !this.destroyed) {
+        const sources = await Promise.race([
+          desktopCapturer.getSources({
+            types: ['screen'],
+            thumbnailSize: {
+              width: Math.max(1, Math.round(b.width * sf)),
+              height: Math.max(1, Math.round(b.height * sf))
+            }
+          }),
+          new Promise<Electron.DesktopCapturerSource[]>((resolve) => setTimeout(() => resolve([]), 10_000))
+        ])
         const matched = sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
         if (matched && !matched.thumbnail.isEmpty()) {
           const sz = matched.thumbnail.getSize()
@@ -1323,6 +1342,7 @@ export class ScreenshotService {
           }
         }
       }
+      if (this.destroyed) return { started: false }
 
       if ((!tmpFilePath && (!memoryBuffer || memoryBuffer.length === 0)) || !pixelSize) {
         if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
@@ -1358,6 +1378,10 @@ export class ScreenshotService {
           skipTransformProcessType: true
         })
         if (app.isHidden()) {
+          const mw = this.deps.getMainWindow()
+          if (mw && !mw.isDestroyed() && mw.isVisible()) {
+            mw.hide()
+          }
           app.show()
         }
       }
@@ -1630,127 +1654,6 @@ export class ScreenshotService {
     }
   }
 
-  async captureRegion(options?: { hideMain?: boolean; restoreMainAfter?: boolean }): Promise<ScreenshotCaptureResult> {
-    if (this.capturing) {
-      return { canceled: true }
-    }
-    this.capturing = true
-
-    const mainWin = this.deps.getMainWindow()
-    const shouldHideMain = Boolean(
-      (options?.hideMain ?? this.config.hideMainWindow) &&
-        mainWin &&
-        !mainWin.isDestroyed() &&
-        mainWin.isVisible()
-    )
-    const restoreMain = options?.restoreMainAfter ?? shouldHideMain
-    let restoreWidget = false
-
-    const tmpFile = path.join(os.tmpdir(), `markvault-shot-${Date.now()}-${++this.seq}.png`)
-    try {
-      const widgetHide = this.deps.hideWidgetForCapture?.() ?? {
-        wasVisible: false,
-        shouldRestore: false
-      }
-      restoreWidget = widgetHide.shouldRestore
-
-      if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
-        mainWin.hide()
-      }
-      if (shouldHideMain || widgetHide.wasVisible) {
-        await new Promise((r) => setTimeout(r, HIDE_SETTLE_DELAY_MS))
-      }
-
-      if (process.platform === 'darwin') {
-        await execFileAsync('/usr/sbin/screencapture', ['-i', '-x', tmpFile])
-        if (!fs.existsSync(tmpFile)) {
-          return { canceled: true }
-        }
-        const buf = fs.readFileSync(tmpFile)
-        if (buf.length === 0) {
-          return { canceled: true }
-        }
-        // Read PNG dimensions from header in ~0.01ms without decoding full Retina bitmap into nativeImage
-        let pixelSize = readImageHeaderSize(buf, 'image/png')
-        if (!pixelSize) {
-          const img = nativeImage.createFromBuffer(buf)
-          if (img.isEmpty()) {
-            return { error: '无法读取截图数据，请检查系统屏幕录制权限' }
-          }
-          pixelSize = img.getSize()
-        }
-        const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-        const sf = display.scaleFactor || 1
-        const logicalWidth = Math.max(1, Math.round(pixelSize.width / sf))
-        const logicalHeight = Math.max(1, Math.round(pixelSize.height / sf))
-        const dataUrl = `data:image/png;base64,${buf.toString('base64')}`
-        const createdAt = Date.now()
-        const id = `shot-${createdAt.toString(36)}-${++this.seq}`
-        this.pushHistory({ id, dataUrl, width: logicalWidth, height: logicalHeight, createdAt })
-        this.broadcastState()
-        return {
-          id,
-          dataUrl,
-          width: logicalWidth,
-          height: logicalHeight,
-          scaleFactor: sf,
-          createdAt
-        }
-      }
-
-      // Cross-platform fallback (Windows / Linux): capture active display via desktopCapturer
-      const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
-      const sf = display.scaleFactor || 1
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: {
-          width: Math.round(display.size.width * sf),
-          height: Math.round(display.size.height * sf)
-        }
-      })
-      const matched =
-        sources.find((s) => s.display_id === String(display.id)) ?? sources[0]
-      if (!matched || matched.thumbnail.isEmpty()) {
-        return { error: '未能获取屏幕画面，请检查系统截图权限' }
-      }
-      const png = matched.thumbnail.toPNG()
-      const dataUrl = `data:image/png;base64,${png.toString('base64')}`
-      const createdAt = Date.now()
-      const id = `shot-${createdAt.toString(36)}-${++this.seq}`
-      this.pushHistory({
-        id,
-        dataUrl,
-        width: display.size.width,
-        height: display.size.height,
-        createdAt
-      })
-      this.broadcastState()
-      return {
-        id,
-        dataUrl,
-        width: display.size.width,
-        height: display.size.height,
-        scaleFactor: sf,
-        createdAt
-      }
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) }
-    } finally {
-      this.capturing = false
-      try {
-        if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile)
-      } catch {
-        // ignore temp cleanup failure
-      }
-      if (restoreWidget) {
-        this.deps.restoreWidgetAfterCapture?.()
-      }
-      if (restoreMain && mainWin && !mainWin.isDestroyed()) {
-        mainWin.show()
-      }
-    }
-  }
-
   async captureFromClipboard(): Promise<ScreenshotCaptureResult> {
     try {
       const items = await clipboard.read()
@@ -1798,23 +1701,6 @@ export class ScreenshotService {
     }
   }
 
-  async captureRegionAndPin(options?: { hideMain?: boolean }): Promise<ScreenshotCaptureResult & { pinId?: string }> {
-    const res = await this.captureRegion({
-      hideMain: options?.hideMain,
-      restoreMainAfter: false
-    })
-    if (res.canceled || res.error || !res.dataUrl) {
-      return res
-    }
-    const pinned = this.pinImage({
-      dataUrl: res.dataUrl,
-      width: res.width,
-      height: res.height,
-      skipHistory: true
-    })
-    return { ...res, pinId: pinned?.id }
-  }
-
   async pinFromClipboard(): Promise<ScreenshotCaptureResult & { pinId?: string }> {
     const res = await this.captureFromClipboard()
     if (res.error || !res.dataUrl) return res
@@ -1835,6 +1721,7 @@ export class ScreenshotService {
     skipHistory?: boolean
     exactPosition?: { x: number; y: number }
   }): PinnedScreenshotSummary | null {
+    if (this.destroyed) return null
     if (!input.dataUrl || !input.dataUrl.startsWith('data:image/')) return null
     const buf = dataUrlToBuffer(input.dataUrl)
     const img = nativeImage.createFromBuffer(buf)
@@ -1952,7 +1839,11 @@ export class ScreenshotService {
       expandedBounds: null,
       clickThrough: false,
       visible: true,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      readyToShow: false,
+      painted: false,
+      revealed: false,
+      revealFallbackTimer: null
     }
     this.pins.set(id, entry)
     if (!input.skipHistory) {
@@ -1968,7 +1859,15 @@ export class ScreenshotService {
 
     win.once('ready-to-show', () => {
       if (win.isDestroyed()) return
-      win.showInactive()
+      entry.readyToShow = true
+      if (entry.painted) {
+        this.revealPinIfReady(entry)
+      } else if (!entry.revealFallbackTimer) {
+        entry.revealFallbackTimer = setTimeout(() => {
+          entry.revealFallbackTimer = null
+          this.revealPinIfReady(entry, true)
+        }, 500)
+      }
     })
 
     win.on('resized', () => {
@@ -1980,10 +1879,21 @@ export class ScreenshotService {
     })
 
     win.on('closed', () => {
+      if (entry.revealFallbackTimer) {
+        clearTimeout(entry.revealFallbackTimer)
+        entry.revealFallbackTimer = null
+      }
       // Only broadcast when this pin was closed externally (closePin / closeAllPins already deleted it)
       if (this.pins.delete(id)) {
         this.broadcastState()
       }
+    })
+
+    win.webContents.on('did-fail-load', () => {
+      this.closePin(id)
+    })
+    win.webContents.on('render-process-gone', () => {
+      this.closePin(id)
     })
 
     win.webContents.on('will-navigate', (event) => event.preventDefault())
@@ -2174,7 +2084,13 @@ export class ScreenshotService {
       .toISOString()
       .replace(/[:.]/g, '-')
       .slice(0, 19)
-    const owner = parentWin && !parentWin.isDestroyed() ? parentWin : this.deps.getMainWindow() ?? undefined
+    const mainWin = this.deps.getMainWindow()
+    const owner =
+      parentWin && !parentWin.isDestroyed()
+        ? parentWin
+        : mainWin && !mainWin.isDestroyed()
+          ? mainWin
+          : undefined
     const opts: Electron.SaveDialogOptions = {
       title: '保存截图',
       defaultPath: `MarkVault-截图-${stamp}.png`,
@@ -2298,9 +2214,31 @@ export class ScreenshotService {
     menu.popup({ window: entry.win })
   }
 
+  private revealPinIfReady(entry: ManagedPin, force = false): void {
+    if (entry.revealed || entry.win.isDestroyed()) return
+    if (!force && (!entry.readyToShow || !entry.painted)) return
+    entry.revealed = true
+    if (entry.revealFallbackTimer) {
+      clearTimeout(entry.revealFallbackTimer)
+      entry.revealFallbackTimer = null
+    }
+    entry.win.showInactive()
+  }
+
+  markPinReady(id: string): void {
+    const entry = this.pins.get(id)
+    if (!entry) return
+    entry.painted = true
+    this.revealPinIfReady(entry)
+  }
+
   closePin(id: string): boolean {
     const entry = this.pins.get(id)
     if (!entry) return false
+    if (entry.revealFallbackTimer) {
+      clearTimeout(entry.revealFallbackTimer)
+      entry.revealFallbackTimer = null
+    }
     this.pins.delete(id)
     if (!entry.win.isDestroyed()) {
       entry.win.destroy()
@@ -2313,6 +2251,10 @@ export class ScreenshotService {
     const entries = Array.from(this.pins.values())
     this.pins.clear()
     for (const entry of entries) {
+      if (entry.revealFallbackTimer) {
+        clearTimeout(entry.revealFallbackTimer)
+        entry.revealFallbackTimer = null
+      }
       if (!entry.win.isDestroyed()) {
         entry.win.destroy()
       }

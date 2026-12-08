@@ -3,6 +3,7 @@ import React from 'react'
 interface KbdProps {
   keys: string
   isMac?: boolean
+  inverted?: boolean
   className?: string
 }
 
@@ -16,11 +17,15 @@ export function formatShortcut(keys: string, isMac = navigator.platform.includes
     .replace(/(?:Alt|Option)\+/gi, isMac ? '⌥' : 'Alt+')
 }
 
-export const Kbd: React.FC<KbdProps> = ({ keys, isMac, className = '' }) => {
+export const Kbd: React.FC<KbdProps> = ({ keys, isMac, inverted = false, className = '' }) => {
   const formatted = formatShortcut(keys, isMac)
   return (
     <kbd
-      className={`inline-flex items-center px-1.5 py-0.5 rounded-sm bg-elevated/80 border border-separator-strong/80 shadow-[0_1px_0_var(--mv-separator-strong)] font-mono text-micro leading-none text-secondary ${className}`}
+      className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-micro leading-none ${
+        inverted
+          ? 'bg-hud-text/15 border border-hud-text/20 text-hud-text'
+          : 'bg-elevated/90 border border-separator-strong/80 shadow-[0_1px_0_var(--mv-separator-strong)] text-secondary'
+      } ${className}`}
     >
       {formatted}
     </kbd>

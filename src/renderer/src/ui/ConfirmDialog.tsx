@@ -51,6 +51,7 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
         describedBy={messageId}
         zIndexClass="z-confirm"
         hideHeader
+        resizable={false}
         onClose={() => finish(false)}
         footer={
           <>

@@ -171,23 +171,6 @@ async function streamGitStdoutToFile(
   })
 }
 
-export async function runGitBuffer(args: string[], opts: GitExecOptions): Promise<Buffer> {
-  const gitBin = opts.gitBin?.trim() || 'git'
-  const { stdout } = await execFileAsync(gitBin, [...gitSafetyArgs, ...args], {
-    cwd: opts.cwd,
-    timeout: opts.timeoutMs ?? 30000,
-    maxBuffer: 256 * 1024 * 1024,
-    encoding: 'buffer',
-    windowsHide: true,
-    env: {
-      ...process.env,
-      GIT_TERMINAL_PROMPT: '0',
-      LC_ALL: 'C'
-    }
-  })
-  return stdout as unknown as Buffer
-}
-
 export async function testRemoteGitConnection(params: {
   remoteUrl: string
   authType: GitAuthType
@@ -350,6 +333,10 @@ export interface SyncPipelineDeps {
 const DEFAULT_STALE_LOCK_MS = 10 * 60 * 1000
 const MAX_PUSH_ATTEMPTS = 3
 
+/**
+ * Git + SQLite 双向同步核心流水线（预检、快照、拉取合并、原子落盘与推送重试）。
+ * 作者：Mr. Tang
+ */
 export class SyncPipeline {
   private readonly deps: SyncPipelineDeps
 
@@ -633,7 +620,12 @@ export class SyncPipeline {
     this.deps.onProgress?.('preflight', '正在检查仓库状态…')
     const branch = await this.preflight(cfg, token)
 
-    // 2. Snapshot
+    // 2. Flush pending renderer edits before snapshotting on quit/manual/scheduled sync
+    if (trigger === 'quit' || trigger === 'manual' || trigger === 'scheduled') {
+      await this.flushRendererWithTimeout()
+    }
+
+    // 3. Snapshot
     this.deps.onProgress?.('snapshot', '正在生成数据库快照…')
     let { snapVersion } = await this.ensureSnapshotUpToDate(cfg, false)
 
@@ -799,6 +791,21 @@ export class SyncPipeline {
 
       snapVersion = integration.newSnapVersion
 
+      const report = integration.mergeReport
+      const changedCount = report
+        ? report.insertedNotes + report.updatedNotes
+        : integration.changedNoteIds.length
+
+      // Notify renderer & ReminderScheduler immediately after working.sqlite has been swapped,
+      // even if a subsequent git push fails or retries!
+      if (integration.changedNoteIds.length > 0) {
+        this.deps.onDatabaseReloaded?.({
+          changedNoteIds: integration.changedNoteIds,
+          mergedCount: changedCount,
+          conflictCount: report?.conflictCopiesCreated ?? 0
+        })
+      }
+
       if (integration.needsPush) {
         this.deps.onProgress?.('push', '正在上传合并结果…')
         await this.deps.hooks?.beforePush?.()
@@ -814,13 +821,9 @@ export class SyncPipeline {
       }
 
       const hash = await this.getCurrentHeadHash(opts)
-      const report = integration.mergeReport
       const hasConflicts = (report?.conflictCopiesCreated ?? 0) > 0
       const didMerge = Boolean(report)
       const status = hasConflicts ? 'conflict_copies' : didMerge ? 'merged' : 'success'
-      const changedCount = report
-        ? report.insertedNotes + report.updatedNotes
-        : integration.changedNoteIds.length
       const message = hasConflicts
         ? `已合并远端更新，有 ${report!.conflictCopiesCreated} 篇笔记产生冲突副本`
         : didMerge
@@ -835,14 +838,6 @@ export class SyncPipeline {
         message,
         durationMs: Date.now() - startedAt
       })
-
-      if (integration.changedNoteIds.length > 0) {
-        this.deps.onDatabaseReloaded?.({
-          changedNoteIds: integration.changedNoteIds,
-          mergedCount: changedCount,
-          conflictCount: report?.conflictCopiesCreated ?? 0
-        })
-      }
 
       return {
         ok: true,
@@ -1113,26 +1108,32 @@ export class SyncPipeline {
           token
         })
 
-        // Retry once after force-cleaning index.lock when a lock error is encountered
+        // Retry once after cleaning a stale index.lock when a lock error is encountered
         if (classified.kind === 'lock' && !retriedLock) {
           retriedLock = true
           const lockPath = path.join(this.deps.db.paths.root, '.git', 'index.lock')
           if (fs.existsSync(lockPath)) {
             try {
-              fs.unlinkSync(lockPath)
+              const stat = fs.statSync(lockPath)
+              const staleMs = this.deps.staleLockMs ?? DEFAULT_STALE_LOCK_MS
+              if (Date.now() - stat.mtimeMs >= staleMs) {
+                fs.unlinkSync(lockPath)
+                continue
+              }
             } catch {
               // ignore
             }
           }
-          continue
         }
 
         const counts = await this.getAheadBehind(cfg, token)
-        this.deps.db.addSyncLog({
-          status: 'error',
-          message: classified.userMessage,
-          durationMs: Date.now() - startedAt
-        })
+        if (!this.deps.db.isClosed()) {
+          this.deps.db.addSyncLog({
+            status: 'error',
+            message: classified.userMessage,
+            durationMs: Date.now() - startedAt
+          })
+        }
 
         return {
           ok: false,
@@ -1152,17 +1153,23 @@ export class SyncPipeline {
     const token = this.deps.getToken()
     const opts = this.gitOpts(cfg, token)
 
+    let origBranch: string | null = null
+    let tempBranch: string | null = null
+    let switchedToTemp = false
+
     try {
       const beforeBytes = db.getStats().gitBytes
       const branch = await this.preflight(cfg, token)
+      origBranch = branch
 
       await this.ensureSnapshotUpToDate(cfg, true)
       if (cfg.mirrorExportsMd) {
         db.exportMirrorMarkdown()
       }
 
-      const tempBranch = `compact-${Date.now()}`
+      tempBranch = `compact-${Date.now()}`
       await runGit(['checkout', '--orphan', tempBranch], opts)
+      switchedToTemp = true
       const pathsToAdd = ['data/notes.sqlite', '.gitignore']
       if (fs.existsSync(db.paths.assetsDir)) pathsToAdd.push('assets')
       if (cfg.mirrorExportsMd && fs.existsSync(db.paths.exportsDir)) pathsToAdd.push('exports')
@@ -1173,6 +1180,7 @@ export class SyncPipeline {
         opts
       )
       await runGit(['branch', '-M', tempBranch, branch], opts)
+      switchedToTemp = false
       await runGit(['gc', '--prune=now', '--aggressive'], opts)
 
       if (cfg.remoteUrl.trim()) {
@@ -1190,6 +1198,21 @@ export class SyncPipeline {
       })
       return { ok: true, message: msg, savedBytes }
     } catch (err) {
+      // Roll back orphan checkout so HEAD is never stranded on a compact-* branch
+      if (switchedToTemp && origBranch) {
+        try {
+          await runGit(['checkout', '-f', origBranch], opts)
+        } catch {
+          // ignore rollback error
+        }
+        if (tempBranch) {
+          try {
+            await runGit(['branch', '-D', tempBranch], opts)
+          } catch {
+            // ignore rollback error
+          }
+        }
+      }
       const classified = classifySyncError(err, { token })
       return { ok: false, message: `压缩失败：${classified.userMessage}`, savedBytes: 0 }
     }

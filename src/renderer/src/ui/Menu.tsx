@@ -76,6 +76,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   children
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const frozenChildrenRef = useRef<React.ReactNode>(null)
+  if (open) frozenChildrenRef.current = children
   const [pos, setPos] = useState<{ left: number; top: number } | null>(() =>
     open ? computeMenuCoords(anchorEl, point, align, placement, null) : null
   )
@@ -97,12 +99,22 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   useEffect(() => {
     if (!open) return
     openPortalMenuCount++
+    let closedByKeyboard = false
     const previousFocus = document.activeElement as HTMLElement | null
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), [tabindex="0"]'
     ) ?? [])].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
     const frame = requestAnimationFrame(() => {
-      if (!menuRef.current?.contains(document.activeElement)) (focusable()[0] ?? menuRef.current)?.focus({ preventScroll: true })
+      if (menuRef.current?.contains(document.activeElement)) return
+      const inputEl = menuRef.current?.querySelector<HTMLElement>(
+        'input:not(:disabled), textarea:not(:disabled)'
+      )
+      if (inputEl && inputEl.getClientRects().length > 0) {
+        inputEl.focus({ preventScroll: true })
+        return
+      }
+      const target = dialogLabel ? (focusable()[0] ?? menuRef.current) : menuRef.current
+      target?.focus({ preventScroll: true })
     })
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
@@ -115,6 +127,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()
+        closedByKeyboard = true
         onCloseRef.current()
         anchorEl?.focus({ preventScroll: true })
         return
@@ -157,9 +170,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     return () => {
       {
         cancelAnimationFrame(frame)
-        const restore = anchorEl ?? previousFocus
-        if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
-          restore.focus({ preventScroll: true })
+        if (closedByKeyboard) {
+          const restore = anchorEl ?? previousFocus
+          if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
+            restore.focus({ preventScroll: true })
+          }
         }
       }
       openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
@@ -192,11 +207,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg bg-popover border border-separator-strong shadow-popover p-1 text-footnote text-primary ${
+        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg bg-popover border border-separator-strong shadow-popover p-1 text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
-        {children}
+        {closing ? frozenChildrenRef.current : children}
       </div>
     </MenuCtx.Provider>,
     document.body
@@ -235,15 +250,15 @@ export const MenuItem: React.FC<MenuItemProps> = ({
       }}
       className={`mv-menu-row w-full text-left flex items-center gap-2 select-none disabled:opacity-40 disabled:pointer-events-none ${
         danger
-          ? 'text-danger hover:bg-danger-soft focus:bg-danger-soft'
+          ? 'text-danger hover:bg-danger-soft focus-visible:bg-danger-soft'
           : checked
-            ? 'text-accent font-medium hover:bg-subtle focus:bg-subtle'
-            : 'text-primary hover:bg-subtle focus:bg-subtle'
+            ? 'text-accent font-medium hover:bg-subtle focus-visible:bg-subtle'
+            : 'text-primary hover:bg-subtle focus-visible:bg-subtle'
       }`}
     >
       {icon && <span className="mv-menu-icon shrink-0">{icon}</span>}
       <span className="flex-1 truncate">{label}</span>
-      {checked && !shortcut && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
+      {checked && <Check className="w-3.5 h-3.5 shrink-0" strokeWidth={2} />}
       {shortcut && (
         <span className="text-caption opacity-65 font-mono shrink-0">
           {formatShortcut(shortcut)}

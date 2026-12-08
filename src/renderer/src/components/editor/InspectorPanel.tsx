@@ -3,7 +3,7 @@ import { NoteMenuItems } from '../NoteMenu'
 import { Checkbox } from '../../ui'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Copy, Link2, MoreHorizontal, X } from 'lucide-react'
+import { Copy, Link2, MoreHorizontal } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
 import { formatRelativeTime, formatDateTime } from '../../utils/format'
 import { buildFolderHierarchy } from '../../utils/folders'
@@ -11,10 +11,8 @@ import { extractWikiLinks } from '../../utils/wikiLinks'
 import { fetchWikiPreview } from '../../utils/wikiPreviewCache'
 import { readingMinutes } from '../../utils/reading'
 import { usePref } from '../../utils/prefs'
-import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, Tooltip, useConfirm, useDelayedLoading, useToast } from '../../ui'
+import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, Tooltip, useDelayedLoading, useToast } from '../../ui'
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
-
-const EMPTY_BACKLINKS: NoteSummary[] = []
 
 interface InspectorProps {
   open?: boolean
@@ -45,13 +43,20 @@ interface InspectorProps {
 
 function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLink }: Pick<InspectorProps, 'note' | 'backlinks' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink'>) {
   const links = useMemo(() => extractWikiLinks(note?.contentMd ?? ''), [note?.contentMd])
+  const linkKey = useMemo(() => links.map((l) => l.title).join('\0'), [links])
+  const linksRef = useRef(links)
+  linksRef.current = links
   const [targets, setTargets] = useState<Record<string, NoteSummary | null | 'error'>>({})
   const toast = useToast()
   useEffect(() => {
     let current = true
-    setTargets({})
+    const list = linksRef.current
+    if (list.length === 0) {
+      setTargets({})
+      return
+    }
     const timer = window.setTimeout(() => {
-      void Promise.all(links.map(async (link) => {
+      void Promise.all(list.map(async (link) => {
         try {
           return [link.title, await fetchWikiPreview(link.title)] as const
         } catch {
@@ -65,7 +70,7 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
       current = false
       window.clearTimeout(timer)
     }
-  }, [links, note?.id])
+  }, [linkKey, note?.id])
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3 text-body">
@@ -106,15 +111,14 @@ function LinkList({ note, backlinks, onSelectNote, onOpenWikiLink, onCopyWikiLin
 }
 
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[64px] shrink-0 text-caption text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
+  return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[64px] shrink-0 pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
 }
 
-function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'backlinks' | 'onJumpHeading' | 'onSelectNote' | 'onOpenWikiLink' | 'onClose'> & { note: Note }) {
+function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'open' | 'headings' | 'activeHeadingIndex' | 'backlinks' | 'onJumpHeading' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onMoveNotePicker' | 'onClose' | 'ai'> & { note: Note }) {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [loading, setLoading] = useState(true)
   const [tagName, setTagName] = useState('')
   const [goal, setGoal] = usePref(`goal:${note.id}`)
-  const confirm = useConfirm()
   const toast = useToast()
   const skeleton = useDelayedLoading(loading)
   const folderOptions = useMemo(() => [
@@ -170,9 +174,9 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
             if (!name) return
             void attempt(async () => { await onAddTag(note.id, name); setTagName('') })
           }}>
-            <input className="min-w-0 w-full rounded-md bg-subtle px-1.5 py-1 text-caption outline-none focus:ring-1 focus:ring-accent" aria-label="添加标签" value={tagName} placeholder="添加标签" list="mv-inspector-tags" onChange={(event) => setTagName(event.target.value)} />
+            <input className="h-6 min-w-0 w-full rounded-md bg-subtle border border-transparent focus:border-accent px-2 text-caption text-primary placeholder:text-tertiary outline-none focus:ring-2 focus:ring-accent/20" aria-label="添加标签" value={tagName} placeholder="添加标签" list="mv-inspector-tags" onChange={(event) => setTagName(event.target.value)} />
             <datalist id="mv-inspector-tags">{tags.filter((tag) => !note.tags.some((item) => item.id === tag.id)).map((tag) => <option key={tag.id} value={tag.name} />)}</datalist>
-            <Button type="submit" size="sm" variant="plain" disabled={!tagName.trim()}>添加</Button>
+            <Button type="submit" size="xs" variant="secondary" disabled={!tagName.trim()}>添加</Button>
           </form>
         )}
       </InfoRow>
@@ -226,11 +230,11 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
   }, [tab])
   return (
     <aside ref={ref} onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
-      <div className="flex shrink-0 items-center gap-1 border-b border-separator p-2">
+      <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-1 border-b border-separator px-2.5 bg-chrome/60">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
-        {props.note && !props.note.isDeleted && <IconButton ref={moreButton} size="xs" label="更多笔记操作" onClick={() => setShowMenu((value) => !value)}><MoreHorizontal size={14} /></IconButton>}
-        <CloseButton label="收起检查器" onClick={props.onClose} />
+        {props.note && !props.note.isDeleted && <IconButton ref={moreButton} size="xs" label="更多笔记操作" onClick={() => setShowMenu((value) => !value)}><MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>}
+        <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
       </div>
       <PortalMenu open={showMenu && !!props.note && !props.note.isDeleted} anchorEl={moreButton.current} align="right" onClose={() => setShowMenu(false)}>
         {props.note && <NoteMenuItems note={props.note} context={{
@@ -242,8 +246,8 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
           remind: props.onOpenReminder, remove: () => void props.onDelete(props.note!.id)
         }} />}
       </PortalMenu>
-      {isOpen && tab === 'outline' && <OutlinePanel noteId={props.note?.id} noteTitle={props.note?.title || ''} wordCount={props.note?.wordCount || 0}
-        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} backlinks={EMPTY_BACKLINKS} onJumpHeading={props.onJumpHeading} onSelectNote={props.onSelectNote} hideBacklinks />}
+      {isOpen && tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
+        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} onJumpHeading={props.onJumpHeading} />}
       {isOpen && tab === 'links' && <LinkList {...props} />}
       {isOpen && tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}

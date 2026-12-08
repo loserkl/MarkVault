@@ -113,10 +113,18 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
         data-dragging={Boolean(dragging)}
         style={{ '--mv-list-width': `${width}px`, '--mv-list-narrow-width': `${narrowWidth}px` } as React.CSSProperties}
       >
-        <NoteListPanel {...listProps} width={width} visible={visible} isMac={isMac} stats={stats} selection={selection} tags={tags}
+        <NoteListPanel {...listProps} visible={visible} isMac={isMac} stats={stats} selection={selection} tags={tags}
           onSelectNav={onSelectNav} onOpenTemplates={onOpenTemplates} />
       </div>
-      {visible && <div className={`pane-resizer mv-list-resizer ${dragging ? 'dragging' : ''}`} onMouseDown={onResizeStart} />}
+      {visible && (
+        <div
+          className={`pane-resizer mv-list-resizer ${dragging ? 'dragging' : ''}`}
+          onMouseDown={(event) => {
+            event.preventDefault()
+            onResizeStart()
+          }}
+        />
+      )}
     </>
   )
 })

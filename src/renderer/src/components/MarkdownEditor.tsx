@@ -1,9 +1,12 @@
+/**
+ * Markdown 编辑器主容器：双模编辑（富文本/分屏源码）、标题元数据与右侧大纲/AI 检查器。
+ * 作者：Mr. Tang
+ */
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Folder as FolderIcon,
   Plus,
-  X,
   AlertTriangle,
   RotateCcw,
   NotebookPen,
@@ -39,14 +42,14 @@ import {
   LazyPresence,
   SatinDrawer
 } from '../ui'
-import { EditorHeader, type EditorFontStyle, type EditorViewMode } from './editor/EditorHeader'
+import { EditorHeader, type EditorViewMode } from './editor/EditorHeader'
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
 import { FormatBar } from './editor/FormatBar'
 import type { TocHeading } from './editor/OutlinePanel'
 import type { SlashRecipe } from './editor/slashCommands'
 import { InspectorPanel } from './editor/InspectorPanel'
 import { EditorFooter } from './editor/EditorFooter'
-import { commitFocusedNodeViewDraft } from './editor/nodeViewDraft'
+import { commitFocusedNodeViewDraft, registerEditorContentFlusher } from './editor/nodeViewDraft'
 import type {
   ActiveFormatState,
   RichEditorHandle,
@@ -88,7 +91,7 @@ const TableBuilderModal = lazy(() =>
   import('./TableBuilderModal').then((m) => ({ default: m.TableBuilderModal }))
 )
 
-export type { EditorViewMode, EditorFontStyle }
+export type { EditorViewMode }
 
 export interface EditorSelectionTarget {
   noteId: string
@@ -102,6 +105,7 @@ export interface MarkdownEditorHandle {
   insertMarkdown: (markdown: string) => boolean
   replaceSelection: (text: string, target: EditorSelectionTarget, rawText?: boolean) => boolean
   getSelection: () => EditorSelectionTarget | null
+  captureScrollRatio: () => void
 }
 
 interface MarkdownEditorProps {
@@ -165,7 +169,111 @@ interface MarkdownEditorProps {
   titleFocusTrigger?: number
 }
 
-export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
+const NoteTitleInput = React.memo(function NoteTitleInput({
+  noteId,
+  title,
+  disabled,
+  inputRef,
+  onChangeTitle,
+  onEnter
+}: {
+  noteId: string
+  title: string
+  disabled: boolean
+  inputRef: React.RefObject<HTMLInputElement | null>
+  onChangeTitle: (value: string) => void
+  onEnter: () => void
+}) {
+  const [localTitle, setLocalTitle] = useState(title)
+  const localTitleRef = useRef(title)
+  localTitleRef.current = localTitle
+  const lastEmittedRef = useRef(title)
+  const ownedNoteIdRef = useRef(noteId)
+  const timerRef = useRef<number | null>(null)
+  const onChangeRef = useRef(onChangeTitle)
+  onChangeRef.current = onChangeTitle
+
+  const flushTitle = useCallback((value: string) => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value
+      onChangeRef.current(value)
+    }
+  }, [])
+
+  // Sync external title updates (note switch, undo, git reload) before first paint without clobbering active typing
+  useLayoutEffect(() => {
+    if (ownedNoteIdRef.current !== noteId) {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+      ownedNoteIdRef.current = noteId
+      lastEmittedRef.current = title
+      localTitleRef.current = title
+      setLocalTitle(title)
+    } else if (title !== lastEmittedRef.current) {
+      lastEmittedRef.current = title
+      localTitleRef.current = title
+      setLocalTitle(title)
+    }
+  }, [noteId, title])
+
+  // Register with global editor content flusher so keyboard note-switch, tab-close,
+  // Cmd+Q, and background sync flush pending debounced title edits before saving.
+  useEffect(() => {
+    const unregister = registerEditorContentFlusher(() => {
+      if (ownedNoteIdRef.current === noteId) {
+        flushTitle(localTitleRef.current)
+      }
+    })
+    return () => {
+      unregister()
+      if (ownedNoteIdRef.current === noteId && timerRef.current !== null) {
+        flushTitle(localTitleRef.current)
+      } else if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [noteId, flushTitle])
+
+  return (
+    <input
+      type="text"
+      ref={inputRef}
+      aria-label="笔记标题"
+      disabled={disabled}
+      value={localTitle}
+      onChange={(e) => {
+        const next = e.target.value
+        setLocalTitle(next)
+        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+        timerRef.current = window.setTimeout(() => {
+          timerRef.current = null
+          lastEmittedRef.current = next
+          onChangeRef.current(next)
+        }, 180)
+      }}
+      onBlur={(e) => flushTitle(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          flushTitle(e.currentTarget.value)
+          onEnter()
+        }
+      }}
+      placeholder="无标题笔记"
+      className="mv-document-title w-full bg-transparent placeholder:text-tertiary focus:outline-none select-text"
+    />
+  )
+})
+
+export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   workspaceVisible = true,
   emptyView,
   focusMode = false,
@@ -292,71 +400,102 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const pendingScrollRatioRef = useRef<number | null>(null)
 
   const isRichMode = viewMode === 'edit'
+  const prevViewModeRef = useRef<EditorViewMode>(viewMode)
+
+  const captureCurrentScrollRatio = useCallback(() => {
+    let ratio = 0
+    if (viewMode === 'edit' && richRef.current) {
+      ratio = richRef.current.getScrollRatio()
+    } else if (viewMode === 'split' && splitRef.current) {
+      ratio = splitRef.current.getScrollRatio()
+    } else if (previewRef.current) {
+      const el = previewRef.current
+      const max = el.scrollHeight - el.clientHeight
+      ratio = max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
+    }
+    pendingScrollRatioRef.current = ratio > 0.01 ? ratio : null
+  }, [viewMode])
 
   const handleViewModeChangeWithScroll = useCallback(
     (nextMode: EditorViewMode) => {
       if (nextMode === viewMode) return
-      let ratio = 0
-      if (viewMode === 'edit' && richRef.current) {
-        ratio = richRef.current.getScrollRatio()
-      } else if (viewMode === 'split' && splitRef.current) {
-        ratio = splitRef.current.getScrollRatio()
-      } else if (previewRef.current) {
-        const el = previewRef.current
-        const max = el.scrollHeight - el.clientHeight
-        ratio = max > 0 ? Math.max(0, Math.min(1, el.scrollTop / max)) : 0
-      }
-      pendingScrollRatioRef.current = ratio > 0.01 ? ratio : null
+      captureCurrentScrollRatio()
       onViewModeChange(nextMode)
     },
-    [viewMode, onViewModeChange]
+    [viewMode, captureCurrentScrollRatio, onViewModeChange]
   )
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const modeChanged = prevViewModeRef.current !== viewMode
+    prevViewModeRef.current = viewMode
     const ratio = pendingScrollRatioRef.current
-    if (ratio === null) return
+    const shouldRefocus = modeChanged && (viewMode === 'edit' || viewMode === 'split') && Boolean(note && !note.isDeleted)
+    if (ratio === null && !shouldRefocus) return
+
     let tries = 0
     let timer = 0
+    let raf = 0
+    let scrollApplied = ratio === null
+    let focusApplied = !shouldRefocus
+
     const apply = () => {
       tries++
       if (viewMode === 'edit' && richRef.current) {
-        richRef.current.setScrollRatio(ratio)
-        pendingScrollRatioRef.current = null
-        return
-      }
-      if (viewMode === 'split' && splitRef.current) {
-        splitRef.current.setScrollRatio(ratio)
-        if (previewRef.current) {
+        if (!scrollApplied && ratio !== null) {
+          richRef.current.setScrollRatio(ratio)
+          pendingScrollRatioRef.current = null
+          scrollApplied = true
+        }
+        if (!focusApplied) {
+          richRef.current.focus()
+          focusApplied = true
+        }
+      } else if (viewMode === 'split' && splitRef.current) {
+        if (!scrollApplied && ratio !== null) {
+          splitRef.current.setScrollRatio(ratio)
+          if (previewRef.current) {
+            const el = previewRef.current
+            const max = el.scrollHeight - el.clientHeight
+            if (max > 0) el.scrollTop = Math.round(max * ratio)
+          }
+          pendingScrollRatioRef.current = null
+          scrollApplied = true
+        }
+        if (!focusApplied) {
+          splitRef.current.focus()
+          focusApplied = true
+        }
+      } else if (viewMode === 'preview' && previewRef.current) {
+        if (!scrollApplied && ratio !== null) {
           const el = previewRef.current
           const max = el.scrollHeight - el.clientHeight
-          if (max > 0) el.scrollTop = Math.round(max * ratio)
-        }
-        pendingScrollRatioRef.current = null
-        return
-      }
-      if (viewMode === 'preview' && previewRef.current) {
-        const el = previewRef.current
-        const max = el.scrollHeight - el.clientHeight
-        if (max > 0) {
-          el.scrollTop = Math.round(max * ratio)
-          pendingScrollRatioRef.current = null
-          return
+          if (max > 0) {
+            el.scrollTop = Math.round(max * ratio)
+            pendingScrollRatioRef.current = null
+            scrollApplied = true
+          }
         }
       }
-      if (tries < 8) {
-        timer = window.setTimeout(apply, 60)
+
+      if (scrollApplied && focusApplied) return
+      if (tries < 10) {
+        timer = window.setTimeout(apply, 40)
       } else {
         pendingScrollRatioRef.current = null
       }
     }
-    const raf = requestAnimationFrame(() => {
-      timer = window.setTimeout(apply, 40)
-    })
+
+    // Try synchronously before paint (eliminates 40ms scroll-top-0 jump when editor chunk is cached),
+    // then confirm on next frame if still mounting
+    apply()
+    if (!scrollApplied || !focusApplied) {
+      raf = requestAnimationFrame(apply)
+    }
     return () => {
       cancelAnimationFrame(raf)
       window.clearTimeout(timer)
     }
-  }, [viewMode, note?.id])
+  }, [viewMode, note?.id, note?.isDeleted])
 
   const selectionPlugins = useMemo<SelectionPluginOption[]>(() => {
     const enabled = plugins.filter(
@@ -443,12 +582,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           return sel ? { noteId: note.id, source: 'split', ...sel } : null
         }
         return null
-      }
+      },
+      captureScrollRatio: captureCurrentScrollRatio
     }
     return () => {
       editorHandleRef.current = null
     }
-  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode])
+  }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode, captureCurrentScrollRatio])
 
   useEffect(() => {
     if (showAiPanel) setAiEverOpened(true)
@@ -480,10 +620,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     }
   }, [viewMode])
 
+  const currentNoteIdRef = useRef(note?.id ?? null)
+  currentNoteIdRef.current = note?.id ?? null
+
   const handlePickImage = useCallback(
     async (replaceFrom?: number, replaceTo?: number) => {
+      const targetNoteId = currentNoteIdRef.current
+      if (!targetNoteId) return
       const atts = await window.api.pickAndSaveImages()
       if (!atts || atts.length === 0) return
+      if (currentNoteIdRef.current !== targetNoteId) return
 
       if (isRichMode && richRef.current) {
         for (const a of atts) {
@@ -495,7 +641,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       const mdLines = atts.map((a) => `![${a.originalName}](${a.relPath})`).join('\n')
       if (splitRef.current) {
         splitRef.current.insertTextAtCursor(mdLines, replaceFrom, replaceTo)
-      } else if (note) {
+      } else if (note && note.id === targetNoteId) {
         onChangeContent(`${note.contentMd}\n${mdLines}`)
       }
     },
@@ -594,14 +740,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     if (!draggingOutline) return
     let rafId: number | null = null
     let pendingWidth = outlineDragRef.current.startWidth
+    const drawerEl = document.querySelector<HTMLElement>('.mv-editor-inspector')
+    const drawerInnerEl = drawerEl?.querySelector<HTMLElement>('.mv-satin-drawer-inner') ?? null
     const onMove = (e: MouseEvent) => {
       const delta = outlineDragRef.current.startX - e.clientX
       pendingWidth = Math.max(220, Math.min(420, Math.round(outlineDragRef.current.startWidth + delta)))
       if (rafId === null) {
         rafId = requestAnimationFrame(() => {
           rafId = null
-          // Update local visual state only during drag; persist to localStorage ONCE on mouseup (zero 60 Hz sync I/O!)
-          setDragOutlineWidth(pendingWidth)
+          // Mutate drawer DOM width directly during drag -> 0 React re-renders at 60Hz!
+          if (drawerEl) drawerEl.style.width = `${pendingWidth}px`
+          if (drawerInnerEl) drawerInnerEl.style.width = `${pendingWidth}px`
         })
       }
     }
@@ -616,11 +765,13 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
       setDraggingOutline(false)
     }
     document.body.style.cursor = 'col-resize'
-    window.addEventListener('mousemove', onMove)
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove, { passive: true })
     window.addEventListener('mouseup', onUp)
     return () => {
       if (rafId !== null) cancelAnimationFrame(rafId)
       document.body.style.cursor = ''
+      document.body.style.userSelect = ''
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
     }
@@ -865,6 +1016,152 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     [handleInsertMarkdownFromAi, isRichMode, note, onToast, viewMode]
   )
 
+  const isRichModeRef = useRef(isRichMode)
+  isRichModeRef.current = isRichMode
+  const noteLatestRef = useRef(note)
+  noteLatestRef.current = note
+  const handlePickImageRef = useRef(handlePickImage)
+  handlePickImageRef.current = handlePickImage
+  const onChangeContentRef = useRef(onChangeContent)
+  onChangeContentRef.current = onChangeContent
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+
+  const formatBarHandlers = useMemo(
+    () => ({
+      onUndo: () => {
+        if (isRichModeRef.current) richRef.current?.undo()
+        else splitRef.current?.undo()
+      },
+      onRedo: () => {
+        if (isRichModeRef.current) richRef.current?.redo()
+        else splitRef.current?.redo()
+      },
+      onToggleHeading: (lvl: 1 | 2 | 3) => {
+        if (isRichModeRef.current) richRef.current?.toggleHeading(lvl)
+        else splitRef.current?.linePrefix(`${'#'.repeat(lvl)} `)
+      },
+      onToggleBold: () => {
+        if (isRichModeRef.current) richRef.current?.toggleBold()
+        else splitRef.current?.wrap('**', '**', '加粗')
+      },
+      onToggleItalic: () => {
+        if (isRichModeRef.current) richRef.current?.toggleItalic()
+        else splitRef.current?.wrap('*', '*', '斜体')
+      },
+      onToggleUnderline: () => {
+        if (isRichModeRef.current) richRef.current?.toggleUnderline()
+        else splitRef.current?.wrap('<u>', '</u>', '下划线')
+      },
+      onToggleHighlight: () => {
+        if (isRichModeRef.current) richRef.current?.toggleHighlight()
+        else splitRef.current?.wrap('==', '==', '高亮')
+      },
+      onToggleStrike: () => {
+        if (isRichModeRef.current) richRef.current?.toggleStrike()
+        else splitRef.current?.wrap('~~', '~~', '删除线')
+      },
+      onToggleCode: () => {
+        if (isRichModeRef.current) richRef.current?.toggleCode()
+        else splitRef.current?.wrap('`', '`', 'code')
+      },
+      onToggleBlockquote: () => {
+        if (isRichModeRef.current) richRef.current?.toggleBlockquote()
+        else splitRef.current?.linePrefix('> ')
+      },
+      onToggleBulletList: () => {
+        if (isRichModeRef.current) richRef.current?.toggleBulletList()
+        else splitRef.current?.linePrefix('- ')
+      },
+      onToggleOrderedList: () => {
+        if (isRichModeRef.current) richRef.current?.toggleOrderedList()
+        else splitRef.current?.linePrefix('1. ')
+      },
+      onToggleTaskList: () => {
+        if (isRichModeRef.current) richRef.current?.toggleTaskList()
+        else splitRef.current?.linePrefix('- [ ] ')
+      },
+      onInsertCodeBlock: () => {
+        if (isRichModeRef.current) richRef.current?.insertCodeBlock()
+        else splitRef.current?.insertCodeBlock('ts')
+      },
+      onOpenTableModal: openTableModal,
+      onPickImage: () => void handlePickImageRef.current(),
+      onInsertCallout: () => {
+        if (isRichModeRef.current) richRef.current?.insertCallout('tip')
+        else splitRef.current?.wrap('\n> [!TIP]\n> ', '\n', '输入重点提示')
+      },
+      onInsertMathBlock: () => {
+        if (isRichModeRef.current) richRef.current?.insertMathBlock()
+        else splitRef.current?.wrap('\n$$\n', '\n$$\n', 'E = mc^2')
+      },
+      onInsertMermaidBlock: () => {
+        if (isRichModeRef.current) richRef.current?.insertMermaidBlock()
+        else
+          splitRef.current?.wrap(
+            '\n```mermaid\nflowchart LR\n    A["开始"] --> B["完成"]\n```\n'
+          )
+      },
+      onInsertDetailsBlock: () => {
+        if (isRichModeRef.current) richRef.current?.insertDetailsBlock()
+        else
+          splitRef.current?.wrap(
+            '\n<details>\n<summary>点击展开详情</summary>\n\n',
+            '\n\n</details>\n',
+            '输入折叠内容…'
+          )
+      },
+      onInsertHorizontalRule: () => {
+        if (isRichModeRef.current) richRef.current?.insertHorizontalRule()
+        else splitRef.current?.wrap('\n---\n')
+      },
+      onOpenLinkPrompt: () => {
+        if (isRichModeRef.current) richRef.current?.openLinkPrompt()
+        else splitRef.current?.wrap('[', '](https://)', '链接文字')
+      },
+      onOpenWikiLinkPrompt: () => {
+        if (isRichModeRef.current) richRef.current?.openWikiLinkPrompt()
+        else splitRef.current?.wrap('[[', ']]', '笔记标题')
+      },
+      onInsertTimestamp: () => {
+        const ts = formatNow()
+        if (isRichModeRef.current) richRef.current?.insertText(ts)
+        else splitRef.current?.wrap(ts)
+      },
+      onInsertToc: () => {
+        const curNote = noteLatestRef.current
+        if (!curNote) return
+        commitFocusedNodeViewDraft()
+        const items = extractHeadingsFromMarkdown(curNote.contentMd || '').filter(
+          (h) => h.level >= 1 && h.level <= 4
+        )
+        if (items.length === 0) {
+          onToastRef.current('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
+          return
+        }
+        const minLvl = Math.min(...items.map((h) => h.level))
+        const tocLines = items.map(
+          (h) => `${'  '.repeat(Math.max(0, h.level - minLvl))}- ${h.text}`
+        )
+        const tocBlock = `\n## 目录\n\n${tocLines.join('\n')}\n\n`
+        if (isRichModeRef.current && richRef.current) {
+          richRef.current.insertMarkdownBlock(tocBlock)
+        } else if (splitRef.current) {
+          splitRef.current.insertTextAtCursor(tocBlock)
+        } else {
+          onChangeContentRef.current(`${tocBlock}${curNote.contentMd}`)
+        }
+        onToastRef.current(`已生成 ${items.length} 项文档目录`, 'success')
+      }
+    }),
+    [openTableModal]
+  )
+
+  const handleTitleEnter = useCallback(() => {
+    if (isRichModeRef.current) richRef.current?.focus()
+    else splitRef.current?.focus()
+  }, [])
+
   const renderInspector = () => (
     <>
       {inspectorOpen && (
@@ -880,7 +1177,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             event.preventDefault()
             outlineDragRef.current = { startX: event.clientX, startWidth: outlineWidth }
             setDraggingOutline(true)
-          }} className={`pane-resizer mv-v3-inspector-resizer ${draggingOutline ? 'dragging' : ''}`} />
+          }} className={`pane-resizer mv-v3-inspector-resizer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 ${draggingOutline ? 'dragging' : ''}`} />
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
@@ -891,8 +1188,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onMoveNotePicker={onMoveNotePicker} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<div className="h-full bg-window" />}>
-                <AiAssistantPanel embedded note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
-                  onClearSelectionRequest={() => setAiSelectionRequest(null)} onClose={() => setInspectorOpen(false)}
+                <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                  onClearSelectionRequest={() => setAiSelectionRequest(null)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {
                     await onCreateNoteFromAi?.(title, md)
@@ -976,151 +1273,20 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const formatBar = showFormatBar && viewMode !== 'preview' && !note.isDeleted ? (
     <FormatBar
       active={isRichMode ? activeFormat : undefined}
-      onUndo={() => {
-        if (isRichMode) richRef.current?.undo()
-        else splitRef.current?.undo()
-      }}
-      onRedo={() => {
-        if (isRichMode) richRef.current?.redo()
-        else splitRef.current?.redo()
-      }}
-      onToggleHeading={(lvl) => {
-        if (isRichMode) richRef.current?.toggleHeading(lvl)
-        else splitRef.current?.linePrefix(`${'#'.repeat(lvl)} `)
-      }}
-      onToggleBold={() => {
-        if (isRichMode) richRef.current?.toggleBold()
-        else splitRef.current?.wrap('**', '**', '加粗')
-      }}
-      onToggleItalic={() => {
-        if (isRichMode) richRef.current?.toggleItalic()
-        else splitRef.current?.wrap('*', '*', '斜体')
-      }}
-      onToggleUnderline={() => {
-        if (isRichMode) richRef.current?.toggleUnderline()
-        else splitRef.current?.wrap('<u>', '</u>', '下划线')
-      }}
-      onToggleHighlight={() => {
-        if (isRichMode) richRef.current?.toggleHighlight()
-        else splitRef.current?.wrap('==', '==', '高亮')
-      }}
-      onToggleStrike={() => {
-        if (isRichMode) richRef.current?.toggleStrike()
-        else splitRef.current?.wrap('~~', '~~', '删除线')
-      }}
-      onToggleCode={() => {
-        if (isRichMode) richRef.current?.toggleCode()
-        else splitRef.current?.wrap('`', '`', 'code')
-      }}
-      onToggleBlockquote={() => {
-        if (isRichMode) richRef.current?.toggleBlockquote()
-        else splitRef.current?.linePrefix('> ')
-      }}
-      onToggleBulletList={() => {
-        if (isRichMode) richRef.current?.toggleBulletList()
-        else splitRef.current?.linePrefix('- ')
-      }}
-      onToggleOrderedList={() => {
-        if (isRichMode) richRef.current?.toggleOrderedList()
-        else splitRef.current?.linePrefix('1. ')
-      }}
-      onToggleTaskList={() => {
-        if (isRichMode) richRef.current?.toggleTaskList()
-        else splitRef.current?.linePrefix('- [ ] ')
-      }}
-      onInsertCodeBlock={() => {
-        if (isRichMode) richRef.current?.insertCodeBlock()
-        else splitRef.current?.insertCodeBlock('ts')
-      }}
-      onOpenTableModal={openTableModal}
-      onPickImage={() => void handlePickImage()}
-      onInsertCallout={() => {
-        if (isRichMode) richRef.current?.insertCallout('tip')
-        else splitRef.current?.wrap('\n> [!TIP]\n> ', '\n', '输入重点提示')
-      }}
-      onInsertMathBlock={() => {
-        if (isRichMode) richRef.current?.insertMathBlock()
-        else splitRef.current?.wrap('\n$$\n', '\n$$\n', 'E = mc^2')
-      }}
-      onInsertMermaidBlock={() => {
-        if (isRichMode) richRef.current?.insertMermaidBlock()
-        else
-          splitRef.current?.wrap(
-            '\n```mermaid\nflowchart LR\n    A["开始"] --> B["完成"]\n```\n'
-          )
-      }}
-      onInsertDetailsBlock={() => {
-        if (isRichMode) richRef.current?.insertDetailsBlock()
-        else
-          splitRef.current?.wrap(
-            '\n<details>\n<summary>点击展开详情</summary>\n\n',
-            '\n\n</details>\n',
-            '输入折叠内容…'
-          )
-      }}
-      onInsertHorizontalRule={() => {
-        if (isRichMode) richRef.current?.insertHorizontalRule()
-        else splitRef.current?.wrap('\n---\n')
-      }}
-      onOpenLinkPrompt={() => {
-        if (isRichMode) richRef.current?.openLinkPrompt()
-        else splitRef.current?.wrap('[', '](https://)', '链接文字')
-      }}
-      onOpenWikiLinkPrompt={() => {
-        if (isRichMode) richRef.current?.openWikiLinkPrompt()
-        else splitRef.current?.wrap('[[', ']]', '笔记标题')
-      }}
-      onInsertTimestamp={() => {
-        const ts = formatNow()
-        if (isRichMode) richRef.current?.insertText(ts)
-        else splitRef.current?.wrap(ts)
-      }}
-      onInsertToc={() => {
-        commitFocusedNodeViewDraft()
-        const items = extractHeadingsFromMarkdown(note.contentMd || '').filter(
-          (h) => h.level >= 1 && h.level <= 4
-        )
-        if (items.length === 0) {
-          onToast('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
-          return
-        }
-        const minLvl = Math.min(...items.map((h) => h.level))
-        const tocLines = items.map(
-          (h) => `${'  '.repeat(Math.max(0, h.level - minLvl))}- ${h.text}`
-        )
-        const tocBlock = `\n## 目录\n\n${tocLines.join('\n')}\n\n`
-        if (isRichMode && richRef.current) {
-          richRef.current.insertMarkdownBlock(tocBlock)
-        } else if (splitRef.current) {
-          splitRef.current.insertTextAtCursor(tocBlock)
-        } else {
-          onChangeContent(`${tocBlock}${note.contentMd}`)
-        }
-        onToast(`已生成 ${items.length} 项文档目录`, 'success')
-      }}
+      {...formatBarHandlers}
     />
   ) : null
 
   const documentHeading = (
     <div className="shrink-0">
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
-        <input
-          type="text"
-          ref={titleRef}
-          aria-label="笔记标题"
+        <NoteTitleInput
+          noteId={note.id}
+          title={note.title}
           disabled={note.isDeleted}
-          value={note.title}
-          onChange={(e) => onChangeTitle(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return
-            if (e.key === 'Enter') {
-              e.preventDefault()
-              if (isRichMode) richRef.current?.focus()
-              else splitRef.current?.focus()
-            }
-          }}
-          placeholder="无标题笔记"
-          className="mv-document-title w-full bg-transparent placeholder:text-tertiary focus:outline-none select-text"
+          inputRef={titleRef}
+          onChangeTitle={onChangeTitle}
+          onEnter={handleTitleEnter}
         />
 
         <div className="mv-document-meta mt-3 flex items-center flex-wrap gap-x-2 gap-y-1.5 text-footnote text-tertiary">
@@ -1194,7 +1360,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   <div
                     role="listbox"
                     aria-label="已有标签建议"
-                    className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated/95 backdrop-blur-xl border border-separator-strong shadow-popover space-y-0.5"
+                    className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated border border-separator-strong shadow-popover space-y-0.5"
                   >
                     {tagPickerOptions.map((opt, idx) => {
                       const active = idx === tagHighlightIdx
@@ -1254,10 +1420,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   return (
     <main className={`${documentShellClass} flex flex-col`}>
       {tabsBar}
-      {focusMode && <div className="mv-focus-strip titlebar-no-drag flex items-center justify-center gap-2 text-footnote">
-        <Button size="sm" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
-        <Button size="sm" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
-        <Button size="sm" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
+      {focusMode && <div className="mv-focus-strip titlebar-drag flex items-center justify-center text-footnote">
+        <div className="titlebar-no-drag flex items-center gap-1.5">
+          <Button size="xs" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
+          <Button size="xs" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
+          <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
+        </div>
       </div>}
       <EditorHeader
         note={note}
@@ -1322,7 +1490,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         <div className="mv-document-center flex-1 min-w-0 h-full flex flex-col overflow-hidden">
           {note.isDeleted && (
             <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
-              <span>此笔记位于废纸篓中（只读）</span>
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                <span className="truncate">此笔记位于废纸篓中（只读）</span>
+              </div>
               <Button
                 variant="destructive"
                 size="sm"
@@ -1406,7 +1577,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                 <SplitCodeEditor
                   ref={splitRef}
                   note={note}
-                  isDark={isDark}
                   previewRef={previewRef}
                   selectionPlugins={selectionPlugins}
                   onOpenTableModal={openTableModal}
@@ -1464,10 +1634,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
         saving={saving}
         saveFailed={saveFailed}
         onRetrySave={onRetrySave}
-        sidebarCollapsed={sidebarCollapsed}
         typewriterMode={viewMode === 'edit' && typewriterMode}
         paragraphFocus={viewMode === 'edit' && paragraphFocus}
-        onToggleSidebar={onToggleSidebar}
         onToggleTypewriter={() => setTypewriterMode((v) => !v)}
         onToggleParagraphFocus={() => setParagraphFocus((v) => !v)}
         onOpenNoteReminder={!note.isDeleted ? onOpenNoteReminder : undefined}
@@ -1498,10 +1666,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
       <Sheet open={!!lightboxSrc} title="图片预览" variant="lightbox" hideHeader onClose={() => setLightboxSrc(null)}>
         <div className="relative flex-1 min-h-0 flex items-center justify-center p-8 cursor-zoom-out" onClick={() => setLightboxSrc(null)}>
-          <div className="absolute top-4 right-4 bg-window rounded-md"><CloseButton label="关闭预览" onClick={() => setLightboxSrc(null)} /></div>
+          <div className="absolute top-4 right-4 bg-hud border border-hud-text/15 shadow-popover rounded-lg p-0.5"><CloseButton label="关闭预览" className="text-hud-text hover:bg-hud-text/15 hover:text-hud-text" onClick={() => setLightboxSrc(null)} /></div>
           {lastLightboxSrcRef.current && <img src={lastLightboxSrcRef.current} alt="图片预览" onClick={(event) => event.stopPropagation()} className="max-w-full max-h-full rounded-xl shadow-modal object-contain cursor-default" />}
         </div>
       </Sheet>
     </main>
   )
-}
+})
+MarkdownEditor.displayName = 'MarkdownEditor'

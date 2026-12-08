@@ -151,7 +151,7 @@ export function extractAssetRefsFromMarkdown(md: string): string[] {
   return Array.from(refs)
 }
 
-function decodeSafe(str: string): string {
+export function decodeSafe(str: string): string {
   try {
     return decodeURIComponent(str)
   } catch {

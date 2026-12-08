@@ -147,6 +147,12 @@ export function WidgetFocus({ controller }: { controller: WidgetController }) {
         placeholder="专注主题（选填）"
         value={topic}
         onChange={(event) => setTopic(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing || event.key !== 'Enter') return
+          event.preventDefault()
+          if (topic !== focus.label) void updateFocus(() => window.api.updateFocusConfig({ label: topic }))
+          event.currentTarget.blur()
+        }}
         onBlur={() => {
           if (topic !== focus.label) void updateFocus(() => window.api.updateFocusConfig({ label: topic }))
         }}

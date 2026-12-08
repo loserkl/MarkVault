@@ -1,15 +1,14 @@
 import { ViewStateCache } from '../../utils/noteViewState'
 import { useEffect, useRef, useState } from 'react'
-import { Compartment, EditorState } from '@codemirror/state'
+import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { EditorView, keymap, placeholder as cmPlaceholder, drawSelection } from '@codemirror/view'
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import { search, searchKeymap } from '@codemirror/search'
-import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
-import { GFM } from '@lezer/markdown'
-import { syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language'
+import { markdownLanguage, markdownKeymap, pasteURLAsLink } from '@codemirror/lang-markdown'
+import { LanguageSupport, syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/language'
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
@@ -20,6 +19,8 @@ export interface SlashMenuState {
   query: string
   x: number
   y: number
+  anchorTop?: number
+  anchorBottom?: number
   activeIdx: number
 }
 
@@ -103,31 +104,23 @@ export function insertCodeBlockAtCursor(view: EditorView, lang = 'ts'): boolean 
 export function useCodeMirror(params: {
   note: Note | null
   enabled: boolean
-  livePreview: boolean
-  isDark: boolean
   containerRef: React.RefObject<HTMLDivElement | null>
   previewRef: React.RefObject<HTMLDivElement | null>
+  slashMenuElRef?: React.RefObject<HTMLDivElement | null>
   slashCommands: SlashCommandItem[]
   onChangeContent: (content: string) => void
   onDirty?: () => void
-  onOpenWikiLink?: (title: string) => void
-  onOpenImageLightbox?: (src: string) => void
-  onEditTable?: (rawMarkdown: string, from: number, to: number) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }) {
   const {
     note,
     enabled,
-    livePreview,
-    isDark,
     containerRef,
     previewRef,
+    slashMenuElRef,
     slashCommands,
     onChangeContent,
     onDirty,
-    onOpenWikiLink,
-    onOpenImageLightbox,
-    onEditTable,
     onToast
   } = params
 
@@ -252,7 +245,7 @@ export function useCodeMirror(params: {
       }
     }
 
-    if (inserts.length > 0) {
+    if (inserts.length > 0 && viewRef.current === view) {
       const { from, to } = view.state.selection.main
       const text = inserts.join('\n')
       view.dispatch({
@@ -262,6 +255,8 @@ export function useCodeMirror(params: {
       onToastRef.current(`已插入 ${inserts.length} 张图片`, 'success')
     }
   }
+
+  const hasPendingDocEmitRef = useRef(false)
 
   useEffect(() => {
     if (!note || !enabled || !containerRef.current) {
@@ -294,15 +289,15 @@ export function useCodeMirror(params: {
     const ownedNoteId = note.id
     let pointerDragging = false
     let emitTimer: number | null = null
-    let hasPendingDocEmit = false
+    hasPendingDocEmitRef.current = false
     let viewRefLocal: EditorView | null = null
     const flushPendingEmit = () => {
       if (emitTimer !== null) {
         window.clearTimeout(emitTimer)
         emitTimer = null
       }
-      if (!hasPendingDocEmit || !viewRefLocal) return
-      hasPendingDocEmit = false
+      if (!hasPendingDocEmitRef.current || !viewRefLocal) return
+      hasPendingDocEmitRef.current = false
       // Guard against cross-note overwrite if cleanup runs after React already switched activeNote
       if (currentNoteIdRef.current !== ownedNoteId) return
       // Flatten CodeMirror rope to string ONLY once per 160ms pause (or on explicit flushPendingSave)
@@ -319,14 +314,17 @@ export function useCodeMirror(params: {
       }
       const sel = view.state.selection.main
       if (!sel.empty && view.hasFocus) {
-        setSlashMenu(null)
+        if (slashMenuRef.current !== null) setSlashMenu(null)
         const startCoords = view.coordsAtPos(sel.from)
         const endCoords = view.coordsAtPos(sel.to)
         if (startCoords && endCoords) {
-          const centerX = (startCoords.left + endCoords.right) / 2
+          const centerX = Math.round((startCoords.left + endCoords.right) / 2)
           const clampedX = Math.max(150, Math.min(window.innerWidth - 150, centerX))
-          const topY = startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8
-          setSelectionBubble({ x: clampedX, y: topY })
+          const topY = Math.round(startCoords.top > 110 ? startCoords.top - 44 : endCoords.bottom + 8)
+          const prev = selectionBubbleRef.current
+          if (!prev || Math.abs(prev.x - clampedX) >= 1 || Math.abs(prev.y - topY) >= 1) {
+            setSelectionBubble({ x: clampedX, y: topY })
+          }
           return
         }
       }
@@ -343,17 +341,27 @@ export function useCodeMirror(params: {
         EditorView.lineWrapping,
         markdownShortcuts,
         keymap.of([...searchKeymap, ...defaultKeymap, ...historyKeymap, indentWithTab]),
-        markdown({ base: markdownLanguage, extensions: [GFM] }),
+        // Use markdownLanguage (which already includes GFM) directly without html() nested parser
+        // to avoid pulling ~120 KB of unused HTML/CSS/JS Lezer grammars into vendor-codemirror.
+        new LanguageSupport(markdownLanguage, [
+          Prec.high(keymap.of(markdownKeymap)),
+          pasteURLAsLink
+        ]),
         cmPlaceholder('开始书写，输入 / 插入内容，或点击顶部代码块直接编写代码'),
         tokenEditorTheme,
         syntaxHighlighting(tokenHighlightStyle),
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
+          if (update.focusChanged && !update.view.hasFocus) {
+            if (slashMenuRef.current !== null) setSlashMenu(null)
+            if (selectionBubbleRef.current !== null) setSelectionBubble(null)
+            return
+          }
           if (update.docChanged && !syncingExternalRef.current) {
             onDirtyRef.current?.()
-            hasPendingDocEmit = true
+            hasPendingDocEmitRef.current = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
-            emitTimer = window.setTimeout(flushPendingEmit, 160)
+            emitTimer = window.setTimeout(flushPendingEmit, 260)
           }
 
           if (update.docChanged || update.selectionSet) {
@@ -367,23 +375,41 @@ export function useCodeMirror(params: {
             }
 
             const line = update.state.doc.lineAt(sel.head)
-            const beforeCursor = line.text.slice(0, sel.head - line.from)
-            const match = /(?:^|\s)(\/[^\s/]{0,20})$/.exec(beforeCursor)
+            const offsetInLine = sel.head - line.from
+            const startSlice = Math.max(0, offsetInLine - 24)
+            const beforeCursor = line.text.slice(startSlice, offsetInLine)
+            const match = beforeCursor.includes('/') ? /(?:^|\s)(\/[^\s/]{0,20})$/.exec(beforeCursor) : null
             if (match && !note.isDeleted) {
               const slashStr = match[1]
               const slashStart = sel.head - slashStr.length
               const coords = update.view.coordsAtPos(sel.head)
               if (coords) {
-                const clampedX = Math.min(coords.left, window.innerWidth - 280)
-                const clampedY =
+                const clampedX = Math.max(12, Math.min(coords.left, window.innerWidth - 280))
+                const clampedY = Math.max(
+                  56,
                   coords.bottom + 280 > window.innerHeight ? coords.top - 270 : coords.bottom + 6
-                setSlashMenu((prev) => ({
-                  from: slashStart,
-                  query: slashStr.slice(1),
-                  x: Math.max(12, clampedX),
-                  y: Math.max(56, clampedY),
-                  activeIdx: prev && prev.from === slashStart ? prev.activeIdx : 0
-                }))
+                )
+                const nextQuery = slashStr.slice(1)
+                setSlashMenu((prev) => {
+                  if (
+                    prev &&
+                    prev.from === slashStart &&
+                    prev.query === nextQuery &&
+                    Math.abs(prev.x - clampedX) < 1 &&
+                    Math.abs(prev.y - clampedY) < 1
+                  ) {
+                    return prev
+                  }
+                  return {
+                    from: slashStart,
+                    query: nextQuery,
+                    x: clampedX,
+                    y: clampedY,
+                    anchorTop: coords.top,
+                    anchorBottom: coords.bottom,
+                    activeIdx: prev && prev.from === slashStart ? prev.activeIdx : 0
+                  }
+                })
               }
             } else if (slashMenuRef.current !== null) {
               setSlashMenu(null)
@@ -519,6 +545,7 @@ export function useCodeMirror(params: {
     return () => {
       unregisterFlusher()
       flushPendingEmit()
+      hasPendingDocEmitRef.current = false
       cancelAnimationFrame(restoreFrame)
       viewStates.current.set(note.id, { scrollTop: view.scrollDOM.scrollTop, anchor: view.state.selection.main.anchor, head: view.state.selection.main.head })
       if (scrollRaf !== null) cancelAnimationFrame(scrollRaf)
@@ -543,11 +570,23 @@ export function useCodeMirror(params: {
     })
   }, [enabled, note?.id, note?.isDeleted, inputOptions, spellcheck, tabIndent, autoPair])
 
+  // Dismiss SlashMenu cleanly when clicking outside it in Split/Source mode
+  useEffect(() => {
+    if (!slashMenu) return
+    const onOutsideMouseDown = (e: MouseEvent) => {
+      const target = e.target as Node | null
+      if (slashMenuElRef?.current && target && slashMenuElRef.current.contains(target)) return
+      setSlashMenu(null)
+    }
+    window.addEventListener('mousedown', onOutsideMouseDown, true)
+    return () => window.removeEventListener('mousedown', onOutsideMouseDown, true)
+  }, [Boolean(slashMenu), slashMenuElRef])
+
   // Sync external updates (e.g. remote sync reload) while avoiding echo overwrite during fast typing
   useEffect(() => {
     const view = viewRef.current
     if (!view || !note) return
-    if (note.contentMd === lastEmittedMdRef.current) return
+    if (hasPendingDocEmitRef.current || note.contentMd === lastEmittedMdRef.current) return
     const currentDoc = view.state.doc.toString()
     if (currentDoc !== note.contentMd) {
       lastEmittedMdRef.current = note.contentMd

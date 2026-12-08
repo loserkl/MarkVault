@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bell, ChevronRight, Clock, Flag, Link2, Repeat, Sparkles, StickyNote, X } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
@@ -29,11 +29,7 @@ interface ReminderEditorSheetProps {
   open: boolean
   mode: 'create' | 'edit'
   initialTitle?: string
-  ignoreNaturalInput?: boolean
-  initialDetail?: string
   initialRemindAt?: number | null
-  initialRepeatRule?: ReminderRepeatRule
-  initialPriority?: 0 | 1
   editingItem?: ReminderItem | null
   /** Optional current note context (used when opened from main window DailyHub) */
   activeNoteId?: string | null
@@ -62,11 +58,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
   open,
   mode,
   initialTitle = '',
-  ignoreNaturalInput = false,
-  initialDetail = '',
   initialRemindAt = null,
-  initialRepeatRule = 'none',
-  initialPriority = 0,
   editingItem = null,
   activeNoteId = null,
   activeNoteTitle = '',
@@ -84,8 +76,17 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
   const [linkNote, setLinkNote] = useState(false)
   const [timePickerOpen, setTimePickerOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  // Freeze mode & editingItem during exit animation so closing an Edit sheet doesn't flip title or pop in row 4
+  const displayModeRef = useRef(mode)
+  const displayEditingItemRef = useRef(editingItem)
+  if (open) {
+    displayModeRef.current = mode
+    displayEditingItemRef.current = editingItem
+  }
+  const displayMode = open ? mode : displayModeRef.current
+  const displayEditingItem = open ? editingItem : displayEditingItemRef.current
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setTimePickerOpen(false)
       return
@@ -99,40 +100,35 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
       setPriority(editingItem.priority)
       setLinkNote(Boolean(editingItem.noteId))
     } else {
-      const parsed =
-        !ignoreNaturalInput && initialTitle.trim() ? parseNaturalReminderInput(initialTitle) : null
+      const parsed = initialTitle.trim() ? parseNaturalReminderInput(initialTitle) : null
       if (parsed?.remindAt && initialRemindAt === null) {
         setTitle(parsed.cleanTitle)
         setRemindAt(parsed.remindAt)
-        setRepeatRule(parsed.repeatRule !== 'none' ? parsed.repeatRule : initialRepeatRule)
+        setRepeatRule(parsed.repeatRule !== 'none' ? parsed.repeatRule : 'none')
       } else {
         setTitle(initialTitle)
         setRemindAt(initialRemindAt)
-        setRepeatRule(initialRepeatRule)
+        setRepeatRule('none')
       }
-      setDetail(initialDetail)
-      setPriority(initialPriority)
+      setDetail('')
+      setPriority(0)
       setLinkNote(Boolean(defaultLinkNote && activeNoteId))
     }
   }, [
     open,
     editingItem,
     initialTitle,
-    ignoreNaturalInput,
-    initialDetail,
     initialRemindAt,
-    initialRepeatRule,
-    initialPriority,
     defaultLinkNote,
     activeNoteId
   ])
 
   // Offer live natural-language suggestion inside popup if user types a Chinese time phrase while remindAt is unset
   const naturalHint = useMemo(() => {
-    if (ignoreNaturalInput || remindAt !== null || !title.trim()) return null
+    if (remindAt !== null || !title.trim()) return null
     const p = parseNaturalReminderInput(title)
     return p.remindAt ? p : null
-  }, [title, remindAt, ignoreNaturalInput])
+  }, [title, remindAt])
 
   const handleSubmit = async () => {
     const trimmed = title.trim()
@@ -142,7 +138,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
       let finalTitle = trimmed
       let finalRemindAt = remindAt
       let finalRepeat = repeatRule
-      if (finalRemindAt === null && !ignoreNaturalInput) {
+      if (finalRemindAt === null) {
         const parsed = parseNaturalReminderInput(trimmed)
         if (parsed.remindAt) {
           finalTitle = parsed.cleanTitle
@@ -176,7 +172,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
       open={open}
       size="sm"
       resizeStorageKey="mv:sheetSize:reminder"
-      title={mode === 'edit' ? '编辑提醒' : '新建提醒'}
+      title={displayMode === 'edit' ? '编辑提醒' : '新建提醒'}
       icon={<Bell size={16} strokeWidth={1.75} />}
       onClose={onClose}
       footer={
@@ -191,7 +187,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
             disabled={!title.trim()}
             onClick={() => void handleSubmit()}
           >
-            {mode === 'edit' ? '保存修改' : remindAt ? '创建定时提醒' : '添加待办'}
+            {displayMode === 'edit' ? '保存修改' : remindAt ? '创建定时提醒' : '添加待办'}
           </Button>
         </>
       }
@@ -325,7 +321,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
           </div>
 
           {/* Row 4: Link Active Note (when opened from main window) */}
-          {!editingItem && activeNoteId && (
+          {!displayEditingItem && activeNoteId && (
             <div className="px-3 py-2.5 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0">
                 <Link2
@@ -361,7 +357,6 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
         <SmartTimePicker
           value={remindAt}
           repeatRule={repeatRule}
-          compactLayout
           onClose={() => setTimePickerOpen(false)}
           onApply={(nextTs, nextRepeat) => {
             setRemindAt(nextTs)

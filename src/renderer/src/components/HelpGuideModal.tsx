@@ -1,8 +1,7 @@
-import React, { useEffect, useState } from 'react'
+import React, { useLayoutEffect, useState } from 'react'
 import {
   BookOpen,
   Code2,
-  Keyboard,
   ShieldCheck,
   Sparkles,
   PlusCircle,
@@ -91,7 +90,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
 }) => {
   const [tab, setTab] = useState<HelpTab>(initialTab)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) setTab(initialTab)
   }, [open, initialTab])
 

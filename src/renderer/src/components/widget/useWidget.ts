@@ -129,6 +129,8 @@ export function useWidget() {
       .catch((error) => {
         if (live) report('读取小工具状态', error)
       })
+    // Kick off initial data fetch immediately in parallel with getWidgetState() to eliminate the 2-step waterfall
+    void reload()
     void window.api
       .getFocusState()
       .then((next) => {
@@ -150,7 +152,7 @@ export function useWidget() {
       stopFocus()
       stopPrefs()
     }
-  }, [report])
+  }, [report, reload])
 
   useEffect(() => {
     if (!state?.open) return

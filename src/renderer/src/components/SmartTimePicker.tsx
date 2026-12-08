@@ -151,9 +151,6 @@ interface SmartTimePickerProps {
   repeatRule: ReminderRepeatRule
   onApply: (nextTs: number | null, nextRepeat: ReminderRepeatRule) => void
   onClose?: () => void
-  compactLayout?: boolean
-  /** When embedded inside ReminderEditorSheet, every tap immediately syncs live (no duplicate confirm button!) */
-  embedded?: boolean
 }
 
 /**
@@ -165,9 +162,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
   value,
   repeatRule,
   onApply,
-  onClose,
-  compactLayout = false,
-  embedded = false
+  onClose
 }) => {
   const now = useMemo(() => new Date(), [])
   const initialDate = useMemo(() => {
@@ -270,32 +265,8 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
     return { ts: d.getTime(), rolled }
   }, [selectedDay, hour, minute, today])
 
-  const emitSelection = (
-    nextDay: Date,
-    nextHour: number,
-    nextMinute: number,
-    nextRepeat: ReminderRepeatRule
-  ) => {
-    if (!embedded) return
-    const d = new Date(
-      nextDay.getFullYear(),
-      nextDay.getMonth(),
-      nextDay.getDate(),
-      nextHour,
-      nextMinute,
-      0,
-      0
-    )
-    if (sameCalendarDay(nextDay, today) && d.getTime() <= Date.now()) {
-      d.setDate(d.getDate() + 1)
-    }
-    onApply(d.getTime(), nextRepeat)
-  }
-
   const stepHour = (delta: number) => {
-    const nextH = (hour + delta + 24) % 24
-    setHour(nextH)
-    emitSelection(selectedDay, nextH, minute, repeat)
+    setHour((hour + delta + 24) % 24)
   }
   const stepMinute = (delta: number) => {
     let nextH = hour
@@ -309,21 +280,10 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
     }
     setHour(nextH)
     setMinute(nextM)
-    emitSelection(selectedDay, nextH, nextM, repeat)
   }
 
   return (
-    <div
-      className={
-        embedded
-          ? `rounded-lg bg-elevated border border-separator shadow-card mv-sheen ${
-              compactLayout ? 'p-2.5 space-y-2.5' : 'p-3.5 space-y-3'
-            }`
-          : compactLayout
-            ? 'p-3 space-y-3 bg-elevated'
-            : 'p-3.5 space-y-3.5 bg-elevated'
-      }
-    >
+    <div className="p-3 space-y-3 bg-elevated">
       {/* 1. Quick Presets (1-click instant apply) */}
       <div className="space-y-1.5">
         <div className="text-caption font-medium text-tertiary px-0.5">快捷预设（点击即选）</div>
@@ -339,7 +299,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 setMinute(dt.getMinutes())
                 setCalMonth(new Date(dt.getFullYear(), dt.getMonth(), 1))
                 onApply(tile.ts, repeat)
-                if (!embedded) onClose?.()
+                onClose?.()
               }}
               className="group flex items-center !justify-between gap-2 px-2.5 h-8 rounded-md bg-list hover:bg-accent-soft border border-separator hover:border-accent/40 transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] text-left"
             >
@@ -374,18 +334,17 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                 {upcomingDays.map((item) => {
                   const active = sameCalendarDay(item.date, selectedDay)
                   return (
-                    <Button variant="plain" size="sm"
+                    <Button
+                      variant={active ? 'primary' : 'secondary'}
+                      size="xs"
                       key={item.date.getTime()}
                       type="button"
                       onClick={() => {
                         setSelectedDay(item.date)
                         setCalMonth(new Date(item.date.getFullYear(), item.date.getMonth(), 1))
-                        emitSelection(item.date, hour, minute, repeat)
                       }}
-                      className={`h-7 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.97] ${
-                        active
-                          ? 'bg-ink text-on-ink shadow-sm'
-                          : 'bg-elevated hover:bg-subtle border border-separator/80 text-secondary hover:text-primary'
+                      className={`h-7 px-1 active:scale-[0.97] ${
+                        active ? 'shadow-sm' : 'bg-elevated text-secondary hover:text-primary'
                       }`}
                     >
                       {item.top}
@@ -393,18 +352,16 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                   )
                 })}
               </div>
-              <Button variant="plain" size="sm"
+              <IconButton
+                size="sm"
+                active={showCalendar}
                 type="button"
-                title="展开月历选择任意日期"
+                label="展开月历选择任意日期"
                 onClick={() => setShowCalendar((v) => !v)}
-                className={`w-7 h-7 rounded-md flex items-center justify-center shrink-0 transition-colors ${
-                  showCalendar
-                    ? 'bg-accent-soft text-accent ring-1 ring-accent/30'
-                    : 'bg-elevated border border-separator/80 text-secondary hover:text-primary'
-                }`}
+                className={showCalendar ? 'shrink-0' : 'shrink-0 bg-elevated border border-separator/80'}
               >
                 <Calendar className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </Button>
+              </IconButton>
             </div>
 
             <SatinCollapse open={showCalendar} unmountOnExit>
@@ -445,23 +402,23 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
                     const isSel = sameCalendarDay(cell, selectedDay)
                     const isToday = sameCalendarDay(cell, today)
                     return (
-                      <Button variant="plain" size="sm"
+                      <Button
+                        variant={isSel ? 'primary' : 'plain'}
+                        pressed={!isSel && isToday}
+                        size="xs"
                         key={cell.getTime()}
                         type="button"
                         disabled={isPast}
                         onClick={() => {
                           setSelectedDay(cell)
                           setShowCalendar(false)
-                          emitSelection(cell, hour, minute, repeat)
                         }}
-                        className={`h-6 rounded-sm text-caption tabular-nums transition-colors ${
-                          isSel
-                            ? 'bg-ink text-on-ink font-semibold'
-                            : isToday
-                              ? 'bg-accent-soft text-accent font-semibold'
-                              : isPast
-                                ? 'text-tertiary/40 pointer-events-none'
-                                : 'text-primary hover:bg-subtle'
+                        className={`px-0 rounded-sm tabular-nums ${
+                          isSel || isToday
+                            ? 'font-semibold'
+                            : isPast
+                              ? 'text-tertiary/40 pointer-events-none'
+                              : 'text-primary'
                         }`}
                       >
                         {cell.getDate()}
@@ -490,7 +447,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               >
                 <Minus className="w-3 h-3" strokeWidth={2} />
               </IconButton>
-              <span className="w-8 text-center text-headline text-title font-mono font-semibold tabular-nums text-primary">
+              <span className="w-8 text-center text-title font-mono font-semibold tabular-nums text-primary">
                 {pad2(hour)}
               </span>
               <IconButton size="xs"
@@ -502,7 +459,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               </IconButton>
             </div>
 
-            <span className="text-headline text-headline font-mono font-semibold text-tertiary">:</span>
+            <span className="text-headline font-mono font-semibold text-tertiary">:</span>
 
             <div
               onWheel={(e) => {
@@ -519,7 +476,7 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
               >
                 <Minus className="w-3 h-3" strokeWidth={2} />
               </IconButton>
-              <span className="w-8 text-center text-headline text-title font-mono font-semibold tabular-nums text-primary">
+              <span className="w-8 text-center text-title font-mono font-semibold tabular-nums text-primary">
                 {pad2(minute)}
               </span>
               <IconButton size="xs"
@@ -537,18 +494,20 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
             {QUICK_CLOCKS.map((slot) => {
               const active = hour === slot.h && minute === slot.m
               return (
-                <Button variant="plain" size="sm"
+                <Button
+                  variant="plain"
+                  pressed={active}
+                  size="xs"
                   key={slot.label}
                   type="button"
                   onClick={() => {
                     setHour(slot.h)
                     setMinute(slot.m)
-                    emitSelection(selectedDay, slot.h, slot.m, repeat)
                   }}
-                  className={`h-6 rounded-sm text-caption font-mono tabular-nums transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                  className={`px-0 rounded-sm font-mono tabular-nums ${
                     active
-                      ? 'bg-accent-soft text-accent font-semibold ring-1 ring-accent/40'
-                      : 'bg-elevated hover:bg-subtle text-secondary hover:text-primary border border-separator/70'
+                      ? 'font-semibold ring-1 ring-accent/40'
+                      : 'bg-elevated text-secondary hover:text-primary border border-separator/70'
                   }`}
                 >
                   {slot.label}
@@ -566,34 +525,32 @@ export const SmartTimePicker: React.FC<SmartTimePickerProps> = ({
           <span>重复</span>
         </span>
         <SegmentedControl label="提醒重复频率" size="sm" fullWidth value={repeat} options={REPEAT_OPTIONS}
-          onChange={(value) => { setRepeat(value); emitSelection(selectedDay, hour, minute, value) }} />
+          onChange={setRepeat} />
       </div>
 
       {/* 4. Clean Popup Action Footer */}
-      {!embedded && (
-        <div className="pt-2.5 border-t border-separator/80 flex items-center justify-between gap-2">
-          <Button variant="danger" size="sm"
-            type="button"
-            onClick={() => {
-              onApply(null, 'none')
-              onClose?.()
-            }}
-          >
-            清除定时
-          </Button>
+      <div className="pt-2.5 border-t border-separator/80 flex items-center justify-between gap-2">
+        <Button variant="danger" size="sm"
+          type="button"
+          onClick={() => {
+            onApply(null, 'none')
+            onClose?.()
+          }}
+        >
+          清除定时
+        </Button>
 
-          <Button variant="primary" size="sm"
-            type="button"
-            onClick={() => {
-              onApply(computedTarget.ts, repeat)
-              onClose?.()
-            }}
-            className="tabular-nums"
-          >
-            确定 · {formatFriendlyRemindTime(computedTarget.ts)}
-          </Button>
-        </div>
-      )}
+        <Button variant="primary" size="sm"
+          type="button"
+          onClick={() => {
+            onApply(computedTarget.ts, repeat)
+            onClose?.()
+          }}
+          className="tabular-nums"
+        >
+          确定 · {formatFriendlyRemindTime(computedTarget.ts)}
+        </Button>
+      </div>
     </div>
   )
 }

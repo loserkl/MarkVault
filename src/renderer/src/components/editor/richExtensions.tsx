@@ -207,7 +207,7 @@ export const FindHighlightExtension = Extension.create({
           }),
           apply: (tr, prev, _oldState, newState) => {
             const meta = tr.getMeta(findHighlightPluginKey) as
-              | { query?: string; activeIndex?: number; caseSensitive?: boolean }
+              | { query?: string; activeIndex?: number; caseSensitive?: boolean; refresh?: boolean }
               | undefined
             if (meta) {
               const nextQuery = meta.query !== undefined ? meta.query : prev.query
@@ -217,9 +217,42 @@ export const FindHighlightExtension = Extension.create({
               return computeFindState(newState.doc, nextQuery, nextIndex, nextCase)
             }
             if (tr.docChanged && prev.query) {
-              return computeFindState(newState.doc, prev.query, prev.activeIndex, prev.caseSensitive)
+              // Map existing highlights in O(1) while typing; view() debounces full re-scan
+              return {
+                ...prev,
+                decorations: prev.decorations.map(tr.mapping, newState.doc),
+                needsRefresh: true
+              } as FindPluginState & { needsRefresh?: boolean }
             }
             return prev
+          }
+        },
+        view() {
+          let timer: number | null = null
+          return {
+            update(view) {
+              const st = findHighlightPluginKey.getState(view.state) as
+                | (FindPluginState & { needsRefresh?: boolean })
+                | undefined
+              if (!st?.needsRefresh || !st.query) return
+              if (timer !== null) window.clearTimeout(timer)
+              timer = window.setTimeout(() => {
+                timer = null
+                if (view.isDestroyed) return
+                const cur = findHighlightPluginKey.getState(view.state) as
+                  | (FindPluginState & { needsRefresh?: boolean })
+                  | undefined
+                if (!cur?.needsRefresh || !cur.query) return
+                view.dispatch(
+                  view.state.tr
+                    .setMeta(findHighlightPluginKey, { refresh: true })
+                    .setMeta('addToHistory', false)
+                )
+              }, 120)
+            },
+            destroy() {
+              if (timer !== null) window.clearTimeout(timer)
+            }
           }
         },
         props: {
@@ -422,16 +455,14 @@ const createCodeBlockCardView = (
             )}
 
             {isEditable && (
-              <Button variant="plain" size="sm"
+              <Button
+                variant="plain"
+                size="xs"
+                pressed={formattedState}
                 type="button"
                 title={`格式化代码 (${formatShortcut('Alt+Shift+F')})`}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={handleFormat}
-                className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
-                  formattedState
-                    ? 'bg-success-soft text-success'
-                    : 'text-secondary hover:bg-subtle-hover hover:text-primary'
-                }`}
               >
                 {formattedState ? (
                   <>
@@ -447,36 +478,28 @@ const createCodeBlockCardView = (
               </Button>
             )}
 
-            <Button variant="plain" size="sm"
+            <IconButton
+              size="xs"
               type="button"
-              aria-label={wordWrap ? '关闭自动换行' : '开启自动换行'}
-              aria-pressed={wordWrap}
-              title={wordWrap ? '关闭自动换行' : '开启自动换行'}
+              active={wordWrap}
+              label={wordWrap ? '关闭自动换行' : '开启自动换行'}
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
                 e.stopPropagation()
                 setWordWrap((v) => !v)
               }}
-              className={`h-6 w-6 inline-flex items-center justify-center rounded-md transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
-                wordWrap
-                  ? 'bg-accent-soft text-accent'
-                  : 'text-secondary hover:bg-subtle-hover hover:text-primary'
-              }`}
             >
               <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </Button>
+            </IconButton>
 
-            <Button variant="plain" size="sm"
+            <Button
+              variant={copied ? 'primary' : 'plain'}
+              size="xs"
               type="button"
               aria-label="复制代码"
               title="复制代码"
               onMouseDown={(e) => e.preventDefault()}
               onClick={handleCopy}
-              className={`h-6 inline-flex items-center gap-1 px-2 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
-                copied
-                  ? 'bg-ink text-on-ink'
-                  : 'text-secondary hover:bg-subtle-hover hover:text-primary'
-              }`}
             >
               {copied ? (
                 <>
@@ -533,14 +556,14 @@ const createCodeBlockCardView = (
           </pre>
         </div>
 
-        {/* Whisper-thin Hover-Only Exit Pill */}
+        {/* Whisper-thin Hover-Only Exit Pill (opaque on hover/focus-visible so it never obscures typed code) */}
         {isEditable && (
           <Button variant="secondary" size="xs"
             type="button"
             contentEditable={false}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleExitBelow}
-            className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5"
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5 bg-elevated/95 hover:bg-elevated hover:border-accent/50 shadow-card backdrop-blur-sm"
           >
             <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
             <span>{formatShortcut('Mod+↵')} 跳出</span>
@@ -640,7 +663,7 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
 
   return (
     <NodeViewWrapper
-      className={`mv-rich-callout mv-rich-callout-${kind} group my-4 rounded-xl px-4 py-3 border border-separator`}
+      className={`mv-rich-callout mv-rich-callout-${kind} group my-4 rounded-lg px-4 py-3 border border-separator`}
     >
       <div
         contentEditable={false}
@@ -803,7 +826,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
   return (
     <NodeViewWrapper
       contentEditable={false}
-      className="mv-rich-math-card group my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
+      className="mv-rich-math-card group my-4 rounded-lg border border-separator bg-list overflow-hidden select-none"
     >
       <div
         onMouseDown={(e) => e.preventDefault()}
@@ -815,8 +838,8 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
       >
         <div dangerouslySetInnerHTML={{ __html: renderedHtml }} />
         {isEditable && !editing && (
-          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 flex items-center gap-1 transition-opacity">
-            <Button variant="secondary" size="xs"
+          <div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 absolute top-2 right-2 flex items-center gap-0.5 rounded-md bg-elevated/95 border border-separator shadow-floating-bar p-0.5 transition-opacity">
+            <Button variant="plain" size="xs"
               type="button"
               onMouseDown={(e) => e.preventDefault()}
               onClick={(e) => {
@@ -1164,15 +1187,17 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     <NodeViewWrapper
       ref={cardHostRef}
       contentEditable={false}
-      className="mv-rich-mermaid-card my-4 rounded-xl border border-separator bg-list mv-sheen overflow-hidden select-none"
+      className="mv-rich-mermaid-card my-4 rounded-lg border border-separator bg-list overflow-hidden select-none"
     >
       <div
         onMouseDown={(e) => e.preventDefault()}
-        className="flex items-center justify-between gap-2 px-3.5 py-2 border-b border-separator bg-subtle/40"
+        className="h-8 flex items-center justify-between gap-2 px-3 border-b border-separator bg-subtle/40"
       >
         <span className="text-caption font-semibold text-secondary">Mermaid 流程图</span>
         <div className="flex items-center gap-1">
-          <Button variant="plain" size="sm"
+          <Button
+            variant={copied ? 'primary' : 'plain'}
+            size="xs"
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -1182,11 +1207,6 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
                 copiedTimerRef.current = setTimeout(() => setCopied(false), 1500)
               })
             }}
-            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
-              copied
-                ? 'bg-ink text-on-ink'
-                : 'text-secondary hover:bg-subtle-hover hover:text-primary'
-            }`}
           >
             {copied ? (
               <Check className="w-3 h-3 mv-check-pop" strokeWidth={2} />
@@ -1198,7 +1218,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
 
           {isEditable && (
             <>
-              <Button variant="plain" size="sm"
+              <Button
+                variant={editing ? 'primary' : 'plain'}
+                size="xs"
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => {
@@ -1208,11 +1230,6 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
                     setEditing(true)
                   }
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-caption font-medium transition-[color,background-color,border-color,box-shadow,transform,opacity] active:scale-[0.92] ${
-                  editing
-                    ? 'bg-ink text-on-ink'
-                    : 'text-secondary hover:bg-subtle-hover hover:text-primary'
-                }`}
               >
                 <Pencil className="w-3 h-3" strokeWidth={1.75} />
                 <span>{editing ? '完成预览' : '编辑图表'}</span>
@@ -1357,10 +1374,12 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
   }, [open, editor, getPos, node.nodeSize])
 
   return (
-    <NodeViewWrapper className="mv-rich-details my-4 rounded-xl border border-separator bg-list/70 mv-sheen overflow-hidden">
+    <NodeViewWrapper className="mv-rich-details my-4 rounded-lg border border-separator bg-list/70 overflow-hidden">
       <div
         contentEditable={false}
-        className="flex items-center gap-1.5 px-3 py-2 border-b border-separator/70 select-none"
+        className={`flex items-center gap-1.5 px-3 py-2 select-none ${
+          open ? 'border-b border-separator/70' : ''
+        }`}
       >
         <IconButton size="xs"
           type="button"
@@ -1517,6 +1536,19 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
       setHoverCard(null)
     }
 
+    useEffect(() => {
+      if (!hoverCard) return
+      const dismiss = () => clearHover()
+      window.addEventListener('scroll', dismiss, true)
+      window.addEventListener('wheel', dismiss, { passive: true })
+      window.addEventListener('keydown', dismiss, true)
+      return () => {
+        window.removeEventListener('scroll', dismiss, true)
+        window.removeEventListener('wheel', dismiss)
+        window.removeEventListener('keydown', dismiss, true)
+      }
+    }, [Boolean(hoverCard)])
+
     const handleMouseEnter = () => {
       if (!title.trim()) return
       if (timerRef.current) clearTimeout(timerRef.current)
@@ -1572,7 +1604,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
             clearHover()
             if (title) onOpenWikiLink(title)
           }}
-          className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-sm bg-accent-soft text-accent text-footnote font-medium cursor-pointer hover:opacity-85 align-baseline select-none transition-opacity"
+          className="inline-flex items-center gap-1 px-1.5 py-0.5 mx-0.5 rounded-sm bg-accent-soft text-accent text-footnote font-medium cursor-pointer hover:opacity-85 align-baseline select-none transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50"
         >
           <FileSymlink className="w-3 h-3 shrink-0" strokeWidth={1.75} />
           <span>{displayTitle}</span>
@@ -1615,7 +1647,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
                       </div>
                     )}
                   </div>
-                  <div className="border-t border-separator pt-2 text-caption text-tertiary">↵ 打开 · {formatShortcut('Mod+点击')} 在新标签页打开</div>
+                  <div className="border-t border-separator pt-2 text-caption text-tertiary">点击或按 ↵ 打开双链笔记</div>
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -1771,7 +1803,7 @@ const createVaultImageView = (
           } mv-image-tools absolute top-2 right-2 flex max-w-full flex-wrap justify-end items-center gap-1 transition-opacity`}
         >
           {isEditable && (
-            <span className="inline-flex items-center p-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md shadow-sm">
+            <span className="inline-flex items-center p-0.5 rounded-md">
               {IMAGE_WIDTH_PRESETS.map(({ label, value: preset }) => (
                 <Button variant="plain" size="xs"
                   key={label}
@@ -1783,31 +1815,49 @@ const createVaultImageView = (
                     e.stopPropagation()
                     updateAttributes({ width: preset })
                   }}
-                  className={`px-1.5 py-0.5 rounded-sm text-caption tabular-nums transition-colors ${
-                    activeWidth === preset
-                      ? 'bg-white/25 text-hud-text font-semibold'
-                      : 'text-hud-text/80 hover:text-hud-text'
-                  }`}
+                  className="px-1.5 h-5 rounded-sm text-caption tabular-nums"
                 >
                   {label}
                 </Button>
               ))}
             </span>
           )}
-          {isEditable && <span className="inline-flex rounded-md bg-hud text-hud-text p-0.5">
-            {(['left', 'center', 'right'] as const).map((value, index) => {
-              const Icon = [AlignLeft, AlignCenter, AlignRight][index]
-              return <Button variant="plain" size="sm" key={value} type="button" aria-label={['图片左对齐','图片居中','图片右对齐'][index]} aria-pressed={alignment === value}
-                className={`h-6 w-6 rounded-md grid place-items-center ${alignment === value ? 'bg-ink text-on-ink' : 'hover:bg-white/10'}`}
-                onClick={(event) => { event.stopPropagation(); updateAttributes({ alignment: alignment === value ? null : value }) }}><Icon size={14}/></Button>
-            })}
-          </span>}
+          {isEditable && (
+            <span className="inline-flex items-center rounded-md p-0.5">
+              {(['left', 'center', 'right'] as const).map((value, index) => {
+                const AlignIcon = [AlignLeft, AlignCenter, AlignRight][index]
+                return (
+                  <Button
+                    variant="plain"
+                    size="xs"
+                    key={value}
+                    type="button"
+                    aria-label={['图片左对齐', '图片居中', '图片右对齐'][index]}
+                    aria-pressed={alignment === value}
+                    className="h-5 w-5 px-0 rounded-sm"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      updateAttributes({ alignment: alignment === value ? null : value })
+                    }}
+                  >
+                    <AlignIcon className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </Button>
+                )
+              })}
+            </span>
+          )}
           {isEditable && /^assets\//.test(rawSrc) && !rawSrc.split('/').some((part) => part === '..' || part === '.') && !rawSrc.includes('\\') && (
-            <IconButton size="sm" type="button" label="在文件管理器中显示图片"
+            <IconButton
+              size="xs"
+              type="button"
+              label="在文件管理器中显示图片"
               onClick={(event) => {
                 event.stopPropagation()
                 void window.api.getAppConfig().then((config) => config.currentVaultPath ? window.api.showItemInFolder(`${config.currentVaultPath}/${rawSrc}`) : false).catch(() => undefined)
-              }}><FolderOpen size={13}/></IconButton>
+              }}
+            >
+              <FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
           )}
           {isEditable && (
             <Button variant="plain" size="xs"
@@ -1818,7 +1868,7 @@ const createVaultImageView = (
                 setCaptionDraft(isAutoImageFilename(rawAlt) ? '' : rawAlt)
                 setEditingCaption(true)
               }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm hover:text-hud-text"
+              className="px-2 rounded-md text-caption"
             >
               <Pencil className="w-3 h-3" strokeWidth={1.75} />
               <span>图注</span>
@@ -1831,7 +1881,7 @@ const createVaultImageView = (
               e.stopPropagation()
               onOpenImageLightbox(resolvedSrc)
             }}
-            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm"
+            className="px-2 rounded-md text-caption"
           >
             <Maximize2 className="w-3 h-3" strokeWidth={1.75} />
             <span>放大</span>
@@ -1844,7 +1894,7 @@ const createVaultImageView = (
                 e.stopPropagation()
                 deleteNode()
               }}
-              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-hud text-hud-text backdrop-blur-md text-caption shadow-sm hover:text-danger"
+              className="mv-image-tool-danger px-2 rounded-md text-caption"
             >
               <Trash2 className="w-3 h-3" strokeWidth={1.75} />
               <span>删除</span>

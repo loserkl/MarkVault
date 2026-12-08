@@ -36,7 +36,7 @@ export function clampPinPositionToArea(
   x: number,
   y: number,
   width: number,
-  height: number,
+  _height: number,
   area: WorkAreaRect
 ): { x: number; y: number } {
   const pad = 24

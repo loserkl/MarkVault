@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ExternalLink, Maximize2, Minimize2, Pin } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
@@ -143,7 +143,7 @@ export const Sheet: React.FC<SheetProps> = ({
 }) => {
   const sheetId = useId()
   const standaloneCtx = useContext(StandalonePluginContext)
-  const [nested, setNested] = useState(false)
+  const [nested, setNested] = useState(() => open && isModalOpen())
   const isStandaloneRoot = Boolean(
     standaloneCtx?.standalone && popoutPluginId && role === 'dialog' && variant !== 'lightbox'
   )
@@ -161,8 +161,8 @@ export const Sheet: React.FC<SheetProps> = ({
   const [backdropNudge, setBackdropNudge] = useState(false)
   const nudgeTimerRef = useRef<number | null>(null)
 
-  // Re-sync stored maximized state whenever sheet opens (so switching between plugin modals keeps exact size)
-  useEffect(() => {
+  // Re-sync stored maximized state BEFORE paint whenever sheet opens or switches plugin key
+  useLayoutEffect(() => {
     if (!open || !maximizable) return
     setMaximized(readStoredMaximized(maximizeStorageKey))
   }, [open, maximizable, maximizeStorageKey])
@@ -218,7 +218,7 @@ export const Sheet: React.FC<SheetProps> = ({
     setMaximizedStored(false)
   }, [setMaximizedStored])
 
-  const { customRect, resizing, justResizedRef, startResize, resetSize } = useModalResize({
+  const { customRect, justResizedRef, startResize, resetSize } = useModalResize({
     open,
     enabled: canResize,
     anchor: resizeAnchor,
@@ -236,12 +236,21 @@ export const Sheet: React.FC<SheetProps> = ({
     nudgeTimerRef.current = window.setTimeout(() => setBackdropNudge(false), 240)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
     setNested(isModalOpen())
     pushSheetLayer(sheetId)
+    return () => {
+      popSheetLayer(sheetId)
+    }
+  }, [open, sheetId])
+
+  useEffect(() => {
+    if (!open) return
+    const panel = panelRef.current
+    if (!panel) return
     const prevActive = previousFocusRef.current
 
     const focusable = () =>
@@ -304,7 +313,6 @@ export const Sheet: React.FC<SheetProps> = ({
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKeyDown, false)
-      popSheetLayer(sheetId)
       if (
         prevActive?.isConnected &&
         !panel.contains(prevActive) &&
@@ -364,12 +372,8 @@ export const Sheet: React.FC<SheetProps> = ({
               {headerExtra}
               <IconButton
                 label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
+                active={standaloneCtx.pinned}
                 onClick={standaloneCtx.onTogglePin}
-                className={
-                  standaloneCtx.pinned
-                    ? 'bg-accent-soft text-accent hover:bg-accent-soft'
-                    : undefined
-                }
               >
                 <Pin
                   className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
@@ -448,7 +452,7 @@ export const Sheet: React.FC<SheetProps> = ({
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
-      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} transition-[padding] duration-[var(--mv-dur-fast)] ${
+      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} ${
         isMax ? 'p-2.5' : side === 'right' || hasCustomSize ? 'p-0' : 'p-4'
       } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
     >
@@ -457,10 +461,8 @@ export const Sheet: React.FC<SheetProps> = ({
         tabIndex={-1}
         style={panelInlineStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`mv-dialog-surface relative shrink-0 ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden ${
-          resizing ? '' : 'transition-[box-shadow,transform] duration-[var(--mv-dur-fast)]'
-        } ${
-          backdropNudge ? 'ring-2 ring-accent/50 scale-[1.003]' : ''
+        className={`mv-dialog-surface relative shrink-0 outline-none ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden ${
+          backdropNudge ? 'transition-transform duration-[var(--mv-dur-fast)] outline outline-2 outline-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
         {!hideHeader && (

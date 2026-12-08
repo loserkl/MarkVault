@@ -1,25 +1,27 @@
 appId: com.markvault.app
 productName: MarkVault
+electronLanguages:
+  - en
+  - zh_CN
+  - zh_TW
 directories:
   buildResources: build
   output: dist
-files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!tests/*'
-  - '!test/**'
-  - '!scripts/*'
-  - '!build/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!vitest.config.{js,ts}'
-  - '!{.eslintignore,.eslintrc.cjs,.prettierignore,.prettierrc.yaml,README.md}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 asarUnpack:
-  - resources/**
   - node_modules/better-sqlite3/**
 mac:
   icon: build/icon.icns
   category: public.app-category.productivity
+  files:
+    - 'out/**'
+    - 'package.json'
+    - '!node_modules/better-sqlite3/{deps,src,binding.gyp}'
+    - '!node_modules/better-sqlite3/{deps,src}/**'
+    - '!node_modules/better-sqlite3/prebuilds/!(darwin-${arch}).node'
+    - '!node_modules/node-addon-api/**'
+    - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
+    - '!node_modules/**/*.{map,d.cts,d.mts,ts,md,markdown}'
+    - '!node_modules/**/.yarn/**'
   extraResources:
     - from: build/mac/markvault-hotkey-tap
       to: bin/markvault-hotkey-tap
@@ -35,10 +37,21 @@ mac:
   hardenedRuntime: false
   gatekeeperAssess: false
 dmg:
+  format: ULFO
   artifactName: ${productName}-${version}-${arch}.${ext}
 win:
   icon: build/icon.png
   executableName: MarkVault
+  files:
+    - 'out/**'
+    - 'package.json'
+    - '!node_modules/better-sqlite3/{deps,src,binding.gyp}'
+    - '!node_modules/better-sqlite3/{deps,src}/**'
+    - '!node_modules/better-sqlite3/prebuilds/!(win32-${arch}).node'
+    - '!node_modules/node-addon-api/**'
+    - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
+    - '!node_modules/**/*.{map,d.cts,d.mts,ts,md,markdown}'
+    - '!node_modules/**/.yarn/**'
   target:
     - target: nsis
       arch:

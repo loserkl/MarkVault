@@ -233,8 +233,12 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           <EmptyState
             compact
             icon={<FileText className="w-8 h-8" strokeWidth={1.75} />}
-            title="实时预览"
-            description="选中文字可快速格式化，输入 / 插入内容块"
+            title={isSplit ? '实时预览' : '空白笔记'}
+            description={
+              isSplit
+                ? '在左侧源码区书写 Markdown，右侧会实时同步排版效果'
+                : '切换为写作或分栏视图开始记录内容'
+            }
             actions={
               !note.isDeleted ? (
                 <>
@@ -251,7 +255,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         ) : (
           <article
             key={note.id}
-            className={`markdown-preview mv-document-content mv-note-enter ${isSplit ? '' : 'mv-document-column'}`}
+            className={`markdown-preview mv-document-content ${isSplit ? '' : 'mv-document-column'}`}
             dangerouslySetInnerHTML={{ __html: previewResult.html }}
           />
         )}

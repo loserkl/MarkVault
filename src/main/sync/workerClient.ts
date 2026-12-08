@@ -23,8 +23,11 @@ export function resolveSyncWorkerPath(): string | null {
  * Manages a background Node worker_threads Worker that executes heavy SQLite
  * VACUUM INTO snapshots, integrity checks, and 3-way row-level merges off the
  * Electron main thread so typing & IPC stay completely responsive.
+ *
+ * 作者：Mr. Tang
  */
 const DEFAULT_WORKER_IDLE_TERMINATE_MS = 45_000
+const DEFAULT_WORKER_CALL_TIMEOUT_MS = 60_000
 
 export class SyncWorkerClient {
   private worker: Worker | null = null
@@ -33,7 +36,11 @@ export class SyncWorkerClient {
   private nextId = 1
   private pending = new Map<
     number,
-    { resolve: (res: SyncWorkerResponse) => void; reject: (err: Error) => void }
+    {
+      resolve: (res: SyncWorkerResponse) => void
+      reject: (err: Error) => void
+      timer: ReturnType<typeof setTimeout>
+    }
   >()
   private readonly explicitWorkerPath?: string
 
@@ -92,6 +99,7 @@ export class SyncWorkerClient {
       if (this.worker !== w) return
       const entry = this.pending.get(msg.id)
       if (!entry) return
+      clearTimeout(entry.timer)
       this.pending.delete(msg.id)
       entry.resolve(msg)
       if (this.pending.size === 0) {
@@ -101,34 +109,56 @@ export class SyncWorkerClient {
     w.on('error', (err) => {
       if (this.worker !== w) return
       this.clearIdleTimer()
-      this.failAllPending(err instanceof Error ? err : new Error(String(err)))
       this.worker = null
+      this.failAllPending(err instanceof Error ? err : new Error(String(err)))
     })
     w.on('exit', (code) => {
       if (this.worker !== w) return
       this.clearIdleTimer()
-      if (code !== 0) {
-        this.failAllPending(new Error(`SyncWorker exited with code ${code}`))
-      }
       this.worker = null
+      if (this.pending.size > 0) {
+        this.failAllPending(new Error(`SyncWorker exited unexpectedly with code ${code}`))
+      }
     })
     this.worker = w
     return w
   }
 
   private failAllPending(err: Error): void {
-    for (const [, entry] of this.pending) {
+    const entries = Array.from(this.pending.values())
+    this.pending.clear()
+    for (const entry of entries) {
+      clearTimeout(entry.timer)
       entry.reject(err)
     }
-    this.pending.clear()
   }
 
   private call(req: Omit<SyncWorkerRequest, 'id'>): Promise<SyncWorkerResponse> {
     const w = this.ensureWorker()
     const id = this.nextId++
     return new Promise<SyncWorkerResponse>((resolve, reject) => {
-      this.pending.set(id, { resolve, reject })
-      w.postMessage({ ...req, id })
+      const timer = setTimeout(() => {
+        if (!this.pending.delete(id)) return
+        const staleWorker = this.worker
+        if (staleWorker === w) {
+          this.clearIdleTimer()
+          this.worker = null
+          this.failAllPending(new Error('SyncWorker operation timed out'))
+          void staleWorker.terminate().catch(() => {})
+        }
+        reject(new Error('SyncWorker operation timed out'))
+      }, DEFAULT_WORKER_CALL_TIMEOUT_MS)
+      this.pending.set(id, { resolve, reject, timer })
+      try {
+        w.postMessage({ ...req, id })
+      } catch (err) {
+        clearTimeout(timer)
+        this.pending.delete(id)
+        if (this.pending.size === 0) {
+          this.scheduleIdleTerminate()
+        }
+        reject(err instanceof Error ? err : new Error(String(err)))
+      }
     })
   }
 

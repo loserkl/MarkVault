@@ -99,12 +99,12 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
           type="button"
           aria-label={`应用内存占用 ${label}`}
           aria-expanded={!!anchor}
-          className="mv-keyboard-focus flex h-6 shrink-0 items-center gap-1.5 rounded-md px-1.5 text-caption tabular-nums hover:bg-subtle"
+          className="px-1.5 tabular-nums"
           onClick={(event) => setAnchor(anchor ? null : event.currentTarget)}
           onContextMenu={(event) => void handleQuickRelease(event)}
         >
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass} ${releasing ? 'mv-pulse-dot' : ''}`} />
-          <span className="text-secondary">{label}</span>
+          <span>{label}</span>
         </Button>
       </Tooltip>
 
@@ -117,7 +117,13 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
         widthClass="w-[376px] max-w-[calc(100vw-16px)]"
         onClose={() => setAnchor(null)}
       >
-        <Suspense fallback={<div className="p-4 text-footnote text-secondary">正在读取内存…</div>}>
+        <Suspense
+          fallback={
+            <div className="flex min-h-[340px] items-center justify-center p-4 text-footnote text-secondary">
+              正在读取内存…
+            </div>
+          }
+        >
         <MemoryMonitorCard
           compact
           livePolling={Boolean(anchor)}

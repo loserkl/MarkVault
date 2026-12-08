@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-react'
 import type { NoteVersion } from '@shared/types'
 import { computeVersionDiff } from '@shared/versionDiff'
@@ -37,7 +37,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const [versionLoadFailed, setVersionLoadFailed] = useState(false)
   const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_SIZE)
   const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => Boolean(open && noteId))
   const [restoring, setRestoring] = useState(false)
   const [snapshotting, setSnapshotting] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
@@ -64,6 +64,13 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
       if (loadSeq.current === seq) setLoading(false)
     }
   }, [noteId])
+
+  useLayoutEffect(() => {
+    if (open && noteId) {
+      setLoading(true)
+      setLoadFailed(false)
+    }
+  }, [open, noteId])
 
   useEffect(() => {
     if (open && noteId) {
@@ -383,6 +390,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                 )}
               </div>
             </>
+          ) : loading ? (
+            <div className="flex-1 flex items-center justify-center text-footnote text-secondary">
+              正在加载历史版本…
+            </div>
           ) : (
             <EmptyState
               compact

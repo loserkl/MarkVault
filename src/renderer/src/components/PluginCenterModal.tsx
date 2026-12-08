@@ -12,10 +12,9 @@ import {
   Puzzle,
   RefreshCw,
   Search,
-  Sparkles,
   Trash2,
   Upload,
-  Wand2
+  X
 } from 'lucide-react'
 import type {
   InstalledPluginRecord,
@@ -472,22 +471,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   }
 
   const headerExtra = (
-    <div className="flex items-center gap-2">
-      <PluginQuickSwitcher
-        plugins={plugins}
-        activeId="plugin-center"
-        onSwitchPlugin={onOpenPlugin}
-      />
-      <SegmentedControl<CenterTab>
-        value={tab}
-        onChange={setTab}
-        options={[
-          { value: 'installed', label: `已安装 (${plugins.length})` },
-          { value: 'catalog', label: '插件市场' },
-          { value: 'create', label: '新建 / 接入' }
-        ]}
-      />
-    </div>
+    <PluginQuickSwitcher
+      plugins={plugins}
+      activeId="plugin-center"
+      onSwitchPlugin={onOpenPlugin}
+    />
   )
 
   return (
@@ -510,6 +498,21 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
+        <div className="shrink-0 px-5 py-2 border-b border-separator bg-chrome/50 flex items-center justify-between gap-2">
+          <SegmentedControl<CenterTab>
+            label="插件中心导航"
+            value={tab}
+            onChange={setTab}
+            options={[
+              { value: 'installed', label: `已安装 (${plugins.length})` },
+              { value: 'catalog', label: '插件市场' },
+              { value: 'create', label: '新建 / 接入' }
+            ]}
+          />
+          <span className="hidden sm:inline text-caption text-tertiary tabular-nums">
+            已启用 {plugins.filter((p) => p.enabled).length} / {plugins.length}
+          </span>
+        </div>
         {/* Tab 1: Installed Plugins */}
         {tab === 'installed' && (
           <>
@@ -685,7 +688,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     if (e.key === 'Enter') void handleInstallDirectUrl()
                   }}
                   placeholder="粘贴 GitHub / Gitee / HTTP 链接（如 https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js）"
-                  className="flex-1 min-w-0 h-8 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="flex-1 min-w-0 h-7 px-3 rounded-md bg-window border border-separator-strong/75 focus:border-accent text-caption font-mono text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 <Button
                   variant="primary"
@@ -745,17 +748,20 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     >
                       <Globe className="w-3 h-3 text-accent" strokeWidth={1.75} />
                       <span>{reg.name}</span>
-                      <Button variant="danger" size="sm"
+                      <IconButton
+                        size="xs"
+                        danger
                         type="button"
-                        title="移除此插件源"
+                        label="移除此插件源"
+                        className="w-4 h-4 -mr-0.5"
                         onClick={async () => {
                           const next = await window.api.removePluginRegistry(reg.id)
                           setRegistries(next)
                           await loadAllRegistries(next)
                         }}
                       >
-                        ×
-                      </Button>
+                        <X className="w-3 h-3" strokeWidth={2} />
+                      </IconButton>
                     </span>
                   ))}
                 </div>
@@ -776,14 +782,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       : [])
                   ] as Array<{ id: CatalogFilter; label: string }>
                 ).map((f) => (
-                  <Button variant="plain" size="sm"
+                  <Button
+                    variant={catalogFilter === f.id ? 'primary' : 'secondary'}
+                    size="sm"
                     key={f.id}
                     type="button"
                     onClick={() => setCatalogFilter(f.id)}
-                    className={`h-7 px-2.5 rounded-md text-caption font-medium transition-colors ${
-                      catalogFilter === f.id
-                        ? 'bg-ink text-on-ink'
-                        : 'bg-subtle text-secondary hover:text-primary'
+                    className={`h-7 px-2.5 text-caption ${
+                      catalogFilter === f.id ? '' : 'bg-subtle border-transparent text-secondary hover:text-primary'
                     }`}
                   >
                     {f.label}
@@ -888,28 +894,28 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
-                <Button variant="plain" size="sm"
+                <Button
+                  variant={createMode === 'transform' ? 'primary' : 'secondary'}
+                  size="sm"
                   type="button"
                   onClick={() => setCreateMode('transform')}
-                  className={`h-7 px-3 rounded-md text-caption font-medium transition-colors ${
-                    createMode === 'transform'
-                      ? 'bg-ink text-on-ink'
-                      : 'bg-window border border-separator/75 text-secondary hover:text-primary'
+                  className={`h-7 px-3 text-caption ${
+                    createMode === 'transform' ? '' : 'bg-window text-secondary hover:text-primary'
                   }`}
                 >
                   自定义文本转换插件
                 </Button>
-                <Button variant="plain" size="sm"
+                <Button
+                  variant={createMode === 'web-tool' ? 'primary' : 'secondary'}
+                  size="sm"
                   type="button"
+                  icon={<Globe className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => setCreateMode('web-tool')}
-                  className={`h-7 px-3 rounded-md text-caption font-medium transition-colors inline-flex items-center gap-1 ${
-                    createMode === 'web-tool'
-                      ? 'bg-ink text-on-ink'
-                      : 'bg-window border border-separator/75 text-secondary hover:text-primary'
+                  className={`h-7 px-3 text-caption ${
+                    createMode === 'web-tool' ? '' : 'bg-window text-secondary hover:text-primary'
                   }`}
                 >
-                  <Globe className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  <span>接入在线 Web 工具网址</span>
+                  接入在线 Web 工具网址
                 </Button>
               </div>
               <span className="text-caption text-tertiary">

@@ -646,7 +646,6 @@ export default function ScreenCaptureOverlay() {
       return
     }
     let cancelled = false
-    let decodedBitmap: ImageBitmap | null = null
     let decodedImg: HTMLImageElement | null = null
     const targetSessionId = session.id
 
@@ -668,47 +667,16 @@ export default function ScreenCaptureOverlay() {
         .catch(() => {
           if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
         })
-    } else if (session.imageBytes && session.imageBytes.byteLength > 0) {
-      const mime = session.imageMime || 'image/bmp'
-      const raw = session.imageBytes
-      const copy = new Uint8Array(raw.byteLength)
-      copy.set(raw)
-      void createImageBitmap(new Blob([copy], { type: mime }))
-        .then((bmp) => {
-          if (cancelled) {
-            bmp.close()
-            return
-          }
-          decodedBitmap = bmp
-          setImageEl(bmp)
-        })
-        .catch(() => {
-          if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
-        })
-    } else if (session.dataUrl) {
-      const img = new Image()
-      decodedImg = img
-      img.onload = () => {
-        if (!cancelled) setImageEl(img)
-      }
-      img.onerror = () => {
-        if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
-      }
-      img.src = session.dataUrl
     }
 
     return () => {
       cancelled = true
-      if (decodedBitmap) {
-        decodedBitmap.close()
-        decodedBitmap = null
-      }
       if (decodedImg) {
         decodedImg.src = ''
         decodedImg = null
       }
     }
-  }, [session?.id, session?.imageUrl, session?.imageBytes, session?.imageMime, session?.dataUrl])
+  }, [session?.id, session?.imageUrl])
 
   // Compute exact pixel crop matching windowBounds inside displayBounds (handles macOS menu bar/notch cleanly)
   const sourceCrop = useMemo(() => {
@@ -764,30 +732,32 @@ export default function ScreenCaptureOverlay() {
     // Paint initial dim overlay on Layer 3 immediately
     drawLiveOverlay()
 
-    // Reveal the window right after Frame 1 commits on GPU (zero flash, zero pop!)
+    // Reveal the window right after Frame 1 commits on GPU (double-rAF guarantees zero flash, zero pop!)
     if (curSessionId && revealedSessionIdRef.current !== curSessionId) {
       revealedSessionIdRef.current = curSessionId
       window.requestAnimationFrame(() => {
-        if (activeSessionIdRef.current !== curSessionId) return
-        void window.api
-          .markCaptureReady(curSessionId)
-          .then((actualBounds) => {
-            if (!actualBounds || activeSessionIdRef.current !== curSessionId) return
-            setSession((prev) => {
-              if (!prev || prev.id !== curSessionId) return prev
-              const cur = prev.windowBounds
-              if (
-                cur.x === actualBounds.x &&
-                cur.y === actualBounds.y &&
-                cur.width === actualBounds.width &&
-                cur.height === actualBounds.height
-              ) {
-                return prev
-              }
-              return { ...prev, windowBounds: actualBounds }
+        window.requestAnimationFrame(() => {
+          if (activeSessionIdRef.current !== curSessionId) return
+          void window.api
+            .markCaptureReady(curSessionId)
+            .then((actualBounds) => {
+              if (!actualBounds || activeSessionIdRef.current !== curSessionId) return
+              setSession((prev) => {
+                if (!prev || prev.id !== curSessionId) return prev
+                const cur = prev.windowBounds
+                if (
+                  cur.x === actualBounds.x &&
+                  cur.y === actualBounds.y &&
+                  cur.width === actualBounds.width &&
+                  cur.height === actualBounds.height
+                ) {
+                  return prev
+                }
+                return { ...prev, windowBounds: actualBounds }
+              })
             })
-          })
-          .catch(() => undefined)
+            .catch(() => undefined)
+        })
       })
     }
 

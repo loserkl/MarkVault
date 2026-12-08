@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   Bold,
@@ -62,25 +62,19 @@ const BubbleBtn: React.FC<{
   onClick: () => void
   children: React.ReactNode
 }> = ({ label, shortcutKeys, active, onClick, children }) => (
-  <Tooltip label={label} shortcut={shortcutKeys}>
-    <Button
-      variant="plain"
-      size="sm"
-      type="button"
-      aria-label={label}
-      onClick={onClick}
-      className={`w-7 h-7 rounded-md transition-colors flex items-center justify-center ${
-        active
-          ? 'bg-accent-soft text-accent font-semibold'
-          : 'text-secondary hover:bg-subtle hover:text-primary'
-      }`}
-    >
-      {children}
-    </Button>
-  </Tooltip>
+  <IconButton
+    size="sm"
+    type="button"
+    label={label}
+    shortcut={shortcutKeys}
+    active={active}
+    onClick={onClick}
+  >
+    {children}
+  </IconButton>
 )
 
-export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
+export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   position,
   active,
   plugins = [],
@@ -100,46 +94,46 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
 }) => {
   const [mode, setMode] = useState<'format' | 'ai' | 'plugin'>('format')
   const bubbleRef = useRef<HTMLDivElement | null>(null)
-  const [clampedPos, setClampedPos] = useState<{ left: number; top: number } | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setMode('format')
   }, [position?.x, position?.y])
 
+  // Single-pass clamp directly onto DOM ref (avoids 2nd React commit & layout thrash)
   useLayoutEffect(() => {
-    if (!position) {
-      setClampedPos(null)
-      return
-    }
     const el = bubbleRef.current
-    const width = el?.offsetWidth || 320
-    const height = el?.offsetHeight || 38
+    if (!position || !el) return
+    const width = el.offsetWidth || 320
+    const height = el.offsetHeight || 38
     const half = width / 2
     const pad = 12
-    const left = Math.max(half + pad, Math.min(position.x, window.innerWidth - half - pad))
-    const top = position.y < 52 ? Math.min(window.innerHeight - height - pad, position.y + 68) : Math.max(pad, Math.min(position.y, window.innerHeight - height - pad))
-    setClampedPos({ left, top })
+    const left = Math.round(Math.max(half + pad, Math.min(position.x, window.innerWidth - half - pad)))
+    const top = Math.round(
+      position.y < 52
+        ? Math.min(window.innerHeight - height - pad, position.y + 68)
+        : Math.max(pad, Math.min(position.y, window.innerHeight - height - pad))
+    )
+    el.style.transform = `translate3d(${left}px, ${top}px, 0) translateX(-50%)`
+    el.style.visibility = 'visible'
   }, [position, mode, plugins.length])
 
   if (!position) return null
-
-  const pos = clampedPos ?? { left: position.x, top: position.y }
 
   return createPortal(
     <div
       ref={bubbleRef}
       style={{
-        left: `${pos.left}px`,
-        top: `${pos.top}px`,
-        visibility: clampedPos ? 'visible' : 'hidden',
-        transform: 'translateX(-50%)'
+        left: 0,
+        top: 0,
+        visibility: 'hidden',
+        transform: `translate3d(${Math.round(position.x)}px, ${Math.round(position.y)}px, 0) translateX(-50%)`
       }}
       onMouseDown={(e) => {
         e.preventDefault()
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-editor-popover max-w-[calc(100vw-24px)] overflow-x-auto mv-thin-scroll px-1.5 py-1 rounded-xl bg-elevated shadow-floating-bar border border-separator-strong ring-1 ring-hairline flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-editor-popover max-w-[calc(100vw-24px)] overflow-x-auto mv-thin-scroll px-1.5 py-1 rounded-xl bg-popover shadow-floating-bar border border-separator-strong flex items-center gap-0.5 select-none mv-animate-in"
     >
       {mode === 'ai' && onAiAction ? (
         <>
@@ -316,4 +310,5 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = ({
     </div>,
     document.body
   )
-}
+})
+SelectionBubble.displayName = 'SelectionBubble'

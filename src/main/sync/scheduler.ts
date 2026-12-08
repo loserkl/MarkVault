@@ -45,6 +45,8 @@ const RESUME_DELAY_MS = 10_000
  * - Error-kind aware: offline -> Offline (waits for network), auth/not_found/integrity/disk -> Blocked,
  *   network/rejected/lock/unknown -> exponential Backoff (30s..30m, unknown blocks after 5 attempts)
  * - Manual sync skips backoff wait immediately
+ *
+ * 作者：Mr. Tang
  */
 export class SyncScheduler {
   private readonly deps: SyncSchedulerDeps
@@ -76,6 +78,8 @@ export class SyncScheduler {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private resumeTimer: ReturnType<typeof setTimeout> | null = null
   private activeRunPromise: Promise<SyncResult> | null = null
+  private maintenanceActive = false
+  private disposed = false
 
   constructor(deps: SyncSchedulerDeps) {
     this.deps = deps
@@ -85,18 +89,21 @@ export class SyncScheduler {
   }
 
   public setPhase(phase: SyncPhase, detail?: string): void {
+    if (this.disposed) return
     this.currentPhase = phase
     this.statusMessage = detail
     this.emitStatus()
   }
 
   public setAheadBehind(ahead: number, behind: number): void {
+    if (this.disposed) return
     this.ahead = ahead
     this.behind = behind
     this.emitStatus()
   }
 
   public start(): void {
+    this.disposed = false
     this.clearTimers()
     const cfg = this.deps.getConfig()
     if (!cfg.remoteUrl.trim() || !cfg.autoSyncEnabled || this.paused) {
@@ -108,12 +115,41 @@ export class SyncScheduler {
   }
 
   public stop(): void {
+    this.disposed = true
+    this.rerunRequested = false
     this.clearTimers()
     this.nextSyncAt = null
     this.nextRetryAt = null
   }
 
+  public async waitForIdle(timeoutMs = 5_000): Promise<void> {
+    const active = this.activeRunPromise
+    if (!active) return
+    await Promise.race([
+      active.catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, timeoutMs))
+    ])
+  }
+
+  public async runExclusiveMaintenance<T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> {
+    if (this.disposed || this.running || this.maintenanceActive) {
+      return { ok: false }
+    }
+    this.maintenanceActive = true
+    this.clearTimers()
+    try {
+      const value = await fn()
+      return { ok: true, value }
+    } finally {
+      this.maintenanceActive = false
+      if (!this.disposed && !this.blocked && !this.paused) {
+        this.scheduleNextPeriodic()
+      }
+    }
+  }
+
   public onConfigUpdated(): void {
+    if (this.disposed) return
     // Fixing config unblocks auth/not_found errors and restarts schedule
     this.blocked = false
     this.offline = false
@@ -151,6 +187,7 @@ export class SyncScheduler {
    * so sync only fires after `debounceSeconds` (default 60s) of typing idle.
    */
   public notifyLocalChange(): void {
+    if (this.disposed) return
     const cfg = this.deps.getConfig()
     // Avoid redundant IPC broadcasts during continuous typing when already 'pending',
     // while still emitting whenever conflictCount changes (creation/resolution/delete/restore).
@@ -180,6 +217,7 @@ export class SyncScheduler {
    * System woke from sleep or screen unlocked -> delayed 10s sync.
    */
   public notifySystemResume(): void {
+    if (this.disposed) return
     const cfg = this.deps.getConfig()
     if (!cfg.autoSyncEnabled || this.paused || this.blocked || !cfg.remoteUrl.trim()) return
     if (this.resumeTimer) clearTimeout(this.resumeTimer)
@@ -193,6 +231,7 @@ export class SyncScheduler {
    * Window regained focus -> sync if > 5 minutes since last successful sync.
    */
   public notifyWindowFocus(): void {
+    if (this.disposed) return
     const cfg = this.deps.getConfig()
     if (!cfg.autoSyncEnabled || this.paused || this.blocked || this.offline || !cfg.remoteUrl.trim()) {
       return
@@ -207,6 +246,7 @@ export class SyncScheduler {
    * Network transitioned offline -> online -> sync immediately!
    */
   public notifyNetworkOnline(): void {
+    if (this.disposed) return
     const wasOffline = this.offline
     this.offline = false
     const cfg = this.deps.getConfig()
@@ -223,6 +263,7 @@ export class SyncScheduler {
   }
 
   public notifyNetworkOffline(): void {
+    if (this.disposed) return
     if (!this.offline) {
       this.offline = true
       this.clearRetryTimer()
@@ -274,6 +315,7 @@ export class SyncScheduler {
   }
 
   private emitStatus(message?: string): void {
+    if (this.disposed) return
     if (message !== undefined) {
       this.statusMessage = message
     }
@@ -312,6 +354,10 @@ export class SyncScheduler {
       clearTimeout(this.periodicTimer)
       this.periodicTimer = null
     }
+    if (this.disposed || this.maintenanceActive) {
+      this.nextSyncAt = null
+      return
+    }
     const cfg = this.deps.getConfig()
     if (!cfg.autoSyncEnabled || this.paused || this.blocked || !cfg.remoteUrl.trim()) {
       this.nextSyncAt = null
@@ -330,6 +376,7 @@ export class SyncScheduler {
 
   private scheduleBackoff(): void {
     this.clearRetryTimer()
+    if (this.disposed) return
     const delayMs = computeBackoffDelayMs(this.retryAttempt, this.enableJitter)
     this.nextRetryAt = this.now() + delayMs
     this.retryTimer = setTimeout(() => {
@@ -344,6 +391,12 @@ export class SyncScheduler {
    * Manual trigger bypasses backoff & blocked waits immediately.
    */
   public trigger(trigger: SyncTrigger = 'manual'): Promise<SyncResult> {
+    if (this.disposed) {
+      return Promise.resolve({ ok: false, status: 'noop', message: '同步服务已关闭' })
+    }
+    if (this.maintenanceActive) {
+      return Promise.resolve({ ok: false, status: 'noop', message: '正在执行仓库维护，请稍后再试' })
+    }
     const isManual = trigger === 'manual'
     const isQuit = trigger === 'quit'
 
@@ -418,13 +471,15 @@ export class SyncScheduler {
           this.clearRetryTimer()
 
           // If another trigger arrived mid-sync (or new unsnapshotted edits happened during sync), run ONE coalesced pass!
-          if (this.rerunRequested && currentTrigger !== 'quit') {
+          if (!this.disposed && this.rerunRequested && currentTrigger !== 'quit') {
             this.rerunRequested = false
             currentTrigger = 'debounced'
             continue
           }
           break
         }
+
+        if (this.disposed) break
 
         // Failure path: classify by errorKind
         this.lastError = res.message
@@ -463,10 +518,12 @@ export class SyncScheduler {
       this.running = false
       this.currentPhase = undefined
       this.activeRunPromise = null
-      if (!this.blocked && !this.paused) {
-        this.scheduleNextPeriodic()
+      if (!this.disposed) {
+        if (!this.blocked && !this.paused && !this.maintenanceActive) {
+          this.scheduleNextPeriodic()
+        }
+        this.emitStatus()
       }
-      this.emitStatus()
     }
 
     return lastResult

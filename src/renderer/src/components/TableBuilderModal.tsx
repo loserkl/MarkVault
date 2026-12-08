@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { Plus, Trash2, Table as TableIcon } from 'lucide-react'
 import { TABLE_COLUMN_MAX, TABLE_COLUMN_MIN, tableAlignment, tableColumnWidth } from '@shared/tableLayout'
 import { Button, DropdownSelect, IconButton, SegmentedControl, Sheet, TextField } from '../ui'
@@ -35,9 +35,19 @@ const ROW_LABEL_WIDTH = 64
 const ROW_ACTION_WIDTH = 36
 
 export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: TableBuilderModalProps) {
-  const [draft, setDraft] = useState(INITIAL_DRAFT)
+  const [draft, setDraft] = useState<TableDraft>(() => {
+    if (!initialMarkdown) return INITIAL_DRAFT
+    return parseTableDraft(initialMarkdown) ?? INITIAL_DRAFT
+  })
   const [view, setView] = useState<'edit' | 'preview' | 'markdown'>('edit')
-  const [error, setError] = useState('')
+  const [error, setError] = useState(() =>
+    initialMarkdown && !parseTableDraft(initialMarkdown)
+      ? '无法读取此表格，请检查 Markdown 源码'
+      : ''
+  )
+  const displayIsEditRef = useRef(Boolean(initialMarkdown))
+  if (open) displayIsEditRef.current = Boolean(initialMarkdown)
+  const displayIsEdit = open ? Boolean(initialMarkdown) : displayIsEditRef.current
   const { position, columns, rows } = draft
   const widths = columns.map((column) => tableColumnWidth(Number(column.width)))
   const editorWidths = widths.map((width) => Math.min(MAX_EDIT_COLUMN, Math.max(MIN_EDIT_COLUMN, width ?? 0)))
@@ -49,7 +59,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
     ? columns[0].align ?? 'auto'
     : 'mixed'
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     const source = initialMarkdown ? parseTableDraft(initialMarkdown) : INITIAL_DRAFT
     setDraft(source ?? INITIAL_DRAFT)
@@ -97,11 +107,11 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
     onClose()
   }
 
-  const confirmLabel = initialMarkdown ? '保存表格' : '插入表格'
+  const confirmLabel = displayIsEdit ? '保存表格' : '插入表格'
   return (
     <Sheet
       open={open}
-      title={initialMarkdown ? '编辑表格' : '插入表格'}
+      title={displayIsEdit ? '编辑表格' : '插入表格'}
       icon={<TableIcon size={16} strokeWidth={1.75} />}
       size="workbench"
       heightClass="h-[min(640px,84vh)]"

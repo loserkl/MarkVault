@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity, House, AlertTriangle, Bell, BookmarkPlus, CalendarDays, Camera, Check, CheckSquare,
   CircleHelp, FolderInput, FolderOpen, FolderTree, Hash,
@@ -9,7 +9,7 @@ import {
 import { shortcut } from '../data/shortcuts'
 import { TagPill, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
-import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip, useConfirm } from '../ui'
+import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
 import { usePref } from '../utils/prefs'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
@@ -46,7 +46,7 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
       aria-current={current ? 'page' : undefined}
       aria-expanded={expanded}
       data-danger={Boolean(danger)}
-      className="mv-rail-button titlebar-no-drag"
+      className="mv-rail-button"
       onClick={onClick}
       onContextMenu={onContextMenu}
     >
@@ -65,7 +65,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   onOpenVisualCenter, onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
   onToggleWidget, onOpenSettings, onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder
 }) => {
-  const confirm = useConfirm()
   const toast = useToast()
   const [railLabels, setRailLabels] = usePref('railLabels')
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
@@ -88,28 +87,43 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     const indicator = indicatorRef.current
     const scroll = scrollRef.current
     if (!rail || !indicator || !scroll) return
-    const update = () => {
-      const active = rail.querySelector<HTMLElement>('[aria-current="page"]')
-      if (!active) {
+    let activeEl = rail.querySelector<HTMLElement>('[aria-current="page"]')
+    let scrollRaf: number | null = null
+    const update = (reselect = false) => {
+      if (reselect || !activeEl || !activeEl.isConnected) {
+        activeEl = rail.querySelector<HTMLElement>('[aria-current="page"]')
+      }
+      if (!activeEl) {
         indicator.dataset.visible = 'false'
         return
       }
-      const rect = active.getBoundingClientRect()
+      // Batch ALL layout reads BEFORE any DOM write to prevent Forced Synchronous Layout thrash
+      const rect = activeEl.getBoundingClientRect()
       const viewport = scroll.getBoundingClientRect()
+      const railTop = rail.getBoundingClientRect().top
       const center = rect.top + rect.height / 2
-      const visible = !scroll.contains(active) || (center >= viewport.top && center <= viewport.bottom)
+      const visible = !scroll.contains(activeEl) || (center >= viewport.top && center <= viewport.bottom)
       indicator.dataset.visible = String(visible)
-      indicator.style.transform = `translateY(${center - rail.getBoundingClientRect().top - 10}px)`
+      indicator.style.transform = `translate3d(0, ${center - railTop - 10}px, 0)`
     }
-    update()
-    const observer = new ResizeObserver(update)
+    const onResize = () => update(true)
+    const onScroll = () => {
+      if (scrollRaf !== null) return
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null
+        update(false)
+      })
+    }
+    update(true)
+    const observer = new ResizeObserver(onResize)
     observer.observe(rail)
     observer.observe(scroll)
     for (const group of rail.querySelectorAll('.mv-rail-group, .mv-rail-brand')) observer.observe(group)
-    scroll.addEventListener('scroll', update, { passive: true })
+    scroll.addEventListener('scroll', onScroll, { passive: true })
     return () => {
+      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
       observer.disconnect()
-      scroll.removeEventListener('scroll', update)
+      scroll.removeEventListener('scroll', onScroll)
     }
   }, [selection.type, stats?.conflictCount, homeActive])
 

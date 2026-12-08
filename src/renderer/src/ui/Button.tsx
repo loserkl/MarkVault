@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef } from 'react'
+import React, { useRef } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Tooltip } from './Tooltip'
 
@@ -50,15 +50,35 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
 ) {
   const buttonRef = useRef<HTMLButtonElement>(null)
   const initialWidth = useRef(0)
-  useLayoutEffect(() => {
-    if (loading === false && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
-  }, [loading, children, size, icon])
+  const { onClick, onMouseDown, ...buttonRest } = rest
   const spinner = (
     <Loader2 size={iconSizes[size]} className="animate-spin shrink-0" strokeWidth={1.75} aria-hidden="true" />
   )
+  const hasPos = /\b(?:absolute|fixed|sticky)\b/.test(className)
+  const hasJustify = /\bjustify-/.test(className)
+  const hasPx = /\bpx-/.test(className)
+  const sizeClass =
+    variant === 'link'
+      ? 'text-footnote'
+      : hasPx
+        ? sizes[size].replace(/\bpx-\S+\s*/g, '')
+        : sizes[size]
+  const appearanceClass = pressed
+    ? variant === 'secondary'
+      ? 'bg-accent-soft hover:bg-accent/15 text-accent border border-accent/35'
+      : 'bg-accent-soft hover:bg-accent/15 text-accent'
+    : variants[variant]
   const button = (
     <button
-      {...rest}
+      {...buttonRest}
+      onMouseDown={(e) => {
+        if (!loading && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
+        onMouseDown?.(e)
+      }}
+      onClick={(e) => {
+        if (!loading && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
+        onClick?.(e)
+      }}
       ref={(node) => {
         buttonRef.current = node
         if (typeof ref === 'function') ref(node)
@@ -70,9 +90,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       aria-pressed={pressed ?? rest['aria-pressed']}
       data-size={size}
       style={{ ...style, ...(loading && initialWidth.current ? { minWidth: initialWidth.current } : {}) }}
-      className={`mv-button relative inline-flex items-center justify-center font-medium rounded-md select-none shrink-0 ${
-        variant === 'link' ? 'text-footnote' : sizes[size]
-      } ${pressed ? 'bg-accent-soft text-accent' : variants[variant]} ${className}`}
+      className={`mv-button ${hasPos ? '' : 'relative'} inline-flex items-center ${
+        hasJustify ? '' : 'justify-center'
+      } font-medium rounded-md select-none shrink-0 ${sizeClass} ${appearanceClass} ${className}`}
     >
       {icon && <span className="mv-button-icon inline-flex shrink-0">{loading ? spinner : icon}</span>}
       {loading && !icon ? (

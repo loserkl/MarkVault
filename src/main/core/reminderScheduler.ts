@@ -12,19 +12,24 @@ const MAX_TIMEOUT_MS = 2_147_483_647 // Max signed 32-bit Node timer (~24.8 days
  * - Never runs a background setInterval loop when idle.
  * - Uses ONE B-tree indexed MIN(remind_at) query and arms a single setTimeout to the exact due ms.
  * - Re-arms automatically on reminder mutations, Git sync reload, and OS wake from sleep.
+ *
+ * 作者：Mr. Tang
  */
 export class ReminderScheduler {
   private readonly db: ReminderSchedulerDb
   private readonly onDue: (items: ReminderItem[]) => void
+  private readonly isWriteLocked?: () => boolean
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
 
   constructor(params: {
     db: ReminderSchedulerDb
     onDue: (items: ReminderItem[]) => void
+    isWriteLocked?: () => boolean
   }) {
     this.db = params.db
     this.onDue = params.onDue
+    this.isWriteLocked = params.isWriteLocked
   }
 
   public start(): void {
@@ -79,6 +84,17 @@ export class ReminderScheduler {
 
   public flushDue(): ReminderItem[] {
     if (this.stopped) return []
+    if (this.isWriteLocked?.()) {
+      // Defer claiming reminders while SyncPipeline holds WriteGate.withExclusive()
+      // so notified_at updates are never overwritten by a concurrent working.sqlite swap.
+      if (!this.timer) {
+        this.timer = setTimeout(() => {
+          this.timer = null
+          this.flushDue()
+        }, 150)
+      }
+      return []
+    }
     let due: ReminderItem[] = []
     try {
       due = this.db.claimDueReminders(Date.now())

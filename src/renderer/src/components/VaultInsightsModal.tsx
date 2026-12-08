@@ -1,10 +1,9 @@
 import { Checkbox } from '../ui'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import {
   Activity,
   BellPlus,
   Calendar,
-  Check,
   CheckSquare,
   FileText,
   Flame,
@@ -49,11 +48,14 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
   const [tasks, setTasks] = useState<NoteTaskItem[]>([])
   const [includeDoneTasks, setIncludeDoneTasks] = useState(false)
   const [taskFilter, setTaskFilter] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => open)
 
-  useEffect(() => {
-    if (open) setTab(initialTab)
-  }, [open, initialTab])
+  useLayoutEffect(() => {
+    if (open) {
+      setTab(initialTab)
+      if (!insights) setLoading(true)
+    }
+  }, [open, initialTab, insights])
 
   const loadInsights = useCallback(async () => {
     setLoading(true)
@@ -161,7 +163,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
         />
       }
     >
-      <div className="p-5 overflow-y-auto mv-thin-scroll max-h-[72vh] bg-list/40">
+      <div className="flex-1 min-h-0 p-5 overflow-y-auto mv-thin-scroll bg-list/40">
         <div key={tab} className="space-y-5 mv-view-enter">
         {tab === 'heatmap' ? (
           !insights ? (
@@ -238,7 +240,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                               onClick={() => setSelectedDay(day)}
                               className={`w-3.5 h-3.5 rounded-sm border transition-transform hover:scale-125 ${heatCellClass(
                                 day.count
-                              )} ${isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-list' : ''}`}
+                              )} ${isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-elevated' : ''}`}
                             />
                           )
                         })}
@@ -324,7 +326,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
                   value={taskFilter}
                   onChange={(e) => setTaskFilter(e.target.value)}
                   placeholder="筛选散落在各篇笔记里的待办事项…"
-                  className="w-full h-8 pl-8 pr-3 rounded-lg bg-window border border-separator-strong text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent select-text"
+                  className="w-full h-7 pl-8 pr-3 rounded-md bg-window border border-separator-strong text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent select-text"
                 />
               </div>
               <Button
@@ -336,7 +338,9 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               </Button>
             </div>
 
-            {groupedTasks.length === 0 ? (
+            {loading && tasks.length === 0 ? (
+              <div className="py-12 text-center text-footnote text-tertiary">正在汇总笔记待办…</div>
+            ) : groupedTasks.length === 0 ? (
               <EmptyState
                 compact
                 icon={<CheckSquare className="w-6 h-6" strokeWidth={1.75} />}
@@ -422,14 +426,14 @@ const StatCard: React.FC<{
   value: string
   sub: string
 }> = ({ icon, iconBg = 'bg-subtle', label, value, sub }) => (
-  <div className="p-3.5 rounded-xl mv-surface-card mv-card-interactive space-y-2">
+  <div className="p-3.5 rounded-xl mv-surface-card space-y-2">
     <div className="flex items-center justify-between">
       <span className="text-caption font-medium text-tertiary">{label}</span>
       <span className={`w-7 h-7 rounded-lg ${iconBg} flex items-center justify-center shrink-0`}>
         {icon}
       </span>
     </div>
-    <div className="text-headline text-headline font-semibold text-primary tabular-nums leading-tight">
+    <div className="text-headline font-semibold text-primary tabular-nums leading-tight">
       {value}
     </div>
     <div className="text-caption text-secondary truncate tabular-nums">{sub}</div>

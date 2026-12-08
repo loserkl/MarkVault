@@ -1,4 +1,3 @@
-import React from 'react'
 import { Sheet, type SheetProps } from './Sheet'
 import { matchesHotkey } from '../hooks/useHotkeys'
 import { shortcut } from '../data/shortcuts'

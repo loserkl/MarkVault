@@ -16,7 +16,9 @@ export default defineConfig({
     },
     resolve: {
       alias: {
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        // Use Node CJS build of fflate (pulled in by docx) so Rollup emits clean CJS without ESM worker URL shims
+        fflate: resolve('node_modules/fflate/lib/node.cjs')
       }
     }
   },
@@ -42,7 +44,12 @@ export default defineConfig({
               norm.includes('commonjsHelpers') ||
               norm.includes('/node_modules/react/') ||
               norm.includes('/node_modules/react-dom/') ||
-              norm.includes('/node_modules/scheduler/')
+              norm.includes('/node_modules/scheduler/') ||
+              // Decouple tiny shared keymap/DOM helpers from vendor-tiptap so Split-mode (CodeMirror)
+              // never force-loads the 474 KB Tiptap chunk just to read 3 KB of w3c-keyname.
+              norm.includes('/node_modules/w3c-keyname/') ||
+              norm.includes('/node_modules/crelt/') ||
+              norm.includes('/node_modules/style-mod/')
             ) {
               return 'vendor-react'
             }
@@ -71,34 +78,55 @@ export default defineConfig({
       }
     },
     resolve: {
+      dedupe: ['katex'],
       alias: {
         '@renderer': resolve('src/renderer/src'),
-        '@shared': resolve('src/shared')
+        '@shared': resolve('src/shared'),
+        // Deduplicate katex so mermaid's nested copy isn't double-bundled into vendor-katex
+        katex: resolve('node_modules/katex')
       }
     },
-    plugins: [react(), {
-      name: 'markvault-renderer-csp',
-      apply: 'build',
-      transformIndexHtml() {
-        return [{
-          tag: 'meta',
-          attrs: {
-            'http-equiv': 'Content-Security-Policy',
-            content: [
-              "default-src 'none'",
-              "script-src 'self'",
-              "style-src 'self' 'unsafe-inline'",
-              "img-src 'self' vault-asset: capture-frame: data: blob: http: https:",
-              "font-src 'self' data:",
-              "connect-src 'self' capture-frame:",
-              "frame-src https: http://localhost:* http://127.0.0.1:*",
-              "base-uri 'none'",
-              "form-action 'none'"
-            ].join('; ')
-          },
-          injectTo: 'head-prepend'
-        }]
+    plugins: [
+      react(),
+      {
+        name: 'markvault-katex-woff2-only',
+        apply: 'build',
+        enforce: 'pre',
+        transform(code, id) {
+          // Electron Chromium natively supports woff2; strip 40 legacy .woff/.ttf fallback fonts (~800 KB)
+          const cleanId = id.split('?', 1)[0].replace(/\\/g, '/')
+          if (cleanId.endsWith('/katex/dist/katex.min.css')) {
+            return code
+              .replace(/,url\([^)]+\.woff\)\s*format\(["']woff["']\)/g, '')
+              .replace(/,url\([^)]+\.ttf\)\s*format\(["']truetype["']\)/g, '')
+          }
+          return null
+        }
+      },
+      {
+        name: 'markvault-renderer-csp',
+        apply: 'build',
+        transformIndexHtml() {
+          return [{
+            tag: 'meta',
+            attrs: {
+              'http-equiv': 'Content-Security-Policy',
+              content: [
+                "default-src 'none'",
+                "script-src 'self'",
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' vault-asset: capture-frame: data: blob: http: https:",
+                "font-src 'self' data:",
+                "connect-src 'self' capture-frame:",
+                "frame-src https: http://localhost:* http://127.0.0.1:*",
+                "base-uri 'none'",
+                "form-action 'none'"
+              ].join('; ')
+            },
+            injectTo: 'head-prepend'
+          }]
+        }
       }
-    }]
+    ]
   }
 })

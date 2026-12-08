@@ -21,11 +21,7 @@ import {
   Search,
   Maximize2,
   Minimize2,
-  Pin,
   Star,
-  Trash2,
-  BookmarkPlus,
-  BellPlus,
   Sparkles,
   Focus,
   AlignVerticalJustifyCenter,
@@ -162,7 +158,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
               <span className="mv-editor-action-label">检查器</span>
             </IconButton>
             {backlinksCount > 0 && !showOutline && (
-              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-window" />
+              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-chrome" />
             )}
           </div>
           {onToggleAiPanel && (
@@ -199,7 +195,12 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         </div>
         <span aria-hidden="true" className="mv-editor-action-divider" />
         {!note.isDeleted && (
-          <IconButton label={note.isFavorite ? '取消收藏' : '加入收藏夹'} active={note.isFavorite} onClick={onToggleFavorite}>
+          <IconButton
+            label={note.isFavorite ? '取消收藏' : '加入收藏夹'}
+            aria-pressed={note.isFavorite}
+            className={note.isFavorite ? 'text-warning hover:bg-warning-soft' : undefined}
+            onClick={onToggleFavorite}
+          >
             <Star className={`w-4 h-4 ${note.isFavorite ? 'fill-warning text-warning' : ''}`} strokeWidth={1.75} />
           </IconButton>
         )}

@@ -2,7 +2,7 @@ import { Select } from '../ui'
 import { useMemo, useState } from 'react'
 import { Pencil, Search, Tag as TagIcon, Trash2 } from 'lucide-react'
 import type { Tag } from '@shared/types'
-import { Button, EmptyState, IconButton, Popover, Sheet, TagPill, useConfirm, useToast } from '../ui'
+import { Button, EmptyState, IconButton, Popover, Sheet, TagPill, useToast } from '../ui'
 import { resolveTagColor, TAG_PALETTE } from '../utils/tagColor'
 
 const colorNames = ['石板灰', '红色', '橙色', '琥珀', '绿色', '蓝绿', '蓝色', '紫色']
@@ -21,7 +21,6 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
   const [colorPopup, setColorPopup] = useState<{ id: string; anchor: HTMLButtonElement } | null>(null)
   const [pending, setPending] = useState(false)
   const [tagOverrides, setTagOverrides] = useState<Record<string, string>>({})
-  const confirm = useConfirm()
   const toast = useToast()
   const shown = useMemo(() => tags.filter((tag) => tag.name.toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a, b) => (sort === 'count' ? (b.noteCount ?? 0) - (a.noteCount ?? 0) : 0) || a.name.localeCompare(b.name, 'zh-CN')), [tags, query, sort])

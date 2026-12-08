@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   clampModalRectToViewport,
   computeResizedModal,
@@ -80,13 +80,6 @@ export function useModalResize({
   onUnmaximize,
   initialTopRatio = 0.12
 }: UseModalResizeOptions) {
-  const [customRect, setCustomRect] = useState<ModalRectState | null>(null)
-  const [resizing, setResizing] = useState(false)
-  const justResizedRef = useRef(false)
-  const justResizedTimerRef = useRef<number | null>(null)
-  const customRectRef = useRef<ModalRectState | null>(customRect)
-  customRectRef.current = customRect
-
   const getBounds = useCallback(() => {
     const viewportW = window.innerWidth
     const viewportH = window.innerHeight
@@ -101,21 +94,29 @@ export function useModalResize({
     }
   }, [anchor, initialTopRatio, minH, minW])
 
-  // Hydrate persisted size cleanly when modal opens (re-centered to viewport)
-  useEffect(() => {
-    if (!open || !enabled) return
+  const computeInitialRect = useCallback((): ModalRectState | null => {
+    if (!open || !enabled) return null
     const saved = readStoredModalSize(storageKey)
-    if (!saved) {
-      setCustomRect(null)
-      return
-    }
-    setCustomRect(
-      clampModalRectToViewport(
-        { width: saved.width, height: saved.height, offsetX: 0, offsetY: 0 },
-        getBounds()
-      )
+    if (!saved) return null
+    return clampModalRectToViewport(
+      { width: saved.width, height: saved.height, offsetX: 0, offsetY: 0 },
+      getBounds()
     )
   }, [open, enabled, storageKey, getBounds])
+
+  const [customRect, setCustomRect] = useState<ModalRectState | null>(computeInitialRect)
+  const [resizing, setResizing] = useState(false)
+  const justResizedRef = useRef(false)
+  const justResizedTimerRef = useRef<number | null>(null)
+  const customRectRef = useRef<ModalRectState | null>(customRect)
+  customRectRef.current = customRect
+
+  // Hydrate persisted size BEFORE browser paint when modal opens or switches plugin key
+  // so the dialog border never paints once at default size and jumps on frame 2.
+  useLayoutEffect(() => {
+    if (!open || !enabled) return
+    setCustomRect(computeInitialRect())
+  }, [open, enabled, computeInitialRect])
 
   // Keep custom dimensions inside viewport when window resizes
   useEffect(() => {

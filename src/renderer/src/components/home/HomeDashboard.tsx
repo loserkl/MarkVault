@@ -1,4 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+/**
+ * 首页知识库工作台与概览仪表盘组件。
+ * 作者：Mr. Tang
+ */
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import { Activity, ArrowRight, Bell, CalendarDays, ChevronDown, FileText, FolderOpen, House, LayoutTemplate, ListTodo, PanelLeftOpen, PictureInPicture2, Pin, Plus, Search, Sparkles, Star, Tags, Upload } from 'lucide-react'
 import type { DailySummary, Folder, HeatmapDay, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, Tag, VaultInsights } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
@@ -60,6 +64,94 @@ interface HomeDashboardProps {
   statusControls: ReactNode
 }
 
+const QuickMemoForm = memo(function QuickMemoForm({
+  onSubmit
+}: {
+  onSubmit: (text: string) => Promise<boolean>
+}) {
+  const [memo, setMemo] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = async () => {
+    const text = memo.trim()
+    if (!text || busy) return
+    setBusy(true)
+    try {
+      const ok = await onSubmit(text)
+      if (ok) setMemo((cur) => (cur === memo ? '' : cur))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="mv-home-capture" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+      <input
+        className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none"
+        aria-label="记一条闪念"
+        placeholder="记一条闪念…"
+        value={memo}
+        onChange={(event) => setMemo(event.target.value)}
+      />
+      <Button variant="plain" size="sm" type="submit" disabled={!memo.trim()} loading={busy}>追加</Button>
+    </form>
+  )
+})
+
+const QuickReminderForm = memo(function QuickReminderForm({
+  nowMs,
+  busy,
+  draftRef,
+  resetTick,
+  onSubmit
+}: {
+  nowMs: number
+  busy: boolean
+  draftRef: MutableRefObject<string>
+  resetTick: number
+  onSubmit: (text: string) => Promise<boolean>
+}) {
+  const [text, setText] = useState('')
+  useEffect(() => {
+    if (resetTick > 0) {
+      draftRef.current = ''
+      setText('')
+    }
+  }, [resetTick, draftRef])
+  const remindTime = useMemo(() => parseNaturalReminderInput(text, nowMs).remindAt, [text, nowMs])
+  const submit = async () => {
+    const trimmed = text.trim()
+    if (!trimmed || busy) return
+    const ok = await onSubmit(trimmed)
+    if (ok) {
+      draftRef.current = ''
+      setText((cur) => (cur === text ? '' : cur))
+    }
+  }
+  return (
+    <>
+      <form className="mv-home-capture mb-2" onSubmit={(event) => { event.preventDefault(); void submit() }}>
+        <input
+          className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none"
+          aria-label="快速添加提醒"
+          aria-describedby={remindTime !== null ? 'mv-home-reminder-time' : undefined}
+          placeholder="如：明早 9 点开周会"
+          value={text}
+          onChange={(event) => {
+            const next = event.target.value
+            draftRef.current = next
+            setText(next)
+          }}
+        />
+        <Button variant="plain" size="sm" type="submit" disabled={!text.trim()} loading={busy}>添加</Button>
+      </form>
+      {remindTime !== null && (
+        <p id="mv-home-reminder-time" className="mb-2 text-footnote text-accent">
+          {formatFriendlyRemindTime(remindTime, nowMs)}提醒
+        </p>
+      )}
+    </>
+  )
+})
+
 export function HomeDashboard({
   vaultPath,
   listVisible,
@@ -95,10 +187,9 @@ export function HomeDashboard({
   const [data, setData] = useState<HomeData | null>(null)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
-  const [memo, setMemo] = useState('')
-  const [memoBusy, setMemoBusy] = useState(false)
-  const [reminderText, setReminderText] = useState('')
   const [reminderSaving, setReminderSaving] = useState(false)
+  const reminderDraftRef = useRef('')
+  const [reminderResetTick, setReminderResetTick] = useState(0)
   const savingReminder = useRef(false)
   const [editing, setEditing] = useState<ReminderItem | 'create' | null>(null)
   const [snooze, setSnooze] = useState<{ reminder: ReminderItem; anchor: HTMLButtonElement } | null>(null)
@@ -188,27 +279,22 @@ export function HomeDashboard({
   const handleError = (operation: string, error: unknown) =>
     toast({ kind: 'error', message: `${operation}失败：${error instanceof Error ? error.message : String(error)}，请重试` })
 
-  const append = async () => {
-    const text = memo.trim()
-    if (!text || memoBusy) return
-    setMemoBusy(true)
+  const handleAppendMemo = useCallback(async (text: string): Promise<boolean> => {
     try {
       if (!await beforeWrite()) throw new Error('请先保存当前笔记')
       await window.api.appendDailyMemo(text)
-      setMemo((current) => current === memo ? '' : current)
       await onChanged()
       await reload()
       toast({ kind: 'success', message: '已追加到今日日记' })
+      return true
     } catch (error) {
-      handleError('追加闪念', error)
-    } finally {
-      setMemoBusy(false)
+      toast({ kind: 'error', message: `追加闪念失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+      return false
     }
-  }
+  }, [beforeWrite, onChanged, reload, toast])
 
-  const addReminder = async () => {
-    const input = reminderText.trim()
-    if (!input || savingReminder.current) return
+  const handleAddQuickReminder = useCallback(async (input: string): Promise<boolean> => {
+    if (savingReminder.current) return false
     savingReminder.current = true
     setReminderSaving(true)
     try {
@@ -218,16 +304,17 @@ export function HomeDashboard({
         remindAt: parsed.remindAt,
         repeatRule: parsed.repeatRule
       })
-      setReminderText((current) => current === reminderText ? '' : current)
       await reload()
       toast({ kind: 'success', message: '已添加提醒' })
+      return true
     } catch (error) {
-      handleError('添加提醒', error)
+      toast({ kind: 'error', message: `添加提醒失败：${error instanceof Error ? error.message : String(error)}，请重试` })
+      return false
     } finally {
       savingReminder.current = false
       setReminderSaving(false)
     }
-  }
+  }, [reload, toast])
 
   const completeReminder = async (item: ReminderItem) => {
     if (pendingReminders.current.has(item.id)) return
@@ -293,7 +380,6 @@ export function HomeDashboard({
       .sort((left, right) => (right.noteCount ?? 0) - (left.noteCount ?? 0))
       .slice(0, 6)
   ), [tags])
-  const reminderTime = useMemo(() => parseNaturalReminderInput(reminderText, now.getTime()).remindAt, [reminderText, now])
   const actions = [
     { label: '从模板新建', icon: LayoutTemplate, onClick: onOpenTemplates },
     { label: '导入文件', icon: Upload, onClick: onImportFiles },
@@ -342,7 +428,7 @@ export function HomeDashboard({
             <div className="mv-home-quick-actions">
               <Button variant="secondary" size="lg" className="mv-home-search" onClick={onSearch}>
                 <Search size={16} strokeWidth={1.75} className="shrink-0 text-accent" />
-                <span className="min-w-0 flex-1 truncate text-left font-normal">搜索笔记、文件夹和命令</span>
+                <span className="min-w-0 flex-1 truncate text-left font-normal text-tertiary">搜索笔记、文件夹和命令</span>
                 <Kbd keys={shortcut('search')} isMac={isMac} />
               </Button>
               {currentNote && (
@@ -369,7 +455,7 @@ export function HomeDashboard({
             <div className="mv-home-stack">
               {!!pinned.length && (
                 <section className="mv-card mv-home-panel p-4" aria-label="已固定笔记">
-                  <h2 className="mb-2 flex items-center gap-2 text-body font-semibold">
+                  <h2 className="mb-3 flex items-center gap-2 text-body font-semibold">
                     <Pin size={15} strokeWidth={1.75} className="text-accent" aria-hidden="true" />已固定
                   </h2>
                   <div className="mv-home-pinned">
@@ -441,10 +527,7 @@ export function HomeDashboard({
                 action={<Button variant="link" onClick={onOpenDaily}>打开日记 <ArrowRight size={13} aria-hidden="true" /></Button>}
                 className="mv-home-panel"
               >
-                <form className="mv-home-capture" onSubmit={(event) => { event.preventDefault(); void append() }}>
-                  <input className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none" aria-label="记一条闪念" placeholder="记一条闪念…" value={memo} onChange={(event) => setMemo(event.target.value)} />
-                  <Button variant="plain" size="sm" type="submit" disabled={!memo.trim()} loading={memoBusy}>追加</Button>
-                </form>
+                <QuickMemoForm onSubmit={handleAppendMemo} />
                 {!data ? skeletonRows : data.daily?.memos.length ? (
                   <div className="mt-2 divide-y divide-separator">
                     {data.daily.memos.slice(-3).reverse().map((entry, index) => (
@@ -466,26 +549,11 @@ export function HomeDashboard({
                 }
                 className="mv-home-panel"
               >
-                <form className="mv-home-capture mb-2" onSubmit={(event) => { event.preventDefault(); void addReminder() }}>
-                  <input
-                    className="min-w-0 flex-1 bg-transparent px-2 py-2 text-body outline-none"
-                    aria-label="快速添加提醒"
-                    aria-describedby={reminderTime !== null ? 'mv-home-reminder-time' : undefined}
-                    placeholder="如：明早 9 点开周会"
-                    value={reminderText}
-                    onChange={(event) => setReminderText(event.target.value)}
-                  />
-                  <Button variant="plain" size="sm" type="submit" disabled={!reminderText.trim()} loading={reminderSaving}>添加</Button>
-                </form>
-                {reminderTime !== null && (
-                  <p id="mv-home-reminder-time" className="mb-2 text-footnote text-accent">
-                    {formatFriendlyRemindTime(reminderTime, now.getTime())}提醒
-                  </p>
-                )}
+                <QuickReminderForm nowMs={now.getTime()} busy={reminderSaving} draftRef={reminderDraftRef} resetTick={reminderResetTick} onSubmit={handleAddQuickReminder} />
                 {!data ? skeletonRows : reminders.length ? reminders.slice(0, 5).map((item) => (
                   <div key={item.id} className="flex min-h-10 items-center gap-2 border-b border-separator/60 py-1 last:border-0">
                     <Checkbox aria-label={`完成提醒 ${item.title}`} checked={false} disabled={busyReminders.has(item.id)} onChange={() => void completeReminder(item)}/>
-                    <button type="button" className="mv-keyboard-focus min-w-0 flex-1 text-left" onClick={() => setEditing(item)}>
+                    <button type="button" data-composite-row className="mv-keyboard-focus min-w-0 flex-1 text-left rounded-md px-2 py-1 -mx-2 hover:bg-subtle transition-colors" onClick={() => setEditing(item)}>
                       <span className="block truncate text-body">{item.title}</span>
                       <span className="text-caption text-tertiary">{item.remindAt ? formatFriendlyRemindTime(item.remindAt, now.getTime()) : '无具体时间'}</span>
                     </button>
@@ -573,13 +641,13 @@ export function HomeDashboard({
       </PortalMenu>
       <LazyPresence open={!!editing}>
         <Suspense fallback={null}>
-          <ReminderEditorSheet open={!!editing} mode={editing && editing !== 'create' ? 'edit' : 'create'} editingItem={editing === 'create' ? null : editing} initialTitle={editing === 'create' ? reminderText : ''} onClose={() => setEditing(null)}
+          <ReminderEditorSheet open={!!editing} mode={editing && editing !== 'create' ? 'edit' : 'create'} editingItem={editing === 'create' ? null : editing} initialTitle={editing === 'create' ? reminderDraftRef.current : ''} onClose={() => setEditing(null)}
             onSave={async (payload) => {
               try {
                 if (editing && editing !== 'create') await window.api.updateReminder(editing.id, { ...payload, noteId: payload.noteId ?? editing.noteId })
                 else {
                   await window.api.createReminder(payload)
-                  setReminderText('')
+                  setReminderResetTick((n) => n + 1)
                 }
                 setEditing(null)
                 await reload()

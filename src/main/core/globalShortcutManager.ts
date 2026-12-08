@@ -245,6 +245,10 @@ export interface GlobalShortcutManagerDeps {
   highPriorityTap?: HighPriorityTapAdapter
 }
 
+/**
+ * 跨平台全局快捷键注册、冲突检测与持久化管理类。
+ * 作者：Mr. Tang
+ */
 export class GlobalShortcutManager {
   private readonly filePath: string
   private readonly platform: NodeJS.Platform
@@ -403,7 +407,8 @@ export class GlobalShortcutManager {
     const { bindings, duplicates, unmapped } = this.collectTapBindings()
 
     if (tap) {
-      if (this.highPriorityEnabled) {
+      const trusted = this.deps.isAccessibilityTrusted ? this.deps.isAccessibilityTrusted() : true
+      if (this.highPriorityEnabled && trusted) {
         tap.setPaused(false)
         tap.configure(bindings)
         if (recreateTap) {
@@ -517,7 +522,6 @@ export class GlobalShortcutManager {
       if (this.isTapActive()) {
         // Accessibility permission was revoked while tap was running -> fall back to Electron shortcuts immediately
         this.deps.highPriorityTap?.suspend?.()
-        this.syncRegistrations(false)
       }
       return
     }

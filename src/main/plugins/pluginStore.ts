@@ -370,9 +370,6 @@ export function validateExternalManifest(raw: unknown): PluginManifest {
   return { ...base, webUrl }
 }
 
-/** Backwards-compatible alias */
-export const validateTransformManifest = validateExternalManifest
-
 async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<string> {
   const normalized = normalizeRemotePluginUrl(url)
   const controller = new AbortController()
@@ -432,6 +429,10 @@ async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<stri
   }
 }
 
+/**
+ * 插件安装、启用状态、清单校验与本地存储管理类。
+ * 作者：Mr. Tang
+ */
 export class PluginStore {
   readonly rootDir: string
   readonly installedDir: string

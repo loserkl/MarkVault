@@ -5,13 +5,10 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
-  Copy,
-  Link2,
   Search,
   X
 } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
-import type { NoteSummary } from '@shared/types'
 import {
   buildOutlineTree,
   getVisibleOutlineNodes,
@@ -27,16 +24,10 @@ export interface TocHeading {
 
 interface OutlinePanelProps {
   noteId?: string
-  noteTitle: string
   wordCount: number
   headings: TocHeading[]
   activeHeadingIndex?: number
-  backlinks: NoteSummary[]
   onJumpHeading: (heading: TocHeading, index: number) => void
-  onSelectNote: (noteId: string) => void
-  hideBacklinks?: boolean
-  onClose?: () => void
-  onCopyWikiLink?: () => void
 }
 
 function highlightFilterTokens(text: string, query: string): React.ReactNode {
@@ -65,21 +56,14 @@ function highlightFilterTokens(text: string, query: string): React.ReactNode {
 export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
   ({
     noteId,
-    noteTitle,
     wordCount,
     headings,
     activeHeadingIndex = -1,
-    backlinks,
-    onJumpHeading,
-    onSelectNote,
-    hideBacklinks = false,
-    onClose,
-    onCopyWikiLink
+    onJumpHeading
   }) => {
     const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(() => new Set())
     const [filterQuery, setFilterQuery] = useState('')
     const [manualSearchOpen, setManualSearchOpen] = useState(false)
-    const [backlinksOpen, setBacklinksOpen] = useState(backlinks.length > 0)
     const listScrollRef = useRef<HTMLDivElement | null>(null)
     const activeItemRef = useRef<HTMLDivElement | null>(null)
     const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -91,11 +75,6 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
       setManualSearchOpen(false)
       if (listScrollRef.current) listScrollRef.current.scrollTop = 0
     }, [noteId])
-
-    // Auto-open backlinks dock when the note actually has backlinks, collapse when empty
-    useEffect(() => {
-      setBacklinksOpen(backlinks.length > 0)
-    }, [noteId, backlinks.length])
 
     const treeNodes = useMemo(() => buildOutlineTree(headings), [headings])
 
@@ -228,16 +207,6 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                   )}
                 </IconButton>
               )}
-
-              {onClose && (
-                <IconButton size="xs"
-                  type="button"
-                  onClick={onClose}
-                  label="收起大纲面板"
-                >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              )}
             </div>
           </div>
 
@@ -266,7 +235,7 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     }
                   }}
                   placeholder={`筛选 ${headings.length} 个标题…`}
-                  className="w-full h-7 pl-7 pr-6 rounded-md bg-window/90 dark:bg-elevated/70 border border-separator/75 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
+                  className="w-full h-7 pl-7 pr-8 rounded-md bg-window/90 dark:bg-elevated/70 border border-separator/75 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
                 />
                 {filterQuery && (
                   <IconButton size="xs"
@@ -282,11 +251,11 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
             </div>
           )}
 
-          {/* Hairline Reading Progress Indicator */}
+          {/* Hairline Reading Progress Indicator (GPU transform: scaleX, zero layout width thrash) */}
           <div className="h-[1.5px] w-full bg-separator/50 overflow-hidden">
             <div
-              className="h-full bg-accent/80 transition-[width] duration-[var(--mv-dur-base)] ease-out"
-              style={{ width: `${progressPct}%` }}
+              className="h-full w-full origin-left bg-accent/80 transition-transform duration-[var(--mv-dur-fast)] ease-out"
+              style={{ transform: `scaleX(${Math.max(0, Math.min(1, progressPct / 100))})` }}
             />
           </div>
         </div>
@@ -339,9 +308,9 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                           strokeWidth={2}
                         />
                       </Button>
-                    ) : (
+                    ) : hasFoldable && !isFiltering ? (
                       <span className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    )}
+                    ) : null}
 
                     {/* Main clickable heading label */}
                     <button
@@ -393,68 +362,6 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
             字数 {wordCount.toLocaleString()} · 约 {readingMinutes} 分钟阅读
           </div>
         </div>
-
-        {/* Quiet Borderless Backlinks Footer Dock */}
-        {!hideBacklinks && <div className="shrink-0 border-t border-separator bg-transparent">
-          <div className="h-8 px-3 flex items-center justify-between gap-1">
-            <Button variant="plain" size="xs"
-              type="button"
-              onClick={() => setBacklinksOpen((v) => !v)}
-              className="min-w-0"
-            >
-              <ChevronRight
-                data-open={backlinksOpen}
-                className="w-3 h-3 text-tertiary mv-chevron shrink-0"
-                strokeWidth={2}
-              />
-              <Link2 className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-              <span className="truncate">反向链接</span>
-              <span className="px-1.5 py-0 rounded-sm bg-subtle font-mono tabular-nums text-caption text-tertiary">
-                {backlinks.length}
-              </span>
-            </Button>
-
-            {onCopyWikiLink && (
-              <Button variant="plain" size="xs"
-                type="button"
-                onClick={onCopyWikiLink}
-                title={`复制双链 [[${noteTitle || '无标题笔记'}]]`}
-                className="shrink-0"
-              >
-                <Copy className="w-3 h-3" strokeWidth={1.75} />
-                <span>双链</span>
-              </Button>
-            )}
-          </div>
-
-          {backlinksOpen && (
-            <div className="max-h-44 overflow-y-auto mv-thin-scroll px-2.5 pb-2.5 space-y-1.5">
-              {backlinks.length === 0 ? (
-                <div className="px-1.5 py-1 text-caption text-tertiary leading-relaxed">
-                  在其他笔记中输入{' '}
-                  <code className="px-1 py-0.5 rounded-sm bg-subtle border border-separator/70 text-secondary font-mono">
-                    [[{noteTitle || '无标题笔记'}]]
-                  </code>{' '}
-                  即可建立双链关联
-                </div>
-              ) : (
-                backlinks.map((bl) => (
-                  <button
-                    key={bl.id}
-                    type="button"
-                    onClick={() => onSelectNote(bl.id)}
-                    className="w-full text-left px-2.5 py-2 rounded-lg mv-surface-card mv-card-interactive hover:border-accent/50"
-                  >
-                    <div className="text-caption font-medium text-primary truncate">{bl.title}</div>
-                    <div className="text-caption text-secondary truncate mt-0.5">
-                      {bl.summary || '点击跳转'}
-                    </div>
-                  </button>
-                ))
-              )}
-            </div>
-          )}
-        </div>}
       </aside>
     )
   }

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   Check,
@@ -36,6 +36,20 @@ interface TransformPluginRunnerModalProps {
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
+function resolveInitialPluginInput(
+  plugin: PluginManifest | null,
+  initialText?: string | null
+): string {
+  if (!plugin) return ''
+  if (initialText) return initialText
+  try {
+    const saved = localStorage.getItem(`mv:pluginDraft:${plugin.id}`)
+    return saved ?? plugin.sampleInput ?? ''
+  } catch {
+    return plugin.sampleInput ?? ''
+  }
+}
+
 export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProps> = ({
   open,
   plugin,
@@ -52,7 +66,9 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   onExportPlugin,
   onToast
 }) => {
-  const [input, setInput] = useState('')
+  const [input, setInput] = useState(() =>
+    open && plugin ? resolveInitialPluginInput(plugin, initialText) : ''
+  )
   const [execResult, setExecResult] = useState<
     { ok: true; output: string; info?: string } | { ok: false; error: string }
   >({ ok: true, output: '' })
@@ -79,19 +95,9 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open || !plugin) return
-    let nextText: string
-    if (initialText) {
-      nextText = initialText
-    } else {
-      try {
-        const saved = localStorage.getItem(`mv:pluginDraft:${plugin.id}`)
-        nextText = saved ?? plugin.sampleInput ?? ''
-      } catch {
-        nextText = plugin.sampleInput ?? ''
-      }
-    }
+    const nextText = resolveInitialPluginInput(plugin, initialText)
     draftStateRef.current = { pluginId: plugin.id, text: nextText }
     setInput(nextText)
     return () => {

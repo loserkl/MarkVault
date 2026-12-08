@@ -2,6 +2,10 @@ import { Table, TableView } from '@tiptap/extension-table'
 import type { Node } from '@tiptap/pm/model'
 import { TABLE_COLUMN_MIN, tableAlignment } from '@shared/tableLayout'
 
+/**
+ * ProseMirror 自定义表格视图与列宽/对齐扩展类。
+ * 作者：Mr. Tang
+ */
 class NoteTableView extends TableView {
   constructor(...args: ConstructorParameters<typeof TableView>) {
     super(...args)
@@ -33,6 +37,40 @@ export const NoteTable = Table.extend({
         renderHTML: (attrs) => attrs.tablePosition ? { 'data-mv-table-position': attrs.tablePosition } : {}
       }
     }
+  },
+  addProseMirrorPlugins() {
+    const plugins = this.parent?.() ?? []
+    // Guard prosemirror-tables columnResizing mousemove: bail instantly outside table cells
+    // and coalesce inside-cell hover checks to 1 rAF per frame instead of synchronous getBoundingClientRect() per pixel.
+    for (const plugin of plugins) {
+      const domEvents = plugin.props?.handleDOMEvents
+      const origMouseMove = domEvents?.mousemove
+      if (!origMouseMove) continue
+      let rafId: number | null = null
+      let pendingView: Parameters<typeof origMouseMove>[0] | null = null
+      let pendingEvent: MouseEvent | null = null
+      domEvents.mousemove = (view, event) => {
+        if (event.buttons !== 0) return false
+        const target = event.target
+        if (!(target instanceof Element) || !target.closest('td, th')) {
+          return false
+        }
+        pendingView = view
+        pendingEvent = event
+        if (rafId !== null) return false
+        rafId = window.requestAnimationFrame(() => {
+          rafId = null
+          const v = pendingView
+          const ev = pendingEvent
+          pendingView = null
+          pendingEvent = null
+          if (!v || !ev || v.isDestroyed) return
+          origMouseMove.call(plugin, v, ev)
+        })
+        return false
+      }
+    }
+    return plugins
   }
 }).configure({
   resizable: true,

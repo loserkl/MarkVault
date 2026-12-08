@@ -1,3 +1,7 @@
+/**
+ * 多格式文档导入/导出（Markdown / DOCX / HTML / PDF / XLSX / ZIP）核心转换引擎。
+ * 作者：Mr. Tang
+ */
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
@@ -33,6 +37,7 @@ import {
 import type { ImportResult, Note } from '../../shared/types'
 import { VaultDatabase } from './database'
 import {
+  decodeSafe,
   extFromMimeType,
   extractAssetRefsFromMarkdown,
   findMarkdownImages,
@@ -911,14 +916,6 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
   return result
 }
 
-function decodeUriComponentSafe(str: string): string {
-  try {
-    return decodeURIComponent(str)
-  } catch {
-    return str
-  }
-}
-
 function readTextFileSmart(filePath: string): string {
   const buf = fs.readFileSync(filePath)
   try {
@@ -1093,7 +1090,7 @@ function importLocalImage(
   opts: { allowRootRelative?: boolean; allowWikiLookup?: boolean } = {}
 ) {
   const withoutQueryHash = src.split(/[?#]/, 1)[0].trim()
-  const relativeSrc = decodeUriComponentSafe(withoutQueryHash).replace(/\\/g, '/')
+  const relativeSrc = decodeSafe(withoutQueryHash).replace(/\\/g, '/')
   if (/^[a-z][a-z\d+.-]*:/i.test(relativeSrc)) {
     throw new Error('导入图片必须使用相对路径')
   }

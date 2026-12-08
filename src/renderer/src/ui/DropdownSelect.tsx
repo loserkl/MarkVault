@@ -33,12 +33,21 @@ const SIZE_CLASSES: Record<'xs' | 'sm' | 'md', string> = {
   md: 'h-8 px-3 text-body gap-2 rounded-md'
 }
 
-const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', string> = {
-  field:
-    'w-full bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card mv-sheen justify-between',
-  pill:
-    'bg-subtle hover:bg-subtle-hover text-primary border border-separator hover:border-separator-strong',
-  ghost: 'bg-transparent hover:bg-subtle text-secondary hover:text-primary'
+const VARIANT_CLASSES: Record<'field' | 'pill' | 'ghost', { closed: string; open: string }> = {
+  field: {
+    closed:
+      'w-full bg-window text-primary border border-separator-strong hover:border-accent/50 shadow-card justify-between',
+    open: 'w-full bg-window text-primary border border-accent ring-2 ring-accent/20 shadow-card justify-between'
+  },
+  pill: {
+    closed:
+      'bg-subtle hover:bg-subtle-hover text-primary border border-separator hover:border-separator-strong',
+    open: 'bg-subtle text-primary border border-accent/60 ring-2 ring-accent/20'
+  },
+  ghost: {
+    closed: 'bg-transparent hover:bg-subtle text-secondary hover:text-primary',
+    open: 'bg-subtle text-primary'
+  }
 }
 
 export const DropdownSelect: React.FC<DropdownSelectProps> = ({
@@ -111,8 +120,11 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
 
   const handleClose = () => {
     setOpen(false)
-    setQuery('')
   }
+
+  useEffect(() => {
+    if (open) setQuery('')
+  }, [open])
 
   return (
     <>
@@ -131,9 +143,9 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
           e.stopPropagation()
           if (!disabled) setOpen((v) => !v)
         }}
-        className={`inline-flex items-center font-medium transition-[color,background-color,border-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 disabled:opacity-40 disabled:pointer-events-none select-none ${
+        className={`mv-keyboard-focus inline-flex items-center font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${
           SIZE_CLASSES[size]
-        } ${VARIANT_CLASSES[variant]} ${open ? 'ring-2 ring-accent/25 border-accent/60' : ''} ${className}`}
+        } ${open ? VARIANT_CLASSES[variant].open : VARIANT_CLASSES[variant].closed} ${className}`}
       >
         <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
           {leadingIcon && <span className="shrink-0 opacity-80">{leadingIcon}</span>}
@@ -215,7 +227,7 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                       ? 'bg-accent-soft text-accent font-medium'
                       : highlighted
                         ? 'bg-subtle-hover text-primary'
-                        : 'text-primary hover:bg-subtle focus:bg-subtle'
+                        : 'text-primary hover:bg-subtle focus-visible:bg-subtle'
                   }`}
                 >
                   {opt.dotClass && (

@@ -1,7 +1,6 @@
-import { CloseButton } from '../ui'
-import { IconButton, Button } from '../ui'
-import React, { useEffect, useState } from 'react'
-import { BellRing, Check, Clock, ExternalLink, Sparkles, Timer, X } from 'lucide-react'
+import { CloseButton, Button } from '../ui'
+import React, { useEffect, useRef, useState } from 'react'
+import { BellRing, Check, Clock, ExternalLink, Sparkles, Timer } from 'lucide-react'
 import type { FloatingAlertPayload } from '@shared/types'
 
 /**
@@ -42,6 +41,22 @@ export const FloatingAlertBanner: React.FC = () => {
   }, [])
 
   const current = alerts[0] ?? null
+  const notifiedReadyRef = useRef(false)
+
+  useEffect(() => {
+    if (!current || notifiedReadyRef.current) return
+    notifiedReadyRef.current = true
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        window.api.notifyAlertReady?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      if (raf2) cancelAnimationFrame(raf2)
+    }
+  }, [current])
 
   useEffect(() => {
     if (!current || hovered) return
@@ -104,7 +119,7 @@ export const FloatingAlertBanner: React.FC = () => {
     <div
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className="h-full w-full p-3.5 flex flex-col justify-between mv-glass text-primary border border-separator-strong/90 rounded-xl overflow-hidden select-none mv-slide-down"
+      className="h-full w-full p-3.5 flex flex-col justify-between bg-popover/95 text-primary border border-separator-strong/90 rounded-xl overflow-hidden select-none mv-slide-down"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
@@ -123,7 +138,7 @@ export const FloatingAlertBanner: React.FC = () => {
             </span>
           )}
         </div>
-        <CloseButton label="关闭提醒" onClick={() => void window.api.dismissAlert(current.id)} />
+        <CloseButton label="关闭提醒" shortcut={false} onClick={() => void window.api.dismissAlert(current.id)} />
       </div>
 
       <div className="min-w-0 my-1">

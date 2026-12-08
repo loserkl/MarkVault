@@ -1,3 +1,7 @@
+/**
+ * Electron Preload 安全上下文桥接层（向渲染进程暴露受控 IPC API）。
+ * 作者：Mr. Tang
+ */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type {
   AiChatMessage,
@@ -200,8 +204,6 @@ export const api = {
     folderId: string | null
   ): Promise<{ note: Note; created: boolean }> =>
     ipcRenderer.invoke('notes:open-or-create-by-title', title, folderId),
-  writeRichClipboard: (html: string, text: string): Promise<boolean> =>
-    ipcRenderer.invoke('clipboard:write-rich', html, text),
   writeStyledClipboard: (
     html: string,
     text: string,
@@ -244,19 +246,6 @@ export const api = {
   // Multi-Format Import & Export
   importAnyDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
     ipcRenderer.invoke('import:any-dialog', targetFolderId),
-  importWordDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
-    ipcRenderer.invoke('import:word-dialog', targetFolderId),
-  importExcelDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
-    ipcRenderer.invoke('import:excel-dialog', targetFolderId),
-  importPdfDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
-    ipcRenderer.invoke('import:pdf-dialog', targetFolderId),
-  importHtmlRtfDialog: (targetFolderId: string | null): Promise<ImportResult | null> =>
-    ipcRenderer.invoke('import:html-rtf-dialog', targetFolderId),
-  importMdFilesDialog: (
-    targetFolderId: string | null,
-    localizeRemoteImages?: boolean
-  ): Promise<ImportResult | null> =>
-    ipcRenderer.invoke('import:md-files-dialog', targetFolderId, localizeRemoteImages),
   importMdFolderDialog: (
     targetFolderId: string | null,
     localizeRemoteImages?: boolean
@@ -337,12 +326,8 @@ export const api = {
   setWidgetCompact: (compact: boolean): Promise<WidgetState> =>
     ipcRenderer.invoke('widget:set-compact', compact),
   dockWidgetToTray: (): Promise<WidgetState> => ipcRenderer.invoke('widget:dock-to-tray'),
-  setTrayFocusBadge: (text: string): Promise<boolean> =>
-    ipcRenderer.invoke('widget:set-tray-badge', text),
   showMainWindow: (noteId?: string | null): Promise<boolean> =>
     ipcRenderer.invoke('widget:show-main', noteId),
-  sendOsNotification: (title: string, body: string): Promise<boolean> =>
-    ipcRenderer.invoke('widget:notify', title, body),
 
   // Notification Preferences, Floating Alert Banner & Main-Process Focus Timer
   getNotificationPrefs: (): Promise<NotificationPreferences> =>
@@ -536,6 +521,16 @@ export const api = {
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
+  notifyPluginWindowReady: (): void => ipcRenderer.send('plugin-window:ready'),
+  consumePluginWindowEditPayload: (): Promise<{
+    pinId?: string
+    dataUrl: string
+    width: number
+    height: number
+  } | null> => ipcRenderer.invoke('plugin-window:consume-edit-payload'),
+  notifyWidgetReady: (): void => ipcRenderer.send('widget:ready'),
+  notifyAlertReady: (): void => ipcRenderer.send('alert:ready'),
+  notifyPinReady: (pinId: string): void => ipcRenderer.send('pin:ready', pinId),
   updatePluginWindowActive: (
     pluginId: string
   ): Promise<{ ok: boolean; redirected?: boolean }> =>
@@ -561,8 +556,6 @@ export const api = {
     hideMainWindow?: boolean
     keepInTrayOnClose?: boolean
   }): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:update-config', patch),
-  captureScreenRegion: (options?: { hideMain?: boolean }): Promise<ScreenshotCaptureResult> =>
-    ipcRenderer.invoke('screenshot:capture-region', options),
   startInteractiveCapture: (options?: {
     hideMain?: boolean
     restoreMainAfter?: boolean
@@ -585,10 +578,6 @@ export const api = {
     ipcRenderer.invoke('capture:complete', input),
   copyCaptureText: (text: string): Promise<boolean> =>
     ipcRenderer.invoke('capture:copy-text', text),
-  captureScreenRegionAndPin: (options?: {
-    hideMain?: boolean
-  }): Promise<ScreenshotCaptureResult & { pinId?: string }> =>
-    ipcRenderer.invoke('screenshot:capture-region-and-pin', options),
   captureClipboardImage: (): Promise<ScreenshotCaptureResult> =>
     ipcRenderer.invoke('screenshot:capture-clipboard'),
   pinClipboardImage: (): Promise<ScreenshotCaptureResult & { pinId?: string }> =>

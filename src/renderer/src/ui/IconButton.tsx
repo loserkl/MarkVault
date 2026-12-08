@@ -8,6 +8,8 @@ export interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLBut
   danger?: boolean
   size?: 'xs' | 'sm' | 'md'
   tooltipSide?: 'top' | 'bottom' | 'right'
+  /** Use lightweight native title attribute instead of mounting a stateful Tooltip portal (ideal for high-volume list rows) */
+  nativeTooltip?: boolean
 }
 
 const sizes = { xs: 'w-6 h-6', sm: 'w-7 h-7', md: 'w-8 h-8' }
@@ -20,6 +22,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
     danger = false,
     size = 'sm',
     tooltipSide = 'bottom',
+    nativeTooltip = false,
     className = '',
     type = 'button',
     children,
@@ -32,20 +35,25 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
     : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
     : 'text-secondary hover:bg-subtle hover:text-primary'
+  const button = (
+    <button
+      ref={ref}
+      type={type}
+      title={nativeTooltip ? label : undefined}
+      aria-label={label}
+      data-active={active || undefined}
+      aria-pressed={active ?? rest['aria-pressed']}
+      data-size={size}
+      className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 select-none ${sizes[size]} ${stateClass} ${className}`}
+      {...rest}
+    >
+      {children}
+    </button>
+  )
+  if (nativeTooltip) return button
   return (
     <Tooltip label={label} shortcut={shortcut} side={tooltipSide}>
-      <button
-        ref={ref}
-        type={type}
-        aria-label={label}
-        data-active={active || undefined}
-        aria-pressed={active ?? rest['aria-pressed']}
-        data-size={size}
-        className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 ${sizes[size]} ${stateClass} ${className}`}
-        {...rest}
-      >
-        {children}
-      </button>
+      {button}
     </Tooltip>
   )
 })

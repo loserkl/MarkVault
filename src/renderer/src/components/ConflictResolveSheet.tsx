@@ -20,19 +20,24 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
 }) => {
   const confirm = useConfirm()
   const [pair, setPair] = useState<ConflictPair | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(() => Boolean(open && copyId))
   const [resolving, setResolving] = useState(false)
 
   useEffect(() => {
-    if (!open || !copyId) {
-      setPair(null)
-      return
-    }
+    if (!open || !copyId) return
+    let active = true
     setLoading(true)
     void window.api
       .getConflictPair(copyId)
-      .then(setPair)
-      .finally(() => setLoading(false))
+      .then((res) => {
+        if (active) setPair(res)
+      })
+      .finally(() => {
+        if (active) setLoading(false)
+      })
+    return () => {
+      active = false
+    }
   }, [open, copyId])
 
   const diffBlocks = useMemo(() => {

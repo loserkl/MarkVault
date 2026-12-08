@@ -14,7 +14,12 @@ export function TagPill({ tag, onRemove, onSelect }: {
         <button type="button" className="mv-keyboard-focus min-w-0 truncate rounded-sm hover:text-accent" onClick={onSelect} aria-label={`按标签 ${tag.name} 筛选`}>{tag.name}</button>
       ) : <span className="truncate">{tag.name}</span>}
       {onRemove && (
-        <button type="button" className="mv-keyboard-focus shrink-0 rounded-sm" aria-label={`移除标签 ${tag.name}`} onClick={onRemove}>
+        <button
+          type="button"
+          className="mv-keyboard-focus shrink-0 rounded-xs p-0.5 -mr-0.5 text-tertiary hover:text-primary hover:bg-subtle-hover transition-colors"
+          aria-label={`移除标签 ${tag.name}`}
+          onClick={onRemove}
+        >
           <X size={11} />
         </button>
       )}

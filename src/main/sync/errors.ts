@@ -7,8 +7,11 @@ export interface ClassifiedSyncError {
   rawMessage: string
 }
 
+/**
+ * 同步数据完整性校验异常类。
+ * 作者：Mr. Tang
+ */
 export class SyncIntegrityError extends Error {
-  public readonly kind: SyncErrorKind = 'integrity'
   constructor(message: string) {
     super(message)
     this.name = 'SyncIntegrityError'

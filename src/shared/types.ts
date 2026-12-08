@@ -162,7 +162,6 @@ export type ConflictResolution = 'keep_original' | 'use_copy' | 'keep_both'
 
 export interface VaultReloadPayload {
   changedNoteIds: string[]
-  sourceDevice?: string
   mergedCount?: number
   conflictCount?: number
   localSource?: boolean
@@ -269,13 +268,6 @@ export interface SyncResult {
 export interface OrphanCleanupResult {
   removedFiles: number
   freedBytes: number
-}
-
-export interface ExportOptions {
-  format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv'
-  noteId?: string
-  folderId?: string | null
-  outputPath?: string
 }
 
 export interface NoteVersion {
@@ -587,7 +579,6 @@ export interface InstalledPluginRecord {
 // ==================== Screenshot & Screen Pin Plugin ====================
 
 export interface ScreenshotCaptureResult {
-  canceled?: boolean
   error?: string
   id?: string
   dataUrl?: string
@@ -658,11 +649,7 @@ export interface CaptureOverlaySession {
   id: string
   /** Zero-copy local protocol URL (capture-frame://frame/<id>) avoiding multi-MB IPC cloning */
   imageUrl?: string
-  /** Optional binary image buffer fallback (BMP/PNG) */
-  imageBytes?: Uint8Array
   imageMime?: string
-  /** Legacy fallback dataUrl when binary bytes are not provided */
-  dataUrl?: string
   /** Active OS theme so pre-warmed overlay windows stay synced across light/dark switches */
   theme?: 'dark' | 'light'
   displayBounds: { x: number; y: number; width: number; height: number }

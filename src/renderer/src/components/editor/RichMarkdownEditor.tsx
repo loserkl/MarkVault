@@ -1,16 +1,21 @@
+/**
+ * 基于 Tiptap / ProseMirror 的所见即所得（WYSIWYG）富文本 Markdown 编辑器核心组件。
+ * 作者：Mr. Tang
+ */
 import { IconButton } from '../../ui'
 import React, {
   forwardRef,
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
 import { ViewStateCache } from '../../utils/noteViewState'
-import { Button, formatShortcut, Sheet, TextField, ToolbarGroup } from '../../ui'
+import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
 import {
@@ -156,7 +161,6 @@ export interface RichEditorHandle {
   toggleOrderedList: () => void
   toggleTaskList: () => void
   insertCodeBlock: (lang?: string) => void
-  insertTable: (rows?: number, cols?: number) => void
   insertMarkdownBlock: (md: string) => void
   insertImage: (relPath: string, alt: string) => void
   insertCallout: (kind?: CalloutKind) => void
@@ -204,6 +208,88 @@ interface RichMarkdownEditorProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
+const AUTO_PAIRS: Record<string, string> = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】' }
+const CLOSING_PAIR_CHARS = new Set(Object.values(AUTO_PAIRS))
+
+/** Compact dual-32-bit FNV-1a fingerprint so recentEmittedMdRef stores ~20 bytes instead of 8 full document copies. */
+function fingerprintMarkdown(md: string): string {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b1
+  for (let i = 0; i < md.length; i++) {
+    const ch = md.charCodeAt(i)
+    h1 ^= ch
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= ch
+    h2 = Math.imul(h2, 0x85ebca6b)
+  }
+  return `${md.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
+}
+
+/** Single-pass O(depth + marks) active format computation replacing 13 separate editor.isActive() calls per typed frame. */
+function computeActiveFormatFast(state: import('@tiptap/pm/state').EditorState): ActiveFormatState {
+  const { $from, empty } = state.selection
+  let h1 = false
+  let h2 = false
+  let h3 = false
+  let blockquote = false
+  let bulletList = false
+  let orderedList = false
+  let taskList = false
+
+  for (let d = $from.depth; d > 0; d--) {
+    const node = $from.node(d)
+    const name = node.type.name
+    if (name === 'heading') {
+      const level = Number(node.attrs.level)
+      if (level === 1) h1 = true
+      else if (level === 2) h2 = true
+      else if (level === 3) h3 = true
+    } else if (name === 'blockquote') {
+      blockquote = true
+    } else if (name === 'bulletList') {
+      bulletList = true
+    } else if (name === 'orderedList') {
+      orderedList = true
+    } else if (name === 'taskList') {
+      taskList = true
+    }
+  }
+
+  let bold = false
+  let italic = false
+  let underline = false
+  let highlight = false
+  let strike = false
+  let code = false
+
+  const marks = empty ? (state.storedMarks ?? $from.marks()) : $from.marks()
+  for (let i = 0; i < marks.length; i++) {
+    const name = marks[i].type.name
+    if (name === 'bold') bold = true
+    else if (name === 'italic') italic = true
+    else if (name === 'underline') underline = true
+    else if (name === 'highlight') highlight = true
+    else if (name === 'strike') strike = true
+    else if (name === 'code') code = true
+  }
+
+  return {
+    h1,
+    h2,
+    h3,
+    bold,
+    italic,
+    underline,
+    highlight,
+    strike,
+    code,
+    blockquote,
+    bulletList,
+    orderedList,
+    taskList
+  }
+}
+
 function collectLiveDocHeadings(doc: import('@tiptap/pm/model').Node): {
   headings: TocHeading[]
   positions: number[]
@@ -227,6 +313,8 @@ function collectLiveDocHeadings(doc: import('@tiptap/pm/model').Node): {
       }
       return false
     }
+    // Skip paragraphs, code blocks, and inline text nodes — O(blocks) instead of O(all text nodes)!
+    if (node.isTextblock) return false
     return true
   })
   return { headings, positions }
@@ -300,7 +388,7 @@ function readFileAsBase64(file: File): Promise<string> {
   })
 }
 
-export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEditorProps>(
+export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMarkdownEditorProps>(
   (
     {
       note,
@@ -367,22 +455,20 @@ export const RichMarkdownEditor = forwardRef<RichEditorHandle, RichMarkdownEdito
 
     // Initialize to current note so first mount never triggers duplicate setContent or spurious updates
     const loadedNoteIdRef = useRef<string>(note.id)
+    const lastKnownRevisionRef = useRef<number>(note.revision)
     const lastEmittedMdRef = useRef<string>(note.contentMd)
-/** Compact dual-32-bit FNV-1a fingerprint so recentEmittedMdRef stores ~20 bytes instead of 8 full document copies. */
-function fingerprintMarkdown(md: string): string {
-  let h1 = 0x811c9dc5
-  let h2 = 0x9e3779b1
-  for (let i = 0; i < md.length; i++) {
-    const ch = md.charCodeAt(i)
-    h1 ^= ch
-    h1 = Math.imul(h1, 0x01000193)
-    h2 ^= ch
-    h2 = Math.imul(h2, 0x85ebca6b)
-  }
-  return `${md.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
-}
-
-const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note.contentMd)]))
+    const recentEmittedMdRef = useRef<Set<string>>(null as unknown as Set<string>)
+    if (!recentEmittedMdRef.current) {
+      recentEmittedMdRef.current = new Set([fingerprintMarkdown(note.contentMd)])
+    }
+    const tableToolbarElRef = useRef<HTMLDivElement | null>(null)
+    const activeTableElRef = useRef<HTMLElement | null>(null)
+    const cachedHeadingOffsetsRef = useRef<{ offsets: number[]; formatRowH: number }>({
+      offsets: [],
+      formatRowH: 0
+    })
+    const outlineUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const rebuildHeadingOffsetCacheRef = useRef<() => void>(() => undefined)
     const syncingExternalRef = useRef<boolean>(false)
     const hasPendingSerializeRef = useRef<boolean>(false)
     const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -414,6 +500,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       query: string
       x: number
       y: number
+      anchorTop?: number
+      anchorBottom?: number
       activeIdx: number
     } | null>(null)
     const slashMenuRef = useRef(slashMenu)
@@ -425,6 +513,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       query: string
       x: number
       y: number
+      anchorTop?: number
+      anchorBottom?: number
       activeIdx: number
     } | null>(null)
     const wikiMenuRef = useRef(wikiMenu)
@@ -444,6 +534,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
     const [linkPopover, setLinkPopover] = useState<{
       x: number
       y: number
+      anchorTop?: number
+      anchorBottom?: number
       href: string
       editing: boolean
       pos?: number
@@ -532,7 +624,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         setFindQuery(prefill)
         dispatchFindRef.current(prefill, 0, true, findCaseRef.current)
       } else if (findQueryRef.current) {
-        dispatchFindRef.current(findQueryRef.current, 0, false, findCaseRef.current)
+        const curIdx = ed && !ed.isDestroyed ? (findHighlightPluginKey.getState(ed.state)?.activeIndex ?? 0) : 0
+        dispatchFindRef.current(findQueryRef.current, curIdx, false, findCaseRef.current)
       }
       requestAnimationFrame(() => {
         findInputRef.current?.focus({ preventScroll: true })
@@ -557,12 +650,16 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       ) => {
         const imgs = files.filter((f) => f.type.startsWith('image/'))
         if (imgs.length === 0) return
+        const startNoteId = loadedNoteIdRef.current
         let count = 0
         for (const file of imgs) {
           try {
             const b64 = await readFileAsBase64(file)
             const name = file.name || `paste-${Date.now()}.png`
             const att = await window.api.saveAttachmentBuffer(b64, name, file.type)
+            if (loadedNoteIdRef.current !== startNoteId || !editorRef.current || editorRef.current.isDestroyed) {
+              return
+            }
             insertFn(att.relPath, name)
             count++
           } catch (err) {
@@ -632,24 +729,24 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         attributes: {
           class: 'mv-rich-prosemirror focus:outline-none'
         },
+        scrollThreshold: { top: 64, bottom: 72, left: 0, right: 0 },
+        scrollMargin: { top: 72, bottom: 84, left: 0, right: 0 },
         handleTextInput: (view: import('@tiptap/pm/view').EditorView, from: number, to: number, text: string) => {
           if (!getPref('autoPair') || view.composing || view.state.selection.$from.parent.type.spec.code) return false
-          const pairs: Record<string, string> = { '(': ')', '[': ']', '{': '}', '（': '）', '【': '】' }
           const next = view.state.doc.textBetween(to, to + 1 > view.state.doc.content.size ? to : to + 1)
           const prev = from > 0 ? view.state.doc.textBetween(from - 1, from) : ''
-          const pair = pairs[text]
+          const pair = AUTO_PAIRS[text]
           if (from === to && text === '[' && prev === '[' && next === ']') {
             view.dispatch(view.state.tr.insertText('[', from, to + 1))
             return true
           }
-          if (from === to && next === text && Object.values(pairs).includes(text)) {
+          if (from === to && next === text && CLOSING_PAIR_CHARS.has(text)) {
             view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, to + 1)))
             return true
           }
           if (!pair) return false
-          const selected = view.state.doc.textBetween(from, to)
           if (from !== to) return false
-          const transaction = view.state.tr.insertText(text + selected + pair, from, to)
+          const transaction = view.state.tr.insertText(text + pair, from, to)
           view.dispatch(transaction.setSelection(TextSelection.create(transaction.doc, from + text.length)))
           return true
         },
@@ -739,6 +836,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
             setLinkPopover({
               x: Math.max(170, Math.min(window.innerWidth - 170, rect.left + rect.width / 2)),
               y: rect.bottom + 8,
+              anchorTop: rect.top,
+              anchorBottom: rect.bottom,
               href,
               editing: false,
               pos
@@ -764,16 +863,22 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         hasPendingSerializeRef.current = true
         onDirtyRef.current?.()
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
-          const { headings } = collectLiveDocHeadings(ed.state.doc)
-          const noteId = loadedNoteIdRef.current
-          const prev = lastEmittedHeadingsRef.current
-          if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
-            lastEmittedHeadingsRef.current = { noteId, items: headings }
-            onHeadingsChangeRef.current(noteId, headings)
-          }
+          if (outlineUpdateTimerRef.current) clearTimeout(outlineUpdateTimerRef.current)
+          outlineUpdateTimerRef.current = setTimeout(() => {
+            outlineUpdateTimerRef.current = null
+            if (ed.isDestroyed || !trackActiveHeadingRef.current || !onHeadingsChangeRef.current) return
+            const { headings } = collectLiveDocHeadings(ed.state.doc)
+            const noteId = loadedNoteIdRef.current
+            const prev = lastEmittedHeadingsRef.current
+            if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
+              lastEmittedHeadingsRef.current = { noteId, items: headings }
+              onHeadingsChangeRef.current(noteId, headings)
+            }
+            rebuildHeadingOffsetCacheRef.current()
+          }, 160)
         }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
-        serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 220)
+        serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 320)
       }
     })
     editorRef.current = editor
@@ -815,13 +920,18 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         const tableEl = el?.closest('table')
         if (!tableEl) return null
         const rect = tableEl.getBoundingClientRect()
-        if (rect.bottom < 56 || rect.top > window.innerHeight - 20) return null
-        const topY = Math.max(60, rect.top - 40)
+        const wrapEl = editorWrapRef.current
+        const formatRowH = wrapEl?.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
+        const safeTop = (wrapEl?.getBoundingClientRect().top ?? 56) + (formatRowH > 0 ? formatRowH + 8 : 8)
+        if (rect.bottom < safeTop || rect.top > window.innerHeight - 20) return null
+        const toolbarH = tableToolbarElRef.current?.offsetHeight || 36
+        const toolbarW = tableToolbarElRef.current?.offsetWidth || TABLE_TOOLBAR_MAX_WIDTH
+        const topY = Math.max(safeTop, rect.top - toolbarH - 6)
         const wrapper = tableEl.closest('.tableWrapper')?.getBoundingClientRect() ?? rect
         const visibleLeft = Math.max(rect.left, wrapper.left, 0)
         const visibleRight = Math.min(rect.right, wrapper.right, window.innerWidth)
         if (visibleRight <= visibleLeft) return null
-        const margin = Math.min(TABLE_TOOLBAR_MAX_WIDTH / 2 + 12, window.innerWidth / 2)
+        const margin = Math.min(toolbarW / 2 + 12, window.innerWidth / 2)
         const centerX = Math.max(margin, Math.min(window.innerWidth - margin, (visibleLeft + visibleRight) / 2))
         return { x: centerX, y: topY }
       } catch {
@@ -849,23 +959,9 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         return
       }
 
-      // Only pay for 13x editor.isActive() when FormatBar or SelectionBubble actually needs it!
+      // Single-pass O(depth + marks) active format check (replaces 13x editor.isActive() calls per typed frame)
       if (showFormatBarRef.current || hasRangeSelection) {
-        const fmt: ActiveFormatState = {
-          h1: editor.isActive('heading', { level: 1 }),
-          h2: editor.isActive('heading', { level: 2 }),
-          h3: editor.isActive('heading', { level: 3 }),
-          bold: editor.isActive('bold'),
-          italic: editor.isActive('italic'),
-          underline: editor.isActive('underline'),
-          highlight: editor.isActive('highlight'),
-          strike: editor.isActive('strike'),
-          code: editor.isActive('code'),
-          blockquote: editor.isActive('blockquote'),
-          bulletList: editor.isActive('bulletList'),
-          orderedList: editor.isActive('orderedList'),
-          taskList: editor.isActive('taskList')
-        }
+        const fmt = computeActiveFormatFast(state)
         if (!sameActiveFormat(lastFormatRef.current, fmt)) {
           lastFormatRef.current = fmt
           setActiveFormat(fmt)
@@ -874,6 +970,7 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       }
 
       if (!focused) {
+        activeTableElRef.current = null
         if (bubblePosRef.current !== null) setBubblePos(null)
         if (slashMenuRef.current !== null) setSlashMenu(null)
         if (wikiMenuRef.current !== null) setWikiMenu(null)
@@ -881,18 +978,34 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         return
       }
 
-      // Table floating toolbar + active column alignment
-      const nextTablePos = computeTableToolbarPos()
-      if (!samePoint(tableToolbarPosRef.current, nextTablePos)) {
-        setTableToolbarPos(nextTablePos)
+      // Table floating toolbar: check if caret is inside a table in O(depth) BEFORE calling getBoundingClientRect()
+      let insideTable = false
+      for (let d = $from.depth; d > 0; d--) {
+        if ($from.node(d).type.name === 'table') {
+          insideTable = true
+          break
+        }
       }
-      if (nextTablePos) {
+      if (!insideTable || !editor.isEditable) {
+        activeTableElRef.current = null
+        if (tableToolbarPosRef.current !== null) setTableToolbarPos(null)
+        if (tableAlignRef.current !== null) setTableAlign(null)
+      } else {
+        const domAt = view.domAtPos(from)
+        const el = domAt.node.nodeType === 1 ? (domAt.node as HTMLElement) : domAt.node.parentElement
+        const curTableEl = el?.closest('table') ?? null
+        // Skip expensive getBoundingClientRect() on every character typed inside the exact same table!
+        if (curTableEl !== activeTableElRef.current || tableToolbarPosRef.current === null) {
+          activeTableElRef.current = curTableEl
+          const nextTablePos = computeTableToolbarPos()
+          if (!samePoint(tableToolbarPosRef.current, nextTablePos)) {
+            setTableToolbarPos(nextTablePos)
+          }
+        }
         const nextAlign = getActiveTableColumnAlignment(editor)
         if (tableAlignRef.current !== nextAlign) {
           setTableAlign(nextAlign)
         }
-      } else if (tableAlignRef.current !== null) {
-        setTableAlign(null)
       }
 
       const inCodeBlock = $from.parent.type.name === 'codeBlock'
@@ -944,10 +1057,11 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       }
 
       if (empty && editor.isEditable && !inCodeBlock && $from.parent.isTextblock) {
-        const textBefore = $from.parent.textBetween(0, $from.parentOffset, undefined, '\ufffc')
+        const sliceStart = Math.max(0, $from.parentOffset - 44)
+        const textBefore = $from.parent.textBetween(sliceStart, $from.parentOffset, undefined, '\ufffc')
 
-        // 1. Floating `[[` WikiLink autocomplete detector
-        const wikiMatch = /\[\[([^\[\]\n]{0,40})$/.exec(textBefore)
+        // 1. Floating `[[` WikiLink autocomplete detector (fast char check before regex)
+        const wikiMatch = textBefore.includes('[[') ? /\[\[([^\[\]\n]{0,40})$/.exec(textBefore) : null
         if (wikiMatch) {
           const triggerStr = wikiMatch[0]
           const wikiFrom = from - triggerStr.length
@@ -976,6 +1090,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                 query: nextQuery,
                 x: nextX,
                 y: nextY,
+                anchorTop: coords.top,
+                anchorBottom: coords.bottom,
                 activeIdx: prev && prev.from === wikiFrom && prev.query === nextQuery ? prev.activeIdx : 0
               })
             }
@@ -986,8 +1102,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         }
         if (wikiMenuRef.current !== null) setWikiMenu(null)
 
-        // 2. Floating `/` Slash command detector
-        const match = /(?:^|\s)(\/[^\s/]{0,20})$/.exec(textBefore)
+        // 2. Floating `/` Slash command detector (fast char check before regex)
+        const match = textBefore.includes('/') ? /(?:^|\s)(\/[^\s/]{0,20})$/.exec(textBefore) : null
         if (match) {
           const slashStr = match[1]
           const slashFrom = from - slashStr.length
@@ -1014,6 +1130,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                 query: nextQuery,
                 x: nextX,
                 y: nextY,
+                anchorTop: coords.top,
+                anchorBottom: coords.bottom,
                 activeIdx: prev && prev.from === slashFrom ? prev.activeIdx : 0
               })
             }
@@ -1072,6 +1190,14 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         })
       }
       const onTransaction = ({ transaction }: { transaction: import('@tiptap/pm/state').Transaction }) => {
+        if (transaction.getMeta(findHighlightPluginKey)) {
+          const st = findHighlightPluginKey.getState(editor.state)
+          const total = st?.matches.length ?? 0
+          const current = total > 0 ? (st?.activeIndex ?? 0) + 1 : 0
+          setFindMatchInfo((prev) =>
+            prev.current === current && prev.total === total ? prev : { current, total }
+          )
+        }
         if (!transaction.docChanged && !transaction.selectionSet && !transaction.storedMarksSet) {
           return
         }
@@ -1093,12 +1219,22 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       if (!editor || editor.isDestroyed) return
 
       const noteChanged = loadedNoteIdRef.current !== note.id
+      // Detect external reverts (e.g. Version History restore / conflict resolution / remote pull)
+      // where revision changed AND contentMd differs from our last emitted markdown — even if
+      // the restored content matches an older fingerprint in recentEmittedMdRef!
+      const externalRevisionChanged =
+        !noteChanged &&
+        note.revision !== lastKnownRevisionRef.current &&
+        note.contentMd !== lastEmittedMdRef.current &&
+        !hasPendingSerializeRef.current
       const isRecentLocalEcho =
         !noteChanged &&
+        !externalRevisionChanged &&
         (note.contentMd === lastEmittedMdRef.current ||
           recentEmittedMdRef.current.has(fingerprintMarkdown(note.contentMd)) ||
           hasPendingSerializeRef.current)
       const externalMdChanged = !noteChanged && !isRecentLocalEcho
+      lastKnownRevisionRef.current = note.revision
       if (noteChanged || externalMdChanged) {
         if (serializeTimerRef.current) {
           clearTimeout(serializeTimerRef.current)
@@ -1169,7 +1305,7 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
           syncingExternalRef.current = false
         }
       }
-    }, [editor, note.id, note.contentMd, note.isDeleted])
+    }, [editor, note.id, note.contentMd, note.revision, note.isDeleted])
 
     const resolveHeadingDomElements = useCallback((): HTMLElement[] => {
       const ed = editorRef.current
@@ -1190,6 +1326,67 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       ).filter((el) => Boolean(el.textContent?.trim()))
     }, [])
 
+    const rebuildHeadingOffsetCache = useCallback(() => {
+      const wrapEl = editorWrapRef.current
+      if (!wrapEl) {
+        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        return
+      }
+      const allHeadings = resolveHeadingDomElements()
+      if (allHeadings.length === 0) {
+        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        return
+      }
+      const wrapRectTop = wrapEl.getBoundingClientRect().top
+      const scrollTop = wrapEl.scrollTop
+      const formatRowH = wrapEl.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
+      const offsets: number[] = new Array(allHeadings.length)
+      for (let i = 0; i < allHeadings.length; i++) {
+        offsets[i] = allHeadings[i].getBoundingClientRect().top - wrapRectTop + scrollTop
+      }
+      cachedHeadingOffsetsRef.current = { offsets, formatRowH }
+    }, [resolveHeadingDomElements])
+    rebuildHeadingOffsetCacheRef.current = rebuildHeadingOffsetCache
+
+    const updateActiveHeadingFromScroll = useCallback((forceActiveSync = false) => {
+      const wrapEl = editorWrapRef.current
+      if (!wrapEl || !trackActiveHeadingRef.current || !onActiveHeadingChangeRef.current) return
+      if (!forceActiveSync && performance.now() < scrollSpyLockUntilRef.current) return
+
+      const { offsets, formatRowH } = cachedHeadingOffsetsRef.current
+      if (offsets.length === 0) {
+        if (forceActiveSync || lastActiveHeadingIdxRef.current !== -1) {
+          lastActiveHeadingIdxRef.current = -1
+          onActiveHeadingChangeRef.current(-1)
+        }
+        return
+      }
+      const scrollTop = wrapEl.scrollTop
+      const atBottom = scrollTop + wrapEl.clientHeight >= wrapEl.scrollHeight - 4
+      let activeIdx = 0
+      if (atBottom && scrollTop > 0) {
+        activeIdx = offsets.length - 1
+      } else {
+        // O(log H) binary search over cached heading offsets — ZERO doc walk & ZERO getBoundingClientRect per scroll frame!
+        const threshold = scrollTop + formatRowH + 84
+        let lo = 0
+        let hi = offsets.length - 1
+        while (lo <= hi) {
+          const mid = (lo + hi) >>> 1
+          if (offsets[mid] <= threshold) {
+            activeIdx = mid
+            lo = mid + 1
+          } else {
+            hi = mid - 1
+          }
+        }
+      }
+      if (forceActiveSync || lastActiveHeadingIdxRef.current !== activeIdx) {
+        lastActiveHeadingIdxRef.current = activeIdx
+        onActiveHeadingChangeRef.current(activeIdx)
+      }
+    }, [])
+
     const syncLiveOutlineAndActiveHeading = useCallback(
       (forceActiveSync = false) => {
         const ed = editorRef.current
@@ -1204,55 +1401,39 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
             onHeadingsChangeRef.current(noteId, headings)
           }
         }
-        if (!trackActiveHeadingRef.current || !onActiveHeadingChangeRef.current) return
-        if (!forceActiveSync && performance.now() < scrollSpyLockUntilRef.current) return
-
-        const allHeadings = resolveHeadingDomElements()
-        if (allHeadings.length === 0) {
-          if (forceActiveSync || lastActiveHeadingIdxRef.current !== -1) {
-            lastActiveHeadingIdxRef.current = -1
-            onActiveHeadingChangeRef.current(-1)
-          }
-          return
-        }
-        const formatRowH = wrapEl.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
-        const wrapTop = wrapEl.getBoundingClientRect().top + formatRowH + 84
-        const atBottom = wrapEl.scrollTop + wrapEl.clientHeight >= wrapEl.scrollHeight - 4
-        let activeIdx = 0
-        if (atBottom && wrapEl.scrollTop > 0) {
-          activeIdx = allHeadings.length - 1
-        } else {
-          for (let i = 0; i < allHeadings.length; i++) {
-            if (allHeadings[i].getBoundingClientRect().top <= wrapTop) {
-              activeIdx = i
-            } else {
-              break
-            }
-          }
-        }
-        if (forceActiveSync || lastActiveHeadingIdxRef.current !== activeIdx) {
-          lastActiveHeadingIdxRef.current = activeIdx
-          onActiveHeadingChangeRef.current(activeIdx)
-        }
+        rebuildHeadingOffsetCache()
+        updateActiveHeadingFromScroll(forceActiveSync)
       },
-      [resolveHeadingDomElements]
+      [rebuildHeadingOffsetCache, updateActiveHeadingFromScroll]
     )
 
-    // Immediately sync live headings & active section when Outline opens or note switches
+    // Immediately sync live headings & active section when Outline opens, note switches, or viewport resizes
     useEffect(() => {
       if (!trackActiveHeading || !editor || editor.isDestroyed) return
+      const wrapEl = editorWrapRef.current
       const raf = requestAnimationFrame(() => {
         syncLiveOutlineAndActiveHeading(true)
       })
-      return () => cancelAnimationFrame(raf)
-    }, [trackActiveHeading, editor, note.id, syncLiveOutlineAndActiveHeading])
+      const ro = wrapEl
+        ? new ResizeObserver(() => {
+            rebuildHeadingOffsetCache()
+            updateActiveHeadingFromScroll(false)
+          })
+        : null
+      if (wrapEl && ro) ro.observe(wrapEl)
+      return () => {
+        cancelAnimationFrame(raf)
+        ro?.disconnect()
+      }
+    }, [trackActiveHeading, editor, note.id, syncLiveOutlineAndActiveHeading, rebuildHeadingOffsetCache, updateActiveHeadingFromScroll])
 
-    // Zero-overhead scroll handler: only runs heading/table tracking via rAF when actually visible!
+    // Zero-overhead scroll handler: hides floating table toolbar during scroll (zero 120fps React re-renders!)
+    // and uses O(log H) cached offset binary search for outline scroll-spy!
     useEffect(() => {
       const wrap = editorWrapRef.current
       if (!wrap) return
-      let tableRaf: number | null = null
       let headingRaf: number | null = null
+      let tableRestoreTimer: number | null = null
       const unlockScrollSpy = () => {
         scrollSpyLockUntilRef.current = 0
       }
@@ -1261,35 +1442,57 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         if (slashMenuRef.current !== null) setSlashMenu(null)
         if (wikiMenuRef.current !== null) setWikiMenu(null)
         if (linkPopoverRef.current !== null) setLinkPopover(null)
-        if (tableToolbarPosRef.current !== null && tableRaf === null) {
-          tableRaf = requestAnimationFrame(() => {
-            tableRaf = null
+        if (tableToolbarPosRef.current !== null || activeTableElRef.current !== null) {
+          if (tableToolbarElRef.current) {
+            tableToolbarElRef.current.style.opacity = '0'
+            tableToolbarElRef.current.style.pointerEvents = 'none'
+          }
+          if (tableRestoreTimer !== null) window.clearTimeout(tableRestoreTimer)
+          tableRestoreTimer = window.setTimeout(() => {
+            tableRestoreTimer = null
             const nextPos = computeTableToolbarPos()
             if (!samePoint(tableToolbarPosRef.current, nextPos)) {
               setTableToolbarPos(nextPos)
             }
-          })
+            if (tableToolbarElRef.current && nextPos) {
+              tableToolbarElRef.current.style.opacity = '1'
+              tableToolbarElRef.current.style.pointerEvents = 'auto'
+            }
+          }, 120)
         }
         if (trackActiveHeadingRef.current && onActiveHeadingChangeRef.current && headingRaf === null) {
           headingRaf = requestAnimationFrame(() => {
             headingRaf = null
-            syncLiveOutlineAndActiveHeading(false)
+            updateActiveHeadingFromScroll(false)
           })
         }
       }
+      const ro = new ResizeObserver(() => {
+        if (activeTableElRef.current === null && tableToolbarPosRef.current === null) return
+        const nextPos = computeTableToolbarPos()
+        if (!samePoint(tableToolbarPosRef.current, nextPos)) {
+          setTableToolbarPos(nextPos)
+        }
+      })
+      ro.observe(wrap)
       wrap.addEventListener('scroll', onScroll, { passive: true })
       wrap.addEventListener('wheel', unlockScrollSpy, { passive: true })
       wrap.addEventListener('touchstart', unlockScrollSpy, { passive: true })
       wrap.addEventListener('pointerdown', unlockScrollSpy, { passive: true })
       return () => {
-        if (tableRaf !== null) cancelAnimationFrame(tableRaf)
+        ro.disconnect()
+        if (tableRestoreTimer !== null) window.clearTimeout(tableRestoreTimer)
         if (headingRaf !== null) cancelAnimationFrame(headingRaf)
+        if (outlineUpdateTimerRef.current) {
+          clearTimeout(outlineUpdateTimerRef.current)
+          outlineUpdateTimerRef.current = null
+        }
         wrap.removeEventListener('scroll', onScroll)
         wrap.removeEventListener('wheel', unlockScrollSpy)
         wrap.removeEventListener('touchstart', unlockScrollSpy)
         wrap.removeEventListener('pointerdown', unlockScrollSpy)
       }
-    }, [computeTableToolbarPos, syncLiveOutlineAndActiveHeading])
+    }, [computeTableToolbarPos, updateActiveHeadingFromScroll])
 
     // Dismiss SlashMenu, WikiMenu & LinkPopover on outside click / Escape
     useEffect(() => {
@@ -1464,7 +1667,15 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       if (!findOpen) return
       const onEsc = (e: KeyboardEvent) => {
         if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229 || e.defaultPrevented) return
-        if (document.querySelector('[aria-modal="true"]:not([inert])')) return
+        if (
+          hasOpenPortalMenu() ||
+          slashMenuRef.current ||
+          wikiMenuRef.current ||
+          linkPopoverRef.current ||
+          document.querySelector('[aria-modal="true"]:not([inert])')
+        ) {
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
         closeFind()
@@ -1846,6 +2057,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         setLinkPopover({
           x: Math.max(170, Math.min(window.innerWidth - 170, coords.left)),
           y: coords.bottom + 10,
+          anchorTop: coords.top,
+          anchorBottom: coords.bottom,
           href: existingHref,
           editing: true,
           pos: editor.state.selection.from
@@ -1890,22 +2103,6 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
             lang
               ? focusChain()?.setCodeBlock({ language: lang }).run()
               : focusChain()?.setCodeBlock().run(),
-          insertTable: (rows = 3, cols = 3) => {
-            if (!editor) return
-            if (editor.isActive('table')) {
-              const { $from } = editor.state.selection
-              for (let d = $from.depth; d > 0; d--) {
-                if ($from.node(d).type.name === 'table') {
-                  focusChain()
-                    ?.setTextSelection($from.after(d))
-                    .insertTable({ rows, cols, withHeaderRow: true })
-                    .run()
-                  return
-                }
-              }
-            }
-            focusChain()?.insertTable({ rows, cols, withHeaderRow: true }).run()
-          },
           insertMarkdownBlock: (md) => {
             if (!editor) return
             const html = markdownToTiptapHtml(md)
@@ -2073,6 +2270,58 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
         ? Math.min(wikiMenu.activeIdx, filteredWikiItems.length - 1)
         : 0
 
+    // Measure actual WikiLinkMenu dimensions before paint so it flips cleanly above caret & keeps active item visible
+    useLayoutEffect(() => {
+      const el = wikiMenuElRef.current
+      if (!wikiMenu || !el) return
+      const margin = 8
+      const width = el.offsetWidth || 288
+      const height = el.offsetHeight || 220
+      const left = Math.round(Math.max(margin, Math.min(wikiMenu.x, window.innerWidth - width - margin)))
+      let top: number
+      if (wikiMenu.anchorTop !== undefined && wikiMenu.anchorBottom !== undefined) {
+        const spaceBelow = window.innerHeight - wikiMenu.anchorBottom - margin
+        const spaceAbove = wikiMenu.anchorTop - margin
+        if (spaceBelow >= height + 6 || spaceBelow >= spaceAbove) {
+          top = Math.min(window.innerHeight - height - margin, wikiMenu.anchorBottom + 6)
+        } else {
+          top = Math.max(margin, wikiMenu.anchorTop - height - 6)
+        }
+      } else {
+        top = Math.max(margin, Math.min(wikiMenu.y, window.innerHeight - height - margin))
+      }
+      el.style.left = `${left}px`
+      el.style.top = `${Math.round(Math.max(margin, top))}px`
+      el.style.visibility = 'visible'
+      el.querySelector<HTMLElement>('[data-wiki-active="true"]')?.scrollIntoView({ block: 'nearest' })
+    }, [wikiMenu, filteredWikiItems.length, clampedWikiIdx])
+
+    // Measure actual LinkPopover dimensions before paint so it never clips off edges or covers the link
+    useLayoutEffect(() => {
+      const el = linkPopoverElRef.current
+      if (!linkPopover || !el) return
+      const margin = 12
+      const width = el.offsetWidth || 320
+      const height = el.offsetHeight || 44
+      const half = width / 2
+      const left = Math.round(
+        Math.max(half + margin, Math.min(linkPopover.x, window.innerWidth - half - margin))
+      )
+      let top: number
+      if (linkPopover.anchorTop !== undefined && linkPopover.anchorBottom !== undefined) {
+        if (linkPopover.anchorBottom + height + margin > window.innerHeight && linkPopover.anchorTop - height - 8 >= margin) {
+          top = linkPopover.anchorTop - height - 8
+        } else {
+          top = Math.min(window.innerHeight - height - margin, linkPopover.anchorBottom + 8)
+        }
+      } else {
+        top = Math.max(margin, Math.min(linkPopover.y, window.innerHeight - height - margin))
+      }
+      el.style.left = `${left}px`
+      el.style.top = `${Math.round(Math.max(margin, top))}px`
+      el.style.visibility = 'visible'
+    }, [linkPopover])
+
     return (
       <EditorThemeContext.Provider value={isDark}>
         <div
@@ -2126,13 +2375,10 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
             pointerDownInfoRef.current = null
             if (!editor || note.isDeleted) return
 
-            // CRITICAL: Never collapse a finished drag selection when mouseup lands in padding/margins!
-            if (!editor.state.selection.empty) return
-            const domSel = window.getSelection()
-            if (domSel && !domSel.isCollapsed) return
-            if (down) {
-              if (!down.startedInEmptySpace) return
-              if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return
+            // Only fire when a clean click (<= 4px movement) both started AND ended in trailing empty space.
+            // This preserves drag selections ending in margins while allowing clicks below trailing atom blocks or active selections.
+            if (!down || !down.startedInEmptySpace || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) {
+              return
             }
 
             const target = e.target as HTMLElement | null
@@ -2148,6 +2394,7 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
               }
             }
           }}
+          data-has-format-bar={Boolean(toolbar)}
           className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
@@ -2368,11 +2615,13 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
             editor &&
             createPortal(
               <div
+                ref={tableToolbarElRef}
                 role="group"
                 aria-label="表格操作"
                 style={{
-                  left: tableToolbarPos.x,
-                  top: tableToolbarPos.y,
+                  left: 0,
+                  top: 0,
+                  transform: `translate3d(${Math.round(tableToolbarPos.x)}px, ${Math.round(tableToolbarPos.y)}px, 0) translateX(-50%)`,
                   maxWidth: `min(${TABLE_TOOLBAR_MAX_WIDTH}px, calc(100vw - 24px))`
                 }}
                 onMouseDown={(e) => {
@@ -2380,7 +2629,7 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="fixed z-editor-popover flex w-max -translate-x-1/2 flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-separator-strong px-1.5 py-1 text-caption select-none mv-glass mv-animate-in"
+                className="fixed z-editor-popover flex w-max flex-wrap items-center gap-x-1.5 gap-y-1 rounded-lg border border-separator-strong px-1.5 py-1 text-caption select-none mv-glass mv-animate-in"
               >
                 <Button variant="secondary" size="xs" onClick={openTableEditor} icon={<TableIcon strokeWidth={1.75} />}>
                   编辑表格
@@ -2434,14 +2683,15 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                 ref={wikiMenuElRef}
                 style={{
                   left: `${Math.max(8, Math.min(wikiMenu.x, window.innerWidth - 296))}px`,
-                  top: `${Math.max(8, Math.min(wikiMenu.y, window.innerHeight - 296))}px`
+                  top: `${Math.max(8, Math.min(wikiMenu.y, window.innerHeight - 296))}px`,
+                  visibility: 'hidden'
                 }}
                 onMouseDown={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className="mv-wiki-menu fixed z-editor-popover w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
+                className="mv-wiki-menu mv-thin-scroll fixed z-editor-popover w-72 max-h-72 overflow-y-auto rounded-xl mv-glass border border-separator-strong p-1.5 mv-animate-in"
               >
                 <div className="px-2 py-1 text-caption font-medium text-secondary flex items-center justify-between">
                   <span className="inline-flex items-center gap-1">
@@ -2454,6 +2704,7 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                   const isActive = idx === clampedWikiIdx
                   return (
                     <button data-composite-row
+                      data-wiki-active={isActive || undefined}
                       key={item.id ?? `new-${item.title}`}
                       type="button"
                       onMouseEnter={() =>
@@ -2500,7 +2751,8 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                 style={{
                   left: `${Math.max(168, Math.min(linkPopover.x, window.innerWidth - 168))}px`,
                   top: `${Math.max(8, Math.min(linkPopover.y, window.innerHeight - 60))}px`,
-                  transform: 'translateX(-50%)'
+                  transform: 'translateX(-50%)',
+                  visibility: 'hidden'
                 }}
                 className="mv-link-popover fixed z-editor-popover px-2.5 py-2 rounded-xl mv-glass border border-separator-strong flex items-center gap-1.5 mv-animate-in"
               >
@@ -2535,7 +2787,10 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
                     <IconButton size="sm"
                       type="button"
                       label="取消"
-                      onClick={() => setLinkPopover(null)}
+                      onClick={() => {
+                        setLinkPopover(null)
+                        focusViewWithoutScroll(editor?.view)
+                      }}
                     >
                       <X className="w-3.5 h-3.5" strokeWidth={1.75} />
                     </IconButton>
@@ -2697,5 +2952,5 @@ const recentEmittedMdRef = useRef<Set<string>>(new Set([fingerprintMarkdown(note
       </EditorThemeContext.Provider>
     )
   }
-)
+))
 RichMarkdownEditor.displayName = 'RichMarkdownEditor'

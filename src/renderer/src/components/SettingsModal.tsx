@@ -1,5 +1,5 @@
 import { CloseButton } from '../ui'
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   GitBranch,
   Database,
@@ -26,8 +26,7 @@ import {
   BellRing,
   FolderOpen,
   PenLine,
-  Keyboard,
-  X
+  Keyboard
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -52,7 +51,6 @@ import { ShortcutList } from './ShortcutSheet'
 import { formatBytes, formatDateTime } from '../utils/format'
 import {
   Button,
-  IconButton,
   DropdownSelect,
   SatinCollapse,
   SegmentedControl,
@@ -60,7 +58,6 @@ import {
   Sheet,
   Switch,
   TextField,
-  Tooltip,
   useConfirm
 } from '../ui'
 
@@ -135,40 +132,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiModelsNote, setAiModelsNote] = useState<{ ok: boolean; msg: string } | null>(null)
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
 
+  const loadSeqRef = useRef(0)
+
   const loadAll = async () => {
-    const [g, s, l, b, ai, np, mem] = await Promise.all([
+    const seq = ++loadSeqRef.current
+    // Fast config IPCs resolve immediately so Sync/AI/Notifications tabs render without waiting for disk scans
+    const fastPromise = Promise.all([
       window.api.getGitConfig(),
+      window.api.getAiConfig(),
+      window.api.getNotificationPrefs().catch(() => null)
+    ]).then(([g, ai, np]) => {
+      if (loadSeqRef.current !== seq) return
+      setGitCfg(g)
+      setAiCfg(ai)
+      if (np) setNotifPrefs(np)
+      setTokenInput('')
+      setClearToken(false)
+      setAiKeyInput('')
+      setClearAiKey(false)
+    })
+
+    // Heavier disk/process stats load concurrently in the background
+    const statsPromise = Promise.all([
       window.api.getVaultStats(),
       window.api.listSyncLogs(),
       window.api.listLocalBackups(),
-      window.api.getAiConfig(),
-      window.api.getNotificationPrefs().catch(() => null),
       window.api.getMemoryStats().catch(() => null)
-    ])
-    setGitCfg(g)
-    setStats(s)
-    setLogs(l)
-    setBackups(b)
-    setAiCfg(ai)
-    if (np) setNotifPrefs(np)
-    if (mem) setMemoryStats(mem)
-    setTokenInput('')
-    setClearToken(false)
-    setAiKeyInput('')
-    setClearAiKey(false)
+    ]).then(([s, l, b, mem]) => {
+      if (loadSeqRef.current !== seq) return
+      setStats(s)
+      setLogs(l)
+      setBackups(b)
+      if (mem) setMemoryStats(mem)
+    })
+
+    await Promise.all([fastPromise, statsPromise])
   }
 
-  useEffect(() => {
-    if (open) {
-      setTab(initialTab)
-      if (expandSyncLogs) setAdvancedOpen(true)
-      setTestResult(null)
-      setAiTestResult(null)
-      setAiModels([])
-      setAiModelsNote(null)
-      void loadAll()
-    }
+  useLayoutEffect(() => {
+    if (!open) return
+    setTab(initialTab)
+    if (expandSyncLogs) setAdvancedOpen(true)
+    setTestResult(null)
+    setAiTestResult(null)
+    setAiModels([])
+    setAiModelsNote(null)
   }, [open, initialTab, expandSyncLogs])
+
+  useEffect(() => {
+    if (!open) {
+      loadSeqRef.current++
+      return
+    }
+    void loadAll()
+  }, [open])
 
   const patchNotifPrefs = async (patch: Partial<NotificationPreferences>) => {
     if (!notifPrefs) return
@@ -562,30 +579,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               const Icon = item.icon
               const active = tab === item.id
               return (
-                <Tooltip key={item.id} label={item.label} side="right">
-                  <button data-composite-row
-                    type="button"
-                    aria-label={item.label}
-                    aria-current={active ? 'page' : undefined}
-                    onClick={() => {
-                      setTab(item.id)
-                      if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
-                        void loadAll()
-                      }
-                    }}
-                    className={`mv-keyboard-focus w-full h-8 px-0 sm:px-2.5 rounded-lg flex items-center justify-center sm:justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
-                      active
-                        ? 'bg-accent-soft text-accent font-medium'
-                        : 'text-secondary hover:bg-subtle hover:text-primary'
-                    }`}
-                  >
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
-                      strokeWidth={1.75}
-                    />
-                    <span className="hidden sm:inline truncate">{item.label}</span>
-                  </button>
-                </Tooltip>
+                <button
+                  key={item.id}
+                  data-composite-row
+                  type="button"
+                  aria-label={item.label}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={() => {
+                    setTab(item.id)
+                    if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
+                      void loadAll()
+                    }
+                  }}
+                  className={`mv-keyboard-focus w-full h-8 px-0 sm:px-2.5 rounded-lg flex items-center justify-center sm:justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
+                    active
+                      ? 'bg-accent-soft text-accent font-medium'
+                      : 'text-secondary hover:bg-subtle hover:text-primary'
+                  }`}
+                >
+                  <Icon
+                    className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
+                    strokeWidth={1.75}
+                  />
+                  <span className="hidden sm:inline truncate">{item.label}</span>
+                </button>
               )
             })}
           </div>
@@ -875,9 +892,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </Button>
                         {gitCfg.hasToken && !clearToken && (
                           <Button
-                            variant="plain"
+                            variant="danger"
                             size="sm"
-                            className="text-danger"
                             onClick={() => setClearToken(true)}
                           >
                             清除令牌
@@ -1763,8 +1779,8 @@ const SettingsRow: React.FC<{
   description?: string
   control: React.ReactNode
 }> = ({ label, description, control }) => (
-  <div className="min-h-[48px] px-4 py-3 flex items-center justify-between gap-4">
-    <div className="min-w-0">
+  <div className="min-h-[48px] px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div className="min-w-0 flex-1 basis-[200px]">
       <div className="text-body font-medium text-primary">{label}</div>
       {description && <div className="text-caption text-tertiary mt-0.5">{description}</div>}
     </div>

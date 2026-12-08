@@ -6,10 +6,14 @@ import { Tooltip } from './Tooltip'
 
 export function CloseButton({
   label = '关闭',
+  shortcut = 'Esc',
   ...props
-}: Omit<IconButtonProps, 'label' | 'children' | 'size' | 'danger'> & { label?: string }) {
+}: Omit<IconButtonProps, 'label' | 'children' | 'size' | 'danger' | 'shortcut'> & {
+  label?: string
+  shortcut?: string | false
+}) {
   return (
-    <IconButton label={label} shortcut="Esc" size="sm" {...props}>
+    <IconButton label={label} shortcut={shortcut === false ? undefined : shortcut} size="sm" {...props}>
       <Icon as={X} />
     </IconButton>
   )
@@ -59,7 +63,9 @@ export function FilterChip({
       aria-pressed={active}
       {...props}
       className={`mv-button h-6 px-2 rounded-sm inline-flex shrink-0 items-center gap-1 text-caption font-medium ${
-        active ? 'bg-accent-soft text-accent' : 'text-secondary hover:bg-subtle hover:text-primary'
+        active
+          ? 'bg-accent-soft text-accent hover:bg-accent/15'
+          : 'text-secondary hover:bg-subtle hover:text-primary'
       } ${className}`}
     >
       {children}
@@ -71,15 +77,22 @@ export function FilterChip({
 export function ToolbarGroup({
   children,
   separated = false,
-  className = ''
+  className = '',
+  separatorClassName = ''
 }: {
   children?: React.ReactNode
   separated?: boolean
   className?: string
+  separatorClassName?: string
 }) {
   return (
     <>
-      {separated && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-separator" />}
+      {separated && (
+        <span
+          aria-hidden="true"
+          className={`mx-1 h-4 w-px shrink-0 bg-separator ${separatorClassName}`}
+        />
+      )}
       {children && <div className={`flex items-center gap-0.5 ${className}`}>{children}</div>}
     </>
   )

@@ -1,11 +1,10 @@
 import { Checkbox } from '../ui'
 import { IconButton } from '../ui'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import {
   Bell,
   BellRing,
   CalendarDays,
-  Check,
   Clock,
   Flag,
   Pencil,
@@ -56,12 +55,15 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
 }) => {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [summary, setSummary] = useState<DailySummary | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [filter, setFilter] = useState<'pending' | 'done'>('pending')
   const [quickInput, setQuickInput] = useState('')
   const [ignoreNaturalTime, setIgnoreNaturalTime] = useState(false)
-  const [editorOpen, setEditorOpen] = useState(false)
+  const [editorOpen, setEditorOpen] = useState(() => Boolean(open && defaultLinkNote && activeNoteId))
   const [editingItem, setEditingItem] = useState<ReminderItem | null>(null)
-  const [prefillTitle, setPrefillTitle] = useState('')
+  const [prefillTitle, setPrefillTitle] = useState(() =>
+    open && defaultLinkNote && activeNoteId ? `跟进《${activeNoteTitle || '当前笔记'}》` : ''
+  )
 
   const refresh = useCallback(async () => {
     const [list, sum] = await Promise.all([
@@ -70,9 +72,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
     ])
     setReminders(list)
     setSummary(sum)
+    setLoaded(true)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       setEditorOpen(false)
       setEditingItem(null)
@@ -83,9 +86,13 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
       setPrefillTitle(`跟进《${activeNoteTitle || '当前笔记'}》`)
       setEditorOpen(true)
     }
+  }, [open, defaultLinkNote, activeNoteId, activeNoteTitle])
+
+  useEffect(() => {
+    if (!open) return
     void refresh()
     return window.api.onRemindersChanged(() => void refresh())
-  }, [open, defaultLinkNote, activeNoteId, activeNoteTitle, refresh])
+  }, [open, refresh])
 
   const filtered = useMemo(() => {
     return reminders.filter((r) => (filter === 'done' ? r.isDone : !r.isDone))
@@ -172,7 +179,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined
         }
         icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
-        size="md"
+        size="lg"
         headerExtra={
           <div className="flex items-center gap-1.5">
             <Button
@@ -211,9 +218,9 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </div>
         }
       >
-        <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1">
+        <div className="p-5 space-y-4 overflow-y-auto mv-thin-scroll flex-1 bg-list/60">
           {/* Elevated Apple Capture Card */}
-          <div className="rounded-xl bg-elevated shadow-card ring-1 ring-hairline focus-within:ring-2 focus-within:ring-accent/40 mv-sheen p-3 space-y-2 transition-[color,background-color,border-color,box-shadow,transform,opacity]">
+          <div className="rounded-xl bg-elevated shadow-card border border-separator focus-within:border-accent p-3 space-y-2 transition-[border-color,box-shadow]">
             <input
               value={quickInput}
               onChange={(e) => {
@@ -309,8 +316,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
           </div>
 
           {/* Reminders List */}
-          <div className="space-y-2">
-            {filtered.length === 0 ? (
+          <div className="space-y-2 min-h-[280px]">
+            {!loaded && filtered.length === 0 ? (
+              <div className="py-10 text-center text-footnote text-tertiary">正在加载提醒…</div>
+            ) : filtered.length === 0 ? (
               <div className="py-10 text-center text-footnote text-tertiary">
                 {filter === 'pending'
                   ? '暂无待办提醒，输入内容回车或点「新建提醒」即可设定'
@@ -328,8 +337,8 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                     key={item.id}
                     className={`group px-3.5 py-2.5 rounded-xl transition-[color,background-color,border-color,box-shadow,transform,opacity] flex items-start gap-2.5 ${
                       overdue
-                        ? 'bg-elevated border-l-[3px] border-l-danger shadow-card ring-1 ring-danger/20'
-                        : 'bg-elevated shadow-card ring-1 ring-hairline hover:ring-accent/40'
+                        ? 'bg-elevated border border-danger/30 border-l-[3px] border-l-danger shadow-card'
+                        : 'bg-elevated border border-separator hover:border-accent/40 shadow-card'
                     }`}
                   >
                     <Checkbox aria-label={item.isDone ? '标为未完成' : '标为已完成'} checked={item.isDone} onChange={() => void window.api.toggleReminderDone(item.id)} className="mt-0.5" />
@@ -434,7 +443,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                         </>
                       )}
                       {!item.isDone && (
-                        <IconButton size="sm"
+                        <IconButton size="xs"
                           type="button"
                           label="编辑提醒"
                           onClick={() => {
@@ -446,7 +455,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                           <Pencil className="w-3.5 h-3.5" strokeWidth={1.75} />
                         </IconButton>
                       )}
-                      <IconButton size="sm" danger
+                      <IconButton size="xs" danger
                         type="button"
                         label="删除提醒"
                         onClick={() => void window.api.deleteReminder(item.id)}

@@ -1,3 +1,7 @@
+/**
+ * Electron 主进程入口：窗口生命周期、托盘、全局快捷键与 IPC 路由调度。
+ * 作者：Mr. Tang
+ */
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
@@ -90,9 +94,9 @@ try {
   // ignore if V8 flag disallowed
 }
 
-// Cap Chromium HTTP disk cache to 50 MB and tighten V8 old-space GC ceiling to 512 MB so long-running sessions reclaim garbage early
+// Cap Chromium HTTP disk cache to 50 MB and give V8 768 MB old-space headroom so heavy editing/scrolling avoids major GC pauses
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024))
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=512')
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768')
 
 // Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) and HTML sanitizer
 // (sanitize-html + postcss) on demand so Electron main process startup stays fast and lean (~10-15 MB saved).
@@ -160,7 +164,15 @@ protocol.registerSchemesAsPrivileged([
 
 let mainWindow: BrowserWindow | null = null
 let widgetWindow: BrowserWindow | null = null
+let widgetReadyToShow = false
+let widgetContentPainted = false
+let widgetRevealed = false
+let widgetRevealFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let alertWindow: BrowserWindow | null = null
+let alertReadyToShow = false
+let alertContentPainted = false
+let alertRevealed = false
+let alertRevealFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
@@ -213,6 +225,10 @@ interface StandalonePluginWindowEntry {
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   spaceRestoreTimer: ReturnType<typeof setTimeout> | null
+  readyToShow: boolean
+  contentPainted: boolean
+  revealed: boolean
+  revealFallbackTimer: ReturnType<typeof setTimeout> | null
 }
 
 const MAX_STANDALONE_PLUGIN_WINDOWS = 3
@@ -412,10 +428,34 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.lastFocusedAt = Date.now()
 }
 
+function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry, force = false): void {
+  if (entry.revealed || entry.win.isDestroyed()) return
+  if (!force && (!entry.readyToShow || !entry.contentPainted)) return
+  entry.revealed = true
+  if (entry.revealFallbackTimer) {
+    clearTimeout(entry.revealFallbackTimer)
+    entry.revealFallbackTimer = null
+  }
+  showStandalonePluginWindowOnActiveSpace(entry, false)
+  if (entry.pendingEditPayload) {
+    const payload = entry.pendingEditPayload
+    entry.pendingEditPayload = null
+    setTimeout(() => {
+      if (!entry.win.isDestroyed()) {
+        entry.win.webContents.send('screenshot:edit-in-workbench', payload)
+      }
+    }, 60)
+  }
+}
+
 function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   if (entry.spaceRestoreTimer) {
     clearTimeout(entry.spaceRestoreTimer)
     entry.spaceRestoreTimer = null
+  }
+  if (entry.revealFallbackTimer) {
+    clearTimeout(entry.revealFallbackTimer)
+    entry.revealFallbackTimer = null
   }
   for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
     if (val === entry) standalonePluginWindows.delete(key)
@@ -509,9 +549,11 @@ function openStandalonePluginWindow(
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && !existing.win.isDestroyed()) {
     existing.openedFromBackground = openedFromBackground
-    showStandalonePluginWindowOnActiveSpace(existing, true)
+    if (existing.revealed) {
+      showStandalonePluginWindowOnActiveSpace(existing, true)
+    }
     if (options?.editPayload) {
-      if (existing.win.webContents.isLoading()) {
+      if (existing.win.webContents.isLoading() || !existing.revealed) {
         existing.pendingEditPayload = options.editPayload
       } else {
         existing.win.webContents.send('screenshot:edit-in-workbench', options.editPayload)
@@ -532,7 +574,10 @@ function openStandalonePluginWindow(
   }
 
   const label = resolveStandalonePluginLabel(pluginId)
-  const isDark = nativeTheme.shouldUseDarkColors
+  const configuredTheme = configStore.getAppConfig().theme
+  const isDark =
+    configuredTheme === 'dark' ||
+    (configuredTheme === 'system' && nativeTheme.shouldUseDarkColors)
   const isMac = process.platform === 'darwin'
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
@@ -571,7 +616,7 @@ function openStandalonePluginWindow(
     hasShadow: true,
     acceptFirstMouse: true,
     title: `${label} — MarkVault`,
-    backgroundColor: isDark ? '#1c1d21' : '#ffffff',
+    backgroundColor: isDark ? '#152536' : '#fcfdff',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
@@ -593,7 +638,11 @@ function openStandalonePluginWindow(
     openedFromBackground,
     lastFocusedAt: Date.now(),
     pendingEditPayload: options?.editPayload ?? null,
-    spaceRestoreTimer: null
+    spaceRestoreTimer: null,
+    readyToShow: false,
+    contentPainted: false,
+    revealed: false,
+    revealFallbackTimer: null
   }
   standalonePluginWindows.set(pluginId, entry)
 
@@ -611,6 +660,10 @@ function openStandalonePluginWindow(
       clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
     }
+    if (entry.revealFallbackTimer) {
+      clearTimeout(entry.revealFallbackTimer)
+      entry.revealFallbackTimer = null
+    }
     for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
       if (val === entry) standalonePluginWindows.delete(key)
     }
@@ -624,20 +677,21 @@ function openStandalonePluginWindow(
   win.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
     console.error('[StandalonePluginWindow] failed to load:', errorCode, errorDesc)
     if (!win.isDestroyed()) {
-      showStandalonePluginWindowOnActiveSpace(entry, false)
+      revealStandalonePluginWindowIfReady(entry, true)
     }
   })
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
-    showStandalonePluginWindowOnActiveSpace(entry, false)
-    if (entry.pendingEditPayload) {
-      const payload = entry.pendingEditPayload
-      entry.pendingEditPayload = null
-      setTimeout(() => {
-        if (!win.isDestroyed()) {
-          win.webContents.send('screenshot:edit-in-workbench', payload)
-        }
-      }, 100)
+    entry.readyToShow = true
+    if (entry.contentPainted) {
+      revealStandalonePluginWindowIfReady(entry)
+    } else if (!entry.revealFallbackTimer) {
+      // Wait for React Suspense + plugin view first painted frame (plugin-window:ready)
+      // so the window frame never flashes empty before plugin content renders.
+      entry.revealFallbackTimer = setTimeout(() => {
+        entry.revealFallbackTimer = null
+        revealStandalonePluginWindowIfReady(entry, true)
+      }, 700)
     }
   })
 
@@ -832,6 +886,18 @@ function openOrUpdateFloatingAlertWindow(): void {
   const x = Math.round(wa.x + wa.width - width - 16)
   const y = Math.round(wa.y + 14)
 
+  const configuredAlertTheme = configStore.getAppConfig().theme
+  const alertDark =
+    configuredAlertTheme === 'dark' ||
+    (configuredAlertTheme === 'system' && nativeTheme.shouldUseDarkColors)
+  alertReadyToShow = false
+  alertContentPainted = false
+  alertRevealed = false
+  if (alertRevealFallbackTimer) {
+    clearTimeout(alertRevealFallbackTimer)
+    alertRevealFallbackTimer = null
+  }
+
   alertWindow = new BrowserWindow({
     x,
     y,
@@ -848,11 +914,7 @@ function openOrUpdateFloatingAlertWindow(): void {
     hasShadow: true,
     alwaysOnTop: true,
     title: 'MarkVault 提醒通知',
-    backgroundColor: isMac
-      ? '#00000000'
-      : nativeTheme.shouldUseDarkColors
-        ? '#2c3240'
-        : '#ffffff',
+    backgroundColor: isMac ? '#00000000' : alertDark ? '#1b2e42' : '#ffffff',
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
@@ -877,12 +939,38 @@ function openOrUpdateFloatingAlertWindow(): void {
     alertWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   }
 
+  const revealAlertIfReady = (force = false) => {
+    if (alertRevealed || !alertWindow || alertWindow.isDestroyed()) return
+    if (!force && (!alertReadyToShow || !alertContentPainted)) return
+    alertRevealed = true
+    if (alertRevealFallbackTimer) {
+      clearTimeout(alertRevealFallbackTimer)
+      alertRevealFallbackTimer = null
+    }
+    alertWindow.showInactive()
+  }
+
   alertWindow.once('ready-to-show', () => {
     if (!alertWindow || alertWindow.isDestroyed()) return
+    alertReadyToShow = true
     alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
-    alertWindow.showInactive()
+    if (alertContentPainted) {
+      revealAlertIfReady()
+    } else if (!alertRevealFallbackTimer) {
+      alertRevealFallbackTimer = setTimeout(() => {
+        alertRevealFallbackTimer = null
+        revealAlertIfReady(true)
+      }, 500)
+    }
   })
   alertWindow.on('closed', () => {
+    if (alertRevealFallbackTimer) {
+      clearTimeout(alertRevealFallbackTimer)
+      alertRevealFallbackTimer = null
+    }
+    alertReadyToShow = false
+    alertContentPainted = false
+    alertRevealed = false
     alertWindow = null
     floatingAlertQueue = []
   })
@@ -893,7 +981,7 @@ function openOrUpdateFloatingAlertWindow(): void {
   alertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
   const baseEntry = rendererEntryUrl.split('#', 1)[0]
-  void alertWindow.loadURL(`${baseEntry}#alert`)
+  void alertWindow.loadURL(`${baseEntry}#alert?theme=${alertDark ? 'dark' : 'light'}`)
 }
 
 function dismissFloatingAlert(alertId?: string): FloatingAlertPayload[] {
@@ -1571,6 +1659,24 @@ function clampWidgetPosition(
   }
 }
 
+function revealWidgetWindowIfReady(force = false): void {
+  if (widgetRevealed || !widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
+  if (!force && (!widgetReadyToShow || !widgetContentPainted)) return
+  widgetRevealed = true
+  if (widgetRevealFallbackTimer) {
+    clearTimeout(widgetRevealFallbackTimer)
+    widgetRevealFallbackTimer = null
+  }
+  widgetWindow.show()
+  widgetWindow.moveTop()
+  widgetWindow.focus()
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true })
+  }
+  refreshTrayMenu()
+  broadcastWidgetState()
+}
+
 function beginWidgetTransitionGuard(): void {
   widgetTransitioning = true
   if (widgetTransitionTimer) clearTimeout(widgetTransitionTimer)
@@ -1601,7 +1707,12 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       configStore.updateWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
     }
     if (process.platform === 'darwin') {
-      if (app.isHidden()) app.show()
+      if (app.isHidden()) {
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+          mainWindow.hide()
+        }
+        app.show()
+      }
       const keepTop = configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray
       widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
       widgetWindow.setVisibleOnAllWorkspaces(true, {
@@ -1665,7 +1776,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     ...(isMac
       ? {
           vibrancy: 'under-window' as const,
-          visualEffectState: 'active' as const,
+          visualEffectState: 'followWindow' as const,
           roundedCorners: true
         }
       : {}),
@@ -1682,7 +1793,12 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     widgetWindow.setMenu(null)
   }
   if (isMac) {
-    if (app.isHidden()) app.show()
+    if (app.isHidden()) {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+        mainWindow.hide()
+      }
+      app.show()
+    }
     const keepTop = saved.alwaysOnTop || widgetAnchoredToTray
     widgetWindow.setAlwaysOnTop(keepTop, keepTop ? 'pop-up-menu' : 'normal')
     widgetWindow.setVisibleOnAllWorkspaces(true, {
@@ -1717,18 +1833,27 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     }, 250)
   }
 
+  widgetReadyToShow = false
+  widgetContentPainted = false
+  widgetRevealed = false
+  if (widgetRevealFallbackTimer) {
+    clearTimeout(widgetRevealFallbackTimer)
+    widgetRevealFallbackTimer = null
+  }
+
   widgetWindow.on('moved', () => persistBoundsDebounced(true))
   widgetWindow.on('resized', () => persistBoundsDebounced(false))
   widgetWindow.once('ready-to-show', () => {
-    if (!widgetRequestedVisible) return
-    widgetWindow?.show()
-    widgetWindow?.moveTop()
-    widgetWindow?.focus()
-    if (process.platform === 'darwin') {
-      app.focus({ steal: true })
+    if (!widgetRequestedVisible || !widgetWindow || widgetWindow.isDestroyed()) return
+    widgetReadyToShow = true
+    if (widgetContentPainted) {
+      revealWidgetWindowIfReady()
+    } else if (!widgetRevealFallbackTimer) {
+      widgetRevealFallbackTimer = setTimeout(() => {
+        widgetRevealFallbackTimer = null
+        revealWidgetWindowIfReady(true)
+      }, 600)
     }
-    refreshTrayMenu()
-    broadcastWidgetState()
   })
   widgetWindow.on('blur', () => {
     if (widgetRequestedVisible && widgetAnchoredToTray && !configStore.getWidgetBounds().alwaysOnTop && configStore.getWidgetBounds().autoHide && !widgetTransitioning) closeWidgetWindow()
@@ -1740,6 +1865,13 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   })
   widgetWindow.on('closed', () => {
     widgetRequestedVisible = false
+    widgetReadyToShow = false
+    widgetContentPainted = false
+    widgetRevealed = false
+    if (widgetRevealFallbackTimer) {
+      clearTimeout(widgetRevealFallbackTimer)
+      widgetRevealFallbackTimer = null
+    }
     if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
     if (widgetSaveBoundsTimer) {
       clearTimeout(widgetSaveBoundsTimer)
@@ -1943,6 +2075,8 @@ function setWidgetCompact(
 
   beginWidgetTransitionGuard()
   widgetCompact = compact
+  // Notify renderer of compact transition BEFORE OS bounds change so layout switches without squishing
+  broadcastWidgetState()
 
   if (compact) {
     widgetWindow.setResizable(false)
@@ -2008,14 +2142,6 @@ function setWidgetAlwaysOnTop(pinned: boolean): WidgetState {
   return broadcastWidgetState()
 }
 
-function setTrayFocusBadge(text: string): boolean {
-  const clean = String(text || '').trim().slice(0, 10)
-  if (clean === trayFocusBadgeText) return true
-  trayFocusBadgeText = clean
-  updateTrayTitle()
-  return true
-}
-
 function requireDb(): VaultDatabase {
   if (!activeDb) {
     throw new Error('尚未打开笔记仓库，请先创建、打开或从 Git 恢复一个仓库文件夹')
@@ -2023,7 +2149,44 @@ function requireDb(): VaultDatabase {
   return activeDb
 }
 
-function closeActiveVault(): void {
+let vaultLifecyclePromise: Promise<void> = Promise.resolve()
+
+function showOpenDialogSafe(
+  sender: Electron.WebContents | undefined,
+  options: Electron.OpenDialogOptions
+): Promise<Electron.OpenDialogReturnValue> {
+  const fromSender = sender && !sender.isDestroyed() ? BrowserWindow.fromWebContents(sender) : null
+  const parent =
+    fromSender && !fromSender.isDestroyed()
+      ? fromSender
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : null
+  return parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options)
+}
+
+function showSaveDialogSafe(
+  sender: Electron.WebContents | undefined,
+  options: Electron.SaveDialogOptions
+): Promise<Electron.SaveDialogReturnValue> {
+  const fromSender = sender && !sender.isDestroyed() ? BrowserWindow.fromWebContents(sender) : null
+  const parent =
+    fromSender && !fromSender.isDestroyed()
+      ? fromSender
+      : mainWindow && !mainWindow.isDestroyed()
+        ? mainWindow
+        : null
+  return parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options)
+}
+
+function requireSameDb(expected: VaultDatabase): VaultDatabase {
+  if (activeDb !== expected || expected.isClosed()) {
+    throw new Error('当前笔记仓库已切换或关闭，请重试')
+  }
+  return expected
+}
+
+async function closeActiveVaultAsync(): Promise<void> {
   if (startupSyncTimer) {
     clearTimeout(startupSyncTimer)
     startupSyncTimer = null
@@ -2032,17 +2195,30 @@ function closeActiveVault(): void {
     clearTimeout(startupBackupTimer)
     startupBackupTimer = null
   }
-  if (activeReminderScheduler) {
-    activeReminderScheduler.stop()
-    activeReminderScheduler = null
+  const prevReminder = activeReminderScheduler
+  const prevSync = activeSync
+  const prevGate = activeWriteGate
+  const prevDb = activeDb
+  activeReminderScheduler = null
+  activeSync = null
+  activeDb = null
+
+  if (prevReminder) {
+    prevReminder.stop()
   }
-  if (activeSync) {
-    activeSync.stopScheduler()
-    activeSync = null
+  if (prevSync) {
+    prevSync.stopScheduler()
+    await prevSync.waitForIdle(2_500).catch(() => undefined)
   }
-  if (activeDb) {
-    activeDb.close()
-    activeDb = null
+  if (prevGate && prevDb) {
+    // Drain any in-flight runDbWrite() calls before closing SQLite handles (bounded timeout)
+    await Promise.race([
+      prevGate.withExclusive(() => undefined).catch(() => undefined),
+      new Promise<void>((resolve) => setTimeout(resolve, 2_500))
+    ])
+  }
+  if (prevDb) {
+    prevDb.close()
   }
   // Clear cached vault-asset:// responses on vault switch/close so identical asset paths never bleed across vaults
   void session.defaultSession.clearCache().catch(() => undefined)
@@ -2050,69 +2226,94 @@ function closeActiveVault(): void {
   sendToAllWindows('reminders:changed')
 }
 
-function openVault(vaultPath: string): { vaultPath: string } {
-  const resolved = path.resolve(vaultPath)
-  closeActiveVault()
+function runSerializedVaultLifecycle<T>(fn: () => Promise<T>): Promise<T> {
+  const next = vaultLifecyclePromise.then(fn, fn)
+  vaultLifecyclePromise = next.then(
+    () => undefined,
+    () => undefined
+  )
+  return next
+}
 
-  const appCfg = configStore.getAppConfig()
-  activeWriteGate = new WriteGate()
-  activeDb = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
-  configStore.setCurrentVaultPath(resolved)
+async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
+  return runSerializedVaultLifecycle(async () => {
+    const resolved = path.resolve(vaultPath)
+    await closeActiveVaultAsync()
 
-  // Defer rolling VACUUM INTO backup by 10s so startup/vault switching is instant
-  startupBackupTimer = setTimeout(() => {
-    startupBackupTimer = null
-    if (!activeDb) return
-    void runDbWrite(() => {
-      activeDb?.ensurePeriodicLocalBackup()
-    }).catch(() => undefined)
-  }, 10_000)
+    const appCfg = configStore.getAppConfig()
+    const writeGate = new WriteGate()
+    const db = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
+    activeWriteGate = writeGate
+    activeDb = db
+    configStore.setCurrentVaultPath(resolved)
 
-  activeSync = new GitSyncService({
-    db: activeDb,
-    writeGate: activeWriteGate,
-    getConfig: () => configStore.getGitConfig(resolved),
-    getToken: () => configStore.getDecryptedGitToken(resolved),
-    onStatusChange: (status) => {
-      sendToAllWindows('sync:status-changed', status)
-    },
-    onDatabaseReloaded: (payload) => {
-      activeReminderScheduler?.rearm()
-      refreshTrayMenu()
-      sendToAllWindows('vault:reloaded', payload)
-      sendToAllWindows('reminders:changed')
-    },
-    requestRendererFlush,
-    isOnline: () => net.isOnline()
-  })
-  if (memoryManager) {
-    activeSync.setWorkerIdleTerminateMs(memoryManager.getPolicyProfile().workerIdleTerminateMs)
-  }
-  activeSync.startScheduler()
-  sendToAllWindows('sync:status-changed', activeSync.getStatus())
+    // Defer rolling VACUUM INTO backup by 10s so startup/vault switching is instant
+    startupBackupTimer = setTimeout(() => {
+      startupBackupTimer = null
+      if (activeDb !== db || db.isClosed()) return
+      void writeGate
+        .runWrite(() => {
+          if (activeDb === db && !db.isClosed()) {
+            db.ensurePeriodicLocalBackup()
+          }
+        })
+        .catch(() => undefined)
+    }, 10_000)
 
-  activeReminderScheduler = new ReminderScheduler({
-    db: activeDb,
-    onDue: fireDueReminderNotifications
-  })
-  activeReminderScheduler.start()
-  refreshTrayMenu()
-  sendToAllWindows('reminders:changed')
-
-  // Startup catch-up (B6): if unpushed commits or unsnapshotted changes exist 20s after opening, sync once
-  startupSyncTimer = setTimeout(() => {
-    startupSyncTimer = null
-    if (!activeSync || !activeDb) return
-    const cfg = configStore.getGitConfig(resolved)
-    if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
-    void activeSync.refreshAheadBehind().then(({ ahead }) => {
-      if (ahead > 0 || activeDb?.hasUnsnapshottedChanges()) {
-        void activeSync?.syncNow('startup')
-      }
+    const sync = new GitSyncService({
+      db,
+      writeGate,
+      getConfig: () => configStore.getGitConfig(resolved),
+      getToken: () => configStore.getDecryptedGitToken(resolved),
+      onStatusChange: (status) => {
+        if (activeSync !== sync) return
+        sendToAllWindows('sync:status-changed', status)
+      },
+      onDatabaseReloaded: (payload) => {
+        if (activeDb !== db) return
+        activeReminderScheduler?.rearm()
+        refreshTrayMenu()
+        sendToAllWindows('vault:reloaded', payload)
+        sendToAllWindows('reminders:changed')
+      },
+      requestRendererFlush,
+      isOnline: () => net.isOnline()
     })
-  }, 20_000)
+    activeSync = sync
+    if (memoryManager) {
+      sync.setWorkerIdleTerminateMs(memoryManager.getPolicyProfile().workerIdleTerminateMs)
+    }
+    sync.startScheduler()
+    sendToAllWindows('sync:status-changed', sync.getStatus())
 
-  return { vaultPath: resolved }
+    activeReminderScheduler = new ReminderScheduler({
+      db,
+      onDue: fireDueReminderNotifications,
+      isWriteLocked: () => writeGate.isExclusive()
+    })
+    activeReminderScheduler.start()
+    refreshTrayMenu()
+    sendToAllWindows('reminders:changed')
+
+    // Startup catch-up (B6): if unpushed commits or unsnapshotted changes exist 20s after opening, sync once
+    startupSyncTimer = setTimeout(() => {
+      startupSyncTimer = null
+      if (activeSync !== sync || activeDb !== db || db.isClosed()) return
+      const cfg = configStore.getGitConfig(resolved)
+      if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
+      void sync
+        .refreshAheadBehind()
+        .then(({ ahead }) => {
+          if (activeSync !== sync || activeDb !== db || db.isClosed()) return
+          if (ahead > 0 || db.hasUnsnapshottedChanges()) {
+            void sync.syncNow('startup')
+          }
+        })
+        .catch(() => undefined)
+    }, 20_000)
+
+    return { vaultPath: resolved }
+  })
 }
 
 async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> {
@@ -2492,11 +2693,11 @@ function createWindow(): void {
     show: false,
     title: 'MarkVault',
     acceptFirstMouse: true,
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#132130' : '#fcfdff',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#152536' : '#fcfdff',
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 18, y: 18 }
+          trafficLightPosition: { x: 16, y: 15 }
         }
       : {
           autoHideMenuBar: false
@@ -2505,7 +2706,8 @@ function createWindow(): void {
       preload: path.join(__dirname, '../preload/index.js'),
       sandbox: true,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      spellcheck: false
     }
   })
 
@@ -2541,6 +2743,7 @@ function createWindow(): void {
   // Keep mainWindow alive & hidden when user closes the window (not Cmd+Q / Quit),
   // so reopening from Dock/Tray is instant with zero reload or page jump while
   // MemoryManager automatically trims idle caches in the background.
+  let closeFlushDone = false
   mainWindow.on('close', (event) => {
     const keepHidden =
       !isQuitting &&
@@ -2559,6 +2762,18 @@ function createWindow(): void {
       } else {
         mainWindow?.hide()
       }
+      return
+    }
+    if (!isQuitting && !closeFlushDone && activeDb && mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault()
+      closeFlushDone = true
+      const win = mainWindow
+      void Promise.race([
+        requestRendererFlush().catch(() => undefined),
+        new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+      ]).finally(() => {
+        if (!win.isDestroyed()) win.close()
+      })
     }
   })
 
@@ -2706,8 +2921,8 @@ function registerIpcHandlers(): void {
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
 
-  handle('vault:pick-folder', async (_e, title = '选择笔记仓库文件夹') => {
-    const res = await dialog.showOpenDialog(mainWindow!, {
+  handle('vault:pick-folder', async (e, title = '选择笔记仓库文件夹') => {
+    const res = await showOpenDialogSafe(e.sender, {
       title,
       properties: ['openDirectory', 'createDirectory']
     })
@@ -2715,8 +2930,8 @@ function registerIpcHandlers(): void {
     return res.filePaths[0]
   })
 
-  handle('vault:close', () => {
-    closeActiveVault()
+  handle('vault:close', async () => {
+    await runSerializedVaultLifecycle(() => closeActiveVaultAsync())
     configStore.setCurrentVaultPath(null)
     return true
   })
@@ -2746,22 +2961,22 @@ function registerIpcHandlers(): void {
 
   handle('vault:create-backup', () => requireDb().createLocalBackup('manual'))
 
-  handle('vault:export-sqlite-backup', async () => {
-    const db = requireDb()
-    const res = await dialog.showSaveDialog(mainWindow!, {
+  handle('vault:export-sqlite-backup', async (e) => {
+    const initialDb = requireDb()
+    const res = await showSaveDialogSafe(e.sender, {
       title: '导出 SQLite 完整安全备份',
       defaultPath: `markvault-backup-${new Date().toISOString().slice(0, 10)}.sqlite`,
       filters: [{ name: 'SQLite 数据库备份', extensions: ['sqlite', 'db'] }]
     })
     if (res.canceled || !res.filePath) return null
-    return db.exportDatabaseBackup(res.filePath)
+    return requireSameDb(initialDb).exportDatabaseBackup(res.filePath)
   })
 
-  handle('vault:restore-sqlite-backup', async (_e, specificPath?: string) => {
-    const db = requireDb()
+  handle('vault:restore-sqlite-backup', async (e, specificPath?: string) => {
+    const initialDb = requireDb()
     let targetPath = specificPath
     if (!targetPath) {
-      const res = await dialog.showOpenDialog(mainWindow!, {
+      const res = await showOpenDialogSafe(e.sender, {
         title: '选择要恢复的 SQLite 备份文件',
         properties: ['openFile'],
         filters: [{ name: 'SQLite 备份文件', extensions: ['sqlite', 'db'] }]
@@ -2769,10 +2984,15 @@ function registerIpcHandlers(): void {
       if (res.canceled || res.filePaths.length === 0) return null
       targetPath = res.filePaths[0]
     }
-    await runDbWrite(() => {
+    if (activeSync?.getStatus().state === 'syncing') {
+      throw new Error('正在同步中，请等待同步完成后再恢复备份')
+    }
+    await activeWriteGate.withExclusive(() => {
+      const db = requireSameDb(initialDb)
       db.restoreFromSqliteBackup(targetPath!)
       activeSync?.notifyLocalChange()
     })
+    activeReminderScheduler?.rearm()
     sendToRenderer('vault:reloaded', { changedNoteIds: [] })
     return { restoredFrom: targetPath }
   })
@@ -2923,15 +3143,6 @@ function registerIpcHandlers(): void {
     })
   )
 
-  handle('clipboard:write-rich', async (_e, html: string, text: string) => {
-    const { sanitizeNoteHtml } = await loadNoteHtml()
-    await clipboard.write([new ClipboardItem({
-      'text/html': sanitizeNoteHtml(html, { vaultPreview: true }),
-      'text/plain': text
-    })])
-    return true
-  })
-
   handle(
     'clipboard:write-styled',
     async (_e, html: string, text: string, theme: PublishTheme = 'apple', title?: string) => {
@@ -3047,15 +3258,16 @@ function registerIpcHandlers(): void {
       })
   )
 
-  handle('attachments:pick-and-save', async () => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
+  handle('attachments:pick-and-save', async (e) => {
+    const initialDb = requireDb()
+    const res = await showOpenDialogSafe(e.sender, {
       title: '选择要插入的图片',
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp'] }]
     })
     if (res.canceled || res.filePaths.length === 0) return []
     return runDbWrite(() => {
+      const db = requireSameDb(initialDb)
       const saved = res.filePaths.map((fp) => {
         const buf = fs.readFileSync(fp)
         return db.saveAttachmentBuffer(buf, path.basename(fp))
@@ -3166,9 +3378,9 @@ function registerIpcHandlers(): void {
     }
   }
 
-  handle('import:any-dialog', async (_e, targetFolderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
+  handle('import:any-dialog', async (e, targetFolderId: string | null) => {
+    const initialDb = requireDb()
+    const res = await showOpenDialogSafe(e.sender, {
       title: '万能导入：选择文档或 ZIP 文件夹压缩包',
       properties: ['openFile', 'multiSelections'],
       filters: [
@@ -3186,92 +3398,21 @@ function registerIpcHandlers(): void {
     })
     if (res.canceled || res.filePaths.length === 0) return null
     return runTrackedImport('正在准备导入文件…', ({ importAnySupportedPaths }, onProgress) =>
-      importAnySupportedPaths(db, res.filePaths, targetFolderId, onProgress)
+      importAnySupportedPaths(requireSameDb(initialDb), res.filePaths, targetFolderId, onProgress)
     )
   })
-
-  handle('import:word-dialog', async (_e, targetFolderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择 Word 文档导入为 Markdown',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Word 文档', extensions: ['docx', 'doc'] }]
-    })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return runTrackedImport('正在准备导入 Word 文档…', ({ importWordFiles }, onProgress) =>
-      importWordFiles(db, res.filePaths, targetFolderId, onProgress)
-    )
-  })
-
-  handle('import:excel-dialog', async (_e, targetFolderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择 Excel / CSV 表格导入为 Markdown 表格',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xls', 'csv', 'tsv'] }]
-    })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return runTrackedImport('正在准备导入表格…', ({ importExcelOrCsvFiles }, onProgress) =>
-      importExcelOrCsvFiles(db, res.filePaths, targetFolderId, onProgress)
-    )
-  })
-
-  handle('import:pdf-dialog', async (_e, targetFolderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择 PDF 文档提取文本导入为 Markdown',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }]
-    })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return runTrackedImport('正在准备解析 PDF…', ({ importPdfFiles }, onProgress) =>
-      importPdfFiles(db, res.filePaths, targetFolderId, onProgress)
-    )
-  })
-
-  handle('import:html-rtf-dialog', async (_e, targetFolderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showOpenDialog(mainWindow!, {
-      title: '选择 HTML 网页或 RTF 富文本导入',
-      properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'HTML / RTF', extensions: ['html', 'htm', 'rtf'] }]
-    })
-    if (res.canceled || res.filePaths.length === 0) return null
-    return runTrackedImport('正在准备导入文档…', ({ importAnySupportedPaths }, onProgress) =>
-      importAnySupportedPaths(db, res.filePaths, targetFolderId, onProgress)
-    )
-  })
-
-  handle(
-    'import:md-files-dialog',
-    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
-      const db = requireDb()
-      const res = await dialog.showOpenDialog(mainWindow!, {
-        title: '选择 Markdown / 纯文本文件导入',
-        properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'Markdown / 文本', extensions: ['md', 'markdown', 'txt'] }]
-      })
-      if (res.canceled || res.filePaths.length === 0) return null
-      return runTrackedImport('正在准备导入 Markdown…', ({ importMarkdownFiles }, onProgress) =>
-        importMarkdownFiles(db, res.filePaths, targetFolderId, {
-          localizeRemoteImages,
-          onProgress
-        })
-      )
-    }
-  )
 
   handle(
     'import:md-folder-dialog',
-    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
-      const db = requireDb()
-      const res = await dialog.showOpenDialog(mainWindow!, {
+    async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
+      const initialDb = requireDb()
+      const res = await showOpenDialogSafe(e.sender, {
         title: '选择包含 Markdown 笔记的文件夹批量导入',
         properties: ['openDirectory']
       })
       if (res.canceled || res.filePaths.length === 0) return null
       return runTrackedImport('正在扫描文件夹…', ({ importMarkdownFolder }, onProgress) =>
-        importMarkdownFolder(db, res.filePaths[0], targetFolderId, {
+        importMarkdownFolder(requireSameDb(initialDb), res.filePaths[0], targetFolderId, {
           localizeRemoteImages,
           onProgress
         })
@@ -3281,16 +3422,16 @@ function registerIpcHandlers(): void {
 
   handle(
     'import:zip-folder-dialog',
-    async (_e, targetFolderId: string | null, localizeRemoteImages = false) => {
-      const db = requireDb()
-      const res = await dialog.showOpenDialog(mainWindow!, {
+    async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
+      const initialDb = requireDb()
+      const res = await showOpenDialogSafe(e.sender, {
         title: '选择 ZIP 文件夹压缩包批量导入',
         properties: ['openFile', 'multiSelections'],
         filters: [{ name: 'ZIP 文件夹压缩包', extensions: ['zip'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
       return runTrackedImport('正在准备解压压缩包…', ({ importZipFolders }, onProgress) =>
-        importZipFolders(db, res.filePaths, targetFolderId, {
+        importZipFolders(requireSameDb(initialDb), res.filePaths, targetFolderId, {
           localizeRemoteImages,
           onProgress
         })
@@ -3301,18 +3442,18 @@ function registerIpcHandlers(): void {
   handle(
     'import:dropped-paths',
     async (_e, filePaths: string[], targetFolderId: string | null) => {
-      const db = requireDb()
+      const initialDb = requireDb()
       return runTrackedImport('正在准备导入拖入内容…', ({ importAnySupportedPaths }, onProgress) =>
-        importAnySupportedPaths(db, filePaths, targetFolderId, onProgress)
+        importAnySupportedPaths(requireSameDb(initialDb), filePaths, targetFolderId, onProgress)
       )
     }
   )
 
   handle(
     'export:note',
-    async (_e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
-      const db = requireDb()
-      const note = db.getNote(noteId)
+    async (e, noteId: string, format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
+      const initialDb = requireDb()
+      const note = initialDb.getNote(noteId)
       if (!note) throw new Error('笔记不存在')
       const baseName = sanitizeFileName(note.title || 'untitled')
 
@@ -3327,7 +3468,7 @@ function registerIpcHandlers(): void {
       }
       const meta = extMap[format]
 
-      const res = await dialog.showSaveDialog(mainWindow!, {
+      const res = await showSaveDialogSafe(e.sender, {
         title: `导出为 ${meta.label}`,
         defaultPath: `${baseName}.${meta.ext}`,
         filters: [{ name: meta.label, extensions: [meta.ext] }]
@@ -3335,6 +3476,7 @@ function registerIpcHandlers(): void {
       if (res.canceled || !res.filePath) return null
 
       const converter = await loadConverter()
+      const db = requireSameDb(initialDb)
       if (format === 'md') {
         converter.exportNoteToMarkdownFile(db, noteId, res.filePath, true)
       } else if (format === 'md_zip') {
@@ -3355,16 +3497,16 @@ function registerIpcHandlers(): void {
     }
   )
 
-  handle('export:vault-zip', async (_e, folderId: string | null) => {
-    const db = requireDb()
-    const res = await dialog.showSaveDialog(mainWindow!, {
+  handle('export:vault-zip', async (e, folderId: string | null) => {
+    const initialDb = requireDb()
+    const res = await showSaveDialogSafe(e.sender, {
       title: folderId ? '导出文件夹为 Markdown 压缩包' : '导出全部笔记为 Markdown 压缩包',
       defaultPath: `markvault-export-${new Date().toISOString().slice(0, 10)}.zip`,
       filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
     })
     if (res.canceled || !res.filePath) return null
     const { exportToMarkdownZip } = await loadConverter()
-    const stats = await exportToMarkdownZip(db, res.filePath, { folderId })
+    const stats = await exportToMarkdownZip(requireSameDb(initialDb), res.filePath, { folderId })
     return { filePath: res.filePath, ...stats }
   })
 
@@ -3531,29 +3673,12 @@ function registerIpcHandlers(): void {
   handle('widget:set-pinned', (_e, pinned: boolean) => setWidgetAlwaysOnTop(Boolean(pinned)))
   handle('widget:set-compact', (_e, compact: boolean) => setWidgetCompact(Boolean(compact)))
   handle('widget:dock-to-tray', () => dockWidgetToTray())
-  handle('widget:set-tray-badge', (_e, text: string) => setTrayFocusBadge(text))
 
   handle('widget:show-main', (_e, noteId?: string | null) => {
     ensureMainWindow(true)
     if (noteId) {
       sendToRenderer('app:open-note', noteId)
     }
-    return true
-  })
-
-  handle('widget:notify', (_e, title: string, body: string) => {
-    const safeTitle = String(title || 'MarkVault').slice(0, 80)
-    const safeBody = String(body || '').slice(0, 240)
-    deliverNotification(
-      {
-        id: `custom-${Date.now()}`,
-        kind: 'reminder',
-        title: safeTitle,
-        body: safeBody,
-        timeLabel: formatTimeNowHm()
-      },
-      () => openWidgetWindow({ forceCompact: false })
-    )
     return true
   })
 
@@ -3731,6 +3856,17 @@ function registerIpcHandlers(): void {
       const controller = new AbortController()
       activeAiStreams.set(params.requestId, controller)
 
+      const sender = event.sender
+      const abortOnSenderGone = () => {
+        try {
+          controller.abort()
+        } catch {
+          // ignore
+        }
+      }
+      sender.once('destroyed', abortOnSenderGone)
+      sender.once('did-start-navigation', abortOnSenderGone)
+
       const messages: AiChatMessage[] =
         params.messages[0]?.role === 'system'
           ? params.messages
@@ -3787,6 +3923,10 @@ function registerIpcHandlers(): void {
           }
         })
         .finally(() => {
+          if (!sender.isDestroyed()) {
+            sender.removeListener('destroyed', abortOnSenderGone)
+            sender.removeListener('did-start-navigation', abortOnSenderGone)
+          }
           if (deltaFlushTimer) {
             clearTimeout(deltaFlushTimer)
             deltaFlushTimer = null
@@ -3931,6 +4071,41 @@ function registerIpcHandlers(): void {
     destroyStandalonePluginWindow(entry)
     return true
   })
+  handle('plugin-window:consume-edit-payload', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return null
+    const payload = entry.pendingEditPayload
+    entry.pendingEditPayload = null
+    return payload
+  })
+  ipcMain.on('plugin-window:ready', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry || entry.win.isDestroyed()) return
+    entry.contentPainted = true
+    revealStandalonePluginWindowIfReady(entry)
+  })
+  ipcMain.on('widget:ready', (e) => {
+    if (!widgetWindow || widgetWindow.isDestroyed() || widgetWindow.webContents.id !== e.sender.id) return
+    widgetContentPainted = true
+    revealWidgetWindowIfReady()
+  })
+  ipcMain.on('alert:ready', (e) => {
+    if (!alertWindow || alertWindow.isDestroyed() || alertWindow.webContents.id !== e.sender.id) return
+    alertContentPainted = true
+    if (alertReadyToShow && !alertRevealed) {
+      alertRevealed = true
+      if (alertRevealFallbackTimer) {
+        clearTimeout(alertRevealFallbackTimer)
+        alertRevealFallbackTimer = null
+      }
+      alertWindow.showInactive()
+    }
+  })
+  ipcMain.on('pin:ready', (_e, pinId: string) => {
+    if (typeof pinId === 'string' && pinId) {
+      screenshotService?.markPinReady(pinId)
+    }
+  })
   handle('plugin-window:update-active', (e, nextRawId: string) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.win.isDestroyed()) return { ok: false }
@@ -3974,9 +4149,6 @@ function registerIpcHandlers(): void {
       }
     ) => requireScreenshot().updateConfig(patch)
   )
-  handle('screenshot:capture-region', (_e, options?: { hideMain?: boolean }) =>
-    requireScreenshot().captureRegion(options)
-  )
   handle(
     'screenshot:start-capture',
     (_e, options?: { hideMain?: boolean; restoreMainAfter?: boolean; delayMs?: number }) =>
@@ -4002,9 +4174,6 @@ function registerIpcHandlers(): void {
   )
   handle('capture:copy-text', (_e, text: string) =>
     requireScreenshot().copyTextToClipboard(text)
-  )
-  handle('screenshot:capture-region-and-pin', (_e, options?: { hideMain?: boolean }) =>
-    requireScreenshot().captureRegionAndPin(options)
   )
   handle('screenshot:capture-clipboard', () => requireScreenshot().captureFromClipboard())
   handle('screenshot:pin-clipboard', () => requireScreenshot().pinFromClipboard())
@@ -4105,7 +4274,7 @@ if (gotSingleInstanceLock) {
   })
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
   pluginStore = new PluginStore(app.getPath('userData'))
@@ -4433,7 +4602,7 @@ app.whenReady().then(() => {
   const lastVault = configStore.getAppConfig().currentVaultPath
   if (lastVault && fs.existsSync(lastVault)) {
     try {
-      openVault(lastVault)
+      await openVault(lastVault)
     } catch {
       // Let welcome screen handle recovery
     }
@@ -4505,6 +4674,9 @@ app.whenReady().then(() => {
 
 app.on('before-quit', (event) => {
   if (isQuitting) return
+  event.preventDefault()
+  isQuitting = true
+
   for (const controller of activeAiStreams.values()) {
     try {
       controller.abort()
@@ -4513,63 +4685,68 @@ app.on('before-quit', (event) => {
     }
   }
   activeAiStreams.clear()
-  if (activeDb && activeSync) {
-    const cfg = configStore.getGitConfig(activeDb.paths.root)
-    if (cfg.syncOnQuit && (activeDb.hasUnsnapshottedChanges() || activeSync.getStatus().ahead > 0)) {
-      event.preventDefault()
-      isQuitting = true
-      // Quit-time sync with an 8s safety timeout: local snapshot/commit is safe even if remote push times out
-      let timedOut = false
-      const timeout = new Promise<void>((resolve) =>
-        setTimeout(() => {
-          timedOut = true
-          resolve()
-        }, 8000)
-      )
-      Promise.race([activeSync.syncNow('quit').then(() => undefined), timeout])
-        .catch(() => undefined)
-        .finally(() => {
-          if (timedOut && activeDb) {
+
+  const finishQuit = async () => {
+    try {
+      // 1. Flush any debounced renderer editor edits to SQLite before checking/closing vault
+      if (mainWindow && !mainWindow.isDestroyed() && activeDb) {
+        await Promise.race([
+          requestRendererFlush().catch(() => undefined),
+          new Promise<void>((resolve) => setTimeout(resolve, 1_500))
+        ])
+      }
+
+      // 2. Run quit-time sync (or wait for an already-running sync) before closing SQLite
+      if (activeDb && activeSync && !activeDb.isClosed()) {
+        const cfg = configStore.getGitConfig(activeDb.paths.root)
+        if (cfg.syncOnQuit && (activeDb.hasUnsnapshottedChanges() || activeSync.getStatus().ahead > 0)) {
+          let timedOut = false
+          const timeout = new Promise<void>((resolve) =>
+            setTimeout(() => {
+              timedOut = true
+              resolve()
+            }, 8_000)
+          )
+          await Promise.race([activeSync.syncNow('quit').then(() => undefined), timeout]).catch(
+            () => undefined
+          )
+          if (timedOut && activeDb && !activeDb.isClosed()) {
             try {
               activeDb.addSyncLog({
                 status: 'noop',
                 message: '退出时未能上传，下次启动将自动同步',
-                durationMs: 8000
+                durationMs: 8_000
               })
             } catch {
               // ignore
             }
           }
-          closeFloatingAlertWindow()
-          closeAllStandalonePluginWindows()
-          clearFocusTimers()
-          if (onlineWatcherTimer) {
-            clearInterval(onlineWatcherTimer)
-            onlineWatcherTimer = null
-          }
-          closeActiveVault()
-          app.quit()
-        })
-      return
+        } else if (activeSync.getStatus().state === 'syncing') {
+          await activeSync.waitForIdle(4_000).catch(() => undefined)
+        }
+      }
+    } finally {
+      clearFocusTimers()
+      if (trayClickTimer) {
+        clearTimeout(trayClickTimer)
+        trayClickTimer = null
+      }
+      closeFloatingAlertWindow()
+      closeAllStandalonePluginWindows()
+      memoryManager?.stop()
+      globalShortcutManager?.destroy()
+      screenshotService?.destroy()
+      void pluginScriptRunner.dispose()
+      if (onlineWatcherTimer) {
+        clearInterval(onlineWatcherTimer)
+        onlineWatcherTimer = null
+      }
+      await runSerializedVaultLifecycle(() => closeActiveVaultAsync()).catch(() => undefined)
+      app.quit()
     }
   }
-  isQuitting = true
-  clearFocusTimers()
-  if (trayClickTimer) {
-    clearTimeout(trayClickTimer)
-    trayClickTimer = null
-  }
-  closeFloatingAlertWindow()
-  closeAllStandalonePluginWindows()
-  memoryManager?.stop()
-  globalShortcutManager?.destroy()
-  screenshotService?.destroy()
-  void pluginScriptRunner.dispose()
-  if (onlineWatcherTimer) {
-    clearInterval(onlineWatcherTimer)
-    onlineWatcherTimer = null
-  }
-  closeActiveVault()
+
+  void finishQuit()
 })
 
 app.on('will-quit', () => {

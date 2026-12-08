@@ -97,6 +97,10 @@ export function validateGitRemoteUrl(remote: string): string {
   return value
 }
 
+/**
+ * 应用配置与加密凭据持久化管理类。
+ * 作者：Mr. Tang
+ */
 export class ConfigStore {
   private readonly filePath: string
   private readonly crypto: SecretCryptoAdapter

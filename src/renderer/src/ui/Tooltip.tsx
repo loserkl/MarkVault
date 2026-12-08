@@ -15,7 +15,6 @@ interface TooltipCoords {
   x: number
   y: number
   actualSide: 'top' | 'bottom' | 'right'
-  measured: boolean
 }
 
 export const Tooltip: React.FC<TooltipProps> = ({
@@ -40,21 +39,34 @@ export const Tooltip: React.FC<TooltipProps> = ({
 
   useEffect(() => clear, [])
 
-  // Measure actual rendered tooltip width so wide/edge-adjacent tooltips never clip off-screen
-  useLayoutEffect(() => {
-    if (!coords || coords.measured || !tooltipRef.current) return
-    const width = tooltipRef.current.offsetWidth
-    const pad = 8
-    if (coords.actualSide === 'right') {
-      const clampedX = Math.max(pad, Math.min(window.innerWidth - width - pad, coords.x))
-      setCoords((prev) => (prev ? { ...prev, x: clampedX, measured: true } : null))
-      return
+  // Dismiss any visible tooltip immediately on scroll, wheel, keydown, or blur (zero listeners while hidden)
+  useEffect(() => {
+    if (!coords) return
+    const dismiss = () => setCoords(null)
+    window.addEventListener('scroll', dismiss, { capture: true, passive: true })
+    window.addEventListener('wheel', dismiss, { capture: true, passive: true })
+    window.addEventListener('keydown', dismiss, { capture: true, passive: true })
+    window.addEventListener('blur', dismiss)
+    return () => {
+      window.removeEventListener('scroll', dismiss, true)
+      window.removeEventListener('wheel', dismiss, true)
+      window.removeEventListener('keydown', dismiss, true)
+      window.removeEventListener('blur', dismiss)
     }
-    const left = Math.max(
-      pad,
-      Math.min(window.innerWidth - width - pad, Math.round(coords.triggerCenterX - width / 2))
-    )
-    setCoords((prev) => (prev ? { ...prev, x: left, measured: true } : null))
+  }, [coords])
+
+  // Single-pass clamp directly on DOM ref (eliminates 2nd React commit & layout thrash)
+  useLayoutEffect(() => {
+    const el = tooltipRef.current
+    if (!coords || !el) return
+    const width = el.offsetWidth
+    const pad = 8
+    const left =
+      coords.actualSide === 'right'
+        ? Math.max(pad, Math.min(window.innerWidth - width - pad, coords.x))
+        : Math.max(pad, Math.min(window.innerWidth - width - pad, Math.round(coords.triggerCenterX - width / 2)))
+    el.style.left = `${left}px`
+    el.style.visibility = 'visible'
   }, [coords])
 
   const show = (el: HTMLElement) => {
@@ -70,8 +82,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
           triggerCenterX: rect.right + 8,
           x: rect.right + 8,
           y: Math.max(22, Math.min(window.innerHeight - 22, rect.top + rect.height / 2)),
-          actualSide: 'right',
-          measured: false
+          actualSide: 'right'
         })
         return
       }
@@ -91,8 +102,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
         triggerCenterX: centerX,
         x: Math.max(8, Math.min(window.innerWidth - 8, centerX)),
         y,
-        actualSide,
-        measured: false
+        actualSide
       })
     }, delayMs)
   }
@@ -141,7 +151,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
             style={{
               left: `${coords.x}px`,
               top: `${coords.y}px`,
-              visibility: coords.measured ? 'visible' : 'hidden',
+              visibility: 'hidden',
               transform:
                 coords.actualSide === 'right'
                   ? 'translateY(-50%)'
@@ -149,11 +159,11 @@ export const Tooltip: React.FC<TooltipProps> = ({
                     ? undefined
                     : 'translateY(-100%)'
             }}
-            className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover ring-1 ring-white/10 dark:ring-white/15 backdrop-blur-md whitespace-nowrap flex items-center gap-2 mv-animate-in"
+            className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover border border-hud-text/15 whitespace-nowrap flex items-center gap-2 mv-animate-in"
           >
             <span>{label}</span>
             {shortcut && (
-              <Kbd keys={shortcut} />
+              <Kbd keys={shortcut} inverted />
             )}
           </div>,
           document.body

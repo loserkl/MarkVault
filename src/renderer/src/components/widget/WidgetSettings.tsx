@@ -51,11 +51,12 @@ export function WidgetSettings({
     ]
   return (
     <div className="flex-1 min-h-0 flex flex-col mv-view-enter">
-      <div className="shrink-0 flex items-center justify-between border-b border-separator px-3 py-2">
-        <h2 className="text-headline">小工具设置</h2>
-        <Button variant="plain" icon={<Icon as={ArrowLeft} size="sm" />} onClick={onClose}>
+      <div className="shrink-0 flex items-center justify-between gap-2 border-b border-separator px-3 py-2">
+        <Button variant="plain" size="sm" icon={<Icon as={ArrowLeft} size="sm" />} onClick={onClose}>
           返回
         </Button>
+        <h2 className="text-footnote font-semibold text-primary">小工具设置</h2>
+        <span className="w-12 shrink-0" aria-hidden="true" />
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-3">
         <Card className="mv-widget-capture p-3 space-y-3" title="提醒与通知">

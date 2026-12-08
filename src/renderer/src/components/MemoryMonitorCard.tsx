@@ -4,7 +4,6 @@ import type {
   AppMemoryStats,
   MemoryPolicy,
   MemoryReleaseMode,
-  MemoryReleaseResult,
   MemoryReleaseTarget,
   RendererBlinkResourceUsage,
   RendererCacheBreakdownItem
@@ -22,7 +21,6 @@ interface MemoryMonitorCardProps {
   /** Optional external stats snapshot for immediate paint */
   initialStats?: AppMemoryStats | null
   onStatsChange?: (stats: AppMemoryStats) => void
-  onReleased?: (res: MemoryReleaseResult) => void
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
   onOpenStorageSettings?: () => void
 }
@@ -80,7 +78,6 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
   livePolling = true,
   initialStats = null,
   onStatsChange,
-  onReleased,
   onToast,
   onOpenStorageSettings
 }) => {
@@ -141,7 +138,6 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
         setRendererTelemetry(readRendererTelemetry())
         onStatsChange?.(res.stats)
         setLastReleaseBanner({ freedBytes: res.freedBytes, actions: res.actions })
-        onReleased?.(res)
         const targetLabel =
           target === 'sqlite'
             ? 'SQLite 缓存回收'
@@ -168,7 +164,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
         setReleasingTarget(null)
       }
     },
-    [onReleased, onStatsChange, onToast]
+    [onStatsChange, onToast]
   )
 
   const handlePolicyChange = useCallback(

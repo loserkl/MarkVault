@@ -2,7 +2,7 @@ import React, { Suspense } from 'react'
 import ReactDOM from 'react-dom/client'
 import './index.css'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { ConfirmProvider, Skeleton, ToastProvider } from './ui'
+import { ConfirmProvider, ToastProvider } from './ui'
 
 import { bindAppearancePreferences } from './utils/prefs'
 
@@ -18,6 +18,9 @@ if (isWidgetMode) {
   document.documentElement.dataset.widget = 'true'
   document.documentElement.dataset.widgetCompact = new URLSearchParams(routeParameters).get('compact') ?? 'false'
   document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+} else if (isAlertMode) {
+  document.documentElement.dataset.alert = 'true'
+  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
 } else if (isPinMode) {
   document.documentElement.dataset.pin = 'true'
   document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
@@ -27,11 +30,17 @@ if (isWidgetMode) {
 } else if (isPluginMode) {
   document.documentElement.dataset.plugin = 'true'
   document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+} else {
+  // Synchronously match nativeTheme.themeSource before first paint so dark-mode startup never flashes white
+  document.documentElement.classList.toggle(
+    'dark',
+    Boolean(window.matchMedia?.('(prefers-color-scheme: dark)').matches)
+  )
 }
 
 // Strict lazy entry split: Standalone Plugin, Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
 const MainApp = React.lazy(() => import('./App'))
-const DesktopWidget = React.lazy(() => import('./components/DesktopWidget'))
+const DesktopWidget = React.lazy(() => import('./components/widget/WidgetShell'))
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
 const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScreenshotWindow'))
 const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
@@ -54,7 +63,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         </Suspense>
       ) : isWidgetMode ? (
         <ToastProvider compact><ConfirmProvider>
-          <Suspense fallback={<div className="h-full w-full rounded-xl bg-window p-3 space-y-3"><Skeleton className="h-7"/><Skeleton className="h-14"/><Skeleton className="h-12"/></div>}>
+          <Suspense fallback={<div className="h-full w-full" />}>
             <DesktopWidget />
           </Suspense>
         </ConfirmProvider></ToastProvider>

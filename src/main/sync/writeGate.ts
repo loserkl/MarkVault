@@ -5,6 +5,8 @@
  *   writes execute immediately with near-zero overhead.
  * - During sync database swap (`withExclusive(fn)`), new writes queue in FIFO order while in-flight
  *   writes drain, guaranteeing zero errors and zero lost writes during atomic working.sqlite swap.
+ *
+ * 作者：Mr. Tang
  */
 export class WriteGate {
   private activeWrites = 0
@@ -17,12 +19,8 @@ export class WriteGate {
     return this.exclusiveActive || this.exclusiveQueue.length > 0
   }
 
-  public getPendingWriteCount(): number {
-    return this.writeQueue.length
-  }
-
   public async runWrite<T>(fn: () => Promise<T> | T): Promise<T> {
-    if (this.exclusiveActive || this.exclusiveQueue.length > 0) {
+    while (this.exclusiveActive || this.exclusiveQueue.length > 0) {
       await new Promise<void>((resolve) => {
         this.writeQueue.push(resolve)
       })
@@ -46,7 +44,7 @@ export class WriteGate {
     }
 
     // Wait for any already-running writes to finish before swapping the database file
-    if (this.activeWrites > 0) {
+    while (this.activeWrites > 0) {
       await new Promise<void>((resolve) => {
         this.drainResolvers.push(resolve)
       })

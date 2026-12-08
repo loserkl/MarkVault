@@ -186,6 +186,10 @@ interface TagRow {
   note_count?: number
 }
 
+/**
+ * MarkVault 核心 SQLite 数据库与全文检索（FTS5）存储引擎。
+ * 作者：Mr. Tang
+ */
 export class VaultDatabase {
   public readonly paths: VaultPaths
   public readonly deviceName: string
@@ -432,6 +436,10 @@ flowchart LR
     this.createSnapshot(true)
   }
 
+  public isClosed(): boolean {
+    return this.closed
+  }
+
   public close(): void {
     if (this.closed) return
     this.closed = true
@@ -513,6 +521,9 @@ flowchart LR
     backupTag = 'pre-sync',
     options?: { skipVerify?: boolean }
   ): { changedNoteIds: string[] } {
+    if (this.closed) {
+      throw new Error('VaultDatabase is closed')
+    }
     if (!options?.skipVerify) {
       const check = verifySqliteFile(sourcePath, true, true)
       if (!check.ok) {
@@ -550,10 +561,19 @@ flowchart LR
       if (fs.existsSync(this.paths.workingDb)) fs.unlinkSync(this.paths.workingDb)
       fs.renameSync(stagedPath, this.paths.workingDb)
     } catch (err) {
+      if (fs.existsSync(stagedPath)) {
+        try {
+          fs.unlinkSync(stagedPath)
+        } catch {
+          // ignore
+        }
+      }
       if (!fs.existsSync(this.paths.workingDb) && rollbackPath && fs.existsSync(rollbackPath)) {
         fs.copyFileSync(rollbackPath, this.paths.workingDb)
       }
-      this.reopenWorkingConnection()
+      if (!this.closed) {
+        this.reopenWorkingConnection()
+      }
       throw err
     }
 
@@ -585,12 +605,10 @@ flowchart LR
     return { changedNoteIds }
   }
 
-  /** Mark the current working data_version as fully captured by data/notes.sqlite. */
-  public markSnapshotCurrent(): void {
-    this.setMeta('last_snapshot_version', String(this.getDataVersion()))
-  }
-
   private reopenWorkingConnection(): void {
+    if (this.closed) {
+      throw new Error('VaultDatabase is closed')
+    }
     this.stmtCache.clear()
     this.db = new Database(this.paths.workingDb)
     this.db.pragma('trusted_schema = OFF')
@@ -609,6 +627,9 @@ flowchart LR
    * Atomically reload the working database from data/notes.sqlite after a Git pull or merge.
    */
   public reloadFromSnapshot(): void {
+    if (this.closed) {
+      throw new Error('VaultDatabase is closed')
+    }
     if (!fs.existsSync(this.paths.snapshotDb)) {
       throw new Error('Snapshot database data/notes.sqlite not found')
     }
@@ -706,6 +727,13 @@ flowchart LR
       }
       fs.renameSync(tmpPath, this.paths.snapshotDb)
     } catch (err) {
+      try {
+        if (!this.closed) {
+          this.setMeta('last_snapshot_version', String(snapVer))
+        }
+      } catch {
+        // ignore rollback failure
+      }
       if (fs.existsSync(tmpPath)) {
         try {
           fs.unlinkSync(tmpPath)

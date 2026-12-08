@@ -64,22 +64,45 @@ type PrefValue<K extends PrefKey> = K extends keyof typeof readers ? ReturnType<
 const cache = new Map<PrefKey, { raw: string | null; value: unknown }>()
 const listeners = new Map<PrefKey, Set<() => void>>()
 const goalReader = number(1, Number.MAX_SAFE_INTEGER, 0)
+let lastStorageRef: Storage | null = null
+
+function syncStorageCache(): void {
+  if (lastStorageRef !== localStorage) {
+    cache.clear()
+    lastStorageRef = localStorage
+  }
+}
 
 export function getPref<K extends PrefKey>(key: K): PrefValue<K> {
+  syncStorageCache()
+  const cached = cache.get(key)
+  if (cached !== undefined) return cached.value as PrefValue<K>
   const raw = localStorage.getItem(`mv:${key}`) ??
     (key === 'showInspector' ? localStorage.getItem('mv:showOutline') : null)
-  const cached = cache.get(key)
-  if (cached?.raw === raw) return cached.value as PrefValue<K>
   const value = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : key.startsWith('goalReached:') ? enabled : goalReader)(raw)
-  // Per-note goals are primitive values. Only cache stable preferences and array snapshots.
-  if (Object.hasOwn(readers, key)) cache.set(key, { raw, value })
+  if (Object.hasOwn(readers, key) || cache.size < 256) {
+    cache.set(key, { raw, value })
+  }
   return value as PrefValue<K>
 }
 
 export function setPref<K extends PrefKey>(key: K, value: PrefValue<K>): void {
+  syncStorageCache()
   const raw = Array.isArray(value) ? JSON.stringify(value) : typeof value === 'boolean' ? String(Number(value)) : String(value)
-  if (localStorage.getItem(`mv:${key}`) === raw) return
+  const cached = cache.get(key)
+  if (cached && cached.raw === raw) return
+  if (!cached && localStorage.getItem(`mv:${key}`) === raw) {
+    if (Object.hasOwn(readers, key) || cache.size < 256) {
+      const parsed = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : key.startsWith('goalReached:') ? enabled : goalReader)(raw)
+      cache.set(key, { raw, value: parsed })
+    }
+    return
+  }
   localStorage.setItem(`mv:${key}`, raw)
+  const parsed = (Object.hasOwn(readers, key) ? readers[key as keyof typeof readers] : key.startsWith('goalReached:') ? enabled : goalReader)(raw)
+  if (Object.hasOwn(readers, key) || cache.size < 256) {
+    cache.set(key, { raw, value: parsed })
+  }
   listeners.get(key)?.forEach((listener) => listener())
 }
 
@@ -106,7 +129,15 @@ export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recent
 
 export function bindAppearancePreferences() {
   window.addEventListener('storage', (event) => {
-    if (event.key?.startsWith('mv:')) listeners.get(event.key.slice(3) as PrefKey)?.forEach((listener) => listener())
+    if (!event.key) {
+      cache.clear()
+      return
+    }
+    if (event.key.startsWith('mv:')) {
+      const prefKey = event.key.slice(3) as PrefKey
+      cache.delete(prefKey)
+      listeners.get(prefKey)?.forEach((listener) => listener())
+    }
   })
   const root = document.documentElement
   for (const key of ['accent', 'density', 'docWidth', 'lineHeight', 'paraSpacing', 'railLabels'] as const) {

@@ -12,15 +12,7 @@ export interface ManagedRendererCache {
  * reclaim memory from lazily loaded modules (Tiptap highlight spans, Mermaid SVGs, markdown
  * hljs/KaTeX caches, Wiki previews, remote plugin registries) WITHOUT statically importing them!
  */
-const trimHandlers = new Set<(mode: MemoryReleaseMode) => void>()
 const managedCaches = new Map<string, ManagedRendererCache>()
-
-export function registerMemoryTrimHandler(handler: (mode: MemoryReleaseMode) => void): () => void {
-  trimHandlers.add(handler)
-  return () => {
-    trimHandlers.delete(handler)
-  }
-}
 
 export function registerMemoryCache(descriptor: ManagedRendererCache): () => void {
   managedCaches.set(descriptor.id, descriptor)
@@ -56,13 +48,6 @@ export function runMemoryTrimHandlers(mode: MemoryReleaseMode = 'deep'): void {
       cache.trim(mode)
     } catch {
       // ignore individual cache trim errors
-    }
-  }
-  for (const fn of trimHandlers) {
-    try {
-      fn(mode)
-    } catch {
-      // ignore individual cache clear errors
     }
   }
 }

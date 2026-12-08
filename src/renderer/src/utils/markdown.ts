@@ -7,14 +7,8 @@ import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
   extractHeadingsFromMarkdown,
-  toggleTaskCheckboxInMarkdown,
   type TocHeading
 } from './markdownLight'
-import {
-  clearMermaidCache,
-  renderMermaidBlocksInContainer,
-  renderMermaidSvg
-} from './mermaidRenderer'
 import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
@@ -46,13 +40,7 @@ registerMemoryCache({
 })
 
 export type { TocHeading }
-export {
-  extractHeadingsFromMarkdown,
-  toggleTaskCheckboxInMarkdown,
-  clearMermaidCache,
-  renderMermaidSvg,
-  renderMermaidBlocksInContainer
-}
+export { extractHeadingsFromMarkdown }
 
 const CALLOUT_META: Record<string, { label: string; kind: string; icon: string }> = {
   NOTE: {

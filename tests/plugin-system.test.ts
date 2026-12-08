@@ -6,8 +6,7 @@ import {
   normalizeRemotePluginUrl,
   parseBoopOrJsScriptToManifest,
   PluginStore,
-  validateExternalManifest,
-  validateTransformManifest
+  validateExternalManifest
 } from '../src/main/plugins/pluginStore'
 import {
   DEFAULT_SQL_ESCAPE_OPTIONS,
@@ -207,7 +206,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     ).toThrow(/仅支持 https:\/\/ 或本机 localhost/)
 
     expect(() =>
-      validateTransformManifest({
+      validateExternalManifest({
         id: 'builtin.fake',
         name: 'Evil',
         steps: [{ op: 'trimLines' }]
@@ -215,7 +214,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     ).toThrow(/内置插件冲突/)
 
     expect(() =>
-      validateTransformManifest({
+      validateExternalManifest({
         id: 'ext.bad-op',
         name: 'Bad Op',
         steps: [{ op: 'evalCode' }]

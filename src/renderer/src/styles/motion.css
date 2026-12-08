@@ -70,17 +70,6 @@
   }
 }
 
-@keyframes mv-slide-left-enter {
-  from {
-    opacity: 0;
-    translate: 14px 0;
-  }
-  to {
-    opacity: 1;
-    translate: 0 0;
-  }
-}
-
 @keyframes mv-note-fade {
   from {
     opacity: 0;
@@ -206,10 +195,6 @@
   animation: mv-sheet-exit var(--mv-dur-base) var(--mv-ease-out) both;
 }
 
-.mv-widget-exit {
-  animation: mv-sheet-exit var(--mv-dur-base) var(--mv-ease-out) both;
-}
-
 /* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift) */
 .mv-satin-collapse {
   display: grid;
@@ -233,11 +218,9 @@
   min-height: 0;
 }
 
-/* Satin Horizontal Drawer (Outline & AI Assistant Panel) */
+/* Satin Horizontal Drawer (Outline & AI Assistant Panel — snap width to avoid 240ms ProseMirror re-wrapping) */
 .mv-satin-drawer {
-  transition:
-    width var(--mv-dur-slow) var(--mv-ease-out),
-    opacity var(--mv-dur-base) var(--mv-ease-out);
+  transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-satin-drawer[data-dragging='true'] {
@@ -245,18 +228,17 @@
 }
 
 .mv-satin-drawer-inner {
-  transition: transform var(--mv-dur-slow) var(--mv-ease-out);
+  transition: transform var(--mv-dur-base) var(--mv-ease-out);
 }
 
-/* Satin Recipe Showcase Card */
+/* Satin Recipe Showcase Card (GPU transform + crisp border only — no main-thread shadow interpolation) */
 .mv-satin-card {
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator);
   box-shadow: var(--mv-shadow-card);
   transition:
-    transform var(--mv-dur-slow) var(--mv-ease-out),
-    border-color var(--mv-dur-base) var(--mv-ease-out),
-    box-shadow var(--mv-dur-slow) var(--mv-ease-out);
+    transform var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-satin-card:hover {
@@ -275,10 +257,6 @@
 
 .mv-slide-down {
   animation: mv-slide-down-enter var(--mv-dur-base) var(--mv-ease-out) both;
-}
-
-.mv-slide-left {
-  animation: mv-slide-left-enter var(--mv-dur-slow) var(--mv-ease-out) both;
 }
 
 .mv-note-enter {
@@ -366,20 +344,34 @@
     opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
+@keyframes mv-toast-out {
+  to {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+.mv-toast-out {
+  animation: mv-toast-out var(--mv-dur-base) var(--mv-ease-out) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mv-animate-in,
-  .mv-animate-out,
-  .mv-backdrop-in,
-  .mv-backdrop-out,
   .mv-sheet-in,
-  .mv-sheet-out,
-  .mv-widget-exit,
   .mv-toast-in,
-  .mv-slide-down,
-  .mv-slide-left,
-  .mv-note-enter,
   .mv-view-enter,
+  .mv-note-enter,
   .mv-tab-in,
+  .mv-slide-down {
+    animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important;
+  }
+
+  .mv-animate-out,
+  .mv-sheet-out,
+  .mv-toast-out {
+    animation: mv-fade-out var(--mv-dur-base) var(--mv-ease-out) both !important;
+  }
+
   .mv-check-pop,
   .mv-pulse-dot,
   .mv-progress-indeterminate,
@@ -406,14 +398,4 @@
   .mv-satin-card:active {
     transform: none !important;
   }
-}
-
-
-@keyframes mv-toast-out { to { opacity: 0; translate: 0 6px; } }
-.mv-toast-out { animation: mv-toast-out var(--mv-dur-base) var(--mv-ease-out) both; }
-@media (prefers-reduced-motion: reduce) { .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) both; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .mv-animate-in, .mv-sheet-in, .mv-toast-in, .mv-view-enter, .mv-note-enter, .mv-tab-in { animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important; }
-  .mv-animate-out, .mv-sheet-out, .mv-toast-out { animation: mv-fade-out var(--mv-dur-base) var(--mv-ease-out) both !important; }
 }

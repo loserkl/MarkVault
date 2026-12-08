@@ -299,7 +299,7 @@ const TemplatePreviewCanvas: React.FC<{ templateId: string; isCustom: boolean; c
     return (
       <div className="h-[116px] w-full rounded-xl bg-window border border-separator/90 overflow-hidden flex flex-col transition-colors duration-[var(--mv-dur-base)] group-hover:border-separator-strong">
         {/* Miniature Satin macOS Window Chrome */}
-        <div className="h-4.5 px-2.5 py-1 border-b border-separator/70 bg-sidebar/90 flex items-center justify-between shrink-0">
+        <div className="h-[18px] px-2.5 py-1 border-b border-separator/70 bg-sidebar/90 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-danger/70" />
             <span className="w-1.5 h-1.5 rounded-full bg-warning/70" />
@@ -458,7 +458,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               type="button"
               label="清空模板搜索"
               onClick={() => setSearchQuery('')}
-              className="absolute right-2 top-1/2"
+              className="absolute right-2 top-1/2 -translate-y-1/2"
             >
               <X className="w-3 h-3" strokeWidth={2} />
             </IconButton>
@@ -467,7 +467,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
       </div>
 
       {/* 2-Pane Showcase: Template Cards Grid + Live Markdown Preview */}
-      <div className="flex flex-col lg:flex-row max-h-[68vh] min-h-[420px] bg-list overflow-hidden">
+      <div className="flex flex-1 min-h-0 flex-col lg:flex-row min-h-[420px] bg-list overflow-hidden">
         <div
           key={`${activeCategory}:${searchQuery}`}
           className="flex-1 min-w-0 p-4 overflow-y-auto mv-thin-scroll"
@@ -496,7 +496,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                     type="button"
                     onClick={() => setSelectedId(tpl.id)}
                     onDoubleClick={() => handleUseNew(tpl)}
-                    className={`group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-2.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
+                    className={`group text-left p-3 rounded-xl mv-satin-card flex flex-col gap-2.5 ${
                       isSelected ? 'ring-2 ring-accent/50 border-accent/70 bg-window' : ''
                     }`}
                   >

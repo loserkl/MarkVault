@@ -1,15 +1,15 @@
 import { CloseButton, FilterChip } from '../ui'
 import { Button } from '../ui'
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Command, FilePlus2, FileText, Folder as FolderIcon, Search, Tag as TagIcon, X } from 'lucide-react'
+import { Command, FilePlus2, FileText, Folder as FolderIcon, Search, Tag as TagIcon } from 'lucide-react'
 import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types'
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { getPref, rememberPrefItem } from '../utils/prefs'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
-import { EmptyState, IconButton, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
+import { EmptyState, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
 
 const COMMAND_CATEGORIES = ['笔记与编辑', '日程与统计', '工具与插件', '仓库与设置'] as const
 
@@ -24,12 +24,6 @@ export interface PaletteCommandItem {
   run: () => void
 }
 
-export interface RecentNoteRef {
-  id: string
-  title: string
-  updatedAt: number
-}
-
 interface QuickSearchModalProps {
   open: boolean
   onClose: () => void
@@ -40,7 +34,6 @@ interface QuickSearchModalProps {
   tags: Tag[]
   onSelectTag: (id: string) => void
   onSelectFolder: (id: string) => void
-  recentNotes?: RecentNoteRef[]
   commands?: PaletteCommandItem[]
 }
 
@@ -144,7 +137,7 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
 }
 
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
-  open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, recentNotes = [], commands = [],
+  open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, commands = [],
   folders, tags, onSelectTag, onSelectFolder
 }) => {
   const [query, setQuery] = useState('')
@@ -162,7 +155,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const backdropDownRef = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const previewRef = useRef<HTMLDivElement>(null)
-  const { customRect, resizing, justResizedRef, startResize, resetSize } = useModalResize({
+  const { customRect, justResizedRef, startResize, resetSize } = useModalResize({
     open,
     enabled: true,
     anchor: 'top-center',
@@ -181,15 +174,21 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const searching = noteSearch && !currentSearch
   const skeleton = useDelayedLoading(searching)
 
+  const pointerActiveRef = useRef(true)
+  const { present } = usePresence(open, 190)
+
+  // Reset search state only after the exit animation finishes so closing never wipes content mid-fade
+  useLayoutEffect(() => {
+    if (present) return
+    setQuery('')
+    setFilter('all')
+    setSearch(null)
+    setActiveIndex(0)
+    setPreview(null)
+  }, [present])
+
   useEffect(() => {
-    if (!open) {
-      setQuery('')
-      setFilter('all')
-      setSearch(null)
-      setActiveIndex(0)
-      setPreview(null)
-      return
-    }
+    if (!open) return
     let alive = true
     const previous = document.activeElement as HTMLElement | null
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
@@ -234,7 +233,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       if (empty && filter === 'notes') {
         for (const note of allNotes) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
       } else if (empty) {
-        const ids = [...new Set([...getPref('recentNotes'), ...recentNotes.map((note) => note.id)])]
+        const ids = getPref('recentNotes')
         const matching = ids.map((id) => allNotes.find((note) => note.id === id)).filter((note): note is NoteSummary => Boolean(note)).slice(0, 8)
         for (const note of matching) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '最近打开' })
       } else for (const found of currentSearch?.results ?? []) result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
@@ -270,7 +269,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       result.push({ kind: 'create', key: 'create', title: parsed.text, group: '新建' })
     }
     return result
-  }, [query, parsed, filter, hasFilters, noteSearch, allNotes, currentSearch, commands, recentNotes, folders, tags, onCreateNoteWithTitle])
+  }, [query, parsed, filter, hasFilters, noteSearch, allNotes, currentSearch, commands, folders, tags, onCreateNoteWithTitle])
 
   const row = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
   const noteId = row?.kind === 'note' ? row.result.note.id : null
@@ -283,8 +282,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [activeIndex, rows.length])
   useEffect(() => {
     const request = ++previewSequence.current
+    if (!open) return
     setPreview(null)
-    if (!open || !showPreview || !noteId) return
+    if (!showPreview || !noteId) return
     const timer = window.setTimeout(async () => {
       try {
         const note = await window.api.getNote(noteId)
@@ -371,8 +371,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     }
   }
 
-  const pointerActiveRef = useRef(true)
-  const { present } = usePresence(open, 190)
   if (!present) return null
   const filters = [...parsed.tags.map((name) => `#${name}`), ...(parsed.folder ? [`/${parsed.folder}`] : []), ...[...parsed.flags].map((flag) => `is:${flag}`)]
   const panelStyle: React.CSSProperties | undefined = customRect
@@ -398,9 +396,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         backdropDownRef.current = false
         onClose()
       }}
-      className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] backdrop-blur-[2px] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
+      className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
       <div ref={panelRef} style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
-        className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${resizing ? '' : 'transition-[box-shadow] duration-[var(--mv-dur-fast)]'} ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
+        className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
           <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
@@ -429,7 +427,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {rows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
-              <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-subtle"
+              <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left"
                 onMouseEnter={() => { if (pointerActiveRef.current) setActiveIndex(index) }} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
                 <span className="shrink-0 text-accent">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={16}/> : item.kind === 'tag' ? <TagIcon size={16}/> : item.kind === 'create' ? <FilePlus2 size={16}/> : <FileText size={16}/>}</span>
                 <span className="min-w-0 flex-1">

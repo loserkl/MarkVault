@@ -1,6 +1,6 @@
 import { Button } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Minimize2, Target } from 'lucide-react'
+import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Target } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import { FocusTimerPill } from './FocusTimerPill'
 import { usePref } from '../../utils/prefs'
@@ -18,10 +18,8 @@ interface EditorFooterProps {
   saving: boolean
   saveFailed: boolean
   onRetrySave: () => void
-  sidebarCollapsed?: boolean
   typewriterMode?: boolean
   paragraphFocus?: boolean
-  onToggleSidebar?: () => void
   onToggleTypewriter?: () => void
   onToggleParagraphFocus?: () => void
   onOpenNoteReminder?: () => void
@@ -40,10 +38,8 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     saving,
     saveFailed,
     onRetrySave,
-    sidebarCollapsed,
     typewriterMode = false,
     paragraphFocus = false,
-    onToggleSidebar,
     onToggleTypewriter,
     onToggleParagraphFocus,
     onOpenNoteReminder
@@ -58,7 +54,49 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     const toast = useToast()
     useEffect(() => {
       let timer: number | null = null
+      let pointerDown = false
+      const computeSelectedWords = () => {
+        const cur = document.getSelection()
+        if (!cur || cur.isCollapsed) {
+          if (selectedWordsRef.current !== 0) setSelectedWords(0)
+          return
+        }
+        const element = cur.anchorNode?.parentElement
+        const text = element?.closest('.mv-rich-prosemirror, .markdown-preview, .cm-content')
+          ? cur.toString().trim()
+          : ''
+        if (!text) {
+          if (selectedWordsRef.current !== 0) setSelectedWords(0)
+          return
+        }
+        const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g)?.length ?? 0
+        const latin = text
+          .replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ')
+          .trim()
+          .split(/\s+/)
+          .filter(Boolean).length
+        const next = cjk + latin
+        if (next !== selectedWordsRef.current) setSelectedWords(next)
+      }
+      const onPointerDown = () => {
+        pointerDown = true
+        if (timer !== null) {
+          window.clearTimeout(timer)
+          timer = null
+        }
+      }
+      const onPointerUp = () => {
+        if (!pointerDown) return
+        pointerDown = false
+        if (timer !== null) window.clearTimeout(timer)
+        timer = window.setTimeout(() => {
+          timer = null
+          computeSelectedWords()
+        }, 40)
+      }
       const onSelection = () => {
+        // Never run cur.toString() layout/text extraction mid-drag!
+        if (pointerDown) return
         const selection = document.getSelection()
         if (!selection || selection.isCollapsed) {
           if (timer !== null) {
@@ -71,32 +109,16 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         if (timer !== null) window.clearTimeout(timer)
         timer = window.setTimeout(() => {
           timer = null
-          const cur = document.getSelection()
-          if (!cur || cur.isCollapsed) {
-            if (selectedWordsRef.current !== 0) setSelectedWords(0)
-            return
-          }
-          const element = cur.anchorNode?.parentElement
-          const text = element?.closest('.mv-rich-prosemirror, .markdown-preview, .cm-content')
-            ? cur.toString().trim()
-            : ''
-          if (!text) {
-            if (selectedWordsRef.current !== 0) setSelectedWords(0)
-            return
-          }
-          const cjk = text.match(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g)?.length ?? 0
-          const latin = text
-            .replace(/[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]/g, ' ')
-            .trim()
-            .split(/\s+/)
-            .filter(Boolean).length
-          const next = cjk + latin
-          if (next !== selectedWordsRef.current) setSelectedWords(next)
-        }, 80)
+          computeSelectedWords()
+        }, 150)
       }
+      window.addEventListener('pointerdown', onPointerDown, { passive: true })
+      window.addEventListener('pointerup', onPointerUp, { passive: true })
       document.addEventListener('selectionchange', onSelection)
       return () => {
         if (timer !== null) window.clearTimeout(timer)
+        window.removeEventListener('pointerdown', onPointerDown)
+        window.removeEventListener('pointerup', onPointerUp)
         document.removeEventListener('selectionchange', onSelection)
       }
     }, [noteId])
@@ -156,13 +178,10 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
         <div ref={popRef} className="mv-footer-stats relative flex min-w-0 items-center gap-2">
           <Button variant="plain" size="xs"
             type="button"
+            pressed={statsOpen}
             onClick={() => setStatsOpen((v) => !v)}
             aria-label="查看详细字数统计与写作目标"
-            className={`inline-flex items-center gap-2 px-2 py-1 -ml-2 rounded-lg transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] tabular-nums ${
-              statsOpen
-                ? 'bg-subtle text-primary'
-                : 'hover:bg-subtle hover:text-primary'
-            }`}
+            className="-ml-1.5 px-2 tabular-nums"
           >
             <span className="font-medium text-secondary">{selectedWords > 0 ? `已选 ${selectedWords.toLocaleString()} 字 / 共 ` : ''}{wordCount.toLocaleString()} 字</span>
             <span className="mv-footer-reading opacity-45">·</span>
@@ -182,7 +201,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
           {statsPresence.present && detailStats && (
             <div
-              className={`absolute bottom-10 left-0 z-editor-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong ring-1 ring-hairline space-y-3 ${
+              className={`absolute bottom-10 left-0 z-editor-popover w-[268px] p-3.5 rounded-xl mv-glass border border-separator-strong space-y-3 ${
                 statsPresence.phase === 'closing'
                   ? 'mv-animate-out pointer-events-none'
                   : 'mv-animate-in'
@@ -233,15 +252,13 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 </div>
                 <div className="flex items-center gap-1 flex-wrap">
                   {GOAL_OPTIONS.map((g) => (
-                    <Button variant="plain" size="xs"
+                    <Button
+                      variant={wordGoal === g ? 'primary' : 'secondary'}
+                      size="xs"
                       key={g}
                       type="button"
                       onClick={() => handleSelectGoal(g)}
-                      className={`px-2.5 py-1 rounded-lg text-caption transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] tabular-nums ${
-                        wordGoal === g
-                          ? 'bg-ink text-on-ink font-medium shadow-sm'
-                          : 'bg-subtle text-secondary hover:bg-subtle-hover hover:text-primary'
-                      }`}
+                      className="px-2.5 tabular-nums"
                     >
                       {g === 0 ? '无目标' : `${g}`}
                     </Button>
@@ -262,8 +279,8 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 onClick={onToggleTypewriter}
                 aria-label="关闭打字机滚动"
               >
-                <AlignVerticalJustifyCenter className="w-3 h-3" strokeWidth={1.75} />
-                <span className="mv-footer-action-label hidden md:inline">打字机</span>
+                <AlignVerticalJustifyCenter className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span className="mv-footer-action-label">打字机</span>
               </Button>
             </Tooltip>
           )}
@@ -275,8 +292,8 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 onClick={onToggleParagraphFocus}
                 aria-label="关闭段落聚焦"
               >
-                <Focus className="w-3 h-3" strokeWidth={1.75} />
-                <span className="mv-footer-action-label hidden md:inline">段落聚焦</span>
+                <Focus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                <span className="mv-footer-action-label">段落聚焦</span>
               </Button>
             </Tooltip>
           )}
@@ -288,14 +305,14 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
                 aria-label="为当前笔记设置提醒"
               >
                 <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span className="mv-footer-action-label hidden sm:inline">设提醒</span>
+                <span className="mv-footer-action-label">设提醒</span>
               </Button>
             </Tooltip>
           )}
           {!focusMode && onToggleFocus && (
             <Tooltip label="专注模式" shortcut={shortcut('focus')} side="top">
               <Button variant="plain" size="xs" type="button" aria-label="进入专注模式" onClick={onToggleFocus}>
-                <Maximize2 size={13}/><span className="mv-footer-action-label hidden sm:inline">专注</span>
+                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} /><span className="mv-footer-action-label">专注</span>
               </Button>
             </Tooltip>
           )}

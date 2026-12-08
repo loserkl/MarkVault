@@ -22,6 +22,10 @@ export function WidgetMemos({
   const input = useRef<HTMLTextAreaElement>(null)
   const refocusAfterSave = useRef(false)
   useEffect(() => {
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  useEffect(() => {
     if (!saving && refocusAfterSave.current) {
       refocusAfterSave.current = false
       input.current?.focus()

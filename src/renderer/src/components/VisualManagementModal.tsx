@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertTriangle,
@@ -45,6 +45,7 @@ import {
   Button,
   Checkbox,
   EmptyState,
+  IconButton,
   Kbd,
   SegmentedControl,
   Sheet,
@@ -153,7 +154,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
   const [reclaimingShortcuts, setReclaimingShortcuts] = useState(false)
   const [pluginBusyId, setPluginBusyId] = useState<string | null>(null)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) setTab(initialTab)
   }, [open, initialTab])
 
@@ -441,7 +442,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
         />
       }
     >
-      <div className="p-4 sm:p-5 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-list/60 p-4 sm:p-5 space-y-4">
         {/* ==================== TAB 1: MEMORY & PROCESSES ==================== */}
         {tab === 'memory' && (
           <div className="space-y-4">
@@ -852,7 +853,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                               title={`${day.dateKey} · ${day.count} 篇笔记 · ${day.words} 字`}
                               onClick={() => setSelectedDay(day)}
                               className={`w-3.5 h-3.5 rounded-sm border transition-transform hover:scale-110 ${heatCellClass(day.count)} ${
-                                isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-window' : ''
+                                isSelected ? 'ring-2 ring-accent ring-offset-1 ring-offset-elevated' : ''
                               }`}
                             />
                           )
@@ -1134,12 +1135,11 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                             打开
                           </Button>
                         )}
-                        <Button
-                          variant={rec.pinned ? 'secondary' : 'plain'}
+                        <IconButton
                           size="xs"
+                          active={rec.pinned}
                           disabled={busy || !rec.enabled}
-                          title={rec.pinned ? '取消置顶到快捷工具' : '置顶到快捷工具'}
-                          icon={<Pin className="w-3 h-3" strokeWidth={1.75} />}
+                          label={rec.pinned ? '取消置顶到快捷工具' : '置顶到快捷工具'}
                           onClick={async () => {
                             setPluginBusyId(rec.manifest.id)
                             try {
@@ -1148,7 +1148,9 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                               setPluginBusyId(null)
                             }
                           }}
-                        />
+                        >
+                          <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
                         <Switch
                           ariaLabel={`启用插件 ${rec.manifest.name}`}
                           checked={rec.enabled}

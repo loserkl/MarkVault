@@ -1,5 +1,9 @@
+/**
+ * 桌面独立悬浮小组件外壳（快捷提醒、待办、专注计时与截图贴图入口）。
+ * 作者：Mr. Tang
+ */
 import { shortcut } from '../../data/shortcuts'
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   Pin,
   Settings2,
@@ -157,6 +161,18 @@ export function WidgetShell() {
       id: 'widgetEscape',
       scope: 'global',
       run: () => {
+        const active = document.activeElement as HTMLElement | null
+        const isTypingInput =
+          active &&
+          (active.tagName === 'TEXTAREA' ||
+            (active.tagName === 'INPUT' &&
+              !['checkbox', 'radio', 'button', 'submit', 'reset'].includes(
+                (active as HTMLInputElement).type.toLowerCase()
+              )))
+        if (isTypingInput) {
+          active.blur()
+          return
+        }
         if (draft) {
           if (!savingDraft) setDraft(null)
         }
@@ -165,6 +181,21 @@ export function WidgetShell() {
       }
     }
   ])
+  const notifiedWidgetReadyRef = useRef(false)
+  useEffect(() => {
+    if (notifiedWidgetReadyRef.current || controller.loading) return
+    notifiedWidgetReadyRef.current = true
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        window.api.notifyWidgetReady?.()
+      })
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      if (raf2) cancelAnimationFrame(raf2)
+    }
+  }, [controller.loading])
   const handleQuickCapture = useCallback(async () => {
     try {
       const res = await window.api.startInteractiveCapture({ restoreMainAfter: false })
@@ -214,7 +245,7 @@ export function WidgetShell() {
   ]
   return (
     <div
-      className={`mv-widget-shell h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong flex flex-col ${
+      className={`mv-widget-shell select-none h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong flex flex-col ${
         resizing ? 'mv-widget-resizing' : ''
       }`}
     >
@@ -409,3 +440,5 @@ export function WidgetShell() {
     </div>
   )
 }
+
+export default WidgetShell
