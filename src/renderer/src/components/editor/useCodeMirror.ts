@@ -13,6 +13,7 @@ import { syntaxHighlighting, HighlightStyle, indentUnit } from '@codemirror/lang
 import { tags as lezerTags } from '@lezer/highlight'
 import type { Note } from '@shared/types'
 import { groupSlashCommands, type SlashCommandItem } from './slashCommands'
+import { registerEditorContentFlusher } from './nodeViewDraft'
 
 export interface SlashMenuState {
   from: number
@@ -108,6 +109,7 @@ export function useCodeMirror(params: {
   previewRef: React.RefObject<HTMLDivElement | null>
   slashCommands: SlashCommandItem[]
   onChangeContent: (content: string) => void
+  onDirty?: () => void
   onOpenWikiLink?: (title: string) => void
   onOpenImageLightbox?: (src: string) => void
   onEditTable?: (rawMarkdown: string, from: number, to: number) => void
@@ -122,6 +124,7 @@ export function useCodeMirror(params: {
     previewRef,
     slashCommands,
     onChangeContent,
+    onDirty,
     onOpenWikiLink,
     onOpenImageLightbox,
     onEditTable,
@@ -135,6 +138,9 @@ export function useCodeMirror(params: {
   const viewStates = useRef(new ViewStateCache<{ scrollTop: number; anchor: number; head: number }>())
   const viewRef = useRef<EditorView | null>(null)
   const lastEmittedMdRef = useRef<string>(note?.contentMd ?? '')
+  const currentNoteIdRef = useRef<string | null>(note?.id ?? null)
+  currentNoteIdRef.current = note?.id ?? null
+  const syncingExternalRef = useRef(false)
   const [selectionBubble, setSelectionBubble] = useState<SelectionBubbleState | null>(null)
   const selectionBubbleRef = useRef(selectionBubble)
   selectionBubbleRef.current = selectionBubble
@@ -144,6 +150,8 @@ export function useCodeMirror(params: {
   slashMenuRef.current = slashMenu
   const onChangeRef = useRef(onChangeContent)
   onChangeRef.current = onChangeContent
+  const onDirtyRef = useRef(onDirty)
+  onDirtyRef.current = onDirty
   const onToastRef = useRef(onToast)
   onToastRef.current = onToast
   const slashCmdsRef = useRef(slashCommands)
@@ -171,7 +179,11 @@ export function useCodeMirror(params: {
     const topLine = view.state.doc.lineAt(topBlock.from).number - 1
 
     const cache = cachedSourceLineNodesRef.current
-    if (cache.container !== previewEl || cache.firstChild !== previewEl.firstChild) {
+    const cacheStale =
+      cache.container !== previewEl ||
+      cache.firstChild !== previewEl.firstChild ||
+      (cache.items.length > 0 && !cache.items[0].el.isConnected)
+    if (cacheStale) {
       const els = previewEl.querySelectorAll<HTMLElement>('[data-source-line]')
       const items: Array<{ el: HTMLElement; line: number }> = []
       for (let i = 0; i < els.length; i++) {
@@ -279,6 +291,7 @@ export function useCodeMirror(params: {
       }
     ])
 
+    const ownedNoteId = note.id
     let pointerDragging = false
     let emitTimer: number | null = null
     let hasPendingDocEmit = false
@@ -288,14 +301,16 @@ export function useCodeMirror(params: {
         window.clearTimeout(emitTimer)
         emitTimer = null
       }
-      if (hasPendingDocEmit && viewRefLocal) {
-        hasPendingDocEmit = false
-        // Flatten CodeMirror rope to string ONLY once per 160ms pause instead of on every keystroke!
-        const md = viewRefLocal.state.doc.toString()
-        lastEmittedMdRef.current = md
-        onChangeRef.current(md)
-      }
+      if (!hasPendingDocEmit || !viewRefLocal) return
+      hasPendingDocEmit = false
+      // Guard against cross-note overwrite if cleanup runs after React already switched activeNote
+      if (currentNoteIdRef.current !== ownedNoteId) return
+      // Flatten CodeMirror rope to string ONLY once per 160ms pause (or on explicit flushPendingSave)
+      const md = viewRefLocal.state.doc.toString()
+      lastEmittedMdRef.current = md
+      onChangeRef.current(md)
     }
+    const unregisterFlusher = registerEditorContentFlusher(flushPendingEmit)
 
     const computeSelectionBubble = (view: EditorView) => {
       if (pointerDragging || note.isDeleted) {
@@ -334,7 +349,8 @@ export function useCodeMirror(params: {
         syntaxHighlighting(tokenHighlightStyle),
         EditorView.editable.of(!note.isDeleted),
         EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
+          if (update.docChanged && !syncingExternalRef.current) {
+            onDirtyRef.current?.()
             hasPendingDocEmit = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
             emitTimer = window.setTimeout(flushPendingEmit, 160)
@@ -501,6 +517,7 @@ export function useCodeMirror(params: {
     view.scrollDOM.addEventListener('scroll', onScroll, { passive: true })
 
     return () => {
+      unregisterFlusher()
       flushPendingEmit()
       cancelAnimationFrame(restoreFrame)
       viewStates.current.set(note.id, { scrollTop: view.scrollDOM.scrollTop, anchor: view.state.selection.main.anchor, head: view.state.selection.main.head })
@@ -535,11 +552,16 @@ export function useCodeMirror(params: {
     if (currentDoc !== note.contentMd) {
       lastEmittedMdRef.current = note.contentMd
       const oldLineNum = view.state.doc.lineAt(view.state.selection.main.head).number
-      view.dispatch({
-        changes: { from: 0, to: currentDoc.length, insert: note.contentMd }
-      })
-      const targetLine = view.state.doc.line(Math.min(oldLineNum, view.state.doc.lines))
-      view.dispatch({ selection: { anchor: targetLine.from } })
+      syncingExternalRef.current = true
+      try {
+        view.dispatch({
+          changes: { from: 0, to: currentDoc.length, insert: note.contentMd }
+        })
+        const targetLine = view.state.doc.line(Math.min(oldLineNum, view.state.doc.lines))
+        view.dispatch({ selection: { anchor: targetLine.from } })
+      } finally {
+        syncingExternalRef.current = false
+      }
     }
   }, [note?.contentMd])
 

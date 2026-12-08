@@ -123,21 +123,33 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   const latestRawInputRef = useRef(rawInput)
   latestRawInputRef.current = rawInput
 
-  useEffect(() => {
-    const saveDraft = () => {
-      try {
-        const text = latestRawInputRef.current
-        if (text.length <= 512 * 1024) localStorage.setItem(DRAFT_KEY, text)
-      } catch {
-        // ignore
-      }
+  const flushDraft = useCallback(() => {
+    try {
+      const text = latestRawInputRef.current
+      if (text.length <= 512 * 1024) localStorage.setItem(DRAFT_KEY, text)
+    } catch {
+      // ignore
     }
-    const timer = window.setTimeout(saveDraft, 400)
+  }, [])
+
+  // True 400ms debounced draft save (never writes synchronously on every keystroke)
+  useEffect(() => {
+    const timer = window.setTimeout(flushDraft, 400)
     return () => {
       window.clearTimeout(timer)
-      saveDraft()
     }
-  }, [rawInput])
+  }, [rawInput, flushDraft])
+
+  // Flush latest draft on modal close or unmount
+  useEffect(() => {
+    if (!open) {
+      flushDraft()
+      return
+    }
+    return () => {
+      flushDraft()
+    }
+  }, [open, flushDraft])
 
   useEffect(() => {
     try {

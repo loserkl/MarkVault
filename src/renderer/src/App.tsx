@@ -106,6 +106,9 @@ const DailyHubModal = lazy(() =>
 const VaultInsightsModal = lazy(() =>
   import('./components/VaultInsightsModal').then((m) => ({ default: m.VaultInsightsModal }))
 )
+const VisualManagementModal = lazy(() =>
+  import('./components/VisualManagementModal').then((m) => ({ default: m.VisualManagementModal }))
+)
 const JsonToolModal = lazy(() =>
   import('./components/JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
@@ -256,6 +259,9 @@ export default function App() {
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
   const handleDismissImportProgress = useCallback(() => setImportProgress(null), [])
   const [movePicker, setMovePicker] = useState<{ note: NoteSummary; anchor: HTMLElement } | null>(null)
+  const lastMovePickerRef = useRef<{ note: NoteSummary; anchor: HTMLElement } | null>(null)
+  if (movePicker) lastMovePickerRef.current = movePicker
+  const activeMovePicker = movePicker ?? lastMovePickerRef.current
   const [moveQuery, setMoveQuery] = useState('')
   const openMovePicker = useCallback((note: NoteSummary, anchor: HTMLElement) => {
     setMoveQuery(''); setMovePicker({ note, anchor })
@@ -287,6 +293,16 @@ export default function App() {
     patchNoteFlags,
     patchNoteInList
   } = useVault(vaultPath)
+
+  const [visualCenterOpen, setVisualCenterOpen] = useState(false)
+  const [visualCenterTab, setVisualCenterTab] = useState<'memory' | 'storage' | 'insights' | 'extensions'>('memory')
+  const handleOpenVisualCenter = useCallback(
+    (tab: 'memory' | 'storage' | 'insights' | 'extensions' = 'memory') => {
+      setVisualCenterTab(tab)
+      setVisualCenterOpen(true)
+    },
+    []
+  )
 
   const openSettings = useCallback(
     (tab: SettingsTab = 'sync', highlightIssue = false, expandLogs = false) => {
@@ -1185,14 +1201,21 @@ export default function App() {
     setPluginCenterOpen(true)
   }, [closeAllPluginModals])
 
-  // Load installed & built-in plugins from persistent main-process PluginStore
+  // Load installed & built-in plugins from persistent main-process PluginStore & keep synced across standalone plugin windows
   useEffect(() => {
-    void window.api
-      ?.listPlugins?.()
-      .then((list) => {
-        if (Array.isArray(list)) setPlugins(list)
-      })
-      .catch(() => undefined)
+    const loadPlugins = () => {
+      void window.api
+        ?.listPlugins?.()
+        .then((list) => {
+          if (Array.isArray(list)) setPlugins(list)
+        })
+        .catch(() => undefined)
+    }
+    loadPlugins()
+    const offPluginsChanged = window.api?.onPluginsChanged?.(loadPlugins)
+    return () => {
+      offPluginsChanged?.()
+    }
   }, [])
 
   const pinnedPlugins = useMemo(
@@ -1723,6 +1746,15 @@ export default function App() {
         shortcut: formatShortcut(shortcut('daily'), mac),
         icon: <CalendarDays className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void handleOpenDailyNote()
+      },
+      {
+        id: 'visual-management-center',
+        category: '日程与统计',
+        label: '可视化管理中心（内存 / 存储 / 看板 / 同步）',
+        description: '一站式查看进程内存、仓库存储分布、健康巡检、热力图与插件同步状态',
+        keywords: 'visual dashboard monitor memory storage health plugins sync 可视化 管理 监控 内存 存储 同步',
+        icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
+        run: () => handleOpenVisualCenter('memory')
       },
       {
         id: 'insights-heatmap',
@@ -2507,7 +2539,7 @@ export default function App() {
 
   const statusControls = (
     <div className="inline-flex min-w-0 items-center gap-1">
-      <MemoryStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} onOpenStorageSettings={() => openSettings('storage')} />
+      <MemoryStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} onOpenStorageSettings={() => handleOpenVisualCenter('memory')} />
       <SyncStatusPill status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
         onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={(issue) => openSettings('sync', issue)}
         onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />
@@ -2620,6 +2652,7 @@ export default function App() {
           pendingReminderCount={reminderBadge.pendingCount}
           onOpenDailyNote={handleOpenDailyNoteCb}
           onOpenDailyHub={handleOpenDailyHub}
+          onOpenVisualCenter={handleOpenVisualCenter}
           onOpenInsights={handleOpenInsightsDefault}
           onOpenTasks={handleOpenTasks}
           pinnedPlugins={pinnedPlugins}
@@ -2766,11 +2799,11 @@ export default function App() {
 
       {focusMode && focusHint && <div role="status" className="pointer-events-none fixed top-20 left-1/2 -translate-x-1/2 z-toast rounded-lg bg-hud px-3 py-2 text-footnote text-hud-text shadow-popover mv-animate-in">已进入专注模式 · Esc 退出 · 鼠标移到顶部显示工具栏</div>}
       <Popover label="移动到文件夹" open={!!movePicker} anchorEl={movePicker?.anchor} widthClass="w-60" onClose={() => setMovePicker(null)}>
-        {movePicker && (
+        {activeMovePicker && (
           <>
             <div className="p-1"><SearchField aria-label="搜索文件夹" placeholder="搜索文件夹" value={moveQuery} onValueChange={setMoveQuery} controlSize="sm" /></div>
-            {(!moveQuery || '根目录'.includes(moveQuery)) && <MenuItem label="根目录" checked={!movePicker.note.folderId} onSelect={() => { void handleMoveNoteToFolder(movePicker.note.id, null) }} />}
-            {moveFolderOptions.filter(({pathLabel}) => pathLabel.toLowerCase().includes(moveQuery.trim().toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={movePicker.note.folderId === folder.id} onSelect={() => { void handleMoveNoteToFolder(movePicker.note.id, folder.id) }} />)}
+            {(!moveQuery || '根目录'.includes(moveQuery)) && <MenuItem label="根目录" checked={!activeMovePicker.note.folderId} onSelect={() => { void handleMoveNoteToFolder(activeMovePicker.note.id, null) }} />}
+            {moveFolderOptions.filter(({pathLabel}) => pathLabel.toLowerCase().includes(moveQuery.trim().toLowerCase())).map(({folder, pathLabel}) => <MenuItem key={folder.id} label={pathLabel} checked={activeMovePicker.note.folderId === folder.id} onSelect={() => { void handleMoveNoteToFolder(activeMovePicker.note.id, folder.id) }} />)}
           </>
         )}
       </Popover>
@@ -3061,6 +3094,54 @@ export default function App() {
             }
             onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
             onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
+            onToast={handleToastCb}
+          />
+        </Suspense>
+      </LazyPresence>
+
+      <LazyPresence open={visualCenterOpen}>
+        <Suspense fallback={null}>
+          <VisualManagementModal
+            open={visualCenterOpen}
+            initialTab={visualCenterTab}
+            isMac={isMac}
+            folders={folders}
+            tags={tags}
+            notes={notes}
+            plugins={plugins}
+            syncStatus={syncStatus}
+            onClose={() => setVisualCenterOpen(false)}
+            onOpenNote={(id) => {
+              if (
+                selectionRef.current.type === 'trash' ||
+                selectionRef.current.type === 'conflicts'
+              ) {
+                setSelection({ type: 'tree' })
+              }
+              void selectNote(id)
+            }}
+            onSelectFolder={(folderId) => {
+              handleSelectNav(folderId ? { type: 'folder', folderId } : { type: 'tree' })
+            }}
+            onSelectTag={(tagId) => {
+              handleSelectNav({ type: 'tag', tagId })
+            }}
+            onOpenPlugin={handleOpenPlugin}
+            onTogglePluginEnabled={handleTogglePluginEnabled}
+            onTogglePluginPinned={handleTogglePluginPinned}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onSyncNow={handleSyncNow}
+            onPauseSync={async () => {
+              await window.api.pauseSync()
+              toast({ kind: 'info', message: '同步已暂停' })
+            }}
+            onResumeSync={async () => {
+              await window.api.resumeSync()
+              toast({ kind: 'info', message: '同步已恢复' })
+            }}
+            onOpenSettings={openSettings}
+            onOpenVaultInOs={handleOpenVaultInOs}
+            onStatsRefresh={refreshMetadata}
             onToast={handleToastCb}
           />
         </Suspense>

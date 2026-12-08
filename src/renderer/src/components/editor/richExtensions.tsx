@@ -333,8 +333,11 @@ const createCodeBlockCardView = (
       const pos = typeof getPos === 'function' ? getPos() : undefined
       if (typeof pos !== 'number') return
 
+      const detectedNow = normalizedLang === 'auto' ? detectCodeLanguage(codeText) : null
       const effectiveLang =
-        normalizedLang === 'auto' ? detectedLang || 'text' : normalizedLang
+        normalizedLang === 'auto'
+          ? (detectedNow && detectedNow !== 'auto' ? detectedNow : 'text')
+          : normalizedLang
       const result = formatCode(codeText, effectiveLang)
       if (result.error) {
         onToast?.(result.error, 'error')
@@ -350,8 +353,8 @@ const createCodeBlockCardView = (
       const tr = result.formatted
         ? editor.state.tr.replaceWith(from, to, editor.state.schema.text(result.formatted))
         : editor.state.tr.delete(from, to)
-      if (normalizedLang === 'auto' && detectedLang) {
-        tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: detectedLang })
+      if (normalizedLang === 'auto' && detectedNow && detectedNow !== 'auto') {
+        tr.setNodeMarkup(pos, undefined, { ...node.attrs, language: detectedNow })
       }
       editor.view.dispatch(tr)
       setFormattedState(true)

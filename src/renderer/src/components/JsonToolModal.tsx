@@ -532,13 +532,22 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
     const result = new Map<string, 'empty' | 'valid' | 'error'>()
     for (const tab of tabs) {
       if (tab.id === activeTab.id) {
-        const status: 'empty' | 'valid' | 'error' = !tab.rawText.trim()
-          ? 'empty'
-          : parsed.ok
-            ? 'valid'
-            : 'error'
-        cache.set(tab.id, { text: tab.rawText, status })
-        result.set(tab.id, status)
+        if (deferredRawText === tab.rawText) {
+          const status: 'empty' | 'valid' | 'error' = !tab.rawText.trim()
+            ? 'empty'
+            : parsed.ok
+              ? 'valid'
+              : 'error'
+          cache.set(tab.id, { text: tab.rawText, status })
+          result.set(tab.id, status)
+        } else {
+          // Deferred parse hasn't caught up with latest rawText yet: avoid poisoning cache with stale status
+          const cached = cache.get(tab.id)
+          result.set(
+            tab.id,
+            cached && cached.text === tab.rawText ? cached.status : getQuickJsonStatus(tab.rawText)
+          )
+        }
         continue
       }
       const cached = cache.get(tab.id)
@@ -551,7 +560,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
       }
     }
     return result
-  }, [tabs, activeTab.id, parsed.ok])
+  }, [tabs, activeTab.id, deferredRawText, parsed.ok])
 
   // Reset pagination when switching tabs or changing tree filter (not on every typed character)
   useEffect(() => {
@@ -1202,9 +1211,9 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = ({
                   type="button"
                   onClick={() => {
                     setIndent(opt)
-                    if (parsed.ok) {
-                      const next = JSON.stringify(parsed.value, null, getIndentString(opt))
-                      if (next !== rawText) pushAndSetText(next)
+                    const formatted = formatJson(rawText, opt)
+                    if (formatted.ok && formatted.text !== rawText) {
+                      pushAndSetText(formatted.text)
                     }
                   }}
                   className={`h-6 px-2 rounded-sm font-medium transition-colors ${

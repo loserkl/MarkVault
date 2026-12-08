@@ -70,6 +70,7 @@ export interface UnifiedSidebarProps {
   pendingReminderCount?: number
   onOpenDailyNote?: () => void
   onOpenDailyHub?: () => void
+  onOpenVisualCenter?: (tab?: 'memory' | 'storage' | 'insights' | 'extensions') => void
   onOpenInsights?: () => void
   onOpenTasks?: () => void
   pinnedPlugins?: InstalledPluginRecord[]
@@ -87,7 +88,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
     width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, homeActive, onOpenHome,
     onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs,
     onOpenHelp, dueReminderCount, pendingReminderCount,
-    onOpenDailyNote, onOpenDailyHub, onOpenInsights, onOpenTasks, pinnedPlugins,
+    onOpenDailyNote, onOpenDailyHub, onOpenVisualCenter, onOpenInsights, onOpenTasks, pinnedPlugins,
     onOpenPluginCenter, onOpenPlugin, onToggleWidget, onOpenSettings,
     onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder,
     ...listProps
@@ -99,6 +100,7 @@ export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) 
         onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onOpenHelp={onOpenHelp}
         dueReminderCount={dueReminderCount} pendingReminderCount={pendingReminderCount}
         onOpenDailyNote={onOpenDailyNote} onOpenDailyHub={onOpenDailyHub}
+        onOpenVisualCenter={onOpenVisualCenter}
         onOpenInsights={onOpenInsights} onOpenTasks={onOpenTasks} pinnedPlugins={pinnedPlugins}
         onOpenPluginCenter={onOpenPluginCenter} onOpenPlugin={onOpenPlugin} onToggleWidget={onToggleWidget}
         onOpenSettings={onOpenSettings} onOpenTemplates={onOpenTemplates} onImportAny={onImportAny}

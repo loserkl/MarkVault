@@ -65,7 +65,9 @@ export function useFocusTimer(workMinutes: number) {
   const paused = !!state && !state.running && state.remainingSeconds < state.presetMinutes * 60
   const seconds = state?.running && state.endAt !== null
     ? Math.max(0, Math.ceil((state.endAt - clock) / 1000))
-    : paused ? state.remainingSeconds : workMinutes * 60
+    : state && (state.kind === 'break' || paused)
+      ? state.remainingSeconds
+      : workMinutes * 60
   const time = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`
   const startPause = () => {
     if (!state) return

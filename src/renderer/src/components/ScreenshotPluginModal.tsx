@@ -190,6 +190,19 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     }
   }, [open, syncState])
 
+  const clearDraftLayer = useCallback(() => {
+    drawStartRef.current = null
+    if (draftRafRef.current !== null) {
+      window.cancelAnimationFrame(draftRafRef.current)
+      draftRafRef.current = null
+    }
+    const dc = draftCanvasRef.current
+    if (dc && dc.width > 0 && dc.height > 0) {
+      const dctx = dc.getContext('2d')
+      dctx?.clearRect(0, 0, dc.width, dc.height)
+    }
+  }, [])
+
   useEffect(() => {
     if (!open || !editPayload?.dataUrl) return
     setActiveImage({
@@ -201,21 +214,10 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     setAnnotations([])
     setRedoStack([])
     draftRef.current = null
+    clearDraftLayer()
     setPendingText(null)
     onClearEditPayload?.()
-  }, [editPayload, onClearEditPayload, open])
-
-  const clearDraftLayer = useCallback(() => {
-    if (draftRafRef.current !== null) {
-      window.cancelAnimationFrame(draftRafRef.current)
-      draftRafRef.current = null
-    }
-    const dc = draftCanvasRef.current
-    if (dc && dc.width > 0 && dc.height > 0) {
-      const dctx = dc.getContext('2d')
-      dctx?.clearRect(0, 0, dc.width, dc.height)
-    }
-  }, [])
+  }, [clearDraftLayer, editPayload, onClearEditPayload, open])
 
   const scheduleDraftPaint = useCallback(() => {
     if (draftRafRef.current !== null) return
@@ -789,6 +791,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       size={isEditing ? 'xl' : 'lg'}
       heightClass={isEditing ? 'h-[78vh] max-h-[820px]' : 'max-h-[76vh]'}
       maximizable
+      popoutPluginId="builtin.screenshot-pin:manager"
       closeOnBackdrop={!isEditing}
       resizeStorageKey={
         isEditing

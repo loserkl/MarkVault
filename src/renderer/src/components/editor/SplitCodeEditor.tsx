@@ -23,6 +23,7 @@ export interface SplitCodeEditorHandle {
   getScrollRatio: () => number
   setScrollRatio: (ratio: number) => void
   jumpToLine: (lineZeroBased: number) => void
+  getMarkdown: () => string
 }
 
 interface SplitCodeEditorProps {
@@ -33,6 +34,7 @@ interface SplitCodeEditorProps {
   onOpenTableModal: () => void
   onPickImage: (replaceFrom?: number, replaceTo?: number) => void
   onChangeContent: (contentMd: string) => void
+  onDirty?: () => void
   onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onPluginWithSelection?: (payload: SelectionPluginPayload) => void
@@ -50,6 +52,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onOpenTableModal,
       onPickImage,
       onChangeContent,
+      onDirty,
       onAiRecipe,
       onAskAiWithSelection,
       onPluginWithSelection,
@@ -85,6 +88,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       previewRef,
       slashCommands,
       onChangeContent,
+      onDirty,
       onToast
     })
 
@@ -181,9 +185,10 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
             selection: { anchor: line.from },
             effects: EditorView.scrollIntoView(line.from, { y: 'start' })
           })
-        }
+        },
+        getMarkdown: () => viewRef.current?.state.doc.toString() ?? note.contentMd
       }),
-      []
+      [note.contentMd]
     )
 
     return (

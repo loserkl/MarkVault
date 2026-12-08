@@ -115,20 +115,30 @@ async function streamGitStdoutToFile(
       finish(false)
     }, opts.timeoutMs ?? 30000)
 
-    const finish = (ok: boolean) => {
+    let outClosed = false
+    const cleanupAndResolve = (ok: boolean) => {
       if (settled) return
       settled = true
       clearTimeout(timeout)
-      if (!ok) {
-        try {
-          out.destroy()
-          if (fs.existsSync(outPath)) fs.unlinkSync(outPath)
-        } catch {
-          // ignore
+      const finalize = () => {
+        if (!ok) {
+          try {
+            if (fs.existsSync(outPath)) fs.unlinkSync(outPath)
+          } catch {
+            // ignore
+          }
         }
+        resolve(ok)
       }
-      resolve(ok)
+      if (outClosed) {
+        finalize()
+      } else {
+        out.once('close', finalize)
+        if (!ok) out.destroy()
+      }
     }
+
+    const finish = (ok: boolean) => cleanupAndResolve(ok)
 
     child.stdout.on('data', (chunk: Buffer) => {
       bytesWritten += chunk.length
@@ -145,9 +155,8 @@ async function streamGitStdoutToFile(
     })
 
     let childExitCode: number | null = null
-    let streamFinished = false
     const tryComplete = () => {
-      if (childExitCode !== null && streamFinished) {
+      if (childExitCode !== null && outClosed) {
         finish(childExitCode === 0 && bytesWritten > 0)
       }
     }
@@ -155,8 +164,8 @@ async function streamGitStdoutToFile(
       childExitCode = code ?? 1
       tryComplete()
     })
-    out.on('finish', () => {
-      streamFinished = true
+    out.on('close', () => {
+      outClosed = true
       tryComplete()
     })
   })
@@ -407,9 +416,11 @@ export class SyncPipeline {
       }
     }
 
-    const indexStat = fs.statSync(path.join(gitDir, 'index'), { throwIfNoEntry: false })
-    const headStat = fs.statSync(path.join(gitDir, 'HEAD'), { throwIfNoEntry: false })
-    const cacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${indexStat?.mtimeMs ?? 0}\0${headStat?.mtimeMs ?? 0}`
+    const statSig = (p: string) => {
+      const s = fs.statSync(p, { throwIfNoEntry: false })
+      return s ? `${s.mtimeMs}:${s.size}` : '0:0'
+    }
+    const cacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${statSig(path.join(gitDir, 'index'))}\0${statSig(path.join(gitDir, 'HEAD'))}\0${statSig(path.join(gitDir, 'config'))}`
     if (gitExists && this.preflightCacheKey === cacheKey && this.cachedBranchName) {
       if (!fs.existsSync(this.deps.db.paths.gitignore)) {
         fs.writeFileSync(this.deps.db.paths.gitignore, VAULT_GITIGNORE_CONTENT, 'utf8')
@@ -443,9 +454,7 @@ export class SyncPipeline {
     }
 
     const resolvedBranch = await this.getCurrentBranchName(opts, branch)
-    const postIdx = fs.statSync(path.join(gitDir, 'index'), { throwIfNoEntry: false })
-    const postHead = fs.statSync(path.join(gitDir, 'HEAD'), { throwIfNoEntry: false })
-    this.preflightCacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${postIdx?.mtimeMs ?? 0}\0${postHead?.mtimeMs ?? 0}`
+    this.preflightCacheKey = `${remoteUrl}\0${branch}\0${cfg.gitBinaryPath ?? ''}\0${statSig(path.join(gitDir, 'index'))}\0${statSig(path.join(gitDir, 'HEAD'))}\0${statSig(path.join(gitDir, 'config'))}`
     this.cachedBranchName = resolvedBranch
     return resolvedBranch
   }

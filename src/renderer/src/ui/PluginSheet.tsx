@@ -16,6 +16,7 @@ export function PluginSheet({
       size="workbench"
       maximizable
       closeOnBackdrop={false}
+      popoutPluginId={pluginId === 'center' ? '__plugin-center__' : pluginId}
       maximizeStorageKey={`mv:pluginMax:${pluginId}`}
       resizeStorageKey={`mv:sheetSize:plugin:${pluginId}`}
     >

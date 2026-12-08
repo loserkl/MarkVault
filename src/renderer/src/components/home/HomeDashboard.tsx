@@ -120,7 +120,7 @@ export function HomeDashboard({
     setFailed(false)
     try {
       const [daily, reminders, tasks, insights, recent, pinned] = await Promise.all([
-        window.api.getDailySummary(), window.api.listReminders(), window.api.listNoteTasks({ includeDone: false, limit: 12 }),
+        window.api.getDailySummary(), window.api.listReminders(), window.api.listNoteTasks({ includeDone: false, limit: 13 }),
         window.api.getVaultInsights(112),
         window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 6 }),
         window.api.listNotes({ pinnedOnly: true, limit: 8 })
@@ -495,7 +495,7 @@ export function HomeDashboard({
                 )) : <p className="mv-home-empty">没有待处理的提醒</p>}
               </Card>
               <Card
-                title={<span className="mv-home-panel-title"><ListTodo size={15} strokeWidth={1.75} aria-hidden="true" />笔记待办 {data && <small>{tasks.length}</small>}</span>}
+                title={<span className="mv-home-panel-title"><ListTodo size={15} strokeWidth={1.75} aria-hidden="true" />笔记待办 {data && <small>{tasks.length > 12 ? '12+' : tasks.length}</small>}</span>}
                 action={<Button variant="link" onClick={onTasks}>全部待办 <ArrowRight size={13} aria-hidden="true" /></Button>}
                 className="mv-home-panel"
               >

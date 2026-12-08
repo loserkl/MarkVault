@@ -61,51 +61,54 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const copyTimerRef = useRef<number | null>(null)
   const runSeqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
-  const loadedPluginIdRef = useRef<string | null>(null)
-  const latestInputRef = useRef(input)
-  latestInputRef.current = input
+  // Pair draft text with its exact owning pluginId so switching plugins can never write Plugin A's text under Plugin B's key
+  const draftStateRef = useRef<{ pluginId: string; text: string } | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
   if (plugin) lastPluginRef.current = plugin
   const displayPlugin = plugin ?? lastPluginRef.current
 
+  const flushDraft = useCallback(() => {
+    const cur = draftStateRef.current
+    if (!cur) return
+    try {
+      if (cur.text.length <= 256 * 1024) {
+        localStorage.setItem(`mv:pluginDraft:${cur.pluginId}`, cur.text)
+      }
+    } catch {
+      // ignore
+    }
+  }, [])
+
   useEffect(() => {
     if (!open || !plugin) return
-    loadedPluginIdRef.current = null
+    let nextText: string
     if (initialText) {
-      setInput(initialText)
-      loadedPluginIdRef.current = plugin.id
-      return
-    }
-    try {
-      const saved = localStorage.getItem(`mv:pluginDraft:${plugin.id}`)
-      setInput(saved ?? plugin.sampleInput ?? '')
-    } catch {
-      setInput(plugin.sampleInput ?? '')
-    }
-    loadedPluginIdRef.current = plugin.id
-  }, [open, plugin, initialText])
-
-  // Debounce localStorage persistence (400ms) and guard with loadedPluginIdRef so switching
-  // Plugin A -> Plugin B never overwrites Plugin B's saved draft with Plugin A's stale text.
-  useEffect(() => {
-    if (!open || !plugin || loadedPluginIdRef.current !== plugin.id) return
-    const pluginId = plugin.id
-    const saveDraft = () => {
+      nextText = initialText
+    } else {
       try {
-        const text = latestInputRef.current
-        if (text.length <= 256 * 1024) {
-          localStorage.setItem(`mv:pluginDraft:${pluginId}`, text)
-        }
+        const saved = localStorage.getItem(`mv:pluginDraft:${plugin.id}`)
+        nextText = saved ?? plugin.sampleInput ?? ''
       } catch {
-        // ignore
+        nextText = plugin.sampleInput ?? ''
       }
     }
-    const timer = window.setTimeout(saveDraft, 400)
+    draftStateRef.current = { pluginId: plugin.id, text: nextText }
+    setInput(nextText)
+    return () => {
+      flushDraft()
+    }
+  }, [open, plugin, initialText, flushDraft])
+
+  // True 400ms debounced draft save: cleanup only cancels pending timer (no synchronous write on every keystroke)
+  useEffect(() => {
+    if (!open || !plugin) return
+    if (draftStateRef.current?.pluginId !== plugin.id) return
+    draftStateRef.current = { pluginId: plugin.id, text: input }
+    const timer = window.setTimeout(flushDraft, 400)
     return () => {
       window.clearTimeout(timer)
-      if (loadedPluginIdRef.current === pluginId) saveDraft()
     }
-  }, [open, plugin, input])
+  }, [open, plugin, input, flushDraft])
 
   useEffect(() => {
     return () => {
@@ -148,13 +151,21 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     if (!open || !plugin) {
       abortRef.current?.abort()
       abortRef.current = null
+      setRunning(false)
       return
     }
     const delay = plugin.kind === 'script' ? 160 : input.length > 32_768 ? 120 : 0
     const timer = window.setTimeout(() => {
       void runPlugin(plugin, input)
     }, delay)
-    return () => window.clearTimeout(timer)
+    return () => {
+      window.clearTimeout(timer)
+      if (abortRef.current) {
+        abortRef.current.abort()
+        abortRef.current = null
+        setRunning(false)
+      }
+    }
   }, [open, plugin, input, runPlugin])
 
   const handleCopy = useCallback(async () => {

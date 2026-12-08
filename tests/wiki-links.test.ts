@@ -14,3 +14,19 @@ it('skips fenced examples nested in a quotation or list', () => {
   const md = '> ```md\n> [[quotation example]]\n> ```\n\n- 项目\n\n  ```md\n  [[list example]]\n  ```\n\n[[正确链接]]'
   expect(extractWikiLinks(md)).toEqual([{ title: '正确链接', alias: null }])
 })
+
+it('extracts wiki links inside deeply nested lists and ignores indented triple-backtick code lines', () => {
+  const md = [
+    '- 一级',
+    '  - 二级',
+    '    - 三级 [[嵌套列表链接]]',
+    '',
+    '    ```',
+    '',
+    '[[缩进代码后的链接]]'
+  ].join('\n')
+  expect(extractWikiLinks(md)).toEqual([
+    { title: '嵌套列表链接', alias: null },
+    { title: '缩进代码后的链接', alias: null }
+  ])
+})

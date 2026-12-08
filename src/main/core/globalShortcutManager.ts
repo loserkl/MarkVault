@@ -62,21 +62,21 @@ export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = 
   {
     id: 'openJsonTool',
     label: '打开 JSON 工具',
-    description: '一键呼出 JSON 格式化、修复与节点树工作台',
+    description: '独立窗口直接呼出 JSON 格式化、修复与节点树工作台（不唤醒主窗口）',
     defaultKey: 'J',
     defaultAccelerator: 'Alt+Shift+J'
   },
   {
     id: 'openSqlTool',
     label: '打开 SQL 转义工具',
-    description: '一键呼出 SQL IN / 批量列转义工作台',
+    description: '独立窗口直接呼出 SQL IN / 批量列转义工作台（不唤醒主窗口）',
     defaultKey: 'E',
     defaultAccelerator: 'Alt+Shift+E'
   },
   {
     id: 'openDevToolbox',
     label: '打开开发工具箱',
-    description: '一键呼出时间戳、编解码、正则与文本 Diff 工具箱',
+    description: '独立窗口直接呼出时间戳、编解码、正则与文本 Diff 工具箱（不唤醒主窗口）',
     defaultKey: 'U',
     defaultAccelerator: 'Alt+Shift+U'
   }
@@ -513,7 +513,14 @@ export class GlobalShortcutManager {
 
   refreshHighPriorityStatus(): void {
     if (!this.highPriorityEnabled || this.paused) return
-    if (this.deps.isAccessibilityTrusted && !this.deps.isAccessibilityTrusted()) return
+    if (this.deps.isAccessibilityTrusted && !this.deps.isAccessibilityTrusted()) {
+      if (this.isTapActive()) {
+        // Accessibility permission was revoked while tap was running -> fall back to Electron shortcuts immediately
+        this.deps.highPriorityTap?.suspend?.()
+        this.syncRegistrations(false)
+      }
+      return
+    }
     this.deps.highPriorityTap?.refreshStatus()
   }
 

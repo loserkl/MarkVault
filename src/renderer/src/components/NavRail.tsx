@@ -2,8 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   Activity, House, AlertTriangle, Bell, BookmarkPlus, CalendarDays, Camera, Check, CheckSquare,
   CircleHelp, FolderInput, FolderOpen, FolderTree, Hash,
-  LayoutGrid, LibraryBig, NotebookPen, Pencil, PictureInPicture2, Puzzle, Settings,
-  Star, Tags, Trash2, Upload, Wrench, X,
+  LayoutDashboard, LibraryBig, NotebookPen, Pencil, PictureInPicture2, Puzzle, Settings,
+  SlidersHorizontal, Star, Tags, Trash2, Upload, Wrench, X,
   ArrowLeftRight, PanelLeftClose, PanelLeftOpen
 } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
@@ -18,7 +18,7 @@ type NavRailProps = Pick<UnifiedSidebarProps,
   'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'homeActive' | 'onOpenHome' | 'onSwitchVault' | 'onOpenVaultInOs' |
   'onOpenHelp' |
   'dueReminderCount' | 'pendingReminderCount' | 'onOpenDailyNote' |
-  'onOpenDailyHub' | 'onOpenInsights' | 'onOpenTasks' | 'pinnedPlugins' |
+  'onOpenDailyHub' | 'onOpenVisualCenter' | 'onOpenInsights' | 'onOpenTasks' | 'pinnedPlugins' |
   'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' | 'onOpenSettings' |
   'onOpenTemplates' | 'onImportAny' | 'onImportFolder' | 'onImportZipFolder'>
 
@@ -62,7 +62,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
   isMac, tags, stats, selection, homeActive, onOpenHome, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
   onSwitchVault, onOpenVaultInOs, onOpenHelp,
   dueReminderCount = 0, pendingReminderCount = 0, onOpenDailyNote, onOpenDailyHub,
-  onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
+  onOpenVisualCenter, onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
   onToggleWidget, onOpenSettings, onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder
 }) => {
   const confirm = useConfirm()
@@ -161,17 +161,22 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           <RailButton ref={tagBtnRef} icon={<Tags />} label="标签筛选" active={!homeActive && selection.type === 'tag'} expanded={tagMenuOpen} onClick={() => setTagMenuOpen(v => !v)} />
         </div>
         <div className="mv-rail-separator" />
-        <div className="mv-rail-group" role="group" aria-label="日程与统计">
-          <span className="mv-rail-caption" aria-hidden="true">日程</span>
+        <div className="mv-rail-group" role="group" aria-label="日常记录">
+          <span className="mv-rail-caption" aria-hidden="true">日常</span>
           {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut={shortcut('daily')} onClick={onOpenDailyNote} />}
           {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut={shortcut('reminders')} count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
-          {onOpenTasks && <RailButton icon={<CheckSquare />} label="笔记待办" onClick={onOpenTasks} />}
-          {onOpenInsights && <RailButton icon={<Activity />} label="写作统计" onClick={onOpenInsights} />}
         </div>
         <div className="mv-rail-separator" />
-        <div className="mv-rail-group" role="group" aria-label="实用工具">
-          <span className="mv-rail-caption" aria-hidden="true">工具</span>
-          {onToggleWidget && <RailButton icon={<PictureInPicture2 />} label="桌面小工具" shortcut={shortcut('widget')} onClick={onToggleWidget} />}
+        <div className="mv-rail-group" role="group" aria-label="管理与工具">
+          <span className="mv-rail-caption" aria-hidden="true">管理</span>
+          {onOpenVisualCenter && (
+            <RailButton
+              icon={<LayoutDashboard />}
+              label="可视化管理"
+              current={false}
+              onClick={() => onOpenVisualCenter('memory')}
+            />
+          )}
           {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
             <RailButton
               icon={<Camera />}
@@ -193,31 +198,42 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
               onClick={() => onOpenPlugin('__last__')}
             />
           )}
-          <RailButton ref={toolboxBtnRef} icon={<LayoutGrid />} label="更多与导入" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
+          <RailButton ref={toolboxBtnRef} icon={<SlidersHorizontal />} label="辅助功能" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
         </div>
       </div>
       <div className="mv-rail-spacer" />
       <div className="mv-rail-group mv-rail-footer">
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
-        {onOpenHelp && <RailButton icon={<CircleHelp />} label="使用指南" onClick={onOpenHelp} />}
-        <RailButton icon={railLabels ? <PanelLeftClose /> : <PanelLeftOpen />} label={railLabels ? '收起导航文字' : '显示导航文字'} expanded={railLabels} onClick={() => setRailLabels(!railLabels)} />
         <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
       </div>
       <span ref={indicatorRef} className="mv-rail-indicator" aria-hidden="true" />
 
-      <PortalMenu open={toolboxOpen} anchorEl={toolboxBtnRef.current} placement="right-start" widthClass="w-[220px]" onClose={() => setToolboxOpen(false)}>
-        <MenuSection title="新建与导入" />
-        <MenuItem icon={<BookmarkPlus className="w-4 h-4" />} label="笔记模板" onSelect={onOpenTemplates} />
-        <MenuItem icon={<Upload className="w-4 h-4" />} label="导入文件…" onSelect={onImportAny} />
-        <MenuItem icon={<FolderInput className="w-4 h-4" />} label="导入文件夹…" onSelect={onImportFolder} />
-        {onImportZipFolder && <MenuItem icon={<Upload className="w-4 h-4" />} label="导入 ZIP…" onSelect={onImportZipFolder} />}
+      <PortalMenu open={toolboxOpen} anchorEl={toolboxBtnRef.current} placement="right-start" widthClass="w-[236px]" onClose={() => setToolboxOpen(false)}>
+        <MenuSection title="辅助工具与看板" />
+        {onToggleWidget && <MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut={shortcut('widget')} onSelect={onToggleWidget} />}
+        {onOpenTasks && <MenuItem icon={<CheckSquare className="w-4 h-4" />} label="跨笔记待办汇总" onSelect={onOpenTasks} />}
+        {onOpenInsights && <MenuItem icon={<Activity className="w-4 h-4" />} label="写作热力图与统计" onSelect={onOpenInsights} />}
         {(onOpenPlugin || onOpenPluginCenter) && <>
           <MenuSeparator />
           <MenuSection title="插件" />
           {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={<PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5 shrink-0" />} label={rec.manifest.id === 'builtin.screenshot-pin' ? '管理截图与贴图' : rec.manifest.name} shortcut={rec.manifest.id === 'builtin.screenshot-pin' ? undefined : rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : rec.manifest.id)} />)}
           {onOpenPluginCenter && <MenuItem icon={<Puzzle className="w-4 h-4" />} label="插件中心" shortcut={shortcut('plugins')} onSelect={onOpenPluginCenter} />}
         </>}
+        <MenuSeparator />
+        <MenuSection title="模板与导入" />
+        <MenuItem icon={<BookmarkPlus className="w-4 h-4" />} label="笔记模板" onSelect={onOpenTemplates} />
+        <MenuItem icon={<Upload className="w-4 h-4" />} label="导入文件…" onSelect={onImportAny} />
+        <MenuItem icon={<FolderInput className="w-4 h-4" />} label="导入文件夹…" onSelect={onImportFolder} />
+        {onImportZipFolder && <MenuItem icon={<Upload className="w-4 h-4" />} label="导入 ZIP…" onSelect={onImportZipFolder} />}
+        <MenuSeparator />
+        <MenuSection title="界面与帮助" />
+        <MenuItem
+          icon={railLabels ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
+          label={railLabels ? '收起左侧导航文字' : '显示左侧导航文字'}
+          onSelect={() => setRailLabels(!railLabels)}
+        />
+        {onOpenHelp && <MenuItem icon={<CircleHelp className="w-4 h-4" />} label="使用指南与快捷键" onSelect={onOpenHelp} />}
       </PortalMenu>
 
         {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}

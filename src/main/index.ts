@@ -204,6 +204,22 @@ let isQuitting = false
 const pendingFlushResolvers = new Map<string, () => void>()
 const activeAiStreams = new Map<string, AbortController>()
 
+interface StandalonePluginWindowEntry {
+  pluginId: string
+  label: string
+  win: BrowserWindow
+  pinned: boolean
+  openedFromBackground: boolean
+  lastFocusedAt: number
+  pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
+  spaceRestoreTimer: ReturnType<typeof setTimeout> | null
+}
+
+const MAX_STANDALONE_PLUGIN_WINDOWS = 3
+const standalonePluginWindows = new Map<string, StandalonePluginWindowEntry>()
+let standalonePluginTransitioning = false
+let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
+
 function runDbWrite<T>(fn: () => Promise<T> | T): Promise<T> {
   return activeWriteGate.runWrite(fn)
 }
@@ -257,6 +273,425 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
   if (alertWindow && !alertWindow.isDestroyed()) {
     alertWindow.webContents.send(channel, payload)
   }
+  for (const entry of standalonePluginWindows.values()) {
+    if (!entry.win.isDestroyed()) {
+      entry.win.webContents.send(channel, payload)
+    }
+  }
+}
+
+function getRendererEntryBaseUrl(): string {
+  if (rendererEntryUrl) return rendererEntryUrl.split('#', 1)[0]
+  const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
+  return new URL(devUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html'))).href.split(
+    '#',
+    1
+  )[0]
+}
+
+function isAllowedWebToolSubframe(
+  event: Electron.Event<Electron.WebContentsWillFrameNavigateEventParams>
+): boolean {
+  if (event.isMainFrame) return false
+  try {
+    const parsed = new URL(event.url)
+    if (parsed.origin === 'null') return false
+    const allowed = pluginStore?.getAllowedWebToolOrigins()
+    return Boolean(allowed && allowed.has(parsed.origin))
+  } catch {
+    return false
+  }
+}
+
+function beginStandalonePluginTransitionGuard(): void {
+  standalonePluginTransitioning = true
+  if (standalonePluginTransitionTimer) clearTimeout(standalonePluginTransitionTimer)
+  standalonePluginTransitionTimer = setTimeout(() => {
+    standalonePluginTransitionTimer = null
+    standalonePluginTransitioning = false
+  }, 500)
+}
+
+function normalizeStandalonePluginId(rawId: string): string {
+  const trimmed = String(rawId || '').trim()
+  if (!trimmed || trimmed === 'center' || trimmed === 'plugin-center' || trimmed === '__plugin-center__') {
+    return '__plugin-center__'
+  }
+  return trimmed
+}
+
+function resolveStandalonePluginLabel(pluginId: string): string {
+  if (pluginId === '__plugin-center__') return '插件中心'
+  if (pluginId === 'builtin.screenshot-pin:manager') return '截图与贴图管理'
+  const found = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
+  return found?.manifest.name || pluginId
+}
+
+function findStandalonePluginEntryBySender(
+  sender: Electron.WebContents
+): StandalonePluginWindowEntry | null {
+  for (const entry of standalonePluginWindows.values()) {
+    if (!entry.win.isDestroyed() && entry.win.webContents === sender) {
+      return entry
+    }
+  }
+  return null
+}
+
+function isStandalonePluginWebContents(
+  sender: Electron.WebContents,
+  frame?: Electron.WebFrameMain | null
+): boolean {
+  for (const entry of standalonePluginWindows.values()) {
+    if (!entry.win.isDestroyed() && entry.win.webContents === sender) {
+      return !frame || frame === entry.win.webContents.mainFrame
+    }
+  }
+  return false
+}
+
+function showStandalonePluginWindowOnActiveSpace(
+  entry: StandalonePluginWindowEntry,
+  recenterIfOtherDisplay: boolean
+): void {
+  if (entry.win.isDestroyed()) return
+  beginStandalonePluginTransitionGuard()
+
+  if (recenterIfOtherDisplay) {
+    const cursor = screen.getCursorScreenPoint()
+    const targetDisplay = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
+    const currentBounds = entry.win.getBounds()
+    const currentDisplay = screen.getDisplayMatching(currentBounds)
+    if (currentDisplay.id !== targetDisplay.id) {
+      const wa = targetDisplay.workArea
+      const nextW = Math.min(currentBounds.width, Math.max(620, wa.width - 48))
+      const nextH = Math.min(currentBounds.height, Math.max(420, wa.height - 48))
+      const nextX = Math.round(wa.x + (wa.width - nextW) / 2)
+      const nextY = Math.round(wa.y + (wa.height - nextH) / 2)
+      entry.win.setBounds({ x: nextX, y: nextY, width: nextW, height: nextH }, false)
+    }
+  }
+
+  if (process.platform === 'darwin') {
+    // If MarkVault was hidden (Cmd+H / app.hide), hide mainWindow before unhiding NSApp
+    // so mainWindow NEVER pops back up when launching an independent plugin window.
+    if (app.isHidden()) {
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+        mainWindow.hide()
+      }
+      app.show()
+    }
+    entry.win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
+    entry.win.setAlwaysOnTop(true, 'floating')
+  }
+
+  if (entry.win.isMinimized()) {
+    entry.win.restore()
+  }
+  entry.win.show()
+  entry.win.moveTop()
+  entry.win.focus()
+
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true })
+    entry.win.focus()
+    if (entry.spaceRestoreTimer) clearTimeout(entry.spaceRestoreTimer)
+    entry.spaceRestoreTimer = setTimeout(() => {
+      entry.spaceRestoreTimer = null
+      if (entry.win.isDestroyed()) return
+      if (!entry.pinned) {
+        entry.win.setAlwaysOnTop(false)
+        entry.win.setVisibleOnAllWorkspaces(false)
+      }
+    }, 160)
+  }
+
+  entry.lastFocusedAt = Date.now()
+}
+
+function destroyStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (entry.spaceRestoreTimer) {
+    clearTimeout(entry.spaceRestoreTimer)
+    entry.spaceRestoreTimer = null
+  }
+  for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
+    if (val === entry) standalonePluginWindows.delete(key)
+  }
+  const win = entry.win
+  if (win.isDestroyed()) return
+
+  const wcId = win.webContents.id
+  screenshotService?.clearSubscribersForWebContents(wcId)
+
+  const shouldHideAppOnMac =
+    process.platform === 'darwin' &&
+    !isQuitting &&
+    !BrowserWindow.getAllWindows().some(
+      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
+    ) &&
+    (!mainWindow ||
+      mainWindow.isDestroyed() ||
+      !mainWindow.isVisible() ||
+      mainWindow.isMinimized() ||
+      entry.openedFromBackground)
+
+  win.destroy()
+  if (shouldHideAppOnMac) {
+    beginStandalonePluginTransitionGuard()
+    app.hide()
+  }
+}
+
+function closeAllStandalonePluginWindows(): void {
+  if (standalonePluginTransitionTimer) {
+    clearTimeout(standalonePluginTransitionTimer)
+    standalonePluginTransitionTimer = null
+  }
+  standalonePluginTransitioning = false
+  for (const entry of Array.from(standalonePluginWindows.values())) {
+    if (entry.spaceRestoreTimer) {
+      clearTimeout(entry.spaceRestoreTimer)
+      entry.spaceRestoreTimer = null
+    }
+    if (!entry.win.isDestroyed()) {
+      screenshotService?.clearSubscribersForWebContents(entry.win.webContents.id)
+      entry.win.destroy()
+    }
+  }
+  standalonePluginWindows.clear()
+}
+
+function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry): void {
+  const isMac = process.platform === 'darwin'
+  entry.win.webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat) return
+    const mod = isMac ? input.meta && !input.control : input.control && !input.meta
+    if (!mod || input.alt) return
+    if (!input.shift && input.code === 'KeyW') {
+      event.preventDefault()
+      destroyStandalonePluginWindow(entry)
+      return
+    }
+    if (input.shift && !globalShortcutManager?.isPaused()) {
+      let nextId: string | null = null
+      if (input.code === 'KeyP') nextId = '__plugin-center__'
+      else if (input.code === 'KeyJ') nextId = 'builtin.json-workbench'
+      else if (input.code === 'KeyE') nextId = 'builtin.sql-escape'
+      else if (input.code === 'KeyU') nextId = 'builtin.dev-toolbox'
+      if (nextId) {
+        event.preventDefault()
+        if (!entry.win.isDestroyed()) {
+          entry.win.webContents.send('plugin-window:switch', nextId)
+        }
+      }
+    }
+  })
+}
+
+function openStandalonePluginWindow(
+  rawPluginId: string,
+  options?: { editPayload?: { pinId?: string; dataUrl: string; width: number; height: number } }
+): boolean {
+  if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
+    void screenshotService?.triggerGlobalCapture()
+    return true
+  }
+
+  const pluginId = normalizeStandalonePluginId(rawPluginId)
+  const mainCurrentlyFocused = Boolean(
+    mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
+  )
+  const openedFromBackground = !mainCurrentlyFocused
+
+  const existing = standalonePluginWindows.get(pluginId)
+  if (existing && !existing.win.isDestroyed()) {
+    existing.openedFromBackground = openedFromBackground
+    showStandalonePluginWindowOnActiveSpace(existing, true)
+    if (options?.editPayload) {
+      if (existing.win.webContents.isLoading()) {
+        existing.pendingEditPayload = options.editPayload
+      } else {
+        existing.win.webContents.send('screenshot:edit-in-workbench', options.editPayload)
+      }
+    }
+    return true
+  }
+
+  // Enforce strict memory cap: at most MAX_STANDALONE_PLUGIN_WINDOWS live at once
+  while (standalonePluginWindows.size >= MAX_STANDALONE_PLUGIN_WINDOWS) {
+    const candidates = Array.from(standalonePluginWindows.values()).sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
+      return a.lastFocusedAt - b.lastFocusedAt
+    })
+    const victim = candidates[0]
+    if (!victim) break
+    destroyStandalonePluginWindow(victim)
+  }
+
+  const label = resolveStandalonePluginLabel(pluginId)
+  const isDark = nativeTheme.shouldUseDarkColors
+  const isMac = process.platform === 'darwin'
+  const cursor = screen.getCursorScreenPoint()
+  const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
+  const wa = display.workArea
+
+  const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
+  const preferredW =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 980
+      : 1060
+  const preferredH =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 660
+      : 720
+  const width = Math.min(preferredW, Math.max(620, wa.width - 48))
+  const height = Math.min(preferredH, Math.max(420, wa.height - 48))
+  const x = Math.round(wa.x + (wa.width - width) / 2)
+  const y = Math.round(wa.y + (wa.height - height) / 2)
+
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 620,
+    minHeight: 420,
+    show: false,
+    frame: false,
+    resizable: true,
+    minimizable: true,
+    maximizable: true,
+    hasShadow: true,
+    acceptFirstMouse: true,
+    title: `${label} — MarkVault`,
+    backgroundColor: isDark ? '#1c1d21' : '#ffffff',
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      spellcheck: false
+    }
+  })
+
+  if (!isMac) {
+    win.setMenu(null)
+  }
+
+  const entry: StandalonePluginWindowEntry = {
+    pluginId,
+    label,
+    win,
+    pinned: false,
+    openedFromBackground,
+    lastFocusedAt: Date.now(),
+    pendingEditPayload: options?.editPayload ?? null,
+    spaceRestoreTimer: null
+  }
+  standalonePluginWindows.set(pluginId, entry)
+
+  const wcId = win.webContents.id
+  win.on('focus', () => {
+    entry.lastFocusedAt = Date.now()
+  })
+  win.on('close', (event) => {
+    if (isQuitting) return
+    event.preventDefault()
+    destroyStandalonePluginWindow(entry)
+  })
+  win.on('closed', () => {
+    if (entry.spaceRestoreTimer) {
+      clearTimeout(entry.spaceRestoreTimer)
+      entry.spaceRestoreTimer = null
+    }
+    for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
+      if (val === entry) standalonePluginWindows.delete(key)
+    }
+    screenshotService?.clearSubscribersForWebContents(wcId)
+  })
+  win.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) {
+      screenshotService?.clearSubscribersForWebContents(wcId)
+    }
+  })
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
+    console.error('[StandalonePluginWindow] failed to load:', errorCode, errorDesc)
+    if (!win.isDestroyed()) {
+      showStandalonePluginWindowOnActiveSpace(entry, false)
+    }
+  })
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return
+    showStandalonePluginWindowOnActiveSpace(entry, false)
+    if (entry.pendingEditPayload) {
+      const payload = entry.pendingEditPayload
+      entry.pendingEditPayload = null
+      setTimeout(() => {
+        if (!win.isDestroyed()) {
+          win.webContents.send('screenshot:edit-in-workbench', payload)
+        }
+      }, 100)
+    }
+  })
+
+  attachStandalonePluginInputShortcuts(entry)
+  win.webContents.on('will-navigate', (event, targetUrl) => {
+    const base = getRendererEntryBaseUrl()
+    if (targetUrl.startsWith(base)) return
+    event.preventDefault()
+    try {
+      const { protocol } = new URL(targetUrl)
+      if (protocol === 'https:' || protocol === 'http:' || protocol === 'mailto:') {
+        void shell.openExternal(targetUrl).catch(() => undefined)
+      }
+    } catch {
+      // ignore malformed URL
+    }
+  })
+  win.webContents.on('will-frame-navigate', (event) => {
+    if (!isAllowedWebToolSubframe(event)) {
+      event.preventDefault()
+    }
+  })
+  win.webContents.on('will-redirect', (event) => {
+    if (!isAllowedWebToolSubframe(event)) {
+      event.preventDefault()
+    }
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const scheme = URL.parse(url)?.protocol
+    if (scheme === 'https:' || scheme === 'http:' || scheme === 'mailto:') {
+      void shell.openExternal(url).catch(() => undefined)
+    }
+    return { action: 'deny' }
+  })
+
+  const target = new URL(getRendererEntryBaseUrl())
+  const params = new URLSearchParams({
+    id: pluginId,
+    theme: isDark ? 'dark' : 'light'
+  })
+  target.hash = `plugin?${params}`
+  void win.loadURL(target.href)
+  return true
+}
+
+function openPluginPreferActiveContext(pluginId: string): void {
+  const mainFocused = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
+  if (mainFocused) {
+    sendMenuActionToMainWindow(
+      pluginId === '__plugin-center__' ? 'open-plugin-center' : `open-plugin:${pluginId}`
+    )
+    return
+  }
+  openStandalonePluginWindow(pluginId)
 }
 
 function isWidgetFocused(): boolean {
@@ -792,7 +1227,7 @@ function buildTrayContextMenu(): Menu {
       : []),
     {
       label: '管理贴图与快捷键…',
-      click: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager')
+      click: () => openStandalonePluginWindow('builtin.screenshot-pin:manager')
     },
     { type: 'separator' },
     {
@@ -804,7 +1239,7 @@ function buildTrayContextMenu(): Menu {
       accelerator: p.manifest.shortcut
         ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
         : undefined,
-      click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+      click: () => openStandalonePluginWindow(p.manifest.id)
     })),
     ...(overflowTrayPlugins.length > 0
       ? [
@@ -815,7 +1250,7 @@ function buildTrayContextMenu(): Menu {
               accelerator: p.manifest.shortcut
                 ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
                 : undefined,
-              click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+              click: () => openStandalonePluginWindow(p.manifest.id)
             }))
           }
         ]
@@ -823,7 +1258,7 @@ function buildTrayContextMenu(): Menu {
     {
       label: '插件中心（管理与市场）…',
       accelerator: 'CmdOrCtrl+Shift+P',
-      click: () => sendMenuActionToMainWindow('open-plugin-center')
+      click: () => openStandalonePluginWindow('__plugin-center__')
     },
     { type: 'separator' },
     {
@@ -1022,11 +1457,11 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
   } else if (id === 'newNote') {
     sendMenuActionToMainWindow('global:new-note')
   } else if (id === 'openJsonTool') {
-    sendMenuActionToMainWindow('global:open-plugin:builtin.json-workbench')
+    openStandalonePluginWindow('builtin.json-workbench')
   } else if (id === 'openSqlTool') {
-    sendMenuActionToMainWindow('global:open-plugin:builtin.sql-escape')
+    openStandalonePluginWindow('builtin.sql-escape')
   } else if (id === 'openDevToolbox') {
-    sendMenuActionToMainWindow('global:open-plugin:builtin.dev-toolbox')
+    openStandalonePluginWindow('builtin.dev-toolbox')
   }
 }
 
@@ -1609,6 +2044,8 @@ function closeActiveVault(): void {
     activeDb.close()
     activeDb = null
   }
+  // Clear cached vault-asset:// responses on vault switch/close so identical asset paths never bleed across vaults
+  void session.defaultSession.clearCache().catch(() => undefined)
   refreshTrayMenu()
   sendToAllWindows('reminders:changed')
 }
@@ -1679,7 +2116,9 @@ function openVault(vaultPath: string): { vaultPath: string } {
 }
 
 async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> {
-  const tmpHtml = path.join(os.tmpdir(), `markvault-pdf-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.html`)
+  // Use a private 0700 temp dir + 0600 HTML file so private note content is never world-readable in /tmp
+  const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'markvault-pdf-'))
+  const tmpHtml = path.join(tmpDir, 'note.html')
   const pdfWin = new BrowserWindow({
     show: false,
     width: 900,
@@ -1692,7 +2131,7 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
   })
 
   try {
-    await fs.promises.writeFile(tmpHtml, html, 'utf8')
+    await fs.promises.writeFile(tmpHtml, html, { encoding: 'utf8', mode: 0o600 })
     await pdfWin.loadFile(tmpHtml)
     const pdfBuffer = await pdfWin.webContents.printToPDF({
       printBackground: true,
@@ -1703,7 +2142,7 @@ async function exportHtmlToPdf(html: string, outputPath: string): Promise<void> 
     await fs.promises.writeFile(outputPath, pdfBuffer)
   } finally {
     pdfWin.destroy()
-    void fs.promises.unlink(tmpHtml).catch(() => undefined)
+    void fs.promises.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
   }
 }
 
@@ -1978,7 +2417,7 @@ function buildAppMenu(): void {
                 accelerator: p.manifest.shortcut
                   ? p.manifest.shortcut.replace(/^Mod\+/i, 'CmdOrCtrl+')
                   : undefined,
-                click: () => sendMenuActionToMainWindow(`open-plugin:${p.manifest.id}`)
+                click: () => openPluginPreferActiveContext(p.manifest.id)
               }))
           : []),
         { type: 'separator' },
@@ -1987,7 +2426,7 @@ function buildAppMenu(): void {
           accelerator: 'CmdOrCtrl+Shift+P',
           click: () => {
             if (!sendToWidget('widget-toggle-pin')) {
-              sendMenuActionToMainWindow('open-plugin-center')
+              openPluginPreferActiveContext('__plugin-center__')
             }
           }
         },
@@ -2089,6 +2528,15 @@ function createWindow(): void {
   mainWindow.on('minimize', () => {
     memoryManager?.notifyWindowBackgrounded()
   })
+  const mainWcId = mainWindow.webContents.id
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+    if (isMainFrame) {
+      screenshotService?.clearSubscribersForWebContents(mainWcId)
+    }
+  })
+  mainWindow.on('closed', () => {
+    screenshotService?.clearSubscribersForWebContents(mainWcId)
+  })
 
   // On Windows/Linux, keep app alive in system tray when closing main window (if enabled)
   // so global screenshot hotkeys (Alt+Shift+A / Alt+Shift+V) stay available anytime.
@@ -2133,22 +2581,15 @@ function createWindow(): void {
     }
   })
   mainWindow.webContents.on('will-frame-navigate', (event) => {
-    if (event.isMainFrame) {
+    if (!isAllowedWebToolSubframe(event)) {
       event.preventDefault()
-      return
     }
-    try {
-      const targetOrigin = new URL(event.url).origin
-      const allowed = pluginStore?.getAllowedWebToolOrigins()
-      if (allowed && allowed.has(targetOrigin)) {
-        return
-      }
-    } catch {
-      // deny malformed URLs
-    }
-    event.preventDefault()
   })
-  mainWindow.webContents.on('will-redirect', (event) => event.preventDefault())
+  mainWindow.webContents.on('will-redirect', (event) => {
+    if (!isAllowedWebToolSubframe(event)) {
+      event.preventDefault()
+    }
+  })
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     const scheme = URL.parse(url)?.protocol
     if (scheme === 'https:' || scheme === 'http:' || scheme === 'mailto:') {
@@ -2193,6 +2634,9 @@ function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEven
     return true
   }
   if (screenshotService?.isOwnedWebContents(event.sender, frame)) {
+    return true
+  }
+  if (isStandalonePluginWebContents(event.sender, frame)) {
     return true
   }
   return false
@@ -3369,36 +3813,47 @@ function registerIpcHandlers(): void {
     (_e, id: string, patch: { enabled?: boolean; pinned?: boolean }) => {
       const next = pluginStore.setPluginState(id, patch)
       buildAppMenu()
+      sendToAllWindows('plugins:changed')
       return next
     }
   )
-  handle('plugins:install-dialog', async () => {
-    const res = await dialog.showOpenDialog(mainWindow!, {
+  handle('plugins:install-dialog', async (e) => {
+    const parentWin =
+      BrowserWindow.fromWebContents(e.sender) ??
+      (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
+    const dialogOpts: Electron.OpenDialogOptions = {
       title: '安装本地插件 (.mvplugin.json 或 Boop .js 脚本)',
       properties: ['openFile'],
       filters: [
         { name: 'MarkVault 插件 / Boop 脚本', extensions: ['json', 'js', 'mjs'] },
         { name: '所有文件', extensions: ['*'] }
       ]
-    })
+    }
+    const res = parentWin
+      ? await dialog.showOpenDialog(parentWin, dialogOpts)
+      : await dialog.showOpenDialog(dialogOpts)
     if (res.canceled || res.filePaths.length === 0) return null
     const installed = pluginStore.installFromFile(res.filePaths[0])
     buildAppMenu()
+    sendToAllWindows('plugins:changed')
     return installed
   })
   handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
     const installed = pluginStore.installManifest(manifest)
     buildAppMenu()
+    sendToAllWindows('plugins:changed')
     return installed
   })
   handle('plugins:install-url', async (_e, url: string) => {
     const installed = await pluginStore.installFromUrl(url)
     buildAppMenu()
+    sendToAllWindows('plugins:changed')
     return installed
   })
   handle('plugins:uninstall', (_e, id: string) => {
     const next = pluginStore.uninstallPlugin(id)
     buildAppMenu()
+    sendToAllWindows('plugins:changed')
     return next
   })
   handle('plugins:list-registries', () => pluginStore.listRegistries())
@@ -3407,20 +3862,88 @@ function registerIpcHandlers(): void {
   )
   handle('plugins:remove-registry', (_e, id: string) => pluginStore.removeRegistry(id))
   handle('plugins:fetch-registry', (_e, url: string) => pluginStore.fetchRemoteRegistry(url))
-  handle('plugins:export-dialog', async (_e, id: string) => {
+  handle('plugins:export-dialog', async (e, id: string) => {
     const manifest = pluginStore.getPluginManifestForExport(id)
     const defaultName = `${sanitizeFileName(manifest.id)}.mvplugin.json`
-    const res = await dialog.showSaveDialog(mainWindow!, {
+    const parentWin =
+      BrowserWindow.fromWebContents(e.sender) ??
+      (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined)
+    const saveOpts: Electron.SaveDialogOptions = {
       title: '导出插件包',
       defaultPath: defaultName,
       filters: [{ name: 'MarkVault 插件包', extensions: ['json'] }]
-    })
+    }
+    const res = parentWin
+      ? await dialog.showSaveDialog(parentWin, saveOpts)
+      : await dialog.showSaveDialog(saveOpts)
     if (res.canceled || !res.filePath) return null
     fs.writeFileSync(res.filePath, JSON.stringify(manifest, null, 2), 'utf8')
     return { filePath: res.filePath }
   })
   handle('plugins:open-dir', async () => {
     await shell.openPath(pluginStore.installedDir)
+    return true
+  })
+
+  // Independent Standalone Plugin Windows (never wake mainWindow)
+  handle('plugin-window:open', (_e, pluginId: string) => openStandalonePluginWindow(pluginId))
+  handle('plugin-window:set-pinned', (e, pinned: boolean) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry || entry.win.isDestroyed()) return false
+    entry.pinned = Boolean(pinned)
+    if (entry.spaceRestoreTimer) {
+      clearTimeout(entry.spaceRestoreTimer)
+      entry.spaceRestoreTimer = null
+    }
+    if (process.platform === 'darwin') {
+      entry.win.setAlwaysOnTop(entry.pinned, entry.pinned ? 'floating' : 'normal')
+      entry.win.setVisibleOnAllWorkspaces(entry.pinned, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+    } else {
+      entry.win.setAlwaysOnTop(entry.pinned)
+    }
+    return entry.pinned
+  })
+  handle('plugin-window:toggle-maximize', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry || entry.win.isDestroyed()) return false
+    if (entry.win.isMaximized()) {
+      entry.win.unmaximize()
+      return false
+    }
+    entry.win.maximize()
+    return true
+  })
+  handle('plugin-window:close', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return false
+    destroyStandalonePluginWindow(entry)
+    return true
+  })
+  handle('plugin-window:update-active', (e, nextRawId: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry || entry.win.isDestroyed()) return { ok: false }
+    const nextId = normalizeStandalonePluginId(nextRawId)
+    if (nextId === entry.pluginId) return { ok: true }
+    const existing = standalonePluginWindows.get(nextId)
+    if (existing && existing !== entry && !existing.win.isDestroyed()) {
+      showStandalonePluginWindowOnActiveSpace(existing, true)
+      return { ok: true, redirected: true }
+    }
+    standalonePluginWindows.delete(entry.pluginId)
+    entry.pluginId = nextId
+    entry.label = resolveStandalonePluginLabel(nextId)
+    standalonePluginWindows.set(nextId, entry)
+    entry.win.setTitle(`${entry.label} — MarkVault`)
+    return { ok: true }
+  })
+  handle('plugin-window:insert-to-main', (_e, markdown: string) => {
+    if (!activeDb || !markdown) return false
+    const win = ensureMainWindow(true)
+    if (!win || win.isDestroyed()) return false
+    win.webContents.send('screenshot:insert-markdown', markdown)
     return true
   })
 
@@ -3515,9 +4038,10 @@ function registerIpcHandlers(): void {
     screenshotService?.movePinWindow(id, x, y)
   })
   ipcMain.on('screenshot:subscribe', (e, subscribed: boolean) => {
-    if (!isAppRenderer(e)) return
+    const isMain = Boolean(mainWindow && !mainWindow.isDestroyed() && e.sender.id === mainWindow.webContents.id)
+    if (!isMain && !isStandalonePluginWebContents(e.sender)) return
     const active = Boolean(subscribed)
-    screenshotService?.setStateSubscribed(active)
+    screenshotService?.setStateSubscribed(active, e.sender.id)
     // Pre-warm standby capture overlay on-demand when entering the screenshot workbench,
     // avoiding an unused ~85 MB Renderer process during normal note-taking startup.
     if (active && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
@@ -3603,20 +4127,11 @@ app.whenReady().then(() => {
       }
     },
     onEditInWorkbench: (payload) => {
-      const win = ensureMainWindow(true)
-      if (!win || win.isDestroyed()) return
-      const deliver = () => {
-        if (win && !win.isDestroyed()) {
-          win.webContents.send('screenshot:edit-in-workbench', payload)
-        }
-      }
-      if (win.webContents.isLoading()) {
-        win.webContents.once('did-finish-load', () => setTimeout(deliver, 260))
-      } else {
-        deliver()
-      }
+      openStandalonePluginWindow('builtin.screenshot-pin:manager', { editPayload: payload })
     },
-    onOpenManager: () => sendMenuActionToMainWindow('open-plugin:builtin.screenshot-pin:manager'),
+    onOpenManager: () => {
+      openStandalonePluginWindow('builtin.screenshot-pin:manager')
+    },
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
     manageGlobalShortcuts: false,
@@ -3699,6 +4214,12 @@ app.whenReady().then(() => {
       if (alertWindow && !alertWindow.isDestroyed()) {
         const pid = alertWindow.webContents.getOSProcessId()
         if (pid > 0) roles.set(pid, '提醒弹窗')
+      }
+      for (const entry of standalonePluginWindows.values()) {
+        if (!entry.win.isDestroyed()) {
+          const pid = entry.win.webContents.getOSProcessId()
+          if (pid > 0) roles.set(pid, `独立插件：${entry.label}`)
+        }
       }
     } catch {
       // ignore closing window
@@ -3878,14 +4399,18 @@ app.whenReady().then(() => {
         return new Response('Asset not found', { status: 404 })
       }
       const file = await net.fetch(pathToFileURL(fullPath).href)
+      const baseName = path.basename(fullPath, path.extname(fullPath))
+      const isContentAddressed = /^[0-9a-f]{64}$/i.test(baseName)
+      const etag = `"${stat.size.toString(16)}-${Math.floor(stat.mtimeMs).toString(16)}"`
       return new Response(file.body, {
         status: file.status,
         headers: {
           'Content-Type': mime,
           'Content-Security-Policy': "default-src 'none'; sandbox",
           'X-Content-Type-Options': 'nosniff',
-          // Vault assets are immutable content-addressed SHA-256 files: allow private caching to avoid repeated disk reads & image decodes
-          'Cache-Control': 'private, max-age=86400, immutable'
+          ETag: etag,
+          // Only mark 64-hex SHA-256 content-addressed assets immutable; named/imported assets revalidate
+          'Cache-Control': isContentAddressed ? 'private, max-age=86400, immutable' : 'private, no-cache'
         }
       })
     } catch {
@@ -3962,9 +4487,9 @@ app.whenReady().then(() => {
   }, 30_000)
 
   app.on('activate', () => {
-    // A tray panel can activate the app when opened, focused or hidden. It has
-    // its own window lifecycle and must never restore the main editor then.
-    if (widgetRequestedVisible || widgetTransitioning) return
+    // Tray panel & standalone plugin windows have their own independent lifecycle
+    // and must never restore the main editor when activating/closing.
+    if (widgetRequestedVisible || widgetTransitioning || standalonePluginTransitioning) return
     ensureMainWindow(true)
   })
 })
@@ -4007,6 +4532,7 @@ app.on('before-quit', (event) => {
             }
           }
           closeFloatingAlertWindow()
+          closeAllStandalonePluginWindows()
           clearFocusTimers()
           if (onlineWatcherTimer) {
             clearInterval(onlineWatcherTimer)
@@ -4025,6 +4551,7 @@ app.on('before-quit', (event) => {
     trayClickTimer = null
   }
   closeFloatingAlertWindow()
+  closeAllStandalonePluginWindows()
   memoryManager?.stop()
   globalShortcutManager?.destroy()
   screenshotService?.destroy()
@@ -4041,6 +4568,7 @@ app.on('will-quit', () => {
     clearTimeout(trayClickTimer)
     trayClickTimer = null
   }
+  closeAllStandalonePluginWindows()
   memoryManager?.stop()
   globalShortcutManager?.destroy()
   screenshotService?.destroy()

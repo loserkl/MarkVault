@@ -3,7 +3,11 @@ export { IconButton } from './IconButton'
 export { Tooltip } from './Tooltip'
 export { PortalMenu, Popover, MenuItem, MenuSeparator, MenuSection } from './Menu'
 export { DropdownSelect, type DropdownOption } from './DropdownSelect'
-export { Sheet } from './Sheet'
+export {
+  Sheet,
+  StandalonePluginContext,
+  type StandalonePluginWindowContextValue
+} from './Sheet'
 export { ConfirmProvider, useConfirm, type ConfirmOptions } from './ConfirmDialog'
 export { ToastProvider, useToast, type ToastAction, type ToastInput, type ToastKind } from './Toast'
 export { SegmentedControl, type SegmentedOption } from './SegmentedControl'

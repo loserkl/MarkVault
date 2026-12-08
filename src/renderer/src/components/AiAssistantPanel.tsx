@@ -426,6 +426,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const activeReqIdRef = useRef<string | null>(null)
   const activeAssistantIdRef = useRef<string | null>(null)
+  const clearBufferedDeltaRef = useRef<() => void>(() => undefined)
   const isNearBottomRef = useRef(true)
   const lastHandledSelectionIdRef = useRef(0)
 
@@ -443,6 +444,16 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     let bufferedDelta = ''
     let bufferedTargetId: string | null = null
     let deltaRafId: number | null = null
+
+    const resetBufferedDelta = () => {
+      if (deltaRafId !== null) {
+        cancelAnimationFrame(deltaRafId)
+        deltaRafId = null
+      }
+      bufferedDelta = ''
+      bufferedTargetId = null
+    }
+    clearBufferedDeltaRef.current = resetBufferedDelta
 
     const flushDelta = () => {
       if (deltaRafId !== null) {
@@ -464,6 +475,9 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       if (!targetMsgId) return
 
       if (ev.type === 'delta' && ev.delta) {
+        if (bufferedTargetId && bufferedTargetId !== targetMsgId) {
+          resetBufferedDelta()
+        }
         bufferedTargetId = targetMsgId
         bufferedDelta += ev.delta
         if (deltaRafId === null) {
@@ -662,6 +676,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           messages: historyPayload
         })
       } catch (err) {
+        clearBufferedDeltaRef.current()
         const errMsg = err instanceof Error ? err.message : String(err)
         setMessages((prev) =>
           prev.map((m) =>
@@ -690,6 +705,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     }
 
     if (activeReqIdRef.current) {
+      clearBufferedDeltaRef.current()
       void window.api.abortAiChat(activeReqIdRef.current)
       activeReqIdRef.current = null
       activeAssistantIdRef.current = null
@@ -765,6 +781,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   }, [recipeRequest, note?.id, aiConfig, handleRecipeClick])
 
   const handleClearChat = () => {
+    clearBufferedDeltaRef.current()
     if (activeReqIdRef.current) handleStop()
     setMessages([])
   }

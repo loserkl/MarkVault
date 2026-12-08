@@ -73,7 +73,28 @@ function highlightTokens(text: string, query: string): React.ReactNode {
 
 function NotePreview({ note, query, folderName }: { note: Note; query: string; folderName?: string }) {
   const ref = useRef<HTMLDivElement>(null)
-  const html = useMemo(() => renderMarkdownWithToc(note.contentMd.slice(0, 3000)).html, [note.contentMd])
+  const [katexVersion, setKatexVersion] = useState(0)
+  const compiled = useMemo(
+    () => renderMarkdownWithToc(note.contentMd.slice(0, 3000)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [note.contentMd, katexVersion]
+  )
+  const html = compiled.html
+  useEffect(() => {
+    if (!compiled.hasMath) return
+    let alive = true
+    void import('../utils/katexLoader')
+      .then(({ getLoadedKatex, loadKatex }) => {
+        if (getLoadedKatex()) return
+        return loadKatex().then(() => {
+          if (alive) setKatexVersion((v) => v + 1)
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [compiled.hasMath])
   useEffect(() => {
     const root = ref.current
     if (!root) return

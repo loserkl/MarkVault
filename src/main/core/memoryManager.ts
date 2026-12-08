@@ -244,7 +244,11 @@ export class MemoryManager {
   private policy: MemoryPolicy
   private monitorTimer: ReturnType<typeof setInterval> | null = null
   private backgroundTimer: ReturnType<typeof setTimeout> | null = null
-  private releasingPromise: Promise<MemoryReleaseResult> | null = null
+  private activeRelease: {
+    mode: MemoryReleaseMode
+    target: MemoryReleaseTarget
+    promise: Promise<MemoryReleaseResult>
+  } | null = null
   private lastTrimAt: number | null = null
   private lastFreedBytes = 0
   private lastAutoTrimAt = 0
@@ -386,7 +390,17 @@ export class MemoryManager {
     reason: 'manual' | 'idle' | 'pressure' | 'resume' | 'sleep' = 'manual',
     target: MemoryReleaseTarget = 'all'
   ): Promise<MemoryReleaseResult> {
-    if (this.releasingPromise) return this.releasingPromise
+    if (this.activeRelease) {
+      const active = this.activeRelease
+      const subsumesTarget = active.target === 'all' || active.target === target
+      const subsumesMode = active.mode === 'deep' || mode === 'gentle'
+      if (subsumesTarget && subsumesMode) {
+        return active.promise
+      }
+      // Serialize incompatible concurrent release requests instead of dropping a deeper or different target
+      await active.promise.catch(() => undefined)
+      return this.release(mode, reason, target)
+    }
 
     const run = (async (): Promise<MemoryReleaseResult> => {
       const profile = this.getPolicyProfile()
@@ -523,11 +537,14 @@ export class MemoryManager {
       return result
     })()
 
-    this.releasingPromise = run
+    const entry = { mode, target, promise: run }
+    this.activeRelease = entry
     try {
       return await run
     } finally {
-      this.releasingPromise = null
+      if (this.activeRelease === entry) {
+        this.activeRelease = null
+      }
     }
   }
 

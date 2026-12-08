@@ -192,12 +192,16 @@ export function parseBoopOrJsScriptToManifest(
   if (code.length > 128 * 1024) throw new Error('脚本文件过大（最大支持 128 KB）')
 
   let meta: Record<string, unknown> = {}
-  // Linear O(N) Boop metadata header extraction: /** { ... } **/ (avoids quadratic regex backtracking)
-  const docStart = code.indexOf('/**')
-  if (docStart >= 0) {
-    const docEnd = code.indexOf('**/', docStart + 3)
-    if (docEnd > docStart) {
-      const headerSlice = code.slice(docStart + 3, docEnd)
+  // Linear O(N) Boop metadata header extraction: /** { ... } **/ while respecting comment boundaries
+  let searchPos = 0
+  while (searchPos < code.length) {
+    const docStart = code.indexOf('/**', searchPos)
+    if (docStart < 0) break
+    const closeIdx = code.indexOf('*/', docStart + 3)
+    if (closeIdx < 0) break
+    // Must close with `**/` (Boop header) rather than normal JSDoc `*/`
+    if (closeIdx >= docStart + 4 && code[closeIdx - 1] === '*') {
+      const headerSlice = code.slice(docStart + 3, closeIdx - 1)
       const braceStart = headerSlice.indexOf('{')
       const braceEnd = headerSlice.lastIndexOf('}')
       if (braceStart >= 0 && braceEnd > braceStart) {
@@ -205,12 +209,14 @@ export function parseBoopOrJsScriptToManifest(
           const parsed = JSON.parse(headerSlice.slice(braceStart, braceEnd + 1))
           if (parsed && typeof parsed === 'object') {
             meta = parsed as Record<string, unknown>
+            break
           }
         } catch {
-          // Fall back to filename hints if header JSON is relaxed
+          // Fall back to next header or filename hints if JSON is relaxed
         }
       }
     }
+    searchPos = closeIdx + 2
   }
 
   const baseFile = hintNameOrUrl
@@ -474,6 +480,11 @@ export class PluginStore {
   }
 
   private writeStateFile(data: PluginStateFile): void {
+    fs.mkdirSync(this.rootDir, { recursive: true })
+    const tmp = `${this.statePath}.tmp`
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
+    fs.renameSync(tmp, this.statePath)
+    // Only commit in-memory cache after atomic rename succeeds so disk failures never poison cachedStateFile
     this.cachedStateFile = {
       version: 1,
       states: { ...data.states },
@@ -481,10 +492,6 @@ export class PluginStore {
     }
     // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
-    fs.mkdirSync(this.rootDir, { recursive: true })
-    const tmp = `${this.statePath}.tmp`
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), 'utf8')
-    fs.renameSync(tmp, this.statePath)
   }
 
   private pluginFilePath(id: string): string {

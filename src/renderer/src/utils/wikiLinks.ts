@@ -4,12 +4,22 @@ export interface WikiLink {
 }
 
 function stripBlockquotePrefix(line: string): string {
-  // Strip repeated CommonMark blockquote prefixes (`> ` or `>`) with up to 3 leading spaces.
   let rest = line
   while (/^\s{0,3}>/.test(rest)) {
     rest = rest.replace(/^\s{0,3}> ?/, '')
   }
   return rest
+}
+
+function leadingSpaces(line: string): number {
+  let count = 0
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]
+    if (ch === ' ') count += 1
+    else if (ch === '\t') count += 4
+    else break
+  }
+  return count
 }
 
 function scanLineForWikiLinks(line: string, links: Map<string, WikiLink>): void {
@@ -69,8 +79,8 @@ function scanLineForWikiLinks(line: string, links: Map<string, WikiLink>): void 
 /**
  * Zero-dependency O(N) CommonMark-aware WikiLink extractor.
  * Avoids pulling `markdown-it` (290 KB+) into the main app shell while respecting
- * fenced code blocks (including inside blockquotes & lists), indented code blocks,
- * inline code spans, and backslash escapes.
+ * fenced code blocks (including inside blockquotes & nested lists), indented code blocks,
+ * nested list items & continuations, inline code spans, and backslash escapes.
  */
 export function extractWikiLinks(markdown: string): WikiLink[] {
   if (!markdown || !markdown.includes('[[')) return []
@@ -80,6 +90,8 @@ export function extractWikiLinks(markdown: string): WikiLink[] {
   let fenceChar: string | null = null
   let fenceLen = 0
   let inParagraph = false
+  // Minimum content indentation of the active list item (null when not inside a list)
+  let listContentIndent: number | null = null
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i]
@@ -103,30 +115,55 @@ export function extractWikiLinks(markdown: string): WikiLink[] {
       continue
     }
 
-    // Fenced code block opening (top-level, inside blockquote, or indented inside list items)
-    const fenceOpen = /^\s*(`{3,}|~{3,})(.*)$/.exec(stripped)
-    if (fenceOpen) {
-      const ch = fenceOpen[1][0]
-      // CommonMark: backtick fence info string cannot contain backticks
-      if (ch === '~' || !fenceOpen[2].includes('`')) {
-        fenceChar = ch
-        fenceLen = fenceOpen[1].length
-        inParagraph = false
-        continue
+    const indent = leadingSpaces(stripped)
+    const listMarker = /^([ \t]*)([-*+]|\d+[.)])\s+/.exec(stripped)
+    const isListItem =
+      listMarker !== null &&
+      (listContentIndent !== null ? indent <= listContentIndent + 3 : indent < 4)
+
+    if (isListItem && listMarker) {
+      listContentIndent = indent + listMarker[2].length + 1
+      inParagraph = false
+      if (stripped.includes('[[')) {
+        scanLineForWikiLinks(stripped, links)
       }
+      continue
     }
 
-    // Indented code block (4+ leading spaces or leading tab when not continuing a paragraph)
-    if (!inParagraph && (/^(?: {4}|\t)/.test(stripped))) {
+    // Drop list context if a non-blank line returns to column 0 without list indentation
+    if (listContentIndent !== null && indent < listContentIndent && !inParagraph) {
+      listContentIndent = null
+    }
+
+    const containerIndent = listContentIndent ?? 0
+    const relativeIndent = indent - containerIndent
+
+    // Top-level or list-nested indented code block (>= 4 spaces beyond container indent when not continuing a paragraph)
+    // Checked BEFORE fenceOpen so `    ``` ` inside an indented code block never opens a bogus fence!
+    if (!inParagraph && relativeIndent >= 4) {
       continue
+    }
+
+    // Fenced code block opening (at most 3 spaces beyond container indent per CommonMark)
+    if (relativeIndent <= 3) {
+      const trimmed = stripped.trimStart()
+      const fenceOpen = /^(`{3,}|~{3,})(.*)$/.exec(trimmed)
+      if (fenceOpen) {
+        const ch = fenceOpen[1][0]
+        if (ch === '~' || !fenceOpen[2].includes('`')) {
+          fenceChar = ch
+          fenceLen = fenceOpen[1].length
+          inParagraph = false
+          continue
+        }
+      }
     }
 
     if (stripped.includes('[[')) {
       scanLineForWikiLinks(stripped, links)
     }
 
-    // Track whether the next line could be a lazy paragraph continuation
-    inParagraph = !/^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|={3,}\s*$|-{3,}\s*$)/.test(stripped)
+    inParagraph = !/^\s*(?:#{1,6}\s|={3,}\s*$|-{3,}\s*$)/.test(stripped)
   }
 
   return [...links.values()]

@@ -89,6 +89,7 @@ export class SyncWorkerClient {
 
     const w = new Worker(scriptPath)
     w.on('message', (msg: SyncWorkerResponse) => {
+      if (this.worker !== w) return
       const entry = this.pending.get(msg.id)
       if (!entry) return
       this.pending.delete(msg.id)
@@ -98,11 +99,13 @@ export class SyncWorkerClient {
       }
     })
     w.on('error', (err) => {
+      if (this.worker !== w) return
       this.clearIdleTimer()
       this.failAllPending(err instanceof Error ? err : new Error(String(err)))
       this.worker = null
     })
     w.on('exit', (code) => {
+      if (this.worker !== w) return
       this.clearIdleTimer()
       if (code !== 0) {
         this.failAllPending(new Error(`SyncWorker exited with code ${code}`))

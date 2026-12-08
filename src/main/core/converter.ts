@@ -1,6 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { Readable } from 'stream'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import mammoth from 'mammoth'
@@ -1503,8 +1504,9 @@ export async function exportToMarkdownZip(
       try {
         const fullAsset = resolveVaultAssetPath(db.paths.root, assetRel)
         if (fs.lstatSync(fullAsset, { throwIfNoEntry: false })?.isFile()) {
-          // Stream asset files lazily during zip write & skip redundant DEFLATE on already-compressed images
-          zip.file(assetRel, fs.createReadStream(fullAsset), {
+          // Open each asset lazily only when JSZip actually streams that entry (keeps <=1 FD open, avoiding EMFILE)
+          const lazyStream = createLazyFileReadStream(fullAsset)
+          zip.file(assetRel, lazyStream, {
             compression: precompressedExt.test(assetRel) ? 'STORE' : 'DEFLATE'
           })
           addedAssets.add(assetRel)
@@ -1517,14 +1519,65 @@ export async function exportToMarkdownZip(
 
   await new Promise<void>((resolve, reject) => {
     const outStream = fs.createWriteStream(outputZipPath)
-    zip
-      .generateNodeStream({ type: 'nodebuffer', streamFiles: true, compression: 'DEFLATE' })
-      .on('error', reject)
-      .pipe(outStream)
-      .on('finish', resolve)
-      .on('error', reject)
+    const zipStream = zip.generateNodeStream({
+      type: 'nodebuffer',
+      streamFiles: true,
+      compression: 'DEFLATE'
+    })
+    let done = false
+    const fail = (err: unknown) => {
+      if (done) return
+      done = true
+      if ('destroy' in zipStream && typeof (zipStream as Readable).destroy === 'function') {
+        ;(zipStream as Readable).destroy()
+      }
+      outStream.destroy()
+      outStream.once('close', () => {
+        try {
+          if (fs.existsSync(outputZipPath)) fs.unlinkSync(outputZipPath)
+        } catch {
+          // ignore
+        }
+        reject(err)
+      })
+    }
+    zipStream.on('error', fail)
+    outStream.on('error', fail)
+    outStream.on('close', () => {
+      if (!done) {
+        done = true
+        resolve()
+      }
+    })
+    zipStream.pipe(outStream)
   })
   return { noteCount: exportedCount, assetCount: addedAssets.size }
+}
+
+function createLazyFileReadStream(filePath: string): Readable {
+  let inner: fs.ReadStream | null = null
+  const outer = new Readable({
+    read() {
+      if (!inner) {
+        inner = fs.createReadStream(filePath)
+        inner.on('data', (chunk) => {
+          if (!outer.push(chunk)) {
+            inner?.pause()
+          }
+        })
+        inner.on('end', () => outer.push(null))
+        inner.on('error', (err) => outer.destroy(err))
+      } else {
+        inner.resume()
+      }
+    },
+    destroy(err, cb) {
+      inner?.destroy()
+      inner = null
+      cb(err)
+    }
+  })
+  return outer
 }
 
 /**

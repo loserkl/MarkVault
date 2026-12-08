@@ -228,6 +228,7 @@ export class MacEventTapBridge {
 
       child.stdout.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => {
+        if (this.proc !== child) return
         this.stdoutBuffer += chunk
         let idx = this.stdoutBuffer.indexOf('\n')
         while (idx !== -1) {
@@ -239,16 +240,14 @@ export class MacEventTapBridge {
       })
 
       child.on('exit', () => {
-        if (this.proc === child) {
-          this.proc = null
-        }
+        if (this.proc !== child) return
+        this.proc = null
         this.updateStatus({ active: false, count: 0 })
       })
 
       child.on('error', () => {
-        if (this.proc === child) {
-          this.proc = null
-        }
+        if (this.proc !== child) return
+        this.proc = null
         this.updateStatus({ active: false, count: 0 })
       })
 

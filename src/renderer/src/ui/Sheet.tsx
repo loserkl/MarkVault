@@ -1,11 +1,23 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Maximize2, Minimize2 } from 'lucide-react'
+import { ExternalLink, Maximize2, Minimize2, Pin } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { CloseButton } from './ControlButtons'
 import { hasOpenPortalMenu } from './Menu'
 import { ResizeHandles, useModalResize } from './ResizableModal'
+
+export interface StandalonePluginWindowContextValue {
+  standalone: boolean
+  pinned: boolean
+  maximized: boolean
+  onTogglePin: () => void
+  onToggleMaximize: () => void
+  onCloseWindow: () => void
+}
+
+export const StandalonePluginContext =
+  React.createContext<StandalonePluginWindowContextValue | null>(null)
 
 // Module-level stack so Escape ONLY closes the topmost open Sheet or child modal (never parent + child together)
 const openSheetStack: string[] = []
@@ -94,6 +106,8 @@ export interface SheetProps {
   resizeStorageKey?: string
   minWidth?: number
   minHeight?: number
+  /** When inside mainWindow, show a 1-click pop-out button to detach this plugin into an independent window */
+  popoutPluginId?: string
   onClose: () => void
   children: React.ReactNode
 }
@@ -123,11 +137,16 @@ export const Sheet: React.FC<SheetProps> = ({
   resizeStorageKey,
   minWidth,
   minHeight,
+  popoutPluginId,
   onClose,
   children
 }) => {
   const sheetId = useId()
+  const standaloneCtx = useContext(StandalonePluginContext)
   const [nested, setNested] = useState(false)
+  const isStandaloneRoot = Boolean(
+    standaloneCtx?.standalone && popoutPluginId && role === 'dialog' && variant !== 'lightbox'
+  )
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
   if (open && !wasOpenRef.current) previousFocusRef.current = document.activeElement as HTMLElement | null
@@ -169,6 +188,10 @@ export const Sheet: React.FC<SheetProps> = ({
   )
 
   const toggleMaximized = useCallback(() => {
+    if (isStandaloneRoot && standaloneCtx) {
+      standaloneCtx.onToggleMaximize()
+      return
+    }
     if (!maximizable) return
     setMaximized((prev) => {
       const next = !prev
@@ -181,9 +204,9 @@ export const Sheet: React.FC<SheetProps> = ({
       }
       return next
     })
-  }, [maximizable, maximizeStorageKey])
+  }, [isStandaloneRoot, standaloneCtx, maximizable, maximizeStorageKey])
 
-  const canResize = resizable ?? variant !== 'lightbox'
+  const canResize = isStandaloneRoot ? false : (resizable ?? variant !== 'lightbox')
   const resizeAnchor = side === 'right' ? 'right' : 'center'
   const effectiveResizeKey =
     resizeStorageKey ?? (canResize && role === 'dialog' && title ? `mv:sheetSize:${title}` : undefined)
@@ -297,8 +320,88 @@ export const Sheet: React.FC<SheetProps> = ({
   if (!present) return null
 
   const closing = !open
-  const isMax = maximizable && maximized
+  const isMax = isStandaloneRoot ? Boolean(standaloneCtx?.maximized) : maximizable && maximized
   const hasCustomSize = Boolean(canResize && customRect && !isMax && variant !== 'lightbox')
+
+  if (isStandaloneRoot && standaloneCtx) {
+    return (
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role={role}
+        aria-label={labelledBy ? undefined : title}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        className="fixed inset-0 flex flex-col bg-window overflow-hidden outline-none"
+      >
+        {!hideHeader && (
+          <div
+            onDoubleClick={(e) => {
+              const target = e.target as HTMLElement | null
+              if (target?.closest('button, input, select, textarea, a, [role="button"], [role="tab"]')) {
+                return
+              }
+              standaloneCtx.onToggleMaximize()
+            }}
+            className="titlebar-drag select-none mv-dialog-heading h-[52px] shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3"
+          >
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              {icon && (
+                <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0">
+                  {icon}
+                </span>
+              )}
+              <div className="min-w-0">
+                <h3 className="text-headline text-primary truncate leading-snug">{title}</h3>
+                {subtitle && (
+                  <p className="text-caption text-secondary truncate mt-0.5 leading-snug">
+                    {subtitle}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="titlebar-no-drag flex min-w-0 items-center gap-1.5">
+              {headerExtra}
+              <IconButton
+                label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
+                onClick={standaloneCtx.onTogglePin}
+                className={
+                  standaloneCtx.pinned
+                    ? 'bg-accent-soft text-accent hover:bg-accent-soft'
+                    : undefined
+                }
+              >
+                <Pin
+                  className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
+                  strokeWidth={1.75}
+                />
+              </IconButton>
+              <IconButton
+                label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}
+                shortcut="Mod+Shift+M"
+                onClick={standaloneCtx.onToggleMaximize}
+              >
+                {standaloneCtx.maximized ? (
+                  <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                ) : (
+                  <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )}
+              </IconButton>
+              <CloseButton onClick={onClose} />
+            </div>
+          </div>
+        )}
+
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+
+        {footer && (
+          <div className="mv-dialog-footer shrink-0 px-5 py-3 border-t border-separator flex items-center justify-end gap-2">
+            {footer}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   const panelSizeClass =
     isMax || variant === 'lightbox'
@@ -391,6 +494,17 @@ export const Sheet: React.FC<SheetProps> = ({
             </div>
             <div className="flex min-w-0 items-center gap-1.5">
               {headerExtra}
+              {!standaloneCtx?.standalone && popoutPluginId && (
+                <IconButton
+                  label="在独立窗口打开（脱离主窗口自由悬浮）"
+                  onClick={() => {
+                    void window.api?.openPluginWindow?.(popoutPluginId)
+                    onClose()
+                  }}
+                >
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              )}
               {maximizable && (
                 <IconButton
                   label={isMax ? '还原窗口大小' : '最大化窗口'}

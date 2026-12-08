@@ -1974,9 +1974,9 @@ flowchart LR
   }
 
   public findOrphanAttachments(): Attachment[] {
-    // Re-verify against active notes that reference assets/ via streaming cursor (never buffers full vault markdown in RAM)
+    // Re-verify against active notes that reference assets (including Windows `assets\` and `%2F` paths) via streaming cursor
     const referencedPaths = new Set<string>()
-    const stmt = this.prep(`SELECT content_md FROM notes WHERE is_deleted = 0 AND instr(content_md, 'assets/') > 0`)
+    const stmt = this.prep(`SELECT content_md FROM notes WHERE is_deleted = 0 AND instr(lower(content_md), 'assets') > 0`)
     for (const n of stmt.iterate() as Iterable<{ content_md: string }>) {
       for (const ref of extractAssetRefsFromMarkdown(n.content_md)) {
         referencedPaths.add(ref)
@@ -2184,66 +2184,36 @@ flowchart LR
     if (!trimmed) return []
 
     const tokens = trimmed.split(/\s+/).filter(Boolean).slice(0, 6)
-    const canUseFts = tokens.every((tok) => Array.from(tok).length >= 3)
-
-    // Fast FTS5 path: extract snippet directly inside SQLite FTS5 without loading 100 full content_md blobs!
-    if (canUseFts) {
-      const ftsQuery = tokens.map((tok) => `"${tok.replace(/"/g, '""')}"`).join(' AND ')
-      try {
-        const ftsRows = this.prepSearch(
-          `SELECT note_id, snippet(notes_fts, 2, '', '', '...', 24) AS snip
-           FROM notes_fts
-           WHERE notes_fts MATCH ?
-           ORDER BY bm25(notes_fts)
-           LIMIT 100`
-        ).all(ftsQuery) as Array<{ note_id: string; snip: string | null }>
-
-        if (ftsRows.length === 0) return []
-        const ids = ftsRows.map((r) => r.note_id)
-        const placeholders = ids.map(() => '?').join(',')
-        const summaryRows = this.db
-          .prepare(
-            `SELECT ${NOTE_SUMMARY_COLUMNS} FROM notes n WHERE n.id IN (${placeholders}) AND n.is_deleted = 0`
-          )
-          .all(...ids) as NoteSummaryRow[]
-        const byId = new Map<string, NoteSummaryRow>()
-        for (const r of summaryRows) byId.set(r.id, r)
-        const tagsMap = this.getTagsMapForNotes(ids)
-
-        const results: SearchResult[] = []
-        for (const item of ftsRows) {
-          const row = byId.get(item.note_id)
-          if (!row) continue
-          const note = this.mapNoteSummary(row, tagsMap.get(item.note_id) || [])
-          const rawSnip = item.snip ? stripTableLayoutComments(item.snip).replace(/\s+/g, ' ').trim() : ''
-          results.push({ note, snippet: rawSnip || note.summary })
-        }
-        return results
-      } catch {
-        // Fall through to safe 1-2 char / fallback path
-      }
-    }
-
     const ids = this.searchNoteIds(trimmed)
     if (ids.length === 0) return []
 
     const placeholders = ids.map(() => '?').join(',')
-    const firstTok = tokens[0] ?? trimmed
-    // Extract only a bounded ~180-char slice around the match in SQLite instead of materializing full content_md blobs
+    const activeTokens = tokens.length > 0 ? tokens : [trimmed]
+    // Find first matching token position across ALL query tokens in SQLite (works uniformly for
+    // FTS5 trigram and 1-2 char fallback without 26-char trigram truncation or full content_md materialization)
+    const posExpr =
+      activeTokens.length === 1
+        ? 'instr(lower(n.content_md), lower(?))'
+        : `COALESCE(${activeTokens.map(() => 'NULLIF(instr(lower(n.content_md), lower(?)), 0)').join(', ')}, 0)`
     const rows = this.db
       .prepare(
-        `SELECT ${NOTE_SUMMARY_COLUMNS},
-           CASE
-             WHEN instr(lower(n.content_md), lower(?)) > 0 THEN
-               substr(n.content_md, max(1, instr(lower(n.content_md), lower(?)) - 40), 180)
-             ELSE ''
-           END AS raw_snippet,
-           instr(lower(n.content_md), lower(?)) AS match_pos,
-           length(n.content_md) AS content_len
-         FROM notes n
-         WHERE n.id IN (${placeholders}) AND n.is_deleted = 0`
+        `WITH matched AS (
+           SELECT ${NOTE_SUMMARY_COLUMNS},
+             (${posExpr}) AS match_pos,
+             length(n.content_md) AS content_len,
+             n.content_md AS _content_md
+           FROM notes n
+           WHERE n.id IN (${placeholders}) AND n.is_deleted = 0
+         )
+         SELECT id, title, folder_id, summary, word_count, is_pinned, is_favorite, is_deleted,
+                deleted_at, conflict_source_id, created_at, updated_at, match_pos, content_len,
+                CASE
+                  WHEN match_pos > 0 THEN substr(_content_md, max(1, match_pos - 40), 180)
+                  ELSE ''
+                END AS raw_snippet
+         FROM matched`
       )
-      .all(firstTok, firstTok, firstTok, ...ids) as Array<
+      .all(...activeTokens, ...ids) as Array<
       NoteSummaryRow & { raw_snippet: string; match_pos: number; content_len: number }
     >
 
@@ -2739,10 +2709,16 @@ flowchart LR
       try {
         if (!conn || !conn.open) continue
         if (mode === 'deep') {
+          // Drop busy_timeout to 0 around TRUNCATE so main thread never blocks 5s if SyncWorker holds a read snapshot
           try {
-            conn.pragma('wal_checkpoint(TRUNCATE)')
-          } catch {
-            conn.pragma('wal_checkpoint(PASSIVE)')
+            conn.pragma('busy_timeout = 0')
+            try {
+              conn.pragma('wal_checkpoint(TRUNCATE)')
+            } catch {
+              conn.pragma('wal_checkpoint(PASSIVE)')
+            }
+          } finally {
+            conn.pragma('busy_timeout = 5000')
           }
         } else {
           conn.pragma('wal_checkpoint(PASSIVE)')
@@ -3445,7 +3421,7 @@ flowchart LR
   public listNoteIdsWithUnfinishedTasks(): string[] {
     const sql = `SELECT id, content_md FROM notes
        WHERE is_deleted = 0
-         AND (content_md LIKE '%- [ ] %' OR content_md LIKE '%* [ ] %' OR content_md LIKE '%+ [ ] %' OR content_md LIKE '%- [ ]' OR content_md LIKE '%* [ ]')
+         AND instr(content_md, '[ ]') > 0
        ORDER BY updated_at DESC`
     const matchedIds: string[] = []
     for (const row of this.prep(sql).iterate() as Iterable<{ id: string; content_md: string }>) {

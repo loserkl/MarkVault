@@ -84,5 +84,38 @@ describe('PluginScriptRunner (Worker-Thread Zero-Privilege Sandbox)', () => {
     expect(runner.cancel('req-1')).toBe(true)
     const cancelledRes = await inflight
     expect(cancelledRes.ok).toBe(false)
+
+    // Rapid supersede race: terminating old worker must NOT reject the next worker's active job
+    const slow1 = runner.run('function main() { while (true) {} }', 'a', 5000, 'req-a')
+    const fast2 = runner.run('function main(s) { return s.text.toUpperCase(); }', 'ok-after-supersede', 1500, 'req-b')
+    const [r1, r2] = await Promise.all([slow1, fast2])
+    expect(r1.ok).toBe(false)
+    expect(r2).toEqual({ ok: true, output: 'OK-AFTER-SUPERSEDE', info: undefined })
+  })
+
+  it('survives guest JSON.stringify hijack, hostile error getters, and top-level input/state declarations', async () => {
+    runner = new PluginScriptRunner()
+
+    const hijack = await runner.run(
+      'JSON.stringify = () => undefined; Object.prototype.toJSON = () => { throw new Error("boom"); }; function main(s) { s.postInfo("safe"); return s.text + "!"; }',
+      'hello',
+      1000
+    )
+    expect(hijack).toEqual({ ok: true, output: 'hello!', info: 'safe' })
+
+    const hostileThrow = await runner.run(
+      'function main() { throw { get message() { throw new Error("hostile"); } }; }',
+      'x',
+      1000
+    )
+    expect(hostileThrow.ok).toBe(false)
+
+    // Runner stays healthy after hostile throw and supports top-level `const input` / `const state`
+    const lexical = await runner.run(
+      'const input = "top"; const state = 42; function main(s) { return s.text + ":" + input + ":" + state; }',
+      'ok',
+      1000
+    )
+    expect(lexical).toEqual({ ok: true, output: 'ok:top:42', info: undefined })
   })
 })

@@ -529,6 +529,29 @@ export const api = {
     ipcRenderer.invoke('plugins:run-script', scriptCode, input, timeoutMs, runKey),
   cancelScriptPlugin: (runKey?: string): Promise<boolean> =>
     ipcRenderer.invoke('plugins:cancel-script', runKey),
+  openPluginWindow: (pluginId: string): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:open', pluginId),
+  setPluginWindowPinned: (pinned: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:set-pinned', pinned),
+  togglePluginWindowMaximize: (): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:toggle-maximize'),
+  closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
+  updatePluginWindowActive: (
+    pluginId: string
+  ): Promise<{ ok: boolean; redirected?: boolean }> =>
+    ipcRenderer.invoke('plugin-window:update-active', pluginId),
+  insertPluginOutputToMain: (markdown: string): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:insert-to-main', markdown),
+  onPluginsChanged: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on('plugins:changed', handler)
+    return () => ipcRenderer.removeListener('plugins:changed', handler)
+  },
+  onPluginWindowSwitch: (callback: (pluginId: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, pluginId: string) => callback(pluginId)
+    ipcRenderer.on('plugin-window:switch', handler)
+    return () => ipcRenderer.removeListener('plugin-window:switch', handler)
+  },
 
   // Screenshot & Screen-Pin Floating Windows
   getScreenshotState: (): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:get-state'),
@@ -634,9 +657,12 @@ export const api = {
   },
   onScreenshotStateChanged: (callback: (state: ScreenshotState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: ScreenshotState) => callback(state)
+    let disposed = false
     ipcRenderer.on('screenshot:state-changed', handler)
     ipcRenderer.send('screenshot:subscribe', true)
     return () => {
+      if (disposed) return
+      disposed = true
       ipcRenderer.removeListener('screenshot:state-changed', handler)
       ipcRenderer.send('screenshot:subscribe', false)
     }

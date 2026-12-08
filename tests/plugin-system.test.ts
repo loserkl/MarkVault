@@ -224,26 +224,109 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
   })
 
   it('executes every official catalog plugin cleanly (transform & sandboxed Boop JS scripts) and terminates infinite loops', async () => {
-    expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(14)
+    expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(28)
+    const ids = OFFICIAL_PLUGIN_CATALOG.map((m) => m.id)
+    expect(new Set(ids).size).toBe(ids.length)
 
     for (const manifest of OFFICIAL_PLUGIN_CATALOG) {
       expect(() => validateExternalManifest(manifest)).not.toThrow()
       if (manifest.kind === 'transform') {
         const run = executeTransformPlugin(manifest, manifest.sampleInput ?? 'sample')
-        expect(run.ok).toBe(true)
+        expect(run.ok, `transform plugin ${manifest.id} failed`).toBe(true)
         if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
       } else if (manifest.kind === 'script' && manifest.scriptCode) {
         const run = await executeSandboxedScriptPlugin(
           manifest.scriptCode,
           manifest.sampleInput ?? 'sample'
         )
-        expect(run.ok).toBe(true)
+        expect(run.ok, `script plugin ${manifest.id} failed: ${run.ok ? '' : run.error}`).toBe(true)
         if (run.ok) expect(run.output.trim().length).toBeGreaterThan(0)
       }
+    }
+
+    // Spot-check newly added everyday offline plugins produce expected structured outputs
+    const byId = new Map(OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m]))
+    const jwtRun = await executeSandboxedScriptPlugin(
+      byId.get('ext.jwt-decoder')!.scriptCode!,
+      byId.get('ext.jwt-decoder')!.sampleInput!
+    )
+    expect(jwtRun.ok).toBe(true)
+    if (jwtRun.ok) expect(jwtRun.output).toContain('"alg": "HS256"')
+
+    const setCompareRun = await executeSandboxedScriptPlugin(
+      byId.get('ext.list-set-compare')!.scriptCode!,
+      'A\nB\nC\n---\nB\nC\nD'
+    )
+    expect(setCompareRun.ok).toBe(true)
+    if (setCompareRun.ok) {
+      expect(setCompareRun.output).toContain('共同存在 A ∩ B (2)')
+      expect(setCompareRun.output).toContain('仅在 A 存在 (1)')
+      expect(setCompareRun.output).toContain('仅在 B 存在 (1)')
+    }
+
+    const radixRun = await executeSandboxedScriptPlugin(
+      byId.get('ext.radix-unit-calc')!.scriptCode!,
+      '0xFF\n1.5 GB'
+    )
+    expect(radixRun.ok).toBe(true)
+    if (radixRun.ok) {
+      expect(radixRun.output).toContain('DEC: 255')
+      expect(radixRun.output).toContain('1536.000 MB')
     }
 
     // Infinite loop must be safely terminated by timeout
     const hung = await executeSandboxedScriptPlugin('function main() { while (true) {} }', 'hi', 120)
     expect(hung.ok).toBe(false)
+
+    // Boop header extraction respects normal JSDoc comment boundaries
+    const multiComment = parseBoopOrJsScriptToManifest(
+      '/** @param {string} x */\n/** { "api": 1, "name": "BoundarySafe" } **/\nfunction main(s) { return s.text; }',
+      'BoundarySafe.js'
+    )
+    expect(multiComment.name).toBe('BoundarySafe')
+
+    // CRLF introduced mid-pipeline by base64Decode is normalized before subsequent line ops
+    const crlfB64 = Buffer.from('a\r\nb\r\na\r\n', 'utf8').toString('base64')
+    const decodedLines = executeTransformPlugin(
+      {
+        id: 'ext.b64-lines',
+        name: 'B64 Lines',
+        version: '1.0.0',
+        author: 'Test',
+        description: '',
+        icon: 'wand',
+        category: 'text',
+        kind: 'transform',
+        steps: [
+          { op: 'base64Decode' },
+          { op: 'filterEmptyLines' },
+          { op: 'dedupeLines' },
+          { op: 'wrapEachLine', prefix: '[', suffix: ']' }
+        ]
+      },
+      crlfB64
+    )
+    expect(decodedLines.ok).toBe(true)
+    if (decodedLines.ok) {
+      expect(decodedLines.output).toBe('[a]\n[b]')
+    }
+  })
+
+  it('launches background plugin shortcuts & tray items in independent standalone windows without waking mainWindow', () => {
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8')
+    const triggerMatch = mainSrc.match(
+      /function triggerGlobalShortcutAction\([\s\S]*?\n\}/
+    )
+    expect(triggerMatch).toBeTruthy()
+    const triggerBody = triggerMatch![0]
+    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.json-workbench')")
+    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.sql-escape')")
+    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.dev-toolbox')")
+    expect(triggerBody).not.toContain('global:open-plugin:')
+
+    // Memory bounds: capped concurrent standalone plugin windows + immediate destroy on close
+    expect(mainSrc).toContain('MAX_STANDALONE_PLUGIN_WINDOWS = 3')
+    expect(mainSrc).toContain('function destroyStandalonePluginWindow(')
+    expect(mainSrc).toContain("openStandalonePluginWindow('__plugin-center__')")
   })
 })

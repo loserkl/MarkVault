@@ -504,6 +504,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
 
   const titleRef = useRef<HTMLInputElement>(null)
   const handledTitleFocus = useRef(0)
+  const [richReadyVersion, setRichReadyVersion] = useState(0)
+  const handleRichRef = useCallback((instance: RichEditorHandle | null) => {
+    richRef.current = instance
+    if (instance) setRichReadyVersion((v) => v + 1)
+  }, [])
   useLayoutEffect(() => {
     if (!titleFocusTrigger || handledTitleFocus.current === titleFocusTrigger) return
     const focusTitle = () => {
@@ -518,15 +523,20 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
     if (focusTitle()) return
     const timeout = window.setTimeout(focusTitle, 180)
     return () => window.clearTimeout(timeout)
-  }, [titleFocusTrigger, note?.id, viewMode])
+  }, [titleFocusTrigger, note?.id, viewMode, richReadyVersion])
+  const handledEditorFocus = useRef(0)
   useEffect(() => {
-    if (!focusTrigger) return
+    if (!focusTrigger || handledEditorFocus.current === focusTrigger) return
     if (isRichMode) {
-      richRef.current?.focus()
+      if (!richRef.current) return
+      handledEditorFocus.current = focusTrigger
+      richRef.current.focus()
     } else {
-      splitRef.current?.focus()
+      if (!splitRef.current) return
+      handledEditorFocus.current = focusTrigger
+      splitRef.current.focus()
     }
-  }, [focusTrigger, isRichMode])
+  }, [focusTrigger, isRichMode, richReadyVersion])
 
   const headings = useMemo<TocHeading[]>(() => {
     if (!note || !inspectorOpen || inspectorTab !== 'outline') return []
@@ -717,10 +727,21 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
   const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
     if (!note) return
     commitFocusedNodeViewDraft()
-    const liveMd = isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
-    const { renderMarkdownWithToc } = await import('../utils/markdown')
-    const html = renderMarkdownWithToc(liveMd).html
-    await window.api.writeStyledClipboard(html, liveMd, theme, note.title)
+    const liveMd = isRichMode && richRef.current
+      ? richRef.current.getMarkdown()
+      : viewMode === 'split' && splitRef.current
+        ? splitRef.current.getMarkdown()
+        : note.contentMd
+    const [{ renderMarkdownWithToc }, { getLoadedKatex, loadKatex }] = await Promise.all([
+      import('../utils/markdown'),
+      import('../utils/katexLoader')
+    ])
+    let compiled = renderMarkdownWithToc(liveMd)
+    if (compiled.hasMath && !getLoadedKatex()) {
+      await loadKatex()
+      compiled = renderMarkdownWithToc(liveMd)
+    }
+    await window.api.writeStyledClipboard(compiled.html, liveMd, theme, note.title)
     const labelMap: Record<PublishTheme, string> = {
       apple: '已复制为富文本（Apple 极简排版）',
       wechat: '已复制到剪贴板（可直接粘贴到公众号 / 飞书）',
@@ -851,6 +872,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
           onKeyDown={(event) => {
             if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
               event.preventDefault()
+              setHasCustomWidth(true)
               setOutlineWidth(Math.max(220, Math.min(420, outlineWidth + (event.key === 'ArrowLeft' ? 10 : -10))))
             }
           }}
@@ -1348,7 +1370,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
             {viewMode === 'edit' && (
               <Suspense fallback={<div className="flex-1 bg-window" />}>
                 <RichMarkdownEditor
-                  ref={richRef}
+                  ref={handleRichRef}
                   note={note}
                   isDark={isDark}
                   showFormatBar={showFormatBar}
@@ -1390,6 +1412,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = ({
                   onOpenTableModal={openTableModal}
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
+                  onDirty={onDirty}
                   onAiRecipe={handleAiRecipe}
                   onAskAiWithSelection={handleSplitAskAiWithSelection}
                   onPluginWithSelection={

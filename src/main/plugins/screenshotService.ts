@@ -14,7 +14,8 @@ import {
   nativeImage,
   nativeTheme,
   screen,
-  shell
+  shell,
+  webContents
 } from 'electron'
 import type {
   CaptureCompleteInput,
@@ -827,18 +828,51 @@ export class ScreenshotService {
     }
   }
 
-  private stateSubscribers = 0
+  private readonly subscriberCounts = new Map<number, number>()
 
-  /** Track whether ScreenshotPluginModal is currently listening so closed modal skips 18 MB base64 IPC broadcasts. */
-  setStateSubscribed(subscribed: boolean): void {
-    this.stateSubscribers = Math.max(0, this.stateSubscribers + (subscribed ? 1 : -1))
+  /** Track ScreenshotPluginModal listeners per webContents.id so closed modal skips 18 MB base64 IPC broadcasts. */
+  setStateSubscribed(subscribed: boolean, webContentsId = 0): void {
+    const prev = this.subscriberCounts.get(webContentsId) ?? 0
+    const next = Math.max(0, prev + (subscribed ? 1 : -1))
+    if (next === 0) {
+      this.subscriberCounts.delete(webContentsId)
+    } else {
+      this.subscriberCounts.set(webContentsId, next)
+    }
+  }
+
+  /** Reset stale subscriber count if a renderer reloads or closes while modal was open. */
+  clearSubscribersForWebContents(webContentsId: number): void {
+    this.subscriberCounts.delete(webContentsId)
   }
 
   private broadcastState(updatedPinId?: string): void {
-    if (this.stateSubscribers > 0) {
+    if (this.subscriberCounts.size > 0) {
       const mainWin = this.deps.getMainWindow()
-      if (mainWin && !mainWin.isDestroyed()) {
-        mainWin.webContents.send('screenshot:state-changed', this.getState())
+      const mainWcId = mainWin && !mainWin.isDestroyed() ? mainWin.webContents.id : -1
+      let snapshot: ScreenshotState | null = null
+      const delivered = new Set<number>()
+      for (const [wcId, count] of Array.from(this.subscriberCounts.entries())) {
+        if (count <= 0) {
+          this.subscriberCounts.delete(wcId)
+          continue
+        }
+        if (wcId === 0) {
+          if (mainWin && !mainWin.isDestroyed() && !delivered.has(mainWcId)) {
+            delivered.add(mainWcId)
+            mainWin.webContents.send('screenshot:state-changed', (snapshot ??= this.getState()))
+          }
+          continue
+        }
+        const wc = webContents.fromId(wcId)
+        if (!wc || wc.isDestroyed()) {
+          this.subscriberCounts.delete(wcId)
+          continue
+        }
+        if (!delivered.has(wcId)) {
+          delivered.add(wcId)
+          wc.send('screenshot:state-changed', (snapshot ??= this.getState()))
+        }
       }
     }
     for (const entry of this.pins.values()) {
@@ -1112,15 +1146,17 @@ export class ScreenshotService {
     try {
       win.setOpacity(0)
       win.setIgnoreMouseEvents(true)
+      // Notify renderer to reset session BEFORE shrinking bounds so no spurious 16x16 resize hits active session
+      if (!win.webContents.isDestroyed()) {
+        win.webContents.send('capture:reset')
+        win.webContents.setBackgroundThrottling(true)
+      }
       win.hide()
       // Shrink parked standby window to 16x16 to immediately drop the full-screen Retina GPU backing store
       const b = win.getBounds()
       win.setResizable(true)
       win.setBounds({ x: b.x, y: b.y, width: 16, height: 16 }, false)
       win.setResizable(false)
-      if (!win.webContents.isDestroyed()) {
-        win.webContents.send('capture:reset')
-      }
       this.scheduleWarmCaptureIdleDestroy()
     } catch {
       this.warmCaptureWin = null
@@ -1309,6 +1345,10 @@ export class ScreenshotService {
 
       // Pre-settle macOS/Windows final bounds while completely invisible (opacity = 0)
       // so Frame 1 renders with 100% final windowBounds (eliminates notch/menu-bar shake & handles monitor switches).
+      if (!win.webContents.isDestroyed()) {
+        // Keep rAF unthrottled during opacity=0 reveal sequence; re-enabled when parked
+        win.webContents.setBackgroundThrottling(false)
+      }
       win.setOpacity(0)
       win.setIgnoreMouseEvents(true)
       win.setAlwaysOnTop(true, 'screen-saver')
@@ -1325,7 +1365,12 @@ export class ScreenshotService {
       win.setBounds(displayRect, false)
       win.showInactive()
       const firstBounds = win.getBounds()
-      if (firstBounds.x !== displayRect.x || firstBounds.width !== displayRect.width) {
+      if (
+        firstBounds.x !== displayRect.x ||
+        firstBounds.y !== displayRect.y ||
+        firstBounds.width !== displayRect.width ||
+        firstBounds.height !== displayRect.height
+      ) {
         win.setBounds(displayRect, false)
       }
       win.setResizable(false)

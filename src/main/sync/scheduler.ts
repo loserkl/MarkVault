@@ -69,6 +69,7 @@ export class SyncScheduler {
   private lastError: string | null = null
   private errorKind: SyncErrorKind | undefined = undefined
   private lastEmittedState: SyncStatus['state'] | null = null
+  private lastEmittedConflictCount = -1
 
   private periodicTimer: ReturnType<typeof setTimeout> | null = null
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
@@ -151,8 +152,13 @@ export class SyncScheduler {
    */
   public notifyLocalChange(): void {
     const cfg = this.deps.getConfig()
-    // Avoid firing 3 SQLite queries + IPC broadcast on every keystroke pause when already in 'pending' state
-    if (this.running || this.lastEmittedState !== 'pending') {
+    // Avoid redundant IPC broadcasts during continuous typing when already 'pending',
+    // while still emitting whenever conflictCount changes (creation/resolution/delete/restore).
+    if (
+      this.running ||
+      this.lastEmittedState !== 'pending' ||
+      this.deps.getConflictCount() !== this.lastEmittedConflictCount
+    ) {
       this.emitStatus()
     }
 
@@ -273,6 +279,7 @@ export class SyncScheduler {
     }
     const status = this.getStatus()
     this.lastEmittedState = status.state
+    this.lastEmittedConflictCount = status.conflictCount
     this.deps.onStatusChange?.(status)
   }
 

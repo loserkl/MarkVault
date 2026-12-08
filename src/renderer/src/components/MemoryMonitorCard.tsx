@@ -91,6 +91,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
   const [detailsOpen, setDetailsOpen] = useState(!compact)
   const fetching = useRef(false)
   const releasingRef = useRef(false)
+  const mutationSeqRef = useRef(0)
   const [lastReleaseBanner, setLastReleaseBanner] = useState<{
     freedBytes: number
     actions: string[]
@@ -103,10 +104,11 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
 
   const refresh = useCallback(async () => {
     if (fetching.current || releasingRef.current) return
+    const startSeq = mutationSeqRef.current
     fetching.current = true
     try {
       const next = await window.api.getMemoryStats()
-      if (releasingRef.current) return
+      if (releasingRef.current || mutationSeqRef.current !== startSeq) return
       setStats(next)
       setRendererTelemetry(readRendererTelemetry())
       onStatsChange?.(next)
@@ -130,6 +132,7 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
   const handleRelease = useCallback(
     async (mode: MemoryReleaseMode = 'deep', target: MemoryReleaseTarget = 'all') => {
       if (releasingRef.current) return
+      mutationSeqRef.current += 1
       releasingRef.current = true
       setReleasingTarget(`${mode}:${target}`)
       try {
@@ -170,7 +173,8 @@ export const MemoryMonitorCard: React.FC<MemoryMonitorCardProps> = ({
 
   const handlePolicyChange = useCallback(
     async (nextPolicy: MemoryPolicy) => {
-      if (switchingPolicy || stats?.policy === nextPolicy) return
+      if (switchingPolicy || releasingRef.current || stats?.policy === nextPolicy) return
+      mutationSeqRef.current += 1
       setSwitchingPolicy(true)
       try {
         const updated = await window.api.setMemoryPolicy(nextPolicy)

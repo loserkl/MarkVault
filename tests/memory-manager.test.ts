@@ -272,6 +272,55 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(sleepRes?.reason).toBe('sleep')
     expect(sleepRes?.mode).toBe('gentle')
     expect(notifyRendererTrim).toHaveBeenCalledWith('gentle')
+
+    // Concurrent incompatible targeted releases serialize instead of dropping the second target
+    reclaimDatabaseMemory.mockClear()
+    trimScreenshotHistory.mockClear()
+    const [rSqlite, rShots] = await Promise.all([
+      manager.release('deep', 'manual', 'sqlite'),
+      manager.release('deep', 'manual', 'screenshots')
+    ])
+    expect(rSqlite.target).toBe('sqlite')
+    expect(rShots.target).toBe('screenshots')
+    expect(reclaimDatabaseMemory).toHaveBeenCalledTimes(1)
+    expect(trimScreenshotHistory).toHaveBeenCalledWith(0)
+  })
+
+  it('preserves backslash/percent-encoded asset refs, matches ordered tasks, and returns rich FTS snippets', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-db-reg-'))
+    tempDirs.push(dir)
+    const db = new VaultDatabase(dir, 'test-device')
+    try {
+      const att1 = db.saveAttachmentBuffer(Buffer.from('img1'), 'win.png', 'image/png')
+      const att2 = db.saveAttachmentBuffer(Buffer.from('img2'), 'enc.png', 'image/png')
+      const winPath = att1.relPath.replace(/\//g, '\\')
+      const encPath = att2.relPath.replace(/\//g, '%2F')
+      const note = db.createNote({
+        title: '回归测试笔记',
+        contentMd: [
+          `![a](${winPath})`,
+          `![b](${encPath})`,
+          '1. [ ] 有序列表未完成待办',
+          '这是一段较长的正文内容用于验证全文检索摘要不会被 FTS5 trigram 截断成 26 个字符，包含关键词 MarkVaultPerformanceRegressionCheck 以及后续上下文说明。'
+        ].join('\n')
+      })
+
+      // Neither backslash nor %2F referenced attachment should be flagged as orphan
+      const orphans = db.findOrphanAttachments()
+      expect(orphans.map((o) => o.id)).not.toContain(att1.id)
+      expect(orphans.map((o) => o.id)).not.toContain(att2.id)
+
+      // Ordered list task must be returned by listNoteIdsWithUnfinishedTasks
+      expect(db.listNoteIdsWithUnfinishedTasks()).toContain(note.id)
+
+      // Search snippet should retain rich context (>45 chars) around the matched keyword
+      const hits = db.searchNotes('MarkVaultPerformanceRegressionCheck')
+      expect(hits).toHaveLength(1)
+      expect(hits[0].snippet).toContain('MarkVaultPerformanceRegressionCheck')
+      expect(hits[0].snippet.length).toBeGreaterThan(45)
+    } finally {
+      db.close()
+    }
   })
 
   it('supports tiered BoundedCache.trimTo and observable cacheRegistry gentle vs deep reclamation', () => {

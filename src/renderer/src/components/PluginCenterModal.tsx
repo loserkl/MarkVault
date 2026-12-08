@@ -210,6 +210,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       cachedRemoteRegistriesKey = ''
       cachedRemotePlugins = []
       setRemotePlugins([])
+      setLoadingRegistries(false)
       return
     }
     const cacheKey = list.map((r) => r.url).sort().join('|')
@@ -219,6 +220,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       Date.now() - cachedRemoteRegistriesAt < REGISTRY_CACHE_TTL_MS
     ) {
       setRemotePlugins(cachedRemotePlugins)
+      setLoadingRegistries(false)
       return
     }
     setLoadingRegistries(true)
@@ -261,6 +263,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     return () => {
       cancelled = true
       registryFetchSeqRef.current++
+      setLoadingRegistries(false)
     }
   }, [open, tab])
 
@@ -337,10 +340,18 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onToast?.('请输入线上插件源的 JSON 地址', 'error')
       return
     }
+    // Supersede any in-flight registry batch load so it cannot overwrite the newly added source
+    registryFetchSeqRef.current++
     setLoadingRegistries(true)
     try {
+      const prevRegsKey = registries.map((r) => r.url).sort().join('|')
+      const hadCompletePriorCache =
+        registries.length === 0 ||
+        (cachedRemoteRegistriesKey === prevRegsKey &&
+          Date.now() - cachedRemoteRegistriesAt < REGISTRY_CACHE_TTL_MS)
       // Validate by fetching first so user gets immediate feedback if URL is unreachable
       const fetched = await window.api.fetchRemotePluginRegistry(url)
+      const label = registryName.trim() || fetched.registryName || url
       const nextRegs = await window.api.addPluginRegistry(
         registryName.trim() || fetched.registryName || '',
         url
@@ -348,19 +359,26 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       setRegistries(nextRegs)
       setRegistryName('')
       setRegistryUrl('')
-      // Append already-fetched registry directly instead of re-fetching every existing source over network
-      const label = registryName.trim() || fetched.registryName || url
       const addedEntries: RemotePluginEntry[] = fetched.plugins.map((m) => ({
         sourceName: label,
         manifest: m
       }))
-      setRemotePlugins((prev) => {
-        const merged = [...prev.filter((r) => r.manifest.sourceUrl !== fetched.sourceUrl), ...addedEntries]
+      const baseList = hadCompletePriorCache ? cachedRemotePlugins : remotePlugins
+      const merged = [
+        ...baseList.filter((r) => r.manifest.sourceUrl !== fetched.sourceUrl),
+        ...addedEntries
+      ]
+      if (hadCompletePriorCache) {
         cachedRemoteRegistriesKey = nextRegs.map((r) => r.url).sort().join('|')
         cachedRemoteRegistriesAt = Date.now()
         cachedRemotePlugins = merged
-        return merged
-      })
+      } else {
+        // Prior registries weren't in cache (e.g., cleared by MemoryManager): invalidate key so refresh reloads all
+        cachedRemoteRegistriesKey = ''
+        cachedRemoteRegistriesAt = 0
+        cachedRemotePlugins = []
+      }
+      setRemotePlugins(merged)
       setLoadingRegistries(false)
       onToast?.(`已订阅线上源，拉取到 ${fetched.plugins.length} 个插件`, 'success')
     } catch (err) {
@@ -708,7 +726,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 {registries.length > 0 && (
                   <IconButton
                     label="刷新已订阅的线上插件源"
-                    onClick={() => void loadAllRegistries(registries)}
+                    onClick={() => void loadAllRegistries(registries, true)}
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${loadingRegistries ? 'animate-spin' : ''}`}

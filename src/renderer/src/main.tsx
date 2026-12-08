@@ -13,6 +13,7 @@ const isWidgetMode = routeHash === '#widget'
 const isAlertMode = routeHash === '#alert'
 const isPinMode = routeHash === '#pin'
 const isCaptureMode = routeHash === '#capture'
+const isPluginMode = routeHash === '#plugin'
 if (isWidgetMode) {
   document.documentElement.dataset.widget = 'true'
   document.documentElement.dataset.widgetCompact = new URLSearchParams(routeParameters).get('compact') ?? 'false'
@@ -23,14 +24,18 @@ if (isWidgetMode) {
 } else if (isCaptureMode) {
   document.documentElement.dataset.capture = 'true'
   document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
+} else if (isPluginMode) {
+  document.documentElement.dataset.plugin = 'true'
+  document.documentElement.classList.toggle('dark', new URLSearchParams(routeParameters).get('theme') === 'dark')
 }
 
-// Strict lazy entry split: Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
+// Strict lazy entry split: Standalone Plugin, Desktop Widget, Floating Alert, Pinned Screenshot & Capture Overlay NEVER load Tiptap / CodeMirror / Mermaid / KaTeX!
 const MainApp = React.lazy(() => import('./App'))
 const DesktopWidget = React.lazy(() => import('./components/DesktopWidget'))
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
 const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScreenshotWindow'))
 const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
+const StandalonePluginHost = React.lazy(() => import('./components/StandalonePluginHost'))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
@@ -53,6 +58,14 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
             <DesktopWidget />
           </Suspense>
         </ConfirmProvider></ToastProvider>
+      ) : isPluginMode ? (
+        <ToastProvider>
+          <ConfirmProvider>
+            <Suspense fallback={<div className="h-full w-full bg-window" />}>
+              <StandalonePluginHost />
+            </Suspense>
+          </ConfirmProvider>
+        </ToastProvider>
       ) : (
         <ToastProvider>
           <ConfirmProvider>

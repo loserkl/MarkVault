@@ -34,6 +34,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [selectedFull, setSelectedFull] = useState<NoteVersion | null>(null)
   const [loadingVersion, setLoadingVersion] = useState(false)
+  const [versionLoadFailed, setVersionLoadFailed] = useState(false)
   const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_SIZE)
   const [viewMode, setViewMode] = useState<'diff' | 'snapshot'>('diff')
   const [loading, setLoading] = useState(false)
@@ -78,36 +79,48 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
     ? versions.find((v) => v.noteId === noteId && v.id === selectedId) ?? null
     : null
 
+  const loadSelectedVersion = useCallback(
+    (meta: VersionMetaItem | null) => {
+      if (!open || !meta) {
+        setSelectedFull(null)
+        setLoadingVersion(false)
+        setVersionLoadFailed(false)
+        return
+      }
+      if (meta.contentMd !== undefined) {
+        setSelectedFull(meta as NoteVersion)
+        setLoadingVersion(false)
+        setVersionLoadFailed(false)
+        return
+      }
+      const seq = ++versionDetailSeq.current
+      setLoadingVersion(true)
+      setVersionLoadFailed(false)
+      setSelectedFull(null)
+      void window.api
+        .getNoteVersion(meta.id)
+        .then((detail) => {
+          if (versionDetailSeq.current === seq) {
+            setSelectedFull(detail)
+            setVersionLoadFailed(!detail)
+            setLoadingVersion(false)
+          }
+        })
+        .catch(() => {
+          if (versionDetailSeq.current === seq) {
+            setSelectedFull(null)
+            setVersionLoadFailed(true)
+            setLoadingVersion(false)
+          }
+        })
+    },
+    [open]
+  )
+
   // Fetch full contentMd lazily ONLY for the currently selected snapshot
   useEffect(() => {
-    if (!open || !selectedMeta) {
-      setSelectedFull(null)
-      setLoadingVersion(false)
-      return
-    }
-    if (selectedMeta.contentMd !== undefined) {
-      setSelectedFull(selectedMeta as NoteVersion)
-      setLoadingVersion(false)
-      return
-    }
-    const seq = ++versionDetailSeq.current
-    setLoadingVersion(true)
-    setSelectedFull(null)
-    void window.api
-      .getNoteVersion(selectedMeta.id)
-      .then((detail) => {
-        if (versionDetailSeq.current === seq) {
-          setSelectedFull(detail)
-          setLoadingVersion(false)
-        }
-      })
-      .catch(() => {
-        if (versionDetailSeq.current === seq) {
-          setSelectedFull(null)
-          setLoadingVersion(false)
-        }
-      })
-  }, [open, selectedMeta])
+    loadSelectedVersion(selectedMeta)
+  }, [loadSelectedVersion, selectedMeta])
 
   useEffect(() => {
     setDiffRenderLimit(DIFF_PAGE_SIZE)
@@ -300,7 +313,14 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
               )}
 
               <div className="flex-1 overflow-y-auto mv-thin-scroll">
-                {loadingVersion ? (
+                {versionLoadFailed ? (
+                  <div className="p-8 text-center space-y-2">
+                    <div className="text-footnote text-danger">读取该版本正文失败</div>
+                    <Button variant="secondary" size="xs" onClick={() => loadSelectedVersion(selectedMeta)}>
+                      重新加载
+                    </Button>
+                  </div>
+                ) : loadingVersion || selectedContentMd === undefined ? (
                   <div className="p-8 text-center text-footnote text-secondary">正在加载版本内容…</div>
                 ) : activeMode === 'diff' && diffResult ? (
                   diffResult.rows.length === 0 ? (

@@ -45,50 +45,76 @@ parentPort.on('message', (req) => {
     // Only primitive data crosses into the guest V8 context (zero host objects/functions/prototypes),
     // preventing host-Function prototype escapes like state.insert.constructor('return process')().
     const ctxObj = Object.create(null);
-    ctxObj.__input = inputText;
+    ctxObj.__mv_raw_input = inputText;
     const sandbox = vm.createContext(ctxObj, {
       codeGeneration: { strings: false, wasm: false }
     });
 
+    // Capture primitive String constructor before guest code runs and encode result via length-prefixed
+    // string concatenation (immune to guest overriding JSON.stringify / Object.prototype.toJSON and
+    // keeps all string coercion strictly inside vm.runInContext's timeout budget).
+    // Also avoid top-level \`input\`/\`state\` lexical declarations so user scripts can declare them freely.
     const wrapped =
       '"use strict";\\n' +
-      'const input = String(__input);\\n' +
-      'let __infoMsg = "";\\n' +
-      'let __errMsg = "";\\n' +
-      'const state = {\\n' +
-      '  text: input,\\n' +
-      '  fullText: input,\\n' +
-      '  selection: input,\\n' +
+      'const __mv_Str = String;\\n' +
+      'const __mv_input = __mv_Str(__mv_raw_input);\\n' +
+      'let __mv_info = "";\\n' +
+      'let __mv_err = "";\\n' +
+      'const __mv_state = {\\n' +
+      '  text: __mv_input,\\n' +
+      '  fullText: __mv_input,\\n' +
+      '  selection: __mv_input,\\n' +
       '  isSelection: false,\\n' +
-      '  insert(str) { this.text = String(str ?? ""); },\\n' +
-      '  postInfo(msg) { __infoMsg = String(msg ?? "").slice(0, 500); },\\n' +
-      '  postError(msg) { __errMsg = String(msg ?? "").slice(0, 1000); }\\n' +
+      '  insert(str) { this.text = __mv_Str(str ?? ""); },\\n' +
+      '  postInfo(msg) { __mv_info = __mv_Str(msg ?? "").slice(0, 500); },\\n' +
+      '  postError(msg) { __mv_err = __mv_Str(msg ?? "").slice(0, 1000); }\\n' +
       '};\\n' +
       String(code ?? '') +
-      '\\nlet __out;\\n' +
+      '\\nlet __mv_out = "";\\n' +
       'if (typeof main === "function") {\\n' +
-      '  const __r = main(state);\\n' +
-      '  __out = __r !== undefined ? String(__r) : String(state.text ?? "");\\n' +
+      '  const __mv_r = main(__mv_state);\\n' +
+      '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
       '} else if (typeof transform === "function") {\\n' +
-      '  const __r = transform(input, state);\\n' +
-      '  __out = __r !== undefined ? String(__r) : String(state.text ?? "");\\n' +
+      '  const __mv_r = transform(__mv_input, __mv_state);\\n' +
+      '  __mv_out = __mv_r !== undefined ? __mv_Str(__mv_r) : __mv_Str(__mv_state.text ?? "");\\n' +
       '} else {\\n' +
       '  throw new Error("脚本未导出 main(state) 或 transform(input) 函数");\\n' +
       '}\\n' +
-      'JSON.stringify({ out: __out, info: __infoMsg, err: __errMsg });';
+      'const __mv_o = __mv_Str(__mv_out);\\n' +
+      'const __mv_i = __mv_Str(__mv_info);\\n' +
+      'const __mv_e = __mv_Str(__mv_err);\\n' +
+      '__mv_o.length + ":" + __mv_o + ":" + __mv_i.length + ":" + __mv_i + ":" + __mv_e.length + ":" + __mv_e;';
 
-    const serialized = vm.runInContext(wrapped, sandbox, {
+    const encoded = vm.runInContext(wrapped, sandbox, {
       timeout: Math.max(50, Math.min(10000, Number(timeoutMs) || 2000)),
       breakOnSigint: true
     });
 
-    const parsed = JSON.parse(String(serialized));
-    if (parsed.err) {
-      parentPort.postMessage({ id, ok: false, error: String(parsed.err) });
+    if (typeof encoded !== 'string') {
+      parentPort.postMessage({ id, ok: false, error: '脚本返回结果异常' });
       return;
     }
 
-    const output = String(parsed.out ?? '');
+    const decodeField = (src, pos) => {
+      const colon = src.indexOf(':', pos);
+      if (colon < 0) throw new Error('脚本结果解码失败');
+      const len = Number(src.slice(pos, colon));
+      if (!Number.isInteger(len) || len < 0) throw new Error('脚本结果解码失败');
+      const start = colon + 1;
+      const val = src.slice(start, start + len);
+      return { val, next: start + len + 1 };
+    };
+
+    const f1 = decodeField(encoded, 0);
+    const f2 = decodeField(encoded, f1.next);
+    const f3 = decodeField(encoded, f2.next);
+
+    if (f3.val) {
+      parentPort.postMessage({ id, ok: false, error: f3.val });
+      return;
+    }
+
+    const output = f1.val;
     if (output.length > maxOutputChars) {
       parentPort.postMessage({
         id,
@@ -98,10 +124,24 @@ parentPort.on('message', (req) => {
       return;
     }
 
-    parentPort.postMessage({ id, ok: true, output, info: parsed.info || undefined });
+    parentPort.postMessage({ id, ok: true, output, info: f2.val || undefined });
   } catch (err) {
-    const msg = err && typeof err === 'object' && 'message' in err ? String(err.message) : String(err);
-    parentPort.postMessage({ id, ok: false, error: msg });
+    let msg = '脚本执行异常';
+    try {
+      if (typeof err === 'string') {
+        msg = err;
+      } else if (err && typeof err === 'object') {
+        const desc = Object.getOwnPropertyDescriptor(err, 'message');
+        if (desc && typeof desc.value === 'string' && desc.value) {
+          msg = desc.value;
+        } else if (err instanceof Error && typeof err.message === 'string') {
+          msg = err.message;
+        }
+      }
+    } catch {
+      msg = '脚本执行异常';
+    }
+    parentPort.postMessage({ id, ok: false, error: msg.slice(0, 1000) });
   }
 });
 `
@@ -175,6 +215,7 @@ export class PluginScriptRunner {
     })
 
     w.on('message', (msg: WorkerRunResponse) => {
+      if (this.worker !== w) return
       const job = this.activeJob
       if (!job || job.id !== msg.id) return
       this.activeJob = null
@@ -188,9 +229,8 @@ export class PluginScriptRunner {
     })
 
     w.on('error', (err) => {
-      if (this.worker === w) {
-        this.worker = null
-      }
+      if (this.worker !== w) return
+      this.worker = null
       const job = this.activeJob
       if (job) {
         this.activeJob = null
@@ -203,9 +243,8 @@ export class PluginScriptRunner {
     })
 
     w.on('exit', () => {
-      if (this.worker === w) {
-        this.worker = null
-      }
+      if (this.worker !== w) return
+      this.worker = null
       const job = this.activeJob
       if (job) {
         this.activeJob = null

@@ -45,7 +45,9 @@ function toSnakeCase(str: string): string {
 type PipelineState = { kind: 'text'; text: string } | { kind: 'lines'; lines: string[] }
 
 function toLines(state: PipelineState): string[] {
-  return state.kind === 'lines' ? state.lines : state.text.split('\n')
+  if (state.kind === 'lines') return state.lines
+  const normalized = state.text.indexOf('\r') >= 0 ? state.text.replace(/\r\n?/g, '\n') : state.text
+  return normalized.split('\n')
 }
 
 function toText(state: PipelineState): string {
