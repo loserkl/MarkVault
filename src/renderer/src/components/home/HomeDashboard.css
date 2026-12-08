@@ -5,43 +5,49 @@
 
 .mv-home-scroll {
   background-image: radial-gradient(
-    68% 300px at 50% 0%,
+    55% 260px at 22% 0%,
     color-mix(in srgb, var(--mv-fill-accent) 7%, transparent),
-    transparent 74%
+    transparent 76%
   );
   background-repeat: no-repeat;
 }
 
 .dark .mv-home-scroll {
   background-image: radial-gradient(
-    68% 320px at 50% 0%,
+    55% 280px at 22% 0%,
     color-mix(in srgb, var(--mv-fill-accent) 11%, transparent),
-    transparent 74%
+    transparent 76%
   );
 }
 
+/* Full-bleed edge-to-edge canvas — zero wasted side margins at any screen width */
 .mv-home-content {
+  --mv-home-gap: clamp(14px, 1.4cqw, 20px);
   width: 100%;
-  max-width: 1080px;
-  margin-inline: auto;
   min-width: 0;
-  padding: clamp(22px, 3cqw, 38px) clamp(18px, 3.2cqw, 40px) 48px;
+  padding: clamp(16px, 2cqw, 26px) clamp(18px, 2.2cqw, 32px) 32px;
 }
 
-/* ==================== Editorial Greeting Header ==================== */
+/* ==================== Panoramic Full-Width Header ==================== */
 .mv-home-header {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--mv-separator);
 }
 
-.mv-home-header-top {
+.mv-home-header-main {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
   gap: 12px 24px;
+}
+
+.mv-home-greeting-col {
+  min-width: 0;
 }
 
 .mv-home-date-meta {
@@ -49,7 +55,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   color: var(--mv-text-secondary);
   font-size: 12px;
   font-weight: 500;
@@ -76,86 +82,144 @@
   font-variant-numeric: tabular-nums;
 }
 
-.mv-home-header-cta {
+.mv-home-header-right {
   display: flex;
-  flex-wrap: wrap;
+  flex: 1 1 340px;
+  max-width: 680px;
+  min-width: 0;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
 }
 
-/* ==================== Unified Spotlight Command Dock ==================== */
-.mv-home-dock {
-  display: grid;
-  grid-template-columns: minmax(0, 1.35fr) auto minmax(0, 0.95fr);
-  align-items: stretch;
+/* Proportional Spotlight Search Trigger (sleek, never stretches awkwardly) */
+.mv-home-search-pill {
+  display: flex;
+  flex: 1 1 220px;
+  max-width: 420px;
+  min-width: 180px;
+  height: 36px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 11px 0 12px;
   border: 1px solid var(--mv-separator);
-  border-radius: var(--mv-radius-xl);
+  border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-card);
-  overflow: hidden;
+  color: var(--mv-text-primary);
+  box-shadow: var(--mv-shadow-xs);
+  text-align: left;
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-base) var(--mv-ease-out);
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-home-dock[data-single='true'] {
-  grid-template-columns: minmax(0, 1fr);
+.mv-home-search-pill:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 36%, var(--mv-separator-strong));
+  box-shadow: var(--mv-shadow-card);
 }
 
-.mv-home-dock:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 28%, var(--mv-separator-strong));
-  box-shadow: var(--mv-shadow-card-hover);
-}
-
-.mv-home-dock-btn {
+/* Full-width Secondary Ribbon: Resume + Pinned left, Quiet Actions right */
+.mv-home-ribbon {
   display: flex;
   min-width: 0;
-  min-height: 44px;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
-  background: transparent;
-  color: var(--mv-text-primary);
-  text-align: left;
-  transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
+  justify-content: space-between;
+  gap: 8px 16px;
 }
 
-.mv-home-dock-btn:hover {
-  background: color-mix(in srgb, var(--mv-fill-accent) 5%, transparent);
+.mv-home-ribbon-left {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
 }
 
-.mv-home-dock-sep {
+.mv-home-ribbon-sep {
   width: 1px;
-  margin-block: 10px;
-  background: var(--mv-separator);
+  height: 14px;
+  margin-inline: 2px;
+  background: var(--mv-separator-strong);
 }
 
-.mv-home-dock-resume-tag {
-  flex: none;
-  padding: 2px 6px;
-  border-radius: var(--mv-radius-sm);
-  background: var(--mv-fill-accent-soft);
-  color: var(--mv-fill-accent);
-  font-size: 11px;
+.mv-home-resume-chip {
+  display: inline-flex;
+  max-width: 300px;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px 0 6px;
+  border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 26%, var(--mv-separator));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
+  color: var(--mv-text-primary);
+  font-size: 12px;
   font-weight: 500;
+  box-shadow: var(--mv-shadow-xs);
+  transition:
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-/* ==================== Quiet Ghost Utility Strip ==================== */
+.mv-home-resume-chip:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 48%, var(--mv-separator));
+  background: color-mix(in srgb, var(--mv-fill-accent) 13%, var(--mv-bg-elevated));
+}
+
+.mv-home-resume-badge {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--mv-fill-accent);
+  color: var(--mv-text-on-accent);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.mv-home-pin-chip {
+  display: inline-flex;
+  max-width: 190px;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--mv-separator);
+  border-radius: 999px;
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  box-shadow: var(--mv-shadow-xs);
+  transition:
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-pin-chip:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 36%, var(--mv-separator));
+  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
+  color: var(--mv-fill-accent);
+}
+
 .mv-home-utility-strip {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
+  gap: 4px;
+  margin-left: auto;
 }
 
 .mv-home-utility-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   height: 28px;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--mv-radius-md);
   background: transparent;
   color: var(--mv-text-secondary);
   font-size: 12px;
@@ -181,64 +245,34 @@
   color: var(--mv-fill-accent);
 }
 
-/* ==================== Pinned Ribbon ==================== */
-.mv-home-pinned-bar {
+/* ==================== Full-Width Two-Zone Studio Workspace ==================== */
+.mv-home-studio {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(316px, 30cqw, 430px);
+  align-items: stretch;
+  gap: var(--mv-home-gap);
+  margin-top: var(--mv-home-gap);
+}
+
+.mv-home-main-stage,
+.mv-home-side-rail {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 20px;
+  flex-direction: column;
+  min-width: 0;
+  gap: var(--mv-home-gap);
 }
 
-.mv-home-pinned-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin-right: 2px;
-  color: var(--mv-text-tertiary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.mv-home-pin-chip {
-  display: inline-flex;
-  max-width: 220px;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid var(--mv-separator);
-  border-radius: 999px;
-  background: var(--mv-bg-elevated);
-  color: var(--mv-text-primary);
-  font-size: 12px;
-  font-weight: 500;
-  box-shadow: var(--mv-shadow-xs);
-  transition:
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out),
-    color var(--mv-dur-fast) var(--mv-ease-out),
-    transform var(--mv-dur-fast) var(--mv-ease-out);
-}
-
-.mv-home-pin-chip:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 36%, var(--mv-separator));
-  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
-  color: var(--mv-fill-accent);
-  transform: translateY(-1px);
+.mv-home-side-rail > :last-child {
+  flex: 1;
 }
 
 /* ==================== Section Headings ==================== */
-.mv-home-section {
-  margin-top: 26px;
-}
-
 .mv-home-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .mv-home-section-title {
@@ -268,13 +302,18 @@
   gap: 12px;
 }
 
+/* Extra cards (7 & 8) appear only in 4-column ultrawide mode so every grid is a clean full rectangle */
+.mv-home-note-extra {
+  display: none;
+}
+
 .mv-home-note-card {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   min-width: 0;
   min-height: 124px;
-  padding: 14px 16px 12px;
+  padding: 14px 15px 12px;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-elevated);
@@ -322,19 +361,21 @@
   background: color-mix(in srgb, var(--mv-bg-elevated) 65%, transparent);
 }
 
-/* ==================== 2x2 Symmetrical Bento Workspace ==================== */
-.mv-home-bento {
+/* ==================== Main Stage Twin Action Row (Reminders + Tasks) ==================== */
+.mv-home-twin-grid {
   display: grid;
+  flex: 1;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   align-items: stretch;
-  gap: 14px;
+  gap: var(--mv-home-gap);
 }
 
+/* ==================== Bento Cards ==================== */
 .mv-home-bento-card {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 16px 18px;
+  padding: 15px 17px;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-elevated);
@@ -347,7 +388,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: 11px;
 }
 
 .mv-home-panel-title {
@@ -407,8 +448,8 @@
 .mv-home-memo-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  margin-top: 12px;
+  gap: 7px;
+  margin-top: 11px;
 }
 
 .mv-home-memo-item {
@@ -432,11 +473,11 @@
 .mv-home-metrics {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
 }
 
 .mv-home-metric-tile {
-  padding: 8px 10px;
+  padding: 8px 9px;
   border-radius: var(--mv-radius-md);
   background: color-mix(in srgb, var(--mv-bg-subtle) 72%, transparent);
   min-width: 0;
@@ -450,7 +491,7 @@
 }
 
 .mv-home-metrics dd {
-  font-size: 18px;
+  font-size: 17px;
   line-height: 22px;
   font-weight: 600;
   color: var(--mv-text-primary);
@@ -459,7 +500,7 @@
 }
 
 .mv-home-metrics small {
-  margin-inline-start: 3px;
+  margin-inline-start: 2px;
   font-size: 11px;
   font-weight: 400;
   color: var(--mv-text-secondary);
@@ -468,8 +509,8 @@
 .mv-home-heatmap-wrap {
   display: block;
   width: 100%;
-  margin-top: 12px;
-  margin-bottom: 14px;
+  margin-top: 11px;
+  margin-bottom: 13px;
   padding: 8px;
   border: 1px solid transparent;
   border-radius: var(--mv-radius-md);
@@ -548,7 +589,7 @@
 }
 
 .mv-home-focus-track {
-  width: 132px;
+  width: 124px;
   max-width: 100%;
   height: 4px;
   overflow: hidden;
@@ -563,25 +604,22 @@
   transition: width 300ms var(--mv-ease-out);
 }
 
-/* ==================== Airy Knowledge Shelf Footer ==================== */
-.mv-home-shelf {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 28px;
-  margin-top: 26px;
-  padding-top: 20px;
-  border-top: 1px solid var(--mv-separator);
+/* ==================== Knowledge Quick Index Card ==================== */
+.mv-home-index-group + .mv-home-index-group {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--mv-separator) 75%, transparent);
 }
 
-.mv-home-shelf-head {
+.mv-home-index-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 8px;
 }
 
-.mv-home-shelf-title {
+.mv-home-index-title {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -590,41 +628,40 @@
   font-weight: 600;
 }
 
-.mv-home-shelf-pills {
+.mv-home-index-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 
-.mv-home-shelf-chip {
+.mv-home-index-chip {
   display: inline-flex;
   max-width: 100%;
   align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-md);
-  background: var(--mv-bg-elevated);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 65%, var(--mv-bg-elevated));
   color: var(--mv-text-primary);
   font-size: 12px;
   font-weight: 500;
-  box-shadow: var(--mv-shadow-xs);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-home-shelf-chip.is-tag {
-  height: 28px;
+.mv-home-index-chip.is-tag {
+  height: 26px;
   border-radius: 999px;
-  padding: 0 11px;
+  padding: 0 10px;
 }
 
-.mv-home-shelf-chip:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 34%, var(--mv-separator));
-  background: color-mix(in srgb, var(--mv-fill-accent) 6%, var(--mv-bg-elevated));
+.mv-home-index-chip:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 36%, var(--mv-separator));
+  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
 }
 
 .mv-home input[type='checkbox'] {
@@ -633,40 +670,68 @@
 }
 
 /* ==================== Container Query Responsiveness ==================== */
-@container home (max-width: 820px) {
+/* Ultrawide: 4-column Recent Notes (2x4 = 8 full cards) */
+@container home (min-width: 1500px) {
+  .mv-home-notes-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .mv-home-note-extra {
+    display: flex;
+  }
+}
+
+/* Medium-narrow (e.g. 13" laptop with sidebar open): 2-column Recent Notes inside main stage */
+@container home (max-width: 1180px) {
   .mv-home-notes-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-@container home (max-width: 760px) {
-  .mv-home-bento {
+/* Tablet / Split window: collapse right rail into clean 2-col row below main stage */
+@container home (max-width: 960px) {
+  .mv-home-studio {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .mv-home-notes-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .mv-home-side-rail {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: stretch;
+  }
+
+  .mv-home-side-rail > .mv-home-index-card {
+    grid-column: 1 / -1;
   }
 }
 
-@container home (max-width: 640px) {
-  .mv-home-dock {
+@container home (max-width: 720px) {
+  .mv-home-notes-grid,
+  .mv-home-twin-grid,
+  .mv-home-side-rail {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mv-home-dock-sep {
-    width: auto;
-    height: 1px;
-    margin-block: 0;
-    margin-inline: 14px;
+  .mv-home-header-right {
+    max-width: none;
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 
-  .mv-home-shelf {
-    grid-template-columns: minmax(0, 1fr);
+  .mv-home-search-pill {
+    max-width: none;
+  }
+
+  .mv-home-utility-strip {
+    margin-left: 0;
   }
 }
 
 @container home (max-width: 520px) {
-  .mv-home-notes-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .mv-home .mv-sync-label {
     display: none;
   }
