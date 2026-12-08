@@ -55,6 +55,7 @@ export function useVault(vaultPath: string | null) {
   })
 
   const listSeqRef = useRef(0)
+  const loadedScopeKeyRef = useRef('')
   const sortByRef = useRef(sortBy)
   sortByRef.current = sortBy
   const sortDirRef = useRef(sortDir)
@@ -99,7 +100,11 @@ export function useVault(vaultPath: string | null) {
   const refreshNotesList = useCallback(async (): Promise<NoteSummary[]> => {
     if (!vaultPath) return []
     const seq = ++listSeqRef.current
-    setNotesLoading(true)
+    const scopeKey = `${vaultPath}|${JSON.stringify(selection)}|${debouncedFilter}`
+    const isScopeChange = loadedScopeKeyRef.current !== scopeKey
+    if (isScopeChange) {
+      setNotesLoading(true)
+    }
     try {
       const list = await window.api.listNotes({
         folderId: selection.type === 'folder' ? selection.folderId : undefined,
@@ -111,7 +116,10 @@ export function useVault(vaultPath: string | null) {
         sortBy,
         sortDir
       })
-      if (listSeqRef.current === seq) setNotes(list)
+      if (listSeqRef.current === seq) {
+        loadedScopeKeyRef.current = scopeKey
+        setNotes(list)
+      }
       return list
     } finally {
       if (listSeqRef.current === seq) setNotesLoading(false)
@@ -161,6 +169,7 @@ export function useVault(vaultPath: string | null) {
 
   useEffect(() => {
     if (!vaultPath) {
+      loadedScopeKeyRef.current = ''
       setFolders([])
       setTags([])
       setNotes([])

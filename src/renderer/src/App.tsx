@@ -463,17 +463,23 @@ export default function App() {
   syncStateRef.current = syncStatus.state
 
   const autoSelectedVault = useRef<string | null>(null)
+  const [startupHydratedVault, setStartupHydratedVault] = useState<string | null>(null)
   useEffect(() => {
     if (!vaultPath) {
       autoSelectedVault.current = null
+      setStartupHydratedVault(null)
       return
     }
     if (autoSelectedVault.current === vaultPath || notesLoading) return
     if (activeNote) {
       autoSelectedVault.current = vaultPath
+      setStartupHydratedVault(vaultPath)
       return
     }
-    if (selection.type !== 'tree' && selection.type !== 'all') return
+    if (selection.type !== 'tree' && selection.type !== 'all') {
+      setStartupHydratedVault(vaultPath)
+      return
+    }
     autoSelectedVault.current = vaultPath
     const pinned = getPref('pinnedTabs')
     const order = getPref('tabOrder')
@@ -485,10 +491,13 @@ export default function App() {
     setRestoredTabVault(vaultPath)
     if (startupView.current === 'home' || !notes.length) {
       setMainView('home')
+      setStartupHydratedVault(vaultPath)
       return
     }
     const last = getPref('recentNotes').find((id) => notes.some((note) => note.id === id))
-    void selectNote(last ?? notes[0].id)
+    void selectNote(last ?? notes[0].id).finally(() => {
+      setStartupHydratedVault(vaultPath)
+    })
   }, [vaultPath, activeNote, selection.type, notes, notesLoading, selectNote, setMainView])
 
   useEffect(() => {
@@ -2545,7 +2554,13 @@ export default function App() {
         onOpenConflicts={() => handleSelectNav({ type: 'conflicts' })} />
     </div>
   )
-  const homeDashboard = homeActive ? (
+  const isHydratingStartup = Boolean(
+    vaultPath &&
+      startupHydratedVault !== vaultPath &&
+      !activeNote &&
+      startupView.current !== 'home'
+  )
+  const homeDashboard = homeActive && !isHydratingStartup ? (
     <HomeDashboard vaultPath={vaultPath!} listVisible={listVisible} folders={folders} tags={tags} currentNote={activeNote?.isDeleted ? null : activeNote} isMac={isMac} onToggleList={toggleSidebar}
             onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
             onOpenNote={handleSelectNoteCb} onNavigate={handleSelectNav} onManageTags={openTagManager}
@@ -2667,7 +2682,13 @@ export default function App() {
         <div className={`min-w-0 h-full flex-1 ${activeNote && homeActive ? 'hidden' : 'flex'}`}>
         <MarkdownEditor
           workspaceVisible={!homeActive}
-          emptyView={!activeNote ? homeDashboard : undefined}
+          emptyView={
+            !activeNote
+              ? isHydratingStartup
+                ? <div className="flex-1 bg-window" />
+                : homeDashboard
+              : undefined
+          }
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
           syncControl={statusControls}

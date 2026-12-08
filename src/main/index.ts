@@ -2538,18 +2538,27 @@ function createWindow(): void {
     screenshotService?.clearSubscribersForWebContents(mainWcId)
   })
 
-  // On Windows/Linux, keep app alive in system tray when closing main window (if enabled)
-  // so global screenshot hotkeys (Alt+Shift+A / Alt+Shift+V) stay available anytime.
+  // Keep mainWindow alive & hidden when user closes the window (not Cmd+Q / Quit),
+  // so reopening from Dock/Tray is instant with zero reload or page jump while
+  // MemoryManager automatically trims idle caches in the background.
   mainWindow.on('close', (event) => {
-    if (
+    const keepHidden =
       !isQuitting &&
-      process.platform !== 'darwin' &&
-      screenshotService?.getConfig().keepInTrayOnClose &&
       appTray &&
-      !appTray.isDestroyed()
-    ) {
+      !appTray.isDestroyed() &&
+      (process.platform === 'darwin' || Boolean(screenshotService?.getConfig().keepInTrayOnClose))
+    if (keepHidden) {
       event.preventDefault()
-      mainWindow?.hide()
+      if (process.platform === 'darwin' && mainWindow?.isFullScreen()) {
+        mainWindow.once('leave-full-screen', () => {
+          if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.hide()
+          }
+        })
+        mainWindow.setFullScreen(false)
+      } else {
+        mainWindow?.hide()
+      }
     }
   })
 

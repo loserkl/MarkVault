@@ -328,5 +328,11 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(mainSrc).toContain('MAX_STANDALONE_PLUGIN_WINDOWS = 3')
     expect(mainSrc).toContain('function destroyStandalonePluginWindow(')
     expect(mainSrc).toContain("openStandalonePluginWindow('__plugin-center__')")
+
+    // Keep mainWindow hidden (not destroyed) on macOS red-close so reopening from Dock has 0 reload/jump
+    const closeMatch = mainSrc.match(/mainWindow\.on\('close',[\s\S]*?\n  \}\)/)
+    expect(closeMatch).toBeTruthy()
+    expect(closeMatch![0]).toContain("process.platform === 'darwin'")
+    expect(closeMatch![0]).toContain('mainWindow?.hide()')
   })
 })
