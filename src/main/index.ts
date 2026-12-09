@@ -178,6 +178,7 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 let mainWindow: BrowserWindow | null = null
+let hasCreatedMainWindowOnce = false
 let widgetWindow: BrowserWindow | null = null
 let widgetReadyToShow = false
 let widgetContentPainted = false
@@ -2961,6 +2962,8 @@ function buildAppMenu(): void {
 }
 
 function createWindow(): void {
+  const isProcessResume = hasCreatedMainWindowOnce
+  hasCreatedMainWindowOnce = true
   const isMac = process.platform === 'darwin'
   const display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint())
   const bounds = fitWindowToWorkArea(display.workArea, { width: 1360, height: 860 }, { width: 960, height: 620 })
@@ -3024,11 +3027,14 @@ function createWindow(): void {
   mainWindow.on('close', (event) => {
     const keepHidden =
       !isQuitting &&
-      appTray &&
-      !appTray.isDestroyed() &&
-      (process.platform === 'darwin' || Boolean(screenshotService?.getConfig().keepInTrayOnClose))
+      (process.platform === 'darwin' ||
+        (Boolean(appTray && !appTray.isDestroyed()) &&
+          Boolean(screenshotService?.getConfig().keepInTrayOnClose)))
     if (keepHidden) {
       event.preventDefault()
+      if (activeDb && mainWindow && !mainWindow.isDestroyed()) {
+        void requestRendererFlush().catch(() => undefined)
+      }
       if (process.platform === 'darwin' && mainWindow?.isFullScreen()) {
         mainWindow.once('leave-full-screen', () => {
           if (!isQuitting && mainWindow && !mainWindow.isDestroyed()) {
@@ -3101,7 +3107,9 @@ function createWindow(): void {
 
   const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
   rendererEntryUrl = new URL(devUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html'))).href
-  void mainWindow.loadURL(`${getRendererEntryBaseUrl()}#workspace?theme=${configStore.getAppConfig().theme}`)
+  const workspaceParams = new URLSearchParams({ theme: configStore.getAppConfig().theme })
+  if (isProcessResume) workspaceParams.set('resume', '1')
+  void mainWindow.loadURL(`${getRendererEntryBaseUrl()}#workspace?${workspaceParams.toString()}`)
 }
 
 function isAppRenderer(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
@@ -5289,10 +5297,20 @@ app.whenReady().then(async () => {
     globalShortcutManager?.reclaimAll()
   })
 
-  app.on('activate', () => {
+  app.on('activate', (_event, hasVisibleWindows) => {
     // Tray panel & standalone plugin windows have their own independent lifecycle
     // and must never restore the main editor when activating/closing.
-    if (widgetRequestedVisible || widgetTransitioning || standalonePluginTransitioning) return
+    if (widgetTransitioning || standalonePluginTransitioning) return
+    if (widgetRequestedVisible && isTransientTrayWidget()) return
+    if (
+      hasVisibleWindows &&
+      widgetRequestedVisible &&
+      widgetWindow &&
+      !widgetWindow.isDestroyed() &&
+      widgetWindow.isFocused()
+    ) {
+      return
+    }
     ensureMainWindow(true)
   })
 })

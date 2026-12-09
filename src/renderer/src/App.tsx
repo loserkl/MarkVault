@@ -61,7 +61,7 @@ import type { PaletteCommandItem } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
 import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
-import { getPref, rememberPrefItem, setPref, usePref } from './utils/prefs'
+import { getPref, resolveInitialWorkspaceView, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
 import {
   useHotkeys,
@@ -159,7 +159,7 @@ export default function App() {
   // Workspace layout
   const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
-  const startupView = useRef(getPref('startupView'))
+  const startupView = useRef<'home' | 'editor'>(resolveInitialWorkspaceView(window.location.hash))
   useLayoutEffect(() => setMainView(startupView.current), [setMainView])
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const [homeSidebarOpen, setHomeSidebarOpen] = useState(false)
@@ -513,6 +513,9 @@ export default function App() {
   const [startupHydratedVault, setStartupHydratedVault] = useState<string | null>(null)
   useEffect(() => {
     if (!vaultPath) {
+      if (autoSelectedVault.current) {
+        startupView.current = getPref('startupView')
+      }
       autoSelectedVault.current = null
       setStartupHydratedVault(null)
       return
@@ -1397,9 +1400,8 @@ export default function App() {
     }
     void window.api.openPluginWindow(pluginId).then(opened => {
       if (!opened) throw new Error('插件窗口未能打开')
-      if (pluginId !== '__plugin-center__') {
-        rememberPrefItem('recentPlugins', pluginId, 12)
-        if (pluginId !== 'builtin.screenshot-pin') localStorage.setItem('mv:lastToolPluginId', pluginId)
+      if (pluginId !== '__plugin-center__' && pluginId !== 'builtin.screenshot-pin') {
+        localStorage.setItem('mv:lastToolPluginId', pluginId)
       }
     }).catch(error => toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
   }, [toast])
@@ -1485,7 +1487,6 @@ export default function App() {
           })
           return
         }
-        if (rec || pluginId.startsWith('builtin.')) rememberPrefItem('recentPlugins', pluginId, 12)
         if (isWorkbenchPlugin(pluginId)) {
           rememberTool(pluginId)
           closeAllPluginModals(false)

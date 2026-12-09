@@ -10,6 +10,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   const [table, setTable] = useState('')
   const [mode, setMode] = useState<'text' | 'table'>('text')
   const [busy, setBusy] = useState(false)
+  const [reading, setReading] = useState(false)
   const [error, setError] = useState('')
   const file = useRef<HTMLInputElement>(null)
   const sequence = useRef(0)
@@ -18,6 +19,8 @@ export default function OcrTool(tool: WorkbenchToolProps) {
 
   const replaceImage = async (read: () => Promise<string>) => {
     const request = ++sequence.current
+    setReading(true)
+    setError('')
     if (running.current) {
       running.current = false
       setBusy(false)
@@ -32,10 +35,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       setError('')
     } catch (err) {
       if (sequence.current === request) setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (sequence.current === request) setReading(false)
     }
   }
   const recognize = async () => {
-    if (!image || running.current) return
+    if (!image || reading || running.current) return
     const request = ++sequence.current
     setError('')
     setBusy(true)
@@ -78,12 +83,14 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         if (chosen) void replaceImage(() => imageFileToPng(chosen))
       }} />
       <Button onClick={() => file.current?.click()}>选择图片</Button>
-      <Button onClick={onPaste}>读取剪贴板图片</Button>
+      <Button onClick={onPaste}>粘贴图片</Button>
       <div className="w-36"><Select ariaLabel="识别语言" value={language} onChange={e => setLanguage(e.target.value as typeof language)}><option value="auto">自动识别</option><option value="zh">中文</option><option value="en">英文</option></Select></div>
-      {busy ? <Button variant="danger" onClick={cancel}>取消识别</Button> : <Button variant="primary" disabled={!image} onClick={() => void recognize()}>识别文字</Button>}
-      <Button variant="plain" disabled={!image || busy} onClick={() => { sequence.current++; setImage(''); setText(''); setTable(''); setError('') }}>清空</Button>
+      {busy ? <Button variant="danger" onClick={cancel}>取消识别</Button> : <Button variant="primary" disabled={!image || reading} onClick={() => void recognize()}>识别文字</Button>}
+      <Button variant="plain" disabled={(!image && !reading) || busy} onClick={() => {
+        sequence.current++; setReading(false); setImage(''); setText(''); setTable(''); setError('')
+      }}>清空</Button>
     </div>
-    <p className="text-caption text-secondary">使用操作系统本地 OCR。截图复制后可直接读取剪贴板。表格模式根据文字位置整理为制表符分隔文本，可手动校正。</p>
+    {reading && <p role="status" className="text-caption text-secondary">正在读取图片…</p>}
     {error && <p role="alert" className="text-danger text-footnote break-words">{error}</p>}
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1 min-h-0">
       <section className="flex flex-col gap-2 min-w-0">
@@ -95,7 +102,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       </section>
       <section className="flex flex-col gap-2 min-w-0">
         <SegmentedControl label="结果类型" value={mode} fullWidth options={[{ value: 'text', label: '文字' }, { value: 'table', label: '表格 TSV' }]} onChange={setMode} />
-        <textarea rows={12} aria-label="识别结果" className={workbenchEditorClass} value={result} onChange={e => mode === 'text' ? setText(e.target.value) : setTable(e.target.value)} placeholder={busy ? '正在识别…' : '识别内容将在此显示，可直接修改'} />
+        <textarea rows={10} aria-label="识别结果" className={workbenchEditorClass} value={result} readOnly={busy || reading} onChange={e => mode === 'text' ? setText(e.target.value) : setTable(e.target.value)} placeholder={busy ? '正在识别…' : mode === 'text' ? '识别后的文字可在这里编辑' : '识别后的表格可在这里校正，再导出 TSV'} />
       </section>
     </div>
   </WorkbenchLayout>

@@ -269,8 +269,8 @@ function OperationGuide({ isMac, onSelectTab, onOpenExample }: {
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看快捷键</Button>}>
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>打开首页的「插件工作台」。首次使用时，即使尚未打开仓库，也可以打开 JSON 工具、SQL 工作台、数据转换等插件。</li>
-          <li>按「全部、常用、开发、数据、文本、效率」筛选，或搜索插件名称、简称与功能。输入搜索词后按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，也可按 <Kbd keys="↓" isMac={isMac} /> 进入结果，用方向键选择，再按回车打开。<Kbd keys="Esc" isMac={isMac} /> 返回搜索框或清除搜索词。</li>
-          <li>在「插件中心」启用停用的工具并固定常用插件。固定和最近用过的工具会出现在「常用」。</li>
+          <li>按分类筛选，或搜索插件名称、简称与功能。输入搜索词后按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，也可按 <Kbd keys="↓" isMac={isMac} /> 进入结果，用方向键选择，再按回车打开。<Kbd keys="Esc" isMac={isMac} /> 返回搜索框或清除搜索词。</li>
+          <li>在「插件中心」启用停用的工具。把常用插件固定后，可在「已固定」里找到它们，首页里的位置保持不变。</li>
           <li>在 JSON 工具的源码编辑区按 <Kbd keys="Mod+F" isMac={isMac} /> 查找并高亮文本，也可在「节点搜索」中查找键、值或 <code>$.路径</code>。搜索时按 <Kbd keys="Enter" isMac={isMac} /> 定位下一处，按 <Kbd keys="Shift+Enter" isMac={isMac} /> 返回上一处。</li>
         </ol>
       </GuideSection>

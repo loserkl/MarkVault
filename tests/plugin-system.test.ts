@@ -4,6 +4,7 @@ import path from 'path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../src/shared/workbenchPlugins'
 import {
+  BUILTIN_PLUGIN_MANIFESTS,
   normalizeRemotePluginUrl,
   parseBoopOrJsScriptToManifest,
   PluginStore,
@@ -341,5 +342,47 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(closeMatch).toBeTruthy()
     expect(closeMatch![0]).toContain("process.platform === 'darwin'")
     expect(closeMatch![0]).toContain('mainWindow?.hide()')
+    // Background process window recreation passes resume=1 so last view is preserved
+    expect(mainSrc).toContain('hasCreatedMainWindowOnce')
+    expect(mainSrc).toContain("workspaceParams.set('resume', '1')")
+  })
+
+  it('keeps builtin and official catalog plugin titles and descriptions concise and refreshes legacy installed copies', () => {
+    for (const manifest of [...BUILTIN_PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_CATALOG]) {
+      expect(manifest.name.length, `verbose name on ${manifest.id}: ${manifest.name}`).toBeLessThanOrEqual(16)
+      expect(
+        manifest.description.length,
+        `verbose description on ${manifest.id}: ${manifest.description}`
+      ).toBeLessThanOrEqual(24)
+    }
+
+    const dir = makeTempDir()
+    const installedDir = path.join(dir, 'plugins', 'installed')
+    fs.mkdirSync(installedDir, { recursive: true })
+    // Simulate a legacy already-installed official plugin saved on disk with verbose copy
+    fs.writeFileSync(
+      path.join(installedDir, 'ext.cron-offline.mvplugin.json'),
+      JSON.stringify({
+        installedAt: 123456,
+        manifest: {
+          id: 'ext.cron-offline',
+          name: 'Cron 表达式离线解析（含下次运行）',
+          shortName: 'Cron离线',
+          version: '1.0.0',
+          author: 'MarkVault 官方扩展',
+          description: '支持 5 位 Linux / 6 位 Spring & XXL-Job Cron，离线输出中文含义并推算未来 5 次精确触发时间',
+          icon: 'clock',
+          category: 'developer',
+          kind: 'script',
+          compatibility: 'boop-js',
+          scriptCode: 'function main(state) { state.text = state.text; }'
+        }
+      }),
+      'utf8'
+    )
+    const store = new PluginStore(dir)
+    const cron = store.listPlugins().find((p) => p.manifest.id === 'ext.cron-offline')
+    expect(cron?.manifest.name).toBe('Cron 离线解析')
+    expect(cron?.manifest.description).toBe('解析 5/6 位 Cron 与触发时间')
   })
 })

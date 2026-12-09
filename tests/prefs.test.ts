@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { getPref, rememberPrefItem, setPref } from '../src/renderer/src/utils/prefs'
+import { getPref, rememberPrefItem, resolveInitialWorkspaceView, setPref } from '../src/renderer/src/utils/prefs'
 
 function installStorage(initial: Record<string, string> = {}) {
   const data = new Map(Object.entries(initial))
@@ -47,11 +47,18 @@ it('opens the plugin-first homepage by default while preserving an explicit edit
   installStorage()
   expect(getPref('startupView')).toBe('home')
   expect(getPref('mainView')).toBe('home')
-  expect(getPref('recentPlugins')).toEqual([])
-  rememberPrefItem('recentPlugins', 'builtin.api-client', 2)
-  rememberPrefItem('recentPlugins', 'builtin.log-analyzer', 2)
-  rememberPrefItem('recentPlugins', 'builtin.api-client', 2)
-  expect(getPref('recentPlugins')).toEqual(['builtin.api-client', 'builtin.log-analyzer'])
   setPref('startupView', 'editor')
   expect(getPref('startupView')).toBe('editor')
+})
+
+it('opens homepage on cold launch and preserves last view when resuming with background process alive', () => {
+  installStorage({ 'mv:mainView': 'editor' })
+  expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('home')
+  expect(resolveInitialWorkspaceView('#workspace?theme=light&resume=1')).toBe('editor')
+
+  setPref('mainView', 'home')
+  expect(resolveInitialWorkspaceView('#workspace?theme=light&resume=1')).toBe('home')
+
+  setPref('startupView', 'editor')
+  expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('editor')
 })

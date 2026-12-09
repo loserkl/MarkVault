@@ -1,10 +1,11 @@
 import type { PluginManifest } from '@shared/types'
+import { normalizeOfficialPluginCopy } from '@shared/officialPluginCopy'
 
 /**
  * Curated official community plugin catalog available for 1-click installation inside Plugin Center.
  * Split into its own module so TransformPluginRunnerModal and main App chunks never pay for catalog bytes.
  */
-export const OFFICIAL_PLUGIN_CATALOG: readonly PluginManifest[] = [
+const RAW_OFFICIAL_PLUGIN_CATALOG: readonly PluginManifest[] = [
   {
     id: 'ext.excel-to-sql-insert',
     name: 'Excel 表格转 SQL INSERT',
@@ -1026,3 +1027,6 @@ function main(state) {
     webUrl: 'https://it-tools.tech/'
   }
 ]
+
+export const OFFICIAL_PLUGIN_CATALOG: readonly PluginManifest[] =
+  RAW_OFFICIAL_PLUGIN_CATALOG.map(normalizeOfficialPluginCopy)

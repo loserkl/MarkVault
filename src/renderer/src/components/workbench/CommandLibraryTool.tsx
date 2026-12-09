@@ -1,5 +1,6 @@
-import { useMemo, useState } from 'react'
-import { Button, TextField } from '../../ui'
+import { useId, useMemo, useRef, useState } from 'react'
+import { Copy } from 'lucide-react'
+import { Button, IconButton, SearchField, Select, TextField } from '../../ui'
 import { TextResultActions, WorkbenchLayout, workbenchEditorClass, type WorkbenchToolProps } from './WorkbenchLayout'
 
 interface CommandEntry { id: string; title: string; category: string; content: string; favorite: boolean }
@@ -32,13 +33,16 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
   const [onlyFavorites, setOnlyFavorites] = useState(false)
   const [error, setError] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState(false)
+  const titleInput = useRef<HTMLInputElement>(null)
+  const categoriesId = useId()
   const categories = useMemo(() => [...new Set(commands.map(command => command.category).filter(Boolean))].sort(), [commands])
+  const activeCategory = categories.includes(category) ? category : ''
   const filtered = useMemo(() => {
     const term = search.trim().toLowerCase()
-    return commands.filter(command => (!category || command.category === category) && (!onlyFavorites || command.favorite) &&
+    return commands.filter(command => (!activeCategory || command.category === activeCategory) && (!onlyFavorites || command.favorite) &&
       [command.title, command.category, command.content].some(text => text.toLowerCase().includes(term)))
       .sort((a, b) => Number(b.favorite) - Number(a.favorite) || a.title.localeCompare(b.title, 'zh-CN'))
-  }, [commands, category, search, onlyFavorites])
+  }, [commands, activeCategory, search, onlyFavorites])
   const persist = (next: CommandEntry[]) => {
     try {
       const serialized = JSON.stringify(next)
@@ -53,44 +57,82 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
     if (!draft.title.trim() || !draft.content.trim()) return
     const item = { ...draft, title: draft.title.trim(), category: draft.category.trim(), id: draft.id || crypto.randomUUID() }
     const next = [item, ...commands.filter(command => command.id !== item.id)]
-    if (persist(next)) { setDraft(item); tool.onToast('命令已保存', 'success') }
+    if (persist(next)) {
+      setDraft(item)
+      setDeleteConfirm(false)
+      if (activeCategory && item.category !== activeCategory) setCategory(item.category)
+      if (onlyFavorites && !item.favorite) setOnlyFavorites(false)
+      tool.onToast('命令已保存', 'success')
+    }
   }
-  const select = (item: CommandEntry) => { setDraft({ ...item }); setError(''); setDeleteConfirm(false) }
-  const reset = () => { setDraft(EMPTY); setDeleteConfirm(false); setError('') }
+  const select = (item: CommandEntry) => { setDraft(item); setError(''); setDeleteConfirm(false) }
+  const reset = () => {
+    select({ ...EMPTY, category: activeCategory })
+    titleInput.current?.focus()
+  }
+  const edit = (patch: Partial<CommandEntry>) => {
+    setDraft(item => ({ ...item, ...patch }))
+    setDeleteConfirm(false)
+  }
+  const duplicate = () => {
+    select({ ...draft, id: '', title: `${draft.title.slice(0, 95)} 副本`, favorite: false })
+    titleInput.current?.focus()
+    titleInput.current?.select()
+  }
+  const copy = async (item: CommandEntry) => {
+    try {
+      await navigator.clipboard.writeText(item.content)
+      tool.onToast('命令已复制', 'success')
+    } catch {
+      tool.onToast('暂时无法写入剪贴板', 'error')
+    }
+  }
   const remove = () => {
     if (!deleteConfirm) { setDeleteConfirm(true); return }
     if (persist(commands.filter(item => item.id !== draft.id))) reset()
   }
 
   return <WorkbenchLayout {...tool} title="命令收藏夹" actions={<>
+    {deleteConfirm && <Button variant="plain" onClick={() => setDeleteConfirm(false)}>取消删除</Button>}
     <Button disabled={!draft.id} variant={deleteConfirm ? 'danger' : 'secondary'} onClick={remove}>{deleteConfirm ? '确认删除' : '删除命令'}</Button>
+    <Button disabled={!draft.id} onClick={duplicate}>以此新建</Button>
     <Button disabled={!draft.title.trim() || !draft.content.trim()} onClick={save}>保存命令</Button>
     <TextResultActions text={draft.content} title={draft.title || '常用命令'} tool={tool} />
   </>}>
     <div className="flex items-center flex-wrap gap-2">
-      <TextField aria-label="搜索命令" className="flex-1 min-w-36" value={search} onChange={e => setSearch(e.target.value)} placeholder="搜索命令、名称、分类…" />
-      <Button variant={onlyFavorites ? 'secondary' : 'plain'} onClick={() => setOnlyFavorites(value => !value)}>{onlyFavorites ? '仅收藏 ✓' : '查看收藏'}</Button>
+      <div className="flex-1 min-w-36"><SearchField aria-label="搜索命令" value={search} onValueChange={setSearch} placeholder="搜索命令、名称、分类…" /></div>
+      <Select ariaLabel="命令分类" value={activeCategory} onChange={e => setCategory(e.target.value)}>
+        <option value="">全部分类</option>
+        {categories.map(value => <option key={value} value={value}>{value}</option>)}
+      </Select>
+      <Button variant={onlyFavorites ? 'secondary' : 'plain'} aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(value => !value)}>仅看收藏</Button>
       <Button variant="primary" onClick={reset}>新建命令</Button>
     </div>
     {error && <p role="alert" className="text-danger text-footnote">{error}</p>}
-    <div className="flex flex-wrap gap-1 items-center">
-      <Button variant={!category ? 'secondary' : 'plain'} size="sm" onClick={() => setCategory('')}>全部</Button>
-      {categories.map(value => <Button size="sm" key={value} variant={value === category ? 'secondary' : 'plain'} onClick={() => setCategory(value)}>{value}</Button>)}
-      <span className="ml-auto text-caption text-secondary">{commands.length}/{MAX_COMMANDS}</span>
-    </div>
-    <div className="grid grid-cols-[minmax(180px,0.8fr)_minmax(0,1.2fr)] gap-3 flex-1 min-h-0">
+    <div className="grid grid-cols-1 min-[680px]:grid-cols-[minmax(180px,0.8fr)_minmax(0,1.2fr)] gap-3 flex-1 min-h-0">
       <section className="overflow-y-auto max-h-[55vh] space-y-1 mv-thin-scroll">
-        {filtered.map(item => <button type="button" data-composite-row key={item.id} onClick={() => select(item)} className={'rounded-md border px-3 py-2 w-full text-left ' + (draft.id === item.id ? 'border-accent bg-accent-soft' : 'border-separator hover:bg-subtle')}>
-          <span className="block text-body font-medium truncate">{item.favorite ? '★ ' : ''}{item.title}</span>
-          <span className="block text-caption text-secondary truncate font-mono">{item.category && '[' + item.category + '] '}{item.content}</span>
-        </button>)}
-        {!filtered.length && <p className="text-caption text-tertiary text-center py-10">暂无匹配命令</p>}
+        <p aria-live="polite" className="px-1 pb-1 text-caption text-secondary">{filtered.length} 条命令</p>
+        {filtered.map(item => <div key={item.id} className={'flex items-center rounded-md border pr-1 ' + (draft.id === item.id ? 'border-accent bg-accent-soft' : 'border-separator hover:bg-subtle')}>
+          <button type="button" data-composite-row aria-pressed={draft.id === item.id} onClick={() => select(item)} className="min-w-0 flex-1 rounded-md px-3 py-2 text-left">
+            <span className="block text-body font-medium truncate">{item.favorite ? '★ ' : ''}{item.title}</span>
+            <span className="block text-caption text-secondary truncate font-mono">{item.category && '[' + item.category + '] '}{item.content}</span>
+          </button>
+          <IconButton label={`复制命令：${item.title}`} nativeTooltip onClick={() => void copy(item)}><Copy size={14} /></IconButton>
+        </div>)}
+        {!filtered.length && <p className="text-caption text-tertiary text-center py-10">{commands.length ? '暂无匹配命令' : '点击「新建命令」添加第一条记录'}</p>}
       </section>
-      <section className="min-w-0 flex flex-col gap-2">
-        <TextField label="命令名称" value={draft.title} onChange={e => setDraft(item => ({ ...item, title: e.target.value }))} maxLength={100} placeholder="输入命令说明" />
-        <TextField label="分类" value={draft.category} onChange={e => setDraft(item => ({ ...item, category: e.target.value }))} maxLength={60} placeholder="Git / Docker / 终端…" />
-        <textarea rows={10} aria-label="命令内容" className={workbenchEditorClass} value={draft.content} onChange={e => setDraft(item => ({ ...item, content: e.target.value }))} maxLength={20_000} spellCheck={false} placeholder="输入一条或多行命令，仅收藏与复制" />
-        <Button variant={draft.favorite ? 'secondary' : 'plain'} onClick={() => setDraft(item => ({ ...item, favorite: !item.favorite }))}>{draft.favorite ? '★ 已标记收藏' : '☆ 标记收藏'}</Button>
+      <section className="min-w-0 flex flex-col gap-2" onKeyDown={event => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 's' && !event.nativeEvent.isComposing) {
+          event.preventDefault()
+          event.stopPropagation()
+          save()
+        }
+      }}>
+        <TextField ref={titleInput} label="命令名称" value={draft.title} onChange={e => edit({ title: e.target.value })} maxLength={100} placeholder="输入命令说明" />
+        <TextField label="分类" list={categoriesId} value={draft.category} onChange={e => edit({ category: e.target.value })} maxLength={60} placeholder="选择已有分类或输入新分类" />
+        <datalist id={categoriesId}>{categories.map(value => <option key={value} value={value} />)}</datalist>
+        <textarea rows={10} aria-label="命令内容" className={workbenchEditorClass} value={draft.content} onChange={e => edit({ content: e.target.value })} maxLength={20_000} spellCheck={false} placeholder="输入一条或多行命令，仅收藏与复制" />
+        <Button variant={draft.favorite ? 'secondary' : 'plain'} aria-pressed={draft.favorite} onClick={() => edit({ favorite: !draft.favorite })}>{draft.favorite ? '★ 已标记收藏' : '☆ 标记收藏'}</Button>
       </section>
     </div>
   </WorkbenchLayout>

@@ -25,7 +25,7 @@ export function GeneralPreferences() {
       <PreferenceRow label="称呼" description="用于首页问候">
         <input className="mv-pref-input" aria-label="称呼" value={nickname} maxLength={40} onChange={(event) => setNickname(event.target.value)} />
       </PreferenceRow>
-      <PreferenceRow label="启动时打开">
+      <PreferenceRow label="启动时打开" description="冷启动生效，后台常驻时保持上次页面">
         <SegmentedControl label="启动时打开" value={startup} onChange={setStartup} options={[{ value: 'home', label: '首页' }, { value: 'editor', label: '上次的笔记' }]} />
       </PreferenceRow>
       <PreferenceRow label="默认新建位置">

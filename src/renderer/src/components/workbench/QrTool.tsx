@@ -8,6 +8,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
   const [text, setText] = useState('')
   const [decoded, setDecoded] = useState('')
   const [level, setLevel] = useState<'L' | 'M' | 'Q' | 'H'>('M')
+  const [size, setSize] = useState(512)
   const [preview, setPreview] = useState('')
   const [sourceImage, setSourceImage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -23,9 +24,14 @@ export default function QrTool(tool: WorkbenchToolProps) {
     setBusy(true)
     try {
       const { default: QR } = await import('qrcode')
-      const data = await QR.toDataURL(text, { width: 512, margin: 3, errorCorrectionLevel: level })
+      const data = await QR.toDataURL(text, { width: size, margin: 4, errorCorrectionLevel: level })
       if (seq.current === request) setPreview(data)
-    } catch (err) { if (seq.current === request) setError(err instanceof Error ? err.message : String(err)) }
+    } catch (err) {
+      if (seq.current === request) {
+        const message = err instanceof Error ? err.message : String(err)
+        setError(/too big|too long|cannot contain/i.test(message) ? '内容过长，请缩短内容或降低纠错级别' : message)
+      }
+    }
     finally { if (seq.current === request) setBusy(false) }
   }
   const decode = async (read: () => Promise<string>) => {
@@ -33,6 +39,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
     setError('')
     setBusy(true)
     setDecoded('')
+    setSourceImage('')
     try {
       const image = await read()
       if (seq.current !== request) return
@@ -51,7 +58,9 @@ export default function QrTool(tool: WorkbenchToolProps) {
     if (next?.kind !== 'image') throw new Error('剪贴板中暂无图片')
     return next.value
   })
-  const copyImage = () => void window.api.writeWorkbenchImage(preview).then(() => tool.onToast('二维码图片已复制', 'success')).catch(err => setError(String(err)))
+  const copyImage = () => void window.api.writeWorkbenchImage(preview).then(copied => {
+    tool.onToast(copied ? '二维码图片已复制' : '复制二维码图片失败', copied ? 'success' : 'error')
+  }).catch(err => setError(String(err)))
   const downloadImage = async () => {
     try { downloadLocalFile(imageUrlToBlob(preview), 'MarkVault-QR.png') }
     catch (err) { setError(String(err)) }
@@ -60,16 +69,24 @@ export default function QrTool(tool: WorkbenchToolProps) {
   return <WorkbenchLayout {...tool} title="二维码工具" actions={mode === 'generate' ?
     <><Button disabled={!preview} onClick={() => void downloadImage()}>保存 PNG</Button><Button variant="primary" disabled={!preview} onClick={copyImage}>复制二维码图片</Button></> :
     <TextResultActions text={decoded} title="二维码内容" tool={tool} />}>
-    <SegmentedControl fullWidth label="二维码操作" value={mode} options={[{ value: 'generate', label: '生成二维码' }, { value: 'decode', label: '识别二维码' }]} onChange={next => {
+    <SegmentedControl fullWidth label="二维码操作" value={mode} options={[{ value: 'generate', label: '生成' }, { value: 'decode', label: '识别' }]} onChange={next => {
+      if (next === mode) return
       seq.current++; setBusy(false); setError(''); setMode(next)
     }} />
     {error && <p role="alert" className="text-danger text-footnote">{error}</p>}
     {mode === 'generate' ? <div className="grid grid-cols-1 md:grid-cols-2 gap-3 flex-1 min-h-0">
       <section className="flex flex-col gap-3 min-w-0">
-        <textarea aria-label="二维码内容" className={workbenchEditorClass} value={text} disabled={busy} maxLength={2953} onChange={e => { setText(e.target.value); setPreview('') }} rows={10} placeholder="输入文本、网址等内容" />
-        <div className="flex items-end gap-2">
-          <div className="flex-1"><Select label="纠错级别" disabled={busy} value={level} onChange={e => { setLevel(e.target.value as typeof level); setPreview('') }}><option value="L">L（低）</option><option value="M">M（中）</option><option value="Q">Q（高）</option><option value="H">H（最高）</option></Select></div>
-          <Button variant="primary" disabled={!text.trim() || busy} onClick={() => void generate()}>{busy ? '生成中…' : '生成二维码'}</Button>
+        <textarea aria-label="二维码内容" className={workbenchEditorClass} value={text} disabled={busy} maxLength={2953} onChange={e => { setText(e.target.value); setPreview(''); setError('') }}
+          onKeyDown={event => {
+            if (!event.nativeEvent.isComposing && event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void generate() }
+          }} rows={8} placeholder="输入文本或网址" />
+        <div className="flex items-end flex-wrap gap-2">
+          <Select label="尺寸" disabled={busy} value={size} onChange={e => { setSize(Number(e.target.value)); setPreview(''); setError('') }}>
+            {[256, 512, 1024].map(width => <option key={width} value={width}>{width} × {width}</option>)}
+          </Select>
+          <Select label="纠错级别" disabled={busy} value={level} onChange={e => { setLevel(e.target.value as typeof level); setPreview(''); setError('') }}><option value="L">L（低）</option><option value="M">M（中）</option><option value="Q">Q（高）</option><option value="H">H（最高）</option></Select>
+          <Button className="ml-auto" variant="plain" disabled={!text || busy} onClick={() => { setText(''); setPreview(''); setError('') }}>清空</Button>
+          <Button variant="primary" shortcut="Mod+Enter" disabled={!text.trim() || busy} onClick={() => void generate()}>{busy ? '生成中…' : '生成二维码'}</Button>
         </div>
       </section>
       <div className="flex items-center justify-center min-h-52 border border-separator rounded-lg bg-subtle p-3">{preview ? <img src={preview} alt="生成的二维码" className="w-full max-w-72 aspect-square rounded-sm object-contain" /> : <p className="text-secondary text-footnote">生成后预览二维码</p>}</div>

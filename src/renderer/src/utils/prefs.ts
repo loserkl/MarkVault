@@ -38,7 +38,6 @@ const readers = {
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,
   recentNotes: strings,
-  recentPlugins: strings,
   recentCommands: strings,
   recentSlash: strings,
   tabOrder: strings,
@@ -124,8 +123,21 @@ export function usePref<K extends PrefKey>(key: K) {
   return [value, update] as const
 }
 
-export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash' | 'recentPlugins', id: string, limit: number) {
+export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash', id: string, limit: number) {
   setPref(key, [id, ...getPref(key).filter((entry) => entry !== id)].slice(0, limit))
+}
+
+/**
+ * Resolves the initial workspace view on window boot:
+ * - Cold app launch (no `resume=1`): defaults to homepage (`startupView`, default `'home'`).
+ * - Window recreated while background process stayed alive (`resume=1`): keeps last active view (`mainView`).
+ */
+export function resolveInitialWorkspaceView(hash: string): 'home' | 'editor' {
+  const query = hash.split('?', 2)[1] ?? ''
+  if (new URLSearchParams(query).get('resume') === '1') {
+    return getPref('mainView')
+  }
+  return getPref('startupView')
 }
 
 export function bindAppearancePreferences() {

@@ -26,20 +26,10 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
 
     const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins])
 
-    const quickPills = useMemo(() => {
-      const ordered = [
-        ...enabledPlugins.filter((p) => p.pinned),
-        ...enabledPlugins.filter((p) => !p.pinned)
-      ]
-      const base = ordered.slice(0, 5)
-      if (activeId !== 'plugin-center') {
-        const activeRec = ordered.find((p) => p.manifest.id === activeId)
-        if (activeRec && !base.some((p) => p.manifest.id === activeId)) {
-          return [...base.slice(0, 4), activeRec]
-        }
-      }
-      return base
-    }, [enabledPlugins, activeId])
+    const quickPills = useMemo(() => [
+      ...enabledPlugins.filter((p) => p.pinned),
+      ...enabledPlugins.filter((p) => !p.pinned)
+    ].slice(0, 5), [enabledPlugins])
 
     const overflowPlugins = useMemo(() => {
       if (enabledPlugins.length <= quickPills.length) return EMPTY_PLUGINS

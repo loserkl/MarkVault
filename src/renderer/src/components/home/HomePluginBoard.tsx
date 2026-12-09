@@ -6,15 +6,14 @@ import {
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton } from '../../ui'
-import { usePref } from '../../utils/prefs'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
 
-type Category = 'all' | 'frequent' | PluginCategory
+type Category = 'all' | 'pinned' | PluginCategory
 
 const categories: { value: Category; label: string }[] = [
   { value: 'all', label: '全部' },
-  { value: 'frequent', label: '常用' },
+  { value: 'pinned', label: '已固定' },
   { value: 'developer', label: '开发' },
   { value: 'data', label: '数据' },
   { value: 'text', label: '文本' },
@@ -50,29 +49,9 @@ interface HomePluginBoardProps {
   onOpenGuide: () => void
 }
 
-const descriptions: Record<string, string> = {
-  'builtin.json-workbench': '格式化 · 搜索 · 节点树',
-  'builtin.sql-escape': '表格列转 SQL IN 语句',
-  'builtin.dev-toolbox': '时间戳 · 编解码 · 正则 · Diff',
-  'builtin.screenshot-pin': '自由选区截图、标注与贴屏',
-  'builtin.api-client': 'HTTP 请求与接口联调',
-  'builtin.sql-workbench': 'SQL 格式化与批量生成',
-  'builtin.log-analyzer': '日志筛选、搜索与异常提取',
-  'builtin.clipboard-history': '记录、搜索和收藏剪贴板',
-  'builtin.data-converter': 'JSON / XML / YAML / Excel',
-  'builtin.data-compare': '按主键对比数据与字段变化',
-  'builtin.cron-tool': '表达式校验与执行时间',
-  'builtin.ocr-tool': '图片转文字与表格',
-  'builtin.qr-tool': '生成、识别与保存二维码',
-  'builtin.diagram-tool': 'Mermaid 源码与图表预览',
-  'builtin.command-library': '分类收藏、搜索常用命令',
-  'builtin.document-diff': 'Word、Markdown 文档差异'
-}
-
 export const HomePluginBoard = memo(function HomePluginBoard({
   plugins, loading = false, onOpenPlugin, onOpenPluginCenter, onOpenGuide
 }: HomePluginBoardProps) {
-  const [recent] = usePref('recentPlugins')
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -80,23 +59,17 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const resultsId = useId()
   const gridRef = useRef<HTMLDivElement>(null)
 
-  const recentRank = useMemo(() => new Map(recent.map((id, index) => [id, index])), [recent])
   const enabled = useMemo(() => plugins
-    .filter((plugin) => plugin.enabled)
-    .sort((left, right) =>
-      Number(right.pinned) - Number(left.pinned) ||
-      (recentRank.get(left.manifest.id) ?? recentRank.size) -
-      (recentRank.get(right.manifest.id) ?? recentRank.size)
-    ), [plugins, recentRank])
+    .filter((plugin) => plugin.enabled), [plugins])
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase()
     return enabled.filter(({ manifest, pinned }) => {
-      if (category === 'frequent' && !pinned && !recentRank.has(manifest.id)) return false
-      if (category !== 'all' && category !== 'frequent' && manifest.category !== category) return false
-      return !search || [manifest.name, manifest.shortName, manifest.description, manifest.id, descriptions[manifest.id]]
+      if (category === 'pinned' && !pinned) return false
+      if (category !== 'all' && category !== 'pinned' && manifest.category !== category) return false
+      return !search || [manifest.name, manifest.shortName, manifest.description, manifest.id]
         .some(value => value?.toLowerCase().includes(search))
     })
-  }, [enabled, category, query, recentRank])
+  }, [enabled, category, query])
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const visiblePage = Math.min(page, pages - 1)
@@ -190,7 +163,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
             </span>
             <span className="mv-home-plugin-copy">
               <span className="mv-home-plugin-name">{manifest.name}</span>
-              <span className="mv-home-plugin-description">{descriptions[manifest.id] || manifest.description}</span>
+              <span className="mv-home-plugin-description">{manifest.description}</span>
             </span>
             {pinned && <Pin size={11} className="mv-home-plugin-pin" aria-hidden="true" />}
           </button>
@@ -198,7 +171,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       </div>
     ) : <div className="mv-home-plugins-empty">
       <Puzzle size={24} strokeWidth={1.75} aria-hidden="true" />
-      <p>{enabled.length ? '没有匹配的插件' : '暂无启用的插件'}</p>
+      <p>{enabled.length ? category === 'pinned' && !query.trim() ? '暂无固定的插件' : '没有匹配的插件' : '暂无启用的插件'}</p>
       <Button variant="plain" onClick={enabled.length ? () => { setQuery(''); setCategory('all'); setPage(0) } : onOpenPluginCenter}>
         {enabled.length ? '显示全部' : '管理插件'}
       </Button>

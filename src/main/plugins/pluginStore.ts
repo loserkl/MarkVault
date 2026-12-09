@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
 import { isWorkbenchPlugin, WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
   InstalledPluginRecord,
@@ -56,8 +57,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     shortName: 'JSON',
     version: '1.0.0',
     author: 'MarkVault',
-    description:
-      '实时 JSON 格式化、压缩、Key 排序、智能修复、去转义与交互式节点树（支持 JSONPath 复制与内嵌 JSON 展开）',
+    description: '格式化、压缩与节点树',
     icon: 'braces',
     category: 'developer',
     kind: 'builtin-ui',
@@ -67,12 +67,11 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
   },
   {
     id: 'builtin.sql-escape',
-    name: 'SQL IN / 列转义',
+    name: 'SQL IN 转义',
     shortName: 'SQL IN',
     version: '1.0.0',
     author: 'MarkVault',
-    description:
-      '将 Excel / TXT 复制的一列数据一键转义为 SQL IN (...)、带字段名 WHERE IN、Oracle/MySQL 自动分批 IN、JSON 数组或反向提取',
+    description: '表格列一键转 SQL IN',
     icon: 'database',
     category: 'data',
     kind: 'builtin-ui',
@@ -82,12 +81,11 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
   },
   {
     id: 'builtin.dev-toolbox',
-    name: '时间 / 编码 / 正则 / Diff',
+    name: '开发工具箱',
     shortName: '开发工具箱',
     version: '1.0.0',
     author: 'MarkVault',
-    description:
-      '高频开发瑞士军刀：Unix 时间戳批量互转、URL/Base64/Unicode/HTML 编解码、正则实时高亮与批量提取、文本逐行 Diff 对比',
+    description: '时间戳、编解码、正则与对比',
     icon: 'clock',
     category: 'developer',
     kind: 'builtin-ui',
@@ -101,8 +99,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     shortName: '截图贴图',
     version: '1.0.0',
     author: 'MarkVault',
-    description:
-      '类 Snipaste 全屏选区截图与贴图：放大镜取色、选区即时标注，自主选择复制、插笔记或原地固定到屏幕（滚轮缩放、调透明、常驻关闭按钮、多图管理）',
+    description: '选区截图、标注与贴屏',
     icon: 'camera',
     category: 'format',
     kind: 'builtin-ui',
@@ -523,7 +520,7 @@ export class PluginStore {
           raw && typeof raw === 'object' && 'manifest' in raw
             ? (raw as StoredExternalPlugin).manifest
             : raw
-        const manifest = validateExternalManifest(manifestRaw)
+        const manifest = normalizeOfficialPluginCopy(validateExternalManifest(manifestRaw))
         const installedAt =
           raw &&
           typeof raw === 'object' &&
@@ -617,7 +614,7 @@ export class PluginStore {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } {
-    const manifest = validateExternalManifest(rawManifest)
+    const manifest = normalizeOfficialPluginCopy(validateExternalManifest(rawManifest))
     fs.mkdirSync(this.installedDir, { recursive: true })
     const filePath = this.pluginFilePath(manifest.id)
     const now = Date.now()
