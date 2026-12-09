@@ -4,13 +4,43 @@ import { isConfirmDialogOpen, matchesHotkey } from '../hooks/useHotkeys'
 import { hasOpenPortalMenu } from './Menu'
 import { shortcut } from '../data/shortcuts'
 
+const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'format'> = {
+  'builtin.sql-escape': 'data',
+  'builtin.sql-workbench': 'data',
+  'builtin.data-converter': 'data',
+  'builtin.data-compare': 'data',
+  'builtin.json-extract': 'data',
+  'builtin.table-paste': 'data',
+  'builtin.list-reconcile': 'data',
+  'builtin.amount-tax': 'data',
+  'builtin.log-analyzer': 'data',
+  'builtin.text-studio': 'text',
+  'builtin.document-diff': 'text',
+  'builtin.rich-paste': 'text',
+  'builtin.text-redact': 'text',
+  'builtin.scratch-note': 'text',
+  'builtin.text-count': 'text',
+  'builtin.clipboard-history': 'format',
+  'builtin.screenshot-pin': 'format',
+  'builtin.screenshot-pin:manager': 'format',
+  'builtin.ocr-tool': 'format',
+  'builtin.qr-tool': 'format',
+  'builtin.diagram-tool': 'format',
+  'builtin.color-studio': 'format',
+  'builtin.calc-converter': 'format',
+  'builtin.image-studio': 'format',
+  'builtin.image-stitch': 'format'
+}
+
 export function PluginSheet({
   pluginId,
+  iconCategory,
   onPrimary,
   onFind,
   children,
   ...props
 }: SheetProps & { pluginId: string; onPrimary?: () => void; onFind?: () => void }) {
+  const resolvedCategory = iconCategory ?? PLUGIN_CATEGORY_MAP[pluginId] ?? 'developer'
   const onPrimaryRef = useRef(onPrimary)
   onPrimaryRef.current = onPrimary
   const onFindRef = useRef(onFind)
@@ -41,6 +71,7 @@ export function PluginSheet({
   return (
     <Sheet
       {...props}
+      iconCategory={resolvedCategory}
       size="workbench"
       maximizable
       closeOnBackdrop={false}

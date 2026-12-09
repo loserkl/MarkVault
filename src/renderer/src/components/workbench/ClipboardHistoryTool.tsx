@@ -25,6 +25,7 @@ import {
   Button,
   FilterChip,
   IconButton,
+  Kbd,
   SearchField,
   SegmentedControl,
   StandalonePluginContext,
@@ -498,12 +499,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }
 
   const filterBar = (
-    <div className="shrink-0 p-2.5 border-b border-separator/70 bg-list/40 space-y-2">
+    <div className="shrink-0 px-3 pt-2.5 pb-2 border-b border-separator/70 bg-window space-y-2">
       <SearchField
         ref={searchRef}
         data-initial-focus=""
+        controlSize="sm"
         aria-label="搜索剪贴板"
-        placeholder="搜索历史文本、链接、色值或图片…（↑↓ 选择 · Enter 秒复制 · ⌘1–9 直达）"
+        placeholder="搜索历史文本、链接、色值或图片…"
         value={query}
         onValueChange={setQuery}
       />
@@ -530,24 +532,36 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   )
 
   const renderCardList = (clickCopiesImmediately: boolean) => (
-    <div ref={listContainerRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
+    <div ref={listContainerRef} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2.5 space-y-2">
       {visible.length === 0 ? (
         <div className="py-16 px-4 text-center text-caption text-tertiary space-y-2">
-          <Clipboard className="w-7 h-7 mx-auto opacity-35" strokeWidth={1.75} />
-          <p className="text-footnote text-secondary">
+          <div className="w-11 h-11 mx-auto rounded-xl bg-subtle border border-separator/70 flex items-center justify-center">
+            <Clipboard className="w-5 h-5 opacity-50" strokeWidth={1.75} />
+          </div>
+          <p className="text-footnote font-medium text-secondary">
             {items.length ? '没有匹配的剪贴板条目' : '后台已自动监听系统剪贴板'}
           </p>
-          <p>在任意软件复制文字或图片，这里都会像 Windows Win+V 一样自动归档</p>
+          <p>在任意软件复制文字或截图，这里都会自动归档</p>
         </div>
       ) : (
         visible.map(({ item, smartKind }, index) => {
           const active = effectiveChosenId === item.id
           const justCopied = copiedId === item.id
+          const badgeCategory =
+            smartKind === 'image'
+              ? 'format'
+              : smartKind === 'json' || smartKind === 'code'
+                ? 'data'
+                : smartKind === 'color'
+                  ? 'text'
+                  : 'developer'
           return (
             <div
               key={item.id}
               data-clip-id={item.id}
               data-composite-row
+              data-active={active ? 'true' : undefined}
+              data-copied={justCopied ? 'true' : undefined}
               onClick={() => {
                 selectEntry(item)
                 if (clickCopiesImmediately) {
@@ -557,66 +571,73 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               onDoubleClick={() => {
                 if (!clickCopiesImmediately) void copyEntry(item)
               }}
-              className={`group rounded-xl p-2.5 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] flex items-start gap-2.5 ${
-                justCopied
-                  ? 'border-success bg-success-soft/80 shadow-card'
-                  : active
-                    ? 'border-accent bg-accent-soft/60 shadow-card'
-                    : 'border-separator/70 bg-elevated/50 hover:border-accent/50 hover:bg-hover/60'
-              }`}
+              className="mv-clip-card group pl-3 pr-2.5 py-2.5 cursor-pointer flex items-start gap-3"
             >
               {item.kind === 'image' ? (
-                <img
-                  src={item.value}
-                  alt="剪贴板图片"
-                  className="h-14 w-20 object-contain rounded-md bg-subtle border border-separator/50 shrink-0"
-                  loading="lazy"
-                />
+                <div className="mv-thumb-checker relative h-16 w-24 rounded-lg border border-separator/70 overflow-hidden shrink-0 flex items-center justify-center shadow-xs">
+                  <img
+                    src={item.value}
+                    alt="剪贴板图片"
+                    className="max-h-full max-w-full object-contain"
+                    loading="lazy"
+                  />
+                  {item.width && item.height && (
+                    <span className="absolute bottom-1 right-1 px-1 py-[1px] rounded-xs bg-hud/80 text-hud text-micro font-mono tabular-nums leading-none">
+                      {item.width}×{item.height}
+                    </span>
+                  )}
+                </div>
               ) : smartKind === 'color' ? (
                 <span
-                  className="w-8 h-8 rounded-lg border border-separator-strong shrink-0 mt-0.5 shadow-card"
+                  className="w-9 h-9 rounded-lg border border-separator-strong shrink-0 mt-0.5 shadow-card ring-2 ring-window"
                   style={{ backgroundColor: item.value.trim() }}
                 />
               ) : (
-                <span className="w-7 h-7 rounded-lg bg-subtle/80 flex items-center justify-center shrink-0 mt-0.5">
+                <span
+                  data-plugin-category={badgeCategory}
+                  className="mv-plugin-badge w-8 h-8 mt-0.5"
+                >
                   {smartKindIcon(smartKind)}
                 </span>
               )}
 
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="text-footnote text-primary line-clamp-3 break-all leading-snug whitespace-pre-wrap">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div
+                  className={`text-footnote text-primary line-clamp-3 break-all leading-snug whitespace-pre-wrap ${
+                    smartKind === 'code' || smartKind === 'json' || smartKind === 'color' ? 'font-mono' : ''
+                  }`}
+                >
                   {item.kind === 'image'
-                    ? `图片截图${item.width && item.height ? ` (${item.width} × ${item.height})` : ''}`
+                    ? `图片截图${item.width && item.height ? ` · ${item.width} × ${item.height}` : ''}`
                     : item.value.trim().slice(0, 260) || '(空白文本)'}
                 </div>
                 <div className="flex items-center gap-1.5 text-caption text-tertiary">
                   {item.pinned && (
-                    <span className="px-1 py-[1px] rounded-sm bg-accent-soft text-accent font-medium">置顶</span>
-                  )}
-                  <span>{smartKindLabel(smartKind)}</span>
-                  <span>·</span>
-                  <span>{formatRelativeTime(item.savedAt, nowTick)}</span>
-                  {justCopied && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-success text-on-ink font-medium">
-                      <Check className="w-3 h-3" strokeWidth={2} />
-                      已复制
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-accent-soft text-accent font-medium">
+                      <Pin className="w-2.5 h-2.5 fill-current" strokeWidth={2} />
+                      置顶
                     </span>
                   )}
+                  <span className="font-medium text-secondary/80">{smartKindLabel(smartKind)}</span>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{formatRelativeTime(item.savedAt, nowTick)}</span>
                   {item.kind === 'text' && (
                     <>
-                      <span>·</span>
+                      <span aria-hidden="true">·</span>
                       <span className="tabular-nums">{item.value.length} 字</span>
                     </>
                   )}
-                  {index < 9 && (
-                    <span className="ml-auto font-mono text-caption px-1 rounded-sm bg-subtle text-secondary">
-                      ⌘{index + 1}
+                  {justCopied && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-success text-on-ink font-medium">
+                      <Check className="w-3 h-3" strokeWidth={2} />
+                      已复制
                     </span>
                   )}
                 </div>
               </div>
 
-              <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
+              <div className="flex flex-col items-end justify-between self-stretch shrink-0 gap-1">
+                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
                   <IconButton
                     size="xs"
                     label="仅复制（保持窗口打开）"
@@ -632,27 +653,32 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                       <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
                     )}
                   </IconButton>
-                <IconButton
-                  size="xs"
-                  active={item.pinned}
-                  label={item.pinned ? '取消置顶' : '置顶（清空时不删除）'}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void togglePin(item.id)
-                  }}
-                >
-                  <Pin className={`w-3.5 h-3.5 ${item.pinned ? 'fill-current' : ''}`} strokeWidth={1.75} />
-                </IconButton>
-                <IconButton
-                  size="xs"
-                  label="删除"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    void removeEntry(item.id)
-                  }}
-                >
-                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
+                  <IconButton
+                    size="xs"
+                    active={item.pinned}
+                    label={item.pinned ? '取消置顶' : '置顶（清空时不删除）'}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void togglePin(item.id)
+                    }}
+                  >
+                    <Pin className={`w-3.5 h-3.5 ${item.pinned ? 'fill-current' : ''}`} strokeWidth={1.75} />
+                  </IconButton>
+                  <IconButton
+                    size="xs"
+                    danger
+                    label="删除"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      void removeEntry(item.id)
+                    }}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
+                {index < 9 && (
+                  <Kbd keys={`⌘${index + 1}`} />
+                )}
               </div>
             </div>
           )
@@ -785,14 +811,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
+      hideSwitcher={isStandalone && viewStyle === 'winv'}
       preventEscInEditable={viewStyle === 'split'}
       title="剪贴板历史"
-      subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 全局快捷键 ⌥⇧C 随时呼出'}
-      icon={<Clipboard className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 快捷键随时呼出'}
+      icon={<Clipboard className="w-4 h-4" strokeWidth={1.75} />}
       onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
       headerActions={
         <SegmentedControl<ViewStyle>
+          size="sm"
           value={viewStyle}
           onChange={setViewStyle}
           options={[
@@ -808,21 +836,21 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               variant="plain"
               size="xs"
               onClick={() => void toggleMonitoring()}
-              className={`h-7 px-2.5 rounded-full text-caption font-medium inline-flex items-center gap-1.5 border ${
+              className={`h-6 px-2.5 rounded-full text-caption font-medium inline-flex items-center gap-1.5 border ${
                 monitoring
                   ? 'border-success/30 bg-success-soft text-success'
                   : 'border-separator bg-subtle text-secondary hover:text-primary'
               }`}
               title="软件后台运行时自动捕获系统剪贴板，点击可暂停或恢复"
             >
-              <Radio className={`w-3.5 h-3.5 ${monitoring ? 'animate-pulse' : ''}`} strokeWidth={2} />
-              <span>{monitoring ? '后台自动记录中' : '已暂停记录'}</span>
+              <Radio className={`w-3 h-3 ${monitoring ? 'animate-pulse' : ''}`} strokeWidth={2} />
+              <span>{monitoring ? '自动记录中' : '已暂停'}</span>
             </Button>
             {isStandalone && (
               <>
                 <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
                   <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="选后自动隐藏回原应用" />
-                  <span>选后回原应用</span>
+                  <span>回原应用</span>
                 </label>
                 {autoCloseOnCopy && (
                   <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
@@ -831,7 +859,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                       onChange={setAutoPasteOnCopy}
                       ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
                     />
-                    <span>自动 {PASTE_HOTKEY_LABEL} 直贴</span>
+                    <span>自动 {PASTE_HOTKEY_LABEL}</span>
                   </label>
                 )}
               </>
@@ -843,20 +871,19 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 onClick={() => void bindRecommendedShortcut()}
                 title={`将全局呼出剪贴板历史改为 ${RECOMMENDED_CLIPBOARD_LABEL}（不与系统 ${PASTE_HOTKEY_LABEL} 冲突）`}
               >
-                设为 {RECOMMENDED_CLIPBOARD_LABEL} 呼出
+                设为 {RECOMMENDED_CLIPBOARD_LABEL}
               </Button>
             )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Button
+          <div className="flex items-center gap-1">
+            <IconButton
               size="xs"
-              variant="secondary"
-              icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+              label="同步当前系统剪贴板"
               onClick={() => void captureNow()}
             >
-              同步当前
-            </Button>
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
             <Button
               size="xs"
               variant="plain"
@@ -869,7 +896,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        isStandalone && viewStyle === 'winv' ? undefined : (
+        isStandalone && viewStyle === 'winv' ? (
+          <div className="flex items-center gap-2 text-caption text-tertiary">
+            <span>↑↓ 选择</span>
+            <span aria-hidden="true">·</span>
+            <span>Enter 粘贴</span>
+            <span aria-hidden="true">·</span>
+            <span>⌘1–9 直达</span>
+            <span aria-hidden="true">·</span>
+            <span>Esc 关闭</span>
+          </div>
+        ) : (
           <span>
             {viewStyle === 'winv'
               ? '单击卡片 / Enter / ⌘1–9 即刻复制并回到原应用'

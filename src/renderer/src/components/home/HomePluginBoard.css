@@ -1,14 +1,16 @@
 .mv-home-plugins {
   container: pluginboard / inline-size;
   min-width: 0;
-  padding: clamp(14px, 1.8vw, 20px);
-  border: 1px solid color-mix(in srgb, var(--mv-separator-strong) 78%, transparent);
-  border-radius: calc(var(--mv-radius-xl) + 2px);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--mv-bg-elevated) 98%, var(--mv-fill-accent) 2%) 0%,
-    var(--mv-bg-elevated) 100%
-  );
+  padding: clamp(16px, 2vw, 22px);
+  border: 1px solid color-mix(in srgb, var(--mv-separator-strong) 72%, transparent);
+  border-radius: calc(var(--mv-radius-xl) + 4px);
+  background:
+    radial-gradient(64% 48% at 14% 0%, color-mix(in srgb, var(--mv-fill-accent) 7%, transparent), transparent 70%),
+    linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--mv-bg-elevated) 98%, var(--mv-bg-list)) 0%,
+      var(--mv-bg-elevated) 100%
+    );
   box-shadow: var(--mv-shadow-card);
 }
 
@@ -32,13 +34,22 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   border-radius: var(--mv-radius-lg);
-  background: var(--mv-fill-accent-soft);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--mv-fill-accent-soft) 95%, #fff 5%) 0%,
+    color-mix(in srgb, var(--mv-fill-accent-soft) 68%, var(--mv-bg-elevated)) 100%
+  );
   color: var(--mv-fill-accent);
-  border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 22%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 1px 2px color-mix(in srgb, var(--mv-fill-accent) 10%, transparent);
   flex: none;
+}
+
+.dark .mv-home-plugins-badge {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 2px 6px rgba(4, 10, 18, 0.34);
 }
 
 .mv-home-plugins-controls {
@@ -84,8 +95,11 @@
 }
 
 .mv-home-plugin-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   min-height: 26px;
-  padding: 3px 11px;
+  padding: 3px 10px;
   color: var(--mv-text-secondary);
   font-size: 12.5px;
   font-weight: 500;
@@ -97,11 +111,23 @@
     box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
+.mv-home-plugin-filter-count {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--mv-text-tertiary);
+  opacity: 0.85;
+}
+
 .mv-home-plugin-filter[aria-pressed='true'] {
   color: var(--mv-text-primary);
   background: var(--mv-bg-window);
   box-shadow: var(--mv-shadow-xs);
   font-weight: 600;
+}
+
+.mv-home-plugin-filter[aria-pressed='true'] .mv-home-plugin-filter-count {
+  color: var(--mv-fill-accent);
+  opacity: 1;
 }
 
 .mv-home-plugin-filter:hover:not([aria-pressed='true']) {
@@ -156,15 +182,19 @@
   position: relative;
   display: flex;
   min-width: 0;
-  min-height: 74px;
+  min-height: 76px;
   align-items: center;
   gap: 12px;
-  padding: 11px 13px;
+  padding: 12px 13px;
   text-align: left;
-  border: 1px solid var(--mv-separator);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 90%, transparent);
   border-radius: var(--mv-radius-xl);
   color: var(--mv-text-primary);
-  background: var(--mv-bg-window);
+  background: linear-gradient(
+    180deg,
+    var(--mv-bg-window) 0%,
+    color-mix(in srgb, var(--mv-bg-window) 95%, var(--mv-bg-list)) 100%
+  );
   box-shadow: var(--mv-shadow-xs);
   transition:
     transform var(--mv-dur-fast) var(--mv-ease-out),
@@ -189,37 +219,63 @@
 }
 
 .mv-home-plugin-card:hover {
-  transform: translateY(-1.5px);
-  border-color: color-mix(in srgb, var(--mv-plugin-tint) 38%, var(--mv-separator-strong));
-  background: color-mix(in srgb, var(--mv-plugin-soft) 22%, var(--mv-bg-window));
-  box-shadow: var(--mv-shadow-card);
+  transform: translateY(-2px);
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 42%, var(--mv-separator-strong));
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--mv-plugin-soft) 28%, var(--mv-bg-window)) 0%,
+    var(--mv-bg-window) 100%
+  );
+  box-shadow:
+    var(--mv-shadow-card-hover),
+    0 0 0 1px color-mix(in srgb, var(--mv-plugin-tint) 10%, transparent);
 }
 
 .mv-home-plugin-card:active {
-  transform: translateY(0) scale(0.99);
-  background: color-mix(in srgb, var(--mv-plugin-soft) 35%, var(--mv-bg-window));
+  transform: translateY(0) scale(0.988);
+  background: color-mix(in srgb, var(--mv-plugin-soft) 36%, var(--mv-bg-window));
 }
 
 .mv-home-plugin-icon {
   display: inline-flex;
   flex: none;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   align-items: center;
   justify-content: center;
   border-radius: var(--mv-radius-lg);
   color: var(--mv-plugin-tint);
-  background: color-mix(in srgb, var(--mv-plugin-soft) 72%, var(--mv-bg-subtle));
-  border: 1px solid color-mix(in srgb, var(--mv-plugin-tint) 16%, transparent);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--mv-plugin-soft) 94%, #fff 6%) 0%,
+    color-mix(in srgb, var(--mv-plugin-soft) 66%, var(--mv-bg-subtle)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--mv-plugin-tint) 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 1px 2px color-mix(in srgb, var(--mv-plugin-tint) 10%, transparent);
   transition:
     transform var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.dark .mv-home-plugin-icon {
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--mv-plugin-soft) 95%, rgba(255, 255, 255, 0.08)) 0%,
+    color-mix(in srgb, var(--mv-plugin-soft) 55%, var(--mv-bg-window)) 100%
+  );
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 30%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 6px rgba(4, 10, 18, 0.34);
 }
 
 .mv-home-plugin-card:hover .mv-home-plugin-icon,
 .mv-home-plugin-card:focus-visible .mv-home-plugin-icon {
-  transform: scale(1.04);
-  background: var(--mv-plugin-soft);
+  transform: scale(1.05);
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 36%, transparent);
 }
 
 .mv-home-plugin-copy {

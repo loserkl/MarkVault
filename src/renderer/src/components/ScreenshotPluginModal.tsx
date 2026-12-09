@@ -935,7 +935,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
         {activeImage ? (
           <>
             {/* Compact Single-Row Annotation Toolbar (icon-only tools + single-key shortcuts + context-aware swatches) */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-subtle/40 px-4 py-2">
+            <div className="mv-plugin-toolbar flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2">
               <div className="flex items-center gap-1">
                 <Button
                   variant="plain"
@@ -1092,7 +1092,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
             </div>
 
             {/* Bottom Action Bar */}
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-separator bg-subtle/30 px-4 py-2.5">
+            <div className="mv-plugin-statusbar flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2.5">
               <div className="flex items-center gap-2 text-caption text-secondary">
                 <span className="tabular-nums">
                   {activeImage.width} × {activeImage.height}

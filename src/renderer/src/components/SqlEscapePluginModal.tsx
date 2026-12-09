@@ -343,7 +343,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Preset Selector Strip */}
-        <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 space-y-2.5">
+        <div className="mv-plugin-toolbar shrink-0 px-4 py-2.5 space-y-2.5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-1 flex-wrap">
               {PRESETS.map((p) => {
@@ -606,7 +606,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           defaultRatio={44}
           first={
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-              <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption">
+              <div className="mv-plugin-pane-header h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">Excel / 原始数据列</span>
                   {result.detectedColumns > 1 && (
@@ -738,7 +738,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
 
-              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-caption text-tertiary tabular-nums">
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
                 <span>
                   有效 {result.items.length.toLocaleString()} 条
                   {result.removedDuplicates > 0
@@ -751,7 +751,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
           }
           second={
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
-              <div className="h-9 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption">
+              <div className="mv-plugin-pane-header h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary shrink-0">转换结果</span>
                   {result.batches.length > 1 && (
@@ -840,7 +840,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 </div>
               )}
 
-              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 flex items-center justify-between text-caption text-tertiary tabular-nums">
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
                 <span>{result.output.length.toLocaleString()} 字符</span>
                 <span>点击右侧结果区自动全选</span>
               </div>

@@ -179,13 +179,13 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
           <span
             className={`block transition-colors duration-[var(--mv-dur-fast)] ${
               isHorizontal ? 'w-px h-full' : 'h-px w-full'
-            } ${dragging ? 'bg-accent' : 'bg-separator group-hover:bg-accent/70'}`}
+            } ${dragging ? 'bg-accent' : 'bg-separator/80 group-hover:bg-accent/70'}`}
           />
           <span
             aria-hidden="true"
             className={`absolute rounded-full transition-opacity duration-[var(--mv-dur-fast)] ${
-              isHorizontal ? 'w-1 h-8' : 'h-1 w-8'
-            } ${dragging ? 'bg-accent opacity-90' : 'bg-separator-strong/80 group-hover:bg-accent/80 opacity-40 group-hover:opacity-100'}`}
+              isHorizontal ? 'w-1 h-9' : 'h-1 w-9'
+            } ${dragging ? 'bg-accent opacity-95 shadow-card' : 'bg-separator-strong/90 group-hover:bg-accent/90 opacity-0 group-hover:opacity-100'}`}
           />
         </div>
       )}

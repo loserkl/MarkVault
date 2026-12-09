@@ -81,6 +81,21 @@ export const HomePluginBoard = memo(function HomePluginBoard({
 
   const enabled = useMemo(() => plugins
     .filter((plugin) => plugin.enabled), [plugins])
+  const categoryCounts = useMemo(() => {
+    const counts: Record<Category, number> = {
+      all: enabled.length,
+      pinned: 0,
+      developer: 0,
+      data: 0,
+      text: 0,
+      format: 0
+    }
+    for (const p of enabled) {
+      if (p.pinned) counts.pinned++
+      if (p.manifest.category in counts) counts[p.manifest.category]++
+    }
+    return counts
+  }, [enabled])
   const filtered = useMemo(() => {
     const search = query.trim().toLowerCase()
     return enabled.filter(({ manifest, pinned }) => {
@@ -166,7 +181,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         {categories.map(item => (
           <button type="button" key={item.value} className="mv-home-plugin-filter mv-keyboard-focus"
             aria-pressed={category === item.value} onClick={() => { setCategory(item.value); setPage(0) }}>
-            {item.label}
+            <span>{item.label}</span>
+            <span className="mv-home-plugin-filter-count">{categoryCounts[item.value]}</span>
           </button>
         ))}
       </div>

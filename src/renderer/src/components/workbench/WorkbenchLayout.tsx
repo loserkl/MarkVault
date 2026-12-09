@@ -30,6 +30,7 @@ export function WorkbenchLayout({
   onPrimary,
   onFind,
   headerActions,
+  hideSwitcher = false,
   toolbar,
   statusBar,
   flush = false,
@@ -48,6 +49,7 @@ export function WorkbenchLayout({
   onPrimary?: () => void
   onFind?: () => void
   headerActions?: ReactNode
+  hideSwitcher?: boolean
   toolbar?: ReactNode
   statusBar?: ReactNode
   flush?: boolean
@@ -67,32 +69,36 @@ export function WorkbenchLayout({
       onFind={onFind}
       onClose={onClose}
       headerExtra={
-        <div className="flex items-center gap-2 min-w-0">
-          <PluginQuickSwitcher
-            plugins={plugins}
-            activeId={pluginId}
-            compact={Boolean(headerActions)}
-            onSwitchPlugin={onSwitchPlugin}
-            onOpenPluginCenter={onOpenPluginCenter}
-          />
-          {headerActions}
-        </div>
+        hideSwitcher && !headerActions ? undefined : (
+          <div className="flex items-center gap-2 min-w-0">
+            {!hideSwitcher && (
+              <PluginQuickSwitcher
+                plugins={plugins}
+                activeId={pluginId}
+                compact={Boolean(headerActions)}
+                onSwitchPlugin={onSwitchPlugin}
+                onOpenPluginCenter={onOpenPluginCenter}
+              />
+            )}
+            {headerActions}
+          </div>
+        )
       }
     >
       {toolbar && (
-        <div className="shrink-0 border-b border-separator/80 bg-list/50 dark:bg-sidebar/40 px-3.5 py-2 flex flex-wrap items-center gap-2">
+        <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex flex-wrap items-center gap-2">
           {toolbar}
         </div>
       )}
       {flush ? (
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">{children}</div>
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-window">{children}</div>
       ) : (
-        <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 flex flex-col gap-3">
+        <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 flex flex-col gap-3.5">
           {children}
         </div>
       )}
       {(actions || statusBar) && (
-        <div className="shrink-0 min-h-[40px] border-t border-separator/80 bg-window px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="mv-plugin-statusbar shrink-0 min-h-[42px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums">
             {statusBar}
           </div>
@@ -110,9 +116,9 @@ export const PaneHeader: React.FC<{
   className?: string
 }> = ({ title, badge, actions, className = '' }) => (
   <div
-    className={`h-[34px] shrink-0 px-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/40 flex items-center justify-between gap-2 ${className}`}
+    className={`mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 ${className}`}
   >
-    <div className="flex items-center gap-2 min-w-0 text-caption font-semibold text-secondary">
+    <div className="flex items-center gap-2 min-w-0 text-caption font-semibold tracking-[-0.01em] text-secondary">
       <span className="truncate">{title}</span>
       {badge}
     </div>
@@ -126,7 +132,7 @@ export const PaneStatusBar: React.FC<{
   className?: string
 }> = ({ left, right, className = '' }) => (
   <div
-    className={`h-7 shrink-0 px-3 border-t border-separator/60 bg-window flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums ${className}`}
+    className={`mv-plugin-statusbar h-[30px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums ${className}`}
   >
     <div className="flex items-center gap-2 min-w-0 truncate">{left}</div>
     {right && <div className="flex items-center gap-2 shrink-0">{right}</div>}
@@ -218,7 +224,7 @@ export const CodeBlockViewer: React.FC<{
           {highlightedLines.map((line, idx) => (
             <div key={idx} className={wrap ? 'flex hover:bg-hover/40' : 'flex min-w-max hover:bg-hover/40'}>
               {showLineNumbers && (
-                <span className="shrink-0 w-11 pr-3 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                <span className="mv-code-gutter shrink-0 w-11 pr-2.5 mr-3 text-right text-caption select-none tabular-nums">
                   {idx + 1}
                 </span>
               )}

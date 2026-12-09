@@ -1,0 +1,312 @@
+/* ============================================================================
+ * MarkVault Plugin Studio — Tactile macOS Sequoia / Linear Visual System
+ * Shared across all standalone plugin windows, modals, Home board, Plugin Center,
+ * and Clipboard History. Honors Light, Dark, Monochrome, and custom accents.
+ * ============================================================================ */
+
+/* Category accent tokens (applied via data-plugin-category on badges & cards) */
+[data-plugin-category='developer'] {
+  --mv-plugin-tint: var(--mv-fill-accent);
+  --mv-plugin-soft: var(--mv-fill-accent-soft);
+}
+
+[data-plugin-category='data'] {
+  --mv-plugin-tint: var(--mv-fill-success);
+  --mv-plugin-soft: var(--mv-fill-success-soft);
+}
+
+[data-plugin-category='text'] {
+  --mv-plugin-tint: var(--mv-fill-important);
+  --mv-plugin-soft: var(--mv-fill-important-soft);
+}
+
+[data-plugin-category='format'] {
+  --mv-plugin-tint: var(--mv-fill-warning);
+  --mv-plugin-soft: var(--mv-fill-warning-soft);
+}
+
+/* Standalone plugin window root frame */
+.mv-plugin-shell {
+  background: var(--mv-bg-window);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 55%, transparent);
+}
+
+.dark .mv-plugin-shell {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Refined studio header with gentle top-lit elevation & hairline separator */
+.mv-plugin-header {
+  position: relative;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-elevated) 94%, var(--mv-fill-accent) 6%) 0%,
+    color-mix(in srgb, var(--mv-bg-chrome) 86%, var(--mv-bg-window)) 100%
+  );
+  border-bottom: 1px solid color-mix(in srgb, var(--mv-separator-strong) 68%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.78),
+    0 1px 3px rgba(15, 29, 44, 0.035);
+}
+
+.dark .mv-plugin-header {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-elevated) 90%, var(--mv-fill-accent) 10%) 0%,
+    color-mix(in srgb, var(--mv-bg-chrome) 92%, var(--mv-bg-sidebar)) 100%
+  );
+  border-bottom-color: color-mix(in srgb, var(--mv-separator-strong) 78%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.075),
+    0 1px 6px rgba(4, 10, 18, 0.28);
+}
+
+/* Jewel-like macOS squircle icon container */
+.mv-plugin-badge {
+  --mv-plugin-tint: var(--mv-fill-accent);
+  --mv-plugin-soft: var(--mv-fill-accent-soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--mv-radius-lg);
+  color: var(--mv-plugin-tint);
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--mv-plugin-soft) 92%, #fff 8%) 0%,
+    color-mix(in srgb, var(--mv-plugin-soft) 68%, var(--mv-bg-elevated)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--mv-plugin-tint) 22%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 1px 2px color-mix(in srgb, var(--mv-plugin-tint) 10%, transparent);
+  transition:
+    transform var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-plugin-badge > svg {
+  color: var(--mv-plugin-tint);
+}
+
+.dark .mv-plugin-badge {
+  background: linear-gradient(
+    155deg,
+    color-mix(in srgb, var(--mv-plugin-soft) 96%, rgba(255, 255, 255, 0.08)) 0%,
+    color-mix(in srgb, var(--mv-plugin-soft) 60%, var(--mv-bg-window)) 100%
+  );
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 30%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 6px rgba(4, 10, 18, 0.34);
+}
+
+/* Header window controls capsule */
+.mv-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--mv-radius-lg);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 85%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 75%, transparent);
+}
+
+/* Quick switcher pill capsule */
+.mv-plugin-switcher {
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 80%, transparent);
+  background: color-mix(in srgb, var(--mv-bg-subtle) 88%, transparent);
+  box-shadow: inset 0 1px 2px rgba(15, 29, 44, 0.035);
+}
+
+.dark .mv-plugin-switcher {
+  box-shadow: inset 0 1px 2px rgba(4, 10, 18, 0.25);
+}
+
+/* Secondary studio toolbar */
+.mv-plugin-toolbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-list) 74%, var(--mv-bg-window)) 0%,
+    color-mix(in srgb, var(--mv-bg-list) 52%, var(--mv-bg-window)) 100%
+  );
+  border-bottom: 1px solid color-mix(in srgb, var(--mv-separator) 88%, transparent);
+}
+
+.dark .mv-plugin-toolbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-sidebar) 62%, var(--mv-bg-window)) 0%,
+    color-mix(in srgb, var(--mv-bg-list) 72%, var(--mv-bg-window)) 100%
+  );
+}
+
+/* Non-flush workbench canvas: calm recessed tray so cards stand out */
+.mv-plugin-canvas {
+  background: color-mix(in srgb, var(--mv-bg-list) 42%, var(--mv-bg-window));
+}
+
+.dark .mv-plugin-canvas {
+  background: color-mix(in srgb, var(--mv-bg-sidebar) 46%, var(--mv-bg-window));
+}
+
+/* Pane header bar */
+.mv-plugin-pane-header {
+  background: color-mix(in srgb, var(--mv-bg-list) 68%, var(--mv-bg-window));
+  border-bottom: 1px solid color-mix(in srgb, var(--mv-separator) 82%, transparent);
+}
+
+.dark .mv-plugin-pane-header {
+  background: color-mix(in srgb, var(--mv-bg-sidebar) 76%, var(--mv-bg-window));
+}
+
+/* Recessed IDE code gutter */
+.mv-code-gutter {
+  background: var(--mv-code-card-gutter-bg);
+  color: var(--mv-code-card-gutter-text);
+  border-right: 1px solid var(--mv-code-card-border);
+}
+
+/* Studio footer / statusbar */
+.mv-plugin-statusbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-window) 90%, var(--mv-bg-chrome)) 0%,
+    color-mix(in srgb, var(--mv-bg-chrome) 72%, var(--mv-bg-window)) 100%
+  );
+  border-top: 1px solid color-mix(in srgb, var(--mv-separator) 90%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55);
+}
+
+.dark .mv-plugin-statusbar {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--mv-bg-window) 88%, var(--mv-bg-sidebar)) 0%,
+    color-mix(in srgb, var(--mv-bg-chrome) 86%, var(--mv-bg-sidebar)) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Plugin Center elevated studio cards */
+.mv-plugin-card {
+  --mv-plugin-tint: var(--mv-fill-accent);
+  --mv-plugin-soft: var(--mv-fill-accent-soft);
+  position: relative;
+  border-radius: var(--mv-radius-xl);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 95%, transparent);
+  background: linear-gradient(
+    180deg,
+    var(--mv-bg-elevated) 0%,
+    color-mix(in srgb, var(--mv-bg-elevated) 96%, var(--mv-bg-list)) 100%
+  );
+  box-shadow: var(--mv-shadow-card);
+  transition:
+    transform var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-plugin-card:hover {
+  transform: translateY(-1.5px);
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 38%, var(--mv-separator-strong));
+  box-shadow:
+    var(--mv-shadow-card-hover),
+    0 0 0 1px color-mix(in srgb, var(--mv-plugin-tint) 10%, transparent);
+}
+
+.mv-plugin-card:hover .mv-plugin-badge {
+  transform: scale(1.04);
+  border-color: color-mix(in srgb, var(--mv-plugin-tint) 34%, transparent);
+}
+
+.mv-plugin-card-disabled {
+  background: color-mix(in srgb, var(--mv-bg-subtle) 65%, var(--mv-bg-window));
+  border-color: color-mix(in srgb, var(--mv-separator) 65%, transparent);
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+.mv-plugin-card-disabled:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+/* Raycast / Maccy-grade Clipboard History card */
+.mv-clip-card {
+  position: relative;
+  border-radius: var(--mv-radius-xl);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 82%, transparent);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-shadow-xs);
+  transition:
+    transform var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-clip-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: transparent;
+  transition: background-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-clip-card:hover {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 34%, var(--mv-separator-strong));
+  background: color-mix(in srgb, var(--mv-fill-accent-soft) 24%, var(--mv-bg-elevated));
+  box-shadow: var(--mv-shadow-card);
+}
+
+.mv-clip-card[data-active='true'] {
+  border-color: color-mix(in srgb, var(--mv-fill-accent) 52%, var(--mv-separator));
+  background: color-mix(in srgb, var(--mv-fill-accent-soft) 52%, var(--mv-bg-elevated));
+  box-shadow: var(--mv-shadow-card);
+}
+
+.mv-clip-card[data-active='true']::before {
+  background: var(--mv-fill-accent);
+}
+
+.mv-clip-card[data-copied='true'] {
+  border-color: color-mix(in srgb, var(--mv-fill-success) 56%, transparent);
+  background: color-mix(in srgb, var(--mv-fill-success-soft) 80%, var(--mv-bg-elevated));
+}
+
+.mv-clip-card[data-copied='true']::before {
+  background: var(--mv-fill-success);
+}
+
+/* Subtle checkerboard backdrop for transparent clipboard PNGs */
+.mv-thumb-checker {
+  background-color: var(--mv-bg-subtle);
+  background-image:
+    linear-gradient(45deg, color-mix(in srgb, var(--mv-separator) 55%, transparent) 25%, transparent 25%),
+    linear-gradient(-45deg, color-mix(in srgb, var(--mv-separator) 55%, transparent) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, color-mix(in srgb, var(--mv-separator) 55%, transparent) 75%),
+    linear-gradient(-45deg, transparent 75%, color-mix(in srgb, var(--mv-separator) 55%, transparent) 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 0 5px, 5px -5px, -5px 0;
+}
+
+/* Subtle monochrome theme harmonization */
+:root[data-theme='monochrome'] .mv-plugin-header,
+:root[data-theme='monochrome'] .mv-plugin-toolbar,
+:root[data-theme='monochrome'] .mv-plugin-statusbar,
+:root[data-theme='monochrome'] .mv-plugin-card {
+  background: var(--mv-bg-window);
+  box-shadow: none;
+}
+
+:root[data-theme='monochrome'] .mv-plugin-badge {
+  background: var(--mv-bg-subtle);
+  box-shadow: none;
+}

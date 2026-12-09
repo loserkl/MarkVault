@@ -97,6 +97,7 @@ export interface SheetProps {
   title?: string
   subtitle?: string
   icon?: React.ReactNode
+  iconCategory?: 'developer' | 'data' | 'text' | 'format'
   widthClass?: string
   heightClass?: string
   zIndexClass?: string
@@ -134,6 +135,7 @@ export const Sheet: React.FC<SheetProps> = ({
   title,
   subtitle,
   icon,
+  iconCategory,
   widthClass,
   heightClass,
   zIndexClass = 'z-modal',
@@ -380,7 +382,7 @@ export const Sheet: React.FC<SheetProps> = ({
         aria-label={labelledBy ? undefined : title}
         aria-labelledby={labelledBy}
         aria-describedby={describedBy}
-        className="fixed inset-0 flex flex-col bg-window overflow-hidden outline-none"
+        className="mv-plugin-shell fixed inset-0 flex flex-col bg-window overflow-hidden outline-none"
       >
         {!hideHeader && (
           <div
@@ -391,48 +393,54 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className="titlebar-drag select-none mv-dialog-heading h-[48px] shrink-0 px-4 border-b border-separator flex items-center justify-between gap-3"
+            className="titlebar-drag select-none mv-dialog-heading mv-plugin-header h-[52px] shrink-0 px-4 flex items-center justify-between gap-3"
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               {icon && (
-                <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0">
+                <span
+                  data-plugin-category={iconCategory}
+                  className="mv-plugin-badge w-8 h-8"
+                >
                   {icon}
                 </span>
               )}
               <div className="min-w-0">
-                <h3 className="text-headline text-primary truncate leading-snug">{title}</h3>
+                <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
                 {subtitle && (
-                  <p className="text-footnote text-secondary truncate mt-0.5 leading-snug">
+                  <p className="text-caption text-secondary truncate leading-snug">
                     {subtitle}
                   </p>
                 )}
               </div>
             </div>
-            <div className="titlebar-no-drag flex min-w-0 items-center gap-1.5">
+            <div className="titlebar-no-drag flex min-w-0 items-center gap-2">
               {headerExtra}
-              {headerExtra && <span aria-hidden="true" className="w-px h-4 bg-separator mx-0.5 shrink-0" />}
-              <IconButton
-                label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
-                active={standaloneCtx.pinned}
-                onClick={standaloneCtx.onTogglePin}
-              >
-                <Pin
-                  className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
-                  strokeWidth={1.75}
-                />
-              </IconButton>
-              <IconButton
-                label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}
-                shortcut="Mod+Shift+M"
-                onClick={standaloneCtx.onToggleMaximize}
-              >
-                {standaloneCtx.maximized ? (
-                  <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                ) : (
-                  <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                )}
-              </IconButton>
-              <CloseButton onClick={onClose} />
+              <div className="mv-window-controls">
+                <IconButton
+                  size="xs"
+                  label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
+                  active={standaloneCtx.pinned}
+                  onClick={standaloneCtx.onTogglePin}
+                >
+                  <Pin
+                    className={`w-3.5 h-3.5 ${standaloneCtx.pinned ? 'fill-current' : ''}`}
+                    strokeWidth={1.75}
+                  />
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}
+                  shortcut="Mod+Shift+M"
+                  onClick={standaloneCtx.onToggleMaximize}
+                >
+                  {standaloneCtx.maximized ? (
+                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  )}
+                </IconButton>
+                <CloseButton onClick={onClose} />
+              </div>
             </div>
           </div>
         )}
@@ -517,52 +525,58 @@ export const Sheet: React.FC<SheetProps> = ({
               toggleMaximized()
             }}
             className={`mv-dialog-heading ${
-              'h-[52px]'
-            } shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3`}
+              size === 'workbench' ? 'mv-plugin-header h-[54px]' : 'h-[52px] border-b border-separator'
+            } shrink-0 px-4 sm:px-5 flex items-center justify-between gap-3`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <div className="flex min-w-0 flex-1 items-center gap-3">
               {icon && (
-                <span className="w-7 h-7 rounded-lg bg-accent-soft text-accent border border-accent/15 flex items-center justify-center shrink-0">
+                <span
+                  data-plugin-category={iconCategory}
+                  className="mv-plugin-badge w-8 h-8"
+                >
                   {icon}
                 </span>
               )}
               <div className="min-w-0">
-                <h3 className="text-headline text-primary truncate leading-snug">{title}</h3>
+                <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
                 {subtitle && (
-                  <p className="text-footnote text-secondary truncate mt-0.5 leading-snug">
+                  <p className="text-caption text-secondary truncate leading-snug">
                     {subtitle}
                   </p>
                 )}
               </div>
             </div>
-            <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex min-w-0 items-center gap-2">
               {headerExtra}
-              {headerExtra && <span aria-hidden="true" className="w-px h-4 bg-separator mx-0.5 shrink-0" />}
-              {!standaloneCtx?.standalone && popoutPluginId && (
-                <IconButton
-                  label="在独立窗口打开（脱离主窗口自由悬浮）"
-                  onClick={() => {
-                    void window.api?.openPluginWindow?.(popoutPluginId)
-                    onClose()
-                  }}
-                >
-                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              )}
-              {maximizable && (
-                <IconButton
-                  label={isMax ? '还原窗口大小' : '最大化窗口'}
-                  shortcut="Mod+Shift+M"
-                  onClick={toggleMaximized}
-                >
-                  {isMax ? (
-                    <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  ) : (
-                    <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  )}
-                </IconButton>
-              )}
-              <CloseButton onClick={onClose} />
+              <div className={size === 'workbench' ? 'mv-window-controls' : 'flex items-center gap-1'}>
+                {!standaloneCtx?.standalone && popoutPluginId && (
+                  <IconButton
+                    size={size === 'workbench' ? 'xs' : 'sm'}
+                    label="在独立窗口打开（脱离主窗口自由悬浮）"
+                    onClick={() => {
+                      void window.api?.openPluginWindow?.(popoutPluginId)
+                      onClose()
+                    }}
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
+                {maximizable && (
+                  <IconButton
+                    size={size === 'workbench' ? 'xs' : 'sm'}
+                    label={isMax ? '还原窗口大小' : '最大化窗口'}
+                    shortcut="Mod+Shift+M"
+                    onClick={toggleMaximized}
+                  >
+                    {isMax ? (
+                      <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    ) : (
+                      <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                )}
+                <CloseButton onClick={onClose} />
+              </div>
             </div>
           </div>
         )}

@@ -34,7 +34,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
     // Keep the visible strip in the user's configured order. Opening a plugin must not
     // reshuffle the switcher; active tools outside the strip remain available in overflow.
     const quickPills = useMemo(() => {
-      const limit = compact ? 4 : 5
+      const limit = compact ? 2 : 3
       const ordered = [
         ...enabledPlugins.filter((p) => p.pinned),
         ...enabledPlugins.filter((p) => !p.pinned)
@@ -56,7 +56,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
     if (!onSwitchPlugin && !onOpenPluginCenter) return null
 
     return (
-      <div role="group" aria-label="切换工具" className="mv-plugin-switcher inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-md bg-subtle p-0.5 mv-thin-scroll">
+      <div role="group" aria-label="切换工具" className="mv-plugin-switcher inline-flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg p-0.5 mv-thin-scroll">
         {quickPills.map((rec) => {
           const isActive = rec.manifest.id === activeId
           const label = rec.manifest.shortName || rec.manifest.name
@@ -75,14 +75,14 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 onClick={() => {
                   if (!isActive) onSwitchPlugin?.(rec.manifest.id)
                 }}
-                className={`px-2 text-footnote ${
+                className={`px-2 text-caption rounded-md ${
                   isActive
-                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-card'
-                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
+                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-primary hover:text-primary shadow-card border border-separator/80 font-semibold'
+                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
                 }`}
               >
                 <PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={isActive} />
-                <span className="mv-plugin-switcher-label max-w-[78px] truncate">{label}</span>
+                <span className="mv-plugin-switcher-label max-w-[74px] truncate">{label}</span>
               </Button>
             </Tooltip>
           )
@@ -99,14 +99,14 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               onClick={() => {
                 if (activeId !== 'plugin-center') onOpenPluginCenter()
               }}
-              className={`px-1.5 text-footnote ${
+              className={`px-2 text-caption rounded-md ${
                 activeId === 'plugin-center'
-                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card'
-                  : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
+                  ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                  : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
               }`}
             >
               <Puzzle className="w-3 h-3 shrink-0" strokeWidth={2} />
-              <span className="mv-plugin-switcher-label">插件</span>
+              <span className="mv-plugin-switcher-label">中心</span>
             </Button>
           </Tooltip>
         )}
@@ -122,10 +122,10 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-expanded={menuOpen}
                 aria-label="更多插件"
-                className={`px-1.5 gap-0.5 text-footnote ${
+                className={`px-1.5 gap-0.5 text-caption rounded-md ${
                   menuOpen || activeInOverflow
-                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card'
-                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
+                    ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card border border-separator/80 font-semibold'
+                    : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50 border border-transparent'
                 }`}
               >
                 <span className="text-caption tabular-nums opacity-85">+{overflowPlugins.length}</span>

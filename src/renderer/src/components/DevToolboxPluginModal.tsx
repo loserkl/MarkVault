@@ -658,7 +658,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {tab === 'timestamp' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {/* Live Current Clock Strip (isolated component so 1 Hz tick never re-renders rest of modal) */}
-            <div className="shrink-0 px-5 py-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-3 flex-wrap">
+            <div className="mv-plugin-toolbar shrink-0 px-5 py-3 flex items-center justify-between gap-3 flex-wrap">
               <LiveClockStrip
                 active={open && tab === 'timestamp'}
                 copiedId={copiedId}
@@ -807,7 +807,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 2: Codec */}
         {tab === 'codec' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+            <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex items-center justify-between gap-2 flex-wrap">
               <SegmentedControl<CodecKind>
                 value={codecKind}
                 onChange={(next) => {
@@ -942,7 +942,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 3: Regex Tester & Extractor */}
         {tab === 'regex' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 space-y-2">
+            <div className="mv-plugin-toolbar shrink-0 px-5 py-2.5 space-y-2">
               <div className="flex items-center gap-2">
                 <div className="flex-1 flex items-center h-8 rounded-lg bg-window dark:bg-elevated border border-separator-strong/80 focus-within:border-accent px-2.5 gap-1.5">
                   <Regex className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
@@ -1117,7 +1117,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         {/* TAB 4: Text Diff */}
         {tab === 'diff' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap text-caption">
+            <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex items-center justify-between gap-2 flex-wrap text-caption">
               <div className="flex items-center gap-2 flex-wrap">
                 <FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 <span className="px-2 py-0.5 rounded-full bg-success-soft text-success font-mono font-medium">

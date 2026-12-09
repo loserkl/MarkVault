@@ -1502,7 +1502,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
         </div>
 
         {/* Top Action Toolbar (Single-row crisp layout) */}
-        <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+        <div className="mv-plugin-toolbar shrink-0 px-4 py-2 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Button
               variant="primary"
@@ -1903,7 +1903,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               </div>
 
               {/* Left Pane Live Status Strip */}
-              <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 bg-window flex items-center justify-between text-caption text-tertiary tabular-nums">
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
                 {isParseCurrent && parsed.ok ? (
                   <div className="flex items-center gap-2.5 truncate">
                     <span>{parsed.stats.nodeCount.toLocaleString()} 个节点</span>
@@ -2499,7 +2499,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
               {/* Selected Node Inspector Bar */}
               {selectedRow && (
-                <div className="h-9 shrink-0 px-3.5 border-t border-separator/60 bg-list/50 dark:bg-sidebar/40 flex items-center justify-between gap-2 text-caption">
+                <div className="mv-plugin-statusbar h-9 shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption">
                   <div className="flex items-center gap-2 min-w-0">
                     <span
                       className={`px-1.5 py-[1px] rounded-sm text-caption font-semibold shrink-0 ${

@@ -1,12 +1,11 @@
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowUpRight,
   Check,
   Download,
   FolderOpen,
   Globe,
-  Link2,
   Pin,
-  Play,
   Plus,
   Puzzle,
   RefreshCw,
@@ -24,6 +23,7 @@ import type {
 import {
   Button,
   EmptyState,
+  FilterChip,
   formatShortcut,
   IconButton,
   PluginSheet,
@@ -587,102 +587,81 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
-        <div className="shrink-0 px-5 py-2 border-b border-separator bg-chrome/50 flex items-center justify-between gap-2">
-          <SegmentedControl<CenterTab>
-            label="插件中心导航"
-            value={tab}
-            onChange={setTab}
-            options={[
-              { value: 'installed', label: `已安装 (${plugins.length})` },
-              { value: 'catalog', label: '插件市场' },
-              { value: 'create', label: '新建 / 接入' }
-            ]}
-          />
-          <span className="hidden sm:inline text-caption text-tertiary tabular-nums">
-            已启用 {plugins.filter((p) => p.enabled).length} / {plugins.length}
-          </span>
+        <div className="mv-plugin-toolbar shrink-0 px-5 py-2.5 flex items-center justify-between gap-3 flex-wrap">
+          <div className="flex items-center gap-3 min-w-0">
+            <SegmentedControl<CenterTab>
+              label="插件中心导航"
+              value={tab}
+              onChange={setTab}
+              options={[
+                { value: 'installed', label: `已安装 (${plugins.length})` },
+                { value: 'catalog', label: '插件市场' },
+                { value: 'create', label: '新建 / 接入' }
+              ]}
+            />
+            <span className="hidden md:inline text-caption text-tertiary tabular-nums">
+              已启用 <span className="font-semibold text-primary">{plugins.filter((p) => p.enabled).length}</span> / {plugins.length}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="plain"
+              size="xs"
+              icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void onOpenPluginsDir()}
+            >
+              插件目录
+            </Button>
+            <Button
+              variant="secondary"
+              size="xs"
+              icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => void onInstallFromFile()}
+            >
+              本地安装
+            </Button>
+          </div>
         </div>
         {/* Tab 1: Installed Plugins */}
         {tab === 'installed' && (
           <>
-            <div className="shrink-0 px-5 py-3 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 space-y-2.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="flex items-center gap-1 flex-wrap">
-                  {(
-                    [
-                      { id: 'all', label: `全部 (${plugins.length})` },
-                      { id: 'pinned', label: '已固定' },
-                      { id: 'developer', label: '开发' },
-                      { id: 'data', label: '数据' },
-                      { id: 'text', label: '文本' },
-                      { id: 'format', label: '效率' },
-                      ...(plugins.some((p) => !p.builtin) ? [{ id: 'external' as const, label: '已安装扩展' }] : [])
-                    ] as Array<{ id: InstalledFilter; label: string }>
-                  ).map((f) => (
-                    <Button
-                      variant={installedFilter === f.id ? 'primary' : 'secondary'}
-                      size="sm"
-                      key={f.id}
-                      type="button"
-                      onClick={() => setInstalledFilter(f.id)}
-                      className={`h-7 px-2.5 text-caption ${
-                        installedFilter === f.id ? '' : 'bg-subtle border-transparent text-secondary hover:text-primary'
-                      }`}
-                    >
-                      {f.label}
-                    </Button>
-                  ))}
-                </div>
-                <div className="w-56">
-                  <SearchField
-                    ref={installedSearchRef}
-                    controlSize="sm"
-                    value={installedSearch}
-                    onValueChange={setInstalledSearch}
-                    placeholder="筛选已安装插件…"
-                  />
-                </div>
+            <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-window flex items-center justify-between gap-3 flex-wrap">
+              <div className="flex items-center gap-1 flex-wrap">
+                {(
+                  [
+                    { id: 'all', label: '全部', count: plugins.length },
+                    { id: 'pinned', label: '已固定', count: plugins.filter((p) => p.pinned).length },
+                    { id: 'developer', label: '开发', count: plugins.filter((p) => p.manifest.category === 'developer').length },
+                    { id: 'data', label: '数据', count: plugins.filter((p) => p.manifest.category === 'data').length },
+                    { id: 'text', label: '文本', count: plugins.filter((p) => p.manifest.category === 'text').length },
+                    { id: 'format', label: '效率', count: plugins.filter((p) => p.manifest.category === 'format').length },
+                    ...(plugins.some((p) => !p.builtin)
+                      ? [{ id: 'external' as const, label: '扩展', count: plugins.filter((p) => !p.builtin).length }]
+                      : [])
+                  ] as Array<{ id: InstalledFilter; label: string; count: number }>
+                ).map((f) => (
+                  <FilterChip
+                    key={f.id}
+                    active={installedFilter === f.id}
+                    count={f.count}
+                    onClick={() => setInstalledFilter(f.id)}
+                  >
+                    {f.label}
+                  </FilterChip>
+                ))}
               </div>
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <div className="text-caption text-secondary">
-                  显示{' '}
-                  <span className="font-semibold text-primary tabular-nums">{filteredInstalled.length}</span> /{' '}
-                  <span className="tabular-nums">{plugins.length}</span> 个 · 已启用{' '}
-                  <span className="font-semibold text-primary tabular-nums">
-                    {plugins.filter((p) => p.enabled).length}
-                  </span>{' '}
-                  个
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => void onOpenPluginsDir()}
-                  >
-                    插件目录
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => setTab('catalog')}
-                  >
-                    在线安装 / 市场
-                  </Button>
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => void onInstallFromFile()}
-                  >
-                    本地安装 (.json / .js)
-                  </Button>
-                </div>
+              <div className="w-60">
+                <SearchField
+                  ref={installedSearchRef}
+                  controlSize="sm"
+                  value={installedSearch}
+                  onValueChange={setInstalledSearch}
+                  placeholder="筛选已安装插件…"
+                />
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
+            <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
@@ -709,35 +688,36 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     return (
                       <div
                         key={manifest.id}
-                        className={`p-3.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] flex flex-col justify-between gap-3 ${
-                          record.enabled
-                            ? 'bg-window dark:bg-elevated/60 border-separator/80 shadow-card hover:border-accent/40'
-                            : 'bg-subtle/40 border-separator/50 opacity-70'
+                        data-plugin-category={manifest.category}
+                        onClick={() => {
+                          if (record.enabled) openPluginFromCenter(manifest.id)
+                        }}
+                        className={`group mv-plugin-card p-3.5 flex flex-col justify-between gap-2.5 ${
+                          record.enabled ? 'cursor-pointer' : 'mv-plugin-card-disabled'
                         }`}
                       >
                         <div className="flex items-start gap-3 min-w-0">
                           <div
-                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                              record.enabled
-                                ? 'bg-accent-soft text-accent'
-                                : 'bg-subtle text-tertiary'
-                            }`}
+                            data-plugin-category={manifest.category}
+                            className={`mv-plugin-badge w-10 h-10 ${record.enabled ? '' : 'opacity-60'}`}
                           >
-                            {renderPluginIcon(manifest.icon, 'w-[18px] h-[18px]')}
+                            {renderPluginIcon(manifest.icon, 'w-[19px] h-[19px]')}
                           </div>
 
                           <div className="min-w-0 flex-1 space-y-1">
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              <h3 className="text-callout font-semibold text-primary truncate">
+                              <h3 className="text-callout font-semibold tracking-[-0.01em] text-primary truncate">
                                 {manifest.name}
                               </h3>
-                              <span
-                                className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
-                              >
-                                {badge.label}
-                              </span>
+                              {!record.builtin && (
+                                <span
+                                  className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
+                                >
+                                  {badge.label}
+                                </span>
+                              )}
                               {manifest.shortcut && (
-                                <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-caption font-mono text-secondary">
+                                <span className="px-1.5 py-[1px] rounded-sm bg-subtle border border-separator/70 text-caption font-mono text-secondary">
                                   {formatShortcut(manifest.shortcut, isMac)}
                                 </span>
                               )}
@@ -748,21 +728,30 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-separator/50">
-                          <span className="text-caption font-mono text-tertiary truncate">
-                            v{manifest.version}
-                          </span>
+                        <div
+                          className="flex items-center justify-between gap-2 pt-1"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="text-caption font-mono text-tertiary truncate">
+                              v{manifest.version}
+                            </span>
+                            {record.builtin && (
+                              <span className="text-caption text-tertiary/80">内置</span>
+                            )}
+                          </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <Button
-                              variant="primary"
+                              variant="secondary"
                               size="xs"
                               disabled={!record.enabled}
-                              icon={<Play className="w-3 h-3 fill-current" strokeWidth={2} />}
+                              className="group-hover:border-accent/50 group-hover:text-accent"
                               onClick={() => {
                                 openPluginFromCenter(manifest.id)
                               }}
                             >
-                              打开
+                              <span>打开</span>
+                              <ArrowUpRight className="w-3 h-3" strokeWidth={1.75} />
                             </Button>
 
                             <IconButton
@@ -816,7 +805,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
         {tab === 'catalog' && (
-          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
+          <div className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
             {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
             <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1001,15 +990,19 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className="p-4 rounded-xl border border-separator/80 bg-window dark:bg-elevated/60 shadow-card flex flex-col justify-between gap-3"
+                    data-plugin-category={item.category}
+                    className="mv-plugin-card p-4 flex flex-col justify-between gap-3"
                   >
                     <div className="flex items-start gap-3">
-                      <div className="w-9 h-9 rounded-lg bg-accent-soft/80 text-accent flex items-center justify-center shrink-0">
-                        {renderPluginIcon(item.icon, 'w-4 h-4')}
+                      <div
+                        data-plugin-category={item.category}
+                        className="mv-plugin-badge w-10 h-10"
+                      >
+                        {renderPluginIcon(item.icon, 'w-[19px] h-[19px]')}
                       </div>
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <h4 className="text-callout font-semibold text-primary truncate">
+                          <h4 className="text-callout font-semibold tracking-[-0.01em] text-primary truncate">
                             {item.name}
                           </h4>
                           <span
@@ -1024,7 +1017,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-1.5 border-t border-separator/50">
+                    <div className="flex items-center justify-between pt-1">
                       <span className="text-caption text-tertiary truncate">
                         v{item.version} · {sourceName}
                       </span>
