@@ -575,7 +575,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       title="偏好设置"
       hideHeader
       size="xl"
-      heightClass="h-[min(660px,84vh)]"
+      heightClass="h-[620px] max-h-[90vh]"
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">

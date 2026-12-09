@@ -374,12 +374,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const handleStartInteractiveCapture = useCallback(() => {
     if (capturing) return
     setCapturing(true)
-    const hideMain = shotState?.config.hideMainWindow ?? true
+    const hideMain = Boolean(shotState?.config.hideMainWindow)
     onClose()
     void window.api
       .startInteractiveCapture({
         hideMain,
-        delayMs: 24,
+        delayMs: 260,
         restoreMainAfter: false
       })
       .then((res) => {
@@ -883,7 +883,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       open={open}
       onClose={onClose}
       size="workbench"
-      heightClass="h-[86vh]"
+      heightClass="h-[84vh]"
       maximizable
       maximizeStorageKey="mv:pluginMax:builtin.screenshot-pin"
       preventEscInEditable

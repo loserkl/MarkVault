@@ -396,14 +396,6 @@ function normalizeStandalonePluginId(rawId: string): string {
   return trimmed
 }
 
-function isInstantNoSplashPlugin(pluginId: string): boolean {
-  return (
-    pluginId === 'builtin.screenshot-pin' ||
-    pluginId === 'builtin.screenshot-pin:manager' ||
-    pluginId === 'builtin.ocr-tool'
-  )
-}
-
 function resolveStandalonePluginLabel(pluginId: string): string {
   if (pluginId === WARM_STANDBY_PLUGIN_ID) return '独立插件'
   if (pluginId === '__plugin-center__') return '插件中心'
@@ -413,8 +405,6 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 }
 
 const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
-const STANDALONE_WORKBENCH_DEFAULT_SIZE = { width: 1120, height: 740 }
-let preferredWorkbenchWindowSize: { width: number; height: number } | null = null
 
 function computeStandalonePluginBounds(pluginId: string) {
   const cursor = screen.getCursorScreenPoint()
@@ -427,8 +417,20 @@ function computeStandalonePluginBounds(pluginId: string) {
     const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
     return { x, y, width, height, minWidth: 420, minHeight: 400 }
   }
-  const preferred = preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
-  return fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
+  const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
+  const preferredW =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 980
+      : 1060
+  const preferredH =
+    pluginId === 'builtin.sql-escape' ||
+    pluginId === 'builtin.dev-toolbox' ||
+    pluginMeta?.manifest.kind === 'transform'
+      ? 660
+      : 720
+  return fitWindowToWorkArea(wa, { width: preferredW, height: preferredH }, STANDALONE_PLUGIN_MIN_SIZE, 48)
 }
 
 function findStandalonePluginEntryBySender(
@@ -883,21 +885,6 @@ function createStandalonePluginEntry(
   win.on('focus', () => {
     entry.lastFocusedAt = Date.now()
   })
-  win.on('resized', () => {
-    if (
-      win.isDestroyed() ||
-      win.isMaximized() ||
-      entry.hidden ||
-      entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
-      entry.pluginId === 'builtin.clipboard-history'
-    ) {
-      return
-    }
-    const { width, height } = win.getBounds()
-    if (width >= STANDALONE_PLUGIN_MIN_SIZE.width && height >= STANDALONE_PLUGIN_MIN_SIZE.height) {
-      preferredWorkbenchWindowSize = { width, height }
-    }
-  })
   win.on('maximize', () => {
     if (!win.isDestroyed()) win.webContents.send('plugin-window:maximized-changed', true)
   })
@@ -941,21 +928,16 @@ function createStandalonePluginEntry(
     if (win.isDestroyed()) return
     entry.readyToShow = true
     if (entry.pluginId === WARM_STANDBY_PLUGIN_ID || entry.hidden) return
-    // Screenshot & OCR windows never show a loading splash: wait cleanly for first painted frame
-    if (isInstantNoSplashPlugin(entry.pluginId)) {
-      if (entry.contentPainted) {
-        revealStandalonePluginWindowIfReady(entry)
-      } else if (!entry.revealFallbackTimer) {
-        entry.revealFallbackTimer = setTimeout(() => {
-          entry.revealFallbackTimer = null
-          revealStandalonePluginWindowIfReady(entry, true)
-        }, 280)
-      }
-      return
+    if (entry.contentPainted) {
+      revealStandalonePluginWindowIfReady(entry)
+    } else if (!entry.revealFallbackTimer) {
+      // Wait for React Suspense + plugin view first painted frame (plugin-window:ready)
+      // so the window frame never flashes empty before plugin content renders.
+      entry.revealFallbackTimer = setTimeout(() => {
+        entry.revealFallbackTimer = null
+        revealStandalonePluginWindowIfReady(entry, true)
+      }, 700)
     }
-    // Reveal immediately with the Frame-0 native launch animation painted in index.html,
-    // so cold-opening any plugin feels instantaneous and silky instead of dead-stalling 700ms.
-    revealStandalonePluginWindowIfReady(entry, true)
   })
 
   attachStandalonePluginInputShortcuts(entry)
@@ -993,7 +975,6 @@ function createStandalonePluginEntry(
   const target = new URL(getRendererEntryBaseUrl())
   const params = new URLSearchParams({
     id: pluginId,
-    title: label,
     theme: configuredTheme
   })
   target.hash = `plugin?${params}`
@@ -1064,16 +1045,11 @@ function openStandalonePluginWindow(
       deliverStandalonePluginEdit(standby)
     }
     standby.win.webContents.send('plugin-window:switch', pluginId)
-    if (isInstantNoSplashPlugin(pluginId)) {
-      if (!standby.revealFallbackTimer) {
-        standby.revealFallbackTimer = setTimeout(() => {
-          standby.revealFallbackTimer = null
-          revealStandalonePluginWindowIfReady(standby, true)
-        }, 180)
-      }
-    } else {
+    if (standby.revealFallbackTimer) clearTimeout(standby.revealFallbackTimer)
+    standby.revealFallbackTimer = setTimeout(() => {
+      standby.revealFallbackTimer = null
       revealStandalonePluginWindowIfReady(standby, true)
-    }
+    }, 650)
     return true
   }
 
@@ -4861,33 +4837,12 @@ function registerIpcHandlers(): void {
       }
       destroyStandalonePluginWindow(existing, { silent: true })
     }
-    const wasCompact = entry.pluginId === 'builtin.clipboard-history'
-    const nextCompact = nextId === 'builtin.clipboard-history'
     cancelWorkbenchJob(e.sender.id)
     standalonePluginWindows.delete(entry.pluginId)
     entry.pluginId = nextId
     entry.label = resolveStandalonePluginLabel(nextId)
     standalonePluginWindows.set(nextId, entry)
     entry.win.setTitle(`${entry.label} — MarkVault`)
-    if (wasCompact !== nextCompact && !entry.win.isMaximized()) {
-      const cur = entry.win.getBounds()
-      const display = screen.getDisplayMatching(cur) || screen.getPrimaryDisplay()
-      const wa = display.workArea
-      const target = nextCompact
-        ? { width: Math.min(540, wa.width - 48), height: Math.min(620, wa.height - 48), minWidth: 420, minHeight: 400 }
-        : fitWindowToWorkArea(
-            wa,
-            preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE,
-            STANDALONE_PLUGIN_MIN_SIZE,
-            48
-          )
-      const cx = cur.x + cur.width / 2
-      const cy = cur.y + cur.height / 2
-      const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - target.width - 16, Math.round(cx - target.width / 2)))
-      const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - target.height - 16, Math.round(cy - target.height / 2)))
-      entry.win.setMinimumSize(target.minWidth, target.minHeight)
-      entry.win.setBounds({ x, y, width: target.width, height: target.height }, true)
-    }
     if (entry.hidden) {
       showStandalonePluginWindowOnActiveSpace(entry, false)
     }
@@ -5085,22 +5040,6 @@ app.whenReady().then(async () => {
     },
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
-    hideAuxWindowsForCapture: () => {
-      let hidAny = false
-      const policy = configStore.getMemoryPolicy()
-      const recycleDelay = policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000
-      for (const entry of standalonePluginWindows.values()) {
-        if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
-        entry.hidden = true
-        entry.revealed = false
-        entry.win.webContents.send('plugin-window:visibility', false)
-        entry.win.webContents.setBackgroundThrottling(true)
-        entry.win.hide()
-        scheduleStandalonePluginRecycling(entry, recycleDelay)
-        hidAny = true
-      }
-      return hidAny
-    },
     manageGlobalShortcuts: false,
     onShortcutConfigChanged: (patch) => {
       if (!globalShortcutManager) return
@@ -5438,16 +5377,8 @@ app.whenReady().then(async () => {
   if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
   standalonePrewarmTimer = setTimeout(() => {
     standalonePrewarmTimer = null
-    // Pre-warm the tiny 16x16 zero-VRAM screenshot capture overlay right after startup so the
-    // very first screenshot triggers instantly (~80ms instead of 500ms+ cold Chromium boot).
-    if (configStore.getMemoryPolicy() !== 'eco' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
-      screenshotService?.prewarmCaptureOverlay()
-    }
-    standalonePrewarmTimer = setTimeout(() => {
-      standalonePrewarmTimer = null
-      prewarmStandalonePluginStandby()
-    }, 1100)
-  }, 450)
+    prewarmStandalonePluginStandby()
+  }, 3500)
   const clampWindowToDisplay = (
     win: BrowserWindow | null,
     minSize: { width: number; height: number },

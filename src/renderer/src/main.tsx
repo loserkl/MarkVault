@@ -87,7 +87,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       ) : isPluginMode ? (
         <ToastProvider>
           <ConfirmProvider>
-            <Suspense fallback={null}>
+            <Suspense fallback={<div className="h-full w-full bg-window" />}>
               <StandalonePluginHost />
             </Suspense>
           </ConfirmProvider>
@@ -95,7 +95,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       ) : (
         <ToastProvider>
           <ConfirmProvider>
-            <Suspense fallback={null}>
+            <Suspense fallback={<div className="h-full w-full bg-window" />}>
               <MainApp />
             </Suspense>
           </ConfirmProvider>

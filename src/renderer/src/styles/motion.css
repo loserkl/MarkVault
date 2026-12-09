@@ -149,30 +149,6 @@
   animation: mv-progress-slide 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-@keyframes mv-launch-breathe {
-  0%,
-  100% {
-    opacity: 0.55;
-    scale: 0.9;
-  }
-  50% {
-    opacity: 1;
-    scale: 1.08;
-  }
-}
-
-.mv-launch-fade-in {
-  animation: mv-fade-in 180ms var(--mv-ease-out) both;
-}
-
-.mv-launch-halo {
-  animation: mv-launch-breathe 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.mv-launch-badge {
-  animation: mv-pop-in 240ms var(--mv-ease-apple) both;
-}
-
 @keyframes mv-fade-out {
   from {
     opacity: 1;
@@ -459,8 +435,6 @@
   .mv-check-pop,
   .mv-pulse-dot,
   .mv-progress-indeterminate,
-  .mv-launch-halo,
-  .mv-launch-badge,
   .mv-stagger > * {
     animation: none !important;
   }

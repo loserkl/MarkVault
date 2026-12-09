@@ -18,7 +18,7 @@ import {
   FilePlus2,
   ListFilter
 } from 'lucide-react'
-import { Button, CloseButton, EmptyState, Icon, IconButton, LaunchLoadingOverlay } from '../../ui'
+import { Button, CloseButton, EmptyState, Icon, IconButton, Skeleton } from '../../ui'
 import { usePref } from '../../utils/prefs'
 import { useHotkeys } from '../../hooks/useHotkeys'
 import type { ReminderDraftSavePayload } from '../ReminderEditorSheet'
@@ -451,7 +451,12 @@ export function WidgetShell() {
                 </div>
               )}
               {loading && tab !== 'focus' ? (
-                <LaunchLoadingOverlay compact title="桌面小工具" subtitle="正在同步待办与闪念…" />
+                <div className="p-3 space-y-3">
+                  <Skeleton className="h-24" />
+                  <Skeleton className="h-12" />
+                  <Skeleton className="h-12" />
+                  <Skeleton className="h-12" />
+                </div>
               ) : !hasVault && tab !== 'focus' ? (
                 <EmptyState
                   icon={<Icon as={Bell} size="lg" />}

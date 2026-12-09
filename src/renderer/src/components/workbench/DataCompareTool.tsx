@@ -377,6 +377,38 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
               </Button>
             </div>
           </div>
+
+          {/* Optional ignore-columns chips */}
+          {commonColumns.length > 1 && inputsOpen && (
+            <div className="flex items-center gap-1 flex-wrap text-caption">
+              <span className="text-tertiary mr-1">忽略字段（点击排除）:</span>
+              {commonColumns.slice(0, 14).map((col) => {
+                const ignored = ignoredCols.has(col)
+                return (
+                  <Button
+                    key={col}
+                    variant="plain"
+                    size="xs"
+                    onClick={() =>
+                      setIgnoredCols((prev) => {
+                        const next = new Set(prev)
+                        if (next.has(col)) next.delete(col)
+                        else next.add(col)
+                        return next
+                      })
+                    }
+                    className={`px-1.5 py-0.5 rounded-md font-mono ${
+                      ignored
+                        ? 'bg-warning-soft text-warning line-through'
+                        : 'bg-subtle text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {col}
+                  </Button>
+                )
+              })}
+            </div>
+          )}
         </div>
       }
       statusBar={
@@ -460,38 +492,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
 
       {/* Collapsible input panes */}
       {inputsOpen && (
-        <div className="h-[44%] min-h-[190px] shrink-0 border-b border-separator flex flex-col overflow-hidden">
-          {commonColumns.length > 1 && (
-            <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap text-caption">
-              <span className="text-tertiary mr-1">忽略字段（点击排除）:</span>
-              {commonColumns.slice(0, 14).map((col) => {
-                const ignored = ignoredCols.has(col)
-                return (
-                  <Button
-                    key={col}
-                    variant="plain"
-                    size="xs"
-                    onClick={() =>
-                      setIgnoredCols((prev) => {
-                        const next = new Set(prev)
-                        if (next.has(col)) next.delete(col)
-                        else next.add(col)
-                        return next
-                      })
-                    }
-                    className={`px-1.5 py-0.5 rounded-md font-mono ${
-                      ignored
-                        ? 'bg-warning-soft text-warning line-through'
-                        : 'bg-subtle text-secondary hover:text-primary'
-                    }`}
-                  >
-                    {col}
-                  </Button>
-                )
-              })}
-            </div>
-          )}
-          <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div className="h-[42%] min-h-[180px] shrink-0 border-b border-separator flex overflow-hidden">
           <SplitPane
             storageKey="mv:split:datacompare:inputs"
             defaultRatio={50}
@@ -560,7 +561,6 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
               </div>
             }
           />
-          </div>
         </div>
       )}
 

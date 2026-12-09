@@ -180,7 +180,6 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
         }
         icon={<Bell className="w-4 h-4" strokeWidth={1.75} />}
         size="lg"
-        heightClass="h-[min(660px,84vh)]"
         headerExtra={
           <div className="flex items-center gap-1.5">
             <Button

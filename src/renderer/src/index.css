@@ -94,12 +94,6 @@
   background-clip: content-box;
 }
 
-/* Reserve consistent gutter on vertical scroll areas so toggling scrollbars never shifts layout horizontally */
-.mv-thin-scroll.overflow-y-auto,
-[role='dialog'] .overflow-y-auto {
-  scrollbar-gutter: stable;
-}
-
 /* Whisper-thin auto-fading sidebar scrollbar (macOS Sequoia overlay aesthetic) */
 .mv-thin-scroll::-webkit-scrollbar {
   width: 4px;

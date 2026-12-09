@@ -239,8 +239,8 @@ export default function CronTool(tool: WorkbenchToolProps) {
           })}
         </div>
 
-        {/* Field mode switcher (min-h keeps preset gallery steady across mode switches) */}
-        <div className="rounded-lg border border-separator bg-list/30 p-3 space-y-3 min-h-[104px]">
+        {/* Field mode switcher */}
+        <div className="rounded-lg border border-separator bg-list/30 p-3 space-y-3">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-caption font-semibold text-primary">
               当前编辑：{currentFieldMeta.label}（范围 {currentFieldMeta.min}–{currentFieldMeta.max}）

@@ -14,7 +14,6 @@ import {
   nativeImage,
   screen,
   shell,
-  systemPreferences,
   webContents
 } from 'electron'
 import type {
@@ -55,16 +54,16 @@ interface PersistedScreenshotConfig {
 const DEFAULT_CONFIG: PersistedScreenshotConfig = {
   capturePinShortcut: 'Alt+Shift+A',
   clipboardPinShortcut: 'Alt+Shift+V',
-  hideMainWindow: true,
+  hideMainWindow: false,
   keepInTrayOnClose: true
 }
 
 const MAX_HISTORY_ITEMS = 8
 const MAX_HISTORY_TOTAL_BYTES = 18 * 1024 * 1024
 const MAX_ACTIVE_PINS = 16
-/** Auto-recycle idle standby capture window after 10 minutes in balanced mode (0 MB GPU VRAM when parked at 16x16) */
-const WARM_CAPTURE_IDLE_MS = 600_000
-/** Compositor settle delay (~3.5 frames at 60Hz) ONLY when a visible MarkVault window was just hidden before screen grab */
+/** Auto-recycle idle standby capture window after 90 seconds so it uses 0 MB when screenshots aren't used */
+const WARM_CAPTURE_IDLE_MS = 90_000
+/** Minimal compositor settle delay (~3 frames at 60Hz) after hiding main/widget windows before screen grab */
 const HIDE_SETTLE_DELAY_MS = 55
 
 interface ManagedPin {
@@ -125,8 +124,6 @@ export interface ScreenshotServiceDeps {
   /** Hide the desktop widget immediately before capture; returns whether it was visible and whether to restore after */
   hideWidgetForCapture?: () => { wasVisible: boolean; shouldRestore: boolean }
   restoreWidgetAfterCapture?: () => void
-  /** Silently hide any visible standalone MarkVault plugin windows before capture (without hiding external apps) */
-  hideAuxWindowsForCapture?: () => boolean
   /** Set false when GlobalShortcutManager owns OS-level registration to prevent double registration */
   manageGlobalShortcuts?: boolean
   onShortcutConfigChanged?: (patch: {
@@ -250,34 +247,18 @@ function execFileAsync(file: string, args: string[], timeoutMs = 10_000): Promis
   })
 }
 
-function buildMacosWindowListJxa(ownPid: number): string {
-  return `
+const MACOS_WINDOW_LIST_JXA = `
 ObjC.import('CoreGraphics');
 const ref = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0);
 const raw = ObjC.deepUnwrap(ObjC.castRefToObject(ref)) || [];
-const ownPid = ${Number.isInteger(ownPid) && ownPid > 0 ? ownPid : -1};
-const skipOwners = {
-  'Window Server': 1,
-  'Dock': 1,
-  'Control Center': 1,
-  '控制中心': 1,
-  'Notification Center': 1,
-  '通知中心': 1,
-  'Spotlight': 1,
-  '聚焦': 1,
-  'Wallpaper': 1,
-  'universalAccessAuthWarn': 1,
-  'TextInputMenuAgent': 1
-};
+const skipOwners = { 'Window Server': 1, 'Dock': 1, 'Control Center': 1, 'Notification Center': 1, 'Wallpaper': 1 };
 const out = [];
 for (let i = 0; i < raw.length; i++) {
   const w = raw[i];
   const layer = Number(w.kCGWindowLayer || 0);
-  if (layer !== 0) continue;
-  const pid = Number(w.kCGWindowOwnerPID || 0);
-  if (ownPid > 0 && pid === ownPid) continue;
+  if (layer < 0 || layer > 25) continue;
   const alpha = w.kCGWindowAlpha === undefined ? 1 : Number(w.kCGWindowAlpha);
-  if (alpha <= 0.05) continue;
+  if (alpha <= 0.01) continue;
   const owner = String(w.kCGWindowOwnerName || '');
   if (!owner || skipOwners[owner]) continue;
   const name = String(w.kCGWindowName || '');
@@ -285,7 +266,7 @@ for (let i = 0; i < raw.length; i++) {
   const b = w.kCGWindowBounds || {};
   const width = Math.round(Number(b.Width || 0));
   const height = Math.round(Number(b.Height || 0));
-  if (width < 60 || height < 40) continue;
+  if (width < 36 || height < 28) continue;
   out.push({
     ownerName: owner,
     title: name.slice(0, 60),
@@ -294,11 +275,10 @@ for (let i = 0; i < raw.length; i++) {
     width,
     height
   });
-  if (out.length >= 24) break;
+  if (out.length >= 40) break;
 }
 JSON.stringify(out);
 `.trim()
-}
 
 const WIN32_WINDOW_LIST_PS = `
 $ErrorActionPreference = 'Stop'
@@ -454,24 +434,12 @@ function detectOnScreenWindows(
   return Promise.resolve([])
 }
 
-function unhideProcessWithoutActivationMac(pid: number): Promise<boolean> {
-  if (process.platform !== 'darwin' || !Number.isInteger(pid) || pid <= 0) {
-    return Promise.resolve(false)
-  }
-  const script = `ObjC.import('AppKit'); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); Boolean(a && a.unhide());`
-  return new Promise((resolve) => {
-    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 600 }, (err, stdout) => {
-      resolve(!err && stdout.trim() === 'true')
-    })
-  })
-}
-
 function detectOnScreenWindowsMac(displayBounds: PinBounds, signal: AbortSignal): Promise<CaptureDetectedWindow[]> {
   if (process.platform !== 'darwin') return Promise.resolve([])
   return new Promise((resolve) => {
     execFile(
       '/usr/bin/osascript',
-      ['-l', 'JavaScript', '-e', buildMacosWindowListJxa(process.pid)],
+      ['-l', 'JavaScript', '-e', MACOS_WINDOW_LIST_JXA],
       { timeout: 600, maxBuffer: 512 * 1024, signal },
       (error, stdout) => {
         if (error || !stdout) {
@@ -531,10 +499,7 @@ export class ScreenshotService {
           typeof raw.clipboardPinShortcut === 'string' && raw.clipboardPinShortcut.trim()
             ? raw.clipboardPinShortcut.trim()
             : DEFAULT_CONFIG.clipboardPinShortcut,
-        hideMainWindow:
-          typeof raw.hideMainWindow === 'boolean'
-            ? raw.hideMainWindow
-            : DEFAULT_CONFIG.hideMainWindow,
+        hideMainWindow: Boolean(raw.hideMainWindow),
         keepInTrayOnClose:
           typeof raw.keepInTrayOnClose === 'boolean'
             ? raw.keepInTrayOnClose
@@ -1021,10 +986,7 @@ export class ScreenshotService {
     this.clearWarmIdleTimer()
     if (this.destroyed || !this.warmCaptureWin || this.warmCaptureWin.isDestroyed()) return
     const policy = this.deps.getMemoryPolicy?.() ?? 'balanced'
-    // In performance mode keep the 16x16 zero-VRAM standby alive until memory pressure or app quit;
-    // in balanced mode keep it warm for 10 minutes so daily screenshots are always instant.
-    if (policy === 'performance') return
-    const delay = policy === 'eco' ? 45_000 : WARM_CAPTURE_IDLE_MS
+    const delay = policy === 'eco' ? 250 : policy === 'balanced' ? 30_000 : WARM_CAPTURE_IDLE_MS
     this.warmIdleTimer = setTimeout(() => {
       this.warmIdleTimer = null
       if (!this.activeCapture) {
@@ -1053,10 +1015,8 @@ export class ScreenshotService {
       enableLargerThanScreen: true,
       alwaysOnTop: true,
       acceptFirstMouse: true,
-      // Capture overlay displays a 100% opaque frozen desktop frame; disabling window transparency
-      // eliminates macOS WindowServer full-screen Retina alpha compositing on every pointer frame.
-      transparent: false,
-      backgroundColor: '#000000',
+      transparent: isMac,
+      backgroundColor: isMac ? '#00000000' : '#000000',
       ...(isMac
         ? { type: 'panel', roundedCorners: false, hiddenInMissionControl: true }
         : {}),
@@ -1066,10 +1026,7 @@ export class ScreenshotService {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
-        spellcheck: false,
-        // Keep unthrottled during initial mount so ScreenCaptureOverlay hydrates immediately;
-        // getCaptureSession() enables throttling once parked idle at 16x16.
-        backgroundThrottling: false
+        spellcheck: false
       }
     })
 
@@ -1156,15 +1113,12 @@ export class ScreenshotService {
     return win
   }
 
-  private ensureWarmCaptureWindow(displayRect: PinBounds, isPrewarm = false): BrowserWindow {
+  private ensureWarmCaptureWindow(displayRect: PinBounds): BrowserWindow {
     if (this.destroyed) {
       throw new Error('ScreenshotService is destroyed')
     }
     this.clearWarmIdleTimer()
     if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
-      if (!isPrewarm && !this.warmCaptureWin.webContents.isDestroyed()) {
-        this.warmCaptureWin.webContents.setBackgroundThrottling(false)
-      }
       return this.warmCaptureWin
     }
     this.warmCaptureReady = false
@@ -1186,15 +1140,12 @@ export class ScreenshotService {
       const b = display.bounds
       // Keep idle pre-warmed window tiny (16x16) to avoid allocating a 30-60 MB 5K transparent GPU surface;
       // startInteractiveCapture expands it to full displayRect right before reveal.
-      this.ensureWarmCaptureWindow(
-        {
-          x: Math.round(b.x),
-          y: Math.round(b.y),
-          width: 16,
-          height: 16
-        },
-        true
-      )
+      this.ensureWarmCaptureWindow({
+        x: Math.round(b.x),
+        y: Math.round(b.y),
+        width: 16,
+        height: 16
+      })
       this.scheduleWarmCaptureIdleDestroy()
     } catch {
       // ignore on unready display
@@ -1231,9 +1182,6 @@ export class ScreenshotService {
       if (!win.webContents.isDestroyed()) {
         win.webContents.send('capture:reset')
         win.webContents.setBackgroundThrottling(true)
-      }
-      if (win.isFocused()) {
-        win.blur()
       }
       win.hide()
       // Shrink parked standby window to 16x16 to immediately drop the full-screen Retina GPU backing store
@@ -1304,36 +1252,6 @@ export class ScreenshotService {
     if (this.capturing) {
       return { started: false }
     }
-    if (process.platform === 'darwin') {
-      const screenStatus = systemPreferences.getMediaAccessStatus('screen')
-      if (screenStatus !== 'granted') {
-        // Trigger macOS TCC registration so MarkVault appears automatically in Screen Recording settings
-        void desktopCapturer
-          .getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } })
-          .catch(() => undefined)
-        const msg =
-          '未获得 macOS「屏幕录制」权限（无开发者证书的本地重新打包会使旧授权失效，导致只能截到空桌面壁纸）。\n\n请在「系统设置 → 隐私与安全性 → 录屏与系统录音」中先选中 MarkVault 点左下角「-」删除旧项，再点「+」重新添加 /Applications/MarkVault.app 并重启应用。'
-        void dialog
-          .showMessageBox({
-            type: 'warning',
-            title: 'MarkVault 需要「屏幕录制」权限',
-            message: '当前未获得 macOS 屏幕录制权限，无法截取其他软件窗口',
-            detail: msg,
-            buttons: ['打开系统设置', '知道了'],
-            defaultId: 0,
-            cancelId: 1
-          })
-          .then(({ response }) => {
-            if (response === 0) {
-              void shell.openExternal(
-                'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture'
-              )
-            }
-          })
-          .catch(() => undefined)
-        return { started: false, error: '未获得 macOS「屏幕录制」权限，请重新授权 MarkVault 后重试' }
-      }
-    }
     this.capturing = true
 
     const mainWin = this.deps.getMainWindow()
@@ -1352,13 +1270,12 @@ export class ScreenshotService {
     const windowDetection = new AbortController()
 
     try {
-      // Always hide MarkVault's own floating widget & standalone plugin windows so only the note app gets out of the way
+      // Always hide desktop widget immediately so it never obstructs or appears inside the screenshot
       const widgetHide = this.deps.hideWidgetForCapture?.() ?? {
         wasVisible: false,
         shouldRestore: false
       }
       restoreWidget = widgetHide.shouldRestore
-      const hidAuxPlugins = Boolean(this.deps.hideAuxWindowsForCapture?.())
 
       const delayMs = options?.delayMs ?? 0
       if (delayMs > 0) {
@@ -1368,7 +1285,7 @@ export class ScreenshotService {
       if (shouldHideMain && mainWin && !mainWin.isDestroyed()) {
         mainWin.hide()
       }
-      if (shouldHideMain || widgetHide.wasVisible || hidAuxPlugins) {
+      if (shouldHideMain || widgetHide.wasVisible) {
         await new Promise((r) => setTimeout(r, HIDE_SETTLE_DELAY_MS))
       }
       if (this.destroyed) return { started: false }
@@ -1384,20 +1301,7 @@ export class ScreenshotService {
         height: Math.round(b.height)
       }
 
-      // Ensure warm capture window (overlapping cold boot with screencapture!) & enumerate windows in parallel.
-      // If macOS NSApp is currently hidden (e.g. after closing a standalone plugin or Cmd+H), unhide WITHOUT
-      // activating MarkVault so macOS NEVER steals focus, leaves Fullscreen Spaces, or hides the user's other app.
-      const unhidePromise =
-        process.platform === 'darwin' && app.isHidden()
-          ? (() => {
-              if (mainWin && !mainWin.isDestroyed() && mainWin.isVisible()) {
-                mainWin.hide()
-              }
-              this.deps.hideAuxWindowsForCapture?.()
-              this.deps.hideWidgetForCapture?.()
-              return unhideProcessWithoutActivationMac(process.pid)
-            })()
-          : Promise.resolve(false)
+      // Ensure warm capture window (overlapping cold boot with screencapture!) & enumerate windows in parallel
       const win = this.ensureWarmCaptureWindow(displayRect)
       const windowsPromise = detectOnScreenWindows(displayRect, sf, windowDetection.signal)
 
@@ -1495,7 +1399,6 @@ export class ScreenshotService {
       win.setIgnoreMouseEvents(true)
       win.setAlwaysOnTop(true, 'screen-saver')
       if (isMac) {
-        await unhidePromise
         win.setVisibleOnAllWorkspaces(true, {
           visibleOnFullScreen: true,
           skipTransformProcessType: true
@@ -1505,9 +1408,7 @@ export class ScreenshotService {
           if (mw && !mw.isDestroyed() && mw.isVisible()) {
             mw.hide()
           }
-          this.deps.hideAuxWindowsForCapture?.()
-          this.deps.hideWidgetForCapture?.()
-          await unhideProcessWithoutActivationMac(process.pid)
+          app.show()
         }
       }
       win.setResizable(true)
@@ -1593,13 +1494,7 @@ export class ScreenshotService {
   getCaptureSession(sessionId?: string): CaptureOverlaySession | null {
     this.warmCaptureReady = true
     const cur = this.activeCapture
-    if (!cur || cur.win.isDestroyed()) {
-      // Idle pre-warm hydration finished: sleep cleanly at 0% CPU until next capture
-      if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed() && !this.warmCaptureWin.webContents.isDestroyed()) {
-        this.warmCaptureWin.webContents.setBackgroundThrottling(true)
-      }
-      return null
-    }
+    if (!cur || cur.win.isDestroyed()) return null
     if (sessionId && cur.id !== sessionId) return null
     cur.rendererHydrated = true
     cur.windowBounds = cur.win.getBounds()
@@ -1621,13 +1516,14 @@ export class ScreenshotService {
       cur.win.setAlwaysOnTop(true, 'screen-saver')
       cur.win.setOpacity(1)
       cur.win.moveTop()
+      const mainWin = this.deps.getMainWindow()
+      const mainAlreadyFocused = Boolean(mainWin && !mainWin.isDestroyed() && mainWin.isFocused())
       if (process.platform !== 'darwin') {
         cur.win.focus()
+      } else if (mainAlreadyFocused) {
+        cur.win.focus()
       } else {
-        // NEVER activate NSApp / call cur.win.focus() on macOS: activating a regular Dock app
-        // kicks macOS out of Fullscreen Spaces and hides/switches away from the user's other app.
-        // The non-activating NSPanel receives full hover + first-click events via acceptFirstMouse,
-        // and session-scoped global Escape ensures Esc always exits cleanly.
+        // Only need session-scoped global Escape when macOS panel is shown inactive
         this.registerCaptureEscShortcut()
       }
     }
@@ -1949,8 +1845,7 @@ export class ScreenshotService {
         sandbox: true,
         contextIsolation: true,
         nodeIntegration: false,
-        spellcheck: false,
-        backgroundThrottling: false
+        spellcheck: false
       }
     })
 

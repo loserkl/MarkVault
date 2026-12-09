@@ -4,15 +4,13 @@ import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import {
   Button,
-  LaunchLoadingOverlay,
+  Skeleton,
   StandalonePluginContext,
   useConfirm,
   useToast,
   type StandalonePluginWindowContextValue
 } from '../ui'
-import { dismissBootSplash, scheduleBootSplashFailsafe } from '../utils/bootSplash'
-import { ScreenshotPluginModal, type ScreenshotEditPayload } from './ScreenshotPluginModal'
-import OcrTool from './workbench/OcrTool'
+import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
 
 const JsonToolModal = React.lazy(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
@@ -22,6 +20,9 @@ const SqlEscapePluginModal = React.lazy(() =>
 )
 const DevToolboxPluginModal = React.lazy(() =>
   import('./DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
+)
+const ScreenshotPluginModal = React.lazy(() =>
+  import('./ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
 const TransformPluginRunnerModal = React.lazy(() =>
   import('./TransformPluginRunnerModal').then((m) => ({ default: m.TransformPluginRunnerModal }))
@@ -36,17 +37,10 @@ const PluginCenterModal = React.lazy(() =>
 const WORKBENCH_COMPONENTS = {
   'builtin.api-client': React.lazy(() => import('./workbench/ApiClientTool')),
   'builtin.clipboard-history': React.lazy(() => import('./workbench/ClipboardHistoryTool')),
-  'builtin.ocr-tool': OcrTool,
+  'builtin.ocr-tool': React.lazy(() => import('./workbench/OcrTool')),
   'builtin.qr-tool': React.lazy(() => import('./workbench/QrTool')),
   'builtin.diagram-tool': React.lazy(() => import('./workbench/DiagramTool')),
-  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool')),
-  // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints
-  'builtin.sql-workbench': React.lazy(() => import('./workbench/SqlWorkbenchTool')),
-  'builtin.log-analyzer': React.lazy(() => import('./workbench/LogAnalyzerTool')),
-  'builtin.data-converter': React.lazy(() => import('./workbench/DataConverterTool')),
-  'builtin.data-compare': React.lazy(() => import('./workbench/DataCompareTool')),
-  'builtin.cron-tool': React.lazy(() => import('./workbench/CronTool')),
-  'builtin.document-diff': React.lazy(() => import('./workbench/DocumentDiffTool'))
+  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool'))
 }
 const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
 
@@ -58,34 +52,29 @@ function readInitialPluginId(): string {
   return raw
 }
 
-function readInitialPluginTitle(): string {
-  const [, query = ''] = window.location.hash.split('?', 2)
-  return new URLSearchParams(query).get('title')?.trim() || ''
-}
-
-const PluginFallback: React.FC<{ title?: string; subtitle?: string }> = ({ title, subtitle }) => (
-  <div className="fixed inset-0 flex flex-col bg-window titlebar-drag">
-    <LaunchLoadingOverlay title={title || '独立插件工作台'} subtitle={subtitle || '正在启动插件…'} />
+const PluginFallback: React.FC = () => (
+  <div className="fixed inset-0 flex flex-col bg-window">
+    <div className="mv-dialog-heading titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
+      <Skeleton className="h-5 w-40" />
+      <Skeleton className="h-6 w-24" />
+    </div>
+    <div className="flex-1 p-5 space-y-3">
+      <Skeleton className="h-10 w-full" />
+      <Skeleton className="h-64 w-full" />
+    </div>
   </div>
 )
 
 const PluginPaintedSignal: React.FC<{
   ready: boolean
   signalKey: string
-  immediate?: boolean
   onReady: () => void
-}> = ({ ready, signalKey, immediate = false, onReady }) => {
+}> = ({ ready, signalKey, onReady }) => {
   const notifiedKeyRef = useRef<string | null>(null)
   useEffect(() => {
     if (!ready || notifiedKeyRef.current === signalKey) return
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
-      if (immediate) {
-        if (notifiedKeyRef.current === signalKey) return
-        notifiedKeyRef.current = signalKey
-        onReady()
-        return
-      }
       raf2 = requestAnimationFrame(() => {
         if (notifiedKeyRef.current === signalKey) return
         notifiedKeyRef.current = signalKey
@@ -96,7 +85,7 @@ const PluginPaintedSignal: React.FC<{
       cancelAnimationFrame(raf1)
       if (raf2) cancelAnimationFrame(raf2)
     }
-  }, [ready, signalKey, immediate, onReady])
+  }, [ready, signalKey, onReady])
   return null
 }
 
@@ -124,16 +113,7 @@ export const StandalonePluginHost: React.FC = () => {
 
   const handleWindowReady = useCallback(() => {
     setWindowRevealed(true)
-    const isInstantNoSplash =
-      activeIdRef.current === 'builtin.screenshot-pin' ||
-      activeIdRef.current === 'builtin.screenshot-pin:manager' ||
-      activeIdRef.current === 'builtin.ocr-tool'
-    dismissBootSplash(isInstantNoSplash ? 0 : 160)
     window.api.notifyPluginWindowReady?.()
-  }, [])
-
-  useEffect(() => {
-    scheduleBootSplashFailsafe(3500)
   }, [])
 
   const showToast = useCallback(
@@ -241,8 +221,11 @@ export const StandalonePluginHost: React.FC = () => {
     async (nextId: string) => {
       if (nextId === 'builtin.screenshot-pin') {
         try {
+          await window.api.closePluginWindow()
           const res = await window.api.startInteractiveCapture({
-            restoreMainAfter: false
+            hideMain: false,
+            restoreMainAfter: false,
+            delayMs: 180
           })
           if (res && !res.started && res.error) {
             showToast(res.error, 'error')
@@ -503,16 +486,6 @@ export const StandalonePluginHost: React.FC = () => {
     () => plugins.find((p) => p.manifest.id === activeId) ?? null,
     [plugins, activeId]
   )
-  const activeLabel = useMemo(() => {
-    if (activeId === '__plugin-center__') return '插件中心'
-    const rec = plugins.find((p) => p.manifest.id === activeId)
-    return rec?.manifest.name || readInitialPluginTitle() || '插件工作台'
-  }, [activeId, plugins])
-
-  const isInstantPlugin =
-    activeId === 'builtin.screenshot-pin' ||
-    activeId === 'builtin.screenshot-pin:manager' ||
-    activeId === 'builtin.ocr-tool'
 
   const renderActivePlugin = (): React.ReactNode => {
     if (activeId === '__warm-standby__') {
@@ -618,7 +591,7 @@ export const StandalonePluginHost: React.FC = () => {
     }
 
     if (loading) {
-      return windowRevealed && !isInstantPlugin ? <PluginFallback title={activeLabel} /> : null
+      return windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />
     }
 
     if (activeCustomRecord && activeCustomRecord.enabled) {
@@ -687,21 +660,14 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
-  const readyToReveal = pluginMounted && windowVisible && (isInstantPlugin || !loading)
+  const readyToReveal = pluginMounted && windowVisible && !loading
   const signalKey = `${revealSeq}:${activeId}`
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
       {pluginMounted ? (
         <Suspense
-          fallback={
-            isInstantPlugin ? null : (
-              <PluginFallback
-                title={activeLabel}
-                subtitle={switchCount > 0 ? '正在切换工作台…' : '正在启动独立工作台…'}
-              />
-            )
-          }
+          fallback={windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />}
         >
           <div
             key={switchCount > 0 ? activeId : 'initial'}
@@ -709,12 +675,7 @@ export const StandalonePluginHost: React.FC = () => {
           >
             {renderActivePlugin()}
           </div>
-          <PluginPaintedSignal
-            ready={readyToReveal}
-            signalKey={signalKey}
-            immediate={isInstantPlugin}
-            onReady={handleWindowReady}
-          />
+          <PluginPaintedSignal ready={readyToReveal} signalKey={signalKey} onReady={handleWindowReady} />
         </Suspense>
       ) : (
         <div className="fixed inset-0 bg-window" />

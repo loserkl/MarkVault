@@ -1,5 +1,4 @@
 import React, { Suspense } from 'react'
-import { LaunchLoadingOverlay } from '../../ui'
 import type { WorkbenchToolProps } from './WorkbenchLayout'
 
 const SqlWorkbenchTool = React.lazy(() => import('./SqlWorkbenchTool'))
@@ -30,7 +29,7 @@ export default function DataWorkbenchTools(props: WorkbenchToolProps) {
   }
 
   return (
-    <Suspense fallback={<LaunchLoadingOverlay title="数据工作台" subtitle="正在加载工具模块…" delayMs={80} />}>
+    <Suspense fallback={<div className="flex-1 min-h-0 bg-window" />}>
       {renderTool()}
     </Suspense>
   )

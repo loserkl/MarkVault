@@ -506,8 +506,8 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
             </div>
           </div>
 
-          {/* Context-aware format options strip (min-h locked so switching target formats never bounces SplitPane) */}
-          <div className="min-h-[28px] flex flex-wrap items-center gap-3 text-caption text-secondary">
+          {/* Context-aware format options strip */}
+          <div className="flex flex-wrap items-center gap-3 text-caption text-secondary">
             {targetFormat === 'json' && (
               <>
                 <div className="flex items-center gap-1.5">

@@ -1,4 +1,3 @@
-import { dismissBootSplash, scheduleBootSplashFailsafe } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
@@ -1551,7 +1550,7 @@ export default function App() {
           void window.api
             .startInteractiveCapture({
               restoreMainAfter: false,
-              delayMs: hadModal ? 40 : 0
+              delayMs: hadModal ? 220 : 0
             })
             .then((res) => {
               if (!res.started && res.error) {
@@ -2863,36 +2862,8 @@ export default function App() {
     ]
   )
 
-  const bootSplashDismissedRef = useRef(false)
-  useEffect(() => {
-    scheduleBootSplashFailsafe(4000)
-  }, [])
-
-  const isStartupHydrating = Boolean(
-    appConfig?.currentVaultPath &&
-      startupHydratedVault !== appConfig.currentVaultPath &&
-      !activeNote &&
-      startupView.current !== 'home'
-  )
-
-  useEffect(() => {
-    if (bootSplashDismissedRef.current || !appConfig || isStartupHydrating) return
-    let raf2 = 0
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        if (bootSplashDismissedRef.current) return
-        bootSplashDismissedRef.current = true
-        dismissBootSplash(200)
-      })
-    })
-    return () => {
-      cancelAnimationFrame(raf1)
-      if (raf2) cancelAnimationFrame(raf2)
-    }
-  }, [appConfig, isStartupHydrating])
-
   if (!appConfig) {
-    return null
+    return <div className="h-full w-full bg-window" />
   }
 
   const isMac = appConfig.platform === 'darwin'
