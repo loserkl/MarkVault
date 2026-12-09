@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Camera,
   Check,
+  ClipboardPaste,
   Copy,
   Download,
   Eraser,
@@ -11,6 +12,7 @@ import {
   Trash2
 } from 'lucide-react'
 import { Button, IconButton, SegmentedControl, Switch } from '../../ui'
+import { imageUrlToBlob } from './imageUtils'
 import { SplitPane } from './SplitPane'
 import {
   downloadLocalFile,
@@ -102,6 +104,21 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
+  const pasteFromSystemClipboard = useCallback(async () => {
+    try {
+      const item = await window.api.readWorkbenchClipboard?.(true)
+      if (!item || item.kind !== 'image') {
+        tool.onToast('剪贴板中暂无图片', 'info')
+        return
+      }
+      const blob = imageUrlToBlob(item.value)
+      const file = new File([blob], `clipboard-${Date.now()}.png`, { type: blob.type || 'image/png' })
+      await addFiles([file])
+    } catch (err) {
+      setError(formatWorkbenchError(err, '读取剪贴板图片失败'))
+    }
+  }, [addFiles, tool])
+
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const files: File[] = []
@@ -111,13 +128,19 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
           if (f) files.push(f)
         }
       }
-      if (!files.length) return
-      event.preventDefault()
-      void addFiles(files)
+      if (files.length > 0) {
+        event.preventDefault()
+        void addFiles(files)
+        return
+      }
+      if (!event.clipboardData?.getData('text/plain')) {
+        event.preventDefault()
+        void pasteFromSystemClipboard()
+      }
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [addFiles])
+  }, [addFiles, pasteFromSystemClipboard])
 
   useEffect(() => {
     if (frames.length === 0) {
@@ -295,7 +318,17 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
   const copyStitchedImage = async () => {
     if (!output) return
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': output.blob })])
+      if (typeof window.api.writeWorkbenchImage === 'function') {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result))
+          reader.onerror = () => reject(new Error('图片编码失败'))
+          reader.readAsDataURL(output.blob)
+        })
+        await window.api.writeWorkbenchImage(dataUrl)
+      } else {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': output.blob })])
+      }
       setCopiedImg(true)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopiedImg(false), 1400)
@@ -344,6 +377,14 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
             onClick={() => inputRef.current?.click()}
           >
             添加图片
+          </Button>
+          <Button
+            size="xs"
+            variant="secondary"
+            icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => void pasteFromSystemClipboard()}
+          >
+            粘贴剪贴板
           </Button>
           <SegmentedControl<BgStyle>
             label="背景"

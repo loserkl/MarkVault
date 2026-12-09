@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Copy, Download, FileUp, Image as ImageIcon } from 'lucide-react'
+import { ClipboardPaste, Copy, Download, FileUp, Image as ImageIcon } from 'lucide-react'
 import { Button, SegmentedControl, Switch, TextField } from '../../ui'
+import { imageUrlToBlob } from './imageUtils'
 import {
   downloadLocalFile,
   formatByteCount,
@@ -76,17 +77,38 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
+  const pasteFromSystemClipboard = useCallback(async () => {
+    try {
+      const item = await window.api.readWorkbenchClipboard?.(true)
+      if (!item || item.kind !== 'image') {
+        tool.onToast('剪贴板中暂无图片', 'info')
+        return
+      }
+      const blob = imageUrlToBlob(item.value)
+      const file = new File([blob], `clipboard-${Date.now()}.png`, { type: blob.type || 'image/png' })
+      await loadFile(file)
+    } catch (err) {
+      setError(formatWorkbenchError(err, '读取剪贴板图片失败'))
+    }
+  }, [loadFile, tool])
+
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
       const item = Array.from(event.clipboardData?.items ?? []).find(entry => entry.type.startsWith('image/'))
       const file = item?.getAsFile()
-      if (!file) return
-      event.preventDefault()
-      void loadFile(file)
+      if (file) {
+        event.preventDefault()
+        void loadFile(file)
+        return
+      }
+      if (!event.clipboardData?.getData('text/plain')) {
+        event.preventDefault()
+        void pasteFromSystemClipboard()
+      }
     }
     window.addEventListener('paste', onPaste)
     return () => window.removeEventListener('paste', onPaste)
-  }, [loadFile])
+  }, [loadFile, pasteFromSystemClipboard])
 
   useEffect(() => {
     setRenderError('')
@@ -174,6 +196,26 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
     setError('')
   }
 
+  const copyImage = async () => {
+    if (!result) return
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(String(reader.result))
+        reader.onerror = () => reject(new Error('图片读取失败'))
+        reader.readAsDataURL(result.blob)
+      })
+      if (typeof window.api.writeWorkbenchImage === 'function') {
+        await window.api.writeWorkbenchImage(dataUrl)
+      } else {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': result.blob })])
+      }
+      tool.onToast('已复制图片到剪贴板', 'success')
+    } catch {
+      tool.onToast('复制图片失败', 'error')
+    }
+  }
+
   const copyBase64 = async () => {
     if (!result) return
     try {
@@ -217,6 +259,9 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
           }} />
           <Button size="xs" variant="primary" icon={<FileUp className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => inputRef.current?.click()}>
             选择图片
+          </Button>
+          <Button size="xs" variant="secondary" icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void pasteFromSystemClipboard()}>
+            粘贴剪贴板
           </Button>
           <Button size="xs" variant="plain" disabled={!source && !reading} onClick={reset}>清空</Button>
 
@@ -275,7 +320,10 @@ export default function ImageStudioTool(tool: WorkbenchToolProps) {
         <span role="status">{reading ? '正在读取图片…' : source && !renderError ? '正在生成预览…' : '支持选择、拖入或粘贴图片'}</span>
       )}
       actions={<>
-        <Button size="sm" disabled={!result} icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void copyBase64()}>
+        <Button size="sm" variant="secondary" disabled={!result} icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void copyImage()}>
+          复制图片
+        </Button>
+        <Button size="sm" variant="plain" disabled={!result} icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />} onClick={() => void copyBase64()}>
           复制 Base64
         </Button>
         <Button size="sm" variant="primary" disabled={!result}

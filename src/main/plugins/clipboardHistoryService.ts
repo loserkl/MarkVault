@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { clipboard, ClipboardItem, nativeImage } from 'electron'
+import { hasSystemClipboardImage, hashImageBuffer, readSystemClipboardImage } from './clipboardImageIO'
 
 export interface BackgroundClipboardEntry {
   id: string
@@ -26,26 +27,6 @@ const MAX_PERSIST_UNPINNED_IMAGES = 12
 const MAX_TEXT_CHARS = 250_000
 const MAX_IMAGE_BYTES = 2_500_000
 const POLL_INTERVAL_MS = 800
-
-const IMAGE_MIME_CANDIDATES = [
-  'image/png',
-  'image/jpeg',
-  'image/tiff',
-  'image/webp',
-  'image/bmp',
-  'image/gif'
-] as const
-
-const MAC_OS_IMAGE_FORMATS = [
-  'electron application/osclipboard;format="public.png"',
-  'electron application/osclipboard;format="public.tiff"',
-  'electron application/osclipboard;format="public.jpeg"',
-  'electron application/osclipboard;format="public.webp"',
-  'electron application/osclipboard;format="public.heic"',
-  'electron application/osclipboard;format="com.compuserve.gif"',
-  'electron application/osclipboard;format="Apple PNG pasteboard type"',
-  'electron application/osclipboard;format="NeXT TIFF v4.0 pasteboard type"'
-] as const
 
 const IMAGE_FILENAME_OR_URL_RE =
   /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
@@ -245,7 +226,7 @@ export class ClipboardHistoryService {
   }
 
   private hashBuffer(buf: Buffer): string {
-    return createHash('sha256').update('i:').update(buf).digest('hex')
+    return hashImageBuffer(buf)
   }
 
   private isSuppressed(fp: string): boolean {
@@ -253,69 +234,11 @@ export class ClipboardHistoryService {
   }
 
   private async hasClipboardImage(): Promise<boolean> {
-    for (const mime of IMAGE_MIME_CANDIDATES) {
-      try {
-        if (await clipboard.has(mime)) return true
-      } catch {
-        // ignore unsupported mime query
-      }
-    }
-    if (process.platform === 'darwin') {
-      for (const rawFmt of MAC_OS_IMAGE_FORMATS) {
-        try {
-          if (await clipboard.has(rawFmt)) return true
-        } catch {
-          // ignore
-        }
-      }
-    }
-    return false
+    return hasSystemClipboardImage()
   }
 
-  private getOrderedImageTypes(types: readonly string[]): string[] {
-    const score = (t: string): number => {
-      if (t === 'image/png') return 0
-      if (t === 'image/jpeg') return 1
-      if (t.startsWith('image/')) return 2
-      if (/public\.png|Apple PNG/i.test(t)) return 3
-      if (/public\.jpeg/i.test(t)) return 4
-      if (/public\.(?:tiff|webp|heic)|NeXT TIFF|com\.compuserve\.gif/i.test(t)) return 5
-      return -1
-    }
-    return types
-      .filter((t) => score(t) >= 0)
-      .sort((a, b) => score(a) - score(b))
-  }
-
-  private async readClipboardImage(
-    skipFingerprint?: string
-  ): Promise<
-    | { status: 'unchanged' }
-    | { status: 'image'; raw: Buffer; rawFp: string; img: Electron.NativeImage }
-    | { status: 'none' }
-  > {
-    const items = await clipboard.read()
-    for (const item of items) {
-      const candidateTypes = this.getOrderedImageTypes(item.types)
-      for (const mimeType of candidateTypes) {
-        try {
-          const blob = await item.getType(mimeType)
-          if (!(blob instanceof Blob) || blob.size === 0 || blob.size > 30 * 1024 * 1024) continue
-          const raw = Buffer.from(await blob.arrayBuffer())
-          const rawFp = this.hashBuffer(raw)
-          if (skipFingerprint && rawFp === skipFingerprint) {
-            return { status: 'unchanged' }
-          }
-          const img = nativeImage.createFromBuffer(raw)
-          if (!img.isEmpty()) {
-            return { status: 'image', raw, rawFp, img }
-          }
-        } catch {
-          // try next candidate format
-        }
-      }
-    }
-    return { status: 'none' }
+  private async readClipboardImage(skipFingerprint?: string) {
+    return readSystemClipboardImage(skipFingerprint)
   }
 
   private encodeImageForHistory(

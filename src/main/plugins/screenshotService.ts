@@ -31,6 +31,7 @@ import type {
   ScreenshotState,
   ThemeMode
 } from '../../shared/types'
+import { readSystemClipboardImage } from './clipboardImageIO'
 import {
   clampPinOpacity,
   clampPinPositionToArea,
@@ -1799,24 +1800,11 @@ export class ScreenshotService {
 
   async captureFromClipboard(): Promise<ScreenshotCaptureResult> {
     try {
-      const items = await clipboard.read()
-      let rawBuf: Buffer | null = null
-      for (const item of items) {
-        const imgType =
-          item.types.find((t) => t === 'image/png') ??
-          item.types.find((t) => t.startsWith('image/')) ??
-          item.types.find((t) => /public\.(?:png|tiff|jpeg)|Apple PNG|NeXT TIFF/i.test(t))
-        if (!imgType) continue
-        const payload = await item.getType(imgType)
-        if (payload instanceof Blob) {
-          rawBuf = Buffer.from(await payload.arrayBuffer())
-          break
-        }
-      }
-      if (!rawBuf || rawBuf.length === 0) {
+      const readRes = await readSystemClipboardImage()
+      if (readRes.status !== 'image') {
         return { error: '剪贴板中暂无图片（可先复制任意截图或图片）' }
       }
-      const img = nativeImage.createFromBuffer(rawBuf)
+      const img = readRes.img
       if (img.isEmpty()) {
         return { error: '剪贴板图片格式不受支持' }
       }

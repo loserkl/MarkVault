@@ -172,6 +172,20 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     svc2.stop()
   })
 
+  it('captures macOS WeChat/Snipaste/Finder images exposed only as text/uri-list local image file + TIFF', async () => {
+    const dir = makeTempDir()
+    const imgFile = path.join(dir, 'wechat-shot.png')
+    fs.writeFileSync(imgFile, Buffer.from('local-png-file-bytes'))
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockClipboardState.text = ''
+    mockClipboardState.mimes.set('text/uri-list', Buffer.from(`file://${imgFile}\r\n`, 'utf8'))
+
+    const captured = await svc.captureNow()
+    expect(captured?.kind).toBe('image')
+    expect(captured?.value.startsWith('data:image/png;base64,')).toBe(true)
+    svc.stop()
+  })
+
   it('writes image and text items cleanly via copyItem without creating duplicates', async () => {
     const dir = makeTempDir()
     const svc = new ClipboardHistoryService(dir, () => {})

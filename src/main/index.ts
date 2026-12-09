@@ -83,6 +83,7 @@ import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
+import { readSystemClipboardImage } from './plugins/clipboardImageIO'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -4794,7 +4795,13 @@ function registerIpcHandlers(): void {
     cancelWorkbenchJob(e.sender.id)
   })
   handle('workbench:read-clipboard', async (e, imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => {
-    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.ocr-tool', 'builtin.qr-tool'])
+    requireWorkbench(e.sender, [
+      'builtin.clipboard-history',
+      'builtin.ocr-tool',
+      'builtin.qr-tool',
+      'builtin.image-studio',
+      'builtin.image-stitch'
+    ])
     if (!imageOnly) {
       const text = await clipboard.readText()
       if (text && text.length <= 250_000) {
@@ -4802,23 +4809,11 @@ function registerIpcHandlers(): void {
         return fingerprint === previousFingerprint ? null : { kind: 'text', value: text, fingerprint }
       }
     }
-    let image: Electron.NativeImage | undefined
-    let fingerprint: string | undefined
-    for (const item of await clipboard.read()) {
-      const type =
-        item.types.find((value) => value === 'image/png') ??
-        item.types.find((value) => value.startsWith('image/')) ??
-        item.types.find((value) => /public\.(?:png|tiff|jpeg)|Apple PNG|NeXT TIFF/i.test(value))
-      if (!type) continue
-      const blob = await item.getType(type)
-      if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
-      const raw = Buffer.from(await blob.arrayBuffer())
-      fingerprint = createHash('sha256').update('image').update(raw).digest('hex')
-      if (fingerprint === previousFingerprint) return null
-      image = nativeImage.createFromBuffer(raw)
-      if (!image.isEmpty()) break
-    }
-    if (!image || image.isEmpty()) return null
+    const readRes = await readSystemClipboardImage(previousFingerprint)
+    if (readRes.status !== 'image') return null
+    let image = readRes.img
+    const fingerprint = readRes.rawFp
+    if (image.isEmpty()) return null
     const size = image.getSize()
     const maxDimension = imageOnly ? 3200 : 1800
     if (Math.max(size.width, size.height) > maxDimension) {
