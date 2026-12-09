@@ -410,13 +410,6 @@ function computeStandalonePluginBounds(pluginId: string) {
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
   const wa = display.workArea
-  if (pluginId === 'builtin.clipboard-history') {
-    const width = Math.min(540, Math.max(420, wa.width - 48))
-    const height = Math.min(620, Math.max(400, wa.height - 48))
-    const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - width - 16, Math.round(cursor.x - width * 0.35)))
-    const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
-    return { x, y, width, height, minWidth: 420, minHeight: 400 }
-  }
   const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
   const preferredW =
     pluginId === 'builtin.sql-escape' ||
@@ -490,18 +483,8 @@ function showStandalonePluginWindowOnActiveSpace(
     const currentBounds = entry.win.getBounds()
     const currentDisplay = screen.getDisplayMatching(currentBounds)
     const workArea = targetDisplay.workArea
-    if (entry.pluginId === 'builtin.clipboard-history' && entry.openedFromBackground && !entry.pinned) {
-      // Win+V ergonomics: pop open right near the user's cursor, clamped safely inside workArea
-      const width = Math.min(currentBounds.width, workArea.width - 32)
-      const height = Math.min(currentBounds.height, workArea.height - 32)
-      const x = Math.max(workArea.x + 16, Math.min(workArea.x + workArea.width - width - 16, Math.round(cursor.x - width * 0.35)))
-      const y = Math.max(workArea.y + 16, Math.min(workArea.y + workArea.height - height - 16, Math.round(cursor.y + 18)))
-      entry.win.setBounds({ x, y, width, height }, false)
-    } else if (
-      currentDisplay.id !== targetDisplay.id ||
-      currentBounds.width > workArea.width ||
-      currentBounds.height > workArea.height
-    ) {
+    if (currentDisplay.id !== targetDisplay.id ||
+        currentBounds.width > workArea.width || currentBounds.height > workArea.height) {
       const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(workArea, currentBounds, STANDALONE_PLUGIN_MIN_SIZE, 48)
       entry.win.setMinimumSize(minWidth, minHeight)
       entry.win.setBounds(bounds, false)
@@ -1003,10 +986,6 @@ function openStandalonePluginWindow(
   }
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
-  if (pluginId === 'builtin.clipboard-history') {
-    // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
-    void clipboardHistoryService?.captureNow()
-  }
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
 
   const existing = standalonePluginWindows.get(pluginId)
@@ -1893,12 +1872,7 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
   } else if (id === 'openDevToolbox') {
     openStandalonePluginWindow('builtin.dev-toolbox')
   } else if (id === 'openClipboardHistory') {
-    const existing = standalonePluginWindows.get('builtin.clipboard-history')
-    if (existing && !existing.hidden && !existing.win.isDestroyed() && existing.win.isVisible() && existing.win.isFocused()) {
-      hideStandalonePluginWindow(existing)
-    } else {
-      openStandalonePluginWindow('builtin.clipboard-history')
-    }
+    openStandalonePluginWindow('builtin.clipboard-history')
   }
 }
 

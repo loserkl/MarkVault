@@ -130,10 +130,10 @@ export function parseCurlCommand(raw: string): {
   headerRows: Array<{ key: string; value: string }>
   body: string
 } | null {
-  const trimmed = raw.trim().replace(/^\$\s+/, '')
-  if (!/^curl(?:\.exe)?\b/i.test(trimmed)) return null
+  const trimmed = raw.trim()
+  if (!/^curl\b/i.test(trimmed)) return null
   const tokens = tokenizeShellArgs(trimmed)
-  if (!tokens.length || !/^curl(?:\.exe)?$/i.test(tokens[0])) return null
+  if (!tokens.length || tokens[0].toLowerCase() !== 'curl') return null
   let method = ''
   let url = ''
   const headerRows: Array<{ key: string; value: string }> = []

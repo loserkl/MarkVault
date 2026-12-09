@@ -473,13 +473,11 @@ export const StandalonePluginHost: React.FC = () => {
       standalone: true,
       pinned,
       maximized,
-      visible: windowVisible,
-      revealSeq,
       onTogglePin: handleTogglePin,
       onToggleMaximize: handleToggleMaximize,
       onCloseWindow: handleCloseWindow
     }),
-    [pinned, maximized, windowVisible, revealSeq, handleTogglePin, handleToggleMaximize, handleCloseWindow]
+    [pinned, maximized, handleTogglePin, handleToggleMaximize, handleCloseWindow]
   )
 
   const activeCustomRecord = useMemo(

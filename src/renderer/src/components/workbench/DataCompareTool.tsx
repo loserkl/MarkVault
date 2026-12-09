@@ -144,11 +144,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       const newRecs = asDataRows(unwrapTabularRecords(rawNew))
       const effectiveKey = useRowIndex
         ? '__row_index__'
-        : commonColumns.length > 0
-          ? commonColumns.includes(keyColumn)
-            ? keyColumn
-            : commonColumns[0]
-          : keyColumn.trim() || 'id'
+        : keyColumn.trim() || commonColumns[0] || 'id'
       const result = compareDataRows(
         normalizeForCompare(oldRecs),
         normalizeForCompare(newRecs),
@@ -677,14 +673,6 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
           </table>
         ) : (
           <div className="space-y-2">
-            {filteredRows.length > 200 && (
-              <div className="rounded-lg border border-warning/30 bg-warning-soft/50 px-3 py-1.5 text-caption text-warning flex items-center justify-between gap-2">
-                <span>当前命中 {filteredRows.length.toLocaleString()} 条，卡片模式仅展示前 200 条以保持流畅</span>
-                <Button size="xs" variant="secondary" onClick={() => setViewMode('table')}>
-                  切换明细表格
-                </Button>
-              </div>
-            )}
             {filteredRows.slice(0, 200).map((row) => {
               const badge =
                 row.kind === 'added'

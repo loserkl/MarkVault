@@ -197,12 +197,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         const activeCols = parsedBatchColumns.length
           ? parsedBatchColumns.filter((c) => !excludedCols.has(c))
           : undefined
-        const effectiveKey =
-          parsedBatchColumns.length > 0
-            ? parsedBatchColumns.includes(keyCol)
-              ? keyCol
-              : parsedBatchColumns[0]
-            : keyCol || 'id'
+        const effectiveKey = keyCol || parsedBatchColumns[0] || 'id'
         setOutput(
           generateSql(records, table, effectiveKey, operation, dialect, {
             columns: activeCols,

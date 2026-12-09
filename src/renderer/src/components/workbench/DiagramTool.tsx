@@ -199,7 +199,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         })
     }, delay)
     return () => window.clearTimeout(timer)
-  }, [source, manualTick, auto, dark, renderOptions])
+  }, [auto ? source : manualTick, auto, dark, renderOptions])
 
   useEffect(() => {
     if (!svg) {
@@ -287,24 +287,6 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   const lineCount = useMemo(() => source.split('\n').length, [source])
   const markdownBlock = source.trim() ? '```mermaid\n' + source.trim() + '\n```' : ''
 
-  const gutterRef = useRef<HTMLDivElement | null>(null)
-  const canvasWrapRef = useRef<HTMLDivElement | null>(null)
-
-  // Attach native non-passive wheel listener so ⌘/Ctrl+wheel zooms smoothly without passive warnings
-  useEffect(() => {
-    const el = canvasWrapRef.current
-    if (!el) return
-    const onWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.metaKey) {
-        e.preventDefault()
-        const delta = e.deltaY < 0 ? 0.14 : -0.14
-        setZoom((z) => Math.max(0.25, Math.min(4, Math.round((z + delta) * 100) / 100)))
-      }
-    }
-    el.addEventListener('wheel', onWheel, { passive: false })
-    return () => el.removeEventListener('wheel', onWheel)
-  }, [])
-
   const leftEditorPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
       <PaneHeader
@@ -331,9 +313,8 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       />
       <div className="flex-1 min-h-0 flex overflow-hidden bg-[var(--mv-code-card-bg)]">
         <div
-          ref={gutterRef}
           aria-hidden="true"
-          className="w-9 shrink-0 py-3 pr-2 text-right font-mono text-footnote leading-[22px] text-tertiary/60 border-r border-separator/50 select-none overflow-hidden tabular-nums"
+          className="w-9 shrink-0 py-2.5 pr-2 text-right font-mono text-caption leading-relaxed text-tertiary/60 border-r border-separator/50 select-none overflow-hidden tabular-nums"
         >
           {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
             <div key={i}>{i + 1}</div>
@@ -346,9 +327,6 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           className={workbenchFlushEditorClass}
           value={source}
           onChange={(e) => setSource(e.target.value)}
-          onScroll={(e) => {
-            if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop
-          }}
           onKeyDown={(e) => {
             if (e.key === 'Tab') {
               e.preventDefault()
@@ -392,10 +370,16 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       />
 
       <div
-        ref={canvasWrapRef}
         className={`flex-1 min-h-0 relative overflow-hidden bg-subtle/40 select-none ${
           panning ? 'cursor-grabbing' : 'cursor-grab'
         }`}
+        onWheel={(e) => {
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault()
+            const delta = e.deltaY < 0 ? 0.14 : -0.14
+            setZoom((z) => Math.max(0.25, Math.min(4, Math.round((z + delta) * 100) / 100)))
+          }
+        }}
         onPointerDown={(e) => {
           if (e.button !== 0) return
           e.currentTarget.setPointerCapture(e.pointerId)

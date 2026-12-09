@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Copy, FilePlus2, FileText, X } from 'lucide-react'
+import React, { useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronDown, Copy, FilePlus2, FileText } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import hljs from '@shared/hljsCore'
-import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
+import { Button, MenuItem, PluginSheet, PortalMenu } from '../../ui'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
 
 export interface WorkbenchToolProps {
@@ -32,7 +32,6 @@ export function WorkbenchLayout({
   toolbar,
   statusBar,
   flush = false,
-  preventEscInEditable = true,
   children,
   actions
 }: {
@@ -50,7 +49,6 @@ export function WorkbenchLayout({
   toolbar?: ReactNode
   statusBar?: ReactNode
   flush?: boolean
-  preventEscInEditable?: boolean
   children: ReactNode
   actions?: ReactNode
 }) {
@@ -61,7 +59,7 @@ export function WorkbenchLayout({
       title={title}
       subtitle={subtitle}
       icon={icon}
-      preventEscInEditable={preventEscInEditable}
+      preventEscInEditable
       onPrimary={onPrimary}
       onFind={onFind}
       onClose={onClose}
@@ -79,7 +77,7 @@ export function WorkbenchLayout({
       }
     >
       {toolbar && (
-        <div className="shrink-0 border-b border-separator/80 bg-list/50 dark:bg-sidebar/40 px-3.5 py-2 flex flex-wrap items-center gap-2">
+        <div className="shrink-0 border-b border-separator bg-list/60 dark:bg-sidebar/50 px-3.5 py-2 flex flex-wrap items-center gap-2">
           {toolbar}
         </div>
       )}
@@ -91,7 +89,7 @@ export function WorkbenchLayout({
         </div>
       )}
       {(actions || statusBar) && (
-        <div className="shrink-0 min-h-[40px] border-t border-separator/80 bg-window px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div className="shrink-0 min-h-[42px] border-t border-separator bg-window px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums">
             {statusBar}
           </div>
@@ -109,7 +107,7 @@ export const PaneHeader: React.FC<{
   className?: string
 }> = ({ title, badge, actions, className = '' }) => (
   <div
-    className={`h-[34px] shrink-0 px-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/40 flex items-center justify-between gap-2 ${className}`}
+    className={`h-9 shrink-0 px-3 border-b border-separator/70 bg-list/40 dark:bg-sidebar/40 flex items-center justify-between gap-2 ${className}`}
   >
     <div className="flex items-center gap-2 min-w-0 text-caption font-semibold text-secondary">
       <span className="truncate">{title}</span>
@@ -281,10 +279,6 @@ export function TextResultActions({
   const [copied, setCopied] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
-  const timerRef = useRef<number | null>(null)
-  useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-  }, [])
   const blocked = disabled || !text
   const noNoteTip = !tool.hasActiveNote ? '请先在主窗口打开笔记仓库' : undefined
 
@@ -293,8 +287,7 @@ export function TextResultActions({
       () => {
         setCopied(true)
         tool.onToast('已复制到剪贴板', 'success')
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-        timerRef.current = window.setTimeout(() => setCopied(false), 1400)
+        window.setTimeout(() => setCopied(false), 1400)
       },
       () => tool.onToast('复制失败', 'error')
     )
@@ -397,91 +390,4 @@ export function downloadLocalFile(data: Blob, fileName: string) {
   link.click()
   link.remove()
   window.setTimeout(() => URL.revokeObjectURL(url), 15_000)
-}
-
-/** Shared temporary checkmark copy feedback hook with automatic unmount cleanup */
-export function useCopyFeedback(onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
-  const timerRef = useRef<number | null>(null)
-
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    },
-    []
-  )
-
-  const copyText = useCallback(
-    async (text: string, key = 'default', toastMsg = '已复制到剪贴板') => {
-      try {
-        await navigator.clipboard.writeText(text)
-        setCopiedKey(key)
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-        timerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
-        if (toastMsg) onToast?.(toastMsg, 'success')
-        return true
-      } catch {
-        onToast?.('复制失败，请检查剪贴板权限', 'error')
-        return false
-      }
-    },
-    [onToast]
-  )
-
-  return { copiedKey, copyText }
-}
-
-/** Dismissible inline alert banner used across workbench tools */
-export function WorkbenchErrorBanner({
-  error,
-  onDismiss
-}: {
-  error: string
-  onDismiss: () => void
-}) {
-  if (!error) return null
-  return (
-    <div
-      role="alert"
-      className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20 flex items-center justify-between gap-2"
-    >
-      <span className="min-w-0 break-words">{error}</span>
-      <IconButton size="xs" label="关闭错误提示" onClick={onDismiss}>
-        <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-      </IconButton>
-    </div>
-  )
-}
-
-/** Shared Tab / Shift+Tab 2-space indentation handler for plain <textarea> code editors */
-export function handleCodeEditorKeyDown(
-  e: React.KeyboardEvent<HTMLTextAreaElement>,
-  value: string,
-  onChange: (next: string) => void
-) {
-  if (e.key !== 'Tab' || e.metaKey || e.ctrlKey || e.altKey) return
-  e.preventDefault()
-  const el = e.currentTarget
-  const start = el.selectionStart
-  const end = el.selectionEnd
-  if (e.shiftKey) {
-    const lineStart = value.lastIndexOf('\n', start - 1) + 1
-    const prefix = value.slice(lineStart, lineStart + 2)
-    const remove = prefix === '  ' ? 2 : prefix.startsWith(' ') || prefix.startsWith('\t') ? 1 : 0
-    if (remove > 0) {
-      const next = value.slice(0, lineStart) + value.slice(lineStart + remove)
-      onChange(next)
-      requestAnimationFrame(() => {
-        el.selectionStart = Math.max(lineStart, start - remove)
-        el.selectionEnd = Math.max(lineStart, end - remove)
-      })
-    }
-    return
-  }
-  const next = `${value.slice(0, start)}  ${value.slice(end)}`
-  onChange(next)
-  requestAnimationFrame(() => {
-    el.selectionStart = start + 2
-    el.selectionEnd = start + 2
-  })
 }

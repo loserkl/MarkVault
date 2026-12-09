@@ -303,7 +303,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                         <div key={tag.id} className="flex items-center gap-1 px-1 py-0.5">
                           <input
                             autoFocus
-                            data-escape-local="true"
                             value={renameTagText}
                             onChange={(e) => setRenameTagText(e.target.value)}
                             onKeyDown={(e) => {
@@ -343,7 +342,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                       >
                         <button
                           type="button"
-                          role="menuitem"
                           data-composite-row
                           onClick={() => {
                             onSelectNav(

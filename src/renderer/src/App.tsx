@@ -3335,9 +3335,7 @@ export default function App() {
                 setSelection({ type: 'tree' })
               }
               setFilterText('')
-              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id)).then(() => {
-                handleFocusEditor()
-              })
+              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id))
             }}
           />
         </Suspense>

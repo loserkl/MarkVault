@@ -1,7 +1,6 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Braces,
-  Check,
   Clipboard,
   Code2,
   Copy,
@@ -105,8 +104,8 @@ function smartKindIcon(kind: SmartKind): React.ReactNode {
   }
 }
 
-function formatRelativeTime(ts: number, now: number): string {
-  const diff = Math.max(0, Math.floor((now - ts) / 1000))
+function formatRelativeTime(ts: number): string {
+  const diff = Math.max(0, Math.floor((Date.now() - ts) / 1000))
   if (diff < 15) return '刚刚'
   if (diff < 60) return `${diff} 秒前`
   if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
@@ -117,12 +116,9 @@ function formatRelativeTime(ts: number, now: number): string {
 export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const standaloneCtx = useContext(StandalonePluginContext)
   const isStandalone = Boolean(standaloneCtx?.standalone)
-  const revealSeq = standaloneCtx?.revealSeq ?? 0
 
   const [monitoring, setMonitoring] = useState(true)
   const [items, setItems] = useState<BackgroundClipboardEntry[]>([])
-  const [nowTick, setNowTick] = useState(() => Date.now())
-  const [copiedId, setCopiedId] = useState<string | null>(null)
   const [viewStyle, setViewStyle] = useState<ViewStyle>(() => {
     try {
       const saved = localStorage.getItem(VIEW_STYLE_KEY) as ViewStyle | null
@@ -148,31 +144,6 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [error, setError] = useState('')
 
   const searchRef = useRef<HTMLInputElement>(null)
-  const listContainerRef = useRef<HTMLDivElement>(null)
-  const copyFlashTimerRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    return () => {
-      if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
-    }
-  }, [])
-
-  // On every standalone reveal (e.g. pressing ⌥⇧C again from reuse pool), reset search so
-  // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search.
-  useEffect(() => {
-    if (revealSeq === 0) return
-    setQuery('')
-    setFilterMode('all')
-    setNowTick(Date.now())
-    setCopiedId(null)
-    if (items[0]) {
-      setChosenId(items[0].id)
-      setDraft(items[0].kind === 'text' ? items[0].value : '')
-    }
-    requestAnimationFrame(() => {
-      searchRef.current?.focus()
-    })
-  }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     try {
@@ -210,6 +181,19 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
+  const selected = useMemo(
+    () => items.find((item) => item.id === chosenId) ?? null,
+    [items, chosenId]
+  )
+  const selectedSmartKind = useMemo(() => (selected ? classifyItem(selected) : null), [selected])
+
+  const selectEntry = useCallback((item: BackgroundClipboardEntry | null) => {
+    setChosenId(item?.id ?? null)
+    setDraft(item?.kind === 'text' ? item.value : '')
+    setImgZoom100(false)
+    setError('')
+  }, [])
+
   const classified = useMemo(
     () => items.map((item) => ({ item, smartKind: classifyItem(item) })),
     [items]
@@ -231,53 +215,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     })
   }, [classified, filterMode, query])
 
-  // Always derive active selection from `visible` so typing a filter and pressing Enter NEVER copies a hidden item
-  const selected = useMemo(() => {
-    const inVisible = visible.find((v) => v.item.id === chosenId)?.item
-    return inVisible ?? visible[0]?.item ?? null
-  }, [visible, chosenId])
-  const effectiveChosenId = selected?.id ?? null
-  const selectedSmartKind = useMemo(() => (selected ? classifyItem(selected) : null), [selected])
-
-  const selectEntry = useCallback((item: BackgroundClipboardEntry | null) => {
-    setChosenId(item?.id ?? null)
-    setDraft(item?.kind === 'text' ? item.value : '')
-    setImgZoom100(false)
-    setError('')
-  }, [])
-
-  // Keep draft synced when filtering auto-switches active visible selection
-  useEffect(() => {
-    if (selected && selected.id !== chosenId) {
-      setChosenId(selected.id)
-      setDraft(selected.kind === 'text' ? selected.value : '')
-    }
-  }, [selected, chosenId])
-
   const copyEntry = useCallback(
     async (item: BackgroundClipboardEntry, overrideText?: string, forceKeepOpen = false) => {
       try {
         const shouldClose = !forceKeepOpen && autoCloseOnCopy && isStandalone
-        setCopiedId(item.id)
-        if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
-        if (shouldClose) {
-          // Write clipboard immediately, flash green checkmark ~85ms so user feels crisp confirmation, then auto-hide
-          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
-          if (!ok) throw new Error('写入剪贴板失败')
-          setError('')
-          copyFlashTimerRef.current = window.setTimeout(() => {
-            setCopiedId(null)
-            void window.api.closePluginWindow()
-          }, 85)
-          return
-        }
-        const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
+        const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, shouldClose)
         if (!ok) throw new Error('写入剪贴板失败')
         setError('')
-        tool.onToast('已复制到剪贴板，按 ⌘V 即可粘贴', 'success')
-        copyFlashTimerRef.current = window.setTimeout(() => setCopiedId(null), 1200)
+        if (!shouldClose) {
+          tool.onToast('已复制到剪贴板，按 ⌘V 即可粘贴', 'success')
+        }
       } catch (err) {
-        setCopiedId(null)
         setError(formatWorkbenchError(err, '复制失败'))
       }
     },
@@ -368,20 +316,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (!visible.length) return
         e.preventDefault()
-        const curIdx = visible.findIndex((v) => v.item.id === effectiveChosenId)
+        const curIdx = visible.findIndex((v) => v.item.id === chosenId)
         const nextIdx =
           curIdx < 0
             ? 0
             : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length
-        const nextItem = visible[nextIdx].item
-        selectEntry(nextItem)
-        requestAnimationFrame(() => {
-          listContainerRef.current
-            ?.querySelector<HTMLElement>(`[data-clip-id="${CSS.escape(nextItem.id)}"]`)
-            ?.scrollIntoView({ block: 'nearest' })
-        })
+        selectEntry(visible[nextIdx].item)
       } else if (e.key === 'Enter' && selected) {
-        if (target?.closest('button, a, select')) return
         e.preventDefault()
         if (e.shiftKey && selected.kind === 'text' && tool.hasActiveNote) {
           tool.onInsertToNote(draft || selected.value)
@@ -392,7 +333,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool])
+  }, [visible, chosenId, selected, draft, selectEntry, copyEntry, tool])
 
   const applyTransform = (fn: (text: string) => string, label: string) => {
     if (!selected || selected.kind !== 'text') return
@@ -437,7 +378,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   )
 
   const renderCardList = (clickCopiesImmediately: boolean) => (
-    <div ref={listContainerRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
+    <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
       {visible.length === 0 ? (
         <div className="py-16 px-4 text-center text-caption text-tertiary space-y-2">
           <Clipboard className="w-7 h-7 mx-auto opacity-35" strokeWidth={1.75} />
@@ -448,12 +389,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         </div>
       ) : (
         visible.map(({ item, smartKind }, index) => {
-          const active = effectiveChosenId === item.id
-          const justCopied = copiedId === item.id
+          const active = chosenId === item.id
           return (
             <div
               key={item.id}
-              data-clip-id={item.id}
               data-composite-row
               onClick={() => {
                 selectEntry(item)
@@ -465,11 +404,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 if (!clickCopiesImmediately) void copyEntry(item)
               }}
               className={`group rounded-xl p-2.5 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] flex items-start gap-2.5 ${
-                justCopied
-                  ? 'border-success bg-success-soft/80 shadow-card'
-                  : active
-                    ? 'border-accent bg-accent-soft/60 shadow-card'
-                    : 'border-separator/70 bg-elevated/50 hover:border-accent/50 hover:bg-hover/60'
+                active
+                  ? 'border-accent bg-accent-soft/60 shadow-card'
+                  : 'border-separator/70 bg-elevated/50 hover:border-accent/50 hover:bg-hover/60'
               }`}
             >
               {item.kind === 'image' ? (
@@ -502,13 +439,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                   )}
                   <span>{smartKindLabel(smartKind)}</span>
                   <span>·</span>
-                  <span>{formatRelativeTime(item.savedAt, nowTick)}</span>
-                  {justCopied && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-success text-on-ink font-medium">
-                      <Check className="w-3 h-3" strokeWidth={2} />
-                      已复制
-                    </span>
-                  )}
+                  <span>{formatRelativeTime(item.savedAt)}</span>
                   {item.kind === 'text' && (
                     <>
                       <span>·</span>
@@ -524,21 +455,17 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               </div>
 
               <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
-                  <IconButton
-                    size="xs"
-                    label="复制"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      selectEntry(item)
-                      void copyEntry(item)
-                    }}
-                  >
-                    {justCopied ? (
-                      <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
-                    )}
-                  </IconButton>
+                <IconButton
+                  size="xs"
+                  label="复制"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    selectEntry(item)
+                    void copyEntry(item)
+                  }}
+                >
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
                 <IconButton
                   size="xs"
                   active={item.pinned}
@@ -685,9 +612,8 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     <WorkbenchLayout
       {...tool}
       flush
-      preventEscInEditable={viewStyle === 'split'}
       title="剪贴板历史"
-      subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 全局快捷键 ⌥⇧C 随时呼出'}
+      subtitle="后台自动记录 · 全局快捷键 ⌥⇧C / Alt+Shift+C 随时呼出"
       icon={<Clipboard className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
@@ -747,50 +673,44 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         </div>
       }
       statusBar={
-        isStandalone && viewStyle === 'winv' ? undefined : (
+        <>
           <span>
             {viewStyle === 'winv'
               ? '单击卡片 / Enter / ⌘1–9 即刻复制并回到原应用'
               : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
           </span>
-        )
+        </>
       }
       actions={
-        isStandalone && viewStyle === 'winv' ? undefined : (
-          <>
-            {tool.hasActiveNote && (
-              <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={selected?.kind !== 'text' || !draft}
-                  icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => tool.onInsertToNote(draft)}
-                >
-                  插入笔记
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={selected?.kind !== 'text' || !draft}
-                  icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => tool.onCreateNoteWithText('剪贴板摘录', draft)}
-                >
-                  另存笔记
-                </Button>
-              </>
-            )}
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!selected || (selected.kind === 'text' && !draft)}
-              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
-            >
-              {selected?.kind === 'image' ? '复制图片' : '复制'}
-            </Button>
-          </>
-        )
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selected?.kind !== 'text' || !draft || !tool.hasActiveNote}
+            icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => tool.onInsertToNote(draft)}
+          >
+            插入笔记
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={selected?.kind !== 'text' || !draft || !tool.hasActiveNote}
+            icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => tool.onCreateNoteWithText('剪贴板摘录', draft)}
+          >
+            另存笔记
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!selected || (selected.kind === 'text' && !draft)}
+            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
+          >
+            {selected?.kind === 'image' ? '复制图片' : '复制'}
+          </Button>
+        </>
       }
     >
       {error && (

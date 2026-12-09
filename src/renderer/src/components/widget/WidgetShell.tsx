@@ -239,43 +239,17 @@ export function WidgetShell() {
     }
   }, [toast])
 
-  const [launchingAction, setLaunchingAction] = useState<string | null>(null)
+  const handleQuickNewNoteInMain = useCallback(() => {
+    void run('新建笔记', () => window.api.triggerGlobalShortcut('newNote'))
+  }, [run])
 
-  const handleQuickNewNoteInMain = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('newNote')
-    try {
-      await run('新建笔记', () => window.api.triggerGlobalShortcut('newNote'))
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, run])
+  const handleOpenJsonPlugin = useCallback(() => {
+    void run('打开 JSON 工具', () => window.api.openPluginWindow('builtin.json-workbench'))
+  }, [run])
 
-  const handleOpenJsonPlugin = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('json')
-    try {
-      const opened = await window.api.openPluginWindow('builtin.json-workbench')
-      if (!opened) toast({ kind: 'error', message: '无法打开 JSON 工具，请检查插件是否已启用' })
-    } catch (err) {
-      toast({ kind: 'error', message: err instanceof Error ? err.message : '打开 JSON 工具失败' })
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, toast])
-
-  const handleOpenDedupePlugin = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('dedupe')
-    try {
-      const opened = await window.api.openPluginWindow('builtin.sql-escape')
-      if (!opened) toast({ kind: 'error', message: '无法打开去重工具，请检查插件是否已启用' })
-    } catch (err) {
-      toast({ kind: 'error', message: err instanceof Error ? err.message : '打开去重工具失败' })
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, toast])
+  const handleOpenDedupePlugin = useCallback(() => {
+    void run('打开去重工具', () => window.api.openPluginWindow('builtin.sql-escape'))
+  }, [run])
 
   const due = useMemo(() => reminders.reduce(
     (count, item) => count + Number(!item.isDone && item.remindAt !== null && item.remindAt <= now), 0
@@ -295,7 +269,7 @@ export function WidgetShell() {
         <WidgetMiniBar controller={controller} due={due} onQuickAdd={quickAddFromMini} onCapture={handleQuickCapture} />
       ) : (
         <>
-          <header className="titlebar-drag h-[46px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
+          <header className="titlebar-drag h-[50px] shrink-0 flex items-center gap-2 px-3 border-b border-separator bg-chrome">
             <div className="min-w-0 flex-1">
               <h1 className="text-body font-semibold truncate">桌面小工具</h1>
               <p className="text-caption text-tertiary truncate">{date}</p>
@@ -335,60 +309,57 @@ export function WidgetShell() {
             <div
               role="toolbar"
               aria-label="常用快捷操作"
-              className="grid shrink-0 grid-cols-5 items-center gap-1 border-b border-separator/80 bg-list/70 px-2 py-1.5"
+              className="grid h-8 shrink-0 grid-cols-5 items-center gap-0.5 border-b border-separator bg-subtle px-1.5"
             >
               <Button
                 variant="plain"
                 size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                title="区域截图与标注"
+                className="min-w-0 !px-1"
+                title="立即区域截图（支持标注与贴屏）"
+                icon={<Icon as={Camera} size="sm" />}
                 onClick={() => void handleQuickCapture()}
               >
-                <Icon as={Camera} size="sm" className="text-accent" />
-                <span className="truncate text-caption leading-none">截图</span>
+                <span className="truncate">截图</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                title="剪贴板图片贴屏"
+                className="min-w-0 !px-1"
+                title="剪贴板图片直接贴屏"
+                icon={<Icon as={ClipboardPaste} size="sm" />}
                 onClick={() => void handleQuickPinClipboard()}
               >
-                <Icon as={ClipboardPaste} size="sm" className="text-warning" />
-                <span className="truncate text-caption leading-none">贴屏</span>
+                <span className="truncate">贴屏</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'newNote'}
-                title="快速新建笔记"
-                onClick={() => void handleQuickNewNoteInMain()}
+                className="min-w-0 !px-1"
+                title="唤起主窗口快速新建笔记"
+                icon={<Icon as={FilePlus2} size="sm" />}
+                onClick={handleQuickNewNoteInMain}
               >
-                <Icon as={FilePlus2} size="sm" className="text-success" />
-                <span className="truncate text-caption leading-none">新笔记</span>
+                <span className="truncate">新笔记</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'json'}
-                title="JSON 格式化与数组去重"
-                onClick={() => void handleOpenJsonPlugin()}
+                className="min-w-0 !px-1"
+                title="打开 JSON 工具（格式化、修复、节点树与数组去重）"
+                icon={<Icon as={Braces} size="sm" />}
+                onClick={handleOpenJsonPlugin}
               >
-                <Icon as={Braces} size="sm" className="text-accent" />
-                <span className="truncate text-caption leading-none">JSON</span>
+                <span className="truncate">JSON</span>
               </Button>
               <Button
                 variant="plain"
                 size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'dedupe'}
-                title="列表去重与 SQL 转义"
-                onClick={() => void handleOpenDedupePlugin()}
+                className="min-w-0 !px-1"
+                title="打开去重 / SQL IN 批量转义工具"
+                icon={<Icon as={ListFilter} size="sm" />}
+                onClick={handleOpenDedupePlugin}
               >
-                <Icon as={ListFilter} size="sm" className="text-important" />
-                <span className="truncate text-caption leading-none">去重</span>
+                <span className="truncate">去重</span>
               </Button>
             </div>
           )}
@@ -407,41 +378,35 @@ export function WidgetShell() {
             />
           ) : (
             <>
-              <div className="shrink-0 px-3 pt-2.5 pb-1">
-                <div
-                  role="tablist"
-                  aria-label="小工具页签"
-                  className="grid grid-cols-3 gap-0.5 rounded-lg bg-subtle/80 p-0.5 border border-separator/50"
-                >
-                  {tabs.map((item, index) => (
-                    <button
-                      key={item.value}
-                      type="button"
-                      role="tab"
-                      aria-selected={tab === item.value}
-                      aria-label={item.label}
-                      id={`widget-tab-${item.value}`}
-                      aria-controls="widget-tab-panel"
-                      tabIndex={tab === item.value ? 0 : -1}
-                      onClick={() => chooseTab(item.value)}
-                      onKeyDown={(event) => {
-                        const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-                        if (!step) return
-                        event.preventDefault()
-                        const next = (index + step + tabs.length) % tabs.length
-                        chooseTab(tabs[next].value)
-                        event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
-                      }}
-                      className="mv-widget-tab mv-keyboard-focus flex min-w-0 h-7 items-center justify-center gap-1.5 rounded-md text-footnote font-medium"
-                    >
-                      <Icon as={item.icon} size="sm" />
-                      <span className="truncate tabular-nums">
-                        {item.value === 'focus' ? <FocusTabLabel focus={focus} paused={controller.paused} state={state} /> : item.label}
-                      </span>
-                      {item.value === 'tasks' && due > 0 && <span className="text-caption text-danger tabular-nums font-semibold">{due}</span>}
-                    </button>
-                  ))}
-                </div>
+              <div role="tablist" aria-label="小工具页签" className="flex shrink-0 border-b border-separator px-3 gap-3">
+                {tabs.map((item, index) => (
+                  <button
+                    key={item.value}
+                    type="button"
+                    role="tab"
+                    aria-selected={tab === item.value}
+                    aria-label={item.label}
+                    id={`widget-tab-${item.value}`}
+                    aria-controls="widget-tab-panel"
+                    tabIndex={tab === item.value ? 0 : -1}
+                    onClick={() => chooseTab(item.value)}
+                    onKeyDown={(event) => {
+                      const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
+                      if (!step) return
+                      event.preventDefault()
+                      const next = (index + step + tabs.length) % tabs.length
+                      chooseTab(tabs[next].value)
+                      event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+                    }}
+                    className="mv-widget-tab mv-keyboard-focus flex flex-1 min-w-0 h-10 items-center justify-center gap-1.5 text-footnote font-medium"
+                  >
+                    <Icon as={item.icon} size="sm" />
+                    <span className="truncate tabular-nums">
+                      {item.value === 'focus' ? <FocusTabLabel focus={focus} paused={controller.paused} state={state} /> : item.label}
+                    </span>
+                    {item.value === 'tasks' && due > 0 && <span className="text-caption text-danger tabular-nums">{due}</span>}
+                  </button>
+                ))}
               </div>
               <div id="widget-tab-panel" role="tabpanel" aria-labelledby={`widget-tab-${tab}`} className="flex min-h-0 flex-1 flex-col">
               {failed && (
