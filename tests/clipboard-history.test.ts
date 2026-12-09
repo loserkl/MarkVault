@@ -1,0 +1,216 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { mockClipboardState, mockImageState, MockClipboardItem, makeFakeNativeImage } = vi.hoisted(() => {
+  const clipboardState = {
+    text: '',
+    mimes: new Map<string, Buffer>(),
+    writtenText: null as string | null,
+    writtenItems: [] as unknown[]
+  }
+  const imageState = {
+    pngSizeBytes: 1200,
+    jpegSizeBytes: 800,
+    width: 640,
+    height: 480
+  }
+  function createFakeNativeImage(raw: Buffer) {
+    const isEmpty = raw.length === 0
+    return {
+      isEmpty: () => isEmpty,
+      getSize: () => ({ width: imageState.width, height: imageState.height }),
+      resize: ({ width, height }: { width: number; height: number }) =>
+        createFakeNativeImage(Buffer.concat([raw, Buffer.from(`:${width}x${height}`)])),
+      toPNG: () => {
+        const out = Buffer.alloc(imageState.pngSizeBytes, 0x42)
+        raw.subarray(0, Math.min(raw.length, out.length)).copy(out)
+        return out
+      },
+      toJPEG: () => {
+        const out = Buffer.alloc(imageState.jpegSizeBytes, 0x55)
+        raw.subarray(0, Math.min(raw.length, out.length)).copy(out)
+        return out
+      }
+    }
+  }
+  class FakeClipboardItem {
+    readonly types: string[]
+    private readonly items: Record<string, Blob>
+    constructor(items: Record<string, Blob>) {
+      this.items = items
+      this.types = Object.keys(items)
+    }
+    async getType(type: string): Promise<Blob> {
+      const val = this.items[type]
+      if (!val) throw new Error(`Missing type ${type}`)
+      return val
+    }
+  }
+  return {
+    mockClipboardState: clipboardState,
+    mockImageState: imageState,
+    MockClipboardItem: FakeClipboardItem,
+    makeFakeNativeImage: createFakeNativeImage
+  }
+})
+
+vi.mock('electron', () => ({
+  ClipboardItem: MockClipboardItem,
+  clipboard: {
+    has: async (mime: string) => mockClipboardState.mimes.has(mime),
+    readText: async () => mockClipboardState.text,
+    read: async () => {
+      if (mockClipboardState.mimes.size === 0) return []
+      const entries: Record<string, Blob> = {}
+      for (const [mime, buf] of mockClipboardState.mimes.entries()) {
+        entries[mime] = new Blob([new Uint8Array(buf)], { type: mime })
+      }
+      return [new MockClipboardItem(entries)]
+    },
+    writeText: async (text: string) => {
+      mockClipboardState.writtenText = text
+      mockClipboardState.text = text
+      mockClipboardState.mimes.clear()
+    },
+    write: async (items: unknown[]) => {
+      mockClipboardState.writtenItems = items
+    }
+  },
+  nativeImage: {
+    createFromBuffer: (buf: Buffer) => makeFakeNativeImage(buf),
+    createFromDataURL: (dataUrl: string) => {
+      const idx = dataUrl.indexOf(',')
+      const b64 = idx >= 0 ? dataUrl.slice(idx + 1) : ''
+      return makeFakeNativeImage(Buffer.from(b64, 'base64'))
+    }
+  }
+}))
+
+import { ClipboardHistoryService } from '../src/main/plugins/clipboardHistoryService'
+
+const tempDirs: string[] = []
+function makeTempDir(): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-clip-test-'))
+  tempDirs.push(dir)
+  return dir
+}
+
+beforeEach(() => {
+  mockClipboardState.text = ''
+  mockClipboardState.mimes.clear()
+  mockClipboardState.writtenText = null
+  mockClipboardState.writtenItems = []
+  mockImageState.pngSizeBytes = 1200
+  mockImageState.jpegSizeBytes = 800
+  mockImageState.width = 640
+  mockImageState.height = 480
+})
+
+afterEach(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe('ClipboardHistoryService image capture, copy suppression, and persistence', () => {
+  it('prioritizes image capture when Chrome/WeChat/Finder also puts an image URL or filename in text/plain', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockClipboardState.text = 'https://cdn.example.com/assets/screenshot-2026.png'
+    mockClipboardState.mimes.set('image/png', Buffer.from('fake-png-bytes-1'))
+
+    const captured = await svc.captureNow()
+    expect(captured?.kind).toBe('image')
+    expect(captured?.value.startsWith('data:image/png;base64,')).toBe(true)
+    expect(captured?.width).toBe(640)
+    expect(captured?.height).toBe(480)
+    svc.stop()
+  })
+
+  it('prefers text over preview image for Excel/Word tab-separated or multiline copies', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockClipboardState.text = '订单号\t金额\nA001\t128.50'
+    mockClipboardState.mimes.set('image/png', Buffer.from('excel-preview-img'))
+
+    const captured = await svc.captureNow()
+    expect(captured?.kind).toBe('text')
+    expect(captured?.value).toBe('订单号\t金额\nA001\t128.50')
+    svc.stop()
+  })
+
+  it('falls back to crisp JPEG instead of dropping oversized Retina PNG screenshots', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockImageState.pngSizeBytes = 2_800_000
+    mockImageState.jpegSizeBytes = 320_000
+    mockClipboardState.mimes.set('image/png', Buffer.from('retina-photo-raw'))
+
+    const captured = await svc.captureNow()
+    expect(captured?.kind).toBe('image')
+    expect(captured?.value.startsWith('data:image/jpeg;base64,')).toBe(true)
+    svc.stop()
+  })
+
+  it('records MarkVault screenshot dataUrls immediately and persists recent unpinned images across restart', () => {
+    const dir = makeTempDir()
+    const svc1 = new ClipboardHistoryService(dir, () => {})
+    const pngPayload = `data:image/png;base64,${Buffer.from('shot-payload').toString('base64')}`
+    const recorded = svc1.recordImageDataUrl(pngPayload, 1280, 720)
+    expect(recorded?.kind).toBe('image')
+    expect(recorded?.width).toBe(1280)
+    expect(recorded?.height).toBe(720)
+    svc1.stop()
+
+    const svc2 = new ClipboardHistoryService(dir, () => {})
+    const reloaded = svc2.getState().items
+    expect(reloaded.length).toBe(1)
+    expect(reloaded[0].kind).toBe('image')
+    expect(reloaded[0].width).toBe(1280)
+    svc2.stop()
+  })
+
+  it('writes image and text items cleanly via copyItem without creating duplicates', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockClipboardState.text = 'hello markvault'
+    const textEntry = await svc.captureNow()
+    expect(textEntry?.kind).toBe('text')
+
+    mockClipboardState.text = ''
+    mockClipboardState.mimes.set('image/png', Buffer.from('img-copy-test'))
+    const imgEntry = await svc.captureNow()
+    expect(imgEntry?.kind).toBe('image')
+
+    const copiedImg = await svc.copyItem(imgEntry!.id)
+    expect(copiedImg).toBe(true)
+    expect(mockClipboardState.writtenItems.length).toBe(1)
+
+    const copiedText = await svc.copyItem(textEntry!.id)
+    expect(copiedText).toBe(true)
+    expect(mockClipboardState.writtenText).toBe('hello markvault')
+    expect(svc.getState().items.length).toBe(2)
+    svc.stop()
+  })
+})
+
+describe('Standalone plugin independence invariants', () => {
+  it('never pops up mainWindow on plugin hide or app activate when a standalone plugin is visible', () => {
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8')
+    const hideMatch = mainSrc.match(/function hideStandalonePluginWindow\([\s\S]*?\n\}/)
+    expect(hideMatch).toBeTruthy()
+    expect(hideMatch![0]).toContain('app.hide()\n        win.hide()')
+    expect(hideMatch![0]).not.toContain('mainWindow.focus()')
+    expect(hideMatch![0]).toContain("entry.pluginId === 'builtin.clipboard-history'")
+
+    const activateMatch = mainSrc.match(/app\.on\('activate',[\s\S]*?\n  \}\)/)
+    expect(activateMatch).toBeTruthy()
+    expect(activateMatch![0]).not.toContain('entry.win.isFocused()')
+
+    const openMatch = mainSrc.match(/function openStandalonePluginWindow\([\s\S]*?\n\}/)
+    expect(openMatch).toBeTruthy()
+    expect(openMatch![0]).toContain('captureFrontmostExternalPidMacSync()')
+  })
+})

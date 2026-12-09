@@ -309,45 +309,37 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           pastingRef.current = true
           setError('')
           if (shouldAutoPaste && typeof window.api.pasteClipboardHistoryItem === 'function') {
-            copyFlashTimerRef.current = window.setTimeout(() => {
-              copyFlashTimerRef.current = null
-              setCopiedId(null)
-              void window.api
-                .pasteClipboardHistoryItem(item.id, overrideText, {
-                  closeWindow: true,
-                  autoPaste: true
-                })
-                .then((res) => {
-                  if (!res.ok) {
-                    setError('写入剪贴板失败')
-                    return
-                  }
-                  if (res.needsAccessibility) {
-                    setNeedsAccessibilityHint(true)
-                  } else {
-                    setNeedsAccessibilityHint(false)
-                  }
-                })
-                .catch((err) => {
-                  setError(formatWorkbenchError(err, '自动粘贴失败'))
-                })
-                .finally(() => {
-                  pastingRef.current = false
-                })
-            }, 60)
+            void window.api
+              .pasteClipboardHistoryItem(item.id, overrideText, {
+                closeWindow: true,
+                autoPaste: true
+              })
+              .then((res) => {
+                if (!res.ok) {
+                  setError('写入剪贴板失败')
+                  return
+                }
+                if (res.needsAccessibility) {
+                  setNeedsAccessibilityHint(true)
+                } else {
+                  setNeedsAccessibilityHint(false)
+                }
+              })
+              .catch((err) => {
+                setError(formatWorkbenchError(err, '自动粘贴失败'))
+              })
+              .finally(() => {
+                setCopiedId(null)
+                pastingRef.current = false
+              })
             return
           }
-          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
+          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, true)
+          pastingRef.current = false
+          setCopiedId(null)
           if (!ok) {
-            pastingRef.current = false
             throw new Error('写入剪贴板失败')
           }
-          copyFlashTimerRef.current = window.setTimeout(() => {
-            copyFlashTimerRef.current = null
-            setCopiedId(null)
-            pastingRef.current = false
-            void window.api.closePluginWindow()
-          }, 75)
           return
         }
         const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
@@ -627,11 +619,11 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
                   <IconButton
                     size="xs"
-                    label="复制"
+                    label="仅复制（保持窗口打开）"
                     onClick={(e) => {
                       e.stopPropagation()
                       selectEntry(item)
-                      void copyEntry(item)
+                      void copyEntry(item, undefined, true)
                     }}
                   >
                     {justCopied ? (
@@ -716,13 +708,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               icon={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => {
                 try {
-                  downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.png`)
+                  const ext = selected.value.startsWith('data:image/jpeg') ? 'jpg' : 'png'
+                  downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.${ext}`)
                 } catch (err) {
                   setError(formatWorkbenchError(err, '保存图片失败'))
                 }
               }}
             >
-              保存 PNG
+              保存图片
             </Button>
           </div>
           <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-4 bg-subtle/50 flex items-center justify-center">

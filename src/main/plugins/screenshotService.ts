@@ -134,6 +134,7 @@ export interface ScreenshotServiceDeps {
     capturePinShortcut?: string
     clipboardPinShortcut?: string
   }) => void
+  onCopiedImage?: (dataUrl: string, width?: number, height?: number) => void
   onNotify?: (title: string, body: string) => void
 }
 
@@ -1803,7 +1804,8 @@ export class ScreenshotService {
       for (const item of items) {
         const imgType =
           item.types.find((t) => t === 'image/png') ??
-          item.types.find((t) => t.startsWith('image/'))
+          item.types.find((t) => t.startsWith('image/')) ??
+          item.types.find((t) => /public\.(?:png|tiff|jpeg)|Apple PNG|NeXT TIFF/i.test(t))
         if (!imgType) continue
         const payload = await item.getType(imgType)
         if (payload instanceof Blob) {
@@ -2230,6 +2232,7 @@ export class ScreenshotService {
       const pngView = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
       const blob = new Blob([pngView], { type: 'image/png' })
       await clipboard.write([new ClipboardItem({ 'image/png': blob })])
+      this.deps.onCopiedImage?.(dataUrl)
       return true
     } catch {
       return false

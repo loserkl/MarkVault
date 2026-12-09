@@ -20,10 +20,35 @@ export interface BackgroundClipboardState {
 }
 
 const MAX_ITEMS = 80
-const MAX_TOTAL_CHARS = 3_500_000
+const MAX_TOTAL_CHARS = 6_000_000
+const MAX_PERSIST_CHARS = 4_000_000
+const MAX_PERSIST_UNPINNED_IMAGES = 12
 const MAX_TEXT_CHARS = 250_000
-const MAX_IMAGE_BYTES = 1_200_000
-const POLL_INTERVAL_MS = 900
+const MAX_IMAGE_BYTES = 2_500_000
+const POLL_INTERVAL_MS = 800
+
+const IMAGE_MIME_CANDIDATES = [
+  'image/png',
+  'image/jpeg',
+  'image/tiff',
+  'image/webp',
+  'image/bmp',
+  'image/gif'
+] as const
+
+const MAC_OS_IMAGE_FORMATS = [
+  'electron application/osclipboard;format="public.png"',
+  'electron application/osclipboard;format="public.tiff"',
+  'electron application/osclipboard;format="public.jpeg"',
+  'electron application/osclipboard;format="public.webp"',
+  'electron application/osclipboard;format="public.heic"',
+  'electron application/osclipboard;format="com.compuserve.gif"',
+  'electron application/osclipboard;format="Apple PNG pasteboard type"',
+  'electron application/osclipboard;format="NeXT TIFF v4.0 pasteboard type"'
+] as const
+
+const IMAGE_FILENAME_OR_URL_RE =
+  /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
 
 interface PersistedClipboardFile {
   version: 1
@@ -39,7 +64,7 @@ export class ClipboardHistoryService {
   private timer: NodeJS.Timeout | null = null
   private lastTextSnapshot = ''
   private lastFingerprint = ''
-  private suppressFingerprint = ''
+  private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
   private saveTimer: NodeJS.Timeout | null = null
   private polling = false
@@ -145,8 +170,8 @@ export class ClipboardHistoryService {
       if (img.isEmpty()) return false
       const pngBuf = img.toPNG()
       const pngFp = this.hashBuffer(pngBuf)
-      this.suppressFingerprint = pngFp
-      this.suppressUntil = Date.now() + 3000
+      this.suppressFingerprints = new Set([pngFp, target.fingerprint])
+      this.suppressUntil = Date.now() + 5000
       this.lastFingerprint = pngFp
       this.lastTextSnapshot = ''
       await clipboard.write([
@@ -157,8 +182,8 @@ export class ClipboardHistoryService {
     } else {
       const value = typeof overrideText === 'string' && overrideText.length > 0 ? overrideText : target.value
       const fp = this.hashText(value)
-      this.suppressFingerprint = fp
-      this.suppressUntil = Date.now() + 3000
+      this.suppressFingerprints = new Set([fp, target.fingerprint])
+      this.suppressUntil = Date.now() + 5000
       this.lastTextSnapshot = value
       this.lastFingerprint = fp
       await clipboard.writeText(value)
@@ -168,6 +193,33 @@ export class ClipboardHistoryService {
 
   async captureNow(): Promise<BackgroundClipboardEntry | null> {
     return this.pollOnce(true)
+  }
+
+  /** Record a PNG/JPEG dataUrl directly (e.g. immediately after MarkVault's own screenshot copy). */
+  recordImageDataUrl(dataUrl: string, width?: number, height?: number): BackgroundClipboardEntry | null {
+    try {
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) return null
+      const img = nativeImage.createFromDataURL(dataUrl)
+      if (img.isEmpty()) return null
+      const encoded = this.encodeImageForHistory(img)
+      if (!encoded) return null
+      this.lastFingerprint = encoded.fingerprint
+      this.lastTextSnapshot = ''
+      this.suppressFingerprints = new Set([encoded.fingerprint])
+      this.suppressUntil = Date.now() + 2500
+      return this.recordEntry({
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        kind: 'image',
+        value: encoded.dataUrl,
+        fingerprint: encoded.fingerprint,
+        savedAt: Date.now(),
+        pinned: false,
+        width: width && width > 0 ? width : encoded.width,
+        height: height && height > 0 ? height : encoded.height
+      })
+    } catch {
+      return null
+    }
   }
 
   private startPolling(): void {
@@ -196,9 +248,151 @@ export class ClipboardHistoryService {
     return createHash('sha256').update('i:').update(buf).digest('hex')
   }
 
+  private isSuppressed(fp: string): boolean {
+    return Date.now() < this.suppressUntil && this.suppressFingerprints.has(fp)
+  }
+
+  private async hasClipboardImage(): Promise<boolean> {
+    for (const mime of IMAGE_MIME_CANDIDATES) {
+      try {
+        if (await clipboard.has(mime)) return true
+      } catch {
+        // ignore unsupported mime query
+      }
+    }
+    if (process.platform === 'darwin') {
+      for (const rawFmt of MAC_OS_IMAGE_FORMATS) {
+        try {
+          if (await clipboard.has(rawFmt)) return true
+        } catch {
+          // ignore
+        }
+      }
+    }
+    return false
+  }
+
+  private getOrderedImageTypes(types: readonly string[]): string[] {
+    const score = (t: string): number => {
+      if (t === 'image/png') return 0
+      if (t === 'image/jpeg') return 1
+      if (t.startsWith('image/')) return 2
+      if (/public\.png|Apple PNG/i.test(t)) return 3
+      if (/public\.jpeg/i.test(t)) return 4
+      if (/public\.(?:tiff|webp|heic)|NeXT TIFF|com\.compuserve\.gif/i.test(t)) return 5
+      return -1
+    }
+    return types
+      .filter((t) => score(t) >= 0)
+      .sort((a, b) => score(a) - score(b))
+  }
+
+  private async readClipboardImage(
+    skipFingerprint?: string
+  ): Promise<
+    | { status: 'unchanged' }
+    | { status: 'image'; raw: Buffer; rawFp: string; img: Electron.NativeImage }
+    | { status: 'none' }
+  > {
+    const items = await clipboard.read()
+    for (const item of items) {
+      const candidateTypes = this.getOrderedImageTypes(item.types)
+      for (const mimeType of candidateTypes) {
+        try {
+          const blob = await item.getType(mimeType)
+          if (!(blob instanceof Blob) || blob.size === 0 || blob.size > 30 * 1024 * 1024) continue
+          const raw = Buffer.from(await blob.arrayBuffer())
+          const rawFp = this.hashBuffer(raw)
+          if (skipFingerprint && rawFp === skipFingerprint) {
+            return { status: 'unchanged' }
+          }
+          const img = nativeImage.createFromBuffer(raw)
+          if (!img.isEmpty()) {
+            return { status: 'image', raw, rawFp, img }
+          }
+        } catch {
+          // try next candidate format
+        }
+      }
+    }
+    return { status: 'none' }
+  }
+
+  private encodeImageForHistory(
+    sourceImg: Electron.NativeImage
+  ): { dataUrl: string; fingerprint: string; width: number; height: number } | null {
+    const origSize = sourceImg.getSize()
+    if (origSize.width <= 0 || origSize.height <= 0) return null
+    let img = sourceImg
+    const maxEdge = 1600
+    if (Math.max(origSize.width, origSize.height) > maxEdge) {
+      const scale = maxEdge / Math.max(origSize.width, origSize.height)
+      img = img.resize({
+        width: Math.max(1, Math.round(origSize.width * scale)),
+        height: Math.max(1, Math.round(origSize.height * scale))
+      })
+    }
+    let png = img.toPNG()
+    if (png.length > MAX_IMAGE_BYTES) {
+      const s = img.getSize()
+      const scale = Math.min(1, 1100 / Math.max(s.width, s.height))
+      img = img.resize({
+        width: Math.max(1, Math.round(s.width * scale)),
+        height: Math.max(1, Math.round(s.height * scale))
+      })
+      png = img.toPNG()
+    }
+    if (png.length <= MAX_IMAGE_BYTES) {
+      return {
+        dataUrl: `data:image/png;base64,${png.toString('base64')}`,
+        fingerprint: this.hashBuffer(png),
+        width: origSize.width,
+        height: origSize.height
+      }
+    }
+    // Retina high-detail photos/screenshots: fall back to crisp JPEG so images are NEVER silently dropped
+    const jpg = img.toJPEG(88)
+    if (jpg.length > MAX_IMAGE_BYTES) return null
+    return {
+      dataUrl: `data:image/jpeg;base64,${jpg.toString('base64')}`,
+      fingerprint: this.hashBuffer(jpg),
+      width: origSize.width,
+      height: origSize.height
+    }
+  }
+
+  /**
+   * Decide whether a clipboard containing both text and image is actually a rich-document / Excel
+   * text copy (which attaches a preview TIFF/PNG) vs an actual image copy (which attaches filename/URL).
+   */
+  private async shouldPreferTextOverImage(text: string): Promise<boolean> {
+    const trimmed = text.trim()
+    if (!trimmed) return false
+    if (IMAGE_FILENAME_OR_URL_RE.test(trimmed)) return false
+    if (/\t/.test(trimmed) || trimmed.includes('\n') || trimmed.length > 200) return true
+    try {
+      if (await clipboard.has('text/rtf')) return true
+    } catch {
+      // ignore
+    }
+    return false
+  }
+
   private async seedInitialFingerprint(): Promise<void> {
     try {
+      const hasImage = await this.hasClipboardImage()
       const text = await clipboard.readText()
+      const shouldCheckImage =
+        (hasImage || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) &&
+        !(await this.shouldPreferTextOverImage(text))
+      if (shouldCheckImage) {
+        const imageResult = await this.readClipboardImage()
+        if (imageResult.status === 'image') {
+          this.lastFingerprint = imageResult.rawFp
+          this.lastTextSnapshot = ''
+          return
+        }
+      }
       if (text) {
         if (text.length <= MAX_TEXT_CHARS) {
           this.lastTextSnapshot = text
@@ -206,17 +400,6 @@ export class ClipboardHistoryService {
         } else {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
         }
-        return
-      }
-      for (const item of await clipboard.read()) {
-        const type =
-          item.types.find((value) => value === 'image/png') ??
-          item.types.find((value) => value.startsWith('image/'))
-        if (!type) continue
-        const blob = await item.getType(type)
-        if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
-        this.lastFingerprint = this.hashBuffer(Buffer.from(await blob.arrayBuffer()))
-        break
       }
     } catch {
       // ignore
@@ -225,8 +408,46 @@ export class ClipboardHistoryService {
 
   private async pollOnce(force: boolean): Promise<BackgroundClipboardEntry | null> {
     try {
-      // Fast path: text clipboard check (avoids image decoding on every poll)
+      const hasImage = await this.hasClipboardImage()
       const text = await clipboard.readText()
+
+      // Check image FIRST whenever clipboard carries an image (and isn't an Excel/Word rich-text copy),
+      // because macOS/Chrome/WeChat/Finder frequently put a filename or URL in text/plain alongside the image!
+      const shouldCheckImage =
+        (hasImage || force || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) &&
+        !(await this.shouldPreferTextOverImage(text))
+      if (shouldCheckImage) {
+        const imageResult = await this.readClipboardImage(force ? undefined : this.lastFingerprint)
+        if (imageResult.status === 'unchanged') return null
+        if (imageResult.status === 'image') {
+          const { rawFp, img } = imageResult
+          if (!force && this.isSuppressed(rawFp)) {
+            this.lastFingerprint = rawFp
+            this.lastTextSnapshot = ''
+            return null
+          }
+          const encoded = this.encodeImageForHistory(img)
+          if (encoded) {
+            this.lastFingerprint = rawFp
+            this.lastTextSnapshot = ''
+            if (!force && this.isSuppressed(encoded.fingerprint)) {
+              return null
+            }
+            return this.recordEntry({
+              id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+              kind: 'image',
+              value: encoded.dataUrl,
+              fingerprint: encoded.fingerprint,
+              savedAt: Date.now(),
+              pinned: false,
+              width: encoded.width,
+              height: encoded.height
+            })
+          }
+        }
+      }
+
+      // Text path
       if (text) {
         if (text.length > MAX_TEXT_CHARS) {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
@@ -237,7 +458,7 @@ export class ClipboardHistoryService {
         if (!force && fp === this.lastFingerprint) return null
         this.lastTextSnapshot = text
         this.lastFingerprint = fp
-        if (!force && fp === this.suppressFingerprint && Date.now() < this.suppressUntil) {
+        if (!force && this.isSuppressed(fp)) {
           return null
         }
         return this.recordEntry({
@@ -247,63 +468,6 @@ export class ClipboardHistoryService {
           fingerprint: fp,
           savedAt: Date.now(),
           pinned: false
-        })
-      }
-
-      // Image path via Electron 45 async Clipboard API
-      for (const item of await clipboard.read()) {
-        const type =
-          item.types.find((value) => value === 'image/png') ??
-          item.types.find((value) => value.startsWith('image/'))
-        if (!type) continue
-        const blob = await item.getType(type)
-        if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
-        const raw = Buffer.from(await blob.arrayBuffer())
-        const rawFp = this.hashBuffer(raw)
-        if (!force && rawFp === this.lastFingerprint) return null
-        if (!force && rawFp === this.suppressFingerprint && Date.now() < this.suppressUntil) {
-          this.lastFingerprint = rawFp
-          this.lastTextSnapshot = ''
-          return null
-        }
-        let img = nativeImage.createFromBuffer(raw)
-        if (img.isEmpty()) continue
-        const origSize = img.getSize()
-        const maxEdge = 1600
-        if (Math.max(origSize.width, origSize.height) > maxEdge) {
-          const scale = maxEdge / Math.max(origSize.width, origSize.height)
-          img = img.resize({
-            width: Math.max(1, Math.round(origSize.width * scale)),
-            height: Math.max(1, Math.round(origSize.height * scale))
-          })
-        }
-        let png = img.toPNG()
-        if (png.length > MAX_IMAGE_BYTES) {
-          const s = img.getSize()
-          const scale = Math.min(1, 900 / Math.max(s.width, s.height))
-          png = img
-            .resize({
-              width: Math.max(1, Math.round(s.width * scale)),
-              height: Math.max(1, Math.round(s.height * scale))
-            })
-            .toPNG()
-        }
-        if (png.length > MAX_IMAGE_BYTES) return null
-        const pngFp = this.hashBuffer(png)
-        this.lastFingerprint = rawFp
-        this.lastTextSnapshot = ''
-        if (!force && pngFp === this.suppressFingerprint && Date.now() < this.suppressUntil) {
-          return null
-        }
-        return this.recordEntry({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          kind: 'image',
-          value: `data:image/png;base64,${png.toString('base64')}`,
-          fingerprint: pngFp,
-          savedAt: Date.now(),
-          pinned: false,
-          width: origSize.width,
-          height: origSize.height
         })
       }
     } catch {
@@ -374,11 +538,23 @@ export class ClipboardHistoryService {
 
   private saveToDiskSync(): void {
     try {
+      // Persist all text items, all pinned items, and up to 12 most recent unpinned images within byte budget
+      const persisted: BackgroundClipboardEntry[] = []
+      let chars = 0
+      let unpinnedImages = 0
+      for (const item of this.items) {
+        if (item.kind === 'image' && !item.pinned) {
+          if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) continue
+          if (chars + item.value.length > MAX_PERSIST_CHARS) continue
+          unpinnedImages++
+        }
+        chars += item.value.length
+        persisted.push(item)
+      }
       const payload: PersistedClipboardFile = {
         version: 1,
         monitoring: this.monitoring,
-        // Persist all text items + pinned items (keep unpinned large images in RAM only to keep startup fast)
-        items: this.items.filter((i) => i.kind === 'text' || i.pinned)
+        items: persisted
       }
       const tmp = `${this.filePath}.tmp`
       fs.writeFileSync(tmp, JSON.stringify(payload), 'utf8')

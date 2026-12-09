@@ -7,7 +7,7 @@ import os from 'os'
 import path from 'path'
 import v8 from 'v8'
 import vm from 'vm'
-import { execFile } from 'child_process'
+import { execFile, execFileSync } from 'child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   app,
@@ -244,6 +244,29 @@ let clipboardHistoryService: ClipboardHistoryService | null = null
 let clipboardPasteInFlight = false
 let suppressClipboardReopenUntil = 0
 let clipboardPrevExternalPid: number | null = null
+let lastExternalPidMac: number | null = null
+let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
+
+function captureFrontmostExternalPidMacSync(): number | null {
+  if (process.platform !== 'darwin') return null
+  const ownPid = process.pid
+  const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
+  try {
+    const stdout = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], {
+      timeout: 220,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    })
+    const pid = Number(stdout.trim())
+    if (Number.isInteger(pid) && pid > 0 && pid !== ownPid) {
+      lastExternalPidMac = pid
+      return pid
+    }
+  } catch {
+    // fallback to cached external pid
+  }
+  return null
+}
 
 function captureFrontmostExternalPidMac(): Promise<number | null> {
   if (process.platform !== 'darwin') return Promise.resolve(null)
@@ -253,9 +276,26 @@ function captureFrontmostExternalPidMac(): Promise<number | null> {
     execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 500 }, (err, stdout) => {
       if (err) return resolve(null)
       const pid = Number(stdout.trim())
-      resolve(Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null)
+      const valid = Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null
+      if (valid) lastExternalPidMac = valid
+      resolve(valid)
     })
   })
+}
+
+function scheduleExternalAppSwitchCheck(): void {
+  if (process.platform !== 'darwin') return
+  if (externalBlurCheckTimer) clearTimeout(externalBlurCheckTimer)
+  externalBlurCheckTimer = setTimeout(() => {
+    externalBlurCheckTimer = null
+    if (isQuitting || BrowserWindow.getFocusedWindow()) return
+    for (const entry of standalonePluginWindows.values()) {
+      if (!entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()) {
+        entry.openedFromBackground = true
+      }
+    }
+    void captureFrontmostExternalPidMac()
+  }, 80)
 }
 
 function activatePidMac(pid: number): Promise<boolean> {
@@ -525,7 +565,7 @@ function showStandalonePluginWindowOnActiveSpace(
 ): void {
   if (entry.win.isDestroyed()) return
   entry.hidden = false
-  entry.win.webContents.setBackgroundThrottling(true)
+  entry.win.webContents.setBackgroundThrottling(false)
   beginStandalonePluginTransitionGuard()
 
   if (recenterIfOtherDisplay) {
@@ -557,7 +597,7 @@ function showStandalonePluginWindowOnActiveSpace(
     // (either NSApp hidden or mainWindow sitting behind other apps/Spaces), hide mainWindow
     // BEFORE activating NSApp so macOS NEVER drags mainWindow to the front or jumps Spaces.
     if (
-      (app.isHidden() || entry.openedFromBackground) &&
+      (app.isHidden() || entry.openedFromBackground || entry.pluginId === 'builtin.clipboard-history') &&
       mainWindow &&
       !mainWindow.isDestroyed() &&
       mainWindow.isVisible() &&
@@ -720,6 +760,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   const shouldStayIndependent =
     !isQuitting &&
     (entry.openedFromBackground ||
+      entry.pluginId === 'builtin.clipboard-history' ||
       !mainWindow ||
       mainWindow.isDestroyed() ||
       !mainWindow.isVisible() ||
@@ -745,9 +786,6 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
       return
     }
     win.hide()
-    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
-      mainWindow.focus()
-    }
     return
   }
 
@@ -755,9 +793,6 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
     win.blur()
   }
   win.hide()
-  if (!shouldStayIndependent && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
-    mainWindow.focus()
-  }
 }
 
 function destroyStandalonePluginWindow(
@@ -813,6 +848,10 @@ function closeAllStandalonePluginWindows(): void {
   if (standalonePrewarmTimer) {
     clearTimeout(standalonePrewarmTimer)
     standalonePrewarmTimer = null
+  }
+  if (externalBlurCheckTimer) {
+    clearTimeout(externalBlurCheckTimer)
+    externalBlurCheckTimer = null
   }
   if (standalonePluginTransitionTimer) {
     clearTimeout(standalonePluginTransitionTimer)
@@ -928,6 +967,19 @@ function createStandalonePluginEntry(
   const wcId = win.webContents.id
   win.on('focus', () => {
     entry.lastFocusedAt = Date.now()
+    if (
+      process.platform === 'darwin' &&
+      (entry.openedFromBackground || entry.pluginId === 'builtin.clipboard-history') &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
+  })
+  win.on('blur', () => {
+    scheduleExternalAppSwitchCheck()
   })
   win.on('resized', () => {
     if (
@@ -1075,12 +1127,11 @@ function openStandalonePluginWindow(
     }
     // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
     void clipboardHistoryService?.captureNow()
-    clipboardPrevExternalPid = null
-    if (openedFromBackground && process.platform === 'darwin') {
-      void captureFrontmostExternalPidMac().then((pid) => {
-        if (pid) clipboardPrevExternalPid = pid
-      })
-    }
+    // Capture the external frontmost PID SYNCHRONOUSLY before app.focus({ steal: true }) steals focus
+    clipboardPrevExternalPid =
+      openedFromBackground && process.platform === 'darwin'
+        ? captureFrontmostExternalPidMacSync() ?? lastExternalPidMac
+        : null
   }
 
   const existing = standalonePluginWindows.get(pluginId)
@@ -3155,9 +3206,13 @@ function createWindow(): void {
 
   mainWindow.on('focus', () => {
     clearStandalonePluginBackgroundFlags()
+    lastExternalPidMac = null
     if (!startupSyncTimer) activeSync?.notifyWindowFocus()
     memoryManager?.cancelBackgroundTrim()
     globalShortcutManager?.refreshHighPriorityStatus()
+  })
+  mainWindow.on('blur', () => {
+    scheduleExternalAppSwitchCheck()
   })
   mainWindow.on('show', () => {
     memoryManager?.cancelBackgroundTrim()
@@ -4750,7 +4805,10 @@ function registerIpcHandlers(): void {
     let image: Electron.NativeImage | undefined
     let fingerprint: string | undefined
     for (const item of await clipboard.read()) {
-      const type = item.types.find((value) => value === 'image/png') ?? item.types.find((value) => value.startsWith('image/'))
+      const type =
+        item.types.find((value) => value === 'image/png') ??
+        item.types.find((value) => value.startsWith('image/')) ??
+        item.types.find((value) => /public\.(?:png|tiff|jpeg)|Apple PNG|NeXT TIFF/i.test(value))
       if (!type) continue
       const blob = await item.getType(type)
       if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
@@ -4777,11 +4835,26 @@ function registerIpcHandlers(): void {
     return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64'), fingerprint }
   })
   handle('workbench:write-image', async (e, dataUrl: string) => {
-    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.qr-tool', 'builtin.diagram-tool', 'builtin.ocr-tool'])
-    if (typeof dataUrl !== 'string' || dataUrl.length > 4 * 1024 * 1024 || !/^data:image\/png;base64,/.test(dataUrl)) throw new Error('图片格式无效')
+    requireWorkbench(e.sender, [
+      'builtin.clipboard-history',
+      'builtin.qr-tool',
+      'builtin.diagram-tool',
+      'builtin.ocr-tool',
+      'builtin.image-studio',
+      'builtin.image-stitch'
+    ])
+    if (
+      typeof dataUrl !== 'string' ||
+      dataUrl.length > 8 * 1024 * 1024 ||
+      !/^data:image\/(?:png|jpeg|webp);base64,/.test(dataUrl)
+    ) {
+      throw new Error('图片格式无效')
+    }
     const image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) throw new Error('图片为空')
-    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
+    const pngBuf = image.toPNG()
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(pngBuf)], { type: 'image/png' }) })])
+    clipboardHistoryService?.recordImageDataUrl(dataUrl)
     return true
   })
   handle('clipboard-history:get-state', () => {
@@ -4843,7 +4916,12 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
       if (ok && closeWindow) {
         const entry = findStandalonePluginEntryBySender(e.sender)
-        if (entry) hideStandalonePluginWindow(entry)
+        if (entry) {
+          if (!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())) {
+            entry.openedFromBackground = true
+          }
+          hideStandalonePluginWindow(entry)
+        }
       }
       return ok
     }
@@ -4866,15 +4944,29 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
 
         const entry = findStandalonePluginEntryBySender(e.sender)
         const wasOpenedFromBackground = Boolean(entry?.openedFromBackground)
-        const targetExternalPid = clipboardPrevExternalPid
+        const mainWindowVisible = Boolean(
+          mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()
+        )
+        const targetExternalPid =
+          clipboardPrevExternalPid ??
+          (process.platform === 'darwin' && (wasOpenedFromBackground || !mainWindowVisible)
+            ? lastExternalPidMac
+            : null)
         clipboardPrevExternalPid = null
 
         const shouldClose = Boolean(options?.closeWindow)
-        // Only synthesize system Cmd+V / Ctrl+V when returning to an external foreground app
-        const shouldAutoPaste = Boolean(options?.autoPaste && shouldClose && wasOpenedFromBackground)
+        // Synthesize system Cmd+V / Ctrl+V when returning to an external foreground app
+        const shouldAutoPaste = Boolean(
+          options?.autoPaste && shouldClose && (wasOpenedFromBackground || Boolean(targetExternalPid))
+        )
         if (shouldClose) {
           suppressClipboardReopenUntil = Date.now() + 800
-          if (entry) hideStandalonePluginWindow(entry)
+          if (entry) {
+            if (wasOpenedFromBackground || Boolean(targetExternalPid)) {
+              entry.openedFromBackground = true
+            }
+            hideStandalonePluginWindow(entry)
+          }
         }
         if (!shouldAutoPaste) {
           return { ok: true, pasted: false }
@@ -5295,6 +5387,9 @@ app.whenReady().then(async () => {
       if (patch.clipboardPinShortcut) {
         globalShortcutManager.syncExternalAccelerator('screenshotPinClipboard', patch.clipboardPinShortcut)
       }
+    },
+    onCopiedImage: (dataUrl) => {
+      clipboardHistoryService?.recordImageDataUrl(dataUrl)
     },
     onNotify: (title, body) => {
       deliverNotification({
@@ -5719,7 +5814,8 @@ app.whenReady().then(async () => {
       widgetRequestedVisible &&
       widgetWindow &&
       !widgetWindow.isDestroyed() &&
-      widgetWindow.isFocused()
+      widgetWindow.isVisible() &&
+      !widgetWindow.isMinimized()
     ) {
       return
     }
@@ -5730,7 +5826,7 @@ app.whenReady().then(async () => {
           !entry.hidden &&
           !entry.win.isDestroyed() &&
           entry.win.isVisible() &&
-          entry.win.isFocused()
+          !entry.win.isMinimized()
       )
     ) {
       return
