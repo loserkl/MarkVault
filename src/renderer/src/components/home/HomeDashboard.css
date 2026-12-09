@@ -4,18 +4,7 @@
 }
 
 .mv-home-scroll {
-  background:
-    radial-gradient(
-      920px 340px at 18% -6%,
-      color-mix(in srgb, var(--mv-fill-accent) 6%, transparent) 0%,
-      transparent 72%
-    ),
-    radial-gradient(
-      760px 280px at 88% -8%,
-      color-mix(in srgb, var(--mv-fill-important) 4%, transparent) 0%,
-      transparent 70%
-    ),
-    var(--mv-bg-home);
+  background: var(--mv-bg-home);
   scrollbar-gutter: stable;
 }
 
@@ -80,10 +69,11 @@
   gap: 4px;
   padding: 2px 9px;
   border-radius: 999px;
-  background: var(--mv-fill-accent-soft);
-  color: var(--mv-fill-accent);
+  border: 1px solid var(--mv-separator);
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-secondary);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
 }
 
@@ -107,7 +97,7 @@
   align-items: center;
   gap: 9px;
   padding: 0 10px 0 13px;
-  border: 1px solid var(--mv-separator-strong);
+  border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
@@ -120,8 +110,8 @@
 }
 
 .mv-home-search-pill:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 42%, var(--mv-separator-strong));
-  background: var(--mv-bg-window);
+  border-color: var(--mv-separator-strong);
+  background: var(--mv-bg-elevated);
   box-shadow: var(--mv-shadow-card);
 }
 
@@ -156,30 +146,31 @@
   align-items: center;
   gap: 7px;
   height: 30px;
-  padding: 0 11px 0 7px;
-  border: 1px solid color-mix(in srgb, var(--mv-fill-accent) 26%, var(--mv-separator));
+  padding: 0 11px 0 6px;
+  border: 1px solid var(--mv-separator);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
+  background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
   font-size: 13px;
   font-weight: 500;
   box-shadow: var(--mv-shadow-xs);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-home-resume-chip:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 48%, var(--mv-separator));
-  background: color-mix(in srgb, var(--mv-fill-accent) 13%, var(--mv-bg-elevated));
+  border-color: var(--mv-separator-strong);
+  box-shadow: var(--mv-shadow-card);
 }
 
 .mv-home-resume-badge {
   flex: none;
   padding: 1px 7px;
   border-radius: 999px;
-  background: var(--mv-fill-accent);
-  color: var(--mv-text-on-accent);
+  background: var(--mv-btn-ink);
+  color: var(--mv-text-on-ink);
   font-size: 11px;
   font-weight: 600;
 }
@@ -194,10 +185,9 @@
   border: 1px solid var(--mv-separator);
   border-radius: 999px;
   background: var(--mv-bg-elevated);
-  color: var(--mv-text-primary);
+  color: var(--mv-text-secondary);
   font-size: 13px;
   font-weight: 500;
-  box-shadow: var(--mv-shadow-xs);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
@@ -205,9 +195,9 @@
 }
 
 .mv-home-pin-chip:hover {
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 36%, var(--mv-separator));
-  background: color-mix(in srgb, var(--mv-fill-accent) 8%, var(--mv-bg-elevated));
-  color: var(--mv-fill-accent);
+  border-color: var(--mv-separator-strong);
+  background: var(--mv-bg-elevated);
+  color: var(--mv-text-primary);
 }
 
 .mv-home-utility-strip {
@@ -356,10 +346,10 @@
 }
 
 .mv-home-note-card:hover {
-  transform: translateY(-1.5px);
-  border-color: color-mix(in srgb, var(--mv-fill-accent) 42%, var(--mv-separator-strong));
-  background: color-mix(in srgb, var(--mv-fill-accent-soft) 18%, var(--mv-bg-elevated));
-  box-shadow: var(--mv-shadow-card);
+  transform: translateY(-1px);
+  border-color: var(--mv-separator-strong);
+  background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-shadow-card-hover);
 }
 
 .mv-home-note-card:active {
@@ -440,8 +430,9 @@
   width: 26px;
   height: 26px;
   border-radius: var(--mv-radius-md);
-  background: var(--mv-fill-accent-soft);
-  color: var(--mv-fill-accent);
+  background: var(--mv-bg-subtle);
+  border: 1px solid var(--mv-separator);
+  color: var(--mv-text-primary);
 }
 
 .mv-home-empty {

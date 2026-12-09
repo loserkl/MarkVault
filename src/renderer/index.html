@@ -23,8 +23,8 @@
         align-items: center;
         justify-content: center;
         gap: 16px;
-        background: #fcfdff;
-        color: #16202e;
+        background: #ffffff;
+        color: #18181b;
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
         -webkit-app-region: drag;
         user-select: none;
@@ -35,8 +35,8 @@
           transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       html.dark #mv-boot-splash {
-        background: #152536;
-        color: #f1f5fa;
+        background: #1c1c1f;
+        color: #f4f4f5;
       }
       html[data-theme='monochrome'] #mv-boot-splash {
         background: #000000;
@@ -59,33 +59,33 @@
         position: absolute;
         inset: -12px;
         border-radius: 9999px;
-        background: radial-gradient(circle, rgba(99, 102, 241, 0.24) 0%, rgba(99, 102, 241, 0) 70%);
+        background: radial-gradient(circle, rgba(24, 24, 27, 0.08) 0%, rgba(24, 24, 27, 0) 70%);
         animation: mv-boot-breathe 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       html.dark .mv-boot-halo {
-        background: radial-gradient(circle, rgba(129, 140, 248, 0.32) 0%, rgba(129, 140, 248, 0) 70%);
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0) 70%);
       }
       html[data-theme='monochrome'] .mv-boot-halo {
-        background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 70%);
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 70%);
       }
       .mv-boot-badge {
         position: relative;
         width: 50px;
         height: 50px;
-        border-radius: 14px;
+        border-radius: 13px;
         display: flex;
         align-items: center;
         justify-content: center;
-        background: rgba(99, 102, 241, 0.1);
-        border: 1px solid rgba(99, 102, 241, 0.22);
-        color: #4f46e5;
-        box-shadow: 0 6px 20px -6px rgba(79, 70, 229, 0.22);
+        background: #f5f5f7;
+        border: 1px solid rgba(0, 0, 0, 0.08);
+        color: #18181b;
+        box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.12);
         animation: mv-boot-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       html.dark .mv-boot-badge {
-        background: rgba(129, 140, 248, 0.14);
-        border-color: rgba(129, 140, 248, 0.28);
-        color: #a5b4fc;
+        background: #232327;
+        border-color: rgba(255, 255, 255, 0.1);
+        color: #f4f4f5;
         box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
       }
       html[data-theme='monochrome'] .mv-boot-badge {
@@ -114,14 +114,14 @@
       }
       .mv-boot-track {
         position: relative;
-        width: 132px;
-        height: 3px;
+        width: 120px;
+        height: 2.5px;
         border-radius: 9999px;
         overflow: hidden;
-        background: rgba(100, 116, 139, 0.18);
+        background: rgba(0, 0, 0, 0.08);
       }
       html.dark .mv-boot-track {
-        background: rgba(148, 163, 184, 0.2);
+        background: rgba(255, 255, 255, 0.1);
       }
       .mv-boot-bar {
         position: absolute;
@@ -129,11 +129,11 @@
         left: 0;
         width: 42%;
         border-radius: 9999px;
-        background: linear-gradient(90deg, rgba(99, 102, 241, 0.25), #4f46e5, rgba(99, 102, 241, 0.25));
+        background: linear-gradient(90deg, rgba(24, 24, 27, 0.15), #18181b, rgba(24, 24, 27, 0.15));
         animation: mv-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
       }
       html.dark .mv-boot-bar {
-        background: linear-gradient(90deg, rgba(165, 180, 252, 0.25), #818cf8, rgba(165, 180, 252, 0.25));
+        background: linear-gradient(90deg, rgba(244, 244, 245, 0.2), #f4f4f5, rgba(244, 244, 245, 0.2));
       }
       html[data-theme='monochrome'] .mv-boot-bar {
         background: #ffffff;

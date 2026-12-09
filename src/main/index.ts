@@ -448,7 +448,7 @@ function getRendererEntryBaseUrl(): string {
 
 function workspaceBackgroundColor(theme = configStore.getAppConfig().theme): string {
   if (theme === 'monochrome') return '#000000'
-  return usesDarkPalette(theme, nativeTheme.shouldUseDarkColors) ? '#152536' : '#fcfdff'
+  return usesDarkPalette(theme, nativeTheme.shouldUseDarkColors) ? '#1c1c1f' : '#ffffff'
 }
 
 function isAllowedWebToolSubframe(
@@ -598,7 +598,7 @@ function showStandalonePluginWindowOnActiveSpace(
     // (either NSApp hidden or mainWindow sitting behind other apps/Spaces), hide mainWindow
     // BEFORE activating NSApp so macOS NEVER drags mainWindow to the front or jumps Spaces.
     if (
-      (app.isHidden() || entry.openedFromBackground || entry.pluginId === 'builtin.clipboard-history') &&
+      (app.isHidden() || entry.openedFromBackground) &&
       mainWindow &&
       !mainWindow.isDestroyed() &&
       mainWindow.isVisible() &&
@@ -761,7 +761,6 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   const shouldStayIndependent =
     !isQuitting &&
     (entry.openedFromBackground ||
-      entry.pluginId === 'builtin.clipboard-history' ||
       !mainWindow ||
       mainWindow.isDestroyed() ||
       !mainWindow.isVisible() ||
@@ -970,7 +969,7 @@ function createStandalonePluginEntry(
     entry.lastFocusedAt = Date.now()
     if (
       process.platform === 'darwin' &&
-      (entry.openedFromBackground || entry.pluginId === 'builtin.clipboard-history') &&
+      entry.openedFromBackground &&
       mainWindow &&
       !mainWindow.isDestroyed() &&
       mainWindow.isVisible() &&
@@ -4911,12 +4910,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
       if (ok && closeWindow) {
         const entry = findStandalonePluginEntryBySender(e.sender)
-        if (entry) {
-          if (!(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())) {
-            entry.openedFromBackground = true
-          }
-          hideStandalonePluginWindow(entry)
-        }
+        if (entry) hideStandalonePluginWindow(entry)
       }
       return ok
     }

@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../src/shared/workbenchPlugins'
 import {
   BUILTIN_PLUGIN_MANIFESTS,
+  DEFAULT_INSTALLED_BUILTIN_IDS,
   normalizeRemotePluginUrl,
   parseBoopOrJsScriptToManifest,
   PluginStore,
@@ -110,20 +111,29 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 })
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
-  it('ships with 16 builtin plugins enabled and the original 4 pinned by default, and persists toggle/pin/install/uninstall & registries', () => {
+  it('ships with 5 core builtin plugins installed and pinned by default, supports optional workbench install/uninstall & registries', () => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)
 
     const initial = store.listPlugins()
     expect(initial.map((p) => p.manifest.id)).toEqual([
       'builtin.json-workbench',
+      'builtin.clipboard-history',
       'builtin.sql-escape',
-      'builtin.dev-toolbox',
       'builtin.screenshot-pin',
-      ...WORKBENCH_PLUGIN_MANIFESTS.map((manifest) => manifest.id)
+      'builtin.dev-toolbox'
     ])
-    expect(initial.every((p) => p.builtin && p.enabled)).toBe(true)
-    expect(initial.filter((p) => p.pinned).map((p) => p.manifest.id)).toEqual(initial.slice(0, 4).map((p) => p.manifest.id))
+    expect(initial).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length)
+    expect(initial.every((p) => p.builtin && p.enabled && p.pinned)).toBe(true)
+
+    // Optional workbench plugins are not installed by default, and can be installed/uninstalled on demand
+    const optInstall = store.installManifest(
+      WORKBENCH_PLUGIN_MANIFESTS.find((m) => m.id === 'builtin.api-client')!
+    )
+    expect(optInstall.installed.builtin).toBe(false)
+    expect(optInstall.plugins).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length + 1)
+    expect(new PluginStore(dir).listPlugins().some((p) => p.manifest.id === 'builtin.api-client')).toBe(true)
+    expect(store.uninstallPlugin('builtin.api-client')).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length)
 
     // Toggle builtin plugin off & persist across new PluginStore instance
     store.setPluginState('builtin.json-workbench', { enabled: false, pinned: false })
@@ -157,7 +167,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     )
     const { installed, plugins } = store.installFromFile(pkgPath)
     expect(installed.builtin).toBe(false)
-    expect(plugins).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 1)
+    expect(plugins).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length + 1)
 
     // Install a community Boop .js script directly from disk
     const boopPath = path.join(dir, 'ReverseLines.js')
@@ -169,7 +179,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const boopInstall = store.installFromFile(boopPath)
     expect(boopInstall.installed.manifest.kind).toBe('script')
     expect(boopInstall.installed.manifest.name).toBe('倒序排列行')
-    expect(boopInstall.plugins).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 2)
+    expect(boopInstall.plugins).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length + 2)
 
     // Manage remote plugin registries
     const regs = store.addRegistry('团队插件源', 'https://github.com/org/repo/blob/main/registry.json')
@@ -177,11 +187,11 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(regs[0].url).toBe('https://raw.githubusercontent.com/org/repo/main/registry.json')
     expect(store.removeRegistry(regs[0].id)).toHaveLength(0)
 
-    // Built-in plugins cannot be uninstalled
+    // Core built-in plugins cannot be uninstalled
     expect(() => store.uninstallPlugin('builtin.json-workbench')).toThrow(/内置插件不可卸载/)
 
     // External plugins uninstall cleanly
-    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 1)
+    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length + 1)
   })
 
   it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {

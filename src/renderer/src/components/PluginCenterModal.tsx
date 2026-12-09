@@ -34,14 +34,14 @@ import {
   Switch
 } from '../ui'
 import { executeTransformPlugin } from '../utils/pluginRuntime'
-import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
+import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
 type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'format' | 'external'
-type CatalogFilter = 'all' | 'data' | 'developer' | 'web' | 'remote'
+type CatalogFilter = 'all' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
 type CreateMode = 'transform' | 'web-tool'
 
 interface PluginCenterModalProps {
@@ -66,7 +66,8 @@ export function renderPluginIcon(icon: PluginIconName, className = 'w-4 h-4'): R
 }
 
 function getKindBadge(rec: PluginManifest, builtin = false): { label: string; cls: string } {
-  if (builtin) return { label: '内置自带', cls: 'bg-accent-soft text-accent' }
+  if (builtin) return { label: '核心内置', cls: 'bg-subtle text-secondary' }
+  if (rec.kind === 'builtin-ui') return { label: '官方工具', cls: 'bg-subtle text-secondary' }
   if (rec.kind === 'web-tool') return { label: '在线 Web 插件', cls: 'bg-warning-soft text-warning' }
   if (rec.kind === 'script') {
     return {
@@ -325,7 +326,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
   const filteredCatalog = useMemo(() => {
     const q = catalogSearch.trim().toLowerCase()
-    const officialItems = OFFICIAL_PLUGIN_CATALOG.map((manifest) => ({
+    const officialItems = [...OPTIONAL_WORKBENCH_CATALOG, ...OFFICIAL_PLUGIN_CATALOG].map((manifest) => ({
       sourceName: manifest.author,
       manifest,
       isRemote: false
@@ -340,6 +341,8 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     return all.filter(({ manifest, isRemote }) => {
       if (catalogFilter === 'data' && manifest.category !== 'data') return false
       if (catalogFilter === 'developer' && manifest.category !== 'developer') return false
+      if (catalogFilter === 'text' && manifest.category !== 'text') return false
+      if (catalogFilter === 'format' && manifest.category !== 'format') return false
       if (catalogFilter === 'web' && manifest.kind !== 'web-tool') return false
       if (catalogFilter === 'remote' && !isRemote) return false
       if (!q) return true
@@ -745,7 +748,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               variant="secondary"
                               size="xs"
                               disabled={!record.enabled}
-                              className="group-hover:border-accent/50 group-hover:text-accent"
+                              className="group-hover:border-separator-strong group-hover:text-primary"
                               onClick={() => {
                                 openPluginFromCenter(manifest.id)
                               }}
@@ -769,13 +772,15 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
                             {!record.builtin && (
                               <>
-                                <IconButton
-                                  size="xs"
-                                  label="导出为 .mvplugin.json"
-                                  onClick={() => void onExportPlugin(manifest.id)}
-                                >
-                                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                                </IconButton>
+                                {manifest.kind !== 'builtin-ui' && (
+                                  <IconButton
+                                    size="xs"
+                                    label="导出为 .mvplugin.json"
+                                    onClick={() => void onExportPlugin(manifest.id)}
+                                  >
+                                    <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                  </IconButton>
+                                )}
                                 <IconButton
                                   size="xs"
                                   label="卸载插件"
@@ -925,10 +930,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               <div className="flex items-center gap-1 flex-wrap">
                 {(
                   [
-                    { id: 'all', label: `全部 (${OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
-                    { id: 'data', label: 'SQL / 数据' },
-                    { id: 'developer', label: '开发效率' },
-                    { id: 'web', label: '在线 Web 工具' },
+                    { id: 'all', label: `全部 (${OPTIONAL_WORKBENCH_CATALOG.length + OFFICIAL_PLUGIN_CATALOG.length + remotePlugins.length})` },
+                    { id: 'developer', label: '开发' },
+                    { id: 'data', label: '数据 / SQL' },
+                    { id: 'text', label: '文本' },
+                    { id: 'format', label: '图片 / 效率' },
+                    { id: 'web', label: '在线 Web' },
                     ...(remotePlugins.length > 0
                       ? [{ id: 'remote' as const, label: `线上订阅 (${remotePlugins.length})` }]
                       : [])

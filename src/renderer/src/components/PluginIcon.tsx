@@ -46,10 +46,10 @@ function colorClassFor(icon: PluginIconName): string {
 export const PluginIcon: React.FC<PluginIconProps> = ({
   icon,
   className = 'w-3.5 h-3.5 shrink-0',
-  colored = true,
+  colored = false,
   active = false
 }) => {
-  const tone = active ? 'text-accent' : colored ? colorClassFor(icon) : ''
+  const tone = active ? 'text-primary' : colored ? colorClassFor(icon) : ''
   const cls = `${className} ${tone}`.trim()
   switch (icon) {
     case 'braces':

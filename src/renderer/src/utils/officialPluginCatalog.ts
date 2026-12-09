@@ -1,5 +1,18 @@
 import type { PluginManifest } from '@shared/types'
 import { normalizeOfficialPluginCopy } from '@shared/officialPluginCopy'
+import { WORKBENCH_PLUGIN_MANIFESTS } from '@shared/workbenchPlugins'
+
+const CORE_PREINSTALLED_IDS = new Set([
+  'builtin.json-workbench',
+  'builtin.clipboard-history',
+  'builtin.sql-escape',
+  'builtin.screenshot-pin',
+  'builtin.dev-toolbox'
+])
+
+export const OPTIONAL_WORKBENCH_CATALOG: readonly PluginManifest[] = WORKBENCH_PLUGIN_MANIFESTS.filter(
+  (item) => !CORE_PREINSTALLED_IDS.has(item.id)
+)
 
 /**
  * Curated official community plugin catalog available for 1-click installation inside Plugin Center.

@@ -197,7 +197,13 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         <div className="mv-home-plugin-grid min-h-[168px]" aria-busy="true" />
       )
     ) : visiblePlugins.length ? (
-      <div id={resultsId} ref={gridRef} className="mv-home-plugin-grid" onKeyDown={gridKeys}>
+      <div
+        id={resultsId}
+        ref={gridRef}
+        className="mv-home-plugin-grid"
+        data-compact-row={visiblePlugins.length > 0 && visiblePlugins.length <= 5 ? 'true' : undefined}
+        onKeyDown={gridKeys}
+      >
         {visiblePlugins.map(({ manifest, pinned }) => {
           const Icon = icons[manifest.id]
           return <button type="button" key={manifest.id} className="mv-home-plugin-card mv-keyboard-focus group"

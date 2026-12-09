@@ -1,7 +1,7 @@
 import fs from 'fs'
 import path from 'path'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
-import { isWorkbenchPlugin, WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
+import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
   InstalledPluginRecord,
   PluginCategory,
@@ -110,6 +110,14 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
   ...WORKBENCH_PLUGIN_MANIFESTS
 ]
 
+export const DEFAULT_INSTALLED_BUILTIN_IDS: readonly string[] = [
+  'builtin.json-workbench',
+  'builtin.clipboard-history',
+  'builtin.sql-escape',
+  'builtin.screenshot-pin',
+  'builtin.dev-toolbox'
+]
+
 interface PluginStateEntry {
   enabled: boolean
   pinned: boolean
@@ -119,6 +127,7 @@ interface PluginStateFile {
   version: 1
   states: Record<string, PluginStateEntry>
   registries: PluginRegistrySource[]
+  installedOptionalBuiltins: string[]
 }
 
 interface StoredExternalPlugin {
@@ -127,6 +136,16 @@ interface StoredExternalPlugin {
 }
 
 const BUILTIN_ID_SET = new Set(BUILTIN_PLUGIN_MANIFESTS.map((m) => m.id))
+const BUILTIN_MANIFEST_MAP = new Map(BUILTIN_PLUGIN_MANIFESTS.map((m) => [m.id, m] as const))
+const DEFAULT_INSTALLED_BUILTIN_SET = new Set(DEFAULT_INSTALLED_BUILTIN_IDS)
+const CORE_BUILTIN_MANIFESTS: readonly PluginManifest[] = DEFAULT_INSTALLED_BUILTIN_IDS
+  .map((id) => BUILTIN_MANIFEST_MAP.get(id))
+  .filter((m): m is PluginManifest => Boolean(m))
+const OPTIONAL_BUILTIN_MAP = new Map(
+  BUILTIN_PLUGIN_MANIFESTS
+    .filter((m) => !DEFAULT_INSTALLED_BUILTIN_SET.has(m.id))
+    .map((m) => [m.id, m] as const)
+)
 
 /**
  * Normalizes GitHub / Gitee web file URLs (e.g. github.com/user/repo/blob/main/foo.js)
@@ -453,29 +472,43 @@ export class PluginStore {
       return {
         version: 1,
         states: { ...this.cachedStateFile.states },
-        registries: this.cachedStateFile.registries.map((r) => ({ ...r }))
+        registries: this.cachedStateFile.registries.map((r) => ({ ...r })),
+        installedOptionalBuiltins: [...this.cachedStateFile.installedOptionalBuiltins]
       }
     }
     try {
       if (!fs.existsSync(this.statePath)) {
-        this.cachedStateFile = { version: 1, states: {}, registries: [] }
-        return { version: 1, states: {}, registries: [] }
+        const empty: PluginStateFile = { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
+        this.cachedStateFile = empty
+        return { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
       }
       const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PluginStateFile>
+      const installedOptionalBuiltins = Array.isArray(parsed?.installedOptionalBuiltins)
+        ? Array.from(
+            new Set(
+              parsed.installedOptionalBuiltins.filter(
+                (id): id is string => typeof id === 'string' && OPTIONAL_BUILTIN_MAP.has(id)
+              )
+            )
+          )
+        : []
       const normalized: PluginStateFile = {
         version: 1,
         states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
-        registries: Array.isArray(parsed?.registries) ? parsed.registries : []
+        registries: Array.isArray(parsed?.registries) ? parsed.registries : [],
+        installedOptionalBuiltins
       }
       this.cachedStateFile = normalized
       return {
         version: 1,
         states: { ...normalized.states },
-        registries: normalized.registries.map((r) => ({ ...r }))
+        registries: normalized.registries.map((r) => ({ ...r })),
+        installedOptionalBuiltins: [...normalized.installedOptionalBuiltins]
       }
     } catch {
-      this.cachedStateFile = { version: 1, states: {}, registries: [] }
-      return { version: 1, states: {}, registries: [] }
+      const empty: PluginStateFile = { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
+      this.cachedStateFile = empty
+      return { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
     }
   }
 
@@ -488,7 +521,8 @@ export class PluginStore {
     this.cachedStateFile = {
       version: 1,
       states: { ...data.states },
-      registries: data.registries.map((r) => ({ ...r }))
+      registries: data.registries.map((r) => ({ ...r })),
+      installedOptionalBuiltins: [...data.installedOptionalBuiltins]
     }
     // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
@@ -542,16 +576,30 @@ export class PluginStore {
       return this.cachedPlugins.map((entry) => ({ ...entry }))
     }
     const stateFile = this.readStateFile()
-    const builtins: InstalledPluginRecord[] = BUILTIN_PLUGIN_MANIFESTS.map((manifest) => {
+    const builtins: InstalledPluginRecord[] = CORE_BUILTIN_MANIFESTS.map((manifest) => {
       const st = stateFile.states[manifest.id]
       return {
         manifest,
         builtin: true,
         enabled: st ? Boolean(st.enabled) : true,
-        pinned: st ? Boolean(st.pinned) : !isWorkbenchPlugin(manifest.id),
+        pinned: st ? Boolean(st.pinned) : true,
         installedAt: 0
       }
     })
+
+    const optionalBuiltins: InstalledPluginRecord[] = stateFile.installedOptionalBuiltins
+      .map((id) => OPTIONAL_BUILTIN_MAP.get(id))
+      .filter((m): m is PluginManifest => Boolean(m))
+      .map((manifest) => {
+        const st = stateFile.states[manifest.id]
+        return {
+          manifest,
+          builtin: false,
+          enabled: st ? Boolean(st.enabled) : true,
+          pinned: st ? Boolean(st.pinned) : true,
+          installedAt: 0
+        }
+      })
 
     const externalsMap = this.ensureExternalsCache()
     const externals: InstalledPluginRecord[] = Array.from(externalsMap.values())
@@ -567,7 +615,7 @@ export class PluginStore {
         }
       })
 
-    this.cachedPlugins = [...builtins, ...externals]
+    this.cachedPlugins = [...builtins, ...optionalBuiltins, ...externals]
     return this.cachedPlugins.map((entry) => ({ ...entry }))
   }
 
@@ -614,6 +662,22 @@ export class PluginStore {
     installed: InstalledPluginRecord
     plugins: InstalledPluginRecord[]
   } {
+    const rawId =
+      rawManifest && typeof rawManifest === 'object' && typeof (rawManifest as Record<string, unknown>).id === 'string'
+        ? ((rawManifest as Record<string, unknown>).id as string).trim()
+        : ''
+    if (rawId && OPTIONAL_BUILTIN_MAP.has(rawId)) {
+      const stateFile = this.readStateFile()
+      if (!stateFile.installedOptionalBuiltins.includes(rawId)) {
+        stateFile.installedOptionalBuiltins.push(rawId)
+      }
+      stateFile.states[rawId] = { enabled: true, pinned: true }
+      this.writeStateFile(stateFile)
+      const plugins = this.listPlugins()
+      const installed = plugins.find((p) => p.manifest.id === rawId)!
+      return { installed, plugins }
+    }
+
     const manifest = normalizeOfficialPluginCopy(validateExternalManifest(rawManifest))
     fs.mkdirSync(this.installedDir, { recursive: true })
     const filePath = this.pluginFilePath(manifest.id)
@@ -770,8 +834,17 @@ export class PluginStore {
   }
 
   uninstallPlugin(id: string): InstalledPluginRecord[] {
-    if (BUILTIN_ID_SET.has(id)) {
+    if (DEFAULT_INSTALLED_BUILTIN_SET.has(id)) {
       throw new Error('内置插件不可卸载，但可在插件中心关闭停用')
+    }
+    if (OPTIONAL_BUILTIN_MAP.has(id)) {
+      const stateFile = this.readStateFile()
+      stateFile.installedOptionalBuiltins = stateFile.installedOptionalBuiltins.filter((item) => item !== id)
+      if (stateFile.states[id]) {
+        delete stateFile.states[id]
+      }
+      this.writeStateFile(stateFile)
+      return this.listPlugins()
     }
     const filePath = this.pluginFilePath(id)
     if (fs.existsSync(filePath)) {

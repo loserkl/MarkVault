@@ -217,7 +217,8 @@ describe('Standalone plugin independence invariants', () => {
     expect(hideMatch).toBeTruthy()
     expect(hideMatch![0]).toContain('app.hide()\n        win.hide()')
     expect(hideMatch![0]).not.toContain('mainWindow.focus()')
-    expect(hideMatch![0]).toContain("entry.pluginId === 'builtin.clipboard-history'")
+    expect(hideMatch![0]).toContain('entry.openedFromBackground')
+    expect(hideMatch![0]).not.toContain("entry.pluginId === 'builtin.clipboard-history'")
 
     const activateMatch = mainSrc.match(/app\.on\('activate',[\s\S]*?\n  \}\)/)
     expect(activateMatch).toBeTruthy()
