@@ -502,7 +502,7 @@ export function renderMarkdownWithToc(markdown: string): {
 
   // Also rewrite raw <img src="assets/..."> in HTML blocks & ensure zoomable/lazy styling on aligned/resized raw <img>
   html = html.replace(/src="(?:\.\/)?(assets\/[^"]+)"/gi, 'src="vault-asset://vault/$1"')
-  html = html.replace(/<img\b([^>]*?)>/gi, (match, attrs: string) => {
+  html = html.replace(/<img\b([^>]*?)>/gi, (_match, attrs: string) => {
     let nextAttrs = attrs
     if (!/\bclass=/i.test(nextAttrs)) {
       nextAttrs += ' class="md-zoomable-img"'

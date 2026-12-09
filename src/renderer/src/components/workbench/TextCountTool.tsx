@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, ClipboardPaste, Copy, Eraser, Hash, Sparkles } from 'lucide-react'
 import { Button } from '../../ui'
 import { countPastedText } from '../../utils/everydayTools'

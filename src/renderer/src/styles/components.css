@@ -75,22 +75,6 @@
   box-shadow: var(--mv-shadow-floating-bar);
 }
 
-.mv-card-interactive {
-  transition:
-    transform var(--mv-dur-fast) var(--mv-ease-out),
-    border-color var(--mv-dur-fast) var(--mv-ease-out),
-    background-color var(--mv-dur-fast) var(--mv-ease-out);
-}
-
-.mv-card-interactive:hover {
-  transform: translateY(-1.5px);
-  box-shadow: var(--mv-shadow-card-hover);
-}
-
-.mv-card-interactive:active {
-  transform: translateY(0) scale(0.992);
-}
-
 .mv-btn-primary {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mv-text-on-ink) 10%, transparent);
 }

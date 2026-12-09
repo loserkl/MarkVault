@@ -818,14 +818,6 @@ export async function scanLogFile(file: File, options: {
   }
 }
 
-export const CRON_FIELDS = [
-  { label: '秒', min: 0, max: 59 },
-  { label: '分钟', min: 0, max: 59 },
-  { label: '小时', min: 0, max: 23 },
-  { label: '日', min: 1, max: 31 },
-  { label: '月', min: 1, max: 12 },
-  { label: '星期', min: 0, max: 7 }
-] as const
 export type CronDialect = 'unix' | 'quartz'
 type CronField = { values: number[]; any: boolean }
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']

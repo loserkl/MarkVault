@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeftRight, Check, Copy, Palette, Pipette } from 'lucide-react'
 import { Button, TextField } from '../../ui'
 import {

@@ -1228,7 +1228,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
-          <InspectorPanel open={inspectorOpen} note={note} folders={folders} tags={allTags} headings={headings}
+          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
             activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}

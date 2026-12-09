@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowLeftRight, ClipboardPaste, Eraser, GitCompare, Sparkles } from 'lucide-react'
 import { Button, FilterChip, Switch } from '../../ui'
 import { reconcilePastedLists } from '../../utils/everydayTools'

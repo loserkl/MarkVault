@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, Check, Clock, Copy, Download, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, Select, TextField } from '../../ui'
 import {

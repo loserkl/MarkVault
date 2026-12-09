@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Braces, ClipboardPaste, Download, Eraser, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import { generateCodeFromJson, type CodeGenTarget } from '../../utils/workbenchExtras2'

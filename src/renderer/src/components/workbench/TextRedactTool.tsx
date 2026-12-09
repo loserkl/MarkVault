@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, ShieldAlert, Sparkles } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl, TextField } from '../../ui'
 import { redactPastedText, type RedactOptions } from '../../utils/everydayTools'

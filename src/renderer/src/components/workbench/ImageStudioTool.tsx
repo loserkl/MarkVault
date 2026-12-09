@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ClipboardPaste, Copy, Download, FileUp, Image as ImageIcon } from 'lucide-react'
 import { Button, SegmentedControl, Switch, TextField } from '../../ui'
 import { imageUrlToBlob } from './imageUtils'

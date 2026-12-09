@@ -126,27 +126,8 @@ export const PaneHeader: React.FC<{
   </div>
 )
 
-export const PaneStatusBar: React.FC<{
-  left?: ReactNode
-  right?: ReactNode
-  className?: string
-}> = ({ left, right, className = '' }) => (
-  <div
-    className={`mv-plugin-statusbar h-[30px] shrink-0 px-3.5 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums ${className}`}
-  >
-    <div className="flex items-center gap-2 min-w-0 truncate">{left}</div>
-    {right && <div className="flex items-center gap-2 shrink-0">{right}</div>}
-  </div>
-)
-
-export const workbenchEditorClass =
-  'min-h-36 min-w-0 w-full flex-1 resize-none rounded-lg bg-window border border-separator-strong p-3 text-body font-mono leading-relaxed text-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50 disabled:cursor-not-allowed read-only:bg-subtle read-only:text-secondary select-text'
-
 export const workbenchFlushEditorClass =
   'min-h-0 min-w-0 w-full flex-1 resize-none bg-[var(--mv-code-card-bg)] px-3.5 py-2.5 text-footnote font-mono leading-relaxed text-primary focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed read-only:text-secondary select-text mv-thin-scroll'
-
-export const workbenchRowsEditorClass =
-  'min-h-28 min-w-0 w-full resize-none rounded-lg bg-window border border-separator-strong p-3 text-footnote font-mono leading-relaxed text-primary focus:outline-none focus:ring-2 focus:ring-accent/30 disabled:opacity-50 disabled:cursor-not-allowed read-only:bg-subtle read-only:text-secondary select-text'
 
 export function formatWorkbenchError(error: unknown, fallback = '操作失败'): string {
   const raw = error instanceof Error ? error.message : typeof error === 'string' ? error : ''

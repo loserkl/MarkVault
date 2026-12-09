@@ -474,8 +474,7 @@
   .mv-stage-layer,
   .mv-chevron,
   .mv-sidebar-shell,
-  .mv-seg-thumb,
-  .mv-card-interactive {
+  .mv-seg-thumb {
     transition: none !important;
   }
 
@@ -483,8 +482,6 @@
     transform: none !important;
   }
 
-  .mv-card-interactive:hover,
-  .mv-card-interactive:active,
   .mv-satin-card:hover,
   .mv-satin-card:active {
     transform: none !important;

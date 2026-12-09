@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, Clock, Eraser, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { Button, IconButton } from '../../ui'
 import { SplitPane } from './SplitPane'

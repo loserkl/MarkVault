@@ -6,7 +6,9 @@
  * This function only appends hardcoded, trusted visual styles to semantic HTML tags.
  */
 
-export type PublishTheme = 'apple' | 'wechat' | 'editorial'
+import type { PublishTheme } from './types'
+
+export type { PublishTheme } from './types'
 
 interface ThemePalette {
   fontFamily: string

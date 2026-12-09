@@ -15,7 +15,6 @@ import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skele
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
 
 interface InspectorProps {
-  open?: boolean
   note: Note | null
   folders: Folder[]
   tags: Tag[]
@@ -218,7 +217,6 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
 }
 
 export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps) {
-  const isOpen = props.open ?? true
   const [tab, setTab] = usePref('inspectorTab')
   const moreButton = useRef<HTMLButtonElement>(null)
   const [showMenu, setShowMenu] = useState(false)

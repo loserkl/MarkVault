@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Braces, ClipboardPaste, Eraser, Sparkles, Wand2 } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl } from '../../ui'
 import {

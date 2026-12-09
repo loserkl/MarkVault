@@ -2,23 +2,10 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { clipboard, ClipboardItem, nativeImage } from 'electron'
+import type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 import { hasSystemClipboardImage, hashImageBuffer, readSystemClipboardImage } from './clipboardImageIO'
 
-export interface BackgroundClipboardEntry {
-  id: string
-  kind: 'text' | 'image'
-  value: string
-  fingerprint: string
-  savedAt: number
-  pinned: boolean
-  width?: number
-  height?: number
-}
-
-export interface BackgroundClipboardState {
-  monitoring: boolean
-  items: BackgroundClipboardEntry[]
-}
+export type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 
 const MAX_ITEMS = 80
 const MAX_TOTAL_CHARS = 6_000_000
@@ -150,7 +137,7 @@ export class ClipboardHistoryService {
       const img = nativeImage.createFromDataURL(target.value)
       if (img.isEmpty()) return false
       const pngBuf = img.toPNG()
-      const pngFp = this.hashBuffer(pngBuf)
+      const pngFp = hashImageBuffer(pngBuf)
       this.suppressFingerprints = new Set([pngFp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
       this.lastFingerprint = pngFp
@@ -225,10 +212,6 @@ export class ClipboardHistoryService {
     return createHash('sha256').update('t:').update(text).digest('hex')
   }
 
-  private hashBuffer(buf: Buffer): string {
-    return hashImageBuffer(buf)
-  }
-
   private isSuppressed(fp: string): boolean {
     return Date.now() < this.suppressUntil && this.suppressFingerprints.has(fp)
   }
@@ -268,7 +251,7 @@ export class ClipboardHistoryService {
     if (png.length <= MAX_IMAGE_BYTES) {
       return {
         dataUrl: `data:image/png;base64,${png.toString('base64')}`,
-        fingerprint: this.hashBuffer(png),
+        fingerprint: hashImageBuffer(png),
         width: origSize.width,
         height: origSize.height
       }
@@ -278,7 +261,7 @@ export class ClipboardHistoryService {
     if (jpg.length > MAX_IMAGE_BYTES) return null
     return {
       dataUrl: `data:image/jpeg;base64,${jpg.toString('base64')}`,
-      fingerprint: this.hashBuffer(jpg),
+      fingerprint: hashImageBuffer(jpg),
       width: origSize.width,
       height: origSize.height
     }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -22,7 +22,7 @@ import {
   Select,
   Switch
 } from '../../ui'
-import { clearMermaidCache, renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
+import { renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
 import { SplitPane } from './SplitPane'
 import {
   downloadLocalFile,

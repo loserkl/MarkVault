@@ -1793,7 +1793,6 @@ const createVaultImageView = (
     node,
     updateAttributes,
     deleteNode,
-    editor,
     selected
   }) => {
     const rawSrc = String(node.attrs.rawSrc || node.attrs.src || '')

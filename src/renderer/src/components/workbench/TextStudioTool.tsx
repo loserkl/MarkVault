@@ -1,4 +1,4 @@
-import React, { useDeferredValue, useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, RotateCcw, Sparkles, Wand2 } from 'lucide-react'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import {

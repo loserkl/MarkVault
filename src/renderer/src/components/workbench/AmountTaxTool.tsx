@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Calculator, Check, Copy, Eraser, Sparkles } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl, TextField } from '../../ui'
 import { calculateBatchTaxAmounts, calculateTaxAmount } from '../../utils/everydayTools'
