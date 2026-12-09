@@ -192,7 +192,7 @@ type IndexedSourceEntry = {
 }
 
 /** Index original value and object-key offsets without reserializing or normalizing the source. */
-export function getJsonSourceRanges(raw: string): Map<string, JsonSourceRange> {
+export function getJsonSourceRanges(raw: string, maxDepth = Infinity): Map<string, JsonSourceRange> {
   let cursor = 0
   const entries: IndexedSourceEntry[] = []
   type Frame = {
@@ -231,6 +231,7 @@ export function getJsonSourceRanges(raw: string): Map<string, JsonSourceRange> {
     entries[entryIndex].subtreeEnd = entries.length
   }
   const readValue = (id: string, parentId?: string, keyFrom?: number, keyTo?: number) => {
+    if (stack.length > maxDepth) throw new Error('JSON nesting limit exceeded')
     skipWhitespace()
     const entryIndex = entries.length
     const range: JsonSourceRange = { from: cursor, to: cursor, parentId, keyFrom, keyTo }

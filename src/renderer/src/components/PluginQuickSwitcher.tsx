@@ -31,22 +31,16 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
 
     const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins])
 
-    // Promote active plugin into visible strip whenever it would otherwise be hidden in overflow
+    // Keep the visible strip in the user's configured order. Opening a plugin must not
+    // reshuffle the switcher; active tools outside the strip remain available in overflow.
     const quickPills = useMemo(() => {
       const limit = compact ? 4 : 5
       const ordered = [
         ...enabledPlugins.filter((p) => p.pinned),
         ...enabledPlugins.filter((p) => !p.pinned)
       ]
-      const slice = ordered.slice(0, limit)
-      if (slice.length >= limit && !slice.some((p) => p.manifest.id === activeId)) {
-        const activeRecord = ordered.find((p) => p.manifest.id === activeId)
-        if (activeRecord) {
-          return [...slice.slice(0, limit - 1), activeRecord]
-        }
-      }
-      return slice
-    }, [enabledPlugins, activeId, compact])
+      return ordered.slice(0, limit)
+    }, [enabledPlugins, compact])
 
     const overflowPlugins = useMemo(() => {
       if (enabledPlugins.length <= quickPills.length) return EMPTY_PLUGINS

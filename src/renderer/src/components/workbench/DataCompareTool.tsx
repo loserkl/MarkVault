@@ -133,13 +133,22 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
     })
   }
 
+  const [compareMeta, setCompareMeta] = useState<{ key: string; useRowIndex: boolean; strictTypes: boolean }>({
+    key: 'id',
+    useRowIndex: false,
+    strictTypes: false
+  })
+  const runSeqRef = useRef(0)
+
   const runCompare = async () => {
+    const seq = ++runSeqRef.current
     setError('')
     try {
       const [rawOld, rawNew] = await Promise.all([
         parseData(oldText, oldFormat),
         parseData(newText, newFormat)
       ])
+      if (seq !== runSeqRef.current) return
       const oldRecs = asDataRows(unwrapTabularRecords(rawOld))
       const newRecs = asDataRows(unwrapTabularRecords(rawNew))
       const effectiveKey = useRowIndex
@@ -157,12 +166,13 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       )
       setOldRecordsCache(oldRecs)
       setNewRecordsCache(newRecs)
+      setCompareMeta({ key: effectiveKey, useRowIndex, strictTypes })
       setRows(result)
       setKindFilter('all')
       setFieldFilter('')
       setInputsOpen(false)
     } catch (err) {
-      setError(formatWorkbenchError(err, '数据比对失败'))
+      if (seq === runSeqRef.current) setError(formatWorkbenchError(err, '数据比对失败'))
     }
   }
 
@@ -216,10 +226,15 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       return lines.join('\n')
     }
     if (exportFormat === 'sql') {
-      const key = useRowIndex ? 'id' : keyColumn.trim() || 'id'
+      const key = compareMeta.useRowIndex ? (Object.keys(newRecordsCache[0] ?? oldRecordsCache[0] ?? {})[0] || 'id') : compareMeta.key
+      const lookupKey = (row: DataRow, idx: number) => {
+        if (compareMeta.useRowIndex) return String(idx + 1)
+        const v = row[compareMeta.key]
+        return compareMeta.strictTypes ? JSON.stringify(v) : String(v ?? '')
+      }
       const chunks: string[] = []
-      const newByKey = new Map(newRecordsCache.map((r) => [String(r[key]), r]))
-      const oldByKey = new Map(oldRecordsCache.map((r) => [String(r[key]), r]))
+      const newByKey = new Map(newRecordsCache.map((r, i) => [lookupKey(r, i), r]))
+      const oldByKey = new Map(oldRecordsCache.map((r, i) => [lookupKey(r, i), r]))
       const added = nonSame.filter((r) => r.kind === 'added').map((r) => newByKey.get(r.key)).filter(Boolean) as DataRow[]
       const changed = nonSame.filter((r) => r.kind === 'changed').map((r) => newByKey.get(r.key)).filter(Boolean) as DataRow[]
       const removed = nonSame.filter((r) => r.kind === 'removed').map((r) => oldByKey.get(r.key)).filter(Boolean) as DataRow[]
@@ -247,7 +262,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       }
     }
     return lines.join('\n')
-  }, [rows, exportFormat, stats, useRowIndex, keyColumn, newRecordsCache, oldRecordsCache])
+  }, [rows, exportFormat, stats, compareMeta, newRecordsCache, oldRecordsCache])
 
   const loadSideFile = async (side: 'old' | 'new', file: File) => {
     setError('')
@@ -509,6 +524,17 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
                         导入
                       </Button>
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => {
+                          setOldText('')
+                          setRows([])
+                        }}
+                      >
+                        清空
+                      </Button>
                     </div>
                   }
                 />
@@ -540,7 +566,6 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                         variant="plain"
                         icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
                         onClick={() => {
-                          setOldText('')
                           setNewText('')
                           setRows([])
                         }}
@@ -636,7 +661,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-separator/40">
-              {filteredRows.flatMap((row) =>
+              {filteredRows.slice(0, 300).flatMap((row) =>
                 row.fields.length === 0
                   ? [
                       <tr key={row.key} className="hover:bg-hover/30">
@@ -702,7 +727,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                         {badge.label}
                       </span>
                       <span className="font-mono text-footnote font-semibold text-primary truncate select-text">
-                        {useRowIndex ? `第 ${row.key} 行` : `${keyColumn} = ${row.key}`}
+                        {compareMeta.useRowIndex ? `第 ${row.key} 行` : `${compareMeta.key} = ${row.key}`}
                       </span>
                     </div>
                   </div>

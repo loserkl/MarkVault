@@ -1,6 +1,6 @@
-import React, { useMemo, useState } from 'react'
-import { Check, Copy, Globe2, Network, Plus, Trash2 } from 'lucide-react'
-import { Button, IconButton, SearchField, SegmentedControl, Switch, TextField } from '../../ui'
+import React, { useMemo, useRef, useState } from 'react'
+import { Check, ClipboardPaste, Copy, Globe2, Network, Plus, Trash2 } from 'lucide-react'
+import { Button, FilterChip, IconButton, SearchField, SegmentedControl, Switch, TextField } from '../../ui'
 import {
   buildUrlFromParts,
   calculateIpv4Cidr,
@@ -9,7 +9,7 @@ import {
   parseUrlParts,
   type ParsedUrlParts
 } from '../../utils/workbenchExtras2'
-import { TextResultActions, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
+import { TextResultActions, useCopyFeedback, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 type NetTab = 'url' | 'cidr' | 'http'
 
@@ -17,10 +17,12 @@ const SAMPLE_URL = 'https://api.example.com/v2/orders/sync?synBillNo=HEX20261209
 
 export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
   const [tab, setTab] = useState<NetTab>('url')
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
+  const searchInputRef = useRef<HTMLInputElement>(null)
 
   // URL studio state
   const [rawUrl, setRawUrl] = useState(SAMPLE_URL)
+  const [urlError, setUrlError] = useState(false)
   const [parts, setParts] = useState<ParsedUrlParts>(
     () =>
       parseUrlParts(SAMPLE_URL) ?? {
@@ -38,52 +40,72 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
 
   // HTTP & Ports search
   const [lookupQuery, setLookupQuery] = useState('')
+  const [statusGroup, setStatusGroup] = useState<'all' | '2' | '3' | '4' | '5'>('all')
 
   const rebuiltUrl = useMemo(() => buildUrlFromParts(parts), [parts])
   const paramsJson = useMemo(() => {
-    const obj: Record<string, string> = {}
+    const obj: Record<string, string | string[]> = {}
     for (const p of parts.params) {
-      if (p.enabled && p.key.trim()) obj[p.key.trim()] = p.value
+      const k = p.key.trim()
+      if (!p.enabled || !k) continue
+      const existing = obj[k]
+      if (existing === undefined) obj[k] = p.value
+      else if (Array.isArray(existing)) existing.push(p.value)
+      else obj[k] = [existing, p.value]
     }
     return JSON.stringify(obj, null, 2)
   }, [parts.params])
 
   const handleRawUrlChange = (next: string) => {
     setRawUrl(next)
+    if (!next.trim()) {
+      setUrlError(false)
+      return
+    }
     const parsed = parseUrlParts(next)
-    if (parsed) setParts(parsed)
+    if (parsed) {
+      setParts(parsed)
+      setUrlError(false)
+    } else {
+      setUrlError(true)
+    }
   }
 
   const updateParts = (updater: (cur: ParsedUrlParts) => ParsedUrlParts) => {
-    setParts((cur) => {
-      const next = updater(cur)
-      setRawUrl(buildUrlFromParts(next))
-      return next
-    })
+    const next = updater(parts)
+    setParts(next)
+    setRawUrl(buildUrlFromParts(next))
+    setUrlError(false)
   }
 
-  const copyQuick = async (val: string, key: string) => {
+  const copyQuick = (val: string, key: string) => copyText(val, key, '已复制')
+
+  const pasteUrl = async () => {
     try {
-      await navigator.clipboard.writeText(val)
-      setCopiedKey(key)
-      tool.onToast('已复制', 'success')
-      window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1000)
+      const text = await navigator.clipboard.readText()
+      if (!text.trim()) {
+        tool.onToast('剪贴板为空', 'info')
+        return
+      }
+      handleRawUrlChange(text.trim())
     } catch {
-      tool.onToast('复制失败', 'error')
+      tool.onToast('读取剪贴板失败', 'error')
     }
   }
 
   const filteredStatuses = useMemo(() => {
     const kw = lookupQuery.trim().toLowerCase()
-    if (!kw) return HTTP_STATUS_CATALOG
-    return HTTP_STATUS_CATALOG.filter(
-      (s) =>
+    return HTTP_STATUS_CATALOG.filter((s) => {
+      if (statusGroup !== 'all' && String(Math.floor(s.code / 100)) !== statusGroup) return false
+      if (!kw) return true
+      return (
         String(s.code).includes(kw) ||
         s.name.toLowerCase().includes(kw) ||
         s.zh.toLowerCase().includes(kw) ||
         s.tip.toLowerCase().includes(kw)
-    )
-  }, [lookupQuery])
+      )
+    })
+  }, [lookupQuery, statusGroup])
 
   const filteredPorts = useMemo(() => {
     const kw = lookupQuery.trim().toLowerCase()
@@ -99,9 +121,14 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="网络与链接"
       subtitle="URL 参数可视化编辑 · IPv4 / CIDR 子网计算 · HTTP 状态码与常用开发端口速查"
       icon={<Network className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onFind={() => {
+        if (tab !== 'http') setTab('http')
+        requestAnimationFrame(() => searchInputRef.current?.focus())
+      }}
       headerActions={
         <SegmentedControl<NetTab>
           value={tab}
@@ -136,13 +163,26 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       {tab === 'url' && (
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
-            <div className="text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，修改下方表格实时重组）</div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，修改下方表格实时重组）</span>
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<ClipboardPaste className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => void pasteUrl()}
+              >
+                粘贴 URL
+              </Button>
+            </div>
             <TextField
               value={rawUrl}
               onChange={(e) => handleRawUrlChange(e.target.value)}
-              placeholder="粘贴任意带参 URL…"
-              className="font-mono"
+              placeholder="粘贴任意带参 URL（含 http:// 或 https://）…"
+              className={`font-mono ${urlError ? 'border-danger focus:ring-danger/30' : ''}`}
             />
+            {urlError && (
+              <p className="text-caption text-danger">未识别为完整 URL，请包含协议（如 https://）</p>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
               <TextField
                 value={parts.protocol}
@@ -303,12 +343,30 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
 
       {tab === 'http' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          <div className="shrink-0 p-3 border-b border-separator/70 bg-list/40">
-            <SearchField
-              value={lookupQuery}
-              onValueChange={setLookupQuery}
-              placeholder="检索状态码或端口，如 502、429、CORS、3306、Redis、Nacos…"
-            />
+          <div className="shrink-0 p-3 border-b border-separator/70 bg-list/40 flex flex-wrap items-center gap-2">
+            <div className="flex-1 min-w-[220px]">
+              <SearchField
+                ref={searchInputRef}
+                value={lookupQuery}
+                onValueChange={setLookupQuery}
+                placeholder="检索状态码或端口，如 502、429、CORS、3306、Redis、Nacos…"
+              />
+            </div>
+            <div className="flex items-center gap-1">
+              {(
+                [
+                  ['all', '全部'],
+                  ['2', '2xx'],
+                  ['3', '3xx'],
+                  ['4', '4xx'],
+                  ['5', '5xx']
+                ] as const
+              ).map(([g, label]) => (
+                <FilterChip key={g} active={statusGroup === g} onClick={() => setStatusGroup(g)}>
+                  {label}
+                </FilterChip>
+              ))}
+            </div>
           </div>
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-2">
@@ -319,7 +377,9 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
               {filteredStatuses.map((s) => (
                 <div
                   key={s.code}
-                  className="rounded-lg border border-separator/60 bg-elevated/60 px-3 py-2 flex items-start gap-3"
+                  data-composite-row
+                  onClick={() => void copyQuick(`${s.code} ${s.name}`, `http-${s.code}`)}
+                  className="rounded-lg border border-separator/60 bg-elevated/60 hover:border-accent/50 px-3 py-2 flex items-start gap-3 cursor-pointer transition-colors"
                 >
                   <span
                     className={`shrink-0 font-mono text-footnote font-bold px-2 py-0.5 rounded-md ${
@@ -360,7 +420,11 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
                       <div className="text-caption text-tertiary truncate">{p.note}</div>
                     </div>
                   </div>
-                  <Copy className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  {copiedKey === `port-${p.port}` ? (
+                    <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  )}
                 </div>
               ))}
             </div>

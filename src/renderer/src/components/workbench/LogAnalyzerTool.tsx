@@ -257,6 +257,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
 
   const jumpToError = (delta: 1 | -1) => {
     if (!errorRowPositions.length) return
+    if (viewTab !== 'stream') setViewTab('stream')
     const nextPos =
       errorJumpIdx < 0
         ? delta > 0
@@ -303,7 +304,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const errorPct = totalCount ? Math.round(((counts.ERROR ?? 0) / totalCount) * 100) : 0
   const warnPct = totalCount ? Math.round(((counts.WARN ?? 0) / totalCount) * 100) : 0
 
-  // Layered Escape: close row detail drawer first before Sheet closes the whole workbench
+  // Layered Escape: capture phase so row detail drawer closes BEFORE Sheet closes the whole workbench
   useEffect(() => {
     if (!selectedRow) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -313,12 +314,12 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
         setSelectedRow(null)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [selectedRow])
 
   useEffect(() => {
-    setErrorJumpIdx(0)
+    setErrorJumpIdx(-1)
   }, [query, exclude, selectedLevels, useRegex, caseSensitive, exceptionsOnly, contextLines, streamFile])
 
   return (
@@ -656,8 +657,16 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                   key={idx}
                   data-composite-row
                   onClick={() => {
-                    setQuery(cluster.signature.slice(0, 48).replace(/<num>|<uuid>/g, '').trim())
-                    setUseRegex(false)
+                    const escaped = cluster.signature
+                      .slice(0, 64)
+                      .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+                      .replace(/<uuid>/g, '[0-9a-fA-F-]+')
+                      .replace(/<num>/g, '\\d+')
+                      .replace(/<hex>/g, '[0-9a-fA-F]+')
+                      .replace(/<ip>/g, '\\d+\\.\\d+\\.\\d+\\.\\d+')
+                      .trim()
+                    setQuery(escaped)
+                    setUseRegex(true)
                     setViewTab('stream')
                     setPage(0)
                   }}

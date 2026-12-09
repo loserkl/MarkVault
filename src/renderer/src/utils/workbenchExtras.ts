@@ -90,6 +90,8 @@ const CROCKFORD_BASE32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 export function generateBatchIds(kind: 'uuid' | 'nanoid' | 'ulid', count: number): string[] {
   const n = Math.max(1, Math.min(50, Math.round(count)))
   const out: string[] = []
+  let lastUlidTime = -1
+  let lastUlidRand: number[] | null = null
   for (let i = 0; i < n; i++) {
     if (kind === 'uuid') {
       if (typeof crypto.randomUUID === 'function') {
@@ -107,14 +109,27 @@ export function generateBatchIds(kind: 'uuid' | 'nanoid' | 'ulid', count: number
       for (let k = 0; k < 21; k++) id += NANOID_ALPHABET[randomInt(NANOID_ALPHABET.length)]
       out.push(id)
     } else {
-      let time = Date.now()
+      // Monotonic ULID within the same millisecond: increment random payload when timestamp repeats
+      const now = Date.now()
+      let time = now
       let timePart = ''
       for (let k = 0; k < 10; k++) {
         timePart = CROCKFORD_BASE32[time % 32] + timePart
         time = Math.floor(time / 32)
       }
-      let randPart = ''
-      for (let k = 0; k < 16; k++) randPart += CROCKFORD_BASE32[randomInt(32)]
+      if (lastUlidTime === now && lastUlidRand) {
+        for (let k = 15; k >= 0; k--) {
+          if (lastUlidRand[k] < 31) {
+            lastUlidRand[k]++
+            break
+          }
+          lastUlidRand[k] = 0
+        }
+      } else {
+        lastUlidTime = now
+        lastUlidRand = Array.from({ length: 16 }, () => randomInt(32))
+      }
+      const randPart = lastUlidRand.map((v) => CROCKFORD_BASE32[v]).join('')
       out.push(timePart + randPart)
     }
   }
@@ -279,7 +294,7 @@ export function md5Hex(input: Uint8Array): string {
 
 export async function computeHashHex(
   input: string | Uint8Array,
-  algo: 'MD5' | 'SHA-256' | 'SHA-384' | 'SHA-512'
+  algo: 'MD5' | 'SHA-1' | 'SHA-256' | 'SHA-384' | 'SHA-512'
 ): Promise<string> {
   const bytes = typeof input === 'string' ? new TextEncoder().encode(input) : input
   if (algo === 'MD5') return md5Hex(bytes)
@@ -463,21 +478,24 @@ export function wcagContrastRatio(fg: RgbColor, bg: RgbColor): number {
 
 export function generateShadeScale(rgb: RgbColor): Array<{ step: number; hex: string; isDark: boolean }> {
   const { h, s } = rgbToHsl(rgb)
+  const isNeutral = s <= 3
+  const sat = (floor: number, factor: number, cap = 100) =>
+    isNeutral ? s : Math.min(cap, Math.max(floor, Math.round(s * factor)))
   const stops: Array<[number, number, number]> = [
-    [50, Math.max(12, Math.round(s * 0.75)), 97],
-    [100, Math.max(16, Math.round(s * 0.85)), 93],
-    [200, Math.max(20, Math.round(s * 0.9)), 85],
-    [300, Math.max(24, Math.round(s * 0.95)), 74],
+    [50, sat(12, 0.75), 97],
+    [100, sat(16, 0.85), 93],
+    [200, sat(20, 0.9), 85],
+    [300, sat(24, 0.95), 74],
     [400, s, 62],
     [500, s, 50],
-    [600, Math.min(100, Math.round(s * 1.04)), 42],
-    [700, Math.min(100, Math.round(s * 1.06)), 34],
-    [800, Math.min(100, Math.round(s * 1.04)), 25],
-    [900, Math.min(100, Math.round(s * 0.95)), 18],
-    [950, Math.min(100, Math.round(s * 0.9)), 11]
+    [600, sat(0, 1.04), 42],
+    [700, sat(0, 1.06), 34],
+    [800, sat(0, 1.04), 25],
+    [900, sat(0, 0.95), 18],
+    [950, sat(0, 0.9), 11]
   ]
-  return stops.map(([step, sat, light]) => {
-    const c = hslToRgb(h, sat, light)
+  return stops.map(([step, nextSat, light]) => {
+    const c = hslToRgb(h, nextSat, light)
     return { step, hex: rgbToHexColor(c), isDark: light < 55 }
   })
 }
@@ -712,13 +730,13 @@ function tokenizeMath(expr: string): MathToken[] {
   let i = 0
   while (i < expr.length) {
     const ch = expr[i]
-    if (/\s/.test(ch) || ch === ',') {
+    if (/\s/.test(ch)) {
       i++
       continue
     }
     if (/[0-9.]/.test(ch)) {
       let j = i
-      while (j < expr.length && /[0-9._]/.test(expr[j])) j++
+      while (j < expr.length && (/[0-9._]/.test(expr[j]) || (expr[j] === ',' && /[0-9]/.test(expr[j + 1] ?? '')))) j++
       if (j < expr.length && (expr[j] === 'e' || expr[j] === 'E')) {
         let k = j + 1
         if (k < expr.length && (expr[k] === '+' || expr[k] === '-')) k++
@@ -727,10 +745,15 @@ function tokenizeMath(expr: string): MathToken[] {
           while (j < expr.length && /[0-9]/.test(expr[j])) j++
         }
       }
-      const num = Number(expr.slice(i, j).replace(/_/g, ''))
+      const num = Number(expr.slice(i, j).replace(/[,_]/g, ''))
       if (!Number.isFinite(num)) throw new Error(`无效数字：${expr.slice(i, j)}`)
       tokens.push({ kind: 'num', value: num })
       i = j
+      continue
+    }
+    if (ch === ',') {
+      tokens.push({ kind: 'op', value: ',' })
+      i++
       continue
     }
     if (/[A-Za-z_\u4e00-\u9fa5]/.test(ch)) {
@@ -776,8 +799,13 @@ function evalMathTokens(tokens: MathToken[], vars: Map<string, number>, allValue
       const op = consume()!.value
       const rightStart = pos
       const right = parseMulDiv()
-      const rightWasPct = pos > rightStart && tokens[pos - 1]?.kind === 'op' && tokens[pos - 1]?.value === '%'
-      if (rightWasPct) {
+      const rightSlice = tokens.slice(rightStart, pos)
+      const isSimplePctTerm =
+        rightSlice.length === 2 &&
+        rightSlice[0].kind === 'num' &&
+        rightSlice[1].kind === 'op' &&
+        rightSlice[1].value === '%'
+      if (isSimplePctTerm) {
         left = op === '+' ? left * (1 + right) : left * (1 - right)
       } else {
         left = op === '+' ? left + right : left - right
@@ -851,15 +879,25 @@ function evalMathTokens(tokens: MathToken[], vars: Map<string, number>, allValue
         const args: number[] = []
         if (!(peek()?.kind === 'op' && peek()!.value === ')')) {
           args.push(parseAddSub())
+          while (peek()?.kind === 'op' && peek()!.value === ',') {
+            consume()
+            args.push(parseAddSub())
+          }
         }
         if (peek()?.kind !== 'op' || peek()?.value !== ')') throw new Error('函数调用缺少右括号 )')
         consume()
         const x = args[0] ?? 0
-        if (name === 'round') return Math.round(x)
+        if (name === 'round') {
+          const digits = args.length > 1 ? Math.max(0, Math.min(8, Math.round(args[1]))) : 0
+          const factor = 10 ** digits
+          return Math.round(x * factor) / factor
+        }
         if (name === 'floor') return Math.floor(x)
         if (name === 'ceil') return Math.ceil(x)
         if (name === 'abs') return Math.abs(x)
         if (name === 'sqrt') return Math.sqrt(x)
+        if (name === 'min') return args.length ? Math.min(...args) : 0
+        if (name === 'max') return args.length ? Math.max(...args) : 0
         throw new Error(`未知函数：${tok.value}`)
       }
       if (vars.has(tok.value)) return vars.get(tok.value)!
@@ -888,7 +926,7 @@ export function formatCalcNumber(n: number): string {
   if (Number.isInteger(n) && Math.abs(n) < 1e15) {
     return n.toLocaleString('en-US')
   }
-  const rounded = Math.round(n * 1e8) / 1e8
+  const rounded = Math.abs(n) < 1e7 ? Math.round(n * 1e8) / 1e8 : Number(n.toPrecision(12))
   return rounded.toLocaleString('en-US', { maximumFractionDigits: 6 })
 }
 
@@ -963,22 +1001,30 @@ export function convertNumberBases(
   fromBase: 2 | 8 | 10 | 16
 ): { bin: string; oct: string; dec: string; hex: string } | null {
   const cleaned = raw.trim().replace(/[_\s,]/g, '')
-  if (!cleaned) return null
+  if (!cleaned || cleaned.length > 256) return null
   const neg = cleaned.startsWith('-')
   let body = neg ? cleaned.slice(1) : cleaned
-  if (fromBase === 16) body = body.replace(/^0x/i, '')
-  if (fromBase === 2) body = body.replace(/^0b/i, '')
-  if (fromBase === 8) body = body.replace(/^0o/i, '')
+  let effectiveBase: 2 | 8 | 10 | 16 = fromBase
+  if (/^0x/i.test(body)) {
+    effectiveBase = 16
+    body = body.slice(2)
+  } else if (/^0b/i.test(body)) {
+    effectiveBase = 2
+    body = body.slice(2)
+  } else if (/^0o/i.test(body)) {
+    effectiveBase = 8
+    body = body.slice(2)
+  }
   const validRe =
-    fromBase === 2
+    effectiveBase === 2
       ? /^[01]+$/
-      : fromBase === 8
+      : effectiveBase === 8
         ? /^[0-7]+$/
-        : fromBase === 10
+        : effectiveBase === 10
           ? /^[0-9]+$/
           : /^[0-9a-f]+$/i
   if (!validRe.test(body)) return null
-  const prefix = fromBase === 2 ? '0b' : fromBase === 8 ? '0o' : fromBase === 16 ? '0x' : ''
+  const prefix = effectiveBase === 2 ? '0b' : effectiveBase === 8 ? '0o' : effectiveBase === 16 ? '0x' : ''
   const val = BigInt(prefix + body) * (neg ? -1n : 1n)
   const sign = val < 0n ? '-' : ''
   const abs = val < 0n ? -val : val
@@ -1026,23 +1072,28 @@ export function computeDateDifference(startIso: string, endIso: string): {
   remDays: number
   workdays: number
 } | null {
-  const s = new Date(`${startIso}T00:00:00`)
-  const e = new Date(`${endIso}T00:00:00`)
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return null
+  const sm = /^(\d{4})-(\d{2})-(\d{2})$/.exec(startIso.trim())
+  const em = /^(\d{4})-(\d{2})-(\d{2})$/.exec(endIso.trim())
+  if (!sm || !em) return null
+  const sUtc = Date.UTC(Number(sm[1]), Number(sm[2]) - 1, Number(sm[3]))
+  const eUtc = Date.UTC(Number(em[1]), Number(em[2]) - 1, Number(em[3]))
+  if (Number.isNaN(sUtc) || Number.isNaN(eUtc)) return null
   const msPerDay = 86_400_000
-  const totalDays = Math.round((e.getTime() - s.getTime()) / msPerDay)
+  const totalDays = Math.round((eUtc - sUtc) / msPerDay)
   const absDays = Math.abs(totalDays)
-  const dir = totalDays >= 0 ? 1 : -1
-  let workdays = 0
-  for (let i = 0; i < absDays; i++) {
-    const d = new Date(s.getTime() + dir * i * msPerDay)
-    const day = d.getDay()
-    if (day !== 0 && day !== 6) workdays++
+  const fullWeeks = Math.floor(absDays / 7)
+  const remDays = absDays % 7
+  let workdays = fullWeeks * 5
+  const startDow = new Date(sUtc).getUTCDay()
+  const step = totalDays >= 0 ? 1 : -1
+  for (let i = 0; i < remDays; i++) {
+    const dow = (((startDow + step * i) % 7) + 7) % 7
+    if (dow !== 0 && dow !== 6) workdays++
   }
   return {
     totalDays,
-    weeks: Math.floor(absDays / 7),
-    remDays: absDays % 7,
+    weeks: fullWeeks,
+    remDays,
     workdays
   }
 }

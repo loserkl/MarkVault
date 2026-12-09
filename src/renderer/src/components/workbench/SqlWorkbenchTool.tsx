@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,
   ChevronDown,
@@ -133,6 +133,19 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   const [sampleOpen, setSampleOpen] = useState(false)
   const sampleBtnRef = useRef<HTMLButtonElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const runSeqRef = useRef(0)
+
+  useEffect(() => {
+    let active = true
+    void formatSqlSafely(SQL_SAMPLES.cte.sql, 'mysql')
+      .then((res) => {
+        if (active) setOutput(res)
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [])
 
   const detectedPlaceholders = useMemo(
     () => (mode === 'params' ? extractSqlPlaceholders(sql, dialect) : []),
@@ -161,10 +174,12 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
   }, [output])
 
   const execute = async () => {
+    const seq = ++runSeqRef.current
     setError('')
     try {
       if (mode === 'format') {
-        setOutput(await formatSqlSafely(sql, dialect))
+        const res = await formatSqlSafely(sql, dialect)
+        if (seq === runSeqRef.current) setOutput(res)
       } else if (mode === 'params') {
         let paramPayload: DataValue
         if (paramInputMode === 'json') {
@@ -191,17 +206,19 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
             paramPayload = obj
           }
         }
-        setOutput(substituteSqlParameters(sql, paramPayload, dialect))
+        if (seq === runSeqRef.current) setOutput(substituteSqlParameters(sql, paramPayload, dialect))
       } else {
         const records = asDataRows(unwrapTabularRecords(await parseData(batchText, batchFormat)))
+        if (seq !== runSeqRef.current) return
         const activeCols = parsedBatchColumns.length
           ? parsedBatchColumns.filter((c) => !excludedCols.has(c))
           : undefined
+        const candidateCols = activeCols && activeCols.length > 0 ? activeCols : parsedBatchColumns
         const effectiveKey =
-          parsedBatchColumns.length > 0
-            ? parsedBatchColumns.includes(keyCol)
+          candidateCols.length > 0
+            ? candidateCols.includes(keyCol)
               ? keyCol
-              : parsedBatchColumns[0]
+              : candidateCols[0]
             : keyCol || 'id'
         setOutput(
           generateSql(records, table, effectiveKey, operation, dialect, {
@@ -212,7 +229,7 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
         )
       }
     } catch (err) {
-      setError(formatWorkbenchError(err, 'SQL 处理失败'))
+      if (seq === runSeqRef.current) setError(formatWorkbenchError(err, 'SQL 处理失败'))
     }
   }
 

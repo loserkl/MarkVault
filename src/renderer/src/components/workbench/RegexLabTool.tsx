@@ -1,27 +1,63 @@
-import React, { useMemo, useState } from 'react'
-import { Check, Copy, Sparkles } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Check, ClipboardPaste, Copy, Eraser, Sparkles } from 'lucide-react'
 import { Button, FilterChip, TextField } from '../../ui'
-import { evaluateRegexLab, REGEX_PRESETS } from '../../utils/workbenchExtras2'
+import { runLocalRegex } from '../../utils/localRegexJob'
+import { REGEX_PRESETS, type RegexEvalResult } from '../../utils/workbenchExtras2'
 import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
   TextResultActions,
+  useCopyFeedback,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
+
+const EMPTY_EVAL: RegexEvalResult = { valid: true, matches: [], truncated: false, replaced: '' }
 
 export default function RegexLabTool(tool: WorkbenchToolProps) {
   const [pattern, setPattern] = useState(REGEX_PRESETS[0].pattern)
   const [flags, setFlags] = useState('g')
   const [sampleText, setSampleText] = useState(REGEX_PRESETS[0].sample)
   const [replaceTpl, setReplaceTpl] = useState('')
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [evalRes, setEvalRes] = useState<RegexEvalResult>(EMPTY_EVAL)
+  const [evaluating, setEvaluating] = useState(false)
+  const [dismissedError, setDismissedError] = useState('')
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
+  const seqRef = useRef(0)
 
-  const evalRes = useMemo(
-    () => evaluateRegexLab(pattern, flags, sampleText, replaceTpl),
-    [flags, pattern, replaceTpl, sampleText]
-  )
+  useEffect(() => {
+    const seq = ++seqRef.current
+    const controller = new AbortController()
+    setEvaluating(true)
+    const timer = window.setTimeout(() => {
+      void runLocalRegex([pattern, flags, sampleText, replaceTpl || undefined], controller.signal)
+        .then((res) => {
+          if (seq !== seqRef.current) return
+          setEvalRes(res)
+          setDismissedError('')
+        })
+        .catch((err) => {
+          if (seq !== seqRef.current || controller.signal.aborted) return
+          setEvalRes({
+            valid: false,
+            error: err instanceof Error ? err.message : '正则计算失败',
+            matches: [],
+            truncated: false,
+            replaced: sampleText
+          })
+          setDismissedError('')
+        })
+        .finally(() => {
+          if (seq === seqRef.current) setEvaluating(false)
+        })
+    }, 90)
+    return () => {
+      window.clearTimeout(timer)
+      controller.abort()
+    }
+  }, [pattern, flags, sampleText, replaceTpl])
 
   const toggleFlag = (ch: string) => {
     setFlags((prev) => (prev.includes(ch) ? prev.replace(ch, '') : prev + ch))
@@ -44,23 +80,28 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
 
   const allMatchesText = useMemo(() => evalRes.matches.map((m) => m.value).join('\n'), [evalRes.matches])
 
-  const copyPattern = async () => {
-    const literal = `/${pattern}/${flags}`
+  const pasteSample = async () => {
     try {
-      await navigator.clipboard.writeText(literal)
-      setCopiedKey('pat')
-      tool.onToast(`已复制 ${literal}`, 'success')
-      window.setTimeout(() => setCopiedKey(null), 1000)
+      const txt = await navigator.clipboard.readText()
+      if (!txt) {
+        tool.onToast('剪贴板为空', 'info')
+        return
+      }
+      setSampleText(txt)
+      tool.onToast('已粘贴测试文本', 'success')
     } catch {
-      tool.onToast('复制失败', 'error')
+      tool.onToast('读取剪贴板失败', 'error')
     }
   }
+
+  const errorBanner = !evalRes.valid && evalRes.error && evalRes.error !== dismissedError ? evalRes.error : ''
 
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="正则实验室"
-      subtitle="实时可视化高亮匹配、捕获组拆解、替换预览与 12+ 国内开发高频正则速查库"
+      subtitle="后台独立线程防卡死、实时高亮匹配、捕获组拆解与常用开发正则速查"
       icon={<Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full space-y-2">
@@ -91,10 +132,16 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
             <Button
               size="xs"
               variant="secondary"
-              icon={copiedKey === 'pat' ? <Check className="w-3 h-3 text-success" strokeWidth={2} /> : <Copy className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => void copyPattern()}
+              icon={
+                copiedKey === 'pat' ? (
+                  <Check className="w-3 h-3 text-success" strokeWidth={2} />
+                ) : (
+                  <Copy className="w-3 h-3" strokeWidth={1.75} />
+                )
+              }
+              onClick={() => void copyText(`/${pattern}/${flags}`, 'pat', `已复制 /${pattern}/${flags}`)}
             >
-              复制正则
+              {copiedKey === 'pat' ? '已复制' : '复制正则'}
             </Button>
           </div>
           <div className="flex items-center gap-1 flex-wrap">
@@ -116,9 +163,11 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
       }
       statusBar={
         <span>
-          {evalRes.valid
-            ? `命中 ${evalRes.matches.length} 处${evalRes.truncated ? '（已截断前 500 条）' : ''}`
-            : `语法错误：${evalRes.error}`}
+          {evaluating
+            ? '正在后台线程安全匹配…'
+            : evalRes.valid
+              ? `命中 ${evalRes.matches.length} 处${evalRes.truncated ? '（已截断前 500 条）' : ''}`
+              : `匹配失败：${evalRes.error}`}
         </span>
       }
       actions={
@@ -127,30 +176,54 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
           title={replaceTpl ? '正则替换结果' : '正则命中列表'}
           tool={tool}
           language="text"
-          disabled={!evalRes.valid || (!replaceTpl && evalRes.matches.length === 0)}
+          disabled={evaluating || !evalRes.valid || (!replaceTpl && evalRes.matches.length === 0)}
           copyLabel={replaceTpl ? '复制替换结果' : '复制全部命中'}
         />
       }
     >
-      {!evalRes.valid && evalRes.error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {evalRes.error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={errorBanner} onDismiss={() => setDismissedError(errorBanner)} />
       <SplitPane
         storageKey="mv:split:regex-lab"
         defaultRatio={55}
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <PaneHeader title="测试文本" />
+            <PaneHeader
+              title="测试文本"
+              actions={
+                <>
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    icon={<ClipboardPaste className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => void pasteSample()}
+                  >
+                    粘贴
+                  </Button>
+                  {sampleText && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<Eraser className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => setSampleText('')}
+                    >
+                      清空
+                    </Button>
+                  )}
+                </>
+              }
+            />
             <textarea
               value={sampleText}
               onChange={(e) => setSampleText(e.target.value)}
+              spellCheck={false}
               placeholder="粘贴需要验证匹配的文本或日志…"
               className={`${workbenchFlushEditorClass} max-h-[45%] border-b border-separator/70`}
             />
-            <PaneHeader title={replaceTpl ? '实时替换预览' : '命中高亮预览'} badge={`${evalRes.matches.length} 处`} />
-            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 font-mono text-footnote whitespace-pre-wrap break-all leading-relaxed text-primary bg-window">
+            <PaneHeader
+              title={replaceTpl ? '实时替换预览' : '命中高亮预览'}
+              badge={`${evalRes.matches.length} 处`}
+            />
+            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 font-mono text-footnote whitespace-pre-wrap break-all leading-relaxed text-primary bg-window select-text">
               {replaceTpl
                 ? evalRes.replaced
                 : highlightedParts.map((part, idx) =>
@@ -175,10 +248,13 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
                 evalRes.matches.map((m, idx) => (
                   <div
                     key={`${idx}-${m.index}`}
-                    className="rounded-lg border border-separator/70 bg-elevated/70 p-2.5 space-y-1 text-caption"
+                    onClick={() => void copyText(m.value, `match-${idx}`, `已复制第 #${idx + 1} 条命中`)}
+                    className="rounded-lg border border-separator/70 bg-elevated/70 hover:border-accent/40 p-2.5 space-y-1 text-caption cursor-pointer transition-colors"
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-tertiary">#{idx + 1} @ {m.index}</span>
+                      <span className="font-mono text-tertiary">
+                        #{idx + 1} @ {m.index}
+                      </span>
                       <code className="font-mono text-primary font-semibold break-all">{m.value}</code>
                     </div>
                     {m.groups.length > 0 && (

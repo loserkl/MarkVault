@@ -3,7 +3,7 @@
  * 作者：Mr. Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -609,7 +609,7 @@ export const api = {
       height: number
     } | null
     plugins: InstalledPluginRecord[]
-    hasActiveVault: boolean
+    noteAvailability: PluginNoteAvailability
     isMac: boolean
     maximized: boolean
     pinned: boolean
@@ -627,8 +627,22 @@ export const api = {
     pluginId: string
   ): Promise<{ ok: boolean; redirected?: boolean }> =>
     ipcRenderer.invoke('plugin-window:update-active', pluginId),
-  insertPluginOutputToMain: (markdown: string): Promise<boolean> =>
+  insertPluginOutputToMain: (markdown: string): Promise<PluginNoteInsertResult> =>
     ipcRenderer.invoke('plugin-window:insert-to-main', markdown),
+  setPluginNoteTarget: (vaultPath: string | null, noteId: string | null): void =>
+    ipcRenderer.send('plugin-window:note-target', vaultPath, noteId),
+  ackPluginNoteInsert: (requestId: string, inserted: boolean): void =>
+    ipcRenderer.send('plugin-window:insert-ack', requestId, inserted),
+  onPluginNoteInsert: (callback: (request: PluginNoteInsertRequest) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, request: PluginNoteInsertRequest) => callback(request)
+    ipcRenderer.on('plugin-window:insert-request', handler)
+    return () => ipcRenderer.removeListener('plugin-window:insert-request', handler)
+  },
+  onPluginNoteAvailability: (callback: (availability: PluginNoteAvailability) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, availability: PluginNoteAvailability) => callback(availability)
+    ipcRenderer.on('plugin-window:note-availability', handler)
+    return () => ipcRenderer.removeListener('plugin-window:note-availability', handler)
+  },
   onPluginsChanged: (callback: () => void): (() => void) => {
     const handler = () => callback()
     ipcRenderer.on('plugins:changed', handler)

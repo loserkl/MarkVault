@@ -330,6 +330,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     if (/%[0-9A-Fa-f]{2}/.test(trimmed)) {
       setTab('codec')
       setCodecKind('url')
+      setCodecDir('decode')
       setCodecInput(trimmed)
       setCodecError(null)
       try {
@@ -342,6 +343,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     if (/\\u[0-9A-Fa-f]{4}/.test(trimmed)) {
       setTab('codec')
       setCodecKind('unicode')
+      setCodecDir('decode')
       setCodecInput(trimmed)
       setCodecError(null)
       setCodecOutput(unicodeDecodeJson(trimmed))
@@ -767,7 +769,12 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                               <Button
                                 variant="plain"
                                 size="xs"
-                                onClick={() => void copyText(row.out, '转换值', `ts-row-${idx}`)}
+                                onClick={() => {
+                                  const cleanVal = /^\d+\s*\(ms:\s*\d+\)$/.test(row.out)
+                                    ? row.out.split(' ')[0]
+                                    : row.out
+                                  void copyText(cleanVal, '转换值', `ts-row-${idx}`)
+                                }}
                                 className="px-1.5 py-0.5 rounded-md bg-subtle hover:bg-hover text-primary font-mono"
                               >
                                 {copiedId === `ts-row-${idx}` ? '✓ 已复制' : row.out}
@@ -828,19 +835,21 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     ]}
                   />
                 )}
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!codecOutput}
-                  icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => {
-                    setCodecInput(codecOutput)
-                    setCodecDir((d) => (d === 'encode' ? 'decode' : 'encode'))
-                    setCodecError(null)
-                  }}
-                >
-                  互换
-                </Button>
+                {codecKind !== 'jwt' && codecKind !== 'query' && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={!codecOutput}
+                    icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => {
+                      setCodecInput(codecOutput)
+                      setCodecDir((d) => (d === 'encode' ? 'decode' : 'encode'))
+                      setCodecError(null)
+                    }}
+                  >
+                    互换
+                  </Button>
+                )}
                 {canReplaceSelection && onReplaceSelection && (
                   <Button
                     variant="primary"
@@ -968,7 +977,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     size="sm"
                     disabled={
                       !regexResult.ok ||
-                      (regexMode === 'replace' ? !regexSample : regexResult.matches.length === 0)
+                      (regexMode === 'replace'
+                        ? !regexPattern || !regexSample
+                        : regexResult.matches.length === 0)
                     }
                     icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => {
@@ -1045,7 +1056,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                       value={regexReplaceWith}
                       onChange={(e) => setRegexReplaceWith(e.target.value)}
                       placeholder="替换为（支持 $1, $&）…"
-                      className="w-44 h-7 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent"
+                      className="w-44 h-7 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent select-text"
                     />
                   )}
                 </div>

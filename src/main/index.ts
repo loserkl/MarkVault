@@ -8,7 +8,7 @@ import path from 'path'
 import v8 from 'v8'
 import vm from 'vm'
 import { execFile } from 'child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   app,
   BrowserWindow,
@@ -67,7 +67,10 @@ import type {
 import type {
   ApiWorkbenchRequest,
   ClipboardPasteResult,
-  ClipboardWorkbenchItem
+  ClipboardWorkbenchItem,
+  PluginNoteAvailability,
+  PluginNoteInsertRequest,
+  PluginNoteInsertResult
 } from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { usesDarkPalette } from '../shared/theme'
@@ -265,6 +268,8 @@ function activatePidMac(pid: number): Promise<boolean> {
   })
 }
 const pendingFlushResolvers = new Map<string, () => void>()
+const pendingPluginInserts = new Map<string, (inserted: boolean) => void>()
+let pluginNoteTarget: { vaultPath: string; noteId: string } | null = null
 const activeAiStreams = new Map<string, AbortController>()
 
 interface StandalonePluginWindowEntry {
@@ -358,6 +363,17 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
     if (!entry.win.isDestroyed()) {
       entry.win.webContents.send(channel, payload)
     }
+  }
+}
+
+function getPluginNoteAvailability(): PluginNoteAvailability {
+  return { canCreate: Boolean(activeDb), canInsert: Boolean(activeDb && pluginNoteTarget?.vaultPath === activeDb.paths.root) }
+}
+
+function broadcastPluginNoteAvailability(): void {
+  const availability = getPluginNoteAvailability()
+  for (const entry of standalonePluginWindows.values()) {
+    if (!entry.win.isDestroyed()) entry.win.webContents.send('plugin-window:note-availability', availability)
   }
 }
 
@@ -2626,6 +2642,8 @@ async function closeActiveVaultAsync(): Promise<void> {
   activeReminderScheduler = null
   activeSync = null
   activeDb = null
+  pluginNoteTarget = null
+  if (prevDb) broadcastPluginNoteAvailability()
   refreshSyncNetworkWatcher()
   lockSessionUnlocked = false
 
@@ -2671,6 +2689,7 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
     const db = new VaultDatabase(resolved, appCfg.deviceName, { deferStartupBackup: true })
     activeWriteGate = writeGate
     activeDb = db
+    broadcastPluginNoteAvailability()
     configStore.setCurrentVaultPath(resolved)
 
     const sync = new GitSyncService({
@@ -3150,13 +3169,19 @@ function createWindow(): void {
     memoryManager?.notifyWindowBackgrounded()
   })
   const mainWcId = mainWindow.webContents.id
-  mainWindow.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+  mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(mainWcId)
+      if (!isInPlace && pluginNoteTarget) {
+        pluginNoteTarget = null
+        broadcastPluginNoteAvailability()
+      }
     }
   })
   mainWindow.on('closed', () => {
     screenshotService?.clearSubscribersForWebContents(mainWcId)
+    pluginNoteTarget = null
+    broadcastPluginNoteAvailability()
   })
 
   // Keep mainWindow alive & hidden when user closes the window (not Cmd+Q / Quit),
@@ -4932,7 +4957,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       pluginId: entry.pluginId,
       editPayload,
       plugins: pluginStore.listPlugins(),
-      hasActiveVault: Boolean(activeDb),
+      noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
       maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
       pinned: entry.pinned
@@ -5022,13 +5047,44 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     return { ok: true }
   })
-  handle('plugin-window:insert-to-main', (_e, markdown: string) => {
-    if (!activeDb || !markdown) return false
-    clearStandalonePluginBackgroundFlags()
-    const win = ensureMainWindow(true)
-    if (!win || win.isDestroyed()) return false
-    win.webContents.send('screenshot:insert-markdown', markdown)
-    return true
+  ipcMain.on('plugin-window:note-target', (e, vaultPath: string | null, noteId: string | null) => {
+    if (e.sender !== mainWindow?.webContents || !isAppRenderer(e)) return
+    const previous = getPluginNoteAvailability().canInsert
+    pluginNoteTarget = typeof vaultPath === 'string' && vaultPath === activeDb?.paths.root && typeof noteId === 'string' && noteId
+      ? { vaultPath, noteId }
+      : null
+    if (previous !== getPluginNoteAvailability().canInsert) broadcastPluginNoteAvailability()
+  })
+  ipcMain.on('plugin-window:insert-ack', (e, requestId: string, inserted: boolean) => {
+    if (e.sender === mainWindow?.webContents && isAppRenderer(e)) pendingPluginInserts.get(requestId)?.(inserted === true)
+  })
+  handle('plugin-window:insert-to-main', async (e, markdown: string): Promise<PluginNoteInsertResult> => {
+    if (!findStandalonePluginEntryBySender(e.sender) || typeof markdown !== 'string' || !markdown) return 'unavailable'
+    if (!activeDb) return 'no-vault'
+    const target = pluginNoteTarget
+    if (!target || target.vaultPath !== activeDb.paths.root) return 'no-note'
+    const win = mainWindow
+    if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return 'unavailable'
+    const requestId = randomUUID()
+    const expiresAt = Date.now() + 1500
+    const result = await new Promise<PluginNoteInsertResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingPluginInserts.delete(requestId)
+        resolve('unavailable')
+      }, expiresAt - Date.now())
+      pendingPluginInserts.set(requestId, (inserted) => {
+        clearTimeout(timer)
+        pendingPluginInserts.delete(requestId)
+        resolve(inserted ? 'inserted' : 'note-changed')
+      })
+      const request: PluginNoteInsertRequest = { ...target, requestId, markdown, expiresAt }
+      win.webContents.send('plugin-window:insert-request', request)
+    })
+    if (result === 'inserted') {
+      clearStandalonePluginBackgroundFlags()
+      ensureMainWindow(true)
+    }
+    return result
   })
 
   // Screenshot & Screen-Pin Plugin Service

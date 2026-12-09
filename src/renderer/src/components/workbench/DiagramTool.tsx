@@ -154,7 +154,6 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     return () => {
       observer.disconnect()
       seq.current++
-      clearMermaidCache()
     }
   }, [])
 
@@ -163,16 +162,18 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     [themeChoice, handDrawn]
   )
 
-  useEffect(() => {
+  const latestSourceRef = useRef(source)
+  latestSourceRef.current = source
+
+  const triggerRender = (targetSource: string, delayMs: number) => {
     const request = ++seq.current
-    if (!source.trim()) {
+    if (!targetSource.trim()) {
       setBusy(false)
       setSvg('')
       setRenderedSource('')
       setError('')
-      return
+      return () => undefined
     }
-    const delay = auto ? 340 : 0
     const timer = window.setTimeout(() => {
       if (seq.current !== request) return
       setBusy(true)
@@ -181,12 +182,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         .then(async () => {
           if (seq.current !== request) return
           try {
-            if (source.length > 40_000) throw new Error('图表源码超过 40,000 字符')
-            const result = await renderMermaidSvg(source, dark, undefined, renderOptions)
+            if (targetSource.length > 40_000) throw new Error('图表源码超过 40,000 字符')
+            const result = await renderMermaidSvg(targetSource, dark, undefined, renderOptions)
             if (seq.current !== request) return
             if (result.svg) {
               setSvg(result.svg)
-              setRenderedSource(source)
+              setRenderedSource(targetSource)
               setError('')
             } else {
               setError(result.error ?? '图表渲染失败')
@@ -197,9 +198,21 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
             if (seq.current === request) setBusy(false)
           }
         })
-    }, delay)
+    }, delayMs)
     return () => window.clearTimeout(timer)
-  }, [source, manualTick, auto, dark, renderOptions])
+  }
+
+  // Auto-render on source edits only when `auto` is enabled
+  useEffect(() => {
+    if (!auto) return
+    return triggerRender(source, 340)
+  }, [source, auto, dark, renderOptions])
+
+  // Manual trigger (⌘Enter / Refresh button) or theme/look change while in manual mode
+  useEffect(() => {
+    if (auto && manualTick === 0) return
+    return triggerRender(latestSourceRef.current, 0)
+  }, [manualTick, dark, renderOptions])
 
   useEffect(() => {
     if (!svg) {
@@ -271,8 +284,9 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     try {
       const { blob, dataUrl } = await renderPngBlob()
       if (toClipboard) {
-        await window.api.writeWorkbenchImage(dataUrl)
-        tool.onToast('已复制高清 PNG 到剪贴板', 'success')
+        const ok = await window.api.writeWorkbenchImage(dataUrl)
+        if (ok) tool.onToast('已复制高清 PNG 到剪贴板', 'success')
+        else tool.onToast('写入剪贴板失败，请改用下载 PNG', 'error')
       } else {
         downloadLocalFile(blob, `MarkVault-Diagram-${pngScale}x.png`)
         tool.onToast(`已导出 ${pngScale}x PNG`, 'success')
@@ -303,7 +317,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     }
     el.addEventListener('wheel', onWheel, { passive: false })
     return () => el.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [splitMode])
 
   const leftEditorPane = (
     <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">

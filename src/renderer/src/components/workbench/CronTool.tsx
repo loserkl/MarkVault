@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, Check, Clock, Copy, Download, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, Select, TextField } from '../../ui'
 import {
@@ -105,12 +105,27 @@ function formatRelativeDelta(target: Date, base: Date): string {
   return `${secs} 秒后`
 }
 
+const CRON_WEEK_ALIASES: Record<string, number> = {
+  SUN: 0, MON: 1, TUE: 2, WED: 3, THU: 4, FRI: 5, SAT: 6
+}
+const CRON_MONTH_ALIASES: Record<string, number> = {
+  JAN: 1, FEB: 2, MAR: 3, APR: 4, MAY: 5, JUN: 6, JUL: 7, AUG: 8, SEP: 9, OCT: 10, NOV: 11, DEC: 12
+}
+
+function normalizeAliasToken(tok: string, isQuartzWeek: boolean): number | null {
+  const up = tok.trim().toUpperCase()
+  if (/^\d+$/.test(up)) return Number(up)
+  if (up in CRON_WEEK_ALIASES) return CRON_WEEK_ALIASES[up] + (isQuartzWeek ? 1 : 0)
+  if (up in CRON_MONTH_ALIASES) return CRON_MONTH_ALIASES[up]
+  return null
+}
+
 function detectFieldMode(raw: string): FieldBuilderMode {
   const t = raw.trim()
   if (t === '?') return 'none'
   if (t === '*') return 'every'
   if (/^\*\/\d+$/.test(t)) return 'step'
-  if (/^\d+-\d+$/.test(t)) return 'range'
+  if (/^(?:\d+|[A-Za-z]{3})-(?:\d+|[A-Za-z]{3})$/.test(t)) return 'range'
   return 'specific'
 }
 
@@ -121,7 +136,14 @@ export default function CronTool(tool: WorkbenchToolProps) {
   const [timezone, setTimezone] = useState('local')
   const [count, setCount] = useState(12)
   const [baseTimeInput, setBaseTimeInput] = useState('')
+  const [clockTick, setClockTick] = useState(() => Date.now())
   const [activeFieldIdx, setActiveFieldIdx] = useState(1)
+
+  useEffect(() => {
+    if (baseTimeInput.trim()) return
+    const timer = window.setInterval(() => setClockTick(Date.now()), 30_000)
+    return () => window.clearInterval(timer)
+  }, [baseTimeInput])
 
   const fields = dialect === 'unix' ? UNIX_FIELDS : QUARTZ_FIELDS
   const safeFieldIdx = Math.min(activeFieldIdx, fields.length - 1)
@@ -133,6 +155,8 @@ export default function CronTool(tool: WorkbenchToolProps) {
   }, [expression, fields, dialect])
 
   const updateFieldValue = (idx: number, nextVal: string) => {
+    const rawTokens = expression.trim().split(/\s+/)
+    const extraYear = dialect === 'quartz' && rawTokens.length === 7 ? rawTokens[6] : null
     const nextParts = [...parts]
     nextParts[idx] = nextVal
     // Maintain Quartz '?' mutual exclusivity between day-of-month (3) and day-of-week (5)
@@ -142,6 +166,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
       if (idx === 3 && nextVal === '?' && nextParts[5] === '?') nextParts[5] = '*'
       if (idx === 5 && nextVal === '?' && nextParts[3] === '?') nextParts[3] = '*'
     }
+    if (extraYear) nextParts.push(extraYear)
     setExpression(nextParts.join(' '))
   }
 
@@ -153,14 +178,14 @@ export default function CronTool(tool: WorkbenchToolProps) {
   }
 
   const baseDate = useMemo(() => {
-    if (!baseTimeInput.trim()) return new Date()
+    if (!baseTimeInput.trim()) return new Date(clockTick)
     const d = new Date(baseTimeInput)
-    return Number.isNaN(d.getTime()) ? new Date() : d
-  }, [baseTimeInput])
+    return Number.isNaN(d.getTime()) ? new Date(clockTick) : d
+  }, [baseTimeInput, clockTick])
 
   const computed = useMemo(() => {
     try {
-      const runs = nextCronRuns(expression, dialect, baseDate, count, timezone === 'UTC')
+      const runs = nextCronRuns(expression, dialect, baseDate, count, timezone === 'UTC', timezone)
       const description = describeCronExpression(expression, dialect)
       return { runs, description, error: '' }
     } catch (err) {
@@ -168,19 +193,29 @@ export default function CronTool(tool: WorkbenchToolProps) {
     }
   }, [expression, dialect, baseDate, count, timezone])
 
+  const isQuartzWeek = dialect === 'quartz' && safeFieldIdx === 5
   const currentFieldValue = parts[safeFieldIdx] ?? '*'
   const currentMode = detectFieldMode(currentFieldValue)
   const stepVal = currentMode === 'step' ? Number(currentFieldValue.split('/')[1]) || 5 : 5
-  const rangeParts = currentMode === 'range' ? currentFieldValue.split('-').map(Number) : [currentFieldMeta.min, Math.min(currentFieldMeta.max, currentFieldMeta.min + 5)]
+  const rangeParts = useMemo(() => {
+    if (currentMode !== 'range') {
+      return [currentFieldMeta.min, Math.min(currentFieldMeta.max, currentFieldMeta.min + 5)]
+    }
+    const [aRaw, bRaw] = currentFieldValue.split('-')
+    const a = normalizeAliasToken(aRaw ?? '', isQuartzWeek) ?? currentFieldMeta.min
+    const b = normalizeAliasToken(bRaw ?? '', isQuartzWeek) ?? currentFieldMeta.max
+    return [a, b]
+  }, [currentMode, currentFieldValue, currentFieldMeta.min, currentFieldMeta.max, isQuartzWeek])
   const specificSet = useMemo(() => {
     const set = new Set<number>()
     if (currentMode === 'specific') {
       for (const tok of currentFieldValue.split(',')) {
-        if (/^\d+$/.test(tok.trim())) set.add(Number(tok.trim()))
+        const num = normalizeAliasToken(tok, isQuartzWeek)
+        if (num !== null) set.add(num)
       }
     }
     return set
-  }, [currentMode, currentFieldValue])
+  }, [currentMode, currentFieldValue, isQuartzWeek])
 
   const toggleSpecific = (val: number) => {
     const next = new Set(specificSet)
@@ -276,16 +311,13 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <div className="flex items-center gap-2 text-caption text-secondary">
               <span>每隔</span>
               <input
-                type="text"
-                inputMode="numeric"
-                defaultValue={String(stepVal)}
-                key={`step-${safeFieldIdx}-${stepVal}`}
-                onBlur={(e) => {
+                type="number"
+                min={1}
+                max={currentFieldMeta.max - currentFieldMeta.min + 1}
+                value={stepVal}
+                onChange={(e) => {
                   const n = Math.max(1, Math.min(currentFieldMeta.max - currentFieldMeta.min + 1, Number.parseInt(e.target.value, 10) || 1))
                   updateFieldValue(safeFieldIdx, `*/${n}`)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />
@@ -297,35 +329,31 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <div className="flex items-center gap-2 text-caption text-secondary flex-wrap">
               <span>从</span>
               <input
-                type="text"
-                inputMode="numeric"
-                defaultValue={String(rangeParts[0])}
-                key={`r0-${safeFieldIdx}-${rangeParts[0]}`}
-                onBlur={(e) => {
+                type="number"
+                min={currentFieldMeta.min}
+                max={currentFieldMeta.max}
+                value={rangeParts[0]}
+                onChange={(e) => {
                   const raw = Number.parseInt(e.target.value, 10)
-                  const from = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number.isFinite(raw) ? raw : currentFieldMeta.min))
+                  if (!Number.isFinite(raw)) return
+                  const from = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, raw))
                   const to = Math.max(from, rangeParts[1])
                   updateFieldValue(safeFieldIdx, `${from}-${to}`)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />
               <span>到</span>
               <input
-                type="text"
-                inputMode="numeric"
-                defaultValue={String(rangeParts[1])}
-                key={`r1-${safeFieldIdx}-${rangeParts[1]}`}
-                onBlur={(e) => {
+                type="number"
+                min={currentFieldMeta.min}
+                max={currentFieldMeta.max}
+                value={rangeParts[1]}
+                onChange={(e) => {
                   const raw = Number.parseInt(e.target.value, 10)
-                  const to = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number.isFinite(raw) ? raw : currentFieldMeta.max))
+                  if (!Number.isFinite(raw)) return
+                  const to = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, raw))
                   const from = Math.min(rangeParts[0], to)
                   updateFieldValue(safeFieldIdx, `${from}-${to}`)
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />

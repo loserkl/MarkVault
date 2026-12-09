@@ -15,10 +15,30 @@ import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
   TextResultActions,
+  useCopyFeedback,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
+
+const TZ_FORMATTERS = new Map(
+  WORLD_TIMEZONES.map((tz) => [
+    tz.id,
+    new Intl.DateTimeFormat('zh-CN', {
+      timeZone: tz.id,
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false
+    })
+  ])
+)
+
+function formatPrefixedBase(val: string, prefix: string): string {
+  return val.startsWith('-') ? `-${prefix}${val.slice(1)}` : `${prefix}${val}`
+}
 
 type CalcTab = 'scratchpad' | 'bases' | 'datetime'
 
@@ -38,7 +58,7 @@ function todayIso(): string {
 
 export default function CalcConverterTool(tool: WorkbenchToolProps) {
   const [tab, setTab] = useState<CalcTab>('scratchpad')
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   // Scratchpad
   const [sheet, setSheet] = useState(SAMPLE_SCRATCHPAD)
@@ -51,10 +71,10 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
   const [storageVal, setStorageVal] = useState('4.5')
   const [storageUnit, setStorageUnit] = useState<StorageUnit>('GB')
   const [bandwidthMbps, setBandwidthMbps] = useState('100')
-  const storageRes = useMemo(
-    () => convertStorageUnits(Number(storageVal) || 0, storageUnit, Number(bandwidthMbps) || 100),
-    [bandwidthMbps, storageUnit, storageVal]
-  )
+  const storageRes = useMemo(() => {
+    const bw = Number(bandwidthMbps)
+    return convertStorageUnits(Number(storageVal) || 0, storageUnit, Number.isFinite(bw) && bw > 0 ? bw : 0.1)
+  }, [bandwidthMbps, storageUnit, storageVal])
 
   // Date diff & World Clock
   const [startDate, setStartDate] = useState(() => todayIso())
@@ -74,16 +94,9 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
     [deltaDays, startDate]
   )
 
-  const copyQuick = async (val: string, key: string) => {
-    if (!val) return
-    try {
-      await navigator.clipboard.writeText(val)
-      setCopiedKey(key)
-      tool.onToast(`已复制 ${val}`, 'success')
-      window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1000)
-    } catch {
-      tool.onToast('复制失败', 'error')
-    }
+  const copyQuick = (val: string, key: string) => {
+    if (!val) return Promise.resolve(false)
+    return copyText(val, key, `已复制 ${val}`)
   }
 
   const scratchpadMarkdown = useMemo(
@@ -105,6 +118,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="计算与换算"
       subtitle="多行草稿计算器 · 程序员进制 & 存储速率换算 · 日期间隔 & 全球时区"
       icon={<Calculator className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -167,7 +181,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                   <div
                     key={line.lineNumber}
                     data-composite-row
-                    onClick={() => line.formatted && void copyQuick(line.formatted.replace(/,/g, ''), `calc-${line.lineNumber}`)}
+                    onClick={() => line.value !== null && void copyQuick(String(line.value), `calc-${line.lineNumber}`)}
                     className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-footnote ${
                       line.error
                         ? 'bg-danger-soft/70 text-danger'
@@ -228,9 +242,9 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
               {(
                 [
                   ['十进制 DEC', bases?.dec ?? '无效输入'],
-                  ['十六进制 HEX', bases ? `0x${bases.hex}` : '无效输入'],
-                  ['二进制 BIN', bases ? `0b${bases.bin}` : '无效输入'],
-                  ['八进制 OCT', bases ? `0o${bases.oct}` : '无效输入']
+                  ['十六进制 HEX', bases ? formatPrefixedBase(bases.hex, '0x') : '无效输入'],
+                  ['二进制 BIN', bases ? formatPrefixedBase(bases.bin, '0b') : '无效输入'],
+                  ['八进制 OCT', bases ? formatPrefixedBase(bases.oct, '0o') : '无效输入']
                 ] as const
               ).map(([label, val]) => (
                 <div
@@ -243,7 +257,11 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                     <div className="text-caption text-tertiary">{label}</div>
                     <div className="font-mono text-footnote text-primary break-all">{val}</div>
                   </div>
-                  <Copy className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  {copiedKey === label ? (
+                    <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+                  ) : (
+                    <Copy className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  )}
                 </div>
               ))}
             </div>
@@ -264,10 +282,12 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                 value={storageUnit}
                 onChange={setStorageUnit}
                 options={[
+                  { value: 'B', label: 'B' },
                   { value: 'KB', label: 'KB' },
                   { value: 'MB', label: 'MB' },
                   { value: 'GB', label: 'GB' },
                   { value: 'TB', label: 'TB' },
+                  { value: 'KiB', label: 'KiB' },
                   { value: 'MiB', label: 'MiB' },
                   { value: 'GiB', label: 'GiB' }
                 ]}
@@ -371,15 +391,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
               {WORLD_TIMEZONES.map((tz) => {
-                const formatted = new Intl.DateTimeFormat('zh-CN', {
-                  timeZone: tz.id,
-                  month: '2-digit',
-                  day: '2-digit',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                  second: '2-digit',
-                  hour12: false
-                }).format(nowMs)
+                const formatted = TZ_FORMATTERS.get(tz.id)?.format(nowMs) ?? ''
                 return (
                   <div
                     key={tz.id}
@@ -389,7 +401,9 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
                   >
                     <div className="flex items-center justify-between text-caption">
                       <span className="font-medium text-primary">{tz.label}</span>
-                      <span className="text-tertiary">{tz.region}</span>
+                      <span className="text-tertiary">
+                        {copiedKey === `tz-${tz.id}` ? '✓ 已复制' : tz.region}
+                      </span>
                     </div>
                     <div className="mt-1 font-mono text-footnote font-semibold text-accent tabular-nums">
                       {formatted}

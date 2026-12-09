@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react'
-import { RotateCcw, Sparkles, Wand2 } from 'lucide-react'
+import React, { useDeferredValue, useMemo, useState } from 'react'
+import { ClipboardPaste, Eraser, RotateCcw, Sparkles, Wand2 } from 'lucide-react'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import {
   analyzeTextStats,
@@ -11,6 +11,7 @@ import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -40,10 +41,15 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
   const [useRegex, setUseRegex] = useState(false)
   const [error, setError] = useState('')
 
-  const stats = useMemo(() => analyzeTextStats(text), [text])
+  const deferredText = useDeferredValue(text)
+  const stats = useMemo(() => analyzeTextStats(deferredText), [deferredText])
 
   const commit = (next: string, label: string) => {
     setError('')
+    if (next === text) {
+      tool.onToast(`${label}：内容无变化`, 'info')
+      return
+    }
     setHistory((h) => [...h.slice(-24), text])
     setText(next)
     tool.onToast(`已执行：${label}`, 'info')
@@ -54,29 +60,46 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
   }
 
   const runUndo = () => {
-    setHistory((prev) => {
-      if (prev.length === 0) return prev
-      const last = prev[prev.length - 1]
-      setText(last)
-      return prev.slice(0, -1)
-    })
+    if (history.length === 0) return
+    const last = history[history.length - 1]
+    setHistory((prev) => prev.slice(0, -1))
+    setText(last)
   }
 
   const runReplace = () => {
     if (!findStr) return
+    if (useRegex && text.length > 200_000) {
+      setError('正则替换文本上限为 200,000 字符，请缩小文本范围或关闭正则模式')
+      return
+    }
     try {
+      const unescapedReplace = replaceStr.replace(/\\n/g, '\n').replace(/\\t/g, '\t')
       const next = useRegex
-        ? text.replace(new RegExp(findStr, 'g'), replaceStr)
-        : text.split(findStr).join(replaceStr)
+        ? text.replace(new RegExp(findStr, 'g'), unescapedReplace)
+        : text.split(findStr).join(unescapedReplace)
       commit(next, '批量替换')
     } catch (err) {
       setError(err instanceof Error ? err.message : '正则表达式无效')
     }
   }
 
+  const pasteText = async () => {
+    try {
+      const clip = await navigator.clipboard.readText()
+      if (!clip) {
+        tool.onToast('剪贴板为空', 'info')
+        return
+      }
+      commit(clip, '粘贴剪贴板')
+    } catch {
+      tool.onToast('读取剪贴板失败', 'error')
+    }
+  }
+
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="文本批处理"
       subtitle="行去重、自然排序、命名风格转换、正则提取、前后缀包裹与字数词频分析"
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -98,16 +121,22 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
             <>
               <Button size="xs" variant="secondary" onClick={() => runOp('trim-lines', '首尾去空格')}>去首尾空格</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('remove-empty', '去除空行')}>去空行</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('collapse-blank', '合并连续空行')}>合空行</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('dedupe', '行去重')}>行去重</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('dedupe-ci', '忽略大小写去重')}>去重(忽略大小写)</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('duplicates-only', '仅留重复项')}>仅留重复项</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('sort-natural', '自然排序')}>自然排序</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('sort-asc', '字母升序')}>升序</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('sort-desc', '倒序')}>倒序</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('sort-length', '按长度排序')}>按长短排</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('reverse-lines', '反转行序')}>反转行</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('number-lines', '加行号')}>加行号</Button>
-              <Button size="xs" variant="secondary" onClick={() => runOp('md-bullets', '转列表')}>转 MD 列表</Button>
-              <Button size="xs" variant="secondary" onClick={() => runOp('md-tasks', '转待办')}>转待办框</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('md-bullets', '转列表')}>转列表</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('md-tasks', '转待办')}>转待办</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('md-quotes', '转引用')}>转引用</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('comma-to-lines', '逗号拆行')}>逗号→换行</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('lines-to-comma', '换行合逗号')}>换行→逗号</Button>
-              <Button size="xs" variant="secondary" onClick={() => runOp('cjk-spacing', '中英加空格')}>中英加空格</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('cjk-spacing', '中英加空格')}>中英空格</Button>
               <Button size="xs" variant="secondary" onClick={() => runOp('full-to-half', '全角转半角')}>全角→半角</Button>
             </>
           )}
@@ -147,6 +176,9 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
                 <Button
                   size="xs"
                   variant={useRegex ? 'secondary' : 'plain'}
+                  aria-label="启用正则表达式"
+                  aria-pressed={useRegex}
+                  title={useRegex ? '当前：正则替换模式' : '切换为正则表达式替换'}
                   onClick={() => setUseRegex((v) => !v)}
                 >
                   .*
@@ -186,17 +218,38 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
       }
       actions={<TextResultActions text={text} title="文本批处理结果" tool={tool} language="text" disabled={!text} />}
     >
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
       <SplitPane
         storageKey="mv:split:text-studio"
         defaultRatio={72}
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <PaneHeader title="工作区文本（支持连续叠加多步清洗）" badge={`${stats.lines} 行`} />
+            <PaneHeader
+              title="工作区文本（支持连续叠加多步清洗）"
+              badge={`${stats.lines} 行`}
+              actions={
+                <>
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    icon={<ClipboardPaste className="w-3 h-3" strokeWidth={1.75} />}
+                    onClick={() => void pasteText()}
+                  >
+                    粘贴
+                  </Button>
+                  {text && (
+                    <Button
+                      size="xs"
+                      variant="plain"
+                      icon={<Eraser className="w-3 h-3" strokeWidth={1.75} />}
+                      onClick={() => commit('', '清空文本')}
+                    >
+                      清空
+                    </Button>
+                  )}
+                </>
+              }
+            />
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value)}

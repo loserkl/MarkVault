@@ -25,6 +25,8 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  useCopyFeedback,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -35,7 +37,7 @@ type TabMode = 'password' | 'aes' | 'hash' | 'ids'
 export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   const [tab, setTab] = useState<TabMode>('password')
   const [error, setError] = useState('')
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   // Password generator state
   const [pwOpts, setPwOpts] = useState<PasswordOptions>({
@@ -78,19 +80,22 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   const [ids, setIds] = useState<string[]>(() => generateBatchIds('uuid', 8))
 
   const copyQuick = useCallback(
-    async (text: string, key: string, label = '已复制') => {
-      if (!text) return
-      try {
-        await navigator.clipboard.writeText(text)
-        setCopiedKey(key)
-        tool.onToast(label, 'success')
-        window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1100)
-      } catch (err) {
-        setError(formatWorkbenchError(err, '复制失败'))
-      }
+    (text: string, key: string, label = '已复制') => {
+      if (!text) return Promise.resolve(false)
+      return copyText(text, key, label)
     },
-    [tool]
+    [copyText]
   )
+
+  const toggleCharset = (field: 'upper' | 'lower' | 'digits' | 'symbols', val: boolean) => {
+    const next = { ...pwOpts, [field]: val }
+    if (!next.upper && !next.lower && !next.digits && !next.symbols) {
+      tool.onToast('至少需要保留一种字符集', 'info')
+      return
+    }
+    setPwOpts(next)
+    regeneratePasswords(next, pwCount)
+  }
 
   const regeneratePasswords = useCallback(
     (nextOpts = pwOpts, nextCount = pwCount) => {
@@ -101,25 +106,32 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
   useEffect(() => {
     let live = true
-    void (async () => {
-      try {
-        const [md5, sha256, sha384, sha512] = await Promise.all([
-          computeHashHex(hashInput, 'MD5'),
-          computeHashHex(hashInput, 'SHA-256'),
-          computeHashHex(hashInput, 'SHA-384'),
-          computeHashHex(hashInput, 'SHA-512')
-        ])
-        const next: Record<string, string> = { MD5: md5, 'SHA-256': sha256, 'SHA-384': sha384, 'SHA-512': sha512 }
-        if (hmacSecret) {
-          next['HMAC-SHA256'] = await computeHmacSha256Hex(hashInput, hmacSecret)
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          if (hashInput.length > 500_000) {
+            if (live) setError('文本超过 500 KB 上限，请使用文件校验功能')
+            return
+          }
+          const [md5, sha256, sha384, sha512] = await Promise.all([
+            computeHashHex(hashInput, 'MD5'),
+            computeHashHex(hashInput, 'SHA-256'),
+            computeHashHex(hashInput, 'SHA-384'),
+            computeHashHex(hashInput, 'SHA-512')
+          ])
+          const next: Record<string, string> = { MD5: md5, 'SHA-256': sha256, 'SHA-384': sha384, 'SHA-512': sha512 }
+          if (hmacSecret) {
+            next['HMAC-SHA256'] = await computeHmacSha256Hex(hashInput, hmacSecret)
+          }
+          if (live) setHashResults(next)
+        } catch (err) {
+          if (live) setError(formatWorkbenchError(err, '计算哈希失败'))
         }
-        if (live) setHashResults(next)
-      } catch (err) {
-        if (live) setError(formatWorkbenchError(err, '计算哈希失败'))
-      }
-    })()
+      })()
+    }, 120)
     return () => {
       live = false
+      window.clearTimeout(timer)
     }
   }, [hashInput, hmacSecret])
 
@@ -153,6 +165,10 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
 
   const handleHashFile = async (file: File) => {
     setError('')
+    if (file.size > 50 * 1024 * 1024) {
+      setError('单次校验文件上限 50 MB，请改用「文件校验」插件处理更大文件')
+      return
+    }
     try {
       const bytes = new Uint8Array(await file.arrayBuffer())
       const [sha256, md5] = await Promise.all([
@@ -172,6 +188,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="密码与加解密"
       subtitle="纯离线 CSPRNG 强密码 · AES-256-GCM 加解密 · 哈希/HMAC · UUID/NanoID/ULID"
       icon={<ShieldCheck className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -211,11 +228,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
         ) : undefined
       }
     >
-      {error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={error} onDismiss={() => setError('')} />
 
       {tab === 'password' && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
@@ -240,11 +253,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
               <Switch
                 checked={pwOpts.upper}
-                onChange={(v) => {
-                  const next = { ...pwOpts, upper: v }
-                  setPwOpts(next)
-                  regeneratePasswords(next, pwCount)
-                }}
+                onChange={(v) => toggleCharset('upper', v)}
                 ariaLabel="大写字母"
               />
               <span>A-Z</span>
@@ -252,11 +261,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
               <Switch
                 checked={pwOpts.lower}
-                onChange={(v) => {
-                  const next = { ...pwOpts, lower: v }
-                  setPwOpts(next)
-                  regeneratePasswords(next, pwCount)
-                }}
+                onChange={(v) => toggleCharset('lower', v)}
                 ariaLabel="小写字母"
               />
               <span>a-z</span>
@@ -264,11 +269,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
               <Switch
                 checked={pwOpts.digits}
-                onChange={(v) => {
-                  const next = { ...pwOpts, digits: v }
-                  setPwOpts(next)
-                  regeneratePasswords(next, pwCount)
-                }}
+                onChange={(v) => toggleCharset('digits', v)}
                 ariaLabel="数字"
               />
               <span>0-9</span>
@@ -276,11 +277,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer">
               <Switch
                 checked={pwOpts.symbols}
-                onChange={(v) => {
-                  const next = { ...pwOpts, symbols: v }
-                  setPwOpts(next)
-                  regeneratePasswords(next, pwCount)
-                }}
+                onChange={(v) => toggleCharset('symbols', v)}
                 ariaLabel="特殊符号"
               />
               <span>符号</span>
@@ -465,6 +462,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                 className="hidden"
                 onChange={(e) => {
                   const f = e.target.files?.[0]
+                  e.target.value = ''
                   if (f) void handleHashFile(f)
                 }}
               />
@@ -516,13 +514,23 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
                   </div>
                 ))}
                 {fileHashInfo && (
-                  <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3 space-y-1.5">
+                  <div className="rounded-lg border border-accent/40 bg-accent-soft/40 p-3 space-y-2">
                     <div className="text-caption font-semibold text-accent">
                       文件校验：{fileHashInfo.name}
                     </div>
-                    <div className="space-y-1 text-caption font-mono break-all">
-                      <div>SHA-256: {fileHashInfo.sha256}</div>
-                      <div>MD5: {fileHashInfo.md5}</div>
+                    <div className="space-y-1.5 text-caption font-mono break-all">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate">SHA-256: {fileHashInfo.sha256}</span>
+                        <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.sha256, 'file-sha256', '已复制文件 SHA-256')}>
+                          {copiedKey === 'file-sha256' ? '已复制' : '复制'}
+                        </Button>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="min-w-0 truncate">MD5: {fileHashInfo.md5}</span>
+                        <Button size="xs" variant="plain" onClick={() => void copyQuick(fileHashInfo.md5, 'file-md5', '已复制文件 MD5')}>
+                          {copiedKey === 'file-md5' ? '已复制' : '复制'}
+                        </Button>
+                      </div>
                     </div>
                   </div>
                 )}

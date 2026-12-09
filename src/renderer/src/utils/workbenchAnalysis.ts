@@ -862,7 +862,64 @@ function readCronField(raw: string, min: number, max: number, label: string, nam
   return { values: [...values].sort((a, b) => a - b), any: text === '*' || text === '*/1' }
 }
 
-export function nextCronRuns(expression: string, dialect: CronDialect, after = new Date(), count = 10, utc = false): Date[] {
+const tzPartsFormatters = new Map<string, Intl.DateTimeFormat>()
+function getTzPartsFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = tzPartsFormatters.get(timeZone)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23'
+    })
+    tzPartsFormatters.set(timeZone, fmt)
+  }
+  return fmt
+}
+
+function getZonedWallParts(date: Date, timeZone: string): { year: number; month: number; day: number; hour: number; minute: number; second: number } {
+  const parts = getTzPartsFormatter(timeZone).formatToParts(date)
+  let year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0
+  for (const p of parts) {
+    if (p.type === 'year') year = Number(p.value)
+    else if (p.type === 'month') month = Number(p.value)
+    else if (p.type === 'day') day = Number(p.value)
+    else if (p.type === 'hour') hour = Number(p.value) % 24
+    else if (p.type === 'minute') minute = Number(p.value)
+    else if (p.type === 'second') second = Number(p.value)
+  }
+  return { year, month, day, hour, minute, second }
+}
+
+function zonedWallTimeToDate(y: number, m: number, d: number, hour: number, minute: number, second: number, timeZone: string): Date | null {
+  const targetUtcMs = Date.UTC(y, m, d, hour, minute, second)
+  let guess = targetUtcMs
+  for (let i = 0; i < 3; i++) {
+    const p = getZonedWallParts(new Date(guess), timeZone)
+    const shownUtcMs = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second)
+    const diff = targetUtcMs - shownUtcMs
+    if (diff === 0) break
+    guess += diff
+  }
+  const verify = getZonedWallParts(new Date(guess), timeZone)
+  if (verify.year !== y || verify.month !== m + 1 || verify.day !== d || verify.hour !== hour || verify.minute !== minute || verify.second !== second) {
+    return null
+  }
+  return new Date(guess)
+}
+
+export function nextCronRuns(
+  expression: string,
+  dialect: CronDialect,
+  after = new Date(),
+  count = 10,
+  utc = false,
+  timeZone?: string
+): Date[] {
   const parts = expression.trim().split(/\s+/)
   if ((dialect === 'unix' && parts.length !== 5) || (dialect === 'quartz' && parts.length !== 6 && parts.length !== 7)) {
     throw new Error(dialect === 'unix' ? 'Linux Cron 需要 5 个字段' : 'Quartz Cron 需要 6 个字段，可附加年份')
@@ -878,9 +935,12 @@ export function nextCronRuns(expression: string, dialect: CronDialect, after = n
   const weekdays = readCronField(weekdaysRaw, quartz ? 1 : 0, 7, '星期', DAYS, quartz ? 1 : 0, quartz)
   const years = yearRaw ? readCronField(yearRaw, 1970, 2199, '年').values : null
   const weekdayValues = weekdays.values.map((day) => quartz ? day - 1 : day % 7)
-  const year = utc ? after.getUTCFullYear() : after.getFullYear()
-  const month = utc ? after.getUTCMonth() : after.getMonth()
-  const day = utc ? after.getUTCDate() : after.getDate()
+  const namedTz = !utc && timeZone && timeZone !== 'local' && timeZone !== 'UTC' ? timeZone : undefined
+  const isUtc = utc || timeZone === 'UTC'
+  const startWall = namedTz ? getZonedWallParts(after, namedTz) : null
+  const year = startWall ? startWall.year : isUtc ? after.getUTCFullYear() : after.getFullYear()
+  const month = startWall ? startWall.month - 1 : isUtc ? after.getUTCMonth() : after.getMonth()
+  const day = startWall ? startWall.day : isUtc ? after.getUTCDate() : after.getDate()
   const origin = new Date(Date.UTC(year, month, day))
   const results: Date[] = []
   const maxCount = Math.max(1, Math.min(50, Math.floor(count)))
@@ -895,13 +955,23 @@ export function nextCronRuns(expression: string, dialect: CronDialect, after = n
     const matches = !quartz && !days.any && !weekdays.any ? dayMatch || weekMatch : dayMatch && weekMatch
     if (!matches) continue
     // Local days can be 23 or 25 hours; include both occurrences of a repeated hour and skip non-existent times.
-    const shift = utc ? 0 : new Date(y, m, d + 1).getTimezoneOffset() - new Date(y, m, d).getTimezoneOffset()
+    const shift = isUtc || namedTz ? 0 : new Date(y, m, d + 1).getTimezoneOffset() - new Date(y, m, d).getTimezoneOffset()
     const candidates: Date[] = []
     for (const hour of hours) {
       for (const minute of minutes) {
         for (const second of seconds) {
-          const candidate = utc ? new Date(Date.UTC(y, m, d, hour, minute, second)) : new Date(y, m, d, hour, minute, second)
-          if (!utc && (candidate.getFullYear() !== y || candidate.getMonth() !== m || candidate.getDate() !== d || candidate.getHours() !== hour || candidate.getMinutes() !== minute)) continue
+          let candidate: Date | null
+          if (namedTz) {
+            candidate = zonedWallTimeToDate(y, m, d, hour, minute, second, namedTz)
+          } else if (isUtc) {
+            candidate = new Date(Date.UTC(y, m, d, hour, minute, second))
+          } else {
+            candidate = new Date(y, m, d, hour, minute, second)
+            if (candidate.getFullYear() !== y || candidate.getMonth() !== m || candidate.getDate() !== d || candidate.getHours() !== hour || candidate.getMinutes() !== minute) {
+              candidate = null
+            }
+          }
+          if (!candidate) continue
           if (candidate > after) candidates.push(candidate)
           if (shift > 0) {
             const repeated = new Date(candidate.getTime() + shift * 60000)

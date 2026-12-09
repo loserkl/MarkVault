@@ -1,5 +1,18 @@
 import type { PluginManifest } from './types'
 
+export const EVERYDAY_PLUGINS = [
+  { id: 'builtin.json-extract', name: 'JSON 批量取值', shortName: 'JSON取值', description: '按路径批量提取字段与数组值', icon: 'braces', category: 'developer' },
+  { id: 'builtin.table-paste', name: '表格快贴', shortName: '表格快贴', description: '粘贴 Excel/CSV 转 MD 表格', icon: 'table', category: 'data' },
+  { id: 'builtin.image-stitch', name: '截图拼接', shortName: '截图拼接', description: '多张截图一键拼长图或横向并排', icon: 'camera', category: 'format' },
+  { id: 'builtin.rich-paste', name: '富文本转 MD', shortName: '富文本转MD', description: '粘贴网页或 Word 清洗为 Markdown', icon: 'file-text', category: 'text' },
+  { id: 'builtin.text-redact', name: '文本脱敏', shortName: '文本脱敏', description: '一键遮盖手机、邮箱、证件与密钥', icon: 'wand', category: 'text' },
+  { id: 'builtin.scratch-note', name: '随手记', shortName: '随手记', description: '多标签临时便签，自动保存可发笔记', icon: 'file-text', category: 'text' },
+  { id: 'builtin.text-count', name: '字数统计', shortName: '字数统计', description: '统计汉字、词数、字节与高频词', icon: 'hash', category: 'text' },
+  { id: 'builtin.list-reconcile', name: '清单核对', shortName: '清单核对', description: '双清单找缺项、交集与重复项', icon: 'table', category: 'data' },
+  { id: 'builtin.amount-tax', name: '金额与税率', shortName: '金额税率', description: '含税未税精准互算与大写人民币', icon: 'database', category: 'data' },
+  { id: 'builtin.file-hash', name: '文件校验', shortName: '文件校验', description: '计算 SHA-256/MD5 并核对校验值', icon: 'hash', category: 'developer' }
+] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]
+
 export const WORKBENCH_PLUGIN_MANIFESTS = [
   { id: 'builtin.api-client', name: 'API 接口调试', shortName: 'API', description: 'HTTP 请求与接口联调', icon: 'code', category: 'developer' },
   { id: 'builtin.sql-workbench', name: 'SQL 工作台', shortName: 'SQL', description: 'SQL 格式化与批量生成', icon: 'database', category: 'data' },
@@ -20,7 +33,8 @@ export const WORKBENCH_PLUGIN_MANIFESTS = [
   { id: 'builtin.code-gen', name: 'JSON 转代码', shortName: '转代码', description: '生成 Java/TS/Go/DDL/字段表', icon: 'code', category: 'developer' },
   { id: 'builtin.image-studio', name: '图片压缩工坊', shortName: '图片工坊', description: '压缩、格式转换、水印与 Base64', icon: 'camera', category: 'format' },
   { id: 'builtin.regex-lab', name: '正则实验室', shortName: '正则', description: '可视化高亮、分组提取与常用正则库', icon: 'sparkles', category: 'developer' },
-  { id: 'builtin.net-url-studio', name: '网络与链接', shortName: '网络链接', description: 'URL 参数编辑、CIDR 子网与状态码', icon: 'terminal', category: 'developer' }
+  { id: 'builtin.net-url-studio', name: '网络与链接', shortName: '网络链接', description: 'URL 参数编辑、CIDR 子网与状态码', icon: 'terminal', category: 'developer' },
+  ...EVERYDAY_PLUGINS
 ].map((item) => ({
   ...item,
   version: '1.0.0',

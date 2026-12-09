@@ -207,18 +207,6 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     return { added, removed, same, similarity }
   }, [pairedRows])
 
-  // Compute hunk start row indices for ↑ / ↓ jump navigation
-  const hunkStarts = useMemo(() => {
-    const starts: number[] = []
-    let inChange = false
-    pairedRows.forEach((row, idx) => {
-      const changed = row.kind !== 'same'
-      if (changed && !inChange) starts.push(idx)
-      inChange = changed
-    })
-    return starts
-  }, [pairedRows])
-
   // Build visible items with collapsible unchanged runs (±3 lines of context)
   type VisibleItem =
     | { type: 'row'; row: PairedRow; index: number }
@@ -265,8 +253,25 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     return out
   }, [pairedRows, collapseUnchanged, expandedGaps, searchQuery])
 
+  // Compute hunk start row indices aligned with currently visible rows
+  const hunkStarts = useMemo(() => {
+    const starts: number[] = []
+    let inChange = false
+    for (const item of visibleItems) {
+      if (item.type !== 'row') {
+        inChange = false
+        continue
+      }
+      const changed = item.row.kind !== 'same'
+      if (changed && !inChange) starts.push(item.index)
+      inChange = changed
+    }
+    return starts
+  }, [visibleItems])
+
   useEffect(() => {
     setHunkCursor(-1)
+    setExpandedGaps(new Set())
   }, [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines, searchQuery])
 
   const jumpHunk = (delta: 1 | -1) => {
@@ -539,8 +544,8 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                         variant="plain"
                         icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
                         onClick={() => {
-                          setOldText('')
                           setNewText('')
+                          setNewName('新文档')
                         }}
                       >
                         清空

@@ -29,6 +29,7 @@ interface TransformPluginRunnerModalProps {
   initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canCreateNote?: boolean
   canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
@@ -60,6 +61,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   initialText,
   plugins,
   hasActiveNote = false,
+  canCreateNote,
   canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
@@ -118,6 +120,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     setLastValidOutput('')
     setShowErrorScreen(false)
     setRunning(false)
+    setElapsedMs(null)
     setCopied(false)
     return () => {
       flushDraft()
@@ -184,14 +187,24 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         const controller = new AbortController()
         abortRef.current = controller
         setRunning(true)
-        const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text, 2000, {
-          signal: controller.signal,
-          runKey: `plugin:${targetPlugin.id}:${seq}`
-        })
-        if (seq !== runSeqRef.current || controller.signal.aborted) return
-        setElapsedMs(Math.round(performance.now() - started))
-        applyExecResult(res, immediateError)
-        setRunning(false)
+        try {
+          const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text, 2000, {
+            signal: controller.signal,
+            runKey: `plugin:${targetPlugin.id}:${seq}`
+          })
+          if (seq !== runSeqRef.current || controller.signal.aborted) return
+          setElapsedMs(Math.round(performance.now() - started))
+          applyExecResult(res, immediateError)
+        } catch (err) {
+          if (seq !== runSeqRef.current || controller.signal.aborted) return
+          setElapsedMs(Math.round(performance.now() - started))
+          applyExecResult(
+            { ok: false, error: err instanceof Error ? err.message : '脚本执行异常' },
+            immediateError
+          )
+        } finally {
+          if (seq === runSeqRef.current) setRunning(false)
+        }
         return
       }
       const res = executeTransformPlugin(targetPlugin, text)
@@ -258,8 +271,13 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const activePlugin = displayPlugin
 
   const outLang = activePlugin.outputLanguage || 'text'
-  const formatMarkdownBlock = (body: string) =>
-    outLang === 'markdown' ? `\n${body}\n` : `\n\`\`\`${outLang}\n${body}\n\`\`\`\n`
+  const formatMarkdownBlock = (body: string) => {
+    if (outLang === 'markdown') return `\n${body}\n`
+    let backticks = 2
+    for (const m of body.matchAll(/`{3,}/g)) backticks = Math.max(backticks, m[0].length)
+    const fence = '`'.repeat(backticks + 1)
+    return `\n${fence}${outLang}\n${body}\n${fence}\n`
+  }
 
   const handleInsert = async () => {
     if (!execResult.ok || !execResult.output || !onInsertToNote) return
@@ -412,7 +430,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
-            {hasActiveNote && onCreateNoteWithText && (
+            {(canCreateNote ?? hasActiveNote) && onCreateNoteWithText && (
               <IconButton
                 label="另存为新笔记"
                 disabled={!execResult.ok || !execResult.output}

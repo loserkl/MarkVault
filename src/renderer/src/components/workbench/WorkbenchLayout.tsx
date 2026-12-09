@@ -9,6 +9,7 @@ export interface WorkbenchToolProps {
   pluginId: string
   plugins: InstalledPluginRecord[]
   hasActiveNote: boolean
+  canCreateNote?: boolean
   onClose: () => void
   onSwitchPlugin: (id: string) => void
   onOpenPluginCenter: () => void
@@ -257,7 +258,17 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
     'builtin.code-gen': 'java',
     'builtin.image-studio': 'text',
     'builtin.regex-lab': 'text',
-    'builtin.net-url-studio': 'text'
+    'builtin.net-url-studio': 'text',
+    'builtin.json-extract': 'json',
+    'builtin.table-paste': '',
+    'builtin.image-stitch': '',
+    'builtin.rich-paste': '',
+    'builtin.text-redact': 'text',
+    'builtin.scratch-note': '',
+    'builtin.text-count': '',
+    'builtin.list-reconcile': 'text',
+    'builtin.amount-tax': 'text',
+    'builtin.file-hash': 'text'
   }
   const language = languageOverride === '' ? '' : (languageOverride ?? languages[pluginId])
   if (!language) return text
@@ -294,7 +305,11 @@ export function TextResultActions({
     if (timerRef.current !== null) window.clearTimeout(timerRef.current)
   }, [])
   const blocked = disabled || !text
-  const noNoteTip = !tool.hasActiveNote ? '请先在主窗口打开笔记仓库' : undefined
+  const canInsert = tool.hasActiveNote
+  const canCreate = tool.canCreateNote ?? tool.hasActiveNote
+  const noInsertTip = !canInsert ? '请先在主窗口打开一篇可编辑的笔记' : undefined
+  const noCreateTip = !canCreate ? '请先在主窗口打开笔记仓库' : undefined
+  const noAnyNoteTip = !canInsert && !canCreate ? '请先在主窗口打开笔记仓库' : undefined
 
   const handleCopy = () => {
     void navigator.clipboard.writeText(text).then(
@@ -330,8 +345,8 @@ export function TextResultActions({
           ref={moreBtnRef}
           size="sm"
           variant="secondary"
-          disabled={blocked || !tool.hasActiveNote}
-          title={noNoteTip ?? '发送到笔记'}
+          disabled={blocked || (!canInsert && !canCreate)}
+          title={noAnyNoteTip ?? '发送到笔记'}
           onClick={() => setMenuOpen((v) => !v)}
         >
           <span>发到笔记</span>
@@ -347,11 +362,13 @@ export function TextResultActions({
           <MenuItem
             icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="插入当前笔记"
+            disabled={!canInsert}
             onSelect={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
           />
           <MenuItem
             icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
             label="另存为新笔记"
+            disabled={!canCreate}
             onSelect={() => tool.onCreateNoteWithText(title, resultForNote(text, tool.pluginId, language))}
           />
         </PortalMenu>
@@ -377,8 +394,8 @@ export function TextResultActions({
       </Button>
       <Button
         size="sm"
-        disabled={blocked || !tool.hasActiveNote}
-        title={noNoteTip}
+        disabled={blocked || !canInsert}
+        title={noInsertTip}
         onClick={() => tool.onInsertToNote(resultForNote(text, tool.pluginId, language))}
       >
         插入当前笔记
@@ -386,8 +403,8 @@ export function TextResultActions({
       <Button
         size="sm"
         variant="primary"
-        disabled={blocked || !tool.hasActiveNote}
-        title={noNoteTip}
+        disabled={blocked || !canCreate}
+        title={noCreateTip}
         onClick={() => tool.onCreateNoteWithText(title, resultForNote(text, tool.pluginId, language))}
       >
         另存笔记

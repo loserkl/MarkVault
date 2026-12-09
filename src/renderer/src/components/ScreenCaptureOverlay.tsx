@@ -1054,30 +1054,31 @@ export default function ScreenCaptureOverlay() {
     const curId = activeSessionIdRef.current
     if (submittingRef.current || !curId) return
     submittingRef.current = true
-    void window.api.cancelInteractiveCapture(curId)
+    void window.api.cancelInteractiveCapture(curId).catch(() => {
+      submittingRef.current = false
+    })
   }, [])
 
   const commitPendingText = useCallback(() => {
-    setPendingText((cur) => {
-      if (!cur) return null
-      const trimmed = cur.value.trim()
-      if (trimmed) {
-        setAnnotations((prev) => [
-          ...prev,
-          {
-            kind: 'text',
-            x: cur.x,
-            y: cur.y,
-            text: trimmed,
-            color,
-            fontSize: Math.round(14 + strokeWidth * 1.6)
-          }
-        ])
-        setRedoStack([])
-      }
-      return null
-    })
-  }, [color, strokeWidth])
+    if (!pendingText) return
+    const cur = pendingText
+    setPendingText(null)
+    const trimmed = cur.value.trim()
+    if (trimmed) {
+      setAnnotations((prev) => [
+        ...prev,
+        {
+          kind: 'text',
+          x: cur.x,
+          y: cur.y,
+          text: trimmed,
+          color,
+          fontSize: Math.round(14 + strokeWidth * 1.6)
+        }
+      ])
+      setRedoStack([])
+    }
+  }, [color, pendingText, strokeWidth])
 
   const handleComplete = useCallback(
     async (action: CaptureAction, rectOverride?: PinBounds) => {
@@ -1101,55 +1102,55 @@ export default function ScreenCaptureOverlay() {
           : annotations
       if (pendingText) setPendingText(null)
       submittingRef.current = true
-      const dataUrl = exportCroppedAnnotatedPng(
-        imageEl,
-        viewport,
-        targetRect,
-        finalAnnotations,
-        sourceCrop
-      )
-      if (!dataUrl) {
+      try {
+        const dataUrl = exportCroppedAnnotatedPng(
+          imageEl,
+          viewport,
+          targetRect,
+          finalAnnotations,
+          sourceCrop
+        )
+        if (!dataUrl) {
+          submittingRef.current = false
+          return
+        }
+        const curId = activeSessionIdRef.current
+        if (!curId) {
+          submittingRef.current = false
+          return
+        }
+        await window.api.completeInteractiveCapture({
+          sessionId: curId,
+          action,
+          dataUrl,
+          rect: targetRect
+        })
+      } catch {
         submittingRef.current = false
-        return
       }
-      const curId = activeSessionIdRef.current
-      if (!curId) {
-        submittingRef.current = false
-        return
-      }
-      await window.api.completeInteractiveCapture({
-        sessionId: curId,
-        action,
-        dataUrl,
-        rect: targetRect
-      })
     },
     [annotations, color, imageEl, pendingText, selection, sourceCrop, strokeWidth, viewport]
   )
 
   const handleUndo = useCallback(() => {
-    setAnnotations((prev) => {
-      if (prev.length === 0) return prev
-      const last = prev[prev.length - 1]
-      setRedoStack((r) => [...r, last])
-      if (last.kind === 'step') {
-        setStepCounter(last.num)
-      }
-      return prev.slice(0, -1)
-    })
-  }, [])
+    if (annotations.length === 0) return
+    const last = annotations[annotations.length - 1]
+    setAnnotations((prev) => prev.slice(0, -1))
+    setRedoStack((r) => [...r, last])
+    if (last.kind === 'step') {
+      setStepCounter(last.num)
+    }
+  }, [annotations])
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev
-      const last = prev[prev.length - 1]
-      setAnnotations((a) => [...a, last])
-      if (last.kind === 'step') {
-        setStepCounter(last.num + 1)
-      }
-      return prev.slice(0, -1)
-    })
-  }, [])
+    if (redoStack.length === 0) return
+    const last = redoStack[redoStack.length - 1]
+    setRedoStack((prev) => prev.slice(0, -1))
+    setAnnotations((a) => [...a, last])
+    if (last.kind === 'step') {
+      setStepCounter(last.num + 1)
+    }
+  }, [redoStack])
 
   const handleSelectFullscreen = useCallback(() => {
     setSelection({ x: 0, y: 0, width: viewport.width, height: viewport.height })
@@ -1990,7 +1991,10 @@ export default function ScreenCaptureOverlay() {
       {/* Inline text annotation input on frozen screen */}
       {pendingText && (
         <div
-          style={{ left: pendingText.x, top: pendingText.y }}
+          style={{
+            left: Math.max(8, Math.min(viewport.width - 188, pendingText.x)),
+            top: Math.max(8, Math.min(viewport.height - 44, pendingText.y))
+          }}
           className="fixed z-popover flex items-center gap-1 rounded-md border border-accent bg-elevated p-1 shadow-popover"
         >
           <input
@@ -2001,6 +2005,7 @@ export default function ScreenCaptureOverlay() {
               setPendingText((cur) => (cur ? { ...cur, value: e.target.value } : null))
             }
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter') {
                 e.preventDefault()
                 commitPendingText()

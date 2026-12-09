@@ -40,6 +40,7 @@ import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 type CenterTab = 'installed' | 'catalog' | 'create'
+type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'format' | 'external'
 type CatalogFilter = 'all' | 'data' | 'developer' | 'web' | 'remote'
 type CreateMode = 'transform' | 'web-tool'
 
@@ -185,6 +186,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 }) => {
   const [tab, setTab] = useState<CenterTab>('installed')
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [installedSearch, setInstalledSearch] = useState('')
+  const [installedFilter, setInstalledFilter] = useState<InstalledFilter>('all')
+  const installedSearchRef = useRef<HTMLInputElement>(null)
   const standaloneCtx = useContext(StandalonePluginContext)
   const openPluginFromCenter = (pluginId: string) => {
     if (!standaloneCtx?.standalone) onClose()
@@ -218,6 +222,28 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const catalogSearchRef = useRef<HTMLInputElement>(null)
 
   const installedIdSet = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins])
+  const filteredInstalled = useMemo(() => {
+    const q = installedSearch.trim().toLowerCase()
+    return plugins.filter((rec) => {
+      if (installedFilter === 'pinned' && !rec.pinned) return false
+      if (installedFilter === 'external' && rec.builtin) return false
+      if (
+        installedFilter !== 'all' &&
+        installedFilter !== 'pinned' &&
+        installedFilter !== 'external' &&
+        rec.manifest.category !== installedFilter
+      ) {
+        return false
+      }
+      if (!q) return true
+      return (
+        rec.manifest.name.toLowerCase().includes(q) ||
+        (rec.manifest.shortName?.toLowerCase().includes(q) ?? false) ||
+        rec.manifest.description.toLowerCase().includes(q) ||
+        rec.manifest.id.toLowerCase().includes(q)
+      )
+    })
+  }, [plugins, installedSearch, installedFilter])
   const registryFetchSeqRef = useRef(0)
 
   useEffect(() => {
@@ -544,7 +570,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       }}
       onFind={() => {
         if (tab === 'create') return
-        if (tab !== 'catalog') setTab('catalog')
+        if (tab === 'installed') {
+          requestAnimationFrame(() => installedSearchRef.current?.focus())
+          return
+        }
         requestAnimationFrame(() => catalogSearchRef.current?.focus())
       }}
       open={open}
@@ -576,143 +605,211 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {/* Tab 1: Installed Plugins */}
         {tab === 'installed' && (
           <>
-            <div className="shrink-0 px-5 py-3 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
-              <div className="text-caption text-secondary">
-                已启用{' '}
-                <span className="font-semibold text-primary tabular-nums">
-                  {plugins.filter((p) => p.enabled).length}
-                </span>{' '}
-                个 · 可在工具栏快速打开
+            <div className="shrink-0 px-5 py-3 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(
+                    [
+                      { id: 'all', label: `全部 (${plugins.length})` },
+                      { id: 'pinned', label: '已固定' },
+                      { id: 'developer', label: '开发' },
+                      { id: 'data', label: '数据' },
+                      { id: 'text', label: '文本' },
+                      { id: 'format', label: '效率' },
+                      ...(plugins.some((p) => !p.builtin) ? [{ id: 'external' as const, label: '已安装扩展' }] : [])
+                    ] as Array<{ id: InstalledFilter; label: string }>
+                  ).map((f) => (
+                    <Button
+                      variant={installedFilter === f.id ? 'primary' : 'secondary'}
+                      size="sm"
+                      key={f.id}
+                      type="button"
+                      onClick={() => setInstalledFilter(f.id)}
+                      className={`h-7 px-2.5 text-caption ${
+                        installedFilter === f.id ? '' : 'bg-subtle border-transparent text-secondary hover:text-primary'
+                      }`}
+                    >
+                      {f.label}
+                    </Button>
+                  ))}
+                </div>
+                <div className="w-56">
+                  <SearchField
+                    ref={installedSearchRef}
+                    controlSize="sm"
+                    value={installedSearch}
+                    onValueChange={setInstalledSearch}
+                    placeholder="筛选已安装插件…"
+                  />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => void onOpenPluginsDir()}
-                >
-                  插件目录
-                </Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => setTab('catalog')}
-                >
-                  在线安装 / 市场
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => void onInstallFromFile()}
-                >
-                  本地安装 (.json / .js)
-                </Button>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="text-caption text-secondary">
+                  显示{' '}
+                  <span className="font-semibold text-primary tabular-nums">{filteredInstalled.length}</span> /{' '}
+                  <span className="tabular-nums">{plugins.length}</span> 个 · 已启用{' '}
+                  <span className="font-semibold text-primary tabular-nums">
+                    {plugins.filter((p) => p.enabled).length}
+                  </span>{' '}
+                  个
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void onOpenPluginsDir()}
+                  >
+                    插件目录
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<Link2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => setTab('catalog')}
+                  >
+                    在线安装 / 市场
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void onInstallFromFile()}
+                  >
+                    本地安装 (.json / .js)
+                  </Button>
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-3">
-              {plugins.map((record) => {
-                const { manifest } = record
-                const badge = getKindBadge(manifest, record.builtin)
-                return (
-                  <div
-                    key={manifest.id}
-                    className={`p-4 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] ${
-                      record.enabled
-                        ? 'bg-window dark:bg-elevated/60 border-separator/80 shadow-card'
-                        : 'bg-subtle/40 border-separator/50 opacity-70'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 ${
-                            record.enabled
-                              ? 'bg-accent-soft text-accent'
-                              : 'bg-subtle text-tertiary'
-                          }`}
-                        >
-                          {renderPluginIcon(manifest.icon, 'w-5 h-5')}
-                        </div>
-
-                        <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h3 className="text-callout font-semibold text-primary">{manifest.name}</h3>
-                            <span className="text-caption font-mono text-tertiary">
-                              v{manifest.version}
-                            </span>
-                            <span
-                              className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
-                            >
-                              {badge.label}
-                            </span>
-                            {manifest.shortcut && (
-                              <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-caption font-mono text-secondary">
-                                {formatShortcut(manifest.shortcut, isMac)}
-                              </span>
-                            )}
+            <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
+              {filteredInstalled.length === 0 ? (
+                <EmptyState
+                  icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
+                  title="没有匹配的已安装插件"
+                  description="换个关键词，或重置分类筛选查看全部插件"
+                  actions={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setInstalledSearch('')
+                        setInstalledFilter('all')
+                      }}
+                    >
+                      重置筛选
+                    </Button>
+                  }
+                />
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
+                  {filteredInstalled.map((record) => {
+                    const { manifest } = record
+                    const badge = getKindBadge(manifest, record.builtin)
+                    return (
+                      <div
+                        key={manifest.id}
+                        className={`p-3.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] flex flex-col justify-between gap-3 ${
+                          record.enabled
+                            ? 'bg-window dark:bg-elevated/60 border-separator/80 shadow-card hover:border-accent/40'
+                            : 'bg-subtle/40 border-separator/50 opacity-70'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <div
+                            className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                              record.enabled
+                                ? 'bg-accent-soft text-accent'
+                                : 'bg-subtle text-tertiary'
+                            }`}
+                          >
+                            {renderPluginIcon(manifest.icon, 'w-[18px] h-[18px]')}
                           </div>
-                          <p className="text-footnote text-secondary leading-relaxed">
-                            {manifest.description}
-                          </p>
+
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <h3 className="text-callout font-semibold text-primary truncate">
+                                {manifest.name}
+                              </h3>
+                              <span
+                                className={`px-1.5 py-[1px] rounded-full text-caption font-medium ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                              {manifest.shortcut && (
+                                <span className="px-1.5 py-[1px] rounded-sm bg-subtle text-caption font-mono text-secondary">
+                                  {formatShortcut(manifest.shortcut, isMac)}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-footnote text-secondary leading-snug line-clamp-1">
+                              {manifest.description}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-separator/50">
+                          <span className="text-caption font-mono text-tertiary truncate">
+                            v{manifest.version}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <Button
+                              variant="primary"
+                              size="xs"
+                              disabled={!record.enabled}
+                              icon={<Play className="w-3 h-3 fill-current" strokeWidth={2} />}
+                              onClick={() => {
+                                openPluginFromCenter(manifest.id)
+                              }}
+                            >
+                              打开
+                            </Button>
+
+                            <IconButton
+                              size="xs"
+                              label={record.pinned ? '从侧边栏取消固定' : '固定到侧边栏快捷区'}
+                              active={record.pinned && record.enabled}
+                              disabled={!record.enabled}
+                              onClick={() => void onTogglePinned(manifest.id, !record.pinned)}
+                            >
+                              <Pin
+                                className={`w-3.5 h-3.5 ${record.pinned ? 'fill-current' : ''}`}
+                                strokeWidth={1.75}
+                              />
+                            </IconButton>
+
+                            {!record.builtin && (
+                              <>
+                                <IconButton
+                                  size="xs"
+                                  label="导出为 .mvplugin.json"
+                                  onClick={() => void onExportPlugin(manifest.id)}
+                                >
+                                  <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                </IconButton>
+                                <IconButton
+                                  size="xs"
+                                  label="卸载插件"
+                                  danger
+                                  onClick={() => void onUninstallPlugin(manifest.id)}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                                </IconButton>
+                              </>
+                            )}
+
+                            <Switch
+                              checked={record.enabled}
+                              onChange={(next) => void onToggleEnabled(manifest.id, next)}
+                              aria-label={`启用或停用 ${manifest.name}`}
+                            />
+                          </div>
                         </div>
                       </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          disabled={!record.enabled}
-                          icon={<Play className="w-3 h-3 fill-current" strokeWidth={2} />}
-                          onClick={() => {
-                            openPluginFromCenter(manifest.id)
-                          }}
-                        >
-                          打开
-                        </Button>
-
-                        <IconButton
-                          label={record.pinned ? '从侧边栏取消固定' : '固定到侧边栏快捷区'}
-                          active={record.pinned && record.enabled}
-                          disabled={!record.enabled}
-                          onClick={() => void onTogglePinned(manifest.id, !record.pinned)}
-                        >
-                          <Pin
-                            className={`w-3.5 h-3.5 ${record.pinned ? 'fill-current' : ''}`}
-                            strokeWidth={1.75}
-                          />
-                        </IconButton>
-
-                        {!record.builtin && (
-                          <>
-                            <IconButton
-                              label="导出为 .mvplugin.json"
-                              onClick={() => void onExportPlugin(manifest.id)}
-                            >
-                              <Download className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            </IconButton>
-                            <IconButton
-                              label="卸载插件"
-                              danger
-                              onClick={() => void onUninstallPlugin(manifest.id)}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                            </IconButton>
-                          </>
-                        )}
-
-                        <Switch
-                          checked={record.enabled}
-                          onChange={(next) => void onToggleEnabled(manifest.id, next)}
-                          aria-label={`启用或停用 ${manifest.name}`}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
+                    )
+                  })}
+                </div>
+              )}
             </div>
           </>
         )}

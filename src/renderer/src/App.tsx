@@ -2741,19 +2741,22 @@ export default function App() {
   const handleInsertPluginOutputToNote = useCallback(
     (mdBlock: string, successMsg: string) => {
       const active = activeNoteRef.current
-      if (active?.isLocked && (active.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
+      if (!active || active.isDeleted) return false
+      if (active.lockedContentRedacted || (active.isLocked && !lockStatusRef.current.sessionUnlocked)) {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
-        return
+        return false
       }
       if (editorHandleRef.current?.insertMarkdown(mdBlock)) {
         toast({ kind: 'success', message: successMsg })
-        return
+        return true
       }
       commitFocusedNodeViewDraft()
       const curr = activeNoteRef.current
-      if (!curr || curr.isDeleted) return
-      handleChangeContent(`${curr.contentMd}${mdBlock}`)
+      if (!curr || curr.id !== active.id || curr.isDeleted || curr.lockedContentRedacted) return false
+      const separator = curr.contentMd && !mdBlock.startsWith('\n') ? '\n\n' : ''
+      handleChangeContent(`${curr.contentMd}${separator}${mdBlock}`)
       toast({ kind: 'success', message: successMsg })
+      return true
     },
     [handleChangeContent, toast]
   )
@@ -2778,7 +2781,17 @@ export default function App() {
     setScreenshotEditPayload(null)
   }, [])
 
-  // The main editor receives Markdown from pinned screenshots and standalone tools.
+  const pluginNoteId = activeNote && !activeNote.isDeleted && !activeNote.lockedContentRedacted &&
+    (!activeNote.isLocked || lockStatus.sessionUnlocked) ? activeNote.id : null
+  useEffect(() => window.api.setPluginNoteTarget(vaultPath, pluginNoteId), [vaultPath, pluginNoteId])
+
+  useEffect(() => window.api.onPluginNoteInsert(({ requestId, noteId, markdown, vaultPath: targetVault, expiresAt }) => {
+    const matches = Date.now() < expiresAt && vaultPath === targetVault && activeNoteRef.current?.id === noteId
+    const inserted = matches && handleInsertPluginOutputToNote(markdown, '已插入当前笔记')
+    window.api.ackPluginNoteInsert(requestId, inserted)
+  }), [vaultPath, handleInsertPluginOutputToNote])
+
+  // Pinned screenshots also insert into the main editor.
   useEffect(() => {
     const offInsert = window.api.onScreenshotInsertMarkdown((md) => {
       const note = activeNoteRef.current
@@ -3500,14 +3513,15 @@ export default function App() {
               initialText={pluginInput?.text ?? null}
               plugins={plugins}
               hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canCreateNote={Boolean(vaultPath)}
               canReplaceSelection={Boolean(
                 pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
               )}
               onClose={handleClosePluginModals}
               onSwitchPlugin={handleOpenPlugin}
               onOpenPluginCenter={handleOpenPluginCenter}
-              onInsertToNote={(mdBlock) =>
-                handleInsertPluginOutputToNote(mdBlock, '已将 SQL 转义结果插入当前光标处')
+              onInsertToNote={async (mdBlock) =>
+                await handleInsertPluginOutputToNote(mdBlock, '已将 SQL 转义结果插入当前光标处')
               }
               onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
               onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
@@ -3522,14 +3536,15 @@ export default function App() {
               initialText={pluginInput?.text ?? null}
               plugins={plugins}
               hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canCreateNote={Boolean(vaultPath)}
               canReplaceSelection={Boolean(
                 pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
               )}
               onClose={handleClosePluginModals}
               onSwitchPlugin={handleOpenPlugin}
               onOpenPluginCenter={handleOpenPluginCenter}
-              onInsertToNote={(mdBlock) =>
-                handleInsertPluginOutputToNote(mdBlock, '已将插件转换结果插入当前光标处')
+              onInsertToNote={async (mdBlock) =>
+                await handleInsertPluginOutputToNote(mdBlock, '已将插件转换结果插入当前光标处')
               }
               onReplaceSelection={(text) =>
                 handleReplacePluginSelectionInNote(
@@ -3554,8 +3569,8 @@ export default function App() {
               onClose={handleClosePluginModals}
               onSwitchPlugin={handleOpenPlugin}
               onOpenPluginCenter={handleOpenPluginCenter}
-              onInsertToNote={(mdBlock) =>
-                handleInsertPluginOutputToNote(mdBlock, '已插入到当前光标处')
+              onInsertToNote={async (mdBlock) =>
+                await handleInsertPluginOutputToNote(mdBlock, '已插入到当前光标处')
               }
               onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
               onToast={handleToastCb}
@@ -3594,14 +3609,15 @@ export default function App() {
               initialText={pluginInput?.text ?? null}
               plugins={plugins}
               hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canCreateNote={Boolean(vaultPath)}
               canReplaceSelection={Boolean(
                 pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
               )}
               onClose={handleClosePluginModals}
               onSwitchPlugin={handleOpenPlugin}
               onOpenPluginCenter={handleOpenPluginCenter}
-              onInsertToNote={(mdBlock) =>
-                handleInsertPluginOutputToNote(mdBlock, '已将 JSON 代码块插入当前光标处')
+              onInsertToNote={async (mdBlock) =>
+                await handleInsertPluginOutputToNote(mdBlock, '已将 JSON 代码块插入当前光标处')
               }
               onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
               onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}

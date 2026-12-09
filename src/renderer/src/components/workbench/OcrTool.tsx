@@ -171,6 +171,11 @@ export default function OcrTool(tool: WorkbenchToolProps) {
 
   const replaceImage = useCallback(
     async (read: () => Promise<string>, isTransform = false) => {
+      if (running.current) {
+        void window.api.cancelWorkbenchJob?.().catch(() => undefined)
+        running.current = false
+        setBusy(false)
+      }
       const request = ++sequence.current
       setReading(true)
       setError('')
@@ -229,7 +234,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
     void replaceImage(() => cropImageDataUrl(image, target), true)
   }
 
-  // Layered Escape: exit crop mode before Sheet dismisses the whole OCR tool
+  // Layered Escape: capture phase so crop mode exits before Sheet dismisses the whole OCR tool
   useEffect(() => {
     if (!cropMode) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -240,15 +245,16 @@ export default function OcrTool(tool: WorkbenchToolProps) {
         setCropRect(null)
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [cropMode])
 
   const tableMatrix = useMemo(() => tsvToMatrix(table), [table])
   const markdownTable = useMemo(() => matrixToMarkdownTable(tableMatrix), [tableMatrix])
 
   const updateTableCell = (rIdx: number, cIdx: number, val: string) => {
-    const next = tableMatrix.map((row, ri) => (ri === rIdx ? row.map((cell, ci) => (ci === cIdx ? val : cell)) : row))
+    const cleanVal = val.replace(/[\t\r\n]+/g, ' ')
+    const next = tableMatrix.map((row, ri) => (ri === rIdx ? row.map((cell, ci) => (ci === cIdx ? cleanVal : cell)) : row))
     setTable(next.map((r) => r.join('\t')).join('\n'))
   }
 
@@ -377,12 +383,15 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             onPointerUp={() => {
               cropStartRef.current = null
             }}
+            onPointerCancel={() => {
+              cropStartRef.current = null
+            }}
           >
             <img
               src={image}
               alt="OCR 源图片"
               draggable={false}
-              className="max-w-full max-h-[56vh] object-contain rounded-md shadow-card block"
+              className="max-w-full max-h-full object-contain rounded-md shadow-card block"
             />
             {/* Interactive Live Text bounding boxes */}
             {showOverlay && !cropMode && regions.length > 0 && (
@@ -396,7 +405,10 @@ export default function OcrTool(tool: WorkbenchToolProps) {
                     onClick={() =>
                       void navigator.clipboard
                         .writeText(reg.text)
-                        .then(() => tool.onToast(`已复制「${reg.text.slice(0, 28)}」`, 'success'))
+                        .then(
+                          () => tool.onToast(`已复制「${reg.text.slice(0, 28)}」`, 'success'),
+                          () => tool.onToast('复制失败', 'error')
+                        )
                     }
                     style={{
                       left: `${reg.x * 100}%`,

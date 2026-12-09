@@ -168,7 +168,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const pastingRef = useRef(false)
 
   useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 30_000)
     return () => {
+      window.clearInterval(timer)
       if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
     }
   }, [])
@@ -185,6 +187,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     if (items[0]) {
       setChosenId(items[0].id)
       setDraft(items[0].kind === 'text' ? items[0].value : '')
+    } else {
+      setChosenId(null)
+      setDraft('')
     }
     requestAnimationFrame(() => {
       searchRef.current?.focus()
@@ -709,7 +714,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               size="xs"
               variant="secondary"
               icon={<Download className="w-3 h-3" strokeWidth={1.75} />}
-              onClick={() => downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.png`)}
+              onClick={() => {
+                try {
+                  downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.png`)
+                } catch (err) {
+                  setError(formatWorkbenchError(err, '保存图片失败'))
+                }
+              }}
             >
               保存 PNG
             </Button>
@@ -740,12 +751,12 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
             <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.toLowerCase(), '转小写')}>
               小写
             </Button>
-            {selectedSmartKind === 'url' && (
+            {URL_RE.test(draft.trim()) && (
               <Button
                 size="xs"
                 variant="secondary"
                 icon={<ExternalLink className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => window.open(draft.trim(), '_blank', 'noopener')}
+                onClick={() => window.open(draft.trim(), '_blank', 'noopener,noreferrer')}
               >
                 打开链接
               </Button>
@@ -877,26 +888,26 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         isStandalone && viewStyle === 'winv' ? undefined : (
           <>
             {tool.hasActiveNote && (
-              <>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={selected?.kind !== 'text' || !draft}
-                  icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => tool.onInsertToNote(draft)}
-                >
-                  插入笔记
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={selected?.kind !== 'text' || !draft}
-                  icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => tool.onCreateNoteWithText('剪贴板摘录', draft)}
-                >
-                  另存笔记
-                </Button>
-              </>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selected?.kind !== 'text' || !draft}
+                icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => tool.onInsertToNote(draft)}
+              >
+                插入笔记
+              </Button>
+            )}
+            {(tool.canCreateNote ?? tool.hasActiveNote) && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={selected?.kind !== 'text' || !draft}
+                icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => tool.onCreateNoteWithText('剪贴板摘录', draft)}
+              >
+                另存笔记
+              </Button>
             )}
             <Button
               size="sm"

@@ -60,9 +60,10 @@ function parseDecodedAction(text: string):
   const t = text.trim()
   if (/^https?:\/\/[^\s]+$/i.test(t)) return { kind: 'url', url: t }
   if (t.startsWith('WIFI:')) {
-    const ssid = /(?:^|;)S:((?:\\.|[^;])*)/.exec(t)?.[1]?.replace(/\\(.)/g, '$1') ?? ''
-    const password = /(?:^|;)P:((?:\\.|[^;])*)/.exec(t)?.[1]?.replace(/\\(.)/g, '$1') ?? ''
-    const security = /(?:^|;)T:([^;]*)/.exec(t)?.[1] ?? 'WPA'
+    const body = t.slice(5)
+    const ssid = /(?:^|;)S:((?:\\.|[^;])*)/.exec(body)?.[1]?.replace(/\\(.)/g, '$1') ?? ''
+    const password = /(?:^|;)P:((?:\\.|[^;])*)/.exec(body)?.[1]?.replace(/\\(.)/g, '$1') ?? ''
+    const security = /(?:^|;)T:([^;]*)/.exec(body)?.[1] ?? 'WPA'
     if (ssid) return { kind: 'wifi', ssid, password, security }
   }
   if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
@@ -116,7 +117,8 @@ export default function QrTool(tool: WorkbenchToolProps) {
 
   const decodeFileRef = useRef<HTMLInputElement>(null)
   const logoFileRef = useRef<HTMLInputElement>(null)
-  const seq = useRef(0)
+  const genSeq = useRef(0)
+  const decodeSeq = useRef(0)
 
   const activePreset = useMemo(
     () => QR_COLOR_PRESETS.find((p) => p.id === presetId) ?? QR_COLOR_PRESETS[0],
@@ -127,7 +129,8 @@ export default function QrTool(tool: WorkbenchToolProps) {
     if (builder === 'text') return rawText
     if (builder === 'wifi') {
       if (!wifiSsid.trim()) return ''
-      return `WIFI:T:${wifiEnc};S:${escapeWifi(wifiSsid.trim())};P:${escapeWifi(wifiPass)};${wifiHidden ? 'H:true;' : ''};`
+      const passPart = wifiEnc === 'nopass' ? '' : `P:${escapeWifi(wifiPass)};`
+      return `WIFI:T:${wifiEnc};S:${escapeWifi(wifiSsid.trim())};${passPart}${wifiHidden ? 'H:true;' : ''};`
     }
     if (builder === 'vcard') {
       if (!vcardName.trim() && !vcardPhone.trim() && !vcardEmail.trim()) return ''
@@ -173,7 +176,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
       setError('')
       return
     }
-    const request = ++seq.current
+    const request = ++genSeq.current
     const timer = window.setTimeout(async () => {
       try {
         const { png, svg } = await renderStyledQrAssets({
@@ -188,12 +191,12 @@ export default function QrTool(tool: WorkbenchToolProps) {
           monogram: monogram || undefined,
           caption: caption || undefined
         })
-        if (seq.current !== request) return
+        if (genSeq.current !== request) return
         setPreview(png)
         setSvgMarkup(svg)
         setError('')
       } catch (err) {
-        if (seq.current === request) {
+        if (genSeq.current === request) {
           const msg = formatWorkbenchError(err, '生成二维码失败')
           setError(/too big|too long|cannot contain/i.test(msg) ? '内容超过二维码容量上限，请精简文本或降低纠错级别' : msg)
         }
@@ -203,22 +206,22 @@ export default function QrTool(tool: WorkbenchToolProps) {
   }, [mode, compiledPayload, size, margin, level, activePreset, transparentBg, logoDataUrl, monogram, caption])
 
   const decodeImage = useCallback(async (read: () => Promise<string>) => {
-    const request = ++seq.current
+    const request = ++decodeSeq.current
     setError('')
     setBusy(true)
     setDetectedPoly(null)
     try {
       const img = await read()
-      if (seq.current !== request) return
+      if (decodeSeq.current !== request) return
       setSourceImage(img)
       setDecoded('')
       const [{ default: jsQR }, whitePixels] = await Promise.all([import('jsqr'), imageData(img, 2048, 'light')])
-      if (seq.current !== request) return
+      if (decodeSeq.current !== request) return
       let px = whitePixels
       let result = jsQR(px.data, px.width, px.height, { inversionAttempts: 'attemptBoth' })
       if (!result) {
         px = await imageData(img, 2048, 'dark')
-        if (seq.current !== request) return
+        if (decodeSeq.current !== request) return
         result = jsQR(px.data, px.width, px.height, { inversionAttempts: 'attemptBoth' })
       }
       if (result) {
@@ -230,9 +233,9 @@ export default function QrTool(tool: WorkbenchToolProps) {
         setError('未检测到二维码，请确保图片包含完整清晰的二维码定位角')
       }
     } catch (err) {
-      if (seq.current === request) setError(formatWorkbenchError(err, '识别二维码失败'))
+      if (decodeSeq.current === request) setError(formatWorkbenchError(err, '识别二维码失败'))
     } finally {
-      if (seq.current === request) setBusy(false)
+      if (decodeSeq.current === request) setBusy(false)
     }
   }, [])
 
@@ -629,7 +632,10 @@ export default function QrTool(tool: WorkbenchToolProps) {
                   onClick={() =>
                     void navigator.clipboard
                       .writeText(decodedAction.password)
-                      .then(() => tool.onToast('Wi-Fi 密码已复制', 'success'))
+                      .then(
+                        () => tool.onToast('Wi-Fi 密码已复制', 'success'),
+                        () => tool.onToast('复制密码失败', 'error')
+                      )
                   }
                 >
                   复制密码
@@ -751,10 +757,14 @@ export default function QrTool(tool: WorkbenchToolProps) {
           const f = e.target.files?.[0]
           e.target.value = ''
           if (f) {
-            void imageFileToPng(f, 256).then((url) => {
-              setLogoDataUrl(url)
-              setMonogram('')
-            })
+            void imageFileToPng(f, 256)
+              .then((url) => {
+                setLogoDataUrl(url)
+                setMonogram('')
+              })
+              .catch((err) => {
+                setError(formatWorkbenchError(err, '读取 Logo 图片失败'))
+              })
           }
         }}
       />

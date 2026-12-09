@@ -13,7 +13,7 @@ import {
   rgbToHexColor,
   wcagContrastRatio
 } from '../../utils/workbenchExtras'
-import { TextResultActions, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
+import { TextResultActions, useCopyFeedback, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 interface EyeDropperCtor {
   new (): { open: () => Promise<{ sRGBHex: string }> }
@@ -25,7 +25,8 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
   const [bgHex, setBgHex] = useState(DEFAULT_BG_HEX)
   const [gradEndHex, setGradEndHex] = useState(DEFAULT_GRADIENT_END_HEX)
   const [gradAngle, setGradAngle] = useState(135)
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [inputError, setInputError] = useState(false)
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   const formats = useMemo(() => formatColorAll(rgb), [rgb])
   const bgRgb = useMemo(() => parseColorInput(bgHex) ?? { r: 255, g: 255, b: 255 }, [bgHex])
@@ -36,20 +37,20 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
 
   const applyHexOrRaw = (raw: string) => {
     setInputText(raw)
+    if (!raw.trim()) {
+      setInputError(false)
+      return
+    }
     const parsed = parseColorInput(raw)
-    if (parsed) setRgb(parsed)
-  }
-
-  const copyValue = async (val: string, key: string) => {
-    try {
-      await navigator.clipboard.writeText(val)
-      setCopiedKey(key)
-      tool.onToast(`已复制 ${val}`, 'success')
-      window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1000)
-    } catch {
-      tool.onToast('复制失败', 'error')
+    if (parsed) {
+      setRgb(parsed)
+      setInputError(false)
+    } else {
+      setInputError(true)
     }
   }
+
+  const copyValue = (val: string, key: string) => copyText(val, key, `已复制 ${val}`)
 
   const pickFromScreen = async () => {
     const EyeDropperApi = (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper
@@ -73,6 +74,7 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="配色与取色板"
       subtitle="HEX / RGB / HSL / HSB 互转 · 屏幕滴管 · WCAG 对比度 · 50–950 色阶与渐变"
       icon={<Palette className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -111,8 +113,11 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
                   value={inputText}
                   onChange={(e) => applyHexOrRaw(e.target.value)}
                   placeholder={`输入 ${DEFAULT_COLOR_HEX} / rgb(...) / hsl(...)`}
-                  className="font-mono"
+                  className={`font-mono ${inputError ? 'border-danger focus:ring-danger/30' : ''}`}
                 />
+                {inputError && (
+                  <p className="text-caption text-danger">未识别色值，支持 #HEX、rgb(...)、hsl(...)</p>
+                )}
                 <div className="flex items-center gap-1.5">
                   <Button
                     size="xs"
@@ -187,7 +192,7 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
             <span className="text-footnote font-semibold text-primary">Tailwind 风格 50–950 色阶（点击即复制）</span>
             <span className="text-caption text-tertiary">11 级明度阶梯</span>
           </div>
-          <div className="grid grid-cols-11 gap-1.5">
+          <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-11 gap-1.5">
             {shades.map((s) => (
               <button
                 key={s.step}
@@ -246,6 +251,9 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
             </div>
             <div className="flex items-center gap-2 flex-wrap text-caption">
               <span className="font-mono font-semibold text-primary">对比度 {contrast} : 1</span>
+              <span className={`px-2 py-0.5 rounded-full ${contrast >= 3 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+                AA 大字 {contrast >= 3 ? '通过' : '未达标'}
+              </span>
               <span className={`px-2 py-0.5 rounded-full ${contrast >= 4.5 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
                 AA 正文 {contrast >= 4.5 ? '通过' : '未达标'}
               </span>

@@ -34,6 +34,7 @@ interface SqlEscapePluginModalProps {
   initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canCreateNote?: boolean
   canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
@@ -73,6 +74,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   initialText,
   plugins,
   hasActiveNote = false,
+  canCreateNote,
   canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
@@ -185,17 +187,28 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     setCopiedBatches(new Set())
   }, [deferredRawInput, options])
 
-  const copyNextBatch = () => {
+  const copyNextBatch = async () => {
     if (result.batches.length <= 1) return
-    let nextIdx = 0
+    let nextIdx = -1
     for (let i = 0; i < result.batches.length; i++) {
       if (!copiedBatches.has(i)) {
         nextIdx = i
         break
       }
     }
-    void copyText(result.batches[nextIdx], `第 ${nextIdx + 1}/${result.batches.length} 批`, `batch-${nextIdx}`)
-    setCopiedBatches((prev) => new Set(prev).add(nextIdx))
+    const restarting = nextIdx < 0
+    if (restarting) nextIdx = 0
+    const ok = await copyText(
+      result.batches[nextIdx],
+      restarting ? `第 1/${result.batches.length} 批（已开始新一轮）` : `第 ${nextIdx + 1}/${result.batches.length} 批`,
+      `batch-${nextIdx}`
+    )
+    if (!ok) return
+    setCopiedBatches((prev) => {
+      const next = restarting ? new Set<number>() : new Set(prev)
+      next.add(nextIdx)
+      return next
+    })
   }
 
   const applyInputTransform = (fn: (s: string) => string, label: string) => {
@@ -206,16 +219,18 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   }
 
   const copyText = useCallback(
-    async (text: string, label: string, key: string) => {
-      if (!text) return
+    async (text: string, label: string, key: string): Promise<boolean> => {
+      if (!text) return false
       try {
         await navigator.clipboard.writeText(text)
         setCopiedKey(key)
         if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
         copyTimerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
         onToast?.(`已复制${label}`, 'success')
+        return true
       } catch {
         onToast?.('复制失败', 'error')
+        return false
       }
     },
     [onToast]
@@ -228,6 +243,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
         onToast?.('剪贴板为空', 'info')
         return
       }
+      setPrevInputUndo(latestRawInputRef.current)
       setRawInput(text)
       if (autoCopyOnPaste) {
         const converted = transformColumnToSql(text, options)
@@ -254,6 +270,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       onToast?.('未识别出可提取的列表内容', 'info')
       return
     }
+    setPrevInputUndo(rawInput)
     setRawInput(extracted.text)
     onToast?.(`已反解析提取 ${extracted.items.length} 条记录（每行一条，可直接贴回 Excel）`, 'success')
   }, [rawInput, result.output, onToast])
@@ -396,7 +413,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                   <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
                 </IconButton>
               )}
-              {hasActiveNote && onCreateNoteWithText && (
+              {(canCreateNote ?? hasActiveNote) && onCreateNoteWithText && (
                 <IconButton
                   label="另存为新笔记"
                   disabled={!result.output}
@@ -631,9 +648,18 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                       <Button
                         variant="plain"
                         size="xs"
+                        title="全部转为大写"
                         onClick={() => applyInputTransform((s) => s.toUpperCase(), '转为大写')}
                       >
                         AA
+                      </Button>
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        title="全部转为小写"
+                        onClick={() => applyInputTransform((s) => s.toLowerCase(), '转为小写')}
+                      >
+                        aa
                       </Button>
                     </>
                   )}
@@ -642,10 +668,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                     size="xs"
                     type="button"
                     disabled={!rawInput.trim() && !result.output.trim()}
-                    onClick={() => {
-                      setPrevInputUndo(rawInput)
-                      handleReverse()
-                    }}
+                    onClick={handleReverse}
                     title="把 ('A','B') 反向提取成每行一条，方便贴回 Excel"
                   >
                     <ArrowLeftRight className="w-3 h-3" strokeWidth={2} />
@@ -741,7 +764,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 <div className="flex items-center gap-1 min-w-0">
                   {result.batches.length > 1 && (
                     <>
-                      <Button size="xs" variant="primary" onClick={copyNextBatch} className="shrink-0">
+                      <Button size="xs" variant="primary" onClick={() => void copyNextBatch()} className="shrink-0">
                         复制下一批
                       </Button>
                       <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll">
@@ -753,9 +776,9 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                               size="sm"
                               key={idx}
                               type="button"
-                              onClick={() => {
-                                void copyText(batch, `第 ${idx + 1} 批`, `batch-${idx}`)
-                                setCopiedBatches((prev) => new Set(prev).add(idx))
+                              onClick={async () => {
+                                const ok = await copyText(batch, `第 ${idx + 1} 批`, `batch-${idx}`)
+                                if (ok) setCopiedBatches((prev) => new Set(prev).add(idx))
                               }}
                               className={`h-6 px-2 rounded-md text-caption font-medium shrink-0 transition-colors ${
                                 copiedKey === `batch-${idx}` || done
@@ -767,6 +790,11 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                             </Button>
                           )
                         })}
+                        {result.batches.length > 24 && (
+                          <span className="text-caption text-tertiary shrink-0 px-1">
+                            +{result.batches.length - 24} 批
+                          </span>
+                        )}
                       </div>
                     </>
                   )}
@@ -786,7 +814,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                   readOnly
                   value={result.output}
                   spellCheck={false}
-                  onFocus={(e) => e.currentTarget.select()}
                   className={`flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                     wrapOutput ? 'whitespace-pre-wrap break-all' : 'whitespace-pre'
                   }`}

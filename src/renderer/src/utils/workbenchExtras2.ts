@@ -100,7 +100,17 @@ export function generateCodeFromJson(
         } else {
           const k = inferPrimitiveKind(val)
           const typeLabel =
-            k === 'int' ? 'Long' : k === 'decimal' ? 'Decimal' : k === 'boolean' ? 'Boolean' : k === 'date' ? 'Date (yyyy-MM-dd)' : 'String'
+            k === 'int'
+              ? 'Long'
+              : k === 'decimal'
+                ? 'Decimal'
+                : k === 'boolean'
+                  ? 'Boolean'
+                  : k === 'date'
+                    ? 'Date (yyyy-MM-dd)'
+                    : k === 'datetime'
+                      ? 'DateTime (yyyy-MM-dd HH:mm:ss)'
+                      : 'String'
           const sample = val === null || val === undefined ? '' : String(val).slice(0, 48).replace(/\|/g, '\\|')
           rows.push(`| \`${path}\` | ${typeLabel} | 选填 | \`${sample}\` |  |`)
         }
@@ -111,13 +121,28 @@ export function generateCodeFromJson(
   }
 
   if (target === 'mysql') {
+    const escSqlComment = (s: string) => s.replace(/\\/g, '\\\\').replace(/'/g, "''")
     const tableName = toSnakeCase(rootName)
-    const cols: string[] = ['  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT \'主键ID\'']
+    const cols: string[] = ["  `id` BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID'"]
+    const usedCols = new Set<string>(['id'])
+    const uniqueCol = (rawKey: string) => {
+      const base = toSnakeCase(rawKey)
+      if (!usedCols.has(base)) {
+        usedCols.add(base)
+        return base
+      }
+      let n = 2
+      while (usedCols.has(`${base}_${n}`)) n++
+      const next = `${base}_${n}`
+      usedCols.add(next)
+      return next
+    }
     for (const [key, val] of Object.entries(rootObj)) {
-      const col = toSnakeCase(key)
-      if (col === 'id') continue
+      if (toSnakeCase(key) === 'id' && key.toLowerCase() === 'id') continue
+      const col = uniqueCol(key)
+      const safeComment = escSqlComment(key)
       if (isPlainObject(val) || Array.isArray(val)) {
-        cols.push(`  \`${col}\` JSON NULL COMMENT '${key}'`)
+        cols.push(`  \`${col}\` JSON NULL COMMENT '${safeComment}'`)
       } else {
         const k = inferPrimitiveKind(val)
         const sqlType =
@@ -132,12 +157,12 @@ export function generateCodeFromJson(
                   : k === 'datetime'
                     ? 'DATETIME DEFAULT NULL'
                     : `VARCHAR(${Math.max(64, Math.min(512, String(val ?? '').length * 2))}) DEFAULT NULL`
-        cols.push(`  \`${col}\` ${sqlType} COMMENT '${key}'`)
+        cols.push(`  \`${col}\` ${sqlType} COMMENT '${safeComment}'`)
       }
     }
-    cols.push('  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT \'创建时间\'')
+    cols.push("  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'")
     cols.push('  PRIMARY KEY (`id`)')
-    return `CREATE TABLE \`${tableName}\` (\n${cols.join(',\n')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='${rootName}';`
+    return `CREATE TABLE \`${tableName}\` (\n${cols.join(',\n')}\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='${escSqlComment(rootName)}';`
   }
 
   // Collect object schemas in topological order for Java / TS / Go / Python
@@ -193,11 +218,11 @@ export function generateCodeFromJson(
       'import lombok.Data;',
       ''
     ]
-    schemas.forEach(({ name, obj }, sIdx) => {
+    const emitJavaClass = (name: string, obj: Record<string, unknown>, isInner: boolean) => {
+      const pad = isInner ? '  ' : ''
       const fMap = childTypeMap.get(obj)
-      const modifier = sIdx === 0 ? 'public class' : 'public static class'
-      lines.push('@Data')
-      lines.push(`${modifier} ${name} {`)
+      lines.push(`${pad}@Data`)
+      lines.push(`${pad}${isInner ? 'public static class' : 'public class'} ${name} {`)
       for (const [key, val] of Object.entries(obj)) {
         const fieldName = toCamelCase(key)
         const child = fMap?.get(key)
@@ -215,13 +240,22 @@ export function generateCodeFromJson(
           jType = pk === 'int' ? 'Long' : pk === 'decimal' ? 'BigDecimal' : pk === 'boolean' ? 'Boolean' : 'String'
         }
         if (fieldName !== key) {
-          lines.push(`  @JsonProperty("${key}")`)
+          lines.push(`${pad}  @JsonProperty(${JSON.stringify(key)})`)
         }
-        lines.push(`  private ${jType} ${fieldName};`)
+        lines.push(`${pad}  private ${jType} ${fieldName};`)
       }
-      lines.push('}')
-      lines.push('')
-    })
+      if (!isInner && schemas.length > 1) {
+        lines.push('')
+        for (let i = 1; i < schemas.length; i++) {
+          emitJavaClass(schemas[i].name, schemas[i].obj, true)
+          if (i < schemas.length - 1) lines.push('')
+        }
+      }
+      lines.push(`${pad}}`)
+    }
+    if (schemas.length > 0) {
+      emitJavaClass(schemas[0].name, schemas[0].obj, false)
+    }
     return lines.join('\n').trim()
   }
 
@@ -277,8 +311,8 @@ export function generateCodeFromJson(
     return blocks.join('\n\n')
   }
 
-  // Python dataclasses (emit children first so forward refs aren't needed)
-  const pyLines: string[] = ['from dataclasses import dataclass', 'from typing import List, Optional', '']
+  // Python dataclasses (emit children first; required fields before defaulted fields to avoid TypeError)
+  const pyLines: string[] = ['from __future__ import annotations', 'from dataclasses import dataclass', 'from typing import List, Optional', '']
   for (const { name, obj } of [...schemas].reverse()) {
     const fMap = childTypeMap.get(obj)
     pyLines.push('@dataclass')
@@ -287,10 +321,13 @@ export function generateCodeFromJson(
     if (entries.length === 0) {
       pyLines.push('    pass')
     } else {
+      const requiredLines: string[] = []
+      const optionalLines: string[] = []
       for (const [key, val] of entries) {
         const pyField = toSnakeCase(key)
         const child = fMap?.get(key)
         let pyType = 'str'
+        let hasDefault = false
         if (child?.startsWith('ARRAY:')) pyType = `List[${child.slice(6)}]`
         else if (child) pyType = child
         else if (Array.isArray(val)) {
@@ -299,10 +336,18 @@ export function generateCodeFromJson(
           pyType = pk === 'int' ? 'List[int]' : pk === 'decimal' ? 'List[float]' : pk === 'boolean' ? 'List[bool]' : 'List[str]'
         } else {
           const pk = inferPrimitiveKind(val)
-          pyType = pk === 'null' ? 'Optional[str] = None' : pk === 'int' ? 'int' : pk === 'decimal' ? 'float' : pk === 'boolean' ? 'bool' : 'str'
+          if (pk === 'null') {
+            pyType = 'Optional[str] = None'
+            hasDefault = true
+          } else {
+            pyType = pk === 'int' ? 'int' : pk === 'decimal' ? 'float' : pk === 'boolean' ? 'bool' : 'str'
+          }
         }
-        pyLines.push(`    ${pyField}: ${pyType}`)
+        const line = `    ${pyField}: ${pyType}`
+        if (hasDefault) optionalLines.push(line)
+        else requiredLines.push(line)
       }
+      pyLines.push(...requiredLines, ...optionalLines)
     }
     pyLines.push('')
   }
@@ -351,14 +396,25 @@ export interface RegexEvalResult {
   replaced: string
 }
 
+export const REGEX_INPUT_LIMIT = 200_000
+
 export function evaluateRegexLab(
   pattern: string,
   flags: string,
   text: string,
-  replaceTemplate = ''
+  replaceTemplate?: string
 ): RegexEvalResult {
   if (!pattern) {
     return { valid: true, matches: [], truncated: false, replaced: text }
+  }
+  if (text.length > REGEX_INPUT_LIMIT) {
+    return {
+      valid: false,
+      error: `测试文本超过 ${REGEX_INPUT_LIMIT.toLocaleString()} 字符上限，请缩短后再匹配`,
+      matches: [],
+      truncated: false,
+      replaced: ''
+    }
   }
   let re: RegExp
   try {
@@ -376,29 +432,45 @@ export function evaluateRegexLab(
   const matches: RegexMatchItem[] = []
   let truncated = false
   const isGlobal = flags.includes('g')
-  const iter = new RegExp(pattern, isGlobal ? flags : `${flags}g`)
-  let m: RegExpExecArray | null
-  while ((m = iter.exec(text)) !== null) {
+  const iter = isGlobal ? re : new RegExp(pattern, `${flags}g`)
+  let resultSize = 0
+  for (const m of text.matchAll(iter)) {
+    const groups = m.slice(1).map((value) => value ?? '')
+    resultSize += m[0].length + groups.reduce((length, value) => length + value.length, 0)
+    if (matches.length === 500 || resultSize > 2_000_000) {
+      truncated = true
+      break
+    }
     matches.push({
       index: m.index,
       length: m[0].length,
       value: m[0],
-      groups: m.slice(1).map((g) => g ?? '')
+      groups
     })
     if (!isGlobal) break
-    if (matches.length >= 500) {
-      truncated = true
-      break
-    }
-    if (m[0].length === 0) iter.lastIndex++
   }
 
   let replaced = text
-  if (replaceTemplate !== '') {
+  if (replaceTemplate !== undefined && replaceTemplate !== '') {
     try {
       replaced = text.replace(re, replaceTemplate)
-    } catch {
-      replaced = text
+      if (replaced.length > 2_000_000) {
+        return {
+          valid: false,
+          error: '替换结果过大，请缩小文本或替换范围',
+          matches,
+          truncated,
+          replaced: ''
+        }
+      }
+    } catch (err) {
+      return {
+        valid: false,
+        error: err instanceof Error ? err.message : '替换失败',
+        matches,
+        truncated,
+        replaced: ''
+      }
     }
   }
 
@@ -437,7 +509,12 @@ export function parseUrlParts(raw: string): ParsedUrlParts | null {
 }
 
 export function buildUrlFromParts(parts: ParsedUrlParts): string {
-  const base = `${parts.protocol || 'https:'}//${parts.host || 'example.com'}${parts.pathname || '/'}`
+  const rawProto = (parts.protocol || 'https:').trim()
+  const protocol = rawProto.endsWith(':') ? rawProto : `${rawProto}:`
+  const host = (parts.host || 'example.com').trim().replace(/^\/+|\/+$/g, '')
+  const rawPath = (parts.pathname || '/').trim()
+  const pathname = rawPath.startsWith('/') ? rawPath : `/${rawPath}`
+  const base = `${protocol}//${host}${pathname}`
   try {
     const u = new URL(base)
     for (const p of parts.params) {
@@ -496,6 +573,8 @@ export function calculateIpv4Cidr(raw: string): CidrResult | null {
     first === 10 ||
     (first === 172 && octets[1] >= 16 && octets[1] <= 31) ||
     (first === 192 && octets[1] === 168) ||
+    (first === 100 && octets[1] >= 64 && octets[1] <= 127) ||
+    (first === 169 && octets[1] === 254) ||
     first === 127
 
   const binaryMask = [24, 16, 8, 0]

@@ -16,6 +16,16 @@ const CodeGenTool = React.lazy(() => import('./CodeGenTool'))
 const ImageStudioTool = React.lazy(() => import('./ImageStudioTool'))
 const RegexLabTool = React.lazy(() => import('./RegexLabTool'))
 const NetUrlStudioTool = React.lazy(() => import('./NetUrlStudioTool'))
+const JsonExtractTool = React.lazy(() => import('./JsonExtractTool'))
+const TablePasteTool = React.lazy(() => import('./TablePasteTool'))
+const ImageStitchTool = React.lazy(() => import('./ImageStitchTool'))
+const RichPasteTool = React.lazy(() => import('./RichPasteTool'))
+const TextRedactTool = React.lazy(() => import('./TextRedactTool'))
+const ScratchNoteTool = React.lazy(() => import('./ScratchNoteTool'))
+const TextCountTool = React.lazy(() => import('./TextCountTool'))
+const ListReconcileTool = React.lazy(() => import('./ListReconcileTool'))
+const AmountTaxTool = React.lazy(() => import('./AmountTaxTool'))
+const FileHashTool = React.lazy(() => import('./FileHashTool'))
 
 export default function DataWorkbenchTools(props: WorkbenchToolProps) {
   const renderTool = () => {
@@ -48,6 +58,26 @@ export default function DataWorkbenchTools(props: WorkbenchToolProps) {
         return <RegexLabTool {...props} />
       case 'builtin.net-url-studio':
         return <NetUrlStudioTool {...props} />
+      case 'builtin.json-extract':
+        return <JsonExtractTool {...props} />
+      case 'builtin.table-paste':
+        return <TablePasteTool {...props} />
+      case 'builtin.image-stitch':
+        return <ImageStitchTool {...props} />
+      case 'builtin.rich-paste':
+        return <RichPasteTool {...props} />
+      case 'builtin.text-redact':
+        return <TextRedactTool {...props} />
+      case 'builtin.scratch-note':
+        return <ScratchNoteTool {...props} />
+      case 'builtin.text-count':
+        return <TextCountTool {...props} />
+      case 'builtin.list-reconcile':
+        return <ListReconcileTool {...props} />
+      case 'builtin.amount-tax':
+        return <AmountTaxTool {...props} />
+      case 'builtin.file-hash':
+        return <FileHashTool {...props} />
       default:
         return null
     }

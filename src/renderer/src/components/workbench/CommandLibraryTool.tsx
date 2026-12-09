@@ -187,7 +187,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
   const [selectedId, setSelectedId] = useState<string>(() => initialCommands[0]?.id ?? '')
   const [paneMode, setPaneMode] = useState<'run' | 'edit'>(() => (initialCommands.length ? 'run' : 'edit'))
   const [draft, setDraft] = useState<CommandEntry>(() => initialCommands[0] ?? EMPTY)
-  const [paramValues, setParamValues] = useState<Record<string, string>>({})
+  const [paramValuesById, setParamValuesById] = useState<Record<string, Record<string, string>>>({})
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
   const [onlyFavorites, setOnlyFavorites] = useState(false)
@@ -321,15 +321,21 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
     [selectedEntry]
   )
 
+  const activeParamValues = useMemo(
+    () => (selectedEntry ? paramValuesById[selectedEntry.id] ?? {} : {}),
+    [paramValuesById, selectedEntry]
+  )
+
   const resolvedCommand = useMemo(() => {
     if (paneMode === 'edit') return draft.content
     if (!selectedEntry) return ''
-    return renderCommandWithParams(selectedEntry.content, paramValues)
-  }, [paneMode, draft.content, selectedEntry, paramValues])
+    return renderCommandWithParams(selectedEntry.content, activeParamValues)
+  }, [paneMode, draft.content, selectedEntry, activeParamValues])
 
   const copyCommand = useCallback(
     async (entry: CommandEntry, customText?: string) => {
-      const text = customText ?? renderCommandWithParams(entry.content, paramValues)
+      const entryParams = paramValuesById[entry.id] ?? {}
+      const text = customText ?? renderCommandWithParams(entry.content, entryParams)
       try {
         await navigator.clipboard.writeText(text)
         const updated = commands.map((c) =>
@@ -343,7 +349,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
         tool.onToast('写入剪贴板失败', 'error')
       }
     },
-    [commands, paramValues, persist, tool]
+    [commands, paramValuesById, persist, tool]
   )
 
   const deleteEntry = async (entry: CommandEntry) => {
@@ -411,18 +417,27 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
       const parsed: unknown = JSON.parse(await file.text())
       if (!Array.isArray(parsed)) throw new Error('JSON 需为命令数组')
       const valid = parsed
-        .filter((x): x is CommandEntry => x && typeof x.title === 'string' && typeof x.content === 'string')
+        .filter((x): x is CommandEntry => x && typeof x.title === 'string' && x.title.trim().length > 0 && typeof x.content === 'string' && x.content.trim().length > 0)
         .map((x) => ({
           id: crypto.randomUUID(),
           title: x.title.trim(),
           category: (typeof x.category === 'string' && x.category.trim()) || '导入',
           content: x.content,
           description: typeof x.description === 'string' ? x.description : '',
+          tags: Array.isArray(x.tags) ? x.tags.filter((t): t is string => typeof t === 'string') : undefined,
           favorite: Boolean(x.favorite)
         }))
       if (!valid.length) throw new Error('未在文件中找到有效命令条目')
-      if (persist([...valid, ...commands].slice(0, MAX_COMMANDS))) {
-        tool.onToast(`已导入 ${valid.length} 条命令`, 'success')
+      const remaining = Math.max(0, MAX_COMMANDS - commands.length)
+      const toAdd = valid.slice(0, remaining)
+      if (!toAdd.length) throw new Error(`已达到命令数量上限（${MAX_COMMANDS} 条），请先清理旧条目`)
+      if (persist([...toAdd, ...commands])) {
+        tool.onToast(
+          toAdd.length < valid.length
+            ? `已导入 ${toAdd.length} 条命令（达到 ${MAX_COMMANDS} 条上限）`
+            : `已导入 ${toAdd.length} 条命令`,
+          'success'
+        )
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : '导入 JSON 失败')
@@ -457,8 +472,17 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
       const target = e.target as HTMLElement | null
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && cur.selectedEntry) {
         e.preventDefault()
-        setDraft(cur.selectedEntry)
-        setPaneMode((m) => (m === 'run' ? 'edit' : 'run'))
+        if (cur.paneMode === 'edit') {
+          void confirmDiscard().then((ok) => {
+            if (ok && cur.selectedEntry) {
+              setDraft(cur.selectedEntry)
+              setPaneMode('run')
+            }
+          })
+        } else {
+          setDraft(cur.selectedEntry)
+          setPaneMode('edit')
+        }
         return
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && cur.paneMode === 'edit') {
@@ -587,8 +611,12 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                   size="xs"
                   variant="plain"
                   onClick={() => {
-                    setDraft(selectedEntry)
-                    setPaneMode('run')
+                    void confirmDiscard().then((ok) => {
+                      if (ok) {
+                        setDraft(selectedEntry)
+                        setPaneMode('run')
+                      }
+                    })
                   }}
                 >
                   返回运行视图
@@ -748,7 +776,18 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                 <span className="text-caption font-semibold text-primary">
                   动态参数填充（共 {activeParams.length} 项）
                 </span>
-                <Button size="xs" variant="plain" onClick={() => setParamValues({})}>
+                <Button
+                  size="xs"
+                  variant="plain"
+                  onClick={() =>
+                    selectedEntry &&
+                    setParamValuesById((prev) => {
+                      const next = { ...prev }
+                      delete next[selectedEntry.id]
+                      return next
+                    })
+                  }
+                >
                   重置默认值
                 </Button>
               </div>
@@ -761,8 +800,15 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
                     </label>
                     <input
                       type="text"
-                      value={paramValues[p.name] ?? ''}
-                      onChange={(e) => setParamValues((prev) => ({ ...prev, [p.name]: e.target.value }))}
+                      value={activeParamValues[p.name] ?? ''}
+                      onChange={(e) => {
+                        if (!selectedEntry) return
+                        const val = e.target.value
+                        setParamValuesById((prev) => ({
+                          ...prev,
+                          [selectedEntry.id]: { ...(prev[selectedEntry.id] ?? {}), [p.name]: val }
+                        }))
+                      }}
                       placeholder={p.defaultValue || `输入 ${p.name}…`}
                       className="w-full h-8 px-2.5 rounded-md border border-separator bg-window font-mono text-footnote text-primary focus:outline-none focus:border-accent"
                     />

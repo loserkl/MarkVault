@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from 'react'
-import { Braces, Sparkles } from 'lucide-react'
+import { Braces, ClipboardPaste, Download, Eraser, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, TextField } from '../../ui'
 import { generateCodeFromJson, type CodeGenTarget } from '../../utils/workbenchExtras2'
 import { SplitPane } from './SplitPane'
 import {
   CodeBlockViewer,
+  downloadLocalFile,
+  handleCodeEditorKeyDown,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -41,10 +44,20 @@ const TARGET_LANG_MAP: Record<CodeGenTarget, string> = {
   markdown: 'markdown'
 }
 
+const TARGET_EXT_MAP: Record<CodeGenTarget, string> = {
+  java: 'java',
+  ts: 'ts',
+  go: 'go',
+  mysql: 'sql',
+  python: 'py',
+  markdown: 'md'
+}
+
 export default function CodeGenTool(tool: WorkbenchToolProps) {
   const [rawJson, setRawJson] = useState(SAMPLE_JSON)
   const [target, setTarget] = useState<CodeGenTarget>('java')
   const [rootName, setRootName] = useState('OrderSyncReq')
+  const [dismissedError, setDismissedError] = useState('')
 
   const generated = useMemo(() => {
     if (!rawJson.trim()) return { code: '', error: '' }
@@ -64,9 +77,28 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
     }
   }
 
+  const pasteJson = async () => {
+    try {
+      const txt = await navigator.clipboard.readText()
+      if (!txt.trim()) {
+        tool.onToast('剪贴板为空', 'info')
+        return
+      }
+      setRawJson(txt)
+      setDismissedError('')
+      tool.onToast('已粘贴 JSON', 'success')
+    } catch {
+      tool.onToast('读取剪贴板失败', 'error')
+    }
+  }
+
+  const lineCount = generated.code ? generated.code.split('\n').length : 0
+  const errorMsg = generated.error && generated.error !== dismissedError ? generated.error : ''
+
   return (
     <WorkbenchLayout
       {...tool}
+      flush
       title="JSON 转代码"
       subtitle="粘贴 JSON 自动生成 Java Lombok DTO、TypeScript、Go Struct、MySQL DDL、Python 与接口字段表"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={1.75} />}
@@ -95,16 +127,39 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
               className="w-44 font-mono"
             />
           </div>
-          <Button size="xs" variant="secondary" onClick={formatInputJson}>
-            美化输入 JSON
+          <Button
+            size="xs"
+            variant="primary"
+            icon={<ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => void pasteJson()}
+          >
+            粘贴 JSON
+          </Button>
+          <Button size="xs" variant="secondary" onClick={formatInputJson} disabled={!rawJson.trim()}>
+            美化输入
           </Button>
           <Button
             size="xs"
             variant="plain"
             icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
-            onClick={() => setRawJson(SAMPLE_JSON)}
+            onClick={() => {
+              setRawJson(SAMPLE_JSON)
+              setDismissedError('')
+            }}
           >
-            载入示例
+            示例
+          </Button>
+          <Button
+            size="xs"
+            variant="plain"
+            icon={<Eraser className="w-3 h-3" strokeWidth={1.75} />}
+            disabled={!rawJson}
+            onClick={() => {
+              setRawJson('')
+              setDismissedError('')
+            }}
+          >
+            清空
           </Button>
         </div>
       }
@@ -112,25 +167,39 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
         <span>
           {generated.error
             ? `解析失败：${generated.error}`
-            : `已实时生成 ${target.toUpperCase()}（${generated.code.split('\n').length} 行）`}
+            : lineCount > 0
+              ? `已实时生成 ${target.toUpperCase()}（${lineCount} 行）`
+              : '等待输入合法 JSON'}
         </span>
       }
       actions={
-        <TextResultActions
-          text={generated.code}
-          title={`${rootName || 'Model'} (${target})`}
-          tool={tool}
-          language={TARGET_LANG_MAP[target]}
-          disabled={!generated.code}
-          copyLabel="复制代码"
-        />
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!generated.code}
+            icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() =>
+              downloadLocalFile(
+                new Blob([generated.code], { type: 'text/plain;charset=utf-8' }),
+                `${(rootName || 'Model').trim()}.${TARGET_EXT_MAP[target]}`
+              )
+            }
+          >
+            下载文件
+          </Button>
+          <TextResultActions
+            text={generated.code}
+            title={`${rootName || 'Model'} (${target})`}
+            tool={tool}
+            language={target === 'markdown' ? '' : TARGET_LANG_MAP[target]}
+            disabled={!generated.code}
+            copyLabel="复制代码"
+          />
+        </>
       }
     >
-      {generated.error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
-          {generated.error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={errorMsg} onDismiss={() => setDismissedError(errorMsg)} />
       <SplitPane
         storageKey="mv:split:code-gen"
         defaultRatio={45}
@@ -139,7 +208,12 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
             <PaneHeader title="输入 JSON 报文" />
             <textarea
               value={rawJson}
-              onChange={(e) => setRawJson(e.target.value)}
+              onChange={(e) => {
+                setRawJson(e.target.value)
+                setDismissedError('')
+              }}
+              onKeyDown={(e) => handleCodeEditorKeyDown(e, rawJson, setRawJson)}
+              spellCheck={false}
               placeholder="粘贴任意 JSON 对象或数组…"
               className={workbenchFlushEditorClass}
             />

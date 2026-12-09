@@ -86,6 +86,7 @@ interface JsonToolModalProps {
   initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
+  canCreateNote?: boolean
   canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
@@ -204,6 +205,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   initialText,
   plugins,
   hasActiveNote = false,
+  canCreateNote,
   canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
@@ -313,7 +315,14 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     if (saved === 'tree' || saved === 'code') return saved
     return 'split'
   })
-  const [autoFormatOnPaste, setAutoFormatOnPaste] = useState(true)
+  const [autoFormatOnPaste, setAutoFormatOnPaste] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mv:jsonTool:autoFormatOnPaste')
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
   const [wrapLines, setWrapLines] = useState<boolean>(() => {
     try {
       return localStorage.getItem(WRAP_STORAGE_KEY) === '1'
@@ -1006,6 +1015,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     if (!open) return
     const handleMatchKey = (event: KeyboardEvent) => {
       if (event.isComposing || event.altKey) return
+      if (isConfirmDialogOpen() || hasOpenPortalMenu()) return
       if (event.key === 'Escape' && sourceFindOpen &&
           (sourceFindInputRef.current === document.activeElement || document.activeElement?.closest('.mv-json-source-editor'))) {
         event.preventDefault()
@@ -1147,10 +1157,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       notify(res.error, 'info')
       return
     }
+    const diag = parseJsonWithDiagnostics(res.text)
     pushAndSetText(res.text, true)
-    setCollapsedIds(new Set())
+    if (!diag.ok || diag.stats.nodeCount <= 260) {
+      setCollapsedIds(new Set())
+    }
     notify('已去除转义并解析为结构化 JSON', 'success')
-  }, [rawText, indent, pushAndSetText, notify])
+  }, [rawText, indent, pushAndSetText, setCollapsedIds, notify])
 
   const handleEscape = useCallback(() => {
     if (!rawText.trim()) return
@@ -1647,7 +1660,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               </Button>
             )}
 
-            {onCreateNoteWithJson && (
+            {(canCreateNote ?? hasActiveNote) && onCreateNoteWithJson && (
               <IconButton
                 label="另存为新笔记"
                 disabled={!rawText.trim()}
@@ -1753,7 +1766,15 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     <Checkbox
 
                       checked={autoFormatOnPaste}
-                      onChange={(e) => setAutoFormatOnPaste(e.target.checked)}
+                      onChange={(e) => {
+                        const checked = e.target.checked
+                        setAutoFormatOnPaste(checked)
+                        try {
+                          localStorage.setItem('mv:jsonTool:autoFormatOnPaste', checked ? '1' : '0')
+                        } catch {
+                          // ignore
+                        }
+                      }}
                     />
                     <span>粘贴自动美化</span>
                   </label>
@@ -1827,39 +1848,41 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                 </div>
               )}
 
-              <div className="flex-1 min-h-0 relative flex overflow-hidden bg-[var(--mv-code-card-bg)]">
-                <JsonSourceEditor
-                  ref={sourceEditorRef}
-                  tabId={activeTabId}
-                  tabIds={tabIds}
-                  value={rawText}
-                  indent={indent}
-                  wrapLines={wrapLines}
-                  matches={sourceFindMatches}
-                  activeMatch={sourceActiveMatch}
-                  linkedRange={linkedSource?.tabId === activeTabId && linkedSource.text === rawText ? linkedSource.range : null}
-                  errorLine={showErrorDiagnostics && !parsed.ok ? parsed.line : null}
-                  onChange={setRawText}
-                  onPasteAll={(text) => {
-                    if (!autoFormatOnPaste) return false
-                    const formatted = formatJson(text, indent)
-                    if (formatted.ok) {
-                      pushAndSetText(formatted.text, true)
-                      notify('已粘贴并自动格式化', 'success')
-                      return true
-                    }
-                    const repaired = repairRelaxedJson(text, indent)
-                    if (repaired.ok) {
-                      pushAndSetText(repaired.text, true)
-                      notify('已粘贴并智能修复为标准 JSON', 'success')
-                      return true
-                    }
-                    return false
-                  }}
-                  onFormat={handleFormat}
-                />
+              <div className="flex-1 min-h-0 relative flex flex-col overflow-hidden bg-[var(--mv-code-card-bg)]">
+                <div className="flex-1 min-h-0 relative flex overflow-hidden">
+                  <JsonSourceEditor
+                    ref={sourceEditorRef}
+                    tabId={activeTabId}
+                    tabIds={tabIds}
+                    value={rawText}
+                    indent={indent}
+                    wrapLines={wrapLines}
+                    matches={sourceFindMatches}
+                    activeMatch={sourceActiveMatch}
+                    linkedRange={linkedSource?.tabId === activeTabId && linkedSource.text === rawText ? linkedSource.range : null}
+                    errorLine={showErrorDiagnostics && !parsed.ok ? parsed.line : null}
+                    onChange={setRawText}
+                    onPasteAll={(text) => {
+                      if (!autoFormatOnPaste) return false
+                      const formatted = formatJson(text, indent)
+                      if (formatted.ok) {
+                        pushAndSetText(formatted.text, true)
+                        notify('已粘贴并自动格式化', 'success')
+                        return true
+                      }
+                      const repaired = repairRelaxedJson(text, indent)
+                      if (repaired.ok) {
+                        pushAndSetText(repaired.text, true)
+                        notify('已粘贴并智能修复为标准 JSON', 'success')
+                        return true
+                      }
+                      return false
+                    }}
+                    onFormat={handleFormat}
+                  />
+                </div>
                 {showErrorDiagnostics && !parsed.ok && (
-                  <div className="absolute bottom-2.5 inset-x-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-elevated flex items-center justify-between gap-2.5 text-caption mv-pop-in">
+                  <div className="shrink-0 px-3 py-2 border-t border-danger/30 bg-danger-soft/80 flex items-center justify-between gap-2.5 text-caption">
                     <div className="flex items-center gap-2 min-w-0 text-primary">
                       <AlertCircle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={2} />
                       <span className="font-semibold text-danger shrink-0 tabular-nums">
@@ -1916,7 +1939,14 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                 e.preventDefault()
                 setDraggingSplit(true)
               }}
-              onDoubleClick={() => setSplitRatio(46)}
+              onDoubleClick={() => {
+                setSplitRatio(46)
+                try {
+                  localStorage.setItem(SPLIT_RATIO_STORAGE_KEY, '46')
+                } catch {
+                  // ignore
+                }
+              }}
               className="group relative w-[5px] -mx-[2px] shrink-0 cursor-col-resize z-sticky flex items-center justify-center"
             >
               <div

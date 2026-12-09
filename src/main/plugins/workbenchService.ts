@@ -12,7 +12,12 @@ const MAX_REQUEST_BYTES = 2 * 1024 * 1024
 export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: AbortSignal): Promise<ApiWorkbenchResponse> {
   if (!input || !['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].includes(input.method)) throw new Error('请选择有效的 HTTP 请求方法')
   if (typeof input.url !== 'string' || input.url.length > 8192) throw new Error('请求地址过长')
-  const url = new URL(input.url)
+  let url: URL
+  try {
+    url = new URL(input.url)
+  } catch {
+    throw new Error('请输入有效的 HTTP(S) 请求地址')
+  }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('请输入有效的 HTTP(S) 地址，通过请求头设置认证信息')
   if (!Array.isArray(input.headers) || input.headers.length > 64 || typeof input.body !== 'string' || Buffer.byteLength(input.body, 'utf8') > MAX_REQUEST_BYTES) throw new Error('请求内容超过限制')
   const headers = new Headers()
@@ -41,7 +46,14 @@ export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: A
     throw new Error(`网络请求失败：${detail}`)
   }
   const reader = response.body?.getReader()
-  const decoder = new TextDecoder()
+  const contentType = response.headers.get('content-type') || ''
+  const charsetMatch = /charset\s*=\s*"?([a-zA-Z0-9._-]+)"?/i.exec(contentType)
+  let decoder: TextDecoder
+  try {
+    decoder = new TextDecoder(charsetMatch?.[1] || 'utf-8')
+  } catch {
+    decoder = new TextDecoder('utf-8')
+  }
   const chunks: string[] = []
   let bytes = 0
   let truncated = false
@@ -61,7 +73,14 @@ export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: A
     }
     chunks.push(decoder.decode())
   } finally {
-    await reader?.cancel().catch(() => undefined)
+    if (reader) {
+      void reader.cancel().catch(() => undefined)
+      try {
+        reader.releaseLock()
+      } catch {
+        // ignore
+      }
+    }
   }
   return {
     status: response.status, statusText: response.statusText,
@@ -77,9 +96,15 @@ export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
   const rows: OcrRegion[][] = []
   for (const region of regions) {
     const row = rows.at(-1)
-    const first = row?.[0]
-    if (row && first && Math.abs(region.y + region.height / 2 - first.y - first.height / 2) <= Math.max(region.height, first.height) * 0.55) row.push(region)
-    else rows.push([region])
+    if (row && row.length > 0) {
+      const avgCenterY = row.reduce((sum, item) => sum + item.y + item.height / 2, 0) / row.length
+      const avgHeight = row.reduce((sum, item) => sum + item.height, 0) / row.length
+      if (Math.abs(region.y + region.height / 2 - avgCenterY) <= Math.max(region.height, avgHeight) * 0.55) {
+        row.push(region)
+        continue
+      }
+    }
+    rows.push([region])
   }
   const plain: string[] = []
   const table: string[] = []
@@ -137,7 +162,12 @@ export async function recognizeWorkbenchImage(
       const stderrText = typeof execErr.stderr === 'string' ? execErr.stderr.trim().split(/\r?\n/).find((line) => line.trim()) : ''
       throw new Error(stderrText || '系统 OCR 识别失败，请检查图片是否清晰')
     }
-    const data = JSON.parse(stdout)
+    let data: unknown
+    try {
+      data = JSON.parse(stdout.trim() || '[]')
+    } catch {
+      throw new Error('系统 OCR 返回结果解析失败，请重试')
+    }
     return formatOcrRegions(Array.isArray(data) ? data : [])
   } finally {
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined)

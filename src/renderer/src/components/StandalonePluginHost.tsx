@@ -2,6 +2,7 @@ import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import type { PluginNoteAvailability } from '@shared/workbenchTypes'
 import {
   Button,
   LaunchLoadingOverlay,
@@ -54,7 +55,17 @@ const WORKBENCH_COMPONENTS = {
   'builtin.code-gen': React.lazy(() => import('./workbench/CodeGenTool')),
   'builtin.image-studio': React.lazy(() => import('./workbench/ImageStudioTool')),
   'builtin.regex-lab': React.lazy(() => import('./workbench/RegexLabTool')),
-  'builtin.net-url-studio': React.lazy(() => import('./workbench/NetUrlStudioTool'))
+  'builtin.net-url-studio': React.lazy(() => import('./workbench/NetUrlStudioTool')),
+  'builtin.json-extract': React.lazy(() => import('./workbench/JsonExtractTool')),
+  'builtin.table-paste': React.lazy(() => import('./workbench/TablePasteTool')),
+  'builtin.image-stitch': React.lazy(() => import('./workbench/ImageStitchTool')),
+  'builtin.rich-paste': React.lazy(() => import('./workbench/RichPasteTool')),
+  'builtin.text-redact': React.lazy(() => import('./workbench/TextRedactTool')),
+  'builtin.scratch-note': React.lazy(() => import('./workbench/ScratchNoteTool')),
+  'builtin.text-count': React.lazy(() => import('./workbench/TextCountTool')),
+  'builtin.list-reconcile': React.lazy(() => import('./workbench/ListReconcileTool')),
+  'builtin.amount-tax': React.lazy(() => import('./workbench/AmountTaxTool')),
+  'builtin.file-hash': React.lazy(() => import('./workbench/FileHashTool'))
 }
 const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
 
@@ -120,7 +131,8 @@ export const StandalonePluginHost: React.FC = () => {
   const [switchCount, setSwitchCount] = useState(0)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
-  const [hasActiveVault, setHasActiveVault] = useState(false)
+  const [noteAvailability, setNoteAvailability] = useState<PluginNoteAvailability>({ canCreate: false, canInsert: false })
+  const hasActiveVault = noteAvailability.canCreate
   const [isMac, setIsMac] = useState(true)
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const activeIdRef = useRef(activeId)
@@ -167,7 +179,7 @@ export const StandalonePluginHost: React.FC = () => {
           return
         }
         if (Array.isArray(init.plugins)) setPlugins(init.plugins)
-        setHasActiveVault(Boolean(init.hasActiveVault))
+        setNoteAvailability(init.noteAvailability)
         setIsMac(Boolean(init.isMac))
         setMaximized(Boolean(init.maximized))
         setPinned(Boolean(init.pinned))
@@ -224,25 +236,7 @@ export const StandalonePluginHost: React.FC = () => {
 
   useEffect(() => {
     if (!pluginMounted) return
-    let generation = 0
-    const refresh = () => {
-      const request = ++generation
-      void window.api
-        .getAppConfig()
-        .then((cfg) => {
-          if (request !== generation) return
-          setHasActiveVault(Boolean(cfg.currentVaultPath))
-          setIsMac(cfg.platform === 'darwin')
-        })
-        .catch(() => undefined)
-    }
-    const unsubscribe = window.api.onVaultReloaded(refresh)
-    window.addEventListener('focus', refresh)
-    return () => {
-      generation++
-      unsubscribe()
-      window.removeEventListener('focus', refresh)
-    }
+    return window.api.onPluginNoteAvailability(setNoteAvailability)
   }, [pluginMounted])
 
   const handleSwitchPlugin = useCallback(
@@ -277,16 +271,19 @@ export const StandalonePluginHost: React.FC = () => {
       try {
         const res = await window.api.updatePluginWindowActive(normalized)
         if (seq !== switchSeqRef.current) return
+        if (!res?.ok) {
+          showToast('切换插件失败，请重试', 'error')
+          return
+        }
         if (res?.redirected) return
       } catch {
-        if (seq !== switchSeqRef.current) return
-        // fallback to local switch
+        if (seq === switchSeqRef.current) showToast('切换插件失败，请重试', 'error')
+        return
       }
       if (normalized !== 'builtin.screenshot-pin:manager') {
         setEditPayload(null)
       }
       window.dispatchEvent(new Event('blur'))
-      setWindowVisible(true)
       setSwitchCount((n) => n + 1)
       startTransition(() => {
         setActiveId(normalized)
@@ -350,12 +347,15 @@ export const StandalonePluginHost: React.FC = () => {
   const handleInsertToNote = useCallback(
     async (markdown: string): Promise<boolean> => {
       try {
-        const ok = await window.api.insertPluginOutputToMain(markdown)
-        if (ok) {
-          showToast('已发送到主窗口插入当前笔记', 'success')
-          return true
+        const result = await window.api.insertPluginOutputToMain(markdown)
+        if (result === 'inserted') return true
+        const messages = {
+          'no-vault': '请先打开笔记仓库，也可以先复制结果',
+          'no-note': '请先在主窗口打开一篇可编辑的笔记',
+          'note-changed': '当前笔记已切换，请确认目标后重试',
+          unavailable: '主窗口暂未响应，结果已保留'
         }
-        showToast('当前未打开笔记仓库，已保留内容可先复制', 'info')
+        showToast(messages[result], 'info')
         return false
       } catch {
         showToast('插入失败，请重试', 'error')
@@ -557,7 +557,8 @@ export const StandalonePluginHost: React.FC = () => {
         <JsonToolModal
           open
           plugins={plugins}
-          hasActiveNote={hasActiveVault}
+          hasActiveNote={noteAvailability.canInsert}
+          canCreateNote={noteAvailability.canCreate}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}
@@ -573,7 +574,8 @@ export const StandalonePluginHost: React.FC = () => {
         <SqlEscapePluginModal
           open
           plugins={plugins}
-          hasActiveNote={hasActiveVault}
+          hasActiveNote={noteAvailability.canInsert}
+          canCreateNote={noteAvailability.canCreate}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}
@@ -589,7 +591,7 @@ export const StandalonePluginHost: React.FC = () => {
         <DevToolboxPluginModal
           open
           plugins={plugins}
-          hasActiveNote={hasActiveVault}
+          hasActiveNote={noteAvailability.canInsert}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}
@@ -605,7 +607,7 @@ export const StandalonePluginHost: React.FC = () => {
           open={windowVisible}
           editPayload={editPayload}
           plugins={plugins}
-          hasActiveNote={hasActiveVault}
+          hasActiveNote={noteAvailability.canInsert}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}
@@ -619,7 +621,8 @@ export const StandalonePluginHost: React.FC = () => {
     const workbenchEnabled = !activeCustomRecord || activeCustomRecord.enabled
     if (isWorkbenchPlugin(activeId) && workbenchEnabled) {
       const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS] ?? DataWorkbenchTools
-      return <Tool key={activeId} pluginId={activeId} plugins={plugins} hasActiveNote={hasActiveVault}
+      return <Tool key={activeId} pluginId={activeId} plugins={plugins} hasActiveNote={noteAvailability.canInsert}
+        canCreateNote={noteAvailability.canCreate}
         onClose={handleCloseWindow} onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
         onOpenPluginCenter={handleOpenPluginCenter} onInsertToNote={handleInsertToNote}
         onCreateNoteWithText={handleCreateNoteWithText} onToast={showToast} />
@@ -649,7 +652,8 @@ export const StandalonePluginHost: React.FC = () => {
           open
           plugin={activeCustomRecord.manifest}
           plugins={plugins}
-          hasActiveNote={hasActiveVault}
+          hasActiveNote={noteAvailability.canInsert}
+          canCreateNote={noteAvailability.canCreate}
           onClose={handleCloseWindow}
           onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
           onOpenPluginCenter={handleOpenPluginCenter}

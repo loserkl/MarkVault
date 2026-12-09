@@ -80,6 +80,7 @@ interface ManagedPin {
   collapsed: boolean
   expandedBounds: PinBounds | null
   clickThrough: boolean
+  preClickThroughOpacity?: number
   visible: boolean
   createdAt: number
   readyToShow: boolean
@@ -1151,7 +1152,7 @@ export class ScreenshotService {
       theme: this.deps.getTheme?.() ?? 'system'
     })
     urlObj.hash = `capture?${params.toString()}`
-    void win.loadURL(urlObj.href)
+    void win.loadURL(urlObj.href).catch(() => undefined)
 
     return win
   }
@@ -1700,6 +1701,14 @@ export class ScreenshotService {
 
     const logicalW = Math.max(1, Math.round(input.rect.width))
     const logicalH = Math.max(1, Math.round(input.rect.height))
+    if (
+      typeof input.dataUrl !== 'string' ||
+      !input.dataUrl.startsWith('data:image/') ||
+      input.dataUrl.length > 32 * 1024 * 1024
+    ) {
+      if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      return { ok: false, action: input.action, error: '截图数据无效或体积过大' }
+    }
     const createdAt = Date.now()
     const histId = `shot-${createdAt.toString(36)}-${++this.seq}`
     this.pushHistory({
@@ -2055,7 +2064,7 @@ export class ScreenshotService {
       theme: this.deps.getTheme?.() ?? 'system'
     })
     urlObj.hash = `pin?${params.toString()}`
-    void win.loadURL(urlObj.href)
+    void win.loadURL(urlObj.href).catch(() => undefined)
 
     this.broadcastState()
     return this.summarizePin(entry)
@@ -2160,9 +2169,16 @@ export class ScreenshotService {
     if (!entry || entry.win.isDestroyed()) return null
     entry.clickThrough = enabled
     entry.win.setIgnoreMouseEvents(enabled, { forward: true })
-    if (enabled && entry.opacity > 0.85) {
-      entry.opacity = 0.75
-      entry.win.setOpacity(0.75)
+    if (enabled) {
+      if (entry.opacity > 0.85) {
+        entry.preClickThroughOpacity = entry.opacity
+        entry.opacity = 0.75
+        entry.win.setOpacity(0.75)
+      }
+    } else if (typeof entry.preClickThroughOpacity === 'number') {
+      entry.opacity = entry.preClickThroughOpacity
+      entry.preClickThroughOpacity = undefined
+      entry.win.setOpacity(entry.opacity)
     }
     this.broadcastState()
     return this.summarizePin(entry)
@@ -2227,9 +2243,9 @@ export class ScreenshotService {
       .slice(0, 19)
     const mainWin = this.deps.getMainWindow()
     const owner =
-      parentWin && !parentWin.isDestroyed()
+      parentWin && !parentWin.isDestroyed() && parentWin.isVisible()
         ? parentWin
-        : mainWin && !mainWin.isDestroyed()
+        : mainWin && !mainWin.isDestroyed() && mainWin.isVisible()
           ? mainWin
           : undefined
     const opts: Electron.SaveDialogOptions = {
@@ -2241,7 +2257,11 @@ export class ScreenshotService {
       ? await dialog.showSaveDialog(owner, opts)
       : await dialog.showSaveDialog(opts)
     if (res.canceled || !res.filePath) return null
-    fs.writeFileSync(res.filePath, dataUrlToBuffer(dataUrl))
+    try {
+      await fs.promises.writeFile(res.filePath, dataUrlToBuffer(dataUrl))
+    } catch {
+      return null
+    }
     return { filePath: res.filePath }
   }
 
@@ -2289,7 +2309,7 @@ export class ScreenshotService {
         accelerator: 'CmdOrCtrl+C',
         click: () => void this.copyPinToClipboard(id)
       },
-      ...(this.deps.saveAttachmentPng
+      ...(this.deps.saveAttachmentPng && (!this.deps.hasActiveVault || this.deps.hasActiveVault())
         ? [
             {
               label: '插入当前笔记',

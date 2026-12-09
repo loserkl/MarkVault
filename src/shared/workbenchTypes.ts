@@ -56,3 +56,18 @@ export interface ClipboardPasteResult {
   pasted: boolean
   needsAccessibility?: boolean
 }
+
+export interface PluginNoteAvailability {
+  canInsert: boolean
+  canCreate: boolean
+}
+
+export interface PluginNoteInsertRequest {
+  requestId: string
+  vaultPath: string
+  noteId: string
+  markdown: string
+  expiresAt: number
+}
+
+export type PluginNoteInsertResult = 'inserted' | 'no-vault' | 'no-note' | 'note-changed' | 'unavailable'

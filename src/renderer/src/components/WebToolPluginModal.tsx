@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw } from 'lucide-react'
+import { ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import { Button, IconButton, PluginSheet } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
@@ -24,46 +24,67 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   const [reloadKey, setReloadKey] = useState(0)
   const [iframeLoaded, setIframeLoaded] = useState(false)
   const [timedOut, setTimedOut] = useState(false)
+  const [bannerDismissed, setBannerDismissed] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
   if (plugin && plugin.webUrl) lastPluginRef.current = plugin
   const displayPlugin = plugin?.webUrl ? plugin : lastPluginRef.current
 
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+  }, [])
+
   const reload = useCallback(() => {
     setIframeLoaded(false)
     setTimedOut(false)
+    setBannerDismissed(false)
     setReloadKey((k) => k + 1)
   }, [])
 
   useEffect(() => {
+    if (!open) return
     setReloadKey(0)
     setIframeLoaded(false)
     setTimedOut(false)
-  }, [plugin?.id])
+    setBannerDismissed(false)
+  }, [open, plugin?.id])
 
   useEffect(() => {
     if (!open || iframeLoaded) return
     const timer = window.setTimeout(() => {
       setIframeLoaded(true)
       setTimedOut(true)
-    }, 3500)
+    }, 6000)
     return () => window.clearTimeout(timer)
   }, [open, iframeLoaded, reloadKey, displayPlugin?.id])
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
 
-  const openExternal = () => window.open(displayPlugin.webUrl!, '_blank', 'noopener,noreferrer')
+  const openExternal = () => {
+    try {
+      const parsed = new URL(displayPlugin.webUrl!)
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
+      }
+    } catch {
+      // ignore invalid url
+    }
+  }
   const copyUrl = () => {
-    void navigator.clipboard.writeText(displayPlugin.webUrl!).then(() => {
-      setCopiedUrl(true)
-      window.setTimeout(() => setCopiedUrl(false), 1400)
-    })
+    void navigator.clipboard
+      .writeText(displayPlugin.webUrl!)
+      .then(() => {
+        setCopiedUrl(true)
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+        copyTimerRef.current = window.setTimeout(() => setCopiedUrl(false), 1400)
+      })
+      .catch(() => undefined)
   }
 
   return (
     <PluginSheet
       pluginId={displayPlugin.id}
-      onPrimary={reload}
       open={open}
       title={displayPlugin.name}
       subtitle="网页工具扩展"
@@ -110,14 +131,19 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           </Button>
         </div>
 
-        {timedOut && (
+        {timedOut && !bannerDismissed && (
           <div className="shrink-0 px-3.5 py-1.5 border-b border-warning/25 bg-warning-soft/60 flex items-center justify-between gap-2 text-caption">
             <span className="text-secondary">
               如页面空白，可能该站点禁止内嵌（X-Frame-Options），可点击右侧在系统浏览器打开。
             </span>
-            <Button size="xs" variant="secondary" onClick={openExternal}>
-              立即在浏览器打开
-            </Button>
+            <div className="flex items-center gap-1 shrink-0">
+              <Button size="xs" variant="secondary" onClick={openExternal}>
+                立即在浏览器打开
+              </Button>
+              <IconButton size="xs" label="关闭提示" onClick={() => setBannerDismissed(true)}>
+                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+              </IconButton>
+            </div>
           </div>
         )}
 
@@ -132,6 +158,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
             key={`${displayPlugin.id}-${reloadKey}`}
             src={displayPlugin.webUrl}
             title={displayPlugin.name}
+            allow="clipboard-read; clipboard-write"
             onLoad={() => {
               setIframeLoaded(true)
               setTimedOut(false)

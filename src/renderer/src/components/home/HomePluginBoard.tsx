@@ -1,8 +1,9 @@
 import { memo, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
-  Code2, Database, FileDiff, FileSearch, FileText, Globe2, Image as ImageIcon, Network, Palette, Pin, Puzzle, QrCode,
-  ScanText, ShieldCheck, Sparkles, Table2, Terminal, Wand2, Workflow, type LucideIcon
+  Code2, Database, FileCheck2, FileCode2, FileDiff, FileSearch, FileText, GitCompare, Globe2, Hash,
+  Image as ImageIcon, Layers, Network, Palette, Pin, Puzzle, QrCode,
+  ScanText, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Table2, Terminal, Wand2, Workflow, type LucideIcon
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
@@ -44,10 +45,20 @@ const icons: Record<string, LucideIcon> = {
   'builtin.code-gen': Code2,
   'builtin.image-studio': ImageIcon,
   'builtin.regex-lab': Sparkles,
-  'builtin.net-url-studio': Network
+  'builtin.net-url-studio': Network,
+  'builtin.json-extract': Braces,
+  'builtin.table-paste': Table2,
+  'builtin.image-stitch': Layers,
+  'builtin.rich-paste': FileCode2,
+  'builtin.text-redact': ShieldAlert,
+  'builtin.scratch-note': StickyNote,
+  'builtin.text-count': Hash,
+  'builtin.list-reconcile': GitCompare,
+  'builtin.amount-tax': Calculator,
+  'builtin.file-hash': FileCheck2
 }
 
-const PAGE_SIZE = 24
+const PAGE_SIZE = 36
 
 interface HomePluginBoardProps {
   plugins: InstalledPluginRecord[]

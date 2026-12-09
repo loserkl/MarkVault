@@ -296,13 +296,20 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     img.onload = () => {
       if (!cancelled) setLoadedImgEl(img)
     }
+    img.onerror = () => {
+      if (!cancelled) {
+        setLoadedImgEl(null)
+        onToast?.('图片加载失败，请重试', 'error')
+      }
+    }
     img.src = activeImage.dataUrl
     return () => {
       cancelled = true
       img.onload = null
+      img.onerror = null
       img.src = ''
     }
-  }, [activeImage?.dataUrl])
+  }, [activeImage?.dataUrl, onToast])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -316,23 +323,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       dc.height = canvas.height
     }
   }, [annotations, loadedImgEl])
-
-  useEffect(() => {
-    return () => {
-      if (draftRafRef.current !== null) {
-        window.cancelAnimationFrame(draftRafRef.current)
-        draftRafRef.current = null
-      }
-      if (canvasRef.current) {
-        canvasRef.current.width = 0
-        canvasRef.current.height = 0
-      }
-      if (draftCanvasRef.current) {
-        draftCanvasRef.current.width = 0
-        draftCanvasRef.current.height = 0
-      }
-    }
-  }, [])
 
   useEffect(() => {
     if (!pendingText) return
@@ -364,11 +354,35 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
   const exportCompositeDataUrl = useCallback((): string | null => {
     if (!activeImage) return null
-    if (annotations.length === 0) return activeImage.dataUrl
+    const pending = pendingTextRef.current
+    const pendingTrimmed = pending?.value.trim() || ''
+    const hasPendingText = Boolean(pending && pendingTrimmed)
+    if (annotations.length === 0 && !hasPendingText) return activeImage.dataUrl
     const canvas = canvasRef.current
     if (!canvas) return activeImage.dataUrl
+    if (hasPendingText && pending && loadedImgEl) {
+      const ctx = canvas.getContext('2d', { willReadFrequently: true })
+      if (ctx) {
+        const fontSize = Math.max(
+          18,
+          Math.round((loadedImgEl.naturalWidth || 800) * 0.022) + strokeWidth * 2
+        )
+        const bakedItem: AnnotationItem = {
+          kind: 'text',
+          x: pending.imgX,
+          y: pending.imgY,
+          text: pendingTrimmed,
+          color,
+          fontSize
+        }
+        renderAnnotatedImage(ctx, loadedImgEl, [...annotations, bakedItem], null)
+        pendingTextRef.current = null
+        setPendingText(null)
+        setAnnotationHistory((prev) => ({ items: [...prev.items, bakedItem], redo: [] }))
+      }
+    }
     return canvas.toDataURL('image/png')
-  }, [activeImage, annotations.length])
+  }, [activeImage, annotations, color, loadedImgEl, strokeWidth])
 
   // Launches the Snipaste/WeChat-style full-screen capture overlay after modal closes cleanly
   const handleStartInteractiveCapture = useCallback(() => {
@@ -787,10 +801,13 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
         img.onload = () => {
           loadIntoCanvas({
             dataUrl,
-            width: Math.max(120, Math.round(img.naturalWidth / (window.devicePixelRatio || 1))),
-            height: Math.max(90, Math.round(img.naturalHeight / (window.devicePixelRatio || 1)))
+            width: Math.max(120, img.naturalWidth),
+            height: Math.max(90, img.naturalHeight)
           })
           onToast?.(`已载入图片：${file.name}`, 'success')
+        }
+        img.onerror = () => {
+          onToast?.('无法读取该图片文件', 'error')
         }
         img.src = dataUrl
       }

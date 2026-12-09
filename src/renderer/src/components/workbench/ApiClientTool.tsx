@@ -500,7 +500,10 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       if (tab.authKind === 'bearer' && tab.authToken.trim()) {
         mergedHeaders.push(newKvRow('Authorization', `Bearer ${tab.authToken.trim()}`))
       } else if (tab.authKind === 'basic' && (tab.authUser || tab.authPass)) {
-        mergedHeaders.push(newKvRow('Authorization', `Basic ${btoa(`${tab.authUser}:${tab.authPass}`)}`))
+        const bytes = new TextEncoder().encode(`${tab.authUser}:${tab.authPass}`)
+        let bin = ''
+        for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+        mergedHeaders.push(newKvRow('Authorization', `Basic ${btoa(bin)}`))
       } else if (tab.authKind === 'apikey' && tab.authKeyName.trim() && tab.authToken.trim()) {
         if (tab.authKeyIn === 'header') mergedHeaders.push(newKvRow(tab.authKeyName.trim(), tab.authToken.trim()))
         else mergedParams.push(newKvRow(tab.authKeyName.trim(), tab.authToken.trim()))
@@ -795,22 +798,26 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   }
 
   const saveApiDoc = () => {
-    const { draft } = buildRequestDraft(activeTab)
-    const doc = [
-      `# ${activeTab.name || `${activeTab.method} 接口文档`}`,
-      '',
-      `- **方法**：\`${activeTab.method}\``,
-      `- **地址**：\`${activeTab.url}\``,
-      draft.query ? `- **查询参数**：\n\`\`\`\n${draft.query}\n\`\`\`` : '',
-      draft.headers ? `- **请求头**：\n\`\`\`\n${draft.headers}\n\`\`\`` : '',
-      draft.body ? `## 请求体\n\n\`\`\`${activeTab.bodyKind === 'json' || activeTab.bodyKind === 'graphql' ? 'json' : 'text'}\n${draft.body}\n\`\`\`` : '',
-      activeTab.response
-        ? `## 响应（HTTP ${activeTab.response.status} · ${activeTab.response.elapsedMs} ms）\n\n\`\`\`${responseLang}\n${prettyOutput}\n\`\`\``
-        : ''
-    ]
-      .filter(Boolean)
-      .join('\n\n')
-    tool.onCreateNoteWithText(activeTab.name || `${activeTab.method} 接口文档`, doc)
+    try {
+      const { draft } = buildRequestDraft(activeTab)
+      const doc = [
+        `# ${activeTab.name || `${activeTab.method} 接口文档`}`,
+        '',
+        `- **方法**：\`${activeTab.method}\``,
+        `- **地址**：\`${activeTab.url}\``,
+        draft.query ? `- **查询参数**：\n\`\`\`\n${draft.query}\n\`\`\`` : '',
+        draft.headers ? `- **请求头**：\n\`\`\`\n${draft.headers}\n\`\`\`` : '',
+        draft.body ? `## 请求体\n\n\`\`\`${activeTab.bodyKind === 'json' || activeTab.bodyKind === 'graphql' ? 'json' : 'text'}\n${draft.body}\n\`\`\`` : '',
+        activeTab.response
+          ? `## 响应（HTTP ${activeTab.response.status} · ${activeTab.response.elapsedMs} ms）\n\n\`\`\`${responseLang}\n${prettyOutput}\n\`\`\``
+          : ''
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+      tool.onCreateNoteWithText(activeTab.name || `${activeTab.method} 接口文档`, doc)
+    } catch (err) {
+      patchTab({ error: formatWorkbenchError(err, '生成接口文档失败') })
+    }
   }
 
   const activeParamsCount = activeTab.params.filter((r) => r.enabled && r.key.trim()).length
@@ -994,6 +1001,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             </div>
           ) : activeTab.bodyKind === 'form' ? (
             <KvEditor
+              key={`form:${activeTab.id}`}
               rows={activeTab.formRows}
               onChange={(next) => patchTab({ formRows: next })}
               keyPlaceholder="表单字段"
@@ -1088,6 +1096,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             )}
           </div>
           <KvEditor
+            key={`env:${activeEnv?.id ?? 'none'}`}
             rows={activeEnv?.rows ?? []}
             onChange={(nextRows) =>
               setEnvs((prev) => prev.map((env) => (env.id === activeEnv.id ? { ...env, rows: nextRows } : env)))
@@ -1126,9 +1135,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                 variant="secondary"
                 icon={<CornerDownRight className="w-3 h-3" strokeWidth={2} />}
                 onClick={() => {
-                  const nextUrl = new URL(redirectLocation, resolvedUrlPreview.full).href
-                  patchTab({ url: nextUrl })
-                  void send(nextUrl)
+                  try {
+                    const nextUrl = new URL(redirectLocation, resolvedUrlPreview.full).href
+                    patchTab({ url: nextUrl })
+                    void send(nextUrl)
+                  } catch {
+                    patchTab({ error: `无效的跳转地址：${redirectLocation}` })
+                  }
                 }}
               >
                 跟随跳转
@@ -1243,7 +1256,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                 code={filteredPrettyOutput}
                 language={responseLang}
                 wrap={resWrap}
-                emptyText={activeTab.response ? '该响应无正文内容' : '填写地址并按 ⌘↵ 发送请求（支持直接粘贴 cURL）'}
+                emptyText={
+                  resSearch.trim() && prettyOutput
+                    ? '未找到匹配的响应行'
+                    : activeTab.response
+                      ? '该响应无正文内容'
+                      : '填写地址并按 ⌘↵ 发送请求（支持直接粘贴 cURL）'
+                }
               />
             </>
           )}
@@ -1252,9 +1271,9 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
       {resTab === 'raw' && (
         <textarea
+          readOnly
           className={workbenchFlushEditorClass}
           value={activeTab.output}
-          onChange={(e) => patchTab({ output: e.target.value })}
           placeholder="原始响应正文…"
           spellCheck={false}
         />
@@ -1420,6 +1439,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                         setRenamingTabId(null)
                       }}
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
                         if (e.key === 'Enter') {
                           e.preventDefault()
                           const clean = renameTabText.trim()
@@ -1672,7 +1692,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
           <Button
             size="sm"
             variant="secondary"
-            disabled={!activeTab.url.trim() || busy || !tool.hasActiveNote}
+            disabled={!activeTab.url.trim() || busy || !(tool.canCreateNote ?? tool.hasActiveNote)}
             onClick={saveApiDoc}
           >
             生成接口文档

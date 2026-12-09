@@ -176,6 +176,8 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
       setOutputText(formatted)
     } catch (err) {
       if (seq === runSeqRef.current) {
+        setParsedPreview(null)
+        setOutputText('')
         setError(formatWorkbenchError(err, '数据转换失败'))
       }
     }
@@ -189,14 +191,14 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     return () => window.clearTimeout(timer)
   }, [sourceText, sourceFormat, targetFormat, autoConvert, jsonIndent, sortKeys, flatten, csvDelimiter, xmlRoot, xmlItem])
 
-  const previewTable = useMemo<{ headers: string[]; rows: DataRow[] } | null>(() => {
+  const previewTable = useMemo<{ headers: string[]; rows: DataRow[]; totalRows: number } | null>(() => {
     if (parsedPreview === null) return null
     try {
       const raw = asDataRows(unwrapTabularRecords(parsedPreview))
       const rows = flatten ? flattenDataRows(raw) : raw
       const headers = rowHeaders(rows)
       if (!rows.length || !headers.length) return null
-      return { headers, rows: rows.slice(0, 300) }
+      return { headers, rows: rows.slice(0, 300), totalRows: rows.length }
     } catch {
       return null
     }
@@ -228,6 +230,9 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
     const nextTarget: DataFormat = sourceFormat
     setSourceFormat(nextSource)
     setTargetFormat(nextTarget)
+    setExcelFile(null)
+    setExcelSheets([])
+    setFileInfo('')
     if (outputText.trim()) {
       setSourceText(outputText)
     }
@@ -477,6 +482,8 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
                       setTargetFormat(s.target)
                       setSourceText(s.text)
                       setFileInfo('')
+                      setExcelFile(null)
+                      setExcelSheets([])
                     }}
                   />
                 ))}
@@ -490,6 +497,8 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
                   setOutputText('')
                   setParsedPreview(null)
                   setFileInfo('')
+                  setExcelFile(null)
+                  setExcelSheets([])
                   setError('')
                 }}
               >
