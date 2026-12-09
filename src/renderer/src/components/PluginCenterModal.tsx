@@ -18,7 +18,8 @@ import type {
   PluginIconName,
   PluginManifest,
   PluginRegistrySource,
-  PluginTransformStep
+  PluginTransformStep,
+  PluginUsageSnapshot
 } from '@shared/types'
 import {
   Button,
@@ -189,12 +190,29 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [busyId, setBusyId] = useState<string | null>(null)
   const [installedSearch, setInstalledSearch] = useState('')
   const [installedFilter, setInstalledFilter] = useState<InstalledFilter>('all')
+  const [openCounts, setOpenCounts] = useState<PluginUsageSnapshot['openCounts']>({})
   const installedSearchRef = useRef<HTMLInputElement>(null)
   const standaloneCtx = useContext(StandalonePluginContext)
   const openPluginFromCenter = (pluginId: string) => {
     if (!standaloneCtx?.standalone) onClose()
     onOpenPlugin(pluginId)
   }
+  useEffect(() => {
+    if (!open) return
+    let live = true
+    let receivedUpdate = false
+    const unsubscribe = window.api.onPluginUsageChanged((usage) => {
+      receivedUpdate = true
+      setOpenCounts(usage.openCounts)
+    })
+    void window.api.getPluginUsage().then((usage) => {
+      if (live && !receivedUpdate) setOpenCounts(usage.openCounts)
+    }).catch(() => undefined)
+    return () => {
+      live = false
+      unsubscribe()
+    }
+  }, [open])
 
   // Online Market & Registry state
   const [catalogSearch, setCatalogSearch] = useState('')
@@ -688,6 +706,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   {filteredInstalled.map((record) => {
                     const { manifest } = record
                     const badge = getKindBadge(manifest, record.builtin)
+                    const openCount = Object.hasOwn(openCounts, manifest.id) ? openCounts[manifest.id] : 0
                     return (
                       <div
                         key={manifest.id}
@@ -742,6 +761,9 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             {record.builtin && (
                               <span className="text-caption text-tertiary/80">内置</span>
                             )}
+                            <span className="text-caption text-tertiary tabular-nums whitespace-nowrap">
+                              打开 {openCount} 次
+                            </span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <Button

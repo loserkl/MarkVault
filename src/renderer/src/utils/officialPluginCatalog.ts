@@ -14,6 +14,13 @@ export const OPTIONAL_WORKBENCH_CATALOG: readonly PluginManifest[] = WORKBENCH_P
   (item) => !CORE_PREINSTALLED_IDS.has(item.id)
 )
 
+const WEB_TOOL_DEFAULTS = {
+  version: '1.0.0',
+  author: '在线 Web 插件',
+  kind: 'web-tool',
+  compatibility: 'web-app'
+} as const
+
 /**
  * Curated official community plugin catalog available for 1-click installation inside Plugin Center.
  * Split into its own module so TransformPluginRunnerModal and main App chunks never pay for catalog bytes.
@@ -1001,43 +1008,134 @@ function main(state) {
 }`
   },
   {
+    ...WEB_TOOL_DEFAULTS,
     id: 'web.crontab-guru',
     name: 'Crontab 表达式解析 (在线)',
     shortName: 'Cron解析',
-    version: '1.0.0',
-    author: '在线 Web 插件',
     description: '内嵌 crontab.guru 在线定时任务表达式解析器（排查 XXL-Job / Linux Cron 表达式必备）',
     icon: 'clock',
     category: 'developer',
-    kind: 'web-tool',
-    compatibility: 'web-app',
     webUrl: 'https://crontab.guru/'
   },
   {
+    ...WEB_TOOL_DEFAULTS,
     id: 'web.excalidraw',
     name: 'Excalidraw 手绘架构图 (在线)',
     shortName: '白板绘图',
-    version: '1.0.0',
-    author: '在线 Web 插件',
     description: '内嵌 Excalidraw 在线手绘架构图与流程图工具，画完可直接复制粘贴进笔记',
     icon: 'sparkles',
     category: 'format',
-    kind: 'web-tool',
-    compatibility: 'web-app',
     webUrl: 'https://excalidraw.com/'
   },
   {
+    ...WEB_TOOL_DEFAULTS,
     id: 'web.it-tools',
     name: 'IT-Tools 在线开发百宝箱',
     shortName: 'IT-Tools',
-    version: '1.0.0',
-    author: '在线 Web 插件',
     description: '内嵌开源 IT-Tools（涵盖 JWT 解析、加密解密、Cron、YAML/XML/TOML 转换等 80+ 小工具）',
     icon: 'terminal',
     category: 'developer',
-    kind: 'web-tool',
-    compatibility: 'web-app',
     webUrl: 'https://it-tools.tech/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.youdao-translate',
+    name: '有道翻译',
+    shortName: '翻译',
+    description: '英日韩等多语种文本互译',
+    icon: 'file-text',
+    category: 'text',
+    webUrl: 'https://fanyi.youdao.com/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.simplepdf',
+    name: 'SimplePDF 编辑',
+    shortName: 'PDF 编辑',
+    description: '填写 PDF 表单、添加签名与调整页面',
+    icon: 'file-text',
+    category: 'format',
+    webUrl: 'https://embed.simplepdf.eu/editor'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.squoosh',
+    name: 'Squoosh 图片压缩',
+    shortName: '图片压缩',
+    description: '压缩图片并转换 WebP / AVIF',
+    icon: 'camera',
+    category: 'format',
+    webUrl: 'https://squoosh.app/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.photopea',
+    name: 'Photopea 图像编辑',
+    shortName: '图像编辑',
+    description: '编辑 PSD、图层和图片',
+    icon: 'camera',
+    category: 'format',
+    webUrl: 'https://www.photopea.com/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.world-time-buddy',
+    name: '世界时区对照',
+    shortName: '时区对照',
+    description: '对照多城市时间，安排跨区会议',
+    icon: 'clock',
+    category: 'data',
+    webUrl: 'https://www.worldtimebuddy.com/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.desmos',
+    name: 'Desmos 函数绘图',
+    shortName: '函数绘图',
+    description: '绘制函数曲线与数据散点',
+    icon: 'sparkles',
+    category: 'data',
+    webUrl: 'https://www.desmos.com/calculator?embed&lang=zh-CN'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.quickref',
+    name: 'QuickRef 开发速查',
+    shortName: '开发速查',
+    description: '查阅 Git、Linux 和语言速查表',
+    icon: 'terminal',
+    category: 'developer',
+    webUrl: 'https://quickref.cn/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.caniuse',
+    name: 'Can I Use 兼容查询',
+    shortName: '兼容查询',
+    description: '查询 CSS 和 Web API 的兼容性',
+    icon: 'code',
+    category: 'developer',
+    webUrl: 'https://caniuse.com/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.unicode-lookup',
+    name: 'Unicode 字符查询',
+    shortName: '字符查询',
+    description: '查字符码位、名称与编码',
+    icon: 'hash',
+    category: 'text',
+    webUrl: 'https://www.compart.com/en/unicode/'
+  },
+  {
+    ...WEB_TOOL_DEFAULTS,
+    id: 'web.lucide',
+    name: 'Lucide 图标库',
+    shortName: '图标库',
+    description: '搜索图标并复制或下载 SVG',
+    icon: 'sparkles',
+    category: 'format',
+    webUrl: 'https://lucide.dev/icons/'
   }
 ]
 

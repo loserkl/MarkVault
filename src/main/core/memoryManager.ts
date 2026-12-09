@@ -108,7 +108,7 @@ export interface MemoryManagerDeps {
   }
   reclaimDatabaseMemory: (mode?: MemoryReleaseMode) => Promise<number> | number
   clearSessionCaches: (deep: boolean) => Promise<void>
-  destroyIdleAuxWindows: () => boolean
+  destroyIdleAuxWindows: (reason: MemoryReleaseResult['reason']) => boolean
   disposeIdleSyncWorker?: () => Promise<boolean> | boolean
   triggerMainGc?: () => boolean
   trimScreenshotHistory: (maxItems: number) => number
@@ -423,7 +423,7 @@ export class MemoryManager {
       // 2. Destroy hidden idle auxiliary windows & idle background workers (sync / plugin script)
       if (runAll || target === 'workers') {
         try {
-          if (this.deps.destroyIdleAuxWindows()) {
+          if (this.deps.destroyIdleAuxWindows(reason)) {
             actions.push('销毁后台空闲辅助窗口进程')
           }
         } catch {

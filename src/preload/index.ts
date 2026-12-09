@@ -56,6 +56,7 @@ import type {
   PinnedScreenshotUpdate,
   PluginManifest,
   PluginRegistrySource,
+  PluginUsageSnapshot,
   PublishTheme,
   RemoteRegistryFetchResult,
   ReminderCreateInput,
@@ -594,12 +595,20 @@ export const api = {
     ipcRenderer.invoke('plugins:write-json-draft', contents),
   openPluginWindow: (pluginId: string): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:open', pluginId),
+  getPluginUsage: (): Promise<PluginUsageSnapshot> => ipcRenderer.invoke('plugins:get-usage'),
+  recordWorkspacePluginOpen: (pluginId: string): void =>
+    ipcRenderer.send('plugins:record-workspace-open', pluginId),
+  onPluginUsageChanged: (callback: (usage: PluginUsageSnapshot) => void): (() => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, usage: PluginUsageSnapshot) => callback(usage)
+    ipcRenderer.on('plugins:usage-changed', listener)
+    return () => ipcRenderer.removeListener('plugins:usage-changed', listener)
+  },
   setPluginWindowPinned: (pinned: boolean): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:set-pinned', pinned),
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
-  notifyPluginWindowReady: (): void => ipcRenderer.send('plugin-window:ready'),
+  notifyPluginWindowReady: (pluginId: string): void => ipcRenderer.send('plugin-window:ready', pluginId),
   getPluginWindowInitState: (): Promise<{
     pluginId: string
     editPayload: {

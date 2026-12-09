@@ -593,6 +593,11 @@ export interface InstalledPluginRecord {
   installedAt: number
 }
 
+export interface PluginUsageSnapshot {
+  openCounts: Record<string, number>
+  frequentPluginIds: string[]
+}
+
 // ==================== Screenshot & Screen Pin Plugin ====================
 
 export interface ScreenshotCaptureResult {

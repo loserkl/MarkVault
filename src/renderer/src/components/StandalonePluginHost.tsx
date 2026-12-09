@@ -145,12 +145,12 @@ export const StandalonePluginHost: React.FC = () => {
   const handleWindowReady = useCallback(() => {
     setWindowRevealed(true)
     const isInstantNoSplash =
-      activeIdRef.current === 'builtin.screenshot-pin' ||
-      activeIdRef.current === 'builtin.screenshot-pin:manager' ||
-      activeIdRef.current === 'builtin.ocr-tool'
+      activeId === 'builtin.screenshot-pin' ||
+      activeId === 'builtin.screenshot-pin:manager' ||
+      activeId === 'builtin.ocr-tool'
     dismissBootSplash(isInstantNoSplash ? 0 : 160)
-    window.api.notifyPluginWindowReady?.()
-  }, [])
+    window.api.notifyPluginWindowReady(activeId)
+  }, [activeId])
 
   useEffect(() => {
     scheduleBootSplashFailsafe(3500)
