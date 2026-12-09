@@ -37,7 +37,8 @@ import {
   MenuSection,
   MenuSeparator,
   PortalMenu,
-  SegmentedControl
+  SegmentedControl,
+  useToast
 } from '../../ui'
 import { PluginToolbarMenu } from './PluginToolbarMenu'
 
@@ -137,6 +138,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onCopyNoteLink,
   onMoveNotePicker
 }) => {
+  const toast = useToast()
   const [openMenu, setOpenMenu] = useState<'share' | 'more' | null>(null)
   const shareBtnRef = useRef<HTMLButtonElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -182,7 +184,19 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
                   label="区域截图（右键管理贴图）"
                   shortcut={shortcut('screenshotPin')}
                   className="mv-editor-action"
-                  onClick={() => void window.api.startInteractiveCapture({ restoreMainAfter: false })}
+                  onClick={() => {
+                    void window.api
+                      .startInteractiveCapture({ restoreMainAfter: false })
+                      .then((res) => {
+                        if (res && !res.started && res.error) toast({ kind: 'error', message: res.error })
+                      })
+                      .catch((err) => {
+                        toast({
+                          kind: 'error',
+                          message: err instanceof Error ? err.message : '启动区域截图失败'
+                        })
+                      })
+                  }}
                   onContextMenu={(e) => {
                     e.preventDefault()
                     onOpenPlugin('builtin.screenshot-pin:manager')

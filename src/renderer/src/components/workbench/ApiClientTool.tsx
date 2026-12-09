@@ -55,6 +55,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -318,8 +319,11 @@ const KvEditor: React.FC<{
         <textarea
           className={workbenchFlushEditorClass}
           value={bulkText}
-          onChange={(e) => setBulkText(e.target.value)}
-          onBlur={() => onChange(textToKvRows(bulkText))}
+          onChange={(e) => {
+            const next = e.target.value
+            setBulkText(next)
+            onChange(textToKvRows(next))
+          }}
           placeholder={separator === ':' ? 'Header-Name: value' : 'key = value'}
           spellCheck={false}
         />
@@ -373,6 +377,9 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
   const [sidebarTab, setSidebarTab] = useState<'bookmarks' | 'history'>('history')
   const [sidebarQuery, setSidebarQuery] = useState('')
   const [splitDir, setSplitDir] = useState<'horizontal' | 'vertical'>('horizontal')
+  const [renamingTabId, setRenamingTabId] = useState<string | null>(null)
+  const [renameTabText, setRenameTabText] = useState('')
+  const resSearchInputRef = useRef<HTMLInputElement | null>(null)
 
   const [bookmarks, setBookmarks] = useState<SavedApiRequest[]>(() =>
     readJsonStorage<SavedApiRequest[]>(STORAGE_BOOKMARKS, [])
@@ -890,6 +897,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
       {reqTab === 'params' && (
         <KvEditor
+          key={`params-${activeTab.id}`}
           rows={activeTab.params}
           onChange={(next) => patchTab({ params: next })}
           keyPlaceholder="参数名（如 page）"
@@ -900,6 +908,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
 
       {reqTab === 'headers' && (
         <KvEditor
+          key={`headers-${activeTab.id}`}
           rows={activeTab.headers}
           onChange={(next) => patchTab({ headers: next })}
           keyPlaceholder="请求头（如 Authorization）"
@@ -1126,7 +1135,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               </Button>
             )}
             <SegmentedControl<ResTab>
-              value={resTab}
+              value={resTab === 'cookies' && responseCookies.length === 0 ? 'pretty' : resTab}
               onChange={setResTab}
               options={[
                 { value: 'pretty', label: '美化' },
@@ -1198,31 +1207,46 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
         </div>
       )}
 
-      {resTab === 'pretty' && (
+      {(resTab === 'pretty' || (resTab === 'cookies' && responseCookies.length === 0)) && (
         <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-          {activeTab.output && (
-            <div className="shrink-0 px-2.5 py-1 border-b border-separator/60 bg-window flex items-center gap-2">
-              <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-              <input
-                type="text"
-                value={resSearch}
-                onChange={(e) => setResSearch(e.target.value)}
-                placeholder="筛选响应内容行…"
-                className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
-              />
-              {resSearch && (
-                <Button size="xs" variant="plain" onClick={() => setResSearch('')}>
-                  清除
-                </Button>
-              )}
+          {busy ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 text-secondary">
+              <div className="w-6 h-6 rounded-full border-2 border-accent border-t-transparent animate-spin" />
+              <div className="text-footnote font-medium text-primary">
+                {requestState === 'cancelling' ? '正在取消请求…' : '正在请求接口，请稍候…'}
+              </div>
+              <Button size="xs" variant="secondary" disabled={requestState === 'cancelling'} onClick={() => void cancel()}>
+                取消请求
+              </Button>
             </div>
+          ) : (
+            <>
+              {activeTab.output && (
+                <div className="shrink-0 px-2.5 py-1 border-b border-separator/60 bg-window flex items-center gap-2">
+                  <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                  <input
+                    ref={resSearchInputRef}
+                    type="text"
+                    value={resSearch}
+                    onChange={(e) => setResSearch(e.target.value)}
+                    placeholder="筛选响应内容行…（⌘F）"
+                    className="flex-1 min-w-0 bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
+                  />
+                  {resSearch && (
+                    <Button size="xs" variant="plain" onClick={() => setResSearch('')}>
+                      清除
+                    </Button>
+                  )}
+                </div>
+              )}
+              <CodeBlockViewer
+                code={filteredPrettyOutput}
+                language={responseLang}
+                wrap={resWrap}
+                emptyText={activeTab.response ? '该响应无正文内容' : '填写地址并按 ⌘↵ 发送请求（支持直接粘贴 cURL）'}
+              />
+            </>
           )}
-          <CodeBlockViewer
-            code={filteredPrettyOutput}
-            language={responseLang}
-            wrap={resWrap}
-            emptyText={activeTab.response ? '该响应无正文内容' : '填写地址并按 ⌘↵ 发送请求（支持粘贴 cURL）'}
-          />
         </div>
       )}
 
@@ -1320,7 +1344,13 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       title="API 接口调试"
       subtitle="多标签联调、环境变量提取、GraphQL / cURL 互转与集合管理"
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={1.75} />}
-      onPrimary={() => void send()}
+      onPrimary={() => {
+        if (!busy && activeTab.url.trim()) void send()
+      }}
+      onFind={() => {
+        setResTab('pretty')
+        requestAnimationFrame(() => resSearchInputRef.current?.focus())
+      }}
       headerActions={
         <div className="flex items-center gap-1">
           <IconButton
@@ -1350,12 +1380,24 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
           <div className="flex items-center gap-1 overflow-x-auto mv-thin-scroll pb-0.5">
             {tabs.map((t) => {
               const isCurrent = t.id === activeTab.id
+              const isRenaming = renamingTabId === t.id
               return (
                 <div
                   key={t.id}
                   role="tab"
                   aria-selected={isCurrent}
                   onClick={() => setActiveTabId(t.id)}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault()
+                      closeTab(t.id)
+                    }
+                  }}
+                  onDoubleClick={() => {
+                    setRenamingTabId(t.id)
+                    setRenameTabText(t.name)
+                  }}
+                  title="双击重命名，中键关闭标签"
                   className={`h-7 px-2 rounded-md border text-caption inline-flex items-center gap-1.5 cursor-pointer shrink-0 max-w-[180px] transition-colors duration-[var(--mv-dur-fast)] ${
                     isCurrent
                       ? 'border-accent/40 bg-window text-primary shadow-card font-medium'
@@ -1365,7 +1407,35 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
                   <span className={`px-1 rounded-sm font-mono text-caption font-semibold ${methodBadgeClass(t.method)}`}>
                     {t.method}
                   </span>
-                  <span className="truncate">{t.name}</span>
+                  {isRenaming ? (
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameTabText}
+                      onClick={(e) => e.stopPropagation()}
+                      onChange={(e) => setRenameTabText(e.target.value)}
+                      onBlur={() => {
+                        const clean = renameTabText.trim()
+                        if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
+                        setRenamingTabId(null)
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          const clean = renameTabText.trim()
+                          if (clean) setTabs((prev) => prev.map((x) => (x.id === t.id ? { ...x, name: clean } : x)))
+                          setRenamingTabId(null)
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          setRenamingTabId(null)
+                        }
+                      }}
+                      className="w-24 bg-subtle px-1 rounded-sm text-caption text-primary focus:outline-none"
+                    />
+                  ) : (
+                    <span className="truncate">{t.name}</span>
+                  )}
                   <button
                     type="button"
                     aria-label="关闭请求标签"
@@ -1469,35 +1539,56 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
             </div>
           </div>
 
-          {/* URL Capsule Bar */}
+          {/* Unified Postman/Apifox URL Capsule Bar */}
           <div className="w-full flex items-center gap-2 min-w-0">
-            <div className="w-[104px] shrink-0">
-              <Select ariaLabel="请求方法" value={activeTab.method} onChange={(e) => patchTab({ method: e.target.value })}>
-                {METHODS.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </Select>
+            <div className="flex-1 min-w-0 flex items-center rounded-lg border border-separator-strong bg-window shadow-xs focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/15 transition-colors duration-[var(--mv-dur-fast)] overflow-hidden">
+              <div className="w-[100px] shrink-0 border-r border-separator/70 bg-subtle/40">
+                <Select
+                  ariaLabel="请求方法"
+                  value={activeTab.method}
+                  onChange={(e) => patchTab({ method: e.target.value })}
+                  className={`!border-0 !bg-transparent !shadow-none !rounded-none font-mono font-semibold ${
+                    activeTab.method === 'GET'
+                      ? '!text-success'
+                      : activeTab.method === 'POST'
+                        ? '!text-accent'
+                        : activeTab.method === 'DELETE'
+                          ? '!text-danger'
+                          : activeTab.method === 'PUT' || activeTab.method === 'PATCH'
+                            ? '!text-warning'
+                            : '!text-secondary'
+                  }`}
+                >
+                  {METHODS.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <input
+                type="text"
+                className="flex-1 min-w-0 h-8 px-3 bg-transparent font-mono text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
+                aria-label="请求地址"
+                maxLength={8192}
+                placeholder="https://api.example.com/path（支持 {{baseUrl}} 变量与直接粘贴 cURL）"
+                value={activeTab.url}
+                onChange={(e) => patchTab({ url: e.target.value, error: '' })}
+                onPaste={(e) => {
+                  const text = e.clipboardData.getData('text')
+                  if (/^(?:\$\s+)?curl(?:\.exe)?\b/i.test(text.trim())) {
+                    e.preventDefault()
+                    applyCurlText(text)
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                    e.preventDefault()
+                    void send()
+                  }
+                }}
+              />
             </div>
-            <TextField
-              className="flex-1 min-w-0 font-mono"
-              aria-label="请求地址"
-              maxLength={8192}
-              placeholder="https://api.example.com/path（支持 {{baseUrl}} 变量与直接粘贴 cURL）"
-              value={activeTab.url}
-              onChange={(e) => patchTab({ url: e.target.value, error: '' })}
-              onPaste={(e) => {
-                const text = e.clipboardData.getData('text')
-                if (text.trim().toLowerCase().startsWith('curl ')) {
-                  e.preventDefault()
-                  applyCurlText(text)
-                }
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229) void send()
-              }}
-            />
             <div className="w-32 shrink-0">
               <Select ariaLabel="当前环境" value={activeEnvId} onChange={(e) => setActiveEnvId(e.target.value)}>
                 {envs.map((env) => (
@@ -1620,11 +1711,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
         }}
       />
 
-      {activeTab.error && (
-        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20 break-words">
-          {activeTab.error}
-        </div>
-      )}
+      <WorkbenchErrorBanner error={activeTab.error} onDismiss={() => patchTab({ error: '' })} />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {sidebarOpen && (

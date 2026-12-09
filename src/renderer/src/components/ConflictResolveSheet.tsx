@@ -83,7 +83,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
       subtitle={pair?.original ? pair.original.title : pair?.copy.title}
       icon={<GitCompare className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
-      heightClass="h-[640px] max-h-[88vh]"
+      heightClass="h-[min(660px,84vh)]"
       onClose={onClose}
       footer={
         pair ? (

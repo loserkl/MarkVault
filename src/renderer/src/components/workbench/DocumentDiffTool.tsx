@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
 import {
   ArrowLeftRight,
@@ -264,6 +264,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
     }
     return out
   }, [pairedRows, collapseUnchanged, expandedGaps, searchQuery])
+
+  useEffect(() => {
+    setHunkCursor(-1)
+  }, [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines, searchQuery])
 
   const jumpHunk = (delta: 1 | -1) => {
     if (!hunkStarts.length) return
@@ -560,9 +564,33 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
       {/* Full-height Diff Viewer */}
       <div ref={diffScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] font-mono text-footnote leading-[22px] select-text">
         {!oldText && !newText ? (
-          <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-2">
+          <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-3 font-sans">
             <FileDiff className="w-7 h-7 opacity-40" strokeWidth={1.75} />
             <p>点击「编辑 / 导入文档」粘贴或拖入 .docx / .md / .txt 文件</p>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="primary" onClick={() => setInputsOpen(true)}>
+                编辑 / 粘贴原文
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  setOldText(SAMPLE_OLD_DOC)
+                  setNewText(SAMPLE_NEW_DOC)
+                  setOldName('v1.0 发布说明.md')
+                  setNewName('v1.1 发布说明.md')
+                }}
+              >
+                载入示例对比
+              </Button>
+            </div>
+          </div>
+        ) : visibleItems.length === 0 && searchQuery.trim() ? (
+          <div className="h-full flex flex-col items-center justify-center text-caption text-secondary font-sans gap-2.5">
+            <p>未找到包含「{searchQuery.trim()}」的差异行</p>
+            <Button size="xs" variant="secondary" onClick={() => setSearchQuery('')}>
+              清除搜索
+            </Button>
           </div>
         ) : visibleItems.length === 0 ? (
           <div className="h-full flex items-center justify-center text-caption text-success font-sans">

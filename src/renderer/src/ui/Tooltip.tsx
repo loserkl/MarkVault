@@ -159,7 +159,7 @@ export const Tooltip: React.FC<TooltipProps> = ({
                     ? undefined
                     : 'translateY(-100%)'
             }}
-            className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover border border-hud-text/15 whitespace-nowrap flex items-center gap-2 mv-animate-in"
+            className="fixed z-tooltip pointer-events-none px-2 py-1 rounded-sm bg-hud text-hud-text text-footnote font-medium shadow-popover border border-hud-text/15 max-w-[min(320px,calc(100vw-16px))] flex items-center gap-2 mv-animate-in"
           >
             <span>{label}</span>
             {shortcut && (

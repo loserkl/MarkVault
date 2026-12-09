@@ -577,6 +577,20 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     if (ok !== false && !standaloneCtx?.standalone) onClose()
   }
 
+  useEffect(() => {
+    if (!open) return
+    const tabs: ToolboxTab[] = ['timestamp', 'codec', 'regex', 'diff']
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '4') {
+        e.preventDefault()
+        setTab(tabs[Number(e.key) - 1])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
   const headerExtra = (
     <div className="flex items-center gap-2 min-w-0">
       <PluginQuickSwitcher
@@ -842,7 +856,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   </Button>
                 )}
                 <Button
-                  variant="secondary"
+                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
                   disabled={!codecOutput}
                   icon={copiedId === 'codec-out' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -952,10 +966,15 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={!regexResult.ok || regexResult.matches.length === 0}
+                    disabled={
+                      !regexResult.ok ||
+                      (regexMode === 'replace' ? !regexSample : regexResult.matches.length === 0)
+                    }
                     icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => {
-                      onReplaceSelection(regexResult.matches.join('\n'))
+                      onReplaceSelection(
+                        regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')
+                      )
                       onClose()
                     }}
                   >
@@ -965,13 +984,24 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 <Button
                   variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
-                  disabled={!regexResult.ok || regexResult.matches.length === 0}
+                  disabled={
+                    !regexResult.ok ||
+                    (regexMode === 'replace' ? !regexSample : regexResult.matches.length === 0)
+                  }
                   icon={copiedId === 'regex-copy' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   onClick={() =>
-                    void copyText(regexResult.matches.join('\n'), '提取结果', 'regex-copy')
+                    void copyText(
+                      regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n'),
+                      regexMode === 'replace' ? '替换结果' : '提取结果',
+                      'regex-copy'
+                    )
                   }
                 >
-                  {copiedId === 'regex-copy' ? '已复制' : `复制提取 (${regexResult.matches.length})`}
+                  {copiedId === 'regex-copy'
+                    ? '已复制'
+                    : regexMode === 'replace'
+                      ? '复制替换结果'
+                      : `复制提取 (${regexResult.matches.length})`}
                 </Button>
               </div>
 

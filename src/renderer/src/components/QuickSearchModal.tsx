@@ -197,6 +197,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const skeleton = useDelayedLoading(searching)
 
   const pointerActiveRef = useRef(true)
+  const executedRef = useRef(false)
   const { present } = usePresence(open, 165)
 
   // Reset search state only after the exit animation finishes so closing never wipes content mid-fade
@@ -212,6 +213,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     if (!open) return
     let alive = true
+    executedRef.current = false
     const previous = document.activeElement as HTMLElement | null
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
     void window.api.listNotes({}).then((notes) => {
@@ -228,7 +230,13 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       alive = false
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', resize)
-      if (previous?.isConnected && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) previous.focus({ preventScroll: true })
+      if (
+        !executedRef.current &&
+        previous?.isConnected &&
+        (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))
+      ) {
+        previous.focus({ preventScroll: true })
+      }
     }
   }, [open])
 
@@ -265,7 +273,28 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         const ids = getPref('recentNotes')
         const matching = ids.map((id) => allNotes.find((note) => note.id === id)).filter((note): note is NoteSummary => Boolean(note)).slice(0, 8)
         for (const note of matching) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '最近打开' })
-      } else for (const found of currentSearch?.results ?? []) result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
+      } else if (currentSearch) {
+        for (const found of currentSearch.results) {
+          result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
+        }
+      } else {
+        // Optimistic synchronous title/summary match during 120ms debounce + IPC so note rows
+        // never vanish/jump onto commands mid-typing and fast Enter selects the intended note.
+        const q = cmdQuery
+        const localHits = allNotes
+          .filter((note) => {
+            if (!matchNoteFilters(note, parsed, folders, new Set())) return false
+            if (!q) return true
+            return (
+              (note.title || '').toLocaleLowerCase().includes(q) ||
+              (note.summary || '').toLocaleLowerCase().includes(q)
+            )
+          })
+          .slice(0, 12)
+        for (const note of localHits) {
+          result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
+        }
+      }
     }
     if ((parsed.commandOnly || filter === 'commands' || filter === 'all') && (!hasFilters || filter === 'commands')) {
       const rank = (command: PaletteCommandItem) => {
@@ -331,6 +360,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [noteId, open, showPreview])
 
   const execute = (selected: UnifiedRow, newTab = false) => {
+    executedRef.current = true
     onClose()
     switch (selected.kind) {
       case 'command': rememberPrefItem('recentCommands', selected.cmd.id, 5); selected.cmd.run(); break

@@ -246,6 +246,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     []
   )
 
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false)
+  const moreToolsBtnRef = useRef<HTMLButtonElement | null>(null)
+
   const setRawText = useCallback(
     (next: string | ((prev: string) => string)) => {
       updateActiveTab((tab) => ({
@@ -502,11 +505,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     return () => window.clearTimeout(timer)
   }, [tabState, persistTabsNow])
 
+  const handleFormatRef = useRef<() => void>(() => undefined)
+  const standaloneVisible = standaloneCtx?.visible ?? true
   useEffect(() => {
-    if (!open) {
+    if (!open || !standaloneVisible) {
       persistTabsNow(tabStateRef.current)
     }
-  }, [open, persistTabsNow])
+  }, [open, standaloneVisible, persistTabsNow])
 
   useEffect(() => {
     return () => persistTabsNow(tabStateRef.current)
@@ -869,6 +874,12 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
         handleCreateTab()
         return
       }
+      if (e.shiftKey && lower === 'f') {
+        e.preventDefault()
+        e.stopPropagation()
+        handleFormatRef.current()
+        return
+      }
       if (!e.shiftKey && lower === 'w') {
         e.preventDefault()
         e.stopPropagation()
@@ -1106,6 +1117,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
     },
     [rawText, indent, pushAndSetText, notify]
   )
+  handleFormatRef.current = () => handleFormat()
 
   const handleMinify = useCallback(() => {
     const res = minifyJson(rawText)
@@ -1476,8 +1488,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           )}
         </div>
 
-        {/* Top Action Toolbar */}
-        <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+        {/* Top Action Toolbar (Single-row crisp layout) */}
+        <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Button
               variant="primary"
@@ -1502,7 +1514,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               onClick={() => handleFormat({ sortKeys: true })}
               title="按字段名递归字母排序（便于对比 Diff）"
             >
-              排序 Key
+              排序
             </Button>
             <Button
               variant="secondary"
@@ -1513,40 +1525,50 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
             >
               智能修复
             </Button>
-
-            <div className="w-px h-4 bg-separator mx-0.5" />
-
-            <Button variant="plain" size="sm"
-              type="button"
-              onClick={handleUnescape}
-              title="将转义 JSON 字符串（如 {\&quot;a\&quot;:1}）还原为标准 JSON"
-            >
-              <Quote className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>去转义</span>
-            </Button>
-            <Button variant="plain" size="sm"
-              type="button"
-              onClick={handleEscape}
-              title="将当前 JSON 转义为单行字符串字面量"
-            >
-              转义
-            </Button>
-            <Button variant="plain" size="sm"
-              type="button"
-              onClick={handleUnicodeDecode}
-              title="将 \\uXXXX 转义解码为中文等可读字符"
-            >
-              <Languages className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Unicode 解码</span>
-            </Button>
-            <Button variant="plain" size="sm"
-              type="button"
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Filter className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={handleDedupeArrays}
               title="递归移除 JSON 数组中值完全相同的重复元素"
             >
-              <Filter className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>数组去重</span>
+              数组去重
             </Button>
+
+            <Button
+              ref={moreToolsBtnRef}
+              variant="plain"
+              size="sm"
+              type="button"
+              onClick={() => setMoreToolsOpen((v) => !v)}
+              title="更多字符串转义与编码转换"
+            >
+              <span>更多转换</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-75" strokeWidth={1.75} />
+            </Button>
+            <PortalMenu
+              open={moreToolsOpen}
+              anchorEl={moreToolsBtnRef.current}
+              align="left"
+              widthClass="w-48"
+              onClose={() => setMoreToolsOpen(false)}
+            >
+              <MenuItem
+                icon={<Quote className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="去转义（还原 JSON）"
+                onSelect={handleUnescape}
+              />
+              <MenuItem
+                icon={<Quote className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="转义为字符串字面量"
+                onSelect={handleEscape}
+              />
+              <MenuItem
+                icon={<Languages className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="Unicode 解码（\uXXXX）"
+                onSelect={handleUnicodeDecode}
+              />
+            </PortalMenu>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -1821,9 +1843,18 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                   onPasteAll={(text) => {
                     if (!autoFormatOnPaste) return false
                     const formatted = formatJson(text, indent)
-                    if (!formatted.ok) return false
-                    pushAndSetText(formatted.text, true)
-                    return true
+                    if (formatted.ok) {
+                      pushAndSetText(formatted.text, true)
+                      notify('已粘贴并自动格式化', 'success')
+                      return true
+                    }
+                    const repaired = repairRelaxedJson(text, indent)
+                    if (repaired.ok) {
+                      pushAndSetText(repaired.text, true)
+                      notify('已粘贴并智能修复为标准 JSON', 'success')
+                      return true
+                    }
+                    return false
                   }}
                   onFormat={handleFormat}
                 />

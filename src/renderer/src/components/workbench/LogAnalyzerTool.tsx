@@ -303,6 +303,24 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const errorPct = totalCount ? Math.round(((counts.ERROR ?? 0) / totalCount) * 100) : 0
   const warnPct = totalCount ? Math.round(((counts.WARN ?? 0) / totalCount) * 100) : 0
 
+  // Layered Escape: close row detail drawer first before Sheet closes the whole workbench
+  useEffect(() => {
+    if (!selectedRow) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setSelectedRow(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [selectedRow])
+
+  useEffect(() => {
+    setErrorJumpIdx(0)
+  }, [query, exclude, selectedLevels, useRegex, caseSensitive, exceptionsOnly, contextLines, streamFile])
+
   return (
     <WorkbenchLayout
       {...tool}
@@ -612,7 +630,19 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
       )}
 
       {/* Main full-height viewer */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <div
+          className="flex-1 min-h-0 flex overflow-hidden"
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+          }}
+          onDrop={(e) => {
+            const f = e.dataTransfer.files?.[0]
+            if (f) {
+              e.preventDefault()
+              handleOpenFile(f)
+            }
+          }}
+        >
         {viewTab === 'clusters' ? (
           <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2 bg-window">
             {clusters.length === 0 ? (
@@ -655,9 +685,29 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
         ) : (
           <div ref={listScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] select-text">
             {visibleRows.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-2 p-6">
+              <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-3 p-6">
                 <AlertTriangle className="w-6 h-6 opacity-40" strokeWidth={1.75} />
-                <p>{totalCount === 0 ? '请粘贴日志、点击「载入示例」或拖入 .log 文件' : '当前筛选条件没有匹配的日志行'}</p>
+                <p>{totalCount === 0 ? '请粘贴日志、载入示例或直接拖入 .log 文件（最高 200 MiB）' : '当前筛选条件没有匹配的日志行'}</p>
+                {totalCount === 0 && (
+                  <div className="flex items-center gap-2">
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      onClick={() => {
+                        setSourceText(SAMPLE_LOGS)
+                        parseRawText(SAMPLE_LOGS)
+                      }}
+                    >
+                      载入示例日志
+                    </Button>
+                    <Button size="xs" variant="secondary" onClick={() => setSourceOpen(true)}>
+                      粘贴日志文本
+                    </Button>
+                    <Button size="xs" variant="secondary" onClick={() => fileInputRef.current?.click()}>
+                      打开 .log 文件
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : (
               <div className="py-1 font-mono text-footnote leading-[21px]">

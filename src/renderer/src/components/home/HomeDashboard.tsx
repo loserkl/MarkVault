@@ -228,7 +228,20 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [nickname] = usePref('nickname')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
-  const [overviewOpen, setOverviewOpen] = useState(false)
+  const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mv:home:overviewOpen') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('mv:home:overviewOpen', overviewOpen ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }, [overviewOpen])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [reminderSaving, setReminderSaving] = useState(false)
@@ -508,7 +521,13 @@ export const HomeDashboard = memo(function HomeDashboard({
     { label: '收藏夹', icon: Star, onClick: () => onNavigate({ type: 'favorites' }) },
     { label: '桌面小工具', icon: PictureInPicture2, onClick: onToggleWidget }
   ]
-  const skeletonRows = skeleton ? <div className="space-y-2.5 pt-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
+  const skeletonRows = (
+    <div className="space-y-2.5 pt-2">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-5" />
+      ))}
+    </div>
+  )
   const skeletonCards = skeleton ? (
     <div className="mv-home-notes-grid">
       {[0, 1, 2, 3].map((i) => (
@@ -567,7 +586,10 @@ export const HomeDashboard = memo(function HomeDashboard({
                     </>
                   )}
                 </div>
-                {nickname.trim() && <p className="mv-home-greeting-text">{greetingFor(now)}，{nickname.trim()}</p>}
+                <p className="mv-home-greeting-text">
+                  {greetingFor(now)}
+                  {nickname.trim() ? `，${nickname.trim()}` : ''}
+                </p>
               </div>
 
               <div className="mv-home-header-right">
@@ -586,7 +608,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 <Button variant="secondary" size="md" icon={<CalendarDays size={15} strokeWidth={1.75} />} onClick={onOpenDaily}>
                   今日日记
                 </Button>
-                <Button variant="secondary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
+                <Button variant="primary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
               </div>

@@ -150,16 +150,17 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
     }
   }, [rawInput, flushDraft])
 
-  // Flush latest draft on modal close or unmount
+  // Flush latest draft on modal close, standalone hide, or unmount
+  const standaloneVisible = standaloneCtx?.visible ?? true
   useEffect(() => {
-    if (!open) {
+    if (!open || !standaloneVisible) {
       flushDraft()
       return
     }
     return () => {
       flushDraft()
     }
-  }, [open, flushDraft])
+  }, [open, standaloneVisible, flushDraft])
 
   useEffect(() => {
     try {
@@ -684,6 +685,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               </div>
 
               <textarea
+                data-initial-focus=""
                 value={rawInput}
                 onChange={(e) => setRawInput(e.target.value)}
                 onPaste={(e) => {

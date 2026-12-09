@@ -184,7 +184,8 @@ export function detectUiElementRectAtPoint(
     }
   }
 
-  // Pass 2: refine edges with probes distributed across the discovered box span
+  // Pass 2: refine edges with probes distributed across the discovered box span.
+  // Guard each axis against collapsing/escaping when an internal header or divider differs from (x, y).
   const roughW = right - left + 1
   const roughH = bottom - top + 1
   if (roughW < 24 || roughH < 18) return null
@@ -196,46 +197,80 @@ export function detectUiElementRectAtPoint(
     Math.max(minX, Math.min(maxX, Math.round(left + roughW * t)))
   )
 
+  const anchorX = Math.min(right, Math.max(left, x))
+  const anchorY = Math.min(bottom, Math.max(top, y))
+
   let rLeft = minX
-  for (let cx = Math.min(right, Math.max(left, x)) - 1; cx > minX; cx--) {
+  for (let cx = anchorX - 1; cx > minX; cx--) {
     if (isVerticalEdge(cx, cx + 1, refinedVProbes)) {
       rLeft = cx + 1
       break
     }
   }
   let rRight = maxX
-  for (let cx = Math.min(right, Math.max(left, x)) + 1; cx < maxX; cx++) {
+  for (let cx = anchorX + 1; cx < maxX; cx++) {
     if (isVerticalEdge(cx, cx - 1, refinedVProbes)) {
       rRight = cx - 1
       break
     }
   }
   let rTop = minY
-  for (let cy = Math.min(bottom, Math.max(top, y)) - 1; cy > minY; cy--) {
+  for (let cy = anchorY - 1; cy > minY; cy--) {
     if (isHorizontalEdge(cy, cy + 1, refinedHProbes)) {
       rTop = cy + 1
       break
     }
   }
   let rBottom = maxY
-  for (let cy = Math.min(bottom, Math.max(top, y)) + 1; cy < maxY; cy++) {
+  for (let cy = anchorY + 1; cy < maxY; cy++) {
     if (isHorizontalEdge(cy, cy - 1, refinedHProbes)) {
       rBottom = cy - 1
       break
     }
   }
 
-  const finalW = rRight - rLeft + 1
-  const finalH = rBottom - rTop + 1
+  const refW = rRight - rLeft + 1
+  const refH = rBottom - rTop + 1
+  const useRefinedX =
+    rLeft <= x &&
+    x <= rRight &&
+    refW >= Math.max(24, Math.round(roughW * 0.55)) &&
+    refW <= Math.round(roughW * 1.45)
+  const useRefinedY =
+    rTop <= y &&
+    y <= rBottom &&
+    refH >= Math.max(18, Math.round(roughH * 0.55)) &&
+    refH <= Math.round(roughH * 1.45)
+
+  let finalLeft = useRefinedX ? rLeft : left
+  let finalRight = useRefinedX ? rRight : right
+  let finalTop = useRefinedY ? rTop : top
+  let finalBottom = useRefinedY ? rBottom : bottom
+
+  // Include 1px border when stopping strictly inside clip bounds so cards/buttons aren't clipped
+  if (finalLeft > minX) finalLeft -= 1
+  if (finalRight < maxX) finalRight += 1
+  if (finalTop > minY) finalTop -= 1
+  if (finalBottom < maxY) finalBottom += 1
+
+  // Guarantee cursor (x, y) is always inside the returned element rect
+  if (x < finalLeft || x > finalRight || y < finalTop || y > finalBottom) return null
+
+  const finalW = finalRight - finalLeft + 1
+  const finalH = finalBottom - finalTop + 1
   if (finalW < 36 || finalH < 26) return null
 
-  // Reject if essentially identical to the enclosing clip window (>= 93% area)
+  // Reject degenerate ultra-thin strips (e.g. accidental text baseline / divider line)
+  const aspect = Math.max(finalW / finalH, finalH / finalW)
+  if (aspect > 14) return null
+
+  // Reject if essentially identical to the enclosing clip window (>= 90% area)
   const clipArea = Math.max(1, clip.width * clip.height)
-  if ((finalW * finalH) / clipArea >= 0.93) return null
+  if ((finalW * finalH) / clipArea >= 0.9) return null
 
   return {
-    x: rLeft,
-    y: rTop,
+    x: finalLeft,
+    y: finalTop,
     width: finalW,
     height: finalH
   }

@@ -11,6 +11,8 @@ export interface StandalonePluginWindowContextValue {
   standalone: boolean
   pinned: boolean
   maximized: boolean
+  visible: boolean
+  revealSeq: number
   onTogglePin: () => void
   onToggleMaximize: () => void
   onCloseWindow: () => void
@@ -272,14 +274,19 @@ export const Sheet: React.FC<SheetProps> = ({
           getComputedStyle(el).visibility === 'visible'
       )
 
-    const raf = requestAnimationFrame(() => {
-      if (!isTopSheetLayer(sheetId) || panel.contains(document.activeElement)) return
+    const focusInitialTarget = () => {
+      if (!isTopSheetLayer(sheetId)) return
       const candidates = focusable()
       const field = candidates.find((el) =>
         el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
       )
       const target = panel.querySelector<HTMLElement>('[data-initial-focus]') ?? field ?? candidates[0] ?? panel
       target.focus()
+    }
+
+    const raf = requestAnimationFrame(() => {
+      if (panel.contains(document.activeElement)) return
+      focusInitialTarget()
     })
 
     // Listen in bubble phase so inner inputs (search box, inline rename, textarea Tab indent)
@@ -332,6 +339,30 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [open, sheetId, maximizable, preventEscInEditable, toggleMaximized])
 
+  // Re-focus initial field whenever a cached standalone plugin window is revealed again
+  const standaloneRevealSeq = standaloneCtx?.revealSeq ?? 0
+  useEffect(() => {
+    if (!isStandaloneRoot || !open || standaloneRevealSeq === 0) return
+    const panel = panelRef.current
+    if (!panel) return
+    const raf = requestAnimationFrame(() => {
+      if (!isTopSheetLayer(sheetId)) return
+      const target =
+        panel.querySelector<HTMLElement>('[data-initial-focus]') ??
+        Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).find(
+          (el) =>
+            el.tabIndex >= 0 &&
+            !el.matches(':disabled') &&
+            el.getClientRects().length > 0 &&
+            !el.closest('[inert]') &&
+            el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
+        ) ??
+        panel
+      target.focus()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [isStandaloneRoot, open, sheetId, standaloneRevealSeq])
+
   const { present } = usePresence(open, 165)
 
   if (!present) return null
@@ -360,7 +391,7 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className="titlebar-drag select-none mv-dialog-heading h-[52px] shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3"
+            className="titlebar-drag select-none mv-dialog-heading h-[48px] shrink-0 px-4 border-b border-separator flex items-center justify-between gap-3"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {icon && (

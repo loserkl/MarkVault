@@ -180,10 +180,13 @@ function readCommands(): CommandEntry[] {
 
 export default function CommandLibraryTool(tool: WorkbenchToolProps) {
   const confirm = useConfirm()
-  const [commands, setCommands] = useState<CommandEntry[]>(readCommands)
-  const [selectedId, setSelectedId] = useState<string>(() => readCommands()[0]?.id ?? '')
-  const [paneMode, setPaneMode] = useState<'run' | 'edit'>(() => (readCommands().length ? 'run' : 'edit'))
-  const [draft, setDraft] = useState<CommandEntry>(() => readCommands()[0] ?? EMPTY)
+  const initialRef = useRef<CommandEntry[] | null>(null)
+  if (initialRef.current === null) initialRef.current = readCommands()
+  const initialCommands = initialRef.current
+  const [commands, setCommands] = useState<CommandEntry[]>(initialCommands)
+  const [selectedId, setSelectedId] = useState<string>(() => initialCommands[0]?.id ?? '')
+  const [paneMode, setPaneMode] = useState<'run' | 'edit'>(() => (initialCommands.length ? 'run' : 'edit'))
+  const [draft, setDraft] = useState<CommandEntry>(() => initialCommands[0] ?? EMPTY)
   const [paramValues, setParamValues] = useState<Record<string, string>>({})
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
@@ -426,35 +429,65 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
     }
   }
 
-  // Keyboard ↑/↓ navigation while searching
+  // Keyboard ↑/↓ navigation, Enter to copy in search, ⌘E edit toggle, ⌘S fresh save (no stale closure!)
+  const listScrollRef = useRef<HTMLDivElement | null>(null)
+  const keyActionsRef = useRef({
+    saveDraft,
+    selectCommand,
+    copyCommand,
+    filtered,
+    selectedId,
+    selectedEntry,
+    paneMode
+  })
+  keyActionsRef.current = {
+    saveDraft,
+    selectCommand,
+    copyCommand,
+    filtered,
+    selectedId,
+    selectedEntry,
+    paneMode
+  }
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
+      const cur = keyActionsRef.current
       const target = e.target as HTMLElement | null
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && selectedEntry) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e' && cur.selectedEntry) {
         e.preventDefault()
-        setDraft(selectedEntry)
+        setDraft(cur.selectedEntry)
         setPaneMode((m) => (m === 'run' ? 'edit' : 'run'))
         return
       }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && paneMode === 'edit') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's' && cur.paneMode === 'edit') {
         e.preventDefault()
-        saveDraft()
+        cur.saveDraft()
         return
       }
       if (target?.tagName === 'TEXTAREA' || (target?.tagName === 'INPUT' && target !== searchInput.current)) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-        if (!filtered.length) return
+        if (!cur.filtered.length) return
         e.preventDefault()
-        const idx = filtered.findIndex((c) => c.id === selectedId)
+        const idx = cur.filtered.findIndex((c) => c.id === cur.selectedId)
         const nextIdx =
-          idx < 0 ? 0 : (idx + (e.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length
-        void selectCommand(filtered[nextIdx])
+          idx < 0 ? 0 : (idx + (e.key === 'ArrowDown' ? 1 : -1) + cur.filtered.length) % cur.filtered.length
+        const nextCmd = cur.filtered[nextIdx]
+        void cur.selectCommand(nextCmd)
+        requestAnimationFrame(() => {
+          listScrollRef.current
+            ?.querySelector<HTMLElement>(`[data-cmd-id="${CSS.escape(nextCmd.id)}"]`)
+            ?.scrollIntoView({ block: 'nearest' })
+        })
+      } else if (e.key === 'Enter' && target === searchInput.current && cur.selectedEntry && cur.paneMode === 'run') {
+        e.preventDefault()
+        cur.copyCommand(cur.selectedEntry)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [filtered, selectedId, selectedEntry, paneMode])
+  }, [])
 
   const leftList = (
     <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">
@@ -487,7 +520,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
         </div>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-1">
+      <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-1.5 space-y-1">
         {filtered.length === 0 ? (
           <div className="py-12 text-center text-caption text-tertiary space-y-2">
             <Terminal className="w-6 h-6 mx-auto opacity-40" strokeWidth={1.75} />
@@ -500,6 +533,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
             return (
               <div
                 key={item.id}
+                data-cmd-id={item.id}
                 data-composite-row
                 onClick={() => void selectCommand(item)}
                 onDoubleClick={() => void copyCommand(item)}

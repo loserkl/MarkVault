@@ -115,7 +115,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       title="使用指南与快捷键"
       icon={<BookOpen className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
-      heightClass="h-[620px] max-h-[86vh]"
+      heightClass="h-[min(660px,84vh)]"
       onClose={onClose}
     >
       <div className="px-5 py-3 bg-sidebar border-b border-separator flex items-center overflow-x-auto mv-thin-scroll">

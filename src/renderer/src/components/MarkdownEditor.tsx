@@ -699,16 +699,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handledEditorFocus = useRef(0)
   useEffect(() => {
     if (!focusTrigger || handledEditorFocus.current === focusTrigger) return
+    if (!workspaceVisible || !note) return
     if (isRichMode) {
       if (!richRef.current) return
       handledEditorFocus.current = focusTrigger
       richRef.current.focus()
-    } else {
+    } else if (viewMode === 'split') {
       if (!splitRef.current) return
       handledEditorFocus.current = focusTrigger
       splitRef.current.focus()
     }
-  }, [focusTrigger, isRichMode, richReadyVersion])
+  }, [focusTrigger, isRichMode, viewMode, workspaceVisible, note, richReadyVersion])
 
   const headings = useMemo<TocHeading[]>(() => {
     if (!note || !showOutline) return []
@@ -1199,9 +1200,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
 
   const handleTitleEnter = useCallback(() => {
+    if (viewMode === 'preview') {
+      onViewModeChange('edit')
+      requestAnimationFrame(() => richRef.current?.focus())
+      return
+    }
     if (isRichModeRef.current) richRef.current?.focus()
     else splitRef.current?.focus()
-  }, [])
+  }, [viewMode, onViewModeChange])
 
   const renderInspector = () => (
     <>

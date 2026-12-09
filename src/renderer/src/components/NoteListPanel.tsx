@@ -171,6 +171,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
+    const filterInputRef = useRef<HTMLInputElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
     const scrollStates = useRef(new ViewStateCache<number>())
     const listViewKey = useMemo(() => JSON.stringify(selection), [selection])
@@ -666,6 +667,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               strokeWidth={1.75}
             />
           )}
+          <IconButton
+            size="xs"
+            type="button"
+            label={`更多操作 ${note.title || '无标题笔记'}`}
+            className="opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 transition-opacity duration-[var(--mv-dur-fast)]"
+            onClick={(e) => {
+              e.stopPropagation()
+              const rect = e.currentTarget.getBoundingClientRect()
+              setCtxMenu({ note, x: rect.right, y: rect.bottom + 4 })
+            }}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
         </div>
       )
@@ -907,6 +921,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-md">
                 <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
                 <input
+                  ref={filterInputRef}
                   type="text"
                   aria-label="筛选当前列表"
                   value={filterText}
@@ -938,7 +953,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">
-                  {filterText && <IconButton size="xs" type="button" label="清除搜索" onClick={() => onFilterTextChange('')}><X className="w-3.5 h-3.5" /></IconButton>}
+                  {filterText && (
+                    <IconButton
+                      size="xs"
+                      type="button"
+                      label="清除搜索"
+                      onClick={() => {
+                        onFilterTextChange('')
+                        filterInputRef.current?.focus()
+                      }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </IconButton>
+                  )}
                   <IconButton size="xs" type="button" label="打开全库搜索" className="mv-list-global-search" onClick={onOpenGlobalSearch}><Kbd keys={shortcut('search')} isMac={isMac} /></IconButton>
                 </div>
               </div>

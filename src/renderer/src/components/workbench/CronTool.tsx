@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { CalendarClock, Clock, Copy, Download, Sparkles } from 'lucide-react'
+import { CalendarClock, Check, Clock, Copy, Download, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, Select, TextField } from '../../ui'
 import {
   convertCronDialect,
@@ -13,6 +13,7 @@ import {
   formatWorkbenchError,
   PaneHeader,
   TextResultActions,
+  useCopyFeedback,
   WorkbenchLayout,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
@@ -116,6 +117,7 @@ function detectFieldMode(raw: string): FieldBuilderMode {
 export default function CronTool(tool: WorkbenchToolProps) {
   const [dialect, setDialect] = useState<CronDialect>('unix')
   const [expression, setExpression] = useState('0 9 * * 1-5')
+  const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
   const [timezone, setTimezone] = useState('local')
   const [count, setCount] = useState(12)
   const [baseTimeInput, setBaseTimeInput] = useState('')
@@ -237,8 +239,8 @@ export default function CronTool(tool: WorkbenchToolProps) {
           })}
         </div>
 
-        {/* Field mode switcher */}
-        <div className="rounded-lg border border-separator bg-list/30 p-3 space-y-3">
+        {/* Field mode switcher (min-h keeps preset gallery steady across mode switches) */}
+        <div className="rounded-lg border border-separator bg-list/30 p-3 space-y-3 min-h-[104px]">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <span className="text-caption font-semibold text-primary">
               当前编辑：{currentFieldMeta.label}（范围 {currentFieldMeta.min}–{currentFieldMeta.max}）
@@ -274,13 +276,16 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <div className="flex items-center gap-2 text-caption text-secondary">
               <span>每隔</span>
               <input
-                type="number"
-                min={1}
-                max={currentFieldMeta.max - currentFieldMeta.min + 1}
-                value={stepVal}
-                onChange={(e) => {
-                  const n = Math.max(1, Number(e.target.value) || 1)
+                type="text"
+                inputMode="numeric"
+                defaultValue={String(stepVal)}
+                key={`step-${safeFieldIdx}-${stepVal}`}
+                onBlur={(e) => {
+                  const n = Math.max(1, Math.min(currentFieldMeta.max - currentFieldMeta.min + 1, Number.parseInt(e.target.value, 10) || 1))
                   updateFieldValue(safeFieldIdx, `*/${n}`)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />
@@ -292,27 +297,35 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <div className="flex items-center gap-2 text-caption text-secondary flex-wrap">
               <span>从</span>
               <input
-                type="number"
-                min={currentFieldMeta.min}
-                max={currentFieldMeta.max}
-                value={rangeParts[0]}
-                onChange={(e) => {
-                  const from = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number(e.target.value) || currentFieldMeta.min))
+                type="text"
+                inputMode="numeric"
+                defaultValue={String(rangeParts[0])}
+                key={`r0-${safeFieldIdx}-${rangeParts[0]}`}
+                onBlur={(e) => {
+                  const raw = Number.parseInt(e.target.value, 10)
+                  const from = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number.isFinite(raw) ? raw : currentFieldMeta.min))
                   const to = Math.max(from, rangeParts[1])
                   updateFieldValue(safeFieldIdx, `${from}-${to}`)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />
               <span>到</span>
               <input
-                type="number"
-                min={currentFieldMeta.min}
-                max={currentFieldMeta.max}
-                value={rangeParts[1]}
-                onChange={(e) => {
-                  const to = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number(e.target.value) || currentFieldMeta.max))
+                type="text"
+                inputMode="numeric"
+                defaultValue={String(rangeParts[1])}
+                key={`r1-${safeFieldIdx}-${rangeParts[1]}`}
+                onBlur={(e) => {
+                  const raw = Number.parseInt(e.target.value, 10)
+                  const to = Math.max(currentFieldMeta.min, Math.min(currentFieldMeta.max, Number.isFinite(raw) ? raw : currentFieldMeta.max))
                   const from = Math.min(rangeParts[0], to)
                   updateFieldValue(safeFieldIdx, `${from}-${to}`)
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') e.currentTarget.blur()
                 }}
                 className="w-20 h-7 px-2 rounded-md border border-separator bg-window font-mono text-primary focus:outline-none focus:border-accent"
               />
@@ -480,6 +493,7 @@ export default function CronTool(tool: WorkbenchToolProps) {
       title="Cron 表达式"
       subtitle="可视化点选构建、中文语义解读与多时区执行预览"
       icon={<Clock className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onPrimary={() => void copyText(expression.trim(), 'expr', '已复制 Cron 表达式')}
       toolbar={
         <div className="w-full space-y-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -501,14 +515,16 @@ export default function CronTool(tool: WorkbenchToolProps) {
             <Button
               size="sm"
               variant="secondary"
-              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-              onClick={() =>
-                void navigator.clipboard
-                  .writeText(expression.trim())
-                  .then(() => tool.onToast('已复制 Cron 表达式', 'success'))
+              icon={
+                copiedKey === 'expr' ? (
+                  <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                )
               }
+              onClick={() => void copyText(expression.trim(), 'expr', '已复制 Cron 表达式')}
             >
-              复制表达式
+              {copiedKey === 'expr' ? '已复制' : '复制表达式'}
             </Button>
           </div>
 

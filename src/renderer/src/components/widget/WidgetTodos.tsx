@@ -47,8 +47,8 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
   const busyRef = useRef(new Set<string>())
   const [busy, setBusy] = useState(new Set<string>())
   const natural = useMemo(
-    () => (ignored || !quick.trim() ? null : parseNaturalReminderInput(quick)),
-    [ignored, quick]
+    () => (ignored || !quick.trim() ? null : parseNaturalReminderInput(quick, now)),
+    [ignored, quick, now]
   )
   const suggestedTime = pickedTime ?? natural?.remindAt ?? null
   const pickQuickPreset = (kind: '15m' | '1h' | 'tonight' | 'tomorrow') => {
@@ -242,40 +242,37 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-1 mt-2">
-            {suggestedTime !== null ? (
-              <div className="flex min-w-0 items-center gap-1">
-                <Button
-                  variant="plain"
-                  size="xs"
-                  disabled={saving}
-                  pressed
-                  icon={<Icon as={CalendarClock} size="xs" />}
-                  onClick={details}
-                >
-                  {formatFriendlyRemindTime(suggestedTime, now)}
-                </Button>
-                <IconButton
-                  label="清除提醒时间"
-                  size="xs"
-                  disabled={saving}
-                  onClick={() => setQuickDraft((previous) => ({ ...previous, pickedTime: null, ignoreNatural: true }))}
-                >
-                  <Icon as={X} size="sm" />
-                </IconButton>
-              </div>
-            ) : (
-              <>
-                <Icon as={CalendarClock} size="xs" className="text-tertiary shrink-0" />
-                <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>15分钟</FilterChip>
-                <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>1小时</FilterChip>
-                <FilterChip disabled={saving} onClick={() => pickQuickPreset('tonight')}>{new Date(now).getHours() >= 20 ? '明晚' : '今晚'}</FilterChip>
-                <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
-              </>
-            )}
+            <Icon as={CalendarClock} size="xs" className="text-tertiary shrink-0" />
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>15分钟</FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>1小时</FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tonight')}>{new Date(now).getHours() >= 20 ? '明晚' : '今晚'}</FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
             <Button variant="plain" size="xs" className="ml-auto" disabled={saving} onClick={details}>
               详情
             </Button>
           </div>
+          {suggestedTime !== null && (
+            <div className="flex min-w-0 items-center gap-1 mt-1.5">
+              <Button
+                variant="plain"
+                size="xs"
+                disabled={saving}
+                pressed
+                icon={<Icon as={CalendarClock} size="xs" />}
+                onClick={details}
+              >
+                {formatFriendlyRemindTime(suggestedTime, now)}
+              </Button>
+              <IconButton
+                label="清除提醒时间"
+                size="xs"
+                disabled={saving}
+                onClick={() => setQuickDraft((previous) => ({ ...previous, pickedTime: null, ignoreNatural: true }))}
+              >
+                <Icon as={X} size="sm" />
+              </IconButton>
+            </div>
+          )}
         </Card>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">

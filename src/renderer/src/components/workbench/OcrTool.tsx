@@ -229,6 +229,21 @@ export default function OcrTool(tool: WorkbenchToolProps) {
     void replaceImage(() => cropImageDataUrl(image, target), true)
   }
 
+  // Layered Escape: exit crop mode before Sheet dismisses the whole OCR tool
+  useEffect(() => {
+    if (!cropMode) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        setCropMode(false)
+        setCropRect(null)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [cropMode])
+
   const tableMatrix = useMemo(() => tsvToMatrix(table), [table])
   const markdownTable = useMemo(() => matrixToMarkdownTable(tableMatrix), [tableMatrix])
 
@@ -301,7 +316,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             <Button size="xs" variant="plain" onClick={() => { setCropMode(false); setCropRect(null) }}>
               取消
             </Button>
-            <Button size="xs" variant="primary" disabled={!cropRect} onClick={applyCrop}>
+            <Button
+              size="xs"
+              variant="primary"
+              disabled={!cropRect || cropRect.width < 0.03 || cropRect.height < 0.03}
+              onClick={applyCrop}
+            >
               裁剪并识别
             </Button>
           </div>

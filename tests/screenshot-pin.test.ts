@@ -222,6 +222,15 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     })
     expect(hierarchy.map((c) => c.kind)).toEqual(['element', 'window', 'screen'])
     expect(hierarchy[1].label).toContain('Chrome')
+
+    // Card with a contrasting top header bar must never collapse or drop cursor containment in Pass 2
+    fillRect(60, 50, 180, 28, 37, 99, 235)
+    const bodyDetected = detectUiElementRectAtPoint(surface, 140, 115, { x: 0, y: 0, width: w, height: h })
+    expect(bodyDetected).not.toBeNull()
+    expect(bodyDetected!.x).toBeLessThanOrEqual(140)
+    expect(bodyDetected!.x + bodyDetected!.width).toBeGreaterThanOrEqual(140)
+    expect(bodyDetected!.y).toBeLessThanOrEqual(115)
+    expect(bodyDetected!.y + bodyDetected!.height).toBeGreaterThanOrEqual(115)
   })
 
   it('records global shortcut accelerators cleanly including macOS Option+Key and bare F-keys', () => {
@@ -270,7 +279,7 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(serviceSrc).toContain('SetThreadDpiAwarenessContext')
     expect(serviceSrc).toContain('screen.screenToDipRect')
     expect(serviceSrc).toContain("'-EncodedCommand', WIN32_WINDOW_LIST_COMMAND")
-    expect(serviceSrc).toContain('transparent: isMac')
+    expect(serviceSrc).toContain('transparent: false')
     expect(serviceSrc).toContain('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8')
     expect(serviceSrc).toContain('windowsHide: true')
     expect(serviceSrc).toContain('win.setMenu(null)')

@@ -124,6 +124,17 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
       if (e.key === 'Escape') {
+        const activeEl = document.activeElement as HTMLElement | null
+        // Let inline rename inputs / non-empty popover search fields consume Escape locally first
+        if (
+          activeEl &&
+          menuRef.current?.contains(activeEl) &&
+          (activeEl.dataset.escapeLocal === 'true' ||
+            (activeEl instanceof HTMLInputElement && activeEl.value.length > 0 && activeEl.type !== 'checkbox' && activeEl.type !== 'radio') ||
+            (activeEl instanceof HTMLTextAreaElement && activeEl.value.length > 0))
+        ) {
+          return
+        }
         e.preventDefault()
         e.stopPropagation()
         e.stopImmediatePropagation()

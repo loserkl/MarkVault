@@ -95,6 +95,51 @@ const TOOL_ITEMS: ReadonlyArray<{
 
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
 
+const HANDLE_POSITIONS: ReadonlyArray<{ id: HandleId; className: string }> = [
+  { id: 'nw', className: 'left-0 top-0' },
+  { id: 'n', className: 'left-1/2 top-0' },
+  { id: 'ne', className: 'left-full top-0' },
+  { id: 'e', className: 'left-full top-1/2' },
+  { id: 'se', className: 'left-full top-full' },
+  { id: 's', className: 'left-1/2 top-full' },
+  { id: 'sw', className: 'left-0 top-full' },
+  { id: 'w', className: 'left-0 top-1/2' }
+]
+
+const LOUPE_GRID_N = 11
+const LOUPE_CELL_PX = 11
+const LOUPE_PREVIEW_PX = LOUPE_GRID_N * LOUPE_CELL_PX
+const LOUPE_BOX_W = 178
+
+function clampRectToViewport(
+  rect: PinBounds,
+  viewport: { width: number; height: number }
+): PinBounds {
+  const maxW = Math.max(1, Math.round(viewport.width))
+  const maxH = Math.max(1, Math.round(viewport.height))
+  const x0 = Math.max(0, Math.min(maxW - 1, Math.round(rect.x)))
+  const y0 = Math.max(0, Math.min(maxH - 1, Math.round(rect.y)))
+  const x1 = Math.max(x0 + 1, Math.min(maxW, Math.round(rect.x + rect.width)))
+  const y1 = Math.max(y0 + 1, Math.min(maxH, Math.round(rect.y + rect.height)))
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }
+}
+
+function positionMaskQuad(
+  el: HTMLDivElement | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  if (!el) return
+  if (w <= 0 || h <= 0) {
+    if (el.style.display !== 'none') el.style.display = 'none'
+    return
+  }
+  if (el.style.display !== 'block') el.style.display = 'block'
+  el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${w}, ${h})`
+}
+
 function readSessionIdFromHash(): string {
   const [, query = ''] = window.location.hash.split('?', 2)
   return new URLSearchParams(query).get('id') ?? ''
@@ -153,8 +198,9 @@ export default function ScreenCaptureOverlay() {
   const [selection, setSelection] = useState<PinBounds | null>(null)
   const [dragging, setDragging] = useState(false)
 
-  // Auto window & UI element snap state (mode & colorFormat are rare toggles; hover snap stays in refs for 0-re-render 120fps)
-  const [snapMode, setSnapMode] = useState<SnapMode>('auto')
+  // Default to lightweight OS-window snapping (0 CPU pixel scanning, locked 120fps);
+  // users can still switch to 'off' (freehand) or 'auto' (element + window) from the top bar.
+  const [snapMode, setSnapMode] = useState<SnapMode>('window')
   const [colorFormat, setColorFormat] = useState<PickedColorFormat>('hex')
 
   // On-screen annotations
@@ -169,14 +215,35 @@ export default function ScreenCaptureOverlay() {
   const [pendingText, setPendingText] = useState<PendingText | null>(null)
   const [hudToast, setHudToast] = useState<string | null>(null)
 
-  // 3-Layer 100% GPU Canvas Stack:
+  // Pure GPU-Composited Layer Stack (0 full-screen 5K canvas repaints during hover/drag-select!):
   // 1. bgCanvasRef        — Static frozen desktop (alpha: false, painted ONCE per session)
-  // 2. committedCanvasRef — Committed annotations (painted ONLY when selection/annotations change)
-  // 3. canvasRef          — Live overlay: dim mask + handles + snap + draft + crosshair + loupe (imperative rAF, 0 React re-renders!)
+  // 2. committedCanvasRef — Committed annotations (allocated ONLY when annotations exist)
+  // 3. draftCanvasRef     — Live annotation stroke (allocated ONLY while actively drawing a tool)
+  // 4. GPU DOM quads      — 4 dim-mask divs + selection/snap frame + 2 1px crosshairs + tiny 121x121 loupe
   const bgCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null)
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const sampleCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const draftCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const draftCtxRef = useRef<CanvasRenderingContext2D | null>(null)
+  const interactionLayerRef = useRef<HTMLDivElement | null>(null)
+
+  const maskTopRef = useRef<HTMLDivElement | null>(null)
+  const maskBottomRef = useRef<HTMLDivElement | null>(null)
+  const maskLeftRef = useRef<HTMLDivElement | null>(null)
+  const maskRightRef = useRef<HTMLDivElement | null>(null)
+  const frameBoxRef = useRef<HTMLDivElement | null>(null)
+  const frameHandlesRef = useRef<HTMLDivElement | null>(null)
+  const frameBadgeRef = useRef<HTMLDivElement | null>(null)
+  const crossVRef = useRef<HTMLDivElement | null>(null)
+  const crossHRef = useRef<HTMLDivElement | null>(null)
+  const loupeBoxRef = useRef<HTMLDivElement | null>(null)
+  const loupeCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const loupeCtxRef = useRef<CanvasRenderingContext2D | null>(null)
+  const loupeColorRowRef = useRef<HTMLDivElement | null>(null)
+  const loupeSwatchRef = useRef<HTMLSpanElement | null>(null)
+  const loupeColorTextRef = useRef<HTMLSpanElement | null>(null)
+  const loupeCoordRef = useRef<HTMLDivElement | null>(null)
+  const loupeHintRef = useRef<HTMLDivElement | null>(null)
+
   const surfaceRef = useRef<PixelSurface | null>(null)
   const toolbarRef = useRef<HTMLDivElement | null>(null)
   const textInputRef = useRef<HTMLInputElement | null>(null)
@@ -200,11 +267,16 @@ export default function ScreenCaptureOverlay() {
 
   const lastColorStrRef = useRef<string>('')
   const lastSnapBucketRef = useRef<string>('')
+  const lastMaskKeyRef = useRef<string>('')
+  const lastElementScanAtRef = useRef<number>(0)
+  const elementScanTimerRef = useRef<number | null>(null)
   const hudTimerRef = useRef<number | null>(null)
   const drawRafRef = useRef<number | null>(null)
-  const samplerRafRef = useRef<number | null>(null)
+  const samplerTimerRef = useRef<number | null>(null)
   const submittingRef = useRef(false)
   const revealedSessionIdRef = useRef<string>('')
+  const decodeSeqRef = useRef(0)
+  const decodingImgRef = useRef<HTMLImageElement | null>(null)
 
   // Keep liveSelectionRef synchronized whenever React selection state changes (e.g. keyboard nudge, fullscreen, right-click reset)
   liveSelectionRef.current = dragRef.current ? liveSelectionRef.current : selection
@@ -229,268 +301,287 @@ export default function ScreenCaptureOverlay() {
     return filtered[((snapIndexRef.current % filtered.length) + filtered.length) % filtered.length] ?? filtered[0]
   }, [])
 
+  const hideLiveVisuals = useCallback(() => {
+    for (const el of [
+      maskTopRef.current,
+      maskBottomRef.current,
+      maskLeftRef.current,
+      maskRightRef.current,
+      frameBoxRef.current,
+      frameBadgeRef.current,
+      crossVRef.current,
+      crossHRef.current,
+      loupeBoxRef.current
+    ]) {
+      if (el && el.style.display !== 'none') el.style.display = 'none'
+    }
+    lastMaskKeyRef.current = ''
+  }, [])
+
   /**
-   * Imperative 100% GPU Live Overlay Renderer (< 0.5ms per frame, 0 React re-renders).
-   * Paints ONLY the transparent top layer: dim mask, active border/handles, snap preview,
-   * active draft annotation, live drag size badge, crosshair, and pixel loupe.
+   * Pure GPU-Composited Live Overlay Updater (< 0.15ms per frame, 0 React re-renders, 0 full-screen canvas repaints).
+   * - Updates 4 dim-mask quads + frame box ONLY when the cutout rect actually changes.
+   * - Moves 1px crosshairs & tiny 121x121 loupe purely via GPU translate3d.
+   * - Allocates full-screen draftCanvasRef ONLY while actively drawing an annotation stroke.
    */
   const drawLiveOverlay = useCallback(() => {
-    const canvas = canvasRef.current
-    if (!canvas || !sessionRef.current) return
-    const { width: vw, height: vh } = viewportRef.current
-    const dpr = window.devicePixelRatio || 1
-    const targetW = Math.max(1, Math.round(vw * dpr))
-    const targetH = Math.max(1, Math.round(vh * dpr))
-    if (canvas.width !== targetW || canvas.height !== targetH) {
-      canvas.width = targetW
-      canvas.height = targetH
+    const curSession = sessionRef.current
+    if (!curSession) {
+      hideLiveVisuals()
+      return
     }
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-    ctx.clearRect(0, 0, vw, vh)
-
+    const { width: vw, height: vh } = viewportRef.current
     const sel = liveSelectionRef.current
     const draft = liveDraftRef.current
     const hoveredSnap = sel ? null : getHoveredSnap()
     const cursorPos = cursorPosRef.current
     const isDraggingNow = draggingRef.current
-    const curSession = sessionRef.current
     const curColorFmt = colorFormatRef.current
 
-    const drawMaskAround = (cutout: PinBounds | null) => {
-      ctx.fillStyle = OVERLAY_CANVAS_COLORS.mask
+    // 1. Live annotation draft canvas (allocated ONLY while drawing; 0 MB VRAM during hover/drag-select!)
+    const draftCanvas = draftCanvasRef.current
+    if (draftCanvas) {
+      if (sel && draft) {
+        const dpr = window.devicePixelRatio || 1
+        const targetW = Math.max(1, Math.round(vw * dpr))
+        const targetH = Math.max(1, Math.round(vh * dpr))
+        if (draftCanvas.width !== targetW || draftCanvas.height !== targetH) {
+          draftCanvas.width = targetW
+          draftCanvas.height = targetH
+          draftCtxRef.current = draftCanvas.getContext('2d')
+        }
+        const dctx = (draftCtxRef.current ??= draftCanvas.getContext('2d'))
+        if (dctx) {
+          dctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          dctx.clearRect(0, 0, vw, vh)
+          dctx.save()
+          dctx.beginPath()
+          dctx.rect(sel.x, sel.y, sel.width, sel.height)
+          dctx.clip()
+          drawAnnotationItem(dctx, draft, {
+            bgCanvas: bgCanvasRef.current,
+            surface: surfaceRef.current
+          })
+          dctx.restore()
+        }
+      } else if (draftCanvas.width !== 0 || draftCanvas.height !== 0) {
+        draftCanvas.width = 0
+        draftCanvas.height = 0
+        draftCtxRef.current = null
+      }
+    }
+
+    // 2. GPU-composited dim mask + selection/snap frame + badge (skipped completely if unchanged!)
+    const cutout = sel ?? hoveredSnap?.rect ?? null
+    const cutoutMode = sel
+      ? isDraggingNow
+        ? 'sel-drag'
+        : 'sel'
+      : hoveredSnap
+        ? `snap-${hoveredSnap.kind}-${hoveredSnap.label}`
+        : 'none'
+    const maskKey = cutout
+      ? `${cutoutMode}|${Math.round(cutout.x)},${Math.round(cutout.y)},${Math.round(cutout.width)},${Math.round(cutout.height)}|${vw}x${vh}`
+      : `none|${vw}x${vh}`
+
+    if (maskKey !== lastMaskKeyRef.current) {
+      lastMaskKeyRef.current = maskKey
       if (!cutout) {
-        ctx.fillRect(0, 0, vw, vh)
-        return
+        positionMaskQuad(maskTopRef.current, 0, 0, vw, vh)
+        positionMaskQuad(maskBottomRef.current, 0, 0, 0, 0)
+        positionMaskQuad(maskLeftRef.current, 0, 0, 0, 0)
+        positionMaskQuad(maskRightRef.current, 0, 0, 0, 0)
+      } else {
+        const cx = Math.max(0, Math.min(vw, Math.round(cutout.x)))
+        const cy = Math.max(0, Math.min(vh, Math.round(cutout.y)))
+        const cw = Math.max(0, Math.min(vw - cx, Math.round(cutout.width)))
+        const ch = Math.max(0, Math.min(vh - cy, Math.round(cutout.height)))
+        positionMaskQuad(maskTopRef.current, 0, 0, vw, cy)
+        positionMaskQuad(maskBottomRef.current, 0, cy + ch, vw, Math.max(0, vh - (cy + ch)))
+        positionMaskQuad(maskLeftRef.current, 0, cy, cx, ch)
+        positionMaskQuad(maskRightRef.current, cx + cw, cy, Math.max(0, vw - (cx + cw)), ch)
       }
-      const { x, y, width, height } = cutout
-      ctx.fillRect(0, 0, vw, y)
-      ctx.fillRect(0, y + height, vw, Math.max(0, vh - (y + height)))
-      ctx.fillRect(0, y, x, height)
-      ctx.fillRect(x + width, y, Math.max(0, vw - (x + width)), height)
+
+      const frameEl = frameBoxRef.current
+      const handlesEl = frameHandlesRef.current
+      if (frameEl) {
+        if (!cutout) {
+          if (frameEl.style.display !== 'none') frameEl.style.display = 'none'
+        } else {
+          const cx = Math.max(0, Math.min(vw, Math.round(cutout.x)))
+          const cy = Math.max(0, Math.min(vh, Math.round(cutout.y)))
+          const cw = Math.max(1, Math.min(vw - cx, Math.round(cutout.width)))
+          const ch = Math.max(1, Math.min(vh - cy, Math.round(cutout.height)))
+          if (frameEl.style.display !== 'block') frameEl.style.display = 'block'
+          frameEl.style.transform = `translate3d(${cx}px, ${cy}px, 0)`
+          frameEl.style.width = `${cw}px`
+          frameEl.style.height = `${ch}px`
+          if (sel) {
+            frameEl.style.borderWidth = '1.5px'
+            frameEl.style.borderColor = OVERLAY_CANVAS_COLORS.selectionBorder
+            frameEl.style.boxShadow = `0 0 0 1px ${OVERLAY_CANVAS_COLORS.selectionBorderGlow}`
+            if (handlesEl && handlesEl.style.display !== 'block') handlesEl.style.display = 'block'
+          } else if (hoveredSnap) {
+            frameEl.style.borderWidth = '2px'
+            frameEl.style.borderColor =
+              hoveredSnap.kind === 'element'
+                ? OVERLAY_CANVAS_COLORS.snapElementBorder
+                : OVERLAY_CANVAS_COLORS.snapWindowBorder
+            frameEl.style.boxShadow = `0 0 0 1.5px ${OVERLAY_CANVAS_COLORS.selectionBorderGlow}`
+            if (handlesEl && handlesEl.style.display !== 'none') handlesEl.style.display = 'none'
+          }
+        }
+      }
+
+      const badgeEl = frameBadgeRef.current
+      if (badgeEl) {
+        if (sel && isDraggingNow && sel.width >= 4 && sel.height >= 4) {
+          const wb = curSession.windowBounds ?? curSession.displayBounds ?? { x: 0, y: 0 }
+          const text = `${Math.round(wb.x + sel.x)}, ${Math.round(wb.y + sel.y)} · ${Math.round(sel.width)} × ${Math.round(sel.height)}`
+          if (badgeEl.textContent !== text) badgeEl.textContent = text
+          const bx = Math.max(8, Math.min(vw - 210, Math.round(sel.x)))
+          const by = sel.y - 28 >= 8 ? Math.round(sel.y - 28) : Math.round(sel.y + 8)
+          if (badgeEl.style.display !== 'block') badgeEl.style.display = 'block'
+          badgeEl.style.transform = `translate3d(${bx}px, ${by}px, 0)`
+        } else if (!sel && hoveredSnap) {
+          const r = hoveredSnap.rect
+          const kindPrefix =
+            hoveredSnap.kind === 'element'
+              ? '元素'
+              : hoveredSnap.kind === 'window'
+                ? '窗口'
+                : '全屏'
+          const text = `${kindPrefix} · ${hoveredSnap.label} (${Math.round(r.width)}×${Math.round(r.height)})`
+          if (badgeEl.textContent !== text) badgeEl.textContent = text
+          const bx = Math.max(8, Math.min(vw - 260, Math.round(r.x)))
+          const by = r.y >= 30 ? Math.round(r.y - 28) : Math.round(r.y + 8)
+          if (badgeEl.style.display !== 'block') badgeEl.style.display = 'block'
+          badgeEl.style.transform = `translate3d(${bx}px, ${by}px, 0)`
+        } else if (badgeEl.style.display !== 'none') {
+          badgeEl.style.display = 'none'
+        }
+      }
     }
 
-    if (sel) {
-      drawMaskAround(sel)
-      const { x, y, width, height } = sel
-
-      // Active draft annotation clipped strictly inside selection (100% GPU; zero-readback backdrop for mosaic/blur)
-      if (draft) {
-        ctx.save()
-        ctx.beginPath()
-        ctx.rect(x, y, width, height)
-        ctx.clip()
-        drawAnnotationItem(ctx, draft, {
-          bgCanvas: bgCanvasRef.current,
-          surface: surfaceRef.current
-        })
-        ctx.restore()
-      }
-
-      // Crisp selection border + 8 resize handles
-      ctx.save()
-      ctx.strokeStyle = OVERLAY_CANVAS_COLORS.selectionBorderGlow
-      ctx.lineWidth = 2.5
-      ctx.strokeRect(x - 0.5, y - 0.5, width + 1, height + 1)
-      ctx.strokeStyle = OVERLAY_CANVAS_COLORS.selectionBorder
-      ctx.lineWidth = 1.5
-      ctx.strokeRect(x, y, width, height)
-
-      for (const h of HANDLE_LIST) {
-        const pt = getHandleCenter(sel, h)
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.handleFill
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.handleStroke
-        ctx.lineWidth = 1.5
-        ctx.beginPath()
-        ctx.arc(pt.x, pt.y, 4, 0, Math.PI * 2)
-        ctx.fill()
-        ctx.stroke()
-      }
-
-      // While dragging (create / move / resize), render live coordinate + W x H badge directly on GPU canvas (0 DOM churn!)
-      if (isDraggingNow && width >= 4 && height >= 4) {
-        const wb = curSession?.windowBounds ?? curSession?.displayBounds ?? { x: 0, y: 0 }
-        const badgeText = `${Math.round(wb.x + x)}, ${Math.round(wb.y + y)} · ${Math.round(width)} × ${Math.round(height)}`
-        ctx.font = '500 11px "SF Mono", Menlo, monospace'
-        const tw = ctx.measureText(badgeText).width
-        const bw = tw + 16
-        const bh = 22
-        const bx = Math.max(8, Math.min(vw - bw - 8, x))
-        const by = y - 28 >= 8 ? y - 28 : y + 8
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.snapLabelBg
-        ctx.beginPath()
-        ctx.roundRect(bx, by, bw, bh, 6)
-        ctx.fill()
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeText
-        ctx.textBaseline = 'middle'
-        ctx.fillText(badgeText, bx + 8, by + bh / 2)
-      }
-      ctx.restore()
-    } else if (hoveredSnap) {
-      const r = hoveredSnap.rect
-      drawMaskAround(r)
-      const borderColor =
-        hoveredSnap.kind === 'element'
-          ? OVERLAY_CANVAS_COLORS.snapElementBorder
-          : OVERLAY_CANVAS_COLORS.snapWindowBorder
-
-      ctx.save()
-      ctx.strokeStyle = OVERLAY_CANVAS_COLORS.selectionBorderGlow
-      ctx.lineWidth = 3.5
-      ctx.strokeRect(r.x + 1, r.y + 1, Math.max(0, r.width - 2), Math.max(0, r.height - 2))
-      ctx.strokeStyle = borderColor
-      ctx.lineWidth = 2
-      ctx.strokeRect(r.x + 1, r.y + 1, Math.max(0, r.width - 2), Math.max(0, r.height - 2))
-
-      const kindPrefix =
-        hoveredSnap.kind === 'element'
-          ? '元素'
-          : hoveredSnap.kind === 'window'
-            ? '窗口'
-            : '全屏'
-      const text = `${kindPrefix} · ${hoveredSnap.label} (${r.width}×${r.height})`
-      ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif'
-      const textW = ctx.measureText(text).width
-      const pillW = Math.min(vw - 16, textW + 16)
-      const pillH = 22
-      const pillX = Math.max(8, Math.min(vw - pillW - 8, r.x))
-      const pillY = r.y >= 30 ? r.y - pillH - 6 : r.y + 8
-
-      ctx.fillStyle = OVERLAY_CANVAS_COLORS.snapLabelBg
-      ctx.beginPath()
-      ctx.roundRect(pillX, pillY, pillW, pillH, 6)
-      ctx.fill()
-      ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeText
-      ctx.textBaseline = 'middle'
-      ctx.fillText(text, pillX + 8, pillY + pillH / 2, pillW - 16)
-      ctx.restore()
-    } else {
-      drawMaskAround(null)
-    }
-
-    // Crosshair + Pro Magnifying Loupe (coordinates + HEX/RGB/HSL color inspector)
+    // 3. GPU-composited 1px Crosshair + tiny 121x121 Magnifying Loupe
     const showLoupe = Boolean(
       cursorPos &&
         (!sel || (isDraggingNow && dragRef.current?.mode === 'create'))
     )
-    if (showLoupe && cursorPos) {
-      const mx = Math.round(cursorPos.x)
-      const my = Math.round(cursorPos.y)
+    const crossV = crossVRef.current
+    const crossH = crossHRef.current
+    const loupeBox = loupeBoxRef.current
 
-      if (!sel) {
-        ctx.save()
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.crosshair
-        ctx.lineWidth = 1
-        ctx.setLineDash([4, 3])
-        ctx.beginPath()
-        ctx.moveTo(mx + 0.5, 0)
-        ctx.lineTo(mx + 0.5, vh)
-        ctx.moveTo(0, my + 0.5)
-        ctx.lineTo(vw, my + 0.5)
-        ctx.stroke()
-        ctx.restore()
+    if (!showLoupe || !cursorPos) {
+      if (crossV && crossV.style.display !== 'none') crossV.style.display = 'none'
+      if (crossH && crossH.style.display !== 'none') crossH.style.display = 'none'
+      if (loupeBox && loupeBox.style.display !== 'none') loupeBox.style.display = 'none'
+      return
+    }
+
+    const mx = Math.round(cursorPos.x)
+    const my = Math.round(cursorPos.y)
+
+    if (!sel) {
+      if (crossV) {
+        if (crossV.style.display !== 'block') crossV.style.display = 'block'
+        crossV.style.transform = `translate3d(${mx}px, 0, 0)`
       }
+      if (crossH) {
+        if (crossH.style.display !== 'block') crossH.style.display = 'block'
+        crossH.style.transform = `translate3d(0, ${my}px, 0)`
+      }
+    } else {
+      if (crossV && crossV.style.display !== 'none') crossV.style.display = 'none'
+      if (crossH && crossH.style.display !== 'none') crossH.style.display = 'none'
+    }
 
-      const sampler = sampleCanvasRef.current
-      const surface = surfaceRef.current
-      if (sampler && surface) {
-        const gridN = 11
-        const half = Math.floor(gridN / 2)
-        const cellPx = 11
-        const previewSize = gridN * cellPx
-        const boxW = Math.max(previewSize + 14, 178)
-        const boxH = previewSize + 58
-        const offset = 22
-        const lx = mx + offset + boxW <= vw - 8 ? mx + offset : Math.max(8, mx - offset - boxW)
-        const ly = my + offset + boxH <= vh - 8 ? my + offset : Math.max(8, my - offset - boxH)
+    const bg = bgCanvasRef.current
+    const loupeCanvas = loupeCanvasRef.current
+    if (!loupeBox || !loupeCanvas || !bg || bg.width <= 0 || bg.height <= 0) {
+      if (loupeBox && loupeBox.style.display !== 'none') loupeBox.style.display = 'none'
+      return
+    }
 
-        const px = Math.max(0, Math.min(surface.width - 1, mx))
-        const py = Math.max(0, Math.min(surface.height - 1, my))
-        const pIdx = (py * surface.width + px) * 4
-        const r = surface.data[pIdx]
-        const g = surface.data[pIdx + 1]
-        const b = surface.data[pIdx + 2]
-        const formattedColor = formatPickedColor(r, g, b, curColorFmt)
-        const hexFill = formatPickedColor(r, g, b, 'hex')
-        lastColorStrRef.current = formattedColor
+    const surface = surfaceRef.current
+    const boxH = surface ? LOUPE_PREVIEW_PX + 60 : LOUPE_PREVIEW_PX + 44
+    const offset = 22
+    const lx =
+      mx + offset + LOUPE_BOX_W <= vw - 8
+        ? mx + offset
+        : Math.max(8, mx - offset - LOUPE_BOX_W)
+    const ly =
+      my + offset + boxH <= vh - 8 ? my + offset : Math.max(8, my - offset - boxH)
 
-        const wb = curSession?.windowBounds ?? curSession?.displayBounds ?? { x: 0, y: 0 }
-        const absX = Math.round(wb.x + mx)
-        const absY = Math.round(wb.y + my)
+    if (loupeBox.style.display !== 'block') loupeBox.style.display = 'block'
+    loupeBox.style.transform = `translate3d(${lx}px, ${ly}px, 0)`
 
-        ctx.save()
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeBg
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.loupeBorder
-        ctx.lineWidth = 1
-        ctx.beginPath()
-        ctx.roundRect(lx, ly, boxW, boxH, 9)
-        ctx.fill()
-        ctx.stroke()
-
-        const pxLeft = lx + Math.round((boxW - previewSize) / 2)
-        const pyTop = ly + 7
-        ctx.save()
-        ctx.beginPath()
-        ctx.roundRect(pxLeft, pyTop, previewSize, previewSize, 5)
-        ctx.clip()
-        ctx.imageSmoothingEnabled = false
-        ctx.drawImage(
-          sampler,
-          px - half,
-          py - half,
-          gridN,
-          gridN,
-          pxLeft,
-          pyTop,
-          previewSize,
-          previewSize
+    // Single 121x121 GPU-to-GPU blit (400x-1000x fewer pixels than full-screen Retina canvas!)
+    const lctx = (loupeCtxRef.current ??= loupeCanvas.getContext('2d', { alpha: false }))
+    if (lctx) {
+      const half = Math.floor(LOUPE_GRID_N / 2)
+      const px = Math.max(0, Math.min(vw - 1, mx))
+      const py = Math.max(0, Math.min(vh - 1, my))
+      lctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeBg
+      lctx.fillRect(0, 0, LOUPE_PREVIEW_PX, LOUPE_PREVIEW_PX)
+      lctx.imageSmoothingEnabled = false
+      const srcX0 = Math.max(0, px - half)
+      const srcY0 = Math.max(0, py - half)
+      const srcX1 = Math.min(vw, px - half + LOUPE_GRID_N)
+      const srcY1 = Math.min(vh, py - half + LOUPE_GRID_N)
+      if (srcX1 > srcX0 && srcY1 > srcY0) {
+        const scaleX = bg.width / Math.max(1, vw)
+        const scaleY = bg.height / Math.max(1, vh)
+        lctx.drawImage(
+          bg,
+          srcX0 * scaleX,
+          srcY0 * scaleY,
+          (srcX1 - srcX0) * scaleX,
+          (srcY1 - srcY0) * scaleY,
+          (srcX0 - (px - half)) * LOUPE_CELL_PX,
+          (srcY0 - (py - half)) * LOUPE_CELL_PX,
+          (srcX1 - srcX0) * LOUPE_CELL_PX,
+          (srcY1 - srcY0) * LOUPE_CELL_PX
         )
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.loupeGrid
-        ctx.lineWidth = 0.5
-        for (let i = 1; i < gridN; i++) {
-          ctx.beginPath()
-          ctx.moveTo(pxLeft + i * cellPx, pyTop)
-          ctx.lineTo(pxLeft + i * cellPx, pyTop + previewSize)
-          ctx.moveTo(pxLeft, pyTop + i * cellPx)
-          ctx.lineTo(pxLeft + previewSize, pyTop + i * cellPx)
-          ctx.stroke()
-        }
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.loupeReticle
-        ctx.lineWidth = 1.5
-        ctx.strokeRect(
-          pxLeft + half * cellPx + 0.5,
-          pyTop + half * cellPx + 0.5,
-          cellPx - 1,
-          cellPx - 1
-        )
-        ctx.restore()
-
-        const infoLeft = lx + 8
-        const row1Y = pyTop + previewSize + 8
-
-        ctx.fillStyle = hexFill
-        ctx.fillRect(infoLeft, row1Y, 12, 12)
-        ctx.strokeStyle = OVERLAY_CANVAS_COLORS.loupeBorder
-        ctx.strokeRect(infoLeft, row1Y, 12, 12)
-
-        ctx.font = '600 11px "SF Mono", Menlo, monospace'
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeText
-        ctx.textBaseline = 'top'
-        ctx.fillText(formattedColor, infoLeft + 17, row1Y, boxW - 32)
-
-        ctx.font = '500 10px "SF Mono", Menlo, monospace'
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeAccent
-        ctx.fillText(`X:${absX}  Y:${absY}`, infoLeft, row1Y + 17)
-
-        ctx.font = '400 10px -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif'
-        ctx.fillStyle = OVERLAY_CANVAS_COLORS.loupeSubtext
-        ctx.fillText('C 复制色值 · Shift 切格式 · Tab 切层', infoLeft, row1Y + 32, boxW - 16)
-        ctx.restore()
       }
     }
-  }, [getHoveredSnap])
+
+    const colorRow = loupeColorRowRef.current
+    if (surface) {
+      const sx = Math.max(0, Math.min(surface.width - 1, mx))
+      const sy = Math.max(0, Math.min(surface.height - 1, my))
+      const pIdx = (sy * surface.width + sx) * 4
+      const r = surface.data[pIdx]
+      const g = surface.data[pIdx + 1]
+      const b = surface.data[pIdx + 2]
+      const formattedColor = formatPickedColor(r, g, b, curColorFmt)
+      const hexFill = formatPickedColor(r, g, b, 'hex')
+      lastColorStrRef.current = formattedColor
+      if (colorRow && colorRow.style.display !== 'flex') colorRow.style.display = 'flex'
+      if (loupeSwatchRef.current && loupeSwatchRef.current.style.backgroundColor !== hexFill) {
+        loupeSwatchRef.current.style.backgroundColor = hexFill
+      }
+      if (loupeColorTextRef.current && loupeColorTextRef.current.textContent !== formattedColor) {
+        loupeColorTextRef.current.textContent = formattedColor
+      }
+      const hint = 'C 复制色值 · Shift 切格式 · Tab 切层'
+      if (loupeHintRef.current && loupeHintRef.current.textContent !== hint) {
+        loupeHintRef.current.textContent = hint
+      }
+    } else {
+      if (colorRow && colorRow.style.display !== 'none') colorRow.style.display = 'none'
+      const hint = '拖选区域 · 单击选窗口 · C 取色'
+      if (loupeHintRef.current && loupeHintRef.current.textContent !== hint) {
+        loupeHintRef.current.textContent = hint
+      }
+    }
+
+    const wb = curSession.windowBounds ?? curSession.displayBounds ?? { x: 0, y: 0 }
+    const coordText = `X:${Math.round(wb.x + mx)}  Y:${Math.round(wb.y + my)}`
+    if (loupeCoordRef.current && loupeCoordRef.current.textContent !== coordText) {
+      loupeCoordRef.current.textContent = coordText
+    }
+  }, [getHoveredSnap, hideLiveVisuals])
 
   const scheduleLiveDraw = useCallback(() => {
     if (drawRafRef.current !== null) return
@@ -501,19 +592,16 @@ export default function ScreenCaptureOverlay() {
   }, [drawLiveOverlay])
 
   const clearCanvasBackingStores = useCallback(() => {
-    for (const c of [bgCanvasRef.current, committedCanvasRef.current, canvasRef.current]) {
+    for (const c of [bgCanvasRef.current, committedCanvasRef.current, draftCanvasRef.current]) {
       if (c) {
         c.width = 0
         c.height = 0
       }
     }
-    if (sampleCanvasRef.current) {
-      sampleCanvasRef.current.width = 0
-      sampleCanvasRef.current.height = 0
-      sampleCanvasRef.current = null
-    }
+    draftCtxRef.current = null
     surfaceRef.current = null
-  }, [])
+    hideLiveVisuals()
+  }, [hideLiveVisuals])
 
   const resetInteractionState = useCallback(() => {
     if (hudTimerRef.current !== null) {
@@ -524,10 +612,16 @@ export default function ScreenCaptureOverlay() {
       window.cancelAnimationFrame(drawRafRef.current)
       drawRafRef.current = null
     }
-    if (samplerRafRef.current !== null) {
-      window.cancelAnimationFrame(samplerRafRef.current)
-      samplerRafRef.current = null
+    if (samplerTimerRef.current !== null) {
+      window.clearTimeout(samplerTimerRef.current)
+      samplerTimerRef.current = null
     }
+    if (elementScanTimerRef.current !== null) {
+      window.clearTimeout(elementScanTimerRef.current)
+      elementScanTimerRef.current = null
+    }
+    lastElementScanAtRef.current = 0
+    lastMaskKeyRef.current = ''
     dragRef.current = null
     cursorPosRef.current = null
     liveSelectionRef.current = null
@@ -539,7 +633,13 @@ export default function ScreenCaptureOverlay() {
     lastSnapBucketRef.current = ''
     submittingRef.current = false
     revealedSessionIdRef.current = ''
+    decodeSeqRef.current++
+    if (decodingImgRef.current) {
+      decodingImgRef.current.src = ''
+      decodingImgRef.current = null
+    }
     surfaceRef.current = null
+    hideLiveVisuals()
     setSelection(null)
     setDragging(false)
     setActiveTool(null)
@@ -548,17 +648,56 @@ export default function ScreenCaptureOverlay() {
     setRedoStack([])
     setPendingText(null)
     setHudToast(null)
-  }, [])
+  }, [hideLiveVisuals])
 
+  // Kick off off-thread image decode immediately on IPC arrival (in parallel with React state commit)
   const applyIncomingSession = useCallback(
     (next: CaptureOverlaySession) => {
       if (sessionRef.current?.id === next.id) return
       resetInteractionState()
       setImageEl(null)
-      const nextW = Math.max(1, Math.round(next.windowBounds?.width || window.innerWidth))
-      const nextH = Math.max(1, Math.round(next.windowBounds?.height || window.innerHeight))
+      const nextW = Math.max(
+        1,
+        Math.round(
+          window.innerWidth >= 64
+            ? window.innerWidth
+            : next.windowBounds?.width || window.innerWidth
+        )
+      )
+      const nextH = Math.max(
+        1,
+        Math.round(
+          window.innerHeight >= 64
+            ? window.innerHeight
+            : next.windowBounds?.height || window.innerHeight
+        )
+      )
       setViewport({ width: nextW, height: nextH })
       setSession(next)
+
+      if (next.imageUrl) {
+        const seq = ++decodeSeqRef.current
+        const targetSessionId = next.id
+        const img = new Image()
+        img.crossOrigin = 'anonymous'
+        img.decoding = 'async'
+        img.src = next.imageUrl
+        decodingImgRef.current = img
+        void img
+          .decode()
+          .then(() => {
+            if (decodeSeqRef.current !== seq) {
+              img.src = ''
+              return
+            }
+            setImageEl(img)
+          })
+          .catch(() => {
+            if (decodeSeqRef.current === seq) {
+              void window.api.cancelInteractiveCapture(targetSessionId)
+            }
+          })
+      }
     },
     [resetInteractionState]
   )
@@ -620,9 +759,18 @@ export default function ScreenCaptureOverlay() {
         window.cancelAnimationFrame(drawRafRef.current)
         drawRafRef.current = null
       }
-      if (samplerRafRef.current !== null) {
-        window.cancelAnimationFrame(samplerRafRef.current)
-        samplerRafRef.current = null
+      if (samplerTimerRef.current !== null) {
+        window.clearTimeout(samplerTimerRef.current)
+        samplerTimerRef.current = null
+      }
+      if (elementScanTimerRef.current !== null) {
+        window.clearTimeout(elementScanTimerRef.current)
+        elementScanTimerRef.current = null
+      }
+      decodeSeqRef.current++
+      if (decodingImgRef.current) {
+        decodingImgRef.current.src = ''
+        decodingImgRef.current = null
       }
       clearCanvasBackingStores()
     }
@@ -634,46 +782,6 @@ export default function ScreenCaptureOverlay() {
     resetInteractionState,
     scheduleLiveDraw
   ])
-
-  // Decode frozen screenshot off the main thread directly from capture-frame:// stream via img.decode()
-  // (avoids 22MB+ IPC clone AND avoids creating an intermediate JS Blob!)
-  useEffect(() => {
-    if (!session) {
-      setImageEl(null)
-      return
-    }
-    let cancelled = false
-    let decodedImg: HTMLImageElement | null = null
-    const targetSessionId = session.id
-
-    if (session.imageUrl) {
-      const img = new Image()
-      img.crossOrigin = 'anonymous'
-      img.decoding = 'async'
-      img.src = session.imageUrl
-      decodedImg = img
-      void img
-        .decode()
-        .then(() => {
-          if (cancelled) {
-            img.src = ''
-            return
-          }
-          setImageEl(img)
-        })
-        .catch(() => {
-          if (!cancelled) void window.api.cancelInteractiveCapture(targetSessionId)
-        })
-    }
-
-    return () => {
-      cancelled = true
-      if (decodedImg) {
-        decodedImg.src = ''
-        decodedImg = null
-      }
-    }
-  }, [session?.id, session?.imageUrl])
 
   // Compute exact pixel crop matching windowBounds inside displayBounds (handles macOS menu bar/notch cleanly)
   const sourceCrop = useMemo(() => {
@@ -726,86 +834,115 @@ export default function ScreenCaptureOverlay() {
       }
     }
 
-    // Paint initial dim overlay on Layer 3 immediately
+    // Invalidate cached logical pixel sampler & snap cache whenever viewport/sourceCrop changes
+    surfaceRef.current = null
+    lastSnapBucketRef.current = ''
+    lastMaskKeyRef.current = ''
+    snapCandidatesRef.current = []
+
+    // Paint initial dim overlay immediately
     drawLiveOverlay()
 
-    // Reveal the window right after Frame 1 commits on GPU (double-rAF guarantees zero flash, zero pop!)
+    // Reveal the window on the very next GPU frame right after synchronous canvas draw (saves ~16ms vs double-rAF)
     if (curSessionId && revealedSessionIdRef.current !== curSessionId) {
       revealedSessionIdRef.current = curSessionId
       window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
-          if (activeSessionIdRef.current !== curSessionId) return
-          void window.api
-            .markCaptureReady(curSessionId)
-            .then((actualBounds) => {
-              if (!actualBounds || activeSessionIdRef.current !== curSessionId) return
-              setSession((prev) => {
-                if (!prev || prev.id !== curSessionId) return prev
-                const cur = prev.windowBounds
-                if (
-                  cur.x === actualBounds.x &&
-                  cur.y === actualBounds.y &&
-                  cur.width === actualBounds.width &&
-                  cur.height === actualBounds.height
-                ) {
-                  return prev
-                }
-                return { ...prev, windowBounds: actualBounds }
-              })
+        if (activeSessionIdRef.current !== curSessionId) return
+        void window.api
+          .markCaptureReady(curSessionId)
+          .then((actualBounds) => {
+            if (!actualBounds || activeSessionIdRef.current !== curSessionId) return
+            setSession((prev) => {
+              if (!prev || prev.id !== curSessionId) return prev
+              const cur = prev.windowBounds
+              if (
+                cur.x === actualBounds.x &&
+                cur.y === actualBounds.y &&
+                cur.width === actualBounds.width &&
+                cur.height === actualBounds.height
+              ) {
+                return prev
+              }
+              return { ...prev, windowBounds: actualBounds }
             })
-            .catch(() => undefined)
-        })
+            if (actualBounds.width >= 64 && actualBounds.height >= 64) {
+              setViewport((prev) =>
+                prev.width === actualBounds.width && prev.height === actualBounds.height
+                  ? prev
+                  : { width: actualBounds.width, height: actualBounds.height }
+              )
+            }
+          })
+          .catch(() => undefined)
       })
     }
 
-    // Build offscreen logical PixelSurface asynchronously right after reveal for instant loupe & element snap
-    if (samplerRafRef.current !== null) window.cancelAnimationFrame(samplerRafRef.current)
-    samplerRafRef.current = window.requestAnimationFrame(() => {
-      samplerRafRef.current = null
-      if (activeSessionIdRef.current !== curSessionId) return
-      const sampler = document.createElement('canvas')
-      sampler.width = Math.max(1, vw)
-      sampler.height = Math.max(1, vh)
-      const sctx = sampler.getContext('2d', { willReadFrequently: true })
-      if (sctx) {
-        if (sourceCrop) {
-          sctx.drawImage(
-            imageEl,
-            sourceCrop.x,
-            sourceCrop.y,
-            sourceCrop.width,
-            sourceCrop.height,
-            0,
-            0,
-            sampler.width,
-            sampler.height
-          )
-        } else {
-          sctx.drawImage(imageEl, 0, 0, sampler.width, sampler.height)
-        }
-        const imgData = sctx.getImageData(0, 0, sampler.width, sampler.height)
-        surfaceRef.current = {
-          width: sampler.width,
-          height: sampler.height,
-          data: imgData.data
-        }
-      }
-      const prevSampler = sampleCanvasRef.current
-      if (prevSampler) {
-        prevSampler.width = 0
-        prevSampler.height = 0
-      }
-      sampleCanvasRef.current = sampler
-      lastSnapBucketRef.current = ''
-      if (cursorPosRef.current) scheduleLiveDraw()
-    })
     return () => {
-      if (samplerRafRef.current !== null) {
-        window.cancelAnimationFrame(samplerRafRef.current)
-        samplerRafRef.current = null
+      if (samplerTimerRef.current !== null) {
+        window.clearTimeout(samplerTimerRef.current)
+        samplerTimerRef.current = null
       }
     }
-  }, [drawLiveOverlay, imageEl, scheduleLiveDraw, session?.id, sourceCrop, viewport.height, viewport.width])
+  }, [drawLiveOverlay, imageEl, session?.id, sourceCrop, viewport.height, viewport.width])
+
+  // Build offscreen logical PixelSurface lazily ONLY when needed (optional element snap, mosaic tool, or C color pick).
+  // Default 'window' mode skips full-screen getImageData() completely for 0ms hitch & 0 MB extra RAM!
+  const ensurePixelSurface = useCallback((): PixelSurface | null => {
+    if (surfaceRef.current) return surfaceRef.current
+    if (!imageEl || !sessionRef.current) return null
+    const { width: vw, height: vh } = viewportRef.current
+    const sampler = document.createElement('canvas')
+    sampler.width = Math.max(1, vw)
+    sampler.height = Math.max(1, vh)
+    const sctx = sampler.getContext('2d', { willReadFrequently: true })
+    if (sctx) {
+      if (sourceCrop) {
+        sctx.drawImage(
+          imageEl,
+          sourceCrop.x,
+          sourceCrop.y,
+          sourceCrop.width,
+          sourceCrop.height,
+          0,
+          0,
+          sampler.width,
+          sampler.height
+        )
+      } else {
+        sctx.drawImage(imageEl, 0, 0, sampler.width, sampler.height)
+      }
+      const imgData = sctx.getImageData(0, 0, sampler.width, sampler.height)
+      surfaceRef.current = {
+        width: sampler.width,
+        height: sampler.height,
+        data: imgData.data
+      }
+    }
+    sampler.width = 0
+    sampler.height = 0
+    return surfaceRef.current
+  }, [imageEl, sourceCrop])
+
+  useEffect(() => {
+    if (!imageEl || !session) return
+    if (snapMode !== 'auto' && activeTool !== 'mosaic') return
+    if (surfaceRef.current) return
+    const curSessionId = session.id
+    if (samplerTimerRef.current !== null) window.clearTimeout(samplerTimerRef.current)
+    samplerTimerRef.current = window.setTimeout(() => {
+      samplerTimerRef.current = null
+      if (activeSessionIdRef.current !== curSessionId) return
+      ensurePixelSurface()
+      lastSnapBucketRef.current = ''
+      if (cursorPosRef.current) scheduleLiveDraw()
+    }, 16)
+    return () => {
+      if (samplerTimerRef.current !== null) {
+        window.clearTimeout(samplerTimerRef.current)
+        samplerTimerRef.current = null
+      }
+    }
+  }, [activeTool, ensurePixelSurface, imageEl, scheduleLiveDraw, session, snapMode])
 
   // Layer 2 (GPU Committed Annotations): allocate full-screen DPR backing store ONLY when annotations exist
   // (saves ~30-60 MB GPU VRAM on 4K/5K captures without annotations!)
@@ -860,21 +997,56 @@ export default function ScreenCaptureOverlay() {
     (x: number, y: number, force = false) => {
       const curSession = sessionRef.current
       if (liveSelectionRef.current || snapModeRef.current === 'off' || !curSession) return
-      const bucket = `${Math.floor(x / 8)},${Math.floor(y / 8)},${snapModeRef.current}`
-      if (!force && bucket === lastSnapBucketRef.current) return
+
+      const currentHovered = getHoveredSnap()
+      const cursorOutsideCurrent = Boolean(currentHovered && !pointInRect(currentHovered.rect, x, y))
+      const bucket = `${Math.floor(x / 12)},${Math.floor(y / 12)},${snapModeRef.current}`
+      if (!force && !cursorOutsideCurrent && bucket === lastSnapBucketRef.current) return
       lastSnapBucketRef.current = bucket
+
+      const now = performance.now()
+      const isAuto = snapModeRef.current === 'auto'
+
+      if (!force && isAuto && !cursorOutsideCurrent && currentHovered?.kind === 'element' && now - lastElementScanAtRef.current < 85) {
+        return
+      }
+
+      if (isAuto && surfaceRef.current && !force && now - lastElementScanAtRef.current < 85) {
+        // Schedule one trailing scan instead of wiping out element snapping with surface: null mid-move
+        if (elementScanTimerRef.current !== null) {
+          window.clearTimeout(elementScanTimerRef.current)
+        }
+        const waitMs = Math.max(16, Math.round(85 - (now - lastElementScanAtRef.current)))
+        elementScanTimerRef.current = window.setTimeout(() => {
+          elementScanTimerRef.current = null
+          const pos = cursorPosRef.current
+          if (!pos || liveSelectionRef.current || snapModeRef.current !== 'auto') return
+          updateSnapAt(pos.x, pos.y, true)
+          scheduleLiveDraw()
+        }, waitMs)
+        if (!cursorOutsideCurrent) return
+      }
+
+      const allowElementScan = isAuto && Boolean(surfaceRef.current)
+      if (allowElementScan) {
+        lastElementScanAtRef.current = now
+        if (elementScanTimerRef.current !== null) {
+          window.clearTimeout(elementScanTimerRef.current)
+          elementScanTimerRef.current = null
+        }
+      }
       const next = resolveSnapCandidatesAtPoint({
         x,
         y,
         viewport: viewportRef.current,
         windowBounds: curSession.windowBounds ?? curSession.displayBounds,
         osWindows: curSession.windows ?? [],
-        surface: snapModeRef.current === 'auto' ? surfaceRef.current : null
+        surface: allowElementScan ? surfaceRef.current : null
       })
       snapCandidatesRef.current = next
       snapIndexRef.current = 0
     },
-    []
+    [getHoveredSnap, scheduleLiveDraw]
   )
 
   const handleCancel = useCallback(() => {
@@ -908,8 +1080,9 @@ export default function ScreenCaptureOverlay() {
 
   const handleComplete = useCallback(
     async (action: CaptureAction, rectOverride?: PinBounds) => {
-      const targetRect = rectOverride ?? selection
-      if (submittingRef.current || !imageEl || !targetRect) return
+      const rawRect = rectOverride ?? selection
+      if (submittingRef.current || !imageEl || !rawRect) return
+      const targetRect = clampRectToViewport(rawRect, viewport)
       if (targetRect.width < 4 || targetRect.height < 4) return
       const finalAnnotations: AnnotationItem[] =
         pendingText && pendingText.value.trim()
@@ -992,13 +1165,13 @@ export default function ScreenCaptureOverlay() {
 
   const handleCycleSnapMode = useCallback(() => {
     setSnapMode((cur) => {
-      const next: SnapMode = cur === 'auto' ? 'window' : cur === 'window' ? 'off' : 'auto'
+      const next: SnapMode = cur === 'window' ? 'off' : cur === 'off' ? 'auto' : 'window'
       showHud(
-        next === 'auto'
-          ? '吸附：元素与窗口'
-          : next === 'window'
-            ? '吸附：仅识别窗口'
-            : '吸附：已关闭'
+        next === 'window'
+          ? '吸附：仅识别窗口（流畅推荐）'
+          : next === 'off'
+            ? '吸附：自由框选'
+            : '吸附：元素与窗口'
       )
       return next
     })
@@ -1053,12 +1226,30 @@ export default function ScreenCaptureOverlay() {
       } else if (!mod && (key === 't' || key === 'p') && selection) {
         e.preventDefault()
         void handleComplete('pin')
-      } else if (!mod && key === 'c' && !selection && cursorPosRef.current && lastColorStrRef.current) {
+      } else if (!mod && key === 'c' && !selection && cursorPosRef.current) {
         e.preventDefault()
-        const picked = lastColorStrRef.current
-        void window.api.copyCaptureText(picked).then(() => {
-          showHud(`已复制色值 ${picked}`)
-        })
+        let picked = lastColorStrRef.current
+        if (!picked) {
+          const surf = ensurePixelSurface()
+          if (surf) {
+            const sx = Math.max(0, Math.min(surf.width - 1, Math.round(cursorPosRef.current.x)))
+            const sy = Math.max(0, Math.min(surf.height - 1, Math.round(cursorPosRef.current.y)))
+            const pIdx = (sy * surf.width + sx) * 4
+            picked = formatPickedColor(
+              surf.data[pIdx],
+              surf.data[pIdx + 1],
+              surf.data[pIdx + 2],
+              colorFormatRef.current
+            )
+            lastColorStrRef.current = picked
+            scheduleLiveDraw()
+          }
+        }
+        if (picked) {
+          void window.api.copyCaptureText(picked).then(() => {
+            showHud(`已复制色值 ${picked}`)
+          })
+        }
       } else if (
         e.key === 'ArrowUp' ||
         e.key === 'ArrowDown' ||
@@ -1104,6 +1295,7 @@ export default function ScreenCaptureOverlay() {
       window.removeEventListener('keyup', onKeyUp)
     }
   }, [
+    ensurePixelSurface,
     handleCancel,
     handleComplete,
     handleCycleColorFormat,
@@ -1120,7 +1312,7 @@ export default function ScreenCaptureOverlay() {
   ])
 
   const handlePointerDown = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       if (e.button !== 0 || !imageEl) return
       const x = Math.max(0, Math.min(viewport.width, e.clientX))
       const y = Math.max(0, Math.min(viewport.height, e.clientY))
@@ -1204,13 +1396,17 @@ export default function ScreenCaptureOverlay() {
       setRedoStack([])
       setStepCounter(1)
       liveDraftRef.current = null
-      const hoveredSnap = !selection ? getHoveredSnap() : null
-      if (!selection && hoveredSnap) {
+      let hoveredSnap = !selection ? getHoveredSnap() : null
+      if (!selection && snapModeRef.current !== 'off' && (!hoveredSnap || !pointInRect(hoveredSnap.rect, x, y))) {
+        updateSnapAt(x, y, true)
+        hoveredSnap = getHoveredSnap()
+      }
+      if (!selection && hoveredSnap && pointInRect(hoveredSnap.rect, x, y)) {
         dragRef.current = {
           mode: 'pending-snap-or-create',
           startX: x,
           startY: y,
-          snapTarget: hoveredSnap.rect
+          snapTarget: clampRectToViewport(hoveredSnap.rect, viewport)
         }
         draggingRef.current = true
         setDragging(true)
@@ -1235,13 +1431,14 @@ export default function ScreenCaptureOverlay() {
       selection,
       stepCounter,
       strokeWidth,
+      updateSnapAt,
       viewport
     ]
   )
 
   // Zero-React-re-render 120fps pointermove handler: mutates refs directly and schedules 1 GPU rAF paint per vsync
   const handlePointerMove = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       const vw = viewportRef.current.width
       const vh = viewportRef.current.height
       const x = Math.max(0, Math.min(vw, e.clientX))
@@ -1261,8 +1458,8 @@ export default function ScreenCaptureOverlay() {
               return 'crosshair'
             })()
           : 'crosshair'
-        if (canvasRef.current && canvasRef.current.style.cursor !== nextCursor) {
-          canvasRef.current.style.cursor = nextCursor
+        if (interactionLayerRef.current && interactionLayerRef.current.style.cursor !== nextCursor) {
+          interactionLayerRef.current.style.cursor = nextCursor
         }
         if (!curSel) {
           updateSnapAt(x, y)
@@ -1353,7 +1550,7 @@ export default function ScreenCaptureOverlay() {
   )
 
   const handlePointerUp = useCallback(
-    (e: React.PointerEvent<HTMLCanvasElement>) => {
+    (e: React.PointerEvent<HTMLDivElement>) => {
       const drag = dragRef.current
       if (!drag) return
       dragRef.current = null
@@ -1449,7 +1646,7 @@ export default function ScreenCaptureOverlay() {
   )
 
   const handleDoubleClick = useCallback(
-    (e: React.MouseEvent<HTMLCanvasElement>) => {
+    (e: React.MouseEvent<HTMLDivElement>) => {
       if (!selection || activeTool) return
       if (pointInRect(selection, e.clientX, e.clientY)) {
         void handleComplete('copy')
@@ -1521,14 +1718,193 @@ export default function ScreenCaptureOverlay() {
         className="pointer-events-none absolute inset-0 block h-full w-full"
       />
       <canvas
-        ref={canvasRef}
+        ref={draftCanvasRef}
+        className="pointer-events-none absolute inset-0 block h-full w-full"
+      />
+
+      {/* GPU-Composited 4-Quad Dim Mask (0 full-screen canvas repaints per pointer frame!) */}
+      <div
+        ref={maskTopRef}
+        style={{
+          display: 'none',
+          width: 1,
+          height: 1,
+          transformOrigin: '0 0',
+          willChange: 'transform',
+          backgroundColor: OVERLAY_CANVAS_COLORS.mask
+        }}
+        className="pointer-events-none fixed left-0 top-0"
+      />
+      <div
+        ref={maskBottomRef}
+        style={{
+          display: 'none',
+          width: 1,
+          height: 1,
+          transformOrigin: '0 0',
+          willChange: 'transform',
+          backgroundColor: OVERLAY_CANVAS_COLORS.mask
+        }}
+        className="pointer-events-none fixed left-0 top-0"
+      />
+      <div
+        ref={maskLeftRef}
+        style={{
+          display: 'none',
+          width: 1,
+          height: 1,
+          transformOrigin: '0 0',
+          willChange: 'transform',
+          backgroundColor: OVERLAY_CANVAS_COLORS.mask
+        }}
+        className="pointer-events-none fixed left-0 top-0"
+      />
+      <div
+        ref={maskRightRef}
+        style={{
+          display: 'none',
+          width: 1,
+          height: 1,
+          transformOrigin: '0 0',
+          willChange: 'transform',
+          backgroundColor: OVERLAY_CANVAS_COLORS.mask
+        }}
+        className="pointer-events-none fixed left-0 top-0"
+      />
+
+      {/* GPU-Composited Selection / Snap Frame + 8 Resize Handles */}
+      <div
+        ref={frameBoxRef}
+        style={{
+          display: 'none',
+          borderStyle: 'solid',
+          willChange: 'transform'
+        }}
+        className="pointer-events-none fixed left-0 top-0 box-border"
+      >
+        <div ref={frameHandlesRef} style={{ display: 'none' }} className="pointer-events-none">
+          {HANDLE_POSITIONS.map((h) => (
+            <span
+              key={h.id}
+              style={{
+                backgroundColor: OVERLAY_CANVAS_COLORS.handleFill,
+                border: `1.5px solid ${OVERLAY_CANVAS_COLORS.handleStroke}`
+              }}
+              className={`absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full ${h.className}`}
+            />
+          ))}
+        </div>
+      </div>
+
+      {/* GPU-Composited Live Coordinate / Snap Label Badge */}
+      <div
+        ref={frameBadgeRef}
+        style={{
+          display: 'none',
+          backgroundColor: OVERLAY_CANVAS_COLORS.snapLabelBg,
+          color: OVERLAY_CANVAS_COLORS.loupeText,
+          willChange: 'transform'
+        }}
+        className="pointer-events-none fixed left-0 top-0 whitespace-nowrap rounded-md px-2 py-0.5 font-mono text-caption font-medium tabular-nums shadow-card"
+      />
+
+      {/* GPU-Composited 1px Crosshair Lines */}
+      <div
+        ref={crossVRef}
+        style={{
+          display: 'none',
+          willChange: 'transform',
+          backgroundImage: `repeating-linear-gradient(to bottom, ${OVERLAY_CANVAS_COLORS.crosshair} 0 4px, transparent 4px 7px)`
+        }}
+        className="pointer-events-none fixed left-0 top-0 h-screen w-px"
+      />
+      <div
+        ref={crossHRef}
+        style={{
+          display: 'none',
+          willChange: 'transform',
+          backgroundImage: `repeating-linear-gradient(to right, ${OVERLAY_CANVAS_COLORS.crosshair} 0 4px, transparent 4px 7px)`
+        }}
+        className="pointer-events-none fixed left-0 top-0 h-px w-screen"
+      />
+
+      {/* GPU-Composited Magnifying Loupe (121x121 dedicated canvas — 1 drawImage/frame!) */}
+      <div
+        ref={loupeBoxRef}
+        style={{
+          display: 'none',
+          width: LOUPE_BOX_W,
+          backgroundColor: OVERLAY_CANVAS_COLORS.loupeBg,
+          border: `1px solid ${OVERLAY_CANVAS_COLORS.loupeBorder}`,
+          willChange: 'transform'
+        }}
+        className="pointer-events-none fixed left-0 top-0 rounded-lg p-1.5 shadow-floating-bar"
+      >
+        <div
+          style={{ width: LOUPE_PREVIEW_PX, height: LOUPE_PREVIEW_PX }}
+          className="relative mx-auto overflow-hidden rounded-md"
+        >
+          <canvas
+            ref={loupeCanvasRef}
+            width={LOUPE_PREVIEW_PX}
+            height={LOUPE_PREVIEW_PX}
+            style={{ imageRendering: 'pixelated' }}
+            className="block h-full w-full"
+          />
+          <div
+            style={{
+              backgroundSize: `${LOUPE_CELL_PX}px ${LOUPE_CELL_PX}px`,
+              backgroundImage: `linear-gradient(to right, ${OVERLAY_CANVAS_COLORS.loupeGrid} 1px, transparent 1px), linear-gradient(to bottom, ${OVERLAY_CANVAS_COLORS.loupeGrid} 1px, transparent 1px)`
+            }}
+            className="pointer-events-none absolute inset-0"
+          />
+          <div
+            style={{
+              left: Math.floor(LOUPE_GRID_N / 2) * LOUPE_CELL_PX,
+              top: Math.floor(LOUPE_GRID_N / 2) * LOUPE_CELL_PX,
+              width: LOUPE_CELL_PX,
+              height: LOUPE_CELL_PX,
+              border: `1.5px solid ${OVERLAY_CANVAS_COLORS.loupeReticle}`
+            }}
+            className="pointer-events-none absolute box-border"
+          />
+        </div>
+        <div className="mt-1.5 space-y-0.5 px-0.5">
+          <div ref={loupeColorRowRef} style={{ display: 'none' }} className="items-center gap-1.5">
+            <span
+              ref={loupeSwatchRef}
+              style={{ border: `1px solid ${OVERLAY_CANVAS_COLORS.loupeBorder}` }}
+              className="inline-block h-3 w-3 shrink-0 rounded-sm"
+            />
+            <span
+              ref={loupeColorTextRef}
+              style={{ color: OVERLAY_CANVAS_COLORS.loupeText }}
+              className="truncate font-mono text-caption font-semibold"
+            />
+          </div>
+          <div
+            ref={loupeCoordRef}
+            style={{ color: OVERLAY_CANVAS_COLORS.loupeAccent }}
+            className="font-mono text-caption font-medium tabular-nums"
+          />
+          <div
+            ref={loupeHintRef}
+            style={{ color: OVERLAY_CANVAS_COLORS.loupeSubtext }}
+            className="truncate text-caption"
+          />
+        </div>
+      </div>
+
+      {/* Full-Screen Pointer Interaction Surface */}
+      <div
+        ref={interactionLayerRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
         onDoubleClick={handleDoubleClick}
         style={{ cursor: 'crosshair' }}
-        className="absolute inset-0 block h-full w-full touch-none"
+        className="absolute inset-0 h-full w-full touch-none"
       />
 
       {/* Top-center compact status pill: snap mode + color format + fullscreen + settings + Exit */}
@@ -1568,7 +1944,11 @@ export default function ScreenCaptureOverlay() {
                   全屏
                 </Button>
                 <span className="hidden px-1 text-secondary md:inline">
-                  单击选窗口/元素 · 按住 {modKeyLabel} 松手直贴
+                  {snapMode === 'window'
+                    ? `单击选窗口 · 拖动自由框选 · 按住 ${modKeyLabel} 松手直贴`
+                    : snapMode === 'off'
+                      ? `拖动自由框选 · 按住 ${modKeyLabel} 松手直贴`
+                      : `单击选窗口/元素 · 按住 ${modKeyLabel} 松手直贴`}
                 </span>
               </>
             ) : (

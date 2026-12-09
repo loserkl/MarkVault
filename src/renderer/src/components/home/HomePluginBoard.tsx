@@ -114,26 +114,33 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   }
 
   return <section className="mv-home-plugins" aria-label="插件工作台">
-    <div className="mv-home-plugins-heading">
-      <h2 className="mv-home-plugins-title"><Puzzle size={20} strokeWidth={1.75} aria-hidden="true" /> 插件工作台</h2>
+    <div className="mv-home-plugins-top">
+      <div className="mv-home-plugins-brand">
+        <span className="mv-home-plugins-badge" aria-hidden="true">
+          <Puzzle size={16} strokeWidth={1.75} />
+        </span>
+        <div className="min-w-0">
+          <h2 className="mv-home-plugins-title">插件工作台</h2>
+        </div>
+      </div>
+      <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
+        <SearchField id={searchId} value={query} aria-label="搜索插件"
+          aria-controls={hasResults ? resultsId : undefined} aria-describedby={`${searchId}-hint`}
+          placeholder="搜索插件，回车直达…" autoComplete="off" spellCheck={false} maxLength={100}
+          onValueChange={value => { setQuery(value); setPage(0) }} onKeyDown={searchKeys} />
+        <p id={`${searchId}-hint`} className="sr-only">按向下键浏览，搜索后按回车打开第一项。</p>
+        {hasResults && <span className="mv-home-plugin-search-keys" aria-hidden="true">
+          <Kbd keys={canOpenFromSearch ? 'Enter' : '↓'} />
+        </span>}
+      </div>
       <div className="mv-home-plugin-actions">
-        <Button variant="plain" size="md" icon={<BookOpen size={15} strokeWidth={1.75} />} onClick={onOpenGuide}>
-          操作指引
+        <Button variant="plain" size="sm" icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
+          指引
         </Button>
-        <Button variant="secondary" size="md" onClick={onOpenPluginCenter}>
-          插件中心 <ArrowUpRight size={14} strokeWidth={1.75} aria-hidden="true" />
+        <Button variant="secondary" size="sm" onClick={onOpenPluginCenter}>
+          插件中心 <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </div>
-    </div>
-    <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
-      <SearchField id={searchId} value={query} aria-label="搜索插件"
-        aria-controls={hasResults ? resultsId : undefined} aria-describedby={`${searchId}-hint`}
-        placeholder="搜索插件…" autoComplete="off" spellCheck={false} maxLength={100}
-        onValueChange={value => { setQuery(value); setPage(0) }} onKeyDown={searchKeys} />
-      <p id={`${searchId}-hint`} className="sr-only">按向下键浏览，搜索后按回车打开第一项。</p>
-      {hasResults && <span className="mv-home-plugin-search-keys" aria-hidden="true">
-        <Kbd keys={canOpenFromSearch ? 'Enter' : '↓'} />
-      </span>}
     </div>
     <div className="mv-home-plugins-controls">
       <div className="mv-home-plugins-categories" role="group" aria-label="插件分类">
@@ -144,7 +151,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           </button>
         ))}
       </div>
-      {!loading && <output className="mv-home-plugin-count" aria-live="polite">{filtered.length} 个插件</output>}
+      {!loading && <output className="mv-home-plugin-count" aria-live="polite">{filtered.length} 个可用工具</output>}
     </div>
     {loading ? (
       showSkeleton ? (
@@ -170,6 +177,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
               <span className="mv-home-plugin-name">{manifest.name}</span>
               <span className="mv-home-plugin-description">{manifest.description}</span>
             </span>
+            <ArrowUpRight size={13} strokeWidth={1.75} className="mv-home-plugin-launch" aria-hidden="true" />
             {pinned && <Pin size={11} className="mv-home-plugin-pin" aria-hidden="true" />}
           </button>
         })}

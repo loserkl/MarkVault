@@ -48,6 +48,11 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
   const ratioRef = useRef(ratio)
   ratioRef.current = ratio
 
+  // Reload ratio cleanly whenever storageKey / layout direction switches (e.g., ApiClient H⇄V or SQL modes)
+  useEffect(() => {
+    setRatio(readStoredRatio(storageKey, defaultRatio, minRatio, maxRatio))
+  }, [storageKey, defaultRatio, minRatio, maxRatio])
+
   const persistRatio = useCallback(
     (next: number) => {
       if (!storageKey) return
@@ -64,7 +69,9 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
     if (!dragging) return
     let rafId = 0
     const prevCursor = document.body.style.cursor
+    const prevUserSelect = document.body.style.userSelect
     document.body.style.cursor = direction === 'horizontal' ? 'col-resize' : 'row-resize'
+    document.body.style.userSelect = 'none'
 
     const onMove = (e: MouseEvent) => {
       const box = containerRef.current?.getBoundingClientRect()
@@ -91,11 +98,14 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
 
     window.addEventListener('mousemove', onMove)
     window.addEventListener('mouseup', onUp)
+    window.addEventListener('blur', onUp)
     return () => {
       if (rafId) cancelAnimationFrame(rafId)
       document.body.style.cursor = prevCursor
+      document.body.style.userSelect = prevUserSelect
       window.removeEventListener('mousemove', onMove)
       window.removeEventListener('mouseup', onUp)
+      window.removeEventListener('blur', onUp)
     }
   }, [dragging, direction, minRatio, maxRatio, persistRatio])
 
@@ -130,21 +140,40 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
         </div>
       )}
 
+      {dragging && (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-0 z-modal ${isHorizontal ? 'cursor-col-resize' : 'cursor-row-resize'}`}
+        />
+      )}
       {mode === 'split' && (
         <div
           role="separator"
+          tabIndex={0}
           aria-orientation={isHorizontal ? 'vertical' : 'horizontal'}
-          aria-label="拖拽调整面板比例（双击重置）"
+          aria-valuenow={Math.round(ratio)}
+          aria-valuemin={minRatio}
+          aria-valuemax={maxRatio}
+          aria-label="拖拽或用方向键调整面板比例（双击重置）"
           title="拖拽调整比例，双击重置"
           onMouseDown={(e) => {
             e.preventDefault()
             setDragging(true)
           }}
+          onKeyDown={(e) => {
+            const dec = isHorizontal ? e.key === 'ArrowLeft' : e.key === 'ArrowUp'
+            const inc = isHorizontal ? e.key === 'ArrowRight' : e.key === 'ArrowDown'
+            if (!dec && !inc) return
+            e.preventDefault()
+            const next = Math.max(minRatio, Math.min(maxRatio, ratioRef.current + (inc ? 3 : -3)))
+            setRatio(next)
+            persistRatio(next)
+          }}
           onDoubleClick={resetRatio}
-          className={`group shrink-0 relative z-10 flex items-center justify-center transition-colors duration-[var(--mv-dur-fast)] ${
+          className={`mv-keyboard-focus group shrink-0 relative z-10 flex items-center justify-center transition-colors duration-[var(--mv-dur-fast)] ${
             isHorizontal
-              ? 'w-[7px] -mx-[3px] cursor-col-resize'
-              : 'h-[7px] -my-[3px] cursor-row-resize'
+              ? 'w-[11px] -mx-[5px] cursor-col-resize'
+              : 'h-[11px] -my-[5px] cursor-row-resize'
           }`}
         >
           <span
@@ -156,7 +185,7 @@ export const SplitPane: React.FC<SplitPaneProps> = ({
             aria-hidden="true"
             className={`absolute rounded-full transition-opacity duration-[var(--mv-dur-fast)] ${
               isHorizontal ? 'w-1 h-8' : 'h-1 w-8'
-            } ${dragging ? 'bg-accent opacity-90' : 'bg-accent/60 opacity-0 group-hover:opacity-100'}`}
+            } ${dragging ? 'bg-accent opacity-90' : 'bg-separator-strong/80 group-hover:bg-accent/80 opacity-40 group-hover:opacity-100'}`}
           />
         </div>
       )}
