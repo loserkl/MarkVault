@@ -249,7 +249,15 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
     'builtin.data-compare': 'json',
     'builtin.cron-tool': 'text',
     'builtin.command-library': 'text',
-    'builtin.document-diff': 'diff'
+    'builtin.document-diff': 'diff',
+    'builtin.password-crypto': 'text',
+    'builtin.color-studio': 'css',
+    'builtin.text-studio': 'text',
+    'builtin.calc-converter': 'text',
+    'builtin.code-gen': 'java',
+    'builtin.image-studio': 'text',
+    'builtin.regex-lab': 'text',
+    'builtin.net-url-studio': 'text'
   }
   const language = languageOverride === '' ? '' : (languageOverride ?? languages[pluginId])
   if (!language) return text

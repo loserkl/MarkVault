@@ -3,7 +3,7 @@
  * 作者：Mr. Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -104,6 +104,12 @@ export const api = {
     closeWindow = false
   ): Promise<boolean> =>
     ipcRenderer.invoke('clipboard-history:copy-item', id, overrideText, closeWindow),
+  pasteClipboardHistoryItem: (
+    id: string,
+    overrideText?: string,
+    options?: { closeWindow?: boolean; autoPaste?: boolean }
+  ): Promise<ClipboardPasteResult> =>
+    ipcRenderer.invoke('clipboard-history:paste-item', id, overrideText, options),
   onClipboardHistoryChanged: (callback: (state: BackgroundClipboardState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: BackgroundClipboardState) => callback(state)
     ipcRenderer.on('clipboard-history:changed', handler)

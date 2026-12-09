@@ -46,7 +46,15 @@ const WORKBENCH_COMPONENTS = {
   'builtin.data-converter': React.lazy(() => import('./workbench/DataConverterTool')),
   'builtin.data-compare': React.lazy(() => import('./workbench/DataCompareTool')),
   'builtin.cron-tool': React.lazy(() => import('./workbench/CronTool')),
-  'builtin.document-diff': React.lazy(() => import('./workbench/DocumentDiffTool'))
+  'builtin.document-diff': React.lazy(() => import('./workbench/DocumentDiffTool')),
+  'builtin.password-crypto': React.lazy(() => import('./workbench/PasswordCryptoTool')),
+  'builtin.color-studio': React.lazy(() => import('./workbench/ColorStudioTool')),
+  'builtin.text-studio': React.lazy(() => import('./workbench/TextStudioTool')),
+  'builtin.calc-converter': React.lazy(() => import('./workbench/CalcConverterTool')),
+  'builtin.code-gen': React.lazy(() => import('./workbench/CodeGenTool')),
+  'builtin.image-studio': React.lazy(() => import('./workbench/ImageStudioTool')),
+  'builtin.regex-lab': React.lazy(() => import('./workbench/RegexLabTool')),
+  'builtin.net-url-studio': React.lazy(() => import('./workbench/NetUrlStudioTool'))
 }
 const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
 

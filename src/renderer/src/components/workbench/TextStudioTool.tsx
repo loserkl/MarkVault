@@ -1,0 +1,245 @@
+import React, { useMemo, useState } from 'react'
+import { RotateCcw, Sparkles, Wand2 } from 'lucide-react'
+import { Button, SegmentedControl, TextField } from '../../ui'
+import {
+  analyzeTextStats,
+  applyTextBatchOp,
+  wrapEachTextLine,
+  type TextBatchOp
+} from '../../utils/workbenchExtras'
+import { SplitPane } from './SplitPane'
+import {
+  PaneHeader,
+  TextResultActions,
+  WorkbenchLayout,
+  workbenchFlushEditorClass,
+  type WorkbenchToolProps
+} from './WorkbenchLayout'
+
+type OpGroup = 'clean' | 'case' | 'extract' | 'replace'
+
+const SAMPLE_TEXT = `  order_no
+user_id
+  order_no
+create_time
+SKU-1002
+SKU-10010
+SKU-1003
+联系邮箱 dev@markvault.app 或 ops@company.com
+测试地址 https://markvault.app/docs 和 IP 192.168.1.25
+中英文混排MarkVault支持2026离线处理`
+
+export default function TextStudioTool(tool: WorkbenchToolProps) {
+  const [text, setText] = useState(SAMPLE_TEXT)
+  const [history, setHistory] = useState<string[]>([])
+  const [group, setGroup] = useState<OpGroup>('clean')
+  const [prefix, setPrefix] = useState("'")
+  const [suffix, setSuffix] = useState("',")
+  const [findStr, setFindStr] = useState('')
+  const [replaceStr, setReplaceStr] = useState('')
+  const [useRegex, setUseRegex] = useState(false)
+  const [error, setError] = useState('')
+
+  const stats = useMemo(() => analyzeTextStats(text), [text])
+
+  const commit = (next: string, label: string) => {
+    setError('')
+    setHistory((h) => [...h.slice(-24), text])
+    setText(next)
+    tool.onToast(`已执行：${label}`, 'info')
+  }
+
+  const runOp = (op: TextBatchOp, label: string) => {
+    commit(applyTextBatchOp(text, op), label)
+  }
+
+  const runUndo = () => {
+    setHistory((prev) => {
+      if (prev.length === 0) return prev
+      const last = prev[prev.length - 1]
+      setText(last)
+      return prev.slice(0, -1)
+    })
+  }
+
+  const runReplace = () => {
+    if (!findStr) return
+    try {
+      const next = useRegex
+        ? text.replace(new RegExp(findStr, 'g'), replaceStr)
+        : text.split(findStr).join(replaceStr)
+      commit(next, '批量替换')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '正则表达式无效')
+    }
+  }
+
+  return (
+    <WorkbenchLayout
+      {...tool}
+      title="文本批处理"
+      subtitle="行去重、自然排序、命名风格转换、正则提取、前后缀包裹与字数词频分析"
+      icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      headerActions={
+        <SegmentedControl<OpGroup>
+          value={group}
+          onChange={setGroup}
+          options={[
+            { value: 'clean', label: '清洗排序' },
+            { value: 'case', label: '命名转换' },
+            { value: 'extract', label: '正则提取' },
+            { value: 'replace', label: '包裹/替换' }
+          ]}
+        />
+      }
+      toolbar={
+        <div className="w-full flex flex-wrap items-center gap-1.5">
+          {group === 'clean' && (
+            <>
+              <Button size="xs" variant="secondary" onClick={() => runOp('trim-lines', '首尾去空格')}>去首尾空格</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('remove-empty', '去除空行')}>去空行</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('dedupe', '行去重')}>行去重</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('duplicates-only', '仅留重复项')}>仅留重复项</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('sort-natural', '自然排序')}>自然排序</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('sort-desc', '倒序')}>倒序</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('number-lines', '加行号')}>加行号</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('md-bullets', '转列表')}>转 MD 列表</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('md-tasks', '转待办')}>转待办框</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('comma-to-lines', '逗号拆行')}>逗号→换行</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('lines-to-comma', '换行合逗号')}>换行→逗号</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('cjk-spacing', '中英加空格')}>中英加空格</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('full-to-half', '全角转半角')}>全角→半角</Button>
+            </>
+          )}
+          {group === 'case' && (
+            <>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-camel', 'camelCase')}>camelCase</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-pascal', 'PascalCase')}>PascalCase</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-snake', 'snake_case')}>snake_case</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-upper-snake', 'CONSTANT_CASE')}>CONSTANT_CASE</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-kebab', 'kebab-case')}>kebab-case</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-upper', '全大写')}>UPPER</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('case-lower', '全小写')}>lower</Button>
+            </>
+          )}
+          {group === 'extract' && (
+            <>
+              <Button size="xs" variant="secondary" onClick={() => runOp('extract-emails', '提取邮箱')}>提取邮箱</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('extract-urls', '提取链接')}>提取 URL</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('extract-ips', '提取 IPv4')}>提取 IPv4</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('extract-phones', '提取手机号')}>提取手机号</Button>
+              <Button size="xs" variant="secondary" onClick={() => runOp('extract-numbers', '提取数字')}>提取数字</Button>
+            </>
+          )}
+          {group === 'replace' && (
+            <div className="flex flex-wrap items-center gap-2 w-full">
+              <div className="flex items-center gap-1.5">
+                <TextField value={prefix} onChange={(e) => setPrefix(e.target.value)} placeholder="前缀" className="w-20 font-mono" />
+                <TextField value={suffix} onChange={(e) => setSuffix(e.target.value)} placeholder="后缀" className="w-20 font-mono" />
+                <Button size="xs" variant="secondary" onClick={() => commit(wrapEachTextLine(text, prefix, suffix), '每行包裹前后缀')}>
+                  每行包裹
+                </Button>
+              </div>
+              <div className="h-4 w-px bg-separator" />
+              <div className="flex items-center gap-1.5 flex-1 min-w-60">
+                <TextField value={findStr} onChange={(e) => setFindStr(e.target.value)} placeholder="查找文本或正则" className="font-mono" />
+                <TextField value={replaceStr} onChange={(e) => setReplaceStr(e.target.value)} placeholder="替换为" className="font-mono" />
+                <Button
+                  size="xs"
+                  variant={useRegex ? 'secondary' : 'plain'}
+                  onClick={() => setUseRegex((v) => !v)}
+                >
+                  .*
+                </Button>
+                <Button size="xs" variant="primary" disabled={!findStr} onClick={runReplace}>
+                  全部替换
+                </Button>
+              </div>
+            </div>
+          )}
+
+          <div className="ml-auto flex items-center gap-1">
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={history.length === 0}
+              icon={<RotateCcw className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={runUndo}
+            >
+              撤销 ({history.length})
+            </Button>
+            <Button
+              size="xs"
+              variant="plain"
+              icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => commit(SAMPLE_TEXT, '载入示例')}
+            >
+              示例
+            </Button>
+          </div>
+        </div>
+      }
+      statusBar={
+        <span>
+          {stats.lines} 行（非空 {stats.nonEmptyLines}）· {stats.chars} 字符 · {stats.words} 词 · {stats.bytes} B
+        </span>
+      }
+      actions={<TextResultActions text={text} title="文本批处理结果" tool={tool} language="text" disabled={!text} />}
+    >
+      {error && (
+        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
+          {error}
+        </div>
+      )}
+      <SplitPane
+        storageKey="mv:split:text-studio"
+        defaultRatio={72}
+        first={
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+            <PaneHeader title="工作区文本（支持连续叠加多步清洗）" badge={`${stats.lines} 行`} />
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="粘贴任意多行文本、字段名、日志或列表，点击上方工具一键清洗…"
+              className={workbenchFlushEditorClass}
+            />
+          </div>
+        }
+        second={
+          <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3.5 space-y-3 bg-sidebar/40">
+            <div className="text-caption font-semibold text-secondary">实时统计</div>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                ['总行数', stats.lines],
+                ['非空行', stats.nonEmptyLines],
+                ['字符数', stats.chars],
+                ['中文字符', stats.cjkChars],
+                ['词/字数', stats.words],
+                ['UTF-8 字节', stats.bytes]
+              ].map(([k, v]) => (
+                <div key={String(k)} className="rounded-lg border border-separator/70 bg-elevated/60 px-2.5 py-2">
+                  <div className="text-caption text-tertiary">{k}</div>
+                  <div className="font-mono text-body font-semibold text-primary tabular-nums">{v}</div>
+                </div>
+              ))}
+            </div>
+            {stats.topLines.length > 0 && (
+              <div className="space-y-1.5 pt-1">
+                <div className="text-caption font-semibold text-secondary">高频行 Top {stats.topLines.length}</div>
+                {stats.topLines.map((row, idx) => (
+                  <div
+                    key={`${idx}-${row.line}`}
+                    className="flex items-center justify-between gap-2 rounded-md border border-separator/60 bg-elevated/50 px-2.5 py-1.5 text-caption"
+                  >
+                    <span className="truncate font-mono text-primary">{row.line}</span>
+                    <span className="shrink-0 font-mono text-accent font-semibold tabular-nums">×{row.count}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        }
+      />
+    </WorkbenchLayout>
+  )
+}

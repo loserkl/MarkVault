@@ -50,3 +50,9 @@ export interface BackgroundClipboardState {
   monitoring: boolean
   items: BackgroundClipboardEntry[]
 }
+
+export interface ClipboardPasteResult {
+  ok: boolean
+  pasted: boolean
+  needsAccessibility?: boolean
+}

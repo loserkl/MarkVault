@@ -1,0 +1,310 @@
+import React, { useMemo, useState } from 'react'
+import { ArrowLeftRight, Check, Copy, Palette, Pipette } from 'lucide-react'
+import { Button, TextField } from '../../ui'
+import {
+  CURATED_COLOR_SWATCHES,
+  DEFAULT_BG_HEX,
+  DEFAULT_COLOR_HEX,
+  DEFAULT_GRADIENT_END_HEX,
+  formatColorAll,
+  generateColorHarmonies,
+  generateShadeScale,
+  parseColorInput,
+  rgbToHexColor,
+  wcagContrastRatio
+} from '../../utils/workbenchExtras'
+import { TextResultActions, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
+
+interface EyeDropperCtor {
+  new (): { open: () => Promise<{ sRGBHex: string }> }
+}
+
+export default function ColorStudioTool(tool: WorkbenchToolProps) {
+  const [inputText, setInputText] = useState(DEFAULT_COLOR_HEX)
+  const [rgb, setRgb] = useState(() => parseColorInput(DEFAULT_COLOR_HEX)!)
+  const [bgHex, setBgHex] = useState(DEFAULT_BG_HEX)
+  const [gradEndHex, setGradEndHex] = useState(DEFAULT_GRADIENT_END_HEX)
+  const [gradAngle, setGradAngle] = useState(135)
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const formats = useMemo(() => formatColorAll(rgb), [rgb])
+  const bgRgb = useMemo(() => parseColorInput(bgHex) ?? { r: 255, g: 255, b: 255 }, [bgHex])
+  const contrast = useMemo(() => wcagContrastRatio(rgb, bgRgb), [bgRgb, rgb])
+  const shades = useMemo(() => generateShadeScale(rgb), [rgb])
+  const harmonies = useMemo(() => generateColorHarmonies(rgb), [rgb])
+  const gradientCss = `background: linear-gradient(${gradAngle}deg, ${formats.hex} 0%, ${gradEndHex} 100%);`
+
+  const applyHexOrRaw = (raw: string) => {
+    setInputText(raw)
+    const parsed = parseColorInput(raw)
+    if (parsed) setRgb(parsed)
+  }
+
+  const copyValue = async (val: string, key: string) => {
+    try {
+      await navigator.clipboard.writeText(val)
+      setCopiedKey(key)
+      tool.onToast(`已复制 ${val}`, 'success')
+      window.setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1000)
+    } catch {
+      tool.onToast('复制失败', 'error')
+    }
+  }
+
+  const pickFromScreen = async () => {
+    const EyeDropperApi = (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper
+    if (!EyeDropperApi) {
+      tool.onToast('当前环境不支持屏幕滴管，可使用系统取色器或快捷键截图取色', 'info')
+      return
+    }
+    try {
+      const res = await new EyeDropperApi().open()
+      if (res?.sRGBHex) {
+        applyHexOrRaw(res.sRGBHex.toUpperCase())
+        tool.onToast(`已取色 ${res.sRGBHex.toUpperCase()}`, 'success')
+      }
+    } catch {
+      // user cancelled eyedropper
+    }
+  }
+
+  const exportCssVars = shades.map((s) => `  --color-${s.step}: ${s.hex};`).join('\n')
+
+  return (
+    <WorkbenchLayout
+      {...tool}
+      title="配色与取色板"
+      subtitle="HEX / RGB / HSL / HSB 互转 · 屏幕滴管 · WCAG 对比度 · 50–950 色阶与渐变"
+      icon={<Palette className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      statusBar={
+        <span>
+          当前 {formats.hex} · 对比度 {contrast}:1（{contrast >= 7 ? 'AAA 通过' : contrast >= 4.5 ? 'AA 正文通过' : contrast >= 3 ? 'AA 大字通过' : '对比度偏低'}）
+        </span>
+      }
+      actions={
+        <TextResultActions
+          text={`:root {\n${exportCssVars}\n}`}
+          title="CSS 色阶变量"
+          tool={tool}
+          language="css"
+          copyLabel="复制色阶 CSS"
+        />
+      }
+    >
+      <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
+        {/* Top Row: Live Picker + Format Conversions */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-5 rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
+            <div className="flex items-center gap-3">
+              <label className="relative h-14 w-14 shrink-0 rounded-xl border border-separator-strong overflow-hidden cursor-pointer shadow-card">
+                <input
+                  type="color"
+                  value={formats.hex}
+                  onChange={(e) => applyHexOrRaw(e.target.value.toUpperCase())}
+                  className="absolute inset-0 h-full w-full opacity-0 cursor-pointer"
+                  aria-label="选择颜色"
+                />
+                <span className="block h-full w-full" style={{ backgroundColor: formats.hex }} />
+              </label>
+              <div className="flex-1 min-w-0 space-y-1.5">
+                <TextField
+                  value={inputText}
+                  onChange={(e) => applyHexOrRaw(e.target.value)}
+                  placeholder={`输入 ${DEFAULT_COLOR_HEX} / rgb(...) / hsl(...)`}
+                  className="font-mono"
+                />
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    icon={<Pipette className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void pickFromScreen()}
+                  >
+                    屏幕滴管取色
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="plain"
+                    icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void copyValue(formats.hex, 'main-hex')}
+                  >
+                    复制 HEX
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              {CURATED_COLOR_SWATCHES.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  data-composite-row="true"
+                  title={`${sw.name} ${sw.hex}`}
+                  onClick={() => applyHexOrRaw(sw.hex)}
+                  style={{ backgroundColor: sw.hex }}
+                  className={`h-6 w-6 rounded-full border border-separator-strong cursor-pointer transition-transform ${
+                    formats.hex === sw.hex ? 'scale-110 ring-2 ring-accent ring-offset-1 ring-offset-window' : 'opacity-90 hover:opacity-100'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="lg:col-span-7 rounded-xl border border-separator/80 bg-elevated/60 p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-2 content-start">
+            {(
+              [
+                ['HEX', formats.hex],
+                ['RGB', formats.rgb],
+                ['HSL', formats.hsl],
+                ['HSB', formats.hsb],
+                ['CSS 变量', formats.cssVar]
+              ] as const
+            ).map(([label, val]) => (
+              <div
+                key={label}
+                data-composite-row
+                onClick={() => void copyValue(val, label)}
+                className="flex items-center justify-between gap-2 rounded-lg border border-separator/60 bg-window/70 hover:border-accent/60 px-2.5 py-2 cursor-pointer transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="text-caption text-tertiary">{label}</div>
+                  <div className="font-mono text-footnote text-primary truncate">{val}</div>
+                </div>
+                {copiedKey === label ? (
+                  <Check className="w-3.5 h-3.5 text-success shrink-0" strokeWidth={2} />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Shade Scale 50-950 */}
+        <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between">
+            <span className="text-footnote font-semibold text-primary">Tailwind 风格 50–950 色阶（点击即复制）</span>
+            <span className="text-caption text-tertiary">11 级明度阶梯</span>
+          </div>
+          <div className="grid grid-cols-11 gap-1.5">
+            {shades.map((s) => (
+              <button
+                key={s.step}
+                type="button"
+                data-composite-row="true"
+                onClick={() => void copyValue(s.hex, `shade-${s.step}`)}
+                className="flex flex-col items-center gap-1 group cursor-pointer"
+                title={`点击复制 ${s.step}: ${s.hex}`}
+              >
+                <span
+                  style={{ backgroundColor: s.hex }}
+                  className="w-full h-11 rounded-lg border border-separator/50 group-hover:scale-105 transition-transform"
+                />
+                <span className="font-mono text-caption text-secondary">{s.step}</span>
+                <span className="font-mono text-caption text-tertiary hidden xl:inline">{s.hex}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* WCAG Contrast + Gradient Studio */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-footnote font-semibold text-primary">WCAG 无障碍对比度检测</span>
+              <div className="flex items-center gap-1.5">
+                <label className="inline-flex items-center gap-1 text-caption text-secondary">
+                  <span>背景</span>
+                  <input
+                    type="color"
+                    value={rgbToHexColor(bgRgb)}
+                    onChange={(e) => setBgHex(e.target.value.toUpperCase())}
+                    className="h-6 w-6 rounded-sm border border-separator cursor-pointer"
+                  />
+                </label>
+                <Button
+                  size="xs"
+                  variant="plain"
+                  icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => {
+                    const prevFg = formats.hex
+                    applyHexOrRaw(rgbToHexColor(bgRgb))
+                    setBgHex(prevFg)
+                  }}
+                >
+                  互换
+                </Button>
+              </div>
+            </div>
+            <div
+              style={{ backgroundColor: rgbToHexColor(bgRgb), color: formats.hex }}
+              className="rounded-lg border border-separator/70 p-3.5 space-y-1"
+            >
+              <div className="text-heading font-semibold">Aa 标题大字示例 MarkVault</div>
+              <div className="text-footnote">正文可读性预览：清晰、克制、无障碍达标。</div>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-caption">
+              <span className="font-mono font-semibold text-primary">对比度 {contrast} : 1</span>
+              <span className={`px-2 py-0.5 rounded-full ${contrast >= 4.5 ? 'bg-success-soft text-success' : 'bg-danger-soft text-danger'}`}>
+                AA 正文 {contrast >= 4.5 ? '通过' : '未达标'}
+              </span>
+              <span className={`px-2 py-0.5 rounded-full ${contrast >= 7 ? 'bg-success-soft text-success' : 'bg-subtle text-secondary'}`}>
+                AAA {contrast >= 7 ? '通过' : '未达标'}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-footnote font-semibold text-primary">CSS 渐变与和谐配色</span>
+              <div className="flex items-center gap-2">
+                <input
+                  type="range"
+                  min={0}
+                  max={360}
+                  value={gradAngle}
+                  onChange={(e) => setGradAngle(Number(e.target.value))}
+                  className="w-20 accent-accent"
+                />
+                <span className="font-mono text-caption text-secondary w-9">{gradAngle}°</span>
+                <input
+                  type="color"
+                  value={gradEndHex}
+                  onChange={(e) => setGradEndHex(e.target.value.toUpperCase())}
+                  className="h-6 w-6 rounded-sm border border-separator cursor-pointer"
+                />
+              </div>
+            </div>
+            <div
+              style={{ backgroundImage: `linear-gradient(${gradAngle}deg, ${formats.hex} 0%, ${gradEndHex} 100%)` }}
+              onClick={() => void copyValue(gradientCss, 'grad-css')}
+              title="点击复制 CSS 渐变代码"
+              className="h-14 rounded-lg border border-separator/60 cursor-pointer"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              {harmonies.map((h) => (
+                <div key={h.label} className="flex items-center justify-between rounded-lg bg-window/70 border border-separator/50 px-2.5 py-1.5">
+                  <span className="text-caption text-secondary">{h.label}</span>
+                  <div className="flex items-center gap-1">
+                    {h.colors.map((c, idx) => (
+                      <button
+                        key={`${h.label}-${idx}`}
+                        type="button"
+                        data-composite-row="true"
+                        title={`点击复制 ${c}`}
+                        onClick={() => void copyValue(c, `${h.label}-${idx}`)}
+                        style={{ backgroundColor: c }}
+                        className="h-4 w-4 rounded-full border border-separator-strong cursor-pointer"
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </WorkbenchLayout>
+  )
+}

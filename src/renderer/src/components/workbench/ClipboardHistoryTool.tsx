@@ -47,7 +47,12 @@ type FilterMode = 'all' | 'pinned' | 'text' | 'image' | 'url' | 'color' | 'json'
 type ViewStyle = 'winv' | 'split'
 
 const AUTO_CLOSE_KEY = 'mv:clipboard:autoCloseOnCopy'
+const AUTO_PASTE_KEY = 'mv:clipboard:autoPasteOnCopy'
 const VIEW_STYLE_KEY = 'mv:clipboard:viewStyle'
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform || navigator.userAgent)
+const PASTE_HOTKEY_LABEL = IS_MAC ? '⌘V' : 'Ctrl+V'
+const RECOMMENDED_CLIPBOARD_ACCEL = IS_MAC ? 'Command+Shift+V' : 'Control+Shift+V'
+const RECOMMENDED_CLIPBOARD_LABEL = IS_MAC ? '⌘⇧V' : 'Ctrl+Shift+V'
 const COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^)]+\)|hsla?\([^)]+\))$/i
 const URL_RE = /^https?:\/\/[^\s]+$/i
 
@@ -139,6 +144,16 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       return true
     }
   })
+  const [autoPasteOnCopy, setAutoPasteOnCopy] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem(AUTO_PASTE_KEY)
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
+  const [needsAccessibilityHint, setNeedsAccessibilityHint] = useState(false)
+  const [clipboardShortcut, setClipboardShortcut] = useState<string>(IS_MAC ? 'Alt+Shift+C' : 'Alt+Shift+C')
 
   const [query, setQuery] = useState('')
   const [filterMode, setFilterMode] = useState<FilterMode>('all')
@@ -150,6 +165,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const searchRef = useRef<HTMLInputElement>(null)
   const listContainerRef = useRef<HTMLDivElement>(null)
   const copyFlashTimerRef = useRef<number | null>(null)
+  const pastingRef = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -161,6 +177,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search.
   useEffect(() => {
     if (revealSeq === 0) return
+    pastingRef.current = false
     setQuery('')
     setFilterMode('all')
     setNowTick(Date.now())
@@ -178,10 +195,26 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     try {
       localStorage.setItem(VIEW_STYLE_KEY, viewStyle)
       localStorage.setItem(AUTO_CLOSE_KEY, autoCloseOnCopy ? '1' : '0')
+      localStorage.setItem(AUTO_PASTE_KEY, autoPasteOnCopy ? '1' : '0')
     } catch {
       // ignore
     }
-  }, [viewStyle, autoCloseOnCopy])
+  }, [viewStyle, autoCloseOnCopy, autoPasteOnCopy])
+
+  useEffect(() => {
+    let live = true
+    void window.api
+      .getGlobalShortcuts?.()
+      .then((state) => {
+        if (!live || !state) return
+        const found = state.items.find((i) => i.id === 'openClipboardHistory')
+        if (found?.accelerator) setClipboardShortcut(found.accelerator)
+      })
+      .catch(() => undefined)
+    return () => {
+      live = false
+    }
+  }, [revealSeq])
 
   // Sync live with always-on main-process ClipboardHistoryService
   useEffect(() => {
@@ -255,34 +288,90 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }, [selected, chosenId])
 
   const copyEntry = useCallback(
-    async (item: BackgroundClipboardEntry, overrideText?: string, forceKeepOpen = false) => {
+    async (
+      item: BackgroundClipboardEntry,
+      overrideText?: string,
+      forceKeepOpen = false,
+      forceAutoPaste = false
+    ) => {
+      if (pastingRef.current) return
       try {
-        const shouldClose = !forceKeepOpen && autoCloseOnCopy && isStandalone
+        const shouldClose = !forceKeepOpen && (autoCloseOnCopy || forceAutoPaste) && isStandalone
+        const shouldAutoPaste = shouldClose && (forceAutoPaste || autoPasteOnCopy)
         setCopiedId(item.id)
         if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
         if (shouldClose) {
-          // Write clipboard immediately, flash green checkmark ~85ms so user feels crisp confirmation, then auto-hide
-          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
-          if (!ok) throw new Error('写入剪贴板失败')
+          pastingRef.current = true
           setError('')
+          if (shouldAutoPaste && typeof window.api.pasteClipboardHistoryItem === 'function') {
+            copyFlashTimerRef.current = window.setTimeout(() => {
+              copyFlashTimerRef.current = null
+              setCopiedId(null)
+              void window.api
+                .pasteClipboardHistoryItem(item.id, overrideText, {
+                  closeWindow: true,
+                  autoPaste: true
+                })
+                .then((res) => {
+                  if (!res.ok) {
+                    setError('写入剪贴板失败')
+                    return
+                  }
+                  if (res.needsAccessibility) {
+                    setNeedsAccessibilityHint(true)
+                  } else {
+                    setNeedsAccessibilityHint(false)
+                  }
+                })
+                .catch((err) => {
+                  setError(formatWorkbenchError(err, '自动粘贴失败'))
+                })
+                .finally(() => {
+                  pastingRef.current = false
+                })
+            }, 60)
+            return
+          }
+          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
+          if (!ok) {
+            pastingRef.current = false
+            throw new Error('写入剪贴板失败')
+          }
           copyFlashTimerRef.current = window.setTimeout(() => {
+            copyFlashTimerRef.current = null
             setCopiedId(null)
+            pastingRef.current = false
             void window.api.closePluginWindow()
-          }, 85)
+          }, 75)
           return
         }
         const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
         if (!ok) throw new Error('写入剪贴板失败')
         setError('')
-        tool.onToast('已复制到剪贴板，按 ⌘V 即可粘贴', 'success')
+        tool.onToast(`已复制到剪贴板，按 ${PASTE_HOTKEY_LABEL} 即可粘贴`, 'success')
         copyFlashTimerRef.current = window.setTimeout(() => setCopiedId(null), 1200)
       } catch (err) {
+        pastingRef.current = false
         setCopiedId(null)
         setError(formatWorkbenchError(err, '复制失败'))
       }
     },
-    [autoCloseOnCopy, isStandalone, tool]
+    [autoCloseOnCopy, autoPasteOnCopy, isStandalone, tool]
   )
+
+  const bindRecommendedShortcut = useCallback(async () => {
+    try {
+      const next = await window.api.updateGlobalShortcut('openClipboardHistory', {
+        accelerator: RECOMMENDED_CLIPBOARD_ACCEL,
+        enabled: true
+      })
+      const found = next.items.find((i) => i.id === 'openClipboardHistory')
+      if (found?.accelerator) setClipboardShortcut(found.accelerator)
+      tool.onToast(`已将呼出快捷键设为 ${RECOMMENDED_CLIPBOARD_LABEL}`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, `设置 ${RECOMMENDED_CLIPBOARD_LABEL} 失败`))
+    }
+  }, [tool])
 
   const toggleMonitoring = async () => {
     try {
@@ -362,6 +451,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           selectEntry(hit.item)
           void copyEntry(hit.item)
         }
+        return
+      }
+      const inInput = target?.tagName === 'INPUT' || inTextarea
+      // Allow pressing ⌘V / Ctrl+V when not editing text to immediately copy + paste selected item into previous app
+      if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v' && !inInput && selected) {
+        e.preventDefault()
+        void copyEntry(selected, selected.kind === 'text' ? draft : undefined, false, true)
         return
       }
       if (inTextarea) return
@@ -719,10 +815,32 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               <span>{monitoring ? '后台自动记录中' : '已暂停记录'}</span>
             </Button>
             {isStandalone && (
-              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
-                <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="点选复制后自动隐藏回原应用" />
-                <span>点选复制后自动隐藏回原应用</span>
-              </label>
+              <>
+                <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+                  <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="选后自动隐藏回原应用" />
+                  <span>选后回原应用</span>
+                </label>
+                {autoCloseOnCopy && (
+                  <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+                    <Switch
+                      checked={autoPasteOnCopy}
+                      onChange={setAutoPasteOnCopy}
+                      ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
+                    />
+                    <span>自动 {PASTE_HOTKEY_LABEL} 直贴</span>
+                  </label>
+                )}
+              </>
+            )}
+            {clipboardShortcut.toLowerCase() !== RECOMMENDED_CLIPBOARD_ACCEL.toLowerCase() && (
+              <Button
+                size="xs"
+                variant="plain"
+                onClick={() => void bindRecommendedShortcut()}
+                title={`将全局呼出剪贴板历史改为 ${RECOMMENDED_CLIPBOARD_LABEL}（不与系统 ${PASTE_HOTKEY_LABEL} 冲突）`}
+              >
+                设为 {RECOMMENDED_CLIPBOARD_LABEL} 呼出
+              </Button>
             )}
           </div>
 
@@ -796,6 +914,21 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       {error && (
         <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
           {error}
+        </div>
+      )}
+      {needsAccessibilityHint && IS_MAC && (
+        <div className="shrink-0 flex items-center justify-between gap-2 bg-accent-soft/70 text-primary px-3.5 py-1.5 text-caption border-b border-accent/25">
+          <span>条目已复制到剪贴板；授予 macOS「辅助功能」权限后，点选条目即可自动 {PASTE_HOTKEY_LABEL} 上屏</span>
+          <Button
+            size="xs"
+            variant="primary"
+            onClick={() => {
+              setNeedsAccessibilityHint(false)
+              void window.api.requestAccessibilityPermission()
+            }}
+          >
+            前往授权
+          </Button>
         </div>
       )}
 

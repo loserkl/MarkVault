@@ -157,7 +157,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     )
     const { installed, plugins } = store.installFromFile(pkgPath)
     expect(installed.builtin).toBe(false)
-    expect(plugins).toHaveLength(17)
+    expect(plugins).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 1)
 
     // Install a community Boop .js script directly from disk
     const boopPath = path.join(dir, 'ReverseLines.js')
@@ -169,7 +169,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const boopInstall = store.installFromFile(boopPath)
     expect(boopInstall.installed.manifest.kind).toBe('script')
     expect(boopInstall.installed.manifest.name).toBe('倒序排列行')
-    expect(boopInstall.plugins).toHaveLength(18)
+    expect(boopInstall.plugins).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 2)
 
     // Manage remote plugin registries
     const regs = store.addRegistry('团队插件源', 'https://github.com/org/repo/blob/main/registry.json')
@@ -181,7 +181,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(() => store.uninstallPlugin('builtin.json-workbench')).toThrow(/内置插件不可卸载/)
 
     // External plugins uninstall cleanly
-    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(17)
+    expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(BUILTIN_PLUGIN_MANIFESTS.length + 1)
   })
 
   it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {

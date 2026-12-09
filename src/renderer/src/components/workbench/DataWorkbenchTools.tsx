@@ -8,6 +8,14 @@ const DataConverterTool = React.lazy(() => import('./DataConverterTool'))
 const DataCompareTool = React.lazy(() => import('./DataCompareTool'))
 const CronTool = React.lazy(() => import('./CronTool'))
 const DocumentDiffTool = React.lazy(() => import('./DocumentDiffTool'))
+const PasswordCryptoTool = React.lazy(() => import('./PasswordCryptoTool'))
+const ColorStudioTool = React.lazy(() => import('./ColorStudioTool'))
+const TextStudioTool = React.lazy(() => import('./TextStudioTool'))
+const CalcConverterTool = React.lazy(() => import('./CalcConverterTool'))
+const CodeGenTool = React.lazy(() => import('./CodeGenTool'))
+const ImageStudioTool = React.lazy(() => import('./ImageStudioTool'))
+const RegexLabTool = React.lazy(() => import('./RegexLabTool'))
+const NetUrlStudioTool = React.lazy(() => import('./NetUrlStudioTool'))
 
 export default function DataWorkbenchTools(props: WorkbenchToolProps) {
   const renderTool = () => {
@@ -24,6 +32,22 @@ export default function DataWorkbenchTools(props: WorkbenchToolProps) {
         return <CronTool {...props} />
       case 'builtin.document-diff':
         return <DocumentDiffTool {...props} />
+      case 'builtin.password-crypto':
+        return <PasswordCryptoTool {...props} />
+      case 'builtin.color-studio':
+        return <ColorStudioTool {...props} />
+      case 'builtin.text-studio':
+        return <TextStudioTool {...props} />
+      case 'builtin.calc-converter':
+        return <CalcConverterTool {...props} />
+      case 'builtin.code-gen':
+        return <CodeGenTool {...props} />
+      case 'builtin.image-studio':
+        return <ImageStudioTool {...props} />
+      case 'builtin.regex-lab':
+        return <RegexLabTool {...props} />
+      case 'builtin.net-url-studio':
+        return <NetUrlStudioTool {...props} />
       default:
         return null
     }

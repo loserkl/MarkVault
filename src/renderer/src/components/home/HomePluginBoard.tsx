@@ -1,8 +1,8 @@
 import { memo, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  ArrowUpRight, BookOpen, Braces, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
-  Database, FileDiff, FileSearch, FileText, Globe2, Pin, Puzzle, QrCode,
-  ScanText, Table2, Terminal, Workflow, type LucideIcon
+  ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
+  Code2, Database, FileDiff, FileSearch, FileText, Globe2, Image as ImageIcon, Network, Palette, Pin, Puzzle, QrCode,
+  ScanText, ShieldCheck, Sparkles, Table2, Terminal, Wand2, Workflow, type LucideIcon
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
@@ -36,10 +36,18 @@ const icons: Record<string, LucideIcon> = {
   'builtin.qr-tool': QrCode,
   'builtin.diagram-tool': Workflow,
   'builtin.command-library': Terminal,
-  'builtin.document-diff': FileText
+  'builtin.document-diff': FileText,
+  'builtin.password-crypto': ShieldCheck,
+  'builtin.color-studio': Palette,
+  'builtin.text-studio': Wand2,
+  'builtin.calc-converter': Calculator,
+  'builtin.code-gen': Code2,
+  'builtin.image-studio': ImageIcon,
+  'builtin.regex-lab': Sparkles,
+  'builtin.net-url-studio': Network
 }
 
-const PAGE_SIZE = 20
+const PAGE_SIZE = 24
 
 interface HomePluginBoardProps {
   plugins: InstalledPluginRecord[]

@@ -64,7 +64,11 @@ import type {
   ThemeMode,
   WidgetState
 } from '../shared/types'
-import type { ApiWorkbenchRequest, ClipboardWorkbenchItem } from '../shared/workbenchTypes'
+import type {
+  ApiWorkbenchRequest,
+  ClipboardPasteResult,
+  ClipboardWorkbenchItem
+} from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { usesDarkPalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
@@ -234,6 +238,32 @@ let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let jsonDraftWrite = Promise.resolve()
 let isQuitting = false
 let clipboardHistoryService: ClipboardHistoryService | null = null
+let clipboardPasteInFlight = false
+let suppressClipboardReopenUntil = 0
+let clipboardPrevExternalPid: number | null = null
+
+function captureFrontmostExternalPidMac(): Promise<number | null> {
+  if (process.platform !== 'darwin') return Promise.resolve(null)
+  const ownPid = process.pid
+  const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
+  return new Promise((resolve) => {
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 500 }, (err, stdout) => {
+      if (err) return resolve(null)
+      const pid = Number(stdout.trim())
+      resolve(Number.isInteger(pid) && pid > 0 && pid !== ownPid ? pid : null)
+    })
+  })
+}
+
+function activatePidMac(pid: number): Promise<boolean> {
+  if (process.platform !== 'darwin' || !Number.isInteger(pid) || pid <= 0) return Promise.resolve(false)
+  const script = `ObjC.import('AppKit'); const a = $.NSRunningApplication.runningApplicationWithProcessIdentifier(${pid}); Boolean(a && a.activateWithOptions(3));`
+  return new Promise((resolve) => {
+    execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], { timeout: 600 }, (err, stdout) => {
+      resolve(!err && stdout.trim() === 'true')
+    })
+  })
+}
 const pendingFlushResolvers = new Map<string, () => void>()
 const activeAiStreams = new Map<string, AbortController>()
 
@@ -1022,11 +1052,20 @@ function openStandalonePluginWindow(
   }
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
+  const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
   if (pluginId === 'builtin.clipboard-history') {
+    if (Date.now() < suppressClipboardReopenUntil) {
+      return false
+    }
     // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
     void clipboardHistoryService?.captureNow()
+    clipboardPrevExternalPid = null
+    if (openedFromBackground && process.platform === 'darwin') {
+      void captureFrontmostExternalPidMac().then((pid) => {
+        if (pid) clipboardPrevExternalPid = pid
+      })
+    }
   }
-  const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
 
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && !existing.win.isDestroyed()) {
@@ -1917,6 +1956,9 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
   } else if (id === 'openDevToolbox') {
     openStandalonePluginWindow('builtin.dev-toolbox')
   } else if (id === 'openClipboardHistory') {
+    if (Date.now() < suppressClipboardReopenUntil || clipboardPasteInFlight) {
+      return
+    }
     const existing = standalonePluginWindows.get('builtin.clipboard-history')
     if (existing && !existing.hidden && !existing.win.isDestroyed() && existing.win.isVisible() && existing.win.isFocused()) {
       hideStandalonePluginWindow(existing)
@@ -4739,6 +4781,37 @@ function registerIpcHandlers(): void {
     await clipboardHistoryService?.captureNow()
     return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
   })
+function simulateSystemPasteShortcut(): Promise<boolean> {
+  if (process.platform === 'darwin') {
+    return new Promise((resolve) => {
+      execFile(
+        '/usr/bin/osascript',
+        ['-e', 'tell application "System Events" to keystroke "v" using command down'],
+        { timeout: 1500 },
+        (err) => resolve(!err)
+      )
+    })
+  }
+  if (process.platform === 'win32') {
+    return new Promise((resolve) => {
+      execFile(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-WindowStyle',
+          'Hidden',
+          '-Command',
+          '$ws = New-Object -ComObject WScript.Shell; $ws.SendKeys("^v")'
+        ],
+        { timeout: 1500, windowsHide: true },
+        (err) => resolve(!err)
+      )
+    })
+  }
+  return Promise.resolve(false)
+}
+
   handle(
     'clipboard-history:copy-item',
     async (e, id: string, overrideText?: string, closeWindow = false) => {
@@ -4748,6 +4821,62 @@ function registerIpcHandlers(): void {
         if (entry) hideStandalonePluginWindow(entry)
       }
       return ok
+    }
+  )
+  handle(
+    'clipboard-history:paste-item',
+    async (
+      e,
+      id: string,
+      overrideText?: string,
+      options?: { closeWindow?: boolean; autoPaste?: boolean }
+    ): Promise<ClipboardPasteResult> => {
+      if (clipboardPasteInFlight) {
+        return { ok: true, pasted: false }
+      }
+      clipboardPasteInFlight = true
+      try {
+        const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
+        if (!ok) return { ok: false, pasted: false }
+
+        const entry = findStandalonePluginEntryBySender(e.sender)
+        const wasOpenedFromBackground = Boolean(entry?.openedFromBackground)
+        const targetExternalPid = clipboardPrevExternalPid
+        clipboardPrevExternalPid = null
+
+        const shouldClose = Boolean(options?.closeWindow)
+        // Only synthesize system Cmd+V / Ctrl+V when returning to an external foreground app
+        const shouldAutoPaste = Boolean(options?.autoPaste && shouldClose && wasOpenedFromBackground)
+        if (shouldClose) {
+          suppressClipboardReopenUntil = Date.now() + 800
+          if (entry) hideStandalonePluginWindow(entry)
+        }
+        if (!shouldAutoPaste) {
+          return { ok: true, pasted: false }
+        }
+        if (process.platform === 'darwin') {
+          const trusted = systemPreferences.isTrustedAccessibilityClient(false)
+          if (!trusted) {
+            return { ok: true, pasted: false, needsAccessibility: true }
+          }
+        }
+        // Pause global shortcuts while synthesizing Cmd+V / Ctrl+V so our own paste keystroke can NEVER re-open the panel
+        globalShortcutManager?.setPaused(true)
+        try {
+          if (process.platform === 'darwin' && targetExternalPid) {
+            await activatePidMac(targetExternalPid)
+          }
+          await new Promise((resolve) => setTimeout(resolve, 120))
+          const pasted = await simulateSystemPasteShortcut()
+          await new Promise((resolve) => setTimeout(resolve, 140))
+          return { ok: true, pasted }
+        } finally {
+          suppressClipboardReopenUntil = Date.now() + 350
+          globalShortcutManager?.setPaused(false)
+        }
+      } finally {
+        clipboardPasteInFlight = false
+      }
     }
   )
   handle('plugin-window:open', (e, pluginId: string) => {
