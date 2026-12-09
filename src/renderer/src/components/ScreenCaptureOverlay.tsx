@@ -198,9 +198,9 @@ export default function ScreenCaptureOverlay() {
   const [selection, setSelection] = useState<PinBounds | null>(null)
   const [dragging, setDragging] = useState(false)
 
-  // Default to lightweight OS-window snapping (0 CPU pixel scanning, locked 120fps);
-  // users can still switch to 'off' (freehand) or 'auto' (element + window) from the top bar.
-  const [snapMode, setSnapMode] = useState<SnapMode>('window')
+  // Default to freehand selection ('off') for zero-distraction, locked-120fps dragging;
+  // users can still switch to 'window' (OS window snap) or 'auto' (element + window) from the top bar.
+  const [snapMode, setSnapMode] = useState<SnapMode>('off')
   const [colorFormat, setColorFormat] = useState<PickedColorFormat>('hex')
 
   // On-screen annotations
@@ -570,7 +570,8 @@ export default function ScreenCaptureOverlay() {
       }
     } else {
       if (colorRow && colorRow.style.display !== 'none') colorRow.style.display = 'none'
-      const hint = '拖选区域 · 单击选窗口 · C 取色'
+      const hint =
+        snapModeRef.current === 'off' ? '拖选区域 · C 取色' : '拖选区域 · 单击选窗口 · C 取色'
       if (loupeHintRef.current && loupeHintRef.current.textContent !== hint) {
         loupeHintRef.current.textContent = hint
       }
@@ -1165,12 +1166,12 @@ export default function ScreenCaptureOverlay() {
 
   const handleCycleSnapMode = useCallback(() => {
     setSnapMode((cur) => {
-      const next: SnapMode = cur === 'window' ? 'off' : cur === 'off' ? 'auto' : 'window'
+      const next: SnapMode = cur === 'off' ? 'window' : cur === 'window' ? 'auto' : 'off'
       showHud(
-        next === 'window'
-          ? '吸附：仅识别窗口（流畅推荐）'
-          : next === 'off'
-            ? '吸附：自由框选'
+        next === 'off'
+          ? '吸附：自由框选'
+          : next === 'window'
+            ? '吸附：仅识别窗口'
             : '吸附：元素与窗口'
       )
       return next
