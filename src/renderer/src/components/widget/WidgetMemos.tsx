@@ -22,6 +22,10 @@ export function WidgetMemos({
   const input = useRef<HTMLTextAreaElement>(null)
   const refocusAfterSave = useRef(false)
   useEffect(() => {
+    const frame = requestAnimationFrame(() => input.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
+  useEffect(() => {
     if (!saving && refocusAfterSave.current) {
       refocusAfterSave.current = false
       input.current?.focus()
@@ -64,23 +68,33 @@ export function WidgetMemos({
             }}
           />
           <div className="flex flex-wrap items-center gap-1 mt-2">
-            {[
-              { label: '灵感', prefix: '💡 ' },
-              { label: '会议', prefix: '📝 会议：' },
-              { label: '进展', prefix: '✅ 进展：' },
-              { label: '备忘', prefix: '📌 ' }
-            ].map((item) => (
-              <FilterChip
-                key={item.label}
-                disabled={saving}
-                onClick={() => {
-                  setText((value) => item.prefix + value)
-                  input.current?.focus()
-                }}
-              >
-                {item.label}
-              </FilterChip>
-            ))}
+            {(
+              [
+                { label: '灵感', prefix: '💡 ' },
+                { label: '会议', prefix: '📝 会议：' },
+                { label: '进展', prefix: '✅ 进展：' },
+                { label: '备忘', prefix: '📌 ' }
+              ] as const
+            ).map((item, _, list) => {
+              const active = text.startsWith(item.prefix)
+              return (
+                <FilterChip
+                  key={item.label}
+                  active={active}
+                  disabled={saving}
+                  onClick={() => {
+                    setText((value) => {
+                      const matched = list.find((p) => value.startsWith(p.prefix))
+                      const stripped = matched ? value.slice(matched.prefix.length) : value
+                      return matched?.prefix === item.prefix ? stripped : item.prefix + stripped
+                    })
+                    input.current?.focus()
+                  }}
+                >
+                  {item.label}
+                </FilterChip>
+              )
+            })}
             <Button className="ml-auto" variant="primary" loading={saving} disabled={!text.trim()} onClick={() => void save()}>
               记录
             </Button>

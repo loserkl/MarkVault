@@ -1615,3 +1615,56 @@ export function getQuickJsonStatus(rawText: string): 'empty' | 'valid' | 'error'
     return 'error'
   }
 }
+
+function canonicalJsonKey(val: unknown): string {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val)
+  if (Array.isArray(val)) return `[${val.map(canonicalJsonKey).join(',')}]`
+  const obj = val as Record<string, unknown>
+  const keys = Object.keys(obj).sort()
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${canonicalJsonKey(obj[k])}`).join(',')}}`
+}
+
+export function dedupeJsonArrays(
+  rawText: string,
+  indent: JsonIndent = 2
+): { ok: true; text: string; removedCount: number } | { ok: false; error: string } {
+  if (!rawText.trim()) return { ok: false, error: '内容为空' }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText)
+  } catch {
+    return { ok: false, error: 'JSON 存在语法错误，请先智能修复后再去重' }
+  }
+  let removedCount = 0
+  const walk = (node: unknown): unknown => {
+    if (Array.isArray(node)) {
+      const seen = new Set<string>()
+      const next: unknown[] = []
+      for (const item of node) {
+        const cleaned = walk(item)
+        const key = canonicalJsonKey(cleaned)
+        if (seen.has(key)) {
+          removedCount++
+        } else {
+          seen.add(key)
+          next.push(cleaned)
+        }
+      }
+      return next
+    }
+    if (node !== null && typeof node === 'object') {
+      const out: Record<string, unknown> = {}
+      for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
+        out[k] = walk(v)
+      }
+      return out
+    }
+    return node
+  }
+  const deduped = walk(parsed)
+  return {
+    ok: true,
+    text: JSON.stringify(deduped, null, getIndentString(indent)),
+    removedCount
+  }
+}

@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Puzzle, Settings2 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -8,6 +8,7 @@ import { PluginIcon } from './PluginIcon'
 interface PluginQuickSwitcherProps {
   plugins?: InstalledPluginRecord[]
   activeId: string
+  compact?: boolean
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
 }
@@ -20,16 +21,32 @@ interface PluginQuickSwitcherProps {
 const EMPTY_PLUGINS: InstalledPluginRecord[] = []
 
 export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.memo(
-  ({ plugins = EMPTY_PLUGINS, activeId, onSwitchPlugin, onOpenPluginCenter }) => {
+  ({ plugins = EMPTY_PLUGINS, activeId, compact = false, onSwitchPlugin, onOpenPluginCenter }) => {
     const [menuOpen, setMenuOpen] = useState(false)
     const moreBtnRef = useRef<HTMLButtonElement | null>(null)
 
+    useEffect(() => {
+      setMenuOpen(false)
+    }, [activeId])
+
     const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins])
 
-    const quickPills = useMemo(() => [
-      ...enabledPlugins.filter((p) => p.pinned),
-      ...enabledPlugins.filter((p) => !p.pinned)
-    ].slice(0, 5), [enabledPlugins])
+    // Promote active plugin into visible strip whenever it would otherwise be hidden in overflow
+    const quickPills = useMemo(() => {
+      const limit = compact ? 4 : 5
+      const ordered = [
+        ...enabledPlugins.filter((p) => p.pinned),
+        ...enabledPlugins.filter((p) => !p.pinned)
+      ]
+      const slice = ordered.slice(0, limit)
+      if (slice.length >= limit && !slice.some((p) => p.manifest.id === activeId)) {
+        const activeRecord = ordered.find((p) => p.manifest.id === activeId)
+        if (activeRecord) {
+          return [...slice.slice(0, limit - 1), activeRecord]
+        }
+      }
+      return slice
+    }, [enabledPlugins, activeId, compact])
 
     const overflowPlugins = useMemo(() => {
       if (enabledPlugins.length <= quickPills.length) return EMPTY_PLUGINS
@@ -37,6 +54,10 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
       return enabledPlugins.filter((p) => !quickIds.has(p.manifest.id))
     }, [enabledPlugins, quickPills])
     const hasOverflow = overflowPlugins.length > 0
+    const activeInOverflow = useMemo(
+      () => overflowPlugins.some((p) => p.manifest.id === activeId),
+      [overflowPlugins, activeId]
+    )
 
     if (!onSwitchPlugin && !onOpenPluginCenter) return null
 
@@ -108,7 +129,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                 aria-expanded={menuOpen}
                 aria-label="更多插件"
                 className={`px-1.5 gap-0.5 text-footnote ${
-                  menuOpen
+                  menuOpen || activeInOverflow
                     ? 'bg-window hover:bg-window dark:bg-elevated dark:hover:bg-elevated text-accent hover:text-accent shadow-card'
                     : 'text-secondary hover:text-primary hover:bg-window/60 dark:hover:bg-elevated/50'
                 }`}

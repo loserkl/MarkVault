@@ -36,8 +36,9 @@ interface SplitCodeEditorProps {
   selectionPlugins?: SelectionPluginOption[]
   onOpenTableModal: () => void
   onPickImage: (replaceFrom?: number, replaceTo?: number) => void
-  onChangeContent: (contentMd: string) => void
+  onChangeContent: (contentMd: string, noteId?: string) => void
   onDirty?: () => void
+  onClean?: () => void
   onAiRecipe?: (recipe: SlashRecipe) => void
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onPluginWithSelection?: (payload: SelectionPluginPayload) => void
@@ -55,6 +56,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onPickImage,
       onChangeContent,
       onDirty,
+      onClean,
       onAiRecipe,
       onAskAiWithSelection,
       onPluginWithSelection,
@@ -82,7 +84,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       []
     )
 
-    const { viewRef, selectionBubble, setSelectionBubble, slashMenu, setSlashMenu } = useCodeMirror({
+    const { viewRef, suppressSyncUntilRef, selectionBubble, setSelectionBubble, slashMenu, setSlashMenu } = useCodeMirror({
       note,
       enabled: true,
       containerRef: cmContainerRef,
@@ -91,6 +93,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       slashCommands,
       onChangeContent,
       onDirty,
+      onClean,
       onToast
     })
 
@@ -174,14 +177,18 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           const scroller = viewRef.current?.scrollDOM
           if (!scroller) return
           const clamped = Math.max(0, Math.min(1, ratio))
-          requestAnimationFrame(() => {
+          suppressSyncUntilRef.current = performance.now() + 200
+          const apply = () => {
             const max = scroller.scrollHeight - scroller.clientHeight
             if (max > 0) scroller.scrollTop = Math.round(max * clamped)
-          })
+          }
+          apply()
+          requestAnimationFrame(apply)
         },
         jumpToLine: (lineZeroBased) => {
           const view = viewRef.current
           if (!view) return
+          suppressSyncUntilRef.current = performance.now() + 450
           const line = view.state.doc.line(Math.min(lineZeroBased + 1, view.state.doc.lines))
           view.dispatch({
             selection: { anchor: line.from },

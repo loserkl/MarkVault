@@ -178,6 +178,8 @@ function applyStep(state: PipelineState, step: PluginTransformStep): PipelineSta
       return { kind: 'text', text: utf8ToBase64(toText(state)) }
     case 'base64Decode':
       return { kind: 'text', text: base64ToUtf8(toText(state)) }
+    default:
+      throw new Error(`不支持的处理步骤：${String((step as { op?: unknown }).op)}`)
   }
 }
 

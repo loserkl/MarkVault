@@ -112,16 +112,17 @@ function splitRawItems(
     }
   }
 
-  // Multi-column Excel paste with specific column selected
+  // Multi-column Excel paste with specific column selected (clamp out-of-bounds persisted columnIndex)
   if (
     detectedColumns > 1 &&
     opts.columnIndex >= 0 &&
     (opts.splitMode === 'auto' || opts.splitMode === 'newline' || opts.splitMode === 'tab')
   ) {
+    const colIndex = opts.columnIndex < detectedColumns ? opts.columnIndex : 0
     const picked = effectiveLines.map((line) => {
       if (!line.trim()) return ''
       const cols = line.split('\t')
-      return cols[opts.columnIndex] ?? ''
+      return cols[colIndex] ?? ''
     })
     return { rawItems: picked, detectedColumns }
   }

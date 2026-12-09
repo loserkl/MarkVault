@@ -47,7 +47,7 @@ import {
 } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { formatRelativeTime } from '../../utils/format'
-import { renderMermaidSvg } from '../../utils/mermaidRenderer'
+import { getCachedMermaidSvg, renderMermaidSvg } from '../../utils/mermaidRenderer'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { DropdownSelect, SatinCollapse, type DropdownOption } from '../../ui'
 import {
@@ -70,6 +70,7 @@ import {
 
 export const EditorThemeContext = createContext<boolean>(false)
 export const EditorEditableContext = createContext<boolean>(true)
+export const EditorNoteIdContext = createContext<string>('')
 
 export interface RichEditorCallbacks {
   onOpenWikiLink: (title: string) => void
@@ -299,7 +300,8 @@ const createCodeBlockCardView = (
       }
     }, [])
 
-    const isEditable = useContext(EditorEditableContext) && editor.isEditable
+    const noteId = useContext(EditorNoteIdContext)
+    const isEditable = useContext(EditorEditableContext)
     const rawLang = String(node.attrs.language || '').trim()
     const normalizedLang = normalizeCodeLanguage(rawLang)
     const codeText = node.textContent || ''
@@ -314,6 +316,11 @@ const createCodeBlockCardView = (
 
     // Debounce 'auto' language detection so typing never runs 29-grammar highlightAuto synchronously in React render
     const [detectedLang, setDetectedLang] = useState<string | null>(null)
+    useEffect(() => {
+      setWordWrap(false)
+      setCopied(false)
+      setDetectedLang(null)
+    }, [noteId])
     useEffect(() => {
       if (normalizedLang !== 'auto' || !codeText.trim()) {
         setDetectedLang(null)
@@ -666,7 +673,7 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
   const kind = (CALLOUT_CONFIG[node.attrs.kind as CalloutKind]
     ? node.attrs.kind
     : 'note') as CalloutKind
-  const isEditable = useContext(EditorEditableContext) && editor.isEditable
+  const isEditable = useContext(EditorEditableContext)
 
   return (
     <NodeViewWrapper
@@ -777,13 +784,19 @@ function escapeMathFallback(str: string): string {
 }
 
 const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
+  const noteId = useContext(EditorNoteIdContext)
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(!latex.trim())
   const [draft, setDraft] = useState(latex)
   const finishing = useRef(false)
   const katexReady = useKatexReady()
 
-  const isEditable = useContext(EditorEditableContext) && editor.isEditable
+  const isEditable = useContext(EditorEditableContext)
+
+  useEffect(() => {
+    setEditing(!latex.trim())
+    setDraft(latex)
+  }, [noteId])
 
   useEffect(() => {
     setDraft(latex)
@@ -949,13 +962,18 @@ export const MathBlockExtension = Node.create({
 })
 
 const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, getPos }) => {
+  const noteId = useContext(EditorNoteIdContext)
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(latex)
   const finishing = useRef(false)
   const katexReady = useKatexReady()
 
-  const isEditable = useContext(EditorEditableContext) && editor.isEditable
+  const isEditable = useContext(EditorEditableContext)
+  useEffect(() => {
+    setEditing(false)
+    setDraft(latex)
+  }, [noteId])
   const save = () => {
     const value = draft.trim()
     if (value && value !== latex) updateAttributes({ latex: value })
@@ -1078,13 +1096,15 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
   editor,
   getPos
 }) => {
+  const noteId = useContext(EditorNoteIdContext)
   const isDark = useContext(EditorThemeContext)
   const code = String(node.attrs.code || '')
   const [editing, setEditing] = useState(!code.trim())
   const [draft, setDraft] = useState(code)
-  const [svgHtml, setSvgHtml] = useState<string>('')
+  const initialCached = getCachedMermaidSvg(code, isDark) ?? ''
+  const [svgHtml, setSvgHtml] = useState<string>(initialCached)
   const [renderError, setRenderError] = useState<string | null>(null)
-  const [loading, setLoading] = useState<boolean>(true)
+  const [loading, setLoading] = useState<boolean>(!initialCached && Boolean(code.trim()))
   const [copied, setCopied] = useState(false)
 
   const renderSeqRef = useRef(0)
@@ -1093,12 +1113,26 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
   const editingRef = useRef(editing)
   editingRef.current = editing
 
-  const isEditable = useContext(EditorEditableContext) && editor.isEditable
+  const isEditable = useContext(EditorEditableContext)
   const activeCode = editing ? draft : code
   const cardHostRef = useRef<HTMLDivElement | null>(null)
   const [hasBeenVisible, setHasBeenVisible] = useState(
-    () => typeof IntersectionObserver === 'undefined'
+    () => Boolean(initialCached) || typeof IntersectionObserver === 'undefined'
   )
+
+  // Reset transient state synchronously on note switch so Note A's SVG never bleeds into Note B
+  const prevNoteIdRef = useRef(noteId)
+  useEffect(() => {
+    if (prevNoteIdRef.current === noteId) return
+    prevNoteIdRef.current = noteId
+    const cached = getCachedMermaidSvg(code, isDark) ?? ''
+    setEditing(!code.trim())
+    setDraft(code)
+    setSvgHtml(cached)
+    setRenderError(null)
+    setLoading(!cached && Boolean(code.trim()))
+    setCopied(false)
+  }, [noteId, code, isDark])
 
   useEffect(() => {
     if (hasBeenVisible || editing) return
@@ -1130,9 +1164,9 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
     }
   }, [])
 
-  // Serialized, theme-reactive, visibility-gated Mermaid SVG rendering (offscreen diagrams never load Mermaid/ELK!)
+  // Serialized, theme-reactive, visibility-gated Mermaid SVG rendering with sync cache fast-path & AbortController
   useEffect(() => {
-    if (!hasBeenVisible && !editing) return
+    if (!hasBeenVisible && !editingRef.current) return
     const seq = ++renderSeqRef.current
     if (!activeCode.trim()) {
       setSvgHtml('')
@@ -1140,10 +1174,18 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
       setLoading(false)
       return
     }
+    const cached = getCachedMermaidSvg(activeCode, isDark)
+    if (cached) {
+      setSvgHtml(cached)
+      setRenderError(null)
+      setLoading(false)
+      return
+    }
 
+    const controller = new AbortController()
     const timer = setTimeout(() => {
-      void renderMermaidSvg(activeCode, isDark).then((res) => {
-        if (renderSeqRef.current !== seq) return
+      void renderMermaidSvg(activeCode, isDark, controller.signal).then((res) => {
+        if (renderSeqRef.current !== seq || controller.signal.aborted) return
         setLoading(false)
         if (res.svg) {
           setSvgHtml(res.svg)
@@ -1154,13 +1196,14 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
           setRenderError(res.error || '无法解析 Mermaid 图表语法')
         }
       })
-    }, editingRef.current ? 260 : 20)
+    }, editingRef.current ? 260 : 16)
 
     return () => {
       renderSeqRef.current++
+      controller.abort()
       clearTimeout(timer)
     }
-  }, [activeCode, isDark, hasBeenVisible, editing])
+  }, [activeCode, isDark, hasBeenVisible])
 
   // An invalid draft may finish rendering while the card is still being edited.
   // Finishing that draft keeps the same activeCode, so the render effect does not run again.
@@ -1355,11 +1398,16 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
   editor,
   getPos
 }) => {
+  const noteId = useContext(EditorNoteIdContext)
   const [open, setOpen] = useState(true)
   const storedSummary =
     typeof node.attrs.summary === 'string' ? node.attrs.summary : '点击展开详情'
   const [titleDraft, setTitleDraft] = useState(storedSummary)
-  const isEditable = useContext(EditorEditableContext) && editor.isEditable
+  const isEditable = useContext(EditorEditableContext)
+
+  useEffect(() => {
+    setOpen(true)
+  }, [noteId])
 
   useEffect(() => {
     setTitleDraft(storedSummary)
@@ -1755,12 +1803,23 @@ const createVaultImageView = (
       typeof node.attrs.width === 'string' ? node.attrs.width : null
     )
     const activeWidth = widthAttr
+    const noteId = useContext(EditorNoteIdContext)
     const alignment = ['left', 'center', 'right'].includes(node.attrs.alignment) ? node.attrs.alignment : null
-    const isEditable = useContext(EditorEditableContext) && editor.isEditable
+    const isEditable = useContext(EditorEditableContext)
 
     const [editingCaption, setEditingCaption] = useState(false)
     const [captionDraft, setCaptionDraft] = useState(rawAlt)
-    const captionInputRef = useRef<HTMLInputElement | null>(null)
+
+    const commitCaption = () => {
+      const next = captionDraft.trim()
+      updateAttributes({ alt: next })
+      setEditingCaption(false)
+    }
+    const captionInputRef = useNodeViewDraftInput<HTMLInputElement>(editingCaption, commitCaption)
+
+    useEffect(() => {
+      setEditingCaption(false)
+    }, [noteId])
 
     useEffect(() => {
       if (!editingCaption) setCaptionDraft(rawAlt)
@@ -1772,13 +1831,7 @@ const createVaultImageView = (
         captionInputRef.current?.focus({ preventScroll: true })
       })
       return () => cancelAnimationFrame(raf)
-    }, [editingCaption, isEditable])
-
-    const commitCaption = () => {
-      const next = captionDraft.trim()
-      updateAttributes({ alt: next })
-      setEditingCaption(false)
-    }
+    }, [editingCaption, isEditable, captionInputRef])
 
     const showCaption = editingCaption || (rawAlt.trim().length > 0 && !isAutoImageFilename(rawAlt))
 

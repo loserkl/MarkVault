@@ -1,125 +1,626 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Select } from '../../ui'
-import { clearMermaidCache, renderMermaidSvg } from '../../utils/mermaidRenderer'
-import { downloadLocalFile, TextResultActions, WorkbenchLayout, workbenchEditorClass, type WorkbenchToolProps } from './WorkbenchLayout'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  Copy,
+  Download,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  Sparkles,
+  Trash2,
+  Workflow,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
+import {
+  Button,
+  IconButton,
+  MenuItem,
+  PortalMenu,
+  SegmentedControl,
+  Select,
+  Switch
+} from '../../ui'
+import { clearMermaidCache, renderMermaidSvg, type MermaidRenderOptions } from '../../utils/mermaidRenderer'
+import { SplitPane } from './SplitPane'
+import {
+  downloadLocalFile,
+  formatWorkbenchError,
+  PaneHeader,
+  TextResultActions,
+  WorkbenchLayout,
+  workbenchFlushEditorClass,
+  type WorkbenchToolProps
+} from './WorkbenchLayout'
 
-const EXAMPLES = {
-  flow: 'flowchart TD\n    A[开始] --> B{是否通过?}\n    B -->|是| C[处理完成]\n    B -->|否| D[人工审核]\n    D --> C',
-  sequence: 'sequenceDiagram\n    participant U as 用户\n    participant A as 应用\n    U->>A: 提交请求\n    A-->>U: 返回结果',
-  state: 'stateDiagram-v2\n    [*] --> Draft\n    Draft --> Review\n    Review --> Published\n    Review --> Draft\n    Published --> [*]'
+const DIAGRAM_TEMPLATES: Array<{ id: string; label: string; group: string; code: string }> = [
+  {
+    id: 'flow-td',
+    label: '流程图 (纵向 TD)',
+    group: '流程',
+    code: `flowchart TD\n  A([收到请求]) --> B{参数校验}\n  B -->|通过| C[写入本地 SQLite]\n  B -->|失败| D[返回错误详情]\n  C --> E[异步 Git 同步]\n  E --> F([完成])`
+  },
+  {
+    id: 'flow-lr',
+    label: '架构拓扑图 (横向 LR)',
+    group: '流程',
+    code: `flowchart LR\n  Client[客户端] --> Gateway[API 网关]\n  subgraph Core[核心服务]\n    Gateway --> Auth[认证服务]\n    Gateway --> Order[订单服务]\n  end\n  Order --> DB[(MySQL)]\n  Order --> MQ((Kafka))`
+  },
+  {
+    id: 'sequence',
+    label: '时序图 (Sequence)',
+    group: '交互',
+    code: `sequenceDiagram\n  autonumber\n  participant U as 用户\n  participant App as MarkVault\n  participant Git as 远端仓库\n  U->>App: 编辑并保存笔记\n  App->>App: 写入本地 SQLite\n  App->>Git: 拉取并三路合并\n  Git-->>App: 推送成功\n  App-->>U: 显示已同步`
+  },
+  {
+    id: 'state',
+    label: '状态机图 (State)',
+    group: '交互',
+    code: `stateDiagram-v2\n  [*] --> Draft: 新建\n  Draft --> Review: 提交审核\n  Review --> Approved: 通过\n  Review --> Draft: 退回修改\n  Approved --> Published: 发布\n  Published --> [*]`
+  },
+  {
+    id: 'er',
+    label: 'ER 实体关系图',
+    group: '数据',
+    code: `erDiagram\n  USER ||--o{ ORDER : places\n  ORDER ||--|{ ORDER_ITEM : contains\n  PRODUCT ||--o{ ORDER_ITEM : referenced_by\n  USER {\n    bigint id PK\n    string email\n  }\n  ORDER {\n    bigint id PK\n    decimal amount\n    string status\n  }`
+  },
+  {
+    id: 'class',
+    label: '类图 (Class)',
+    group: '数据',
+    code: `classDiagram\n  class NoteService {\n    +listNotes()\n    +saveNote(patch)\n  }\n  class SyncEngine {\n    +pull()\n    +merge3Way()\n    +push()\n  }\n  NoteService --> SyncEngine : triggers`
+  },
+  {
+    id: 'gantt',
+    label: '甘特图 (Gantt)',
+    group: '规划',
+    code: `gantt\n  title 版本发布排期\n  dateFormat YYYY-MM-DD\n  section 设计与研发\n  原型评审 :done, a1, 2026-12-01, 2d\n  核心开发 :active, a2, after a1, 5d\n  section 测试发布\n  回归测试 :a3, after a2, 2d\n  灰度上线 :milestone, after a3, 1d`
+  },
+  {
+    id: 'mindmap',
+    label: '思维导图 (Mindmap)',
+    group: '规划',
+    code: `mindmap\n  root((知识管理))\n    输入\n      阅读摘录\n      会议纪要\n      截图贴图\n    整理\n      双链图谱\n      标签体系\n    输出\n      技术方案\n      复盘总结`
+  },
+  {
+    id: 'pie',
+    label: '饼图 (Pie)',
+    group: '统计',
+    code: `pie showData\n  title 缺陷分布占比\n  "前端交互" : 38\n  "接口联调" : 27\n  "性能内存" : 20\n  "打包部署" : 15`
+  },
+  {
+    id: 'timeline',
+    label: '时间轴 (Timeline)',
+    group: '规划',
+    code: `timeline\n  title 产品演进里程碑\n  2026 Q1 : 离线双链与 Git 同步\n  2026 Q2 : 桌面小工具与全局快捷键\n  2026 Q3 : 16 款内置开发工作台插件`
+  }
+]
+
+const SNIPPETS = [
+  { label: '+ 节点', code: '\n  N1[新节点] --> N2[下一步]' },
+  { label: '+ 条件', code: '\n  Cond{判断条件}\n  Cond -->|是| Yes[执行分支]\n  Cond -->|否| No[备选分支]' },
+  { label: '+ 子图', code: '\n  subgraph 模块名\n    S1[步骤一] --> S2[步骤二]\n  end' }
+]
+
+function normalizeSvgForRaster(rawSvg: string): { svg: string; width: number; height: number } {
+  const doc = new DOMParser().parseFromString(rawSvg, 'image/svg+xml')
+  const el = doc.documentElement
+  const vb = el.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number)
+  const vbW = vb && vb.length === 4 && Number.isFinite(vb[2]) && vb[2] > 0 ? vb[2] : 0
+  const vbH = vb && vb.length === 4 && Number.isFinite(vb[3]) && vb[3] > 0 ? vb[3] : 0
+  const attrW = parseFloat(el.getAttribute('width') ?? '')
+  const attrH = parseFloat(el.getAttribute('height') ?? '')
+  const width = vbW || (Number.isFinite(attrW) && attrW > 0 ? attrW : 800)
+  const height = vbH || (Number.isFinite(attrH) && attrH > 0 ? attrH : 600)
+  el.setAttribute('width', String(Math.ceil(width)))
+  el.setAttribute('height', String(Math.ceil(height)))
+  return { svg: new XMLSerializer().serializeToString(el), width, height }
 }
 
 export default function DiagramTool(tool: WorkbenchToolProps) {
-  const [source, setSource] = useState(EXAMPLES.flow)
-  const [example, setExample] = useState<keyof typeof EXAMPLES>('flow')
+  const [source, setSource] = useState(DIAGRAM_TEMPLATES[0].code)
   const [svg, setSvg] = useState('')
   const [renderedSource, setRenderedSource] = useState('')
-  const [preview, setPreview] = useState('')
+  const [previewUrl, setPreviewUrl] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [auto, setAuto] = useState(false)
-  const [fitPreview, setFitPreview] = useState(true)
+  const [exporting, setExporting] = useState(false)
+  const [auto, setAuto] = useState(true)
+  const [themeChoice, setThemeChoice] = useState<NonNullable<MermaidRenderOptions['theme']>>('auto')
+  const [handDrawn, setHandDrawn] = useState(false)
+  const [transparentPng, setTransparentPng] = useState(false)
+  const [pngScale, setPngScale] = useState<1 | 2 | 3>(2)
+  const [splitMode, setSplitMode] = useState<'split' | 'first' | 'second'>('split')
   const [dark, setDark] = useState(() => document.documentElement.classList.contains('dark'))
-  const [manualRequest, setManualRequest] = useState<{ source: string } | null>(null)
+  const [manualTick, setManualTick] = useState(0)
+
+  // Interactive Pan & Zoom canvas state
+  const [zoom, setZoom] = useState(1)
+  const [pan, setPan] = useState({ x: 0, y: 0 })
+  const [panning, setPanning] = useState(false)
+  const panStartRef = useRef({ x: 0, y: 0, ox: 0, oy: 0 })
+
+  const [tplOpen, setTplOpen] = useState(false)
+  const tplBtnRef = useRef<HTMLButtonElement | null>(null)
+  const editorRef = useRef<HTMLTextAreaElement | null>(null)
   const seq = useRef(0)
   const queue = useRef<Promise<void>>(Promise.resolve())
-  const requestedSource = auto ? source : manualRequest?.source
 
   useEffect(() => {
     const sync = () => setDark(document.documentElement.classList.contains('dark'))
     const observer = new MutationObserver(sync)
     observer.observe(document.documentElement, { attributeFilter: ['class', 'data-theme'] })
-    return () => { observer.disconnect(); seq.current++; clearMermaidCache() }
+    return () => {
+      observer.disconnect()
+      seq.current++
+      clearMermaidCache()
+    }
   }, [])
+
+  const renderOptions = useMemo<MermaidRenderOptions>(
+    () => ({ theme: themeChoice, look: handDrawn ? 'handDrawn' : 'classic' }),
+    [themeChoice, handDrawn]
+  )
 
   useEffect(() => {
     const request = ++seq.current
-    if (!requestedSource?.trim()) {
+    if (!source.trim()) {
       setBusy(false)
       setSvg('')
       setRenderedSource('')
       setError('')
       return
     }
-    setBusy(true)
+    const delay = auto ? 340 : 0
     const timer = window.setTimeout(() => {
-      setError('')
-      queue.current = queue.current.catch(() => undefined).then(async () => {
-        if (seq.current !== request) return
-        try {
-          if (requestedSource.length > 40_000) throw new Error('图表源码超过 40,000 字符')
-          const result = await renderMermaidSvg(requestedSource, dark)
+      if (seq.current !== request) return
+      setBusy(true)
+      queue.current = queue.current
+        .catch(() => undefined)
+        .then(async () => {
           if (seq.current !== request) return
-          setSvg(result.svg ?? '')
-          setRenderedSource(requestedSource)
-          setError(result.error ?? '')
-        } catch (err) { if (seq.current === request) { setSvg(''); setError(String(err)) } }
-        finally { if (seq.current === request) setBusy(false) }
-      })
-    }, auto ? 400 : 0)
+          try {
+            if (source.length > 40_000) throw new Error('图表源码超过 40,000 字符')
+            const result = await renderMermaidSvg(source, dark, undefined, renderOptions)
+            if (seq.current !== request) return
+            if (result.svg) {
+              setSvg(result.svg)
+              setRenderedSource(source)
+              setError('')
+            } else {
+              setError(result.error ?? '图表渲染失败')
+            }
+          } catch (err) {
+            if (seq.current === request) setError(formatWorkbenchError(err, '图表渲染失败'))
+          } finally {
+            if (seq.current === request) setBusy(false)
+          }
+        })
+    }, delay)
     return () => window.clearTimeout(timer)
-  }, [auto, requestedSource, dark, manualRequest])
+  }, [source, manualTick, auto, dark, renderOptions])
 
   useEffect(() => {
-    if (!svg) { setPreview(''); return }
+    if (!svg) {
+      setPreviewUrl('')
+      return
+    }
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-    setPreview(url)
+    setPreviewUrl(url)
     return () => URL.revokeObjectURL(url)
   }, [svg])
 
-  const markdown = '```mermaid\n' + source + '\n```'
-  const exportPng = async () => {
-    if (!svg) return
-    const image = new Image()
-    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }))
-    const canvas = document.createElement('canvas')
-    try {
-      image.src = url
-      await image.decode()
-      const scale = Math.min(2, 2400 / Math.max(image.naturalWidth, image.naturalHeight, 1))
-      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
-      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
-      const context = canvas.getContext('2d')
-      if (!context) throw new Error('无法建立画布')
-      context.drawImage(image, 0, 0, canvas.width, canvas.height)
-      const blob = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/png'))
-      if (!blob) throw new Error('无法生成 PNG')
-      downloadLocalFile(blob, 'MarkVault-Diagram.png')
-    } catch { setError('PNG 导出遇到图表样式限制，请导出 SVG 矢量图片。') }
-    finally { URL.revokeObjectURL(url); canvas.width = canvas.height = 0 }
+  const resetViewport = () => {
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
   }
 
-  return <WorkbenchLayout {...tool} title="流程图工具" actions={<>
-    <Button disabled={!svg || busy || renderedSource !== source} onClick={() => downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')}>导出 SVG</Button>
-    <Button disabled={!svg || busy || renderedSource !== source} onClick={() => void exportPng()}>导出 PNG</Button>
-    <TextResultActions text={source.trim() ? markdown : ''} title="Mermaid 流程图" tool={tool} />
-  </>}>
-    <div className="flex items-center gap-2 flex-wrap">
-      <div className="w-36"><Select ariaLabel="图表示例" value={example} onChange={e => setExample(e.target.value as keyof typeof EXAMPLES)}><option value="flow">流程图</option><option value="sequence">时序图</option><option value="state">状态图</option></Select></div>
-      <Button onClick={() => setSource(EXAMPLES[example])}>载入示例</Button>
-      <Button pressed={auto} onClick={() => {
-        if (auto) setManualRequest(renderedSource ? { source: renderedSource } : null)
-        setAuto(!auto)
-      }}>实时预览</Button>
-      <Button variant="primary" disabled={!source.trim() || busy || auto} onClick={() => setManualRequest({ source })}>刷新预览</Button>
-      {busy && <span className="text-secondary text-caption">正在渲染…</span>}
-    </div>
-    {error && <pre role="alert" className="text-danger whitespace-pre-wrap break-words text-footnote rounded-md bg-danger-soft p-2">{error}</pre>}
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-h-0 flex-1">
-      <section className="min-w-0 flex flex-col gap-2">
-        <h3 className="text-body font-medium">Mermaid 源码</h3>
-        <textarea aria-label="Mermaid 源码" rows={12} maxLength={40_000} className={workbenchEditorClass} value={source} onChange={e => setSource(e.target.value)} spellCheck={false} />
-      </section>
-      <section className="min-w-0 flex flex-col gap-2">
-        <div className="flex min-h-7 items-center justify-between gap-2">
-          <h3 className="text-body font-medium">图表预览</h3>
-          {preview && <Button size="xs" onClick={() => setFitPreview(value => !value)}>{fitPreview ? '查看原尺寸' : '适应窗口'}</Button>}
+  const flipDirection = () => {
+    setSource((prev) => {
+      if (/\b(flowchart|graph)\s+TD\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+TD\b/, '$1 LR')
+      if (/\b(flowchart|graph)\s+LR\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+LR\b/, '$1 TD')
+      if (/\b(flowchart|graph)\s+TB\b/.test(prev)) return prev.replace(/\b(flowchart|graph)\s+TB\b/, '$1 LR')
+      return prev
+    })
+  }
+
+  const renderPngBlob = async (): Promise<{ blob: Blob; dataUrl: string }> => {
+    const exportResult = await renderMermaidSvg(renderedSource || source, dark, undefined, {
+      ...renderOptions,
+      htmlLabels: false
+    })
+    const rawSvg = exportResult.svg ?? svg
+    const normalized = normalizeSvgForRaster(rawSvg)
+    const url = URL.createObjectURL(new Blob([normalized.svg], { type: 'image/svg+xml;charset=utf-8' }))
+    const canvas = document.createElement('canvas')
+    try {
+      const image = new Image()
+      image.src = url
+      await image.decode()
+      const natW = image.naturalWidth || normalized.width
+      const natH = image.naturalHeight || normalized.height
+      const maxEdge = Math.max(natW, natH, 1)
+      const effectiveScale = Math.min(pngScale, 3600 / maxEdge)
+      canvas.width = Math.max(1, Math.round(natW * effectiveScale))
+      canvas.height = Math.max(1, Math.round(natH * effectiveScale))
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('无法建立画布')
+      if (!transparentPng) {
+        ctx.fillStyle =
+          getComputedStyle(document.documentElement).getPropertyValue('--mv-bg-window').trim() ||
+          (dark ? 'rgb(36, 41, 51)' : 'rgb(255, 255, 255)')
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      }
+      ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+      const dataUrl = canvas.toDataURL('image/png')
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'))
+      if (!blob) throw new Error('无法生成 PNG')
+      return { blob, dataUrl }
+    } finally {
+      URL.revokeObjectURL(url)
+      canvas.width = 0
+      canvas.height = 0
+    }
+  }
+
+  const handleExportPng = async (toClipboard: boolean) => {
+    if (!svg || exporting) return
+    setExporting(true)
+    setError('')
+    try {
+      const { blob, dataUrl } = await renderPngBlob()
+      if (toClipboard) {
+        await window.api.writeWorkbenchImage(dataUrl)
+        tool.onToast('已复制高清 PNG 到剪贴板', 'success')
+      } else {
+        downloadLocalFile(blob, `MarkVault-Diagram-${pngScale}x.png`)
+        tool.onToast(`已导出 ${pngScale}x PNG`, 'success')
+      }
+    } catch {
+      setError('PNG 导出受样式限制，建议改用「导出 SVG」获取无损矢量图')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  const lineCount = useMemo(() => source.split('\n').length, [source])
+  const markdownBlock = source.trim() ? '```mermaid\n' + source.trim() + '\n```' : ''
+
+  const gutterRef = useRef<HTMLDivElement | null>(null)
+  const canvasWrapRef = useRef<HTMLDivElement | null>(null)
+
+  // Attach native non-passive wheel listener so ⌘/Ctrl+wheel zooms smoothly without passive warnings
+  useEffect(() => {
+    const el = canvasWrapRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault()
+        const delta = e.deltaY < 0 ? 0.14 : -0.14
+        setZoom((z) => Math.max(0.25, Math.min(4, Math.round((z + delta) * 100) / 100)))
+      }
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [])
+
+  const leftEditorPane = (
+    <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+      <PaneHeader
+        title="Mermaid 源码"
+        badge={<span className="text-caption text-tertiary font-normal tabular-nums">{lineCount} 行</span>}
+        actions={
+          <div className="flex items-center gap-1">
+            {SNIPPETS.map((s) => (
+              <Button
+                key={s.label}
+                variant="plain"
+                size="xs"
+                onClick={() => setSource((prev) => `${prev.trimEnd()}${s.code}`)}
+                className="px-1.5 py-0.5 rounded-md text-caption text-secondary bg-subtle hover:bg-hover hover:text-primary"
+              >
+                {s.label}
+              </Button>
+            ))}
+            <IconButton size="xs" label="切换流程图方向 TD ⇄ LR" onClick={flipDirection}>
+              <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        }
+      />
+      <div className="flex-1 min-h-0 flex overflow-hidden bg-[var(--mv-code-card-bg)]">
+        <div
+          ref={gutterRef}
+          aria-hidden="true"
+          className="w-9 shrink-0 py-3 pr-2 text-right font-mono text-footnote leading-[22px] text-tertiary/60 border-r border-separator/50 select-none overflow-hidden tabular-nums"
+        >
+          {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
+            <div key={i}>{i + 1}</div>
+          ))}
         </div>
-        <div className="flex-1 rounded-lg border border-separator bg-window overflow-auto min-h-48 max-h-[55vh] p-4">
-          {preview ? <img src={preview} alt="Mermaid 图表预览" className={fitPreview ? 'mx-auto max-w-full max-h-[48vh] w-auto h-auto object-contain' : 'max-w-none w-auto h-auto'} /> : <p className="text-caption text-secondary text-center py-12">点击「刷新预览」生成图表</p>}
-        </div>
-        {!auto && preview && renderedSource !== source && <p className="text-caption text-secondary" role="status">源码已修改，刷新后可导出新版图表。</p>}
-      </section>
+        <textarea
+          ref={editorRef}
+          aria-label="Mermaid 源码"
+          maxLength={40_000}
+          className={workbenchFlushEditorClass}
+          value={source}
+          onChange={(e) => setSource(e.target.value)}
+          onScroll={(e) => {
+            if (gutterRef.current) gutterRef.current.scrollTop = e.currentTarget.scrollTop
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Tab') {
+              e.preventDefault()
+              const el = e.currentTarget
+              const start = el.selectionStart
+              const end = el.selectionEnd
+              const next = source.slice(0, start) + '  ' + source.slice(end)
+              setSource(next)
+              requestAnimationFrame(() => {
+                el.selectionStart = el.selectionEnd = start + 2
+              })
+            }
+          }}
+          placeholder="输入 Mermaid 语法，实时渲染右侧画布…"
+          spellCheck={false}
+        />
+      </div>
     </div>
-  </WorkbenchLayout>
+  )
+
+  const rightCanvasPane = (
+    <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden relative">
+      <PaneHeader
+        title="交互画布预览"
+        badge={busy ? <span className="text-caption text-accent font-normal">渲染中…</span> : null}
+        actions={
+          <div className="flex items-center gap-1">
+            <IconButton
+              size="xs"
+              label={splitMode === 'second' ? '恢复分栏' : '全屏预览画布'}
+              onClick={() => setSplitMode((m) => (m === 'second' ? 'split' : 'second'))}
+            >
+              {splitMode === 'second' ? (
+                <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+              )}
+            </IconButton>
+          </div>
+        }
+      />
+
+      <div
+        ref={canvasWrapRef}
+        className={`flex-1 min-h-0 relative overflow-hidden bg-subtle/40 select-none ${
+          panning ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return
+          e.currentTarget.setPointerCapture(e.pointerId)
+          setPanning(true)
+          panStartRef.current = { x: e.clientX, y: e.clientY, ox: pan.x, oy: pan.y }
+        }}
+        onPointerMove={(e) => {
+          if (!panning) return
+          setPan({
+            x: panStartRef.current.ox + (e.clientX - panStartRef.current.x),
+            y: panStartRef.current.oy + (e.clientY - panStartRef.current.y)
+          })
+        }}
+        onPointerUp={() => setPanning(false)}
+        onPointerCancel={() => setPanning(false)}
+      >
+        {previewUrl ? (
+          <div className="w-full h-full flex items-center justify-center p-6">
+            <img
+              src={previewUrl}
+              alt="Mermaid 图表预览"
+              draggable={false}
+              style={{
+                transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
+                transformOrigin: 'center center'
+              }}
+              className="max-w-full max-h-full object-contain pointer-events-none"
+            />
+          </div>
+        ) : (
+          <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-2">
+            <Workflow className="w-7 h-7 opacity-35" strokeWidth={1.75} />
+            <p>输入 Mermaid 源码或从左上角「模板库」选择一个图表</p>
+          </div>
+        )}
+
+        {/* Floating Zoom/Pan HUD */}
+        {previewUrl && (
+          <div
+            className="absolute bottom-3 right-3 z-10 flex items-center gap-0.5 px-1.5 py-1 rounded-lg border border-separator bg-elevated/95 backdrop-blur-md shadow-elevated"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <IconButton size="xs" label="缩小" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.15) * 100) / 100))}>
+              <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+            <button
+              type="button"
+              onClick={resetViewport}
+              title="点击重置视图与缩放"
+              className="px-1.5 text-caption font-mono text-secondary hover:text-primary tabular-nums"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <IconButton size="xs" label="放大" onClick={() => setZoom((z) => Math.min(4, Math.round((z + 0.15) * 100) / 100))}>
+              <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        )}
+
+        {/* Floating non-jarring syntax error toast */}
+        {error && (
+          <div
+            role="alert"
+            className="absolute bottom-3 left-3 right-36 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-elevated text-caption text-danger max-h-24 overflow-y-auto mv-thin-scroll mv-pop-in"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            {error}
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
+  return (
+    <WorkbenchLayout
+      {...tool}
+      flush
+      title="流程图工具"
+      subtitle="10 种 Mermaid 图表模板、手绘风格、拖拽缩放画布与高清导出"
+      icon={<Workflow className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onPrimary={() => setManualTick((n) => n + 1)}
+      headerActions={
+        <SegmentedControl<'split' | 'first' | 'second'>
+          value={splitMode}
+          onChange={setSplitMode}
+          options={[
+            { value: 'split', label: '分栏' },
+            { value: 'first', label: '源码' },
+            { value: 'second', label: '画布' }
+          ]}
+        />
+      }
+      toolbar={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              ref={tplBtnRef}
+              size="sm"
+              variant="secondary"
+              icon={<Sparkles className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />}
+              onClick={() => setTplOpen((v) => !v)}
+            >
+              <span>模板库 (10)</span>
+              <ChevronDown className="w-3 h-3 opacity-70" strokeWidth={1.75} />
+            </Button>
+            <PortalMenu
+              open={tplOpen}
+              anchorEl={tplBtnRef.current}
+              align="left"
+              widthClass="w-56"
+              onClose={() => setTplOpen(false)}
+            >
+              {DIAGRAM_TEMPLATES.map((tpl) => (
+                <MenuItem
+                  key={tpl.id}
+                  label={`${tpl.label}`}
+                  onSelect={() => {
+                    setSource(tpl.code)
+                    resetViewport()
+                    setManualTick((n) => n + 1)
+                  }}
+                />
+              ))}
+            </PortalMenu>
+
+            <div className="w-32">
+              <Select
+                ariaLabel="图表主题"
+                value={themeChoice}
+                onChange={(e) => setThemeChoice(e.target.value as NonNullable<MermaidRenderOptions['theme']>)}
+              >
+                <option value="auto">主题：跟随系统</option>
+                <option value="default">Default</option>
+                <option value="neutral">Neutral</option>
+                <option value="forest">Forest</option>
+                <option value="dark">Dark</option>
+              </Select>
+            </div>
+
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Switch checked={handDrawn} onChange={setHandDrawn} ariaLabel="手绘风" />
+              <span>手绘风</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Switch checked={auto} onChange={setAuto} ariaLabel="实时预览" />
+              <span>实时预览</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {!auto && (
+              <Button
+                size="sm"
+                variant="primary"
+                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                onClick={() => setManualTick((n) => n + 1)}
+              >
+                刷新渲染
+              </Button>
+            )}
+            <div className="w-20">
+              <Select ariaLabel="导出倍率" value={String(pngScale)} onChange={(e) => setPngScale(Number(e.target.value) as 1 | 2 | 3)}>
+                <option value="1">1x PNG</option>
+                <option value="2">2x PNG</option>
+                <option value="3">3x PNG</option>
+              </Select>
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Switch checked={transparentPng} onChange={setTransparentPng} ariaLabel="透明背景" />
+              <span>透明背景</span>
+            </label>
+            <IconButton size="sm" label="清空源码" onClick={() => setSource('')}>
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
+          </div>
+        </div>
+      }
+      statusBar={
+        <>
+          <span>拖拽画布平移 · ⌘+滚轮缩放 · Tab 自动缩进</span>
+        </>
+      }
+      actions={
+        <>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!svg || exporting}
+            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => void handleExportPng(true)}
+          >
+            复制 PNG
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!svg || exporting}
+            loading={exporting}
+            icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() => void handleExportPng(false)}
+          >
+            导出 PNG
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!svg}
+            onClick={() => {
+              downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')
+              tool.onToast('SVG 已导出', 'success')
+            }}
+          >
+            导出 SVG
+          </Button>
+          <TextResultActions compact text={markdownBlock} title="Mermaid 流程图" language="" tool={tool} />
+        </>
+      }
+    >
+      <SplitPane
+        storageKey="mv:split:diagram"
+        defaultRatio={46}
+        mode={splitMode}
+        first={leftEditorPane}
+        second={rightCanvasPane}
+      />
+    </WorkbenchLayout>
+  )
 }

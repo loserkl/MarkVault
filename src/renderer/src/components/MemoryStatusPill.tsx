@@ -13,6 +13,8 @@ function formatCompactMb(bytes: number): string {
   return `${Math.round(Math.max(0, bytes) / (1024 * 1024))} MB`
 }
 
+let cachedMemoryStats: AppMemoryStats | null = null
+
 /**
  * Whisper-quiet live memory indicator sitting beside SyncStatusPill.
  * - Left-click opens inline visual MemoryMonitorCard popover (stacked bar + live trend chart + 1-click release)
@@ -23,24 +25,29 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
   tooltipSide = 'top'
 }: MemoryStatusPillProps) {
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
-  const [stats, setStats] = useState<AppMemoryStats | null>(null)
+  const [stats, setStats] = useState<AppMemoryStats | null>(() => cachedMemoryStats)
   const [releasing, setReleasing] = useState(false)
   const fetching = useRef(false)
   const releasingRef = useRef(false)
   const toast = useToast()
+
+  const applyStats = useCallback((next: AppMemoryStats | null) => {
+    cachedMemoryStats = next
+    setStats(next)
+  }, [])
 
   const fetchStats = useCallback(async () => {
     if (fetching.current || releasingRef.current) return
     fetching.current = true
     try {
       const next = await window.api.getMemoryStats()
-      if (!releasingRef.current) setStats(next)
+      if (!releasingRef.current) applyStats(next)
     } catch {
       // ignore if window closing
     } finally {
       fetching.current = false
     }
-  }, [])
+  }, [applyStats])
 
   useEffect(() => {
     if (!anchor && !document.hidden) void fetchStats()
@@ -57,7 +64,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
       setReleasing(true)
       try {
         const res = await window.api.releaseMemory('deep')
-        setStats(res.stats)
+        applyStats(res.stats)
         const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(1)
         toast({
           kind: 'success',
@@ -73,7 +80,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
         setReleasing(false)
       }
     },
-    [toast]
+    [applyStats, toast]
   )
 
   const dotClass =
@@ -128,7 +135,7 @@ export const MemoryStatusPill = React.memo(function MemoryStatusPill({
           compact
           livePolling={Boolean(anchor)}
           initialStats={stats}
-          onStatsChange={setStats}
+          onStatsChange={applyStats}
           onToast={(msg, kind) => toast({ kind: kind ?? 'info', message: msg })}
           onOpenStorageSettings={
             onOpenStorageSettings

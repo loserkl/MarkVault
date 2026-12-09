@@ -385,4 +385,31 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(cron?.manifest.name).toBe('Cron 离线解析')
     expect(cron?.manifest.description).toBe('解析 5/6 位 Cron 与触发时间')
   })
+
+  it('clamps out-of-bounds SQL escape columnIndex and rejects unknown transform step ops gracefully', () => {
+    const twoColTsv = 'A1\tB1\nA2\tB2'
+    const res = transformColumnToSql(twoColTsv, {
+      ...DEFAULT_SQL_ESCAPE_OPTIONS,
+      columnIndex: 5
+    })
+    expect(res.detectedColumns).toBe(2)
+    expect(res.items).toEqual(['A1', 'A2'])
+
+    const badStep = executeTransformPlugin(
+      {
+        id: 'ext.unknown-op',
+        name: 'Unknown',
+        version: '1.0.0',
+        author: 'Test',
+        description: '',
+        icon: 'wand',
+        category: 'text',
+        kind: 'transform',
+        steps: [{ op: 'nonexistentOp' as never }]
+      },
+      'hello'
+    )
+    expect(badStep.ok).toBe(false)
+    if (!badStep.ok) expect(badStep.error).toContain('不支持的处理步骤')
+  })
 })

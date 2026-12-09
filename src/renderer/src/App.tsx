@@ -1,9 +1,10 @@
+import { dismissBootSplash, scheduleBootSplashFailsafe } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Mr. Tang
  */
-import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Tags,
   House,
@@ -164,6 +165,8 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const [homeSidebarOpen, setHomeSidebarOpen] = useState(false)
   const homeActive = mainView === 'home'
+  const homeActiveRef = useRef(homeActive)
+  homeActiveRef.current = homeActive
   const listVisible = homeActive ? homeSidebarOpen : sidebarOpen
   const toggleSidebar = useCallback(() => {
     const setVisible = homeActive ? setHomeSidebarOpen : setSidebarOpen
@@ -181,6 +184,11 @@ export default function App() {
     commitFocusedNodeViewDraft()
     setViewModeState(mode)
   }, [])
+  const switchViewMode = useCallback((mode: EditorViewMode) => {
+    if (viewModeRef.current === mode) return
+    editorHandleRef.current?.captureScrollRatio()
+    setViewMode(mode)
+  }, [setViewMode])
   const [sidebarWidth, setSidebarWidth] = useState<number>(
     () => Math.max(260, Math.min(380, Number(localStorage.getItem('mv:noteListW')) || 280))
   )
@@ -253,6 +261,10 @@ export default function App() {
   const undoStack = useRef(new UndoStack())
   const closedTabs = useRef<Array<{ tab: OpenNoteTab; index: number; pinned: boolean }>>([])
   const navigatingHistoryRef = useRef(false)
+  const replaceTabTargetRef = useRef<{ oldId: string; newId: string } | null>(null)
+  const lastPluginModalRef = useRef<'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | 'web' | null>(null)
+  const lastTransformPluginRef = useRef<PluginManifest | null>(null)
+  const lastWebPluginRef = useRef<PluginManifest | null>(null)
   const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
     pendingCount: 0,
     dueCount: 0
@@ -305,6 +317,9 @@ export default function App() {
     tags,
     notes,
     notesLoading,
+    loadedSelection,
+    loadedFilter,
+    isScopePending,
     stats,
     selection,
     setSelection,
@@ -386,6 +401,8 @@ export default function App() {
     saving,
     saveFailed,
     markDirty,
+    markClean,
+    cancelPendingSelect,
     flushPendingSave,
     discardPendingForNote,
     selectNote: selectNoteInternal,
@@ -416,32 +433,42 @@ export default function App() {
   const selectNoteInCurrentTab = useCallback(async (id: string) => {
     const previous = activeNoteRef.current?.id
     const currentTabs = openTabsRef.current
-    if (!(await selectNote(id))) return false
-    if (!previous || previous === id || getPref('pinnedTabs').includes(previous) || currentTabs.some((tab) => tab.id === id)) return true
-    setOpenTabs((tabs) => {
-      const index = tabs.findIndex((tab) => tab.id === previous)
-      if (index < 0) return tabs
-      const matchedNote = notesRef.current.find((note) => note.id === id)
-      const target = tabs.find((tab) => tab.id === id) ?? {
-        id,
-        title: matchedNote?.title ?? '无标题笔记',
-        isLocked: matchedNote?.isLocked
-      }
-      const next = tabs.filter((tab) => tab.id !== previous && tab.id !== id)
-      next.splice(Math.min(index, next.length), 0, target)
-      return next
-    })
+    const shouldReplaceInPlace = Boolean(
+      previous &&
+        previous !== id &&
+        !getPref('pinnedTabs').includes(previous) &&
+        !currentTabs.some((tab) => tab.id === id)
+    )
+    replaceTabTargetRef.current = shouldReplaceInPlace ? { oldId: previous!, newId: id } : null
+    const ok = await selectNote(id)
+    if (!ok) {
+      if (replaceTabTargetRef.current?.newId === id) replaceTabTargetRef.current = null
+      return false
+    }
     return true
   }, [selectNote])
 
   const handleOpenHome = useCallback(() => {
+    cancelPendingSelect()
     void flushPendingSave().then((saved) => {
       if (saved) {
         setFocusMode(false)
         setMainView('home')
       }
     })
-  }, [flushPendingSave, setMainView])
+  }, [cancelPendingSelect, flushPendingSave, setMainView])
+
+  // Stable sidebar navigation callback (defined early so sync/toast/create handlers can route cleanly)
+  const handleSelectNav = useCallback(
+    (sel: NavSelection) => {
+      setSelection(sel)
+      setFilterText('')
+      setSidebarOpen(true)
+      setFocusMode(false)
+      setMainView('editor')
+    },
+    [setSelection, setFilterText, setMainView]
+  )
 
   const focusHintShown = useRef(false)
   const [focusHint, setFocusHint] = useState(false)
@@ -551,14 +578,11 @@ export default function App() {
   }, [vaultPath, activeNote, selection.type, notes, notesLoading, selectNote, setMainView])
 
   useEffect(() => {
-    if (activeNote?.id) {
-      setMainView('editor')
-      if (!activeNote.isDeleted) {
-        const recent = getPref('recentNotes').filter((id) => id !== activeNote.id)
-        setPref('recentNotes', [activeNote.id, ...recent].slice(0, 8))
-      }
+    if (activeNote?.id && !activeNote.isDeleted) {
+      const recent = getPref('recentNotes').filter((id) => id !== activeNote.id)
+      setPref('recentNotes', [activeNote.id, ...recent].slice(0, 8))
     }
-  }, [activeNote?.id, setMainView, activeNote?.isDeleted])
+  }, [activeNote?.id, activeNote?.isDeleted])
 
   // Global dragend/drop cleanup so the file-drop overlay can NEVER stay stuck on screen
   useEffect(() => {
@@ -694,9 +718,9 @@ export default function App() {
       await refreshVaultLists()
       const location = created.folderId
       const hidden = current.type === 'favorites' || (current.type === 'folder' && current.folderId !== location)
-      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => { setSelection(location ? { type: 'folder', folderId: location } : { type: 'all' }); setFilterText('') } } })
+      if (options.message || hidden) toast({ kind: 'success', message: options.message ?? `已创建「${created.title}」`, action: { label: '打开所在位置', onClick: () => handleSelectNav(location ? { type: 'folder', folderId: location } : { type: 'all' }) } })
     } catch (error) { toast({ kind: 'error', message: `新建笔记失败：${String(error)}，请重试` }) }
-  }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setViewMode, setActiveNote, setMainView, refreshVaultLists, setFilterText, toast])
+  }, [flushPendingSave, getCurrentTargetFolderId, setSelection, setViewMode, setActiveNote, setMainView, refreshVaultLists, handleSelectNav, toast])
   const handleCreateNote = useCallback(
     (folderId?: string | null) =>
       createAndOpen({
@@ -709,15 +733,15 @@ export default function App() {
 
   const handleInsertTemplateToCurrent = useCallback(
     async (tpl: NoteTemplate) => {
+      commitFocusedNodeViewDraft()
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted) return
       if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
         toast({ kind: 'info', message: '请先解锁当前笔记' })
         return
       }
-      commitFocusedNodeViewDraft()
       const sep = curr.contentMd.trim().length > 0 ? '\n\n' : ''
-      handleChangeContent(`${curr.contentMd.trimEnd()}${sep}${tpl.contentMd.trim()}\n`)
+      handleChangeContent(`${curr.contentMd.trimEnd()}${sep}${tpl.contentMd.trim()}\n`, curr.id)
       for (const tagName of tpl.tags) {
         try {
           await window.api.createAndAttachTag(curr.id, tagName)
@@ -798,7 +822,7 @@ export default function App() {
       await refreshVaultLists()
       await refreshSyncStatus()
       if (!res.ok) toast({ kind: 'error', message: res.message })
-      else if (res.status === 'conflict_copies') toast({ kind: 'info', message: `有 ${res.mergeReport?.conflictCopiesCreated ?? 1} 篇笔记存在冲突`, action: { label: '查看', onClick: () => setSelection({ type: 'conflicts' }) } })
+      else if (res.status === 'conflict_copies') toast({ kind: 'info', message: `有 ${res.mergeReport?.conflictCopiesCreated ?? 1} 篇笔记存在冲突`, action: { label: '查看', onClick: () => handleSelectNav({ type: 'conflicts' }) } })
       else toast({ kind: 'success', message: res.status === 'noop' ? '已是最新' : res.message })
       return { ok: res.ok, message: res.status === 'noop' ? '已是最新' : res.message }
     } catch (error) {
@@ -806,7 +830,7 @@ export default function App() {
       toast({ kind: 'error', message })
       return { ok: false, message }
     }
-  }, [flushPendingSave, refreshVaultLists, refreshSyncStatus, toast, setSelection])
+  }, [flushPendingSave, refreshVaultLists, refreshSyncStatus, toast, handleSelectNav])
 
   const showUndo = useCallback((label: string, operation: () => Promise<void>) => {
     const entry = undoStack.current.push({ label, undo: operation, expiresAt: Date.now() + 120_000 })
@@ -819,11 +843,18 @@ export default function App() {
     setPref('recentNotes', getPref('recentNotes').filter((id) => !removed.has(id)))
     setPinnedTabs((ids) => ids.filter((id) => !removed.has(id)))
     setNavHistory((prev) => { const stack = prev.stack.filter((id) => !removed.has(id)); return { stack, index: Math.min(prev.index, stack.length - 1) } })
-    await refreshVaultLists()
     const current = activeNoteRef.current?.id
-    if (current && removed.has(current)) {
-      const next = neighborAfterDelete(order, current, removed)
-      setActiveNote(next ? await window.api.getNote(next) : null)
+    const wasCurrentRemoved = Boolean(current && removed.has(current))
+    const next = wasCurrentRemoved && current ? neighborAfterDelete(order, current, removed) : null
+    if (wasCurrentRemoved && !next) {
+      setActiveNote(null)
+    }
+    await refreshVaultLists()
+    if (wasCurrentRemoved && next && (!activeNoteRef.current || activeNoteRef.current.id === current)) {
+      const loaded = await window.api.getNote(next)
+      if (!activeNoteRef.current || activeNoteRef.current.id === current) {
+        setActiveNote(loaded)
+      }
     }
     document.querySelector<HTMLElement>('.mv-library-list')?.focus({ preventScroll: true })
   }
@@ -911,16 +942,6 @@ export default function App() {
   }, [flushPendingSave, toast])
 
   // Stable sidebar callbacks so React.memo(UnifiedSidebar) never re-renders while typing!
-  const handleSelectNav = useCallback(
-    (sel: NavSelection) => {
-      setSelection(sel)
-      setFilterText('')
-      setSidebarOpen(true)
-      setFocusMode(false)
-      setMainView('editor')
-    },
-    [setSelection, setFilterText, setMainView]
-  )
   const handleOpenGlobalSearch = useCallback(() => setSearchOpen(true), [])
   const handleSelectNoteCb = useCallback((id: string) => void selectNote(id), [selectNote])
   const handleSelectListNote = useCallback((id: string, reuseTab = false) => {
@@ -1325,6 +1346,7 @@ export default function App() {
     }
   }, [confirm, flushPendingSave, refreshVaultLists, setActiveNote, setFilterText, toast])
   const handleSwitchVault = useCallback(async () => {
+    cancelPendingSelect()
     if (!(await flushPendingSave())) return
     clearWikiPreviewCache()
     runMemoryTrimHandlers()
@@ -1336,7 +1358,7 @@ export default function App() {
     setRestoredTabVault(null)
     setOpenTabs([])
     setNavHistory({ stack: [], index: -1 })
-  }, [flushPendingSave, setActiveNote])
+  }, [cancelPendingSelect, flushPendingSave, setActiveNote])
   const handleOpenVaultInOs = useCallback(() => void window.api.openVaultInOs(), [])
   const handleSyncNowCb = handleSyncNow
   const handleResumeSync = useCallback(() => void window.api.resumeSync(), [])
@@ -1369,8 +1391,10 @@ export default function App() {
   }, [])
 
   const handleOpenPluginCenter = useCallback(() => {
-    closeAllPluginModals(false)
-    setPluginCenterOpen(true)
+    startTransition(() => {
+      closeAllPluginModals(false)
+      setPluginCenterOpen(true)
+    })
   }, [closeAllPluginModals])
 
   // Plugins are metadata-only here. Tool windows load their implementation when opened.
@@ -1496,23 +1520,29 @@ export default function App() {
         const nextInput = resolveIncomingInput()
         if (pluginId === 'builtin.json-workbench') {
           rememberTool(pluginId)
-          closeAllPluginModals(false)
-          setPluginInput(nextInput)
-          setJsonToolOpen(true)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setPluginInput(nextInput)
+            setJsonToolOpen(true)
+          })
           return
         }
         if (pluginId === 'builtin.sql-escape') {
           rememberTool(pluginId)
-          closeAllPluginModals(false)
-          setPluginInput(nextInput)
-          setSqlEscapeOpen(true)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setPluginInput(nextInput)
+            setSqlEscapeOpen(true)
+          })
           return
         }
         if (pluginId === 'builtin.dev-toolbox') {
           rememberTool(pluginId)
-          closeAllPluginModals(false)
-          setPluginInput(nextInput)
-          setDevToolboxOpen(true)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setPluginInput(nextInput)
+            setDevToolboxOpen(true)
+          })
           return
         }
         if (pluginId === 'builtin.screenshot-pin') {
@@ -1521,7 +1551,7 @@ export default function App() {
           void window.api
             .startInteractiveCapture({
               restoreMainAfter: false,
-              delayMs: hadModal ? 220 : 0
+              delayMs: hadModal ? 40 : 0
             })
             .then((res) => {
               if (!res.started && res.error) {
@@ -1532,19 +1562,25 @@ export default function App() {
           return
         }
         if (pluginId === 'builtin.screenshot-pin:manager') {
-          closeAllPluginModals(false)
-          setScreenshotOpen(true)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setScreenshotOpen(true)
+          })
           return
         }
         if (rec && (rec.manifest.kind === 'transform' || rec.manifest.kind === 'script')) {
-          closeAllPluginModals(false)
-          setPluginInput(nextInput)
-          setActiveTransformPluginId(pluginId)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setPluginInput(nextInput)
+            setActiveTransformPluginId(pluginId)
+          })
           return
         }
         if (rec && rec.manifest.kind === 'web-tool') {
-          closeAllPluginModals(false)
-          setActiveWebPluginId(pluginId)
+          startTransition(() => {
+            closeAllPluginModals(false)
+            setActiveWebPluginId(pluginId)
+          })
         }
       }
 
@@ -1650,16 +1686,18 @@ export default function App() {
   )
 
   const handleInstallPluginManifest = useCallback(
-    async (manifest: PluginManifest) => {
+    async (manifest: PluginManifest): Promise<boolean> => {
       try {
         const res = await window.api.installPluginManifest(manifest)
         setPlugins(res.plugins)
         toast({ kind: 'success', message: `已安装插件「${res.installed.manifest.name}」` })
+        return true
       } catch (err) {
         toast({
           kind: 'error',
           message: `安装插件失败：${err instanceof Error ? err.message : String(err)}`
         })
+        return false
       }
     },
     [toast]
@@ -1790,14 +1828,28 @@ export default function App() {
       return
     }
     setOpenTabs((prev) => {
+      const replaceTarget =
+        replaceTabTargetRef.current && replaceTabTargetRef.current.newId === activeNote.id
+          ? replaceTabTargetRef.current
+          : null
+      if (replaceTarget) replaceTabTargetRef.current = null
       const idx = prev.findIndex((t) => t.id === activeNote.id)
+      const entry = { id: activeNote.id, title: activeNote.title, isLocked: activeNote.isLocked }
       if (idx >= 0) {
-        if (prev[idx].title === activeNote.title && Boolean(prev[idx].isLocked) === Boolean(activeNote.isLocked)) return prev
+        if (prev[idx].title === entry.title && Boolean(prev[idx].isLocked) === Boolean(entry.isLocked)) return prev
         const next = [...prev]
-        next[idx] = { id: activeNote.id, title: activeNote.title, isLocked: activeNote.isLocked }
+        next[idx] = entry
         return next
       }
-      const next = [...prev, { id: activeNote.id, title: activeNote.title, isLocked: activeNote.isLocked }]
+      if (replaceTarget) {
+        const oldIdx = prev.findIndex((t) => t.id === replaceTarget.oldId)
+        if (oldIdx >= 0) {
+          const next = [...prev]
+          next[oldIdx] = entry
+          return next
+        }
+      }
+      const next = [...prev, entry]
       const pinned = getPref('pinnedTabs')
       return next.sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     })
@@ -2101,7 +2153,7 @@ export default function App() {
         keywords: 'view edit rich wysiwyg 写作 视图 编辑',
         shortcut: formatShortcut(shortcut('write'), mac),
         icon: <PenLine className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') }
+        run: () => switchViewMode('edit')
       },
       {
         id: 'view-split',
@@ -2111,7 +2163,7 @@ export default function App() {
         keywords: 'view split source markdown code 源码 双栏 分栏',
         shortcut: formatShortcut(shortcut('source'), mac),
         icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') }
+        run: () => switchViewMode('split')
       },
       {
         id: 'view-preview',
@@ -2121,7 +2173,7 @@ export default function App() {
         keywords: 'view preview read 阅读 预览',
         shortcut: formatShortcut(shortcut('read'), mac),
         icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') }
+        run: () => switchViewMode('preview')
       },
       {
         id: 'toggle-focus',
@@ -2373,7 +2425,7 @@ export default function App() {
         toast({
           kind: 'info',
           message: `有 ${payload.conflictCount} 篇笔记存在冲突`,
-          action: { label: '查看', onClick: () => setSelection({ type: 'conflicts' }) },
+          action: { label: '查看', onClick: () => handleSelectNav({ type: 'conflicts' }) },
           durationMs: 6000
         })
       } else if (payload?.changedNoteIds && payload.changedNoteIds.length > 0 && !payload.localSource) {
@@ -2491,10 +2543,10 @@ export default function App() {
       else if (action === 'export-pdf') void handleExportNote('pdf')
       else if (action === 'export-docx') void handleExportNote('docx')
       else if (action === 'toggle-zen') toggleSidebar()
-      else if (action === 'toggle-ai') handleOpenAiPanel()
-      else if (action === 'view-edit') { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') }
-      else if (action === 'view-split') { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') }
-      else if (action === 'view-preview') { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') }
+      else if (action === 'toggle-ai') handleToggleAiPanel()
+      else if (action === 'view-edit') switchViewMode('edit')
+      else if (action === 'view-split') switchViewMode('split')
+      else if (action === 'view-preview') switchViewMode('preview')
     })
 
     const unsubImportProgress = window.api.onImportProgress((progress) => {
@@ -2550,7 +2602,7 @@ export default function App() {
       (anyPluginModalOpenRef.current && !hasOpenPortalMenu()))
   useHotkeys([
     { id: 'home', scope: 'global', run: handleOpenHome },
-    { id: 'inspector', scope: 'editor', run: () => setPref('showInspector', !getPref('showInspector')) },
+    { id: 'inspector', scope: 'editor', when: () => !homeActiveRef.current, run: () => setPref('showInspector', !getPref('showInspector')) },
     { id: 'focus', scope: 'editor', run: toggleFocusMode },
     { id: 'tabCycle', scope: 'tabs', run: () => cycleTab(1) },
     { id: 'tabCycleReverse', scope: 'tabs', run: () => cycleTab(-1) },
@@ -2645,15 +2697,15 @@ export default function App() {
         handleOpenPlugin('builtin.screenshot-pin')
       }
     },
-    { id: 'ai', scope: 'editor', run: () => { if (claimGlobalAction('toggle-ai')) handleOpenAiPanel() } },
+    { id: 'ai', scope: 'editor', run: () => { if (claimGlobalAction('toggle-ai')) handleToggleAiPanel() } },
     { id: 'sync', scope: 'global', run: () => { if (claimGlobalAction('sync-now')) void handleSyncNow() } },
     { id: 'daily', scope: 'global', run: () => { if (claimGlobalAction('open-daily-note')) void handleOpenDailyNote() } },
     { id: 'reminders', scope: 'global', run: () => { if (claimGlobalAction('open-daily-hub')) setDailyHubOpen(true) } },
     { id: 'templates', scope: 'global', run: () => { if (claimGlobalAction('new-from-template')) handleOpenTemplates() } },
     { id: 'list', scope: 'global', run: () => { if (claimGlobalAction('toggle-zen')) toggleSidebar() } },
-    { id: 'write', scope: 'editor', run: () => { if (claimGlobalAction('view-edit')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('edit') } } },
-    { id: 'source', scope: 'editor', run: () => { if (claimGlobalAction('view-split')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('split') } } },
-    { id: 'read', scope: 'editor', run: () => { if (claimGlobalAction('view-preview')) { editorHandleRef.current?.captureScrollRatio(); setViewMode('preview') } } },
+    { id: 'write', scope: 'editor', when: () => !homeActiveRef.current, run: () => { if (claimGlobalAction('view-edit')) switchViewMode('edit') } },
+    { id: 'source', scope: 'editor', when: () => !homeActiveRef.current, run: () => { if (claimGlobalAction('view-split')) switchViewMode('split') } },
+    { id: 'read', scope: 'editor', when: () => !homeActiveRef.current, run: () => { if (claimGlobalAction('view-preview')) switchViewMode('preview') } },
     {
       id: 'shortcuts',
       scope: 'global',
@@ -2811,8 +2863,36 @@ export default function App() {
     ]
   )
 
+  const bootSplashDismissedRef = useRef(false)
+  useEffect(() => {
+    scheduleBootSplashFailsafe(4000)
+  }, [])
+
+  const isStartupHydrating = Boolean(
+    appConfig?.currentVaultPath &&
+      startupHydratedVault !== appConfig.currentVaultPath &&
+      !activeNote &&
+      startupView.current !== 'home'
+  )
+
+  useEffect(() => {
+    if (bootSplashDismissedRef.current || !appConfig || isStartupHydrating) return
+    let raf2 = 0
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        if (bootSplashDismissedRef.current) return
+        bootSplashDismissedRef.current = true
+        dismissBootSplash(200)
+      })
+    })
+    return () => {
+      cancelAnimationFrame(raf1)
+      if (raf2) cancelAnimationFrame(raf2)
+    }
+  }, [appConfig, isStartupHydrating])
+
   if (!appConfig) {
-    return <div className="h-full w-full bg-window" />
+    return null
   }
 
   const isMac = appConfig.platform === 'darwin'
@@ -2895,20 +2975,30 @@ export default function App() {
       !activeNote &&
       startupView.current !== 'home'
   )
-  const homeDashboard = homeActive && !isHydratingStartup ? (
-    <HomeDashboard vaultPath={vaultPath!} listVisible={listVisible} folders={folders} tags={tags} currentNote={activeNote?.isDeleted ? null : activeNote} isMac={isMac} onToggleList={toggleSidebar}
-            onSearch={handleOpenGlobalSearch} onCreateNote={handleCreateNoteCb} onOpenDaily={handleOpenDailyNoteCb}
-            onOpenNote={handleSelectNoteCb} onNavigate={handleSelectNav} onManageTags={openTagManager}
-            onOpenTemplates={handleOpenTemplates} onImportFiles={handleImportAnyCb} onToggleWidget={handleToggleWidget}
-            onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
-            beforeWrite={flushPendingSave} onChanged={handleHomeChanged} onOpenAi={handleOpenAiPanel}
-            plugins={plugins}
-            pluginsLoading={!pluginsLoaded}
-            onOpenPlugin={handleLaunchPluginFromHome}
-            onOpenPluginCenter={handleOpenStandalonePluginCenter}
-            onOpenGuide={handleOpenHelp}
-            statusControls={statusControls} />
-  ) : undefined
+  const showHomeLayer = homeActive && !isHydratingStartup
+
+  const currentPluginModal: 'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | 'web' | null =
+    pluginCenterOpen
+      ? 'center'
+      : jsonToolOpen
+        ? 'json'
+        : sqlEscapeOpen
+          ? 'sql'
+          : devToolboxOpen
+            ? 'dev'
+            : screenshotOpen
+              ? 'screenshot'
+              : activeTransformPlugin
+                ? 'transform'
+                : activeWebPlugin
+                  ? 'web'
+                  : null
+  if (currentPluginModal) lastPluginModalRef.current = currentPluginModal
+  if (activeTransformPlugin) lastTransformPluginRef.current = activeTransformPlugin
+  if (activeWebPlugin) lastWebPluginRef.current = activeWebPlugin
+  const displayedPluginModal = currentPluginModal ?? lastPluginModalRef.current
+  const displayedTransformPlugin = activeTransformPlugin ?? lastTransformPluginRef.current
+  const displayedWebPlugin = activeWebPlugin ?? lastWebPluginRef.current
 
   return (
     <div
@@ -2958,6 +3048,9 @@ export default function App() {
           homeActive={homeActive}
           onOpenHome={handleOpenHome}
           notesLoading={notesLoading}
+          loadedSelection={loadedSelection}
+          loadedFilter={loadedFilter}
+          isScopePending={isScopePending}
           onBatchNotes={handleBatchNotes}
           onManageTags={openTagManager}
           stats={stats}
@@ -3012,17 +3105,55 @@ export default function App() {
           onOpenHelp={handleOpenHelp}
         />
 
-        {activeNote && homeDashboard}
-        <div className={`min-w-0 h-full flex-1 ${activeNote && homeActive ? 'hidden' : 'flex'}`}>
+        {/* Layered Home <-> Workspace Stage: pure GPU crossfade-glide, zero unmount, zero scroll reset */}
+        <div className="relative min-w-0 h-full flex-1 overflow-hidden bg-window">
+          <div
+            className="mv-stage-layer"
+            data-active={showHomeLayer ? 'true' : 'false'}
+            aria-hidden={!showHomeLayer}
+            inert={!showHomeLayer}
+          >
+            <HomeDashboard
+              active={showHomeLayer}
+              vaultPath={vaultPath!}
+              listVisible={listVisible}
+              folders={folders}
+              tags={tags}
+              currentNote={activeNote?.isDeleted ? null : activeNote}
+              isMac={isMac}
+              onToggleList={toggleSidebar}
+              onSearch={handleOpenGlobalSearch}
+              onCreateNote={handleCreateNoteCb}
+              onOpenDaily={handleOpenDailyNoteCb}
+              onOpenNote={handleSelectNoteCb}
+              onNavigate={handleSelectNav}
+              onManageTags={openTagManager}
+              onOpenTemplates={handleOpenTemplates}
+              onImportFiles={handleImportAnyCb}
+              onToggleWidget={handleToggleWidget}
+              onTasks={handleOpenTasks}
+              onInsights={handleOpenInsightsDefault}
+              onReminders={handleOpenDailyHub}
+              beforeWrite={flushPendingSave}
+              onChanged={handleHomeChanged}
+              onOpenAi={handleOpenAiPanel}
+              plugins={plugins}
+              pluginsLoading={!pluginsLoaded}
+              onOpenPlugin={handleLaunchPluginFromHome}
+              onOpenPluginCenter={handleOpenStandalonePluginCenter}
+              onOpenGuide={handleOpenHelp}
+              statusControls={statusControls}
+            />
+          </div>
+          <div
+            className="mv-stage-layer"
+            data-active={!showHomeLayer ? 'true' : 'false'}
+            aria-hidden={showHomeLayer}
+            inert={showHomeLayer}
+          >
         <MarkdownEditor
-          workspaceVisible={!homeActive}
-          emptyView={
-            !activeNote
-              ? isHydratingStartup
-                ? <div className="flex-1 bg-window" />
-                : homeDashboard
-              : undefined
-          }
+          workspaceVisible={!showHomeLayer}
+          emptyView={!activeNote && isHydratingStartup ? <div className="flex-1 bg-window" /> : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
           syncControl={statusControls}
@@ -3039,6 +3170,7 @@ export default function App() {
           onViewModeChange={setViewMode}
           onToggleSidebar={toggleSidebar}
           onDirty={markDirty}
+          onClean={markClean}
           onChangeTitle={handleChangeTitle}
           onChangeContent={handleChangeContent}
           onChangeFolder={async (id) => { if (activeNote) await handleMoveNoteToFolder(activeNote.id, id) }}
@@ -3145,6 +3277,7 @@ export default function App() {
           focusTrigger={editorFocusTrigger}
           titleFocusTrigger={titleFocusTrigger}
         />
+          </div>
         </div>
       </div>
 
@@ -3227,9 +3360,13 @@ export default function App() {
             commands={paletteCommands}
             onCreateNoteWithTitle={(title) => void handleCreateNoteWithTitle(title)}
             onSelectNote={(id, newTab) => {
-              setSelection({ type: 'tree' })
+              if (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts') {
+                setSelection({ type: 'tree' })
+              }
               setFilterText('')
-              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id))
+              void (newTab ? selectNote(id) : selectNoteInCurrentTab(id)).then(() => {
+                handleFocusEditor()
+              })
             }}
           />
         </Suspense>
@@ -3336,154 +3473,141 @@ export default function App() {
         </Suspense>
       </LazyPresence>
 
-      <LazyPresence open={pluginCenterOpen}>
+      {/* Single shared plugin modal host: zero double-dark backdrop flash & zero z-order overlap when switching plugins */}
+      <LazyPresence open={Boolean(currentPluginModal)}>
         <Suspense fallback={null}>
-          <PluginCenterModal
-            open={pluginCenterOpen}
-            isMac={isMac}
-            plugins={plugins}
-            onClose={handleClosePluginModals}
-            onOpenPlugin={(id) => handleOpenPlugin(id)}
-            onToggleEnabled={handleTogglePluginEnabled}
-            onTogglePinned={handleTogglePluginPinned}
-            onInstallFromFile={handleInstallPluginFromFile}
-            onInstallFromUrl={handleInstallPluginFromUrl}
-            onInstallManifest={handleInstallPluginManifest}
-            onUninstallPlugin={handleUninstallPlugin}
-            onExportPlugin={handleExportPlugin}
-            onOpenPluginsDir={handleOpenPluginsDir}
-            onToast={handleToastCb}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={sqlEscapeOpen}>
-        <Suspense fallback={null}>
-          <SqlEscapePluginModal
-            open={sqlEscapeOpen}
-            initialText={pluginInput?.text ?? null}
-            plugins={plugins}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            canReplaceSelection={Boolean(
-              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
-            )}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) =>
-              handleInsertPluginOutputToNote(mdBlock, '已将 SQL 转义结果插入当前光标处')
-            }
-            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
-            onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
-            onToast={handleToastCb}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={Boolean(activeTransformPlugin)}>
-        <Suspense fallback={null}>
-          <TransformPluginRunnerModal
-            open={Boolean(activeTransformPlugin)}
-            plugin={activeTransformPlugin}
-            initialText={pluginInput?.text ?? null}
-            plugins={plugins}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            canReplaceSelection={Boolean(
-              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
-            )}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) =>
-              handleInsertPluginOutputToNote(mdBlock, '已将插件转换结果插入当前光标处')
-            }
-            onReplaceSelection={(text) =>
-              handleReplacePluginSelectionInNote(
-                text,
-                activeTransformPlugin?.outputLanguage !== 'markdown'
-              )
-            }
-            onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
-            onExportPlugin={(id) => void handleExportPlugin(id)}
-            onToast={handleToastCb}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={devToolboxOpen}>
-        <Suspense fallback={null}>
-          <DevToolboxPluginModal
-            open={devToolboxOpen}
-            initialText={pluginInput?.text ?? null}
-            plugins={plugins}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            canReplaceSelection={Boolean(
-              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
-            )}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) =>
-              handleInsertPluginOutputToNote(mdBlock, '已插入到当前光标处')
-            }
-            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
-            onToast={handleToastCb}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={screenshotOpen}>
-        <Suspense fallback={null}>
-          <ScreenshotPluginModal
-            open={screenshotOpen}
-            editPayload={screenshotEditPayload}
-            plugins={plugins}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) =>
-              handleInsertPluginOutputToNote(mdBlock, '已将截图插入当前光标处')
-            }
-            onClearEditPayload={handleClearScreenshotEditPayload}
-            onToast={handleToastCb}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={Boolean(activeWebPlugin)}>
-        <Suspense fallback={null}>
-          <WebToolPluginModal
-            open={Boolean(activeWebPlugin)}
-            plugin={activeWebPlugin}
-            plugins={plugins}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-          />
-        </Suspense>
-      </LazyPresence>
-
-      <LazyPresence open={jsonToolOpen}>
-        <Suspense fallback={null}>
-          <JsonToolModal
-            open={jsonToolOpen}
-            initialText={pluginInput?.text ?? null}
-            plugins={plugins}
-            hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
-            canReplaceSelection={Boolean(
-              pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
-            )}
-            onClose={handleClosePluginModals}
-            onSwitchPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInsertToNote={(mdBlock) =>
-              handleInsertPluginOutputToNote(mdBlock, '已将 JSON 代码块插入当前光标处')
-            }
-            onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
-            onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
-            onToast={handleToastCb}
-          />
+          {displayedPluginModal === 'center' && (
+            <PluginCenterModal
+              open={currentPluginModal === 'center'}
+              isMac={isMac}
+              plugins={plugins}
+              onClose={handleClosePluginModals}
+              onOpenPlugin={(id) => handleOpenPlugin(id)}
+              onToggleEnabled={handleTogglePluginEnabled}
+              onTogglePinned={handleTogglePluginPinned}
+              onInstallFromFile={handleInstallPluginFromFile}
+              onInstallFromUrl={handleInstallPluginFromUrl}
+              onInstallManifest={handleInstallPluginManifest}
+              onUninstallPlugin={handleUninstallPlugin}
+              onExportPlugin={handleExportPlugin}
+              onOpenPluginsDir={handleOpenPluginsDir}
+              onToast={handleToastCb}
+            />
+          )}
+          {displayedPluginModal === 'sql' && (
+            <SqlEscapePluginModal
+              open={currentPluginModal === 'sql'}
+              initialText={pluginInput?.text ?? null}
+              plugins={plugins}
+              hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canReplaceSelection={Boolean(
+                pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+              )}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+              onInsertToNote={(mdBlock) =>
+                handleInsertPluginOutputToNote(mdBlock, '已将 SQL 转义结果插入当前光标处')
+              }
+              onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
+              onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
+              onToast={handleToastCb}
+            />
+          )}
+          {displayedPluginModal === 'transform' && displayedTransformPlugin && (
+            <TransformPluginRunnerModal
+              key={displayedTransformPlugin.id}
+              open={currentPluginModal === 'transform'}
+              plugin={displayedTransformPlugin}
+              initialText={pluginInput?.text ?? null}
+              plugins={plugins}
+              hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canReplaceSelection={Boolean(
+                pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+              )}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+              onInsertToNote={(mdBlock) =>
+                handleInsertPluginOutputToNote(mdBlock, '已将插件转换结果插入当前光标处')
+              }
+              onReplaceSelection={(text) =>
+                handleReplacePluginSelectionInNote(
+                  text,
+                  displayedTransformPlugin.outputLanguage !== 'markdown'
+                )
+              }
+              onCreateNoteWithText={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
+              onExportPlugin={(id) => void handleExportPlugin(id)}
+              onToast={handleToastCb}
+            />
+          )}
+          {displayedPluginModal === 'dev' && (
+            <DevToolboxPluginModal
+              open={currentPluginModal === 'dev'}
+              initialText={pluginInput?.text ?? null}
+              plugins={plugins}
+              hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canReplaceSelection={Boolean(
+                pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+              )}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+              onInsertToNote={(mdBlock) =>
+                handleInsertPluginOutputToNote(mdBlock, '已插入到当前光标处')
+              }
+              onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
+              onToast={handleToastCb}
+            />
+          )}
+          {displayedPluginModal === 'screenshot' && (
+            <ScreenshotPluginModal
+              open={currentPluginModal === 'screenshot'}
+              editPayload={screenshotEditPayload}
+              plugins={plugins}
+              hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+              onInsertToNote={(mdBlock) =>
+                handleInsertPluginOutputToNote(mdBlock, '已将截图插入当前光标处')
+              }
+              onClearEditPayload={handleClearScreenshotEditPayload}
+              onToast={handleToastCb}
+            />
+          )}
+          {displayedPluginModal === 'web' && displayedWebPlugin && (
+            <WebToolPluginModal
+              key={displayedWebPlugin.id}
+              open={currentPluginModal === 'web'}
+              plugin={displayedWebPlugin}
+              plugins={plugins}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+            />
+          )}
+          {displayedPluginModal === 'json' && (
+            <JsonToolModal
+              open={currentPluginModal === 'json'}
+              initialText={pluginInput?.text ?? null}
+              plugins={plugins}
+              hasActiveNote={Boolean(activeNote && !activeNote.isDeleted)}
+              canReplaceSelection={Boolean(
+                pluginInput?.target && activeNote && !activeNote.isDeleted && pluginInput.target.noteId === activeNote.id
+              )}
+              onClose={handleClosePluginModals}
+              onSwitchPlugin={handleOpenPlugin}
+              onOpenPluginCenter={handleOpenPluginCenter}
+              onInsertToNote={(mdBlock) =>
+                handleInsertPluginOutputToNote(mdBlock, '已将 JSON 代码块插入当前光标处')
+              }
+              onReplaceSelection={(text) => handleReplacePluginSelectionInNote(text, true)}
+              onCreateNoteWithJson={(title, contentMd) => createAndOpen({ title, contentMd, message: '已另存为新笔记' })}
+              onToast={handleToastCb}
+            />
+          )}
         </Suspense>
       </LazyPresence>
 
@@ -3550,7 +3674,7 @@ export default function App() {
               }
               void selectNote(id)
             }}
-            onSelectTag={(tagId) => setSelection({ type: 'tag', tagId })}
+            onSelectTag={(tagId) => handleSelectNav({ type: 'tag', tagId })}
             onToast={handleToastCb}
           />
         </Suspense>

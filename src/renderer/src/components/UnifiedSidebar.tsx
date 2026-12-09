@@ -25,6 +25,9 @@ export interface UnifiedSidebarProps {
   tags: Tag[]
   notes: NoteSummary[]
   notesLoading: boolean
+  loadedSelection?: NavSelection
+  loadedFilter?: string
+  isScopePending?: boolean
   homeActive: boolean
   onOpenHome: () => void
   onBatchNotes: (ids: string[], action: NoteBatchAction) => Promise<void>

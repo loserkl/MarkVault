@@ -1,5 +1,5 @@
 import { ViewStateCache } from '../../utils/noteViewState'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Compartment, EditorState, Prec } from '@codemirror/state'
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
@@ -108,8 +108,9 @@ export function useCodeMirror(params: {
   previewRef: React.RefObject<HTMLDivElement | null>
   slashMenuElRef?: React.RefObject<HTMLDivElement | null>
   slashCommands: SlashCommandItem[]
-  onChangeContent: (content: string) => void
+  onChangeContent: (content: string, noteId?: string) => void
   onDirty?: () => void
+  onClean?: () => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }) {
   const {
@@ -121,6 +122,7 @@ export function useCodeMirror(params: {
     slashCommands,
     onChangeContent,
     onDirty,
+    onClean,
     onToast
   } = params
 
@@ -145,6 +147,9 @@ export function useCodeMirror(params: {
   onChangeRef.current = onChangeContent
   const onDirtyRef = useRef(onDirty)
   onDirtyRef.current = onDirty
+  const onCleanRef = useRef(onClean)
+  onCleanRef.current = onClean
+  const suppressSyncUntilRef = useRef(0)
   const onToastRef = useRef(onToast)
   onToastRef.current = onToast
   const slashCmdsRef = useRef(slashCommands)
@@ -157,6 +162,7 @@ export function useCodeMirror(params: {
   }>({ container: null, firstChild: null, items: [] })
 
   const syncPreviewToEditorScroll = (view: EditorView) => {
+    if (performance.now() < suppressSyncUntilRef.current) return
     const previewEl = previewRef.current
     if (!previewEl) return
     const scroller = view.scrollDOM
@@ -211,14 +217,19 @@ export function useCodeMirror(params: {
 
     const prevItem = idx >= 0 ? items[idx] : null
     const nextItem = idx + 1 < items.length ? items[idx + 1] : null
+    // Measure true viewport-relative top inside previewEl (avoids offsetTop=0 inside position:relative task items)
+    const previewRectTop = previewEl.getBoundingClientRect().top
+    const elTop = (el: HTMLElement) =>
+      el.getBoundingClientRect().top - previewRectTop + previewEl.scrollTop
 
     if (prevItem && nextItem && nextItem.line > prevItem.line) {
       const fraction = (topLine - prevItem.line) / (nextItem.line - prevItem.line)
-      const targetTop =
-        prevItem.el.offsetTop + fraction * (nextItem.el.offsetTop - prevItem.el.offsetTop) - 24
+      const prevTop = elTop(prevItem.el)
+      const nextTop = elTop(nextItem.el)
+      const targetTop = prevTop + fraction * (nextTop - prevTop) - 24
       previewEl.scrollTop = Math.max(0, targetTop)
     } else if (prevItem) {
-      previewEl.scrollTop = Math.max(0, prevItem.el.offsetTop - 24)
+      previewEl.scrollTop = Math.max(0, elTop(prevItem.el) - 24)
     } else {
       previewEl.scrollTop = 0
     }
@@ -258,7 +269,7 @@ export function useCodeMirror(params: {
 
   const hasPendingDocEmitRef = useRef(false)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!note || !enabled || !containerRef.current) {
       if (viewRef.current) {
         viewRef.current.destroy()
@@ -302,8 +313,12 @@ export function useCodeMirror(params: {
       if (currentNoteIdRef.current !== ownedNoteId) return
       // Flatten CodeMirror rope to string ONLY once per 160ms pause (or on explicit flushPendingSave)
       const md = viewRefLocal.state.doc.toString()
-      lastEmittedMdRef.current = md
-      onChangeRef.current(md)
+      if (md !== lastEmittedMdRef.current) {
+        lastEmittedMdRef.current = md
+        onChangeRef.current(md, ownedNoteId)
+      } else {
+        onCleanRef.current?.()
+      }
     }
     const unregisterFlusher = registerEditorContentFlusher(flushPendingEmit)
 
@@ -507,7 +522,10 @@ export function useCodeMirror(params: {
     let restoreFrame = 0
     if (remembered) {
       view.dispatch({ selection: { anchor: Math.min(remembered.anchor, state.doc.length), head: Math.min(remembered.head, state.doc.length) } })
-      restoreFrame = requestAnimationFrame(() => { view.scrollDOM.scrollTop = remembered.scrollTop })
+      view.scrollDOM.scrollTop = remembered.scrollTop
+      restoreFrame = requestAnimationFrame(() => {
+        if (viewRef.current === view) view.scrollDOM.scrollTop = remembered.scrollTop
+      })
     }
     viewRef.current = view
     lastEmittedMdRef.current = note.contentMd
@@ -590,14 +608,20 @@ export function useCodeMirror(params: {
     const currentDoc = view.state.doc.toString()
     if (currentDoc !== note.contentMd) {
       lastEmittedMdRef.current = note.contentMd
-      const oldLineNum = view.state.doc.lineAt(view.state.selection.main.head).number
+      const head = view.state.selection.main.head
+      const oldLine = view.state.doc.lineAt(head)
+      const colOffset = head - oldLine.from
       syncingExternalRef.current = true
       try {
+        const nextLines = note.contentMd.split('\n')
+        const targetLineIdx = Math.min(oldLine.number - 1, Math.max(0, nextLines.length - 1))
+        let lineStart = 0
+        for (let i = 0; i < targetLineIdx; i++) lineStart += nextLines[i].length + 1
+        const nextAnchor = lineStart + Math.min(colOffset, nextLines[targetLineIdx]?.length ?? 0)
         view.dispatch({
-          changes: { from: 0, to: currentDoc.length, insert: note.contentMd }
+          changes: { from: 0, to: currentDoc.length, insert: note.contentMd },
+          selection: { anchor: Math.min(nextAnchor, note.contentMd.length) }
         })
-        const targetLine = view.state.doc.line(Math.min(oldLineNum, view.state.doc.lines))
-        view.dispatch({ selection: { anchor: targetLine.from } })
       } finally {
         syncingExternalRef.current = false
       }
@@ -606,6 +630,7 @@ export function useCodeMirror(params: {
 
   return {
     viewRef,
+    suppressSyncUntilRef,
     selectionBubble,
     setSelectionBubble,
     slashMenu,

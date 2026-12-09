@@ -1,6 +1,6 @@
 import { TabCloseButton } from '../ui'
 import { Checkbox } from '../ui'
-import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDownAZ,
@@ -33,7 +33,8 @@ import {
   X
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, formatShortcut, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet } from '../ui'
+import { Button, formatShortcut, hasOpenPortalMenu, IconButton, MenuItem, MenuSeparator, PortalMenu, SegmentedControl, PluginSheet, StandalonePluginContext } from '../ui'
+import { isConfirmDialogOpen } from '../hooks/useHotkeys'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import { JsonSourceEditor, type JsonSourceEditorHandle } from './JsonSourceEditor'
 import {
@@ -43,6 +44,7 @@ import {
   closeOtherJsonTabs,
   closeRightJsonTabs,
   collectCollapsibleIdsByDepth,
+  dedupeJsonArrays,
   createJsonTab,
   deleteNodeAtPath,
   duplicateJsonTab,
@@ -88,9 +90,9 @@ interface JsonToolModalProps {
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
-  onInsertToNote?: (markdownBlock: string) => void
+  onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
   onReplaceSelection?: (text: string) => void
-  onCreateNoteWithJson?: (title: string, markdownBlock: string) => void
+  onCreateNoteWithJson?: (title: string, markdownBlock: string) => void | Promise<boolean | void>
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -194,33 +196,10 @@ function readLocalDraft() {
 
 export const JsonToolModal: React.FC<JsonToolModalProps> = (props) => {
   const [local] = useState(readLocalDraft)
-  const [initialTabs, setInitialTabs] = useState<JsonTabState | null>(local.needsDisk ? null : local.state)
-  const notifyRef = useRef(props.onToast)
-  notifyRef.current = props.onToast
-  useEffect(() => {
-    if (!local.needsDisk) return
-    let live = true
-    void window.api.readJsonWorkbenchDraft().then((saved) => {
-      if (live) setInitialTabs(saved ? hydrateJsonTabs(saved) : local.state)
-    }).catch(() => {
-      if (!live) return
-      setInitialTabs(local.state)
-      notifyRef.current?.('读取大型 JSON 草稿失败', 'error')
-    })
-    return () => { live = false }
-  }, [local])
-
-  if (!initialTabs) {
-    return (
-      <PluginSheet pluginId="builtin.json-workbench" title="JSON 工具" open={props.open} onClose={props.onClose}>
-        <p role="status" className="m-auto text-secondary">正在读取 JSON 草稿…</p>
-      </PluginSheet>
-    )
-  }
-  return <JsonWorkbench {...props} initialTabs={initialTabs} />
+  return <JsonWorkbench {...props} initialTabs={local.state} needsDiskDraft={local.needsDisk} />
 }
 
-const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }> = ({
+const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; needsDiskDraft: boolean }> = ({
   open,
   initialText,
   plugins,
@@ -233,9 +212,16 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
   onReplaceSelection,
   onCreateNoteWithJson,
   onToast,
-  initialTabs
+  initialTabs,
+  needsDiskDraft
 }) => {
+  const standaloneCtx = useContext(StandalonePluginContext)
+  const standalone = Boolean(standaloneCtx?.standalone)
+  const [diskLoading, setDiskLoading] = useState(needsDiskDraft)
+  const diskLoadingRef = useRef(needsDiskDraft)
+  diskLoadingRef.current = diskLoading
   const [tabState, setTabState] = useState<JsonTabState>(initialTabs)
+  const tabIds = useMemo(() => tabState.tabs.map((t) => t.id), [tabState.tabs])
 
   const { tabs, activeTabId } = tabState
   const activeTab = useMemo(
@@ -259,6 +245,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     },
     []
   )
+
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false)
+  const moreToolsBtnRef = useRef<HTMLButtonElement | null>(null)
 
   const setRawText = useCallback(
     (next: string | ((prev: string) => string)) => {
@@ -429,7 +418,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
   // When opened with explicit initialText (e.g. from a JSON code block in a note),
   // reuse an existing matching tab, fill an empty active tab, or open a new tab without overwriting user work!
   useEffect(() => {
-    if (!open) return
+    if (!open || diskLoading) return
     if (typeof initialText === 'string' && initialText !== lastInitialTextRef.current) {
       lastInitialTextRef.current = initialText
       const formatted = formatJson(initialText, indent)
@@ -451,11 +440,39 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
       setEditingNode(null)
       setAddingChild(null)
     }
-  }, [open, initialText, indent])
+  }, [open, diskLoading, initialText, indent])
 
   // Debounced persist of all tabs to localStorage (+ immediate flush on close/unmount)
   const lastSaved = useRef(initialTabs)
+  // Hydrate oversized disk draft inside the same PluginSheet so the shell never unmounts/remounts
+  useEffect(() => {
+    if (!needsDiskDraft) return
+    let live = true
+    void window.api
+      .readJsonWorkbenchDraft()
+      .then((saved) => {
+        if (!live) return
+        if (saved) {
+          const hydrated = hydrateJsonTabs(saved)
+          lastSaved.current = hydrated
+          setTabState(hydrated)
+        }
+        diskLoadingRef.current = false
+        setDiskLoading(false)
+      })
+      .catch(() => {
+        if (!live) return
+        diskLoadingRef.current = false
+        setDiskLoading(false)
+        notify('读取大型 JSON 草稿失败', 'error')
+      })
+    return () => {
+      live = false
+    }
+  }, [needsDiskDraft, notify])
+
   const persistTabsNow = useCallback((state: JsonTabState) => {
+    if (diskLoadingRef.current) return
     const previous = lastSaved.current
     if (previous.activeTabId === state.activeTabId && previous.tabs.length === state.tabs.length &&
       state.tabs.every((tab, i) => tab.id === previous.tabs[i].id && tab.title === previous.tabs[i].title &&
@@ -488,11 +505,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     return () => window.clearTimeout(timer)
   }, [tabState, persistTabsNow])
 
+  const handleFormatRef = useRef<() => void>(() => undefined)
+  const standaloneVisible = standaloneCtx?.visible ?? true
   useEffect(() => {
-    if (!open) {
+    if (!open || !standaloneVisible) {
       persistTabsNow(tabStateRef.current)
     }
-  }, [open, persistTabsNow])
+  }, [open, standaloneVisible, persistTabsNow])
 
   useEffect(() => {
     return () => persistTabsNow(tabStateRef.current)
@@ -547,10 +566,59 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     }
   }, [draggingSplit])
 
-  const deferredRawText = useDeferredValue(rawText, '')
-  const parsed = useMemo(() => parseJsonWithDiagnostics(deferredRawText), [deferredRawText])
+  const deferredRawText = useDeferredValue(rawText)
+  // Parse normal-size JSON synchronously so paste/delete/open NEVER lag behind rawText or flash stale errors;
+  // only defer huge payloads (>128 KB) so typing remains fluid.
+  const parseInput = rawText.length <= 128_000 ? rawText : deferredRawText
+  const isParseCurrent = parseInput === rawText
+  const parsed = useMemo(() => parseJsonWithDiagnostics(parseInput), [parseInput])
+
+  // Debounce error presentation while actively typing/deleting so mid-edit syntax doesn't jump the layout,
+  // while clearing errors IMMEDIATELY (0ms) on valid/empty JSON AND showing errors immediately when switching
+  // into a tab that already contains invalid JSON.
+  const [errorDelayElapsed, setErrorDelayElapsed] = useState(false)
+  const immediateErrorRef = useRef(false)
+  const prevErrorTabRef = useRef(activeTabId)
+  const hasSyntaxError = isParseCurrent && !parsed.ok && rawText.trim().length > 0
+  useEffect(() => {
+    const tabChanged = prevErrorTabRef.current !== activeTabId
+    prevErrorTabRef.current = activeTabId
+    if (!hasSyntaxError) {
+      immediateErrorRef.current = false
+      setErrorDelayElapsed(false)
+      return
+    }
+    if (immediateErrorRef.current || tabChanged) {
+      immediateErrorRef.current = false
+      setErrorDelayElapsed(true)
+      return
+    }
+    setErrorDelayElapsed(false)
+    const timer = window.setTimeout(() => setErrorDelayElapsed(true), 320)
+    return () => window.clearTimeout(timer)
+  }, [hasSyntaxError, rawText, activeTabId])
+  const showErrorDiagnostics = hasSyntaxError && errorDelayElapsed
+  const isParsingLarge = !isParseCurrent && rawText.trim().length > 0
+
+  // Keep the last valid parsed tree for this tab so the right pane stays gently dimmed instead of
+  // wiping to "正在校验 JSON…" during the 320ms mid-edit/paste grace period.
+  const lastValidRef = useRef<{ tabId: string; parsed: Extract<typeof parsed, { ok: true }> } | null>(null)
+  if (!rawText.trim()) {
+    if (lastValidRef.current?.tabId === activeTabId) lastValidRef.current = null
+  } else if (isParseCurrent && parsed.ok) {
+    lastValidRef.current = { tabId: activeTabId, parsed }
+  }
+  const staleValidParsed =
+    !parsed.ok || isParsingLarge
+      ? (isParsingLarge || (hasSyntaxError && !showErrorDiagnostics)) && lastValidRef.current?.tabId === activeTabId
+        ? lastValidRef.current.parsed
+        : null
+      : null
+  const treeParsed = isParseCurrent && parsed.ok ? parsed : staleValidParsed
+  const isTreeStale = Boolean(staleValidParsed)
+
   const deferredSourceQuery = useDeferredValue(sourceFindQuery)
-  const sourceSearchReady = deferredRawText === rawText && deferredSourceQuery === sourceFindQuery
+  const sourceSearchReady = isParseCurrent && deferredSourceQuery === sourceFindQuery
   const sourceFindMatches = useMemo(() => {
     if (!sourceFindOpen || !sourceSearchReady || !sourceFindQuery) return NO_TEXT_MATCHES
     return JsonTextMatchIndex.build(rawText, sourceFindQuery, sourceCaseSensitive)
@@ -562,12 +630,12 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
 
   // Build the source position index only when the user navigates between the two panes.
   const readSourceRanges = useCallback(() => {
-    if (!parsed.ok || deferredRawText !== rawText) return null
+    if (!parsed.ok || !isParseCurrent) return null
     if (sourceRangeIndex.current?.text !== rawText) {
       sourceRangeIndex.current = { text: rawText, ranges: getJsonSourceRanges(rawText) }
     }
     return sourceRangeIndex.current.ranges
-  }, [parsed.ok, deferredRawText, rawText])
+  }, [parsed.ok, isParseCurrent, rawText])
 
   useEffect(() => {
     sourceRangeIndex.current = null
@@ -590,7 +658,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
   }, [readSourceRanges, setCollapsedIds, setSelectedNodeId])
 
   const locateTreeFromSource = useCallback((offset?: number) => {
-    if (!parsed.ok || deferredRawText !== rawText) {
+    if (!parsed.ok || !isParseCurrent) {
       notify('请先修复 JSON 语法错误', 'info')
       return
     }
@@ -601,7 +669,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     if (layout === 'code') setLayout('split')
     setTreeSearch('')
     showTreeNode(id)
-  }, [parsed.ok, deferredRawText, rawText, layout, notify, readSourceRanges, setTreeSearch, showTreeNode])
+  }, [parsed.ok, isParseCurrent, layout, notify, readSourceRanges, setTreeSearch, showTreeNode])
 
   const jumpToSourceMatch = useCallback((index: number) => {
     if (!sourceFindMatches.length) return
@@ -678,13 +746,17 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     const result = new Map<string, 'empty' | 'valid' | 'error'>()
     for (const tab of tabs) {
       if (tab.id === activeTab.id) {
-        if (deferredRawText === tab.rawText) {
+        if (isParseCurrent) {
           const status: 'empty' | 'valid' | 'error' = !tab.rawText.trim()
             ? 'empty'
             : parsed.ok
               ? 'valid'
-              : 'error'
-          cache.set(tab.id, { text: tab.rawText, status })
+              : showErrorDiagnostics
+                ? 'error'
+                : (cache.get(tab.id)?.status ?? 'empty')
+          if (status !== 'error' || showErrorDiagnostics) {
+            cache.set(tab.id, { text: tab.rawText, status })
+          }
           result.set(tab.id, status)
         } else {
           result.set(tab.id, cache.get(tab.id)?.status ?? 'empty')
@@ -701,7 +773,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
       }
     }
     return result
-  }, [tabs, activeTab.id, deferredRawText, parsed.ok])
+  }, [tabs, activeTab.id, isParseCurrent, parsed.ok, showErrorDiagnostics])
 
   useEffect(() => {
     setTreePageStart(0)
@@ -792,6 +864,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
+      if (isConfirmDialogOpen() || hasOpenPortalMenu()) return
       const mod = e.metaKey || e.ctrlKey
       if (!mod || e.altKey) return
       const lower = e.key.toLowerCase()
@@ -799,6 +872,12 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
         e.preventDefault()
         e.stopPropagation()
         handleCreateTab()
+        return
+      }
+      if (e.shiftKey && lower === 'f') {
+        e.preventDefault()
+        e.stopPropagation()
+        handleFormatRef.current()
         return
       }
       if (!e.shiftKey && lower === 'w') {
@@ -829,19 +908,19 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
   }, [open, layout, handleCreateTab, handleCloseTab, handleSelectTab, onClose])
 
   const deferredTreeSearch = useDeferredValue(treeSearch)
-  const treeSearchReady = deferredRawText === rawText && deferredTreeSearch === treeSearch
-  const treeMatchIndex = useMemo(() => parsed.ok && layout !== 'code'
-    ? getJsonTreeMatches(parsed.value, deferredTreeSearch)
-    : undefined, [parsed, deferredTreeSearch, layout])
+  const treeSearchReady = isParseCurrent && deferredTreeSearch === treeSearch
+  const treeMatchIndex = useMemo(() => treeParsed && layout !== 'code'
+    ? getJsonTreeMatches(treeParsed.value, deferredTreeSearch)
+    : undefined, [treeParsed, deferredTreeSearch, layout])
   const treeMatchIds = useMemo(() => [...(treeMatchIndex?.matchIds ?? [])], [treeMatchIndex])
   const activeTreeMatchIndex = treeMatchIds.indexOf(selectedNodeId)
   const treeData = useMemo(() => {
-    if (!parsed.ok || layout === 'code') {
+    if (!treeParsed || layout === 'code') {
       return { rows: [] as VisibleJsonTreeRow[], totalMatches: 0, hasMore: false, hasPrevious: false, startIndex: 0 }
     }
-    return buildVisibleTreeRows(parsed.value, collapsedIds, deferredTreeSearch, filterMatchesOnly,
+    return buildVisibleTreeRows(treeParsed.value, collapsedIds, deferredTreeSearch, filterMatchesOnly,
       TREE_RENDER_PAGE_SIZE, treePageTarget ?? undefined, treePageStart, treeMatchIndex)
-  }, [parsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex])
+  }, [treeParsed, collapsedIds, deferredTreeSearch, filterMatchesOnly, layout, treePageTarget, treePageStart, treeMatchIndex])
 
   const selectedRow = useMemo(() => {
     if (treeData.rows.length === 0) return null
@@ -1029,6 +1108,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
       const targetIndent = opts?.indentOverride ?? indent
       const res = formatJson(rawText, targetIndent, { sortKeys: opts?.sortKeys })
       if (!res.ok) {
+        setErrorDelayElapsed(true)
         notify(`JSON 语法错误（第 ${res.line} 行第 ${res.column} 列）：${res.error}`, 'error')
         return
       }
@@ -1037,10 +1117,12 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     },
     [rawText, indent, pushAndSetText, notify]
   )
+  handleFormatRef.current = () => handleFormat()
 
   const handleMinify = useCallback(() => {
     const res = minifyJson(rawText)
     if (!res.ok) {
+      setErrorDelayElapsed(true)
       notify(`无法压缩（第 ${res.line} 行第 ${res.column} 列）：${res.error}`, 'error')
       return
     }
@@ -1090,6 +1172,21 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     notify('已将 Unicode 转义解码为可读文本', 'success')
   }, [rawText, pushAndSetText, notify])
 
+  const handleDedupeArrays = useCallback(() => {
+    if (!rawText.trim()) return
+    const res = dedupeJsonArrays(rawText, indent)
+    if (!res.ok) {
+      notify(res.error, 'error')
+      return
+    }
+    if (res.removedCount === 0) {
+      notify('未发现重复数组项', 'info')
+      return
+    }
+    pushAndSetText(res.text, true)
+    notify(`已移除 ${res.removedCount} 条重复数组项`, 'success')
+  }, [rawText, indent, pushAndSetText, notify])
+
   const handlePasteFromClipboard = useCallback(async () => {
     try {
       const clip = await navigator.clipboard.readText()
@@ -1109,6 +1206,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
         notify('已粘贴并智能修复为标准 JSON', 'success')
         return
       }
+      immediateErrorRef.current = true
       pushAndSetText(clip)
       notify('已粘贴内容（存在语法错误，请检查标红行）', 'info')
     } catch {
@@ -1138,7 +1236,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
 
   const applyTreeMutation = useCallback(
     (nextRoot: unknown, toastMsg: string) => {
-      if (deferredRawText !== rawText) {
+      if (!isParseCurrent) {
         notify('正在更新节点树，请稍后再编辑', 'info')
         return
       }
@@ -1146,7 +1244,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
       pushAndSetText(nextText)
       notify(toastMsg, 'success')
     },
-    [indent, pushAndSetText, notify, deferredRawText, rawText]
+    [indent, pushAndSetText, notify, isParseCurrent]
   )
 
   const toggleNodeCollapse = useCallback((id: string) => {
@@ -1216,15 +1314,15 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     [parsed, applyTreeMutation, notify]
   )
 
-  const handleInsertIntoCurrentNote = useCallback(() => {
+  const handleInsertIntoCurrentNote = useCallback(async () => {
     if (!onInsertToNote || !rawText.trim()) return
     const formatted = formatJson(rawText, indent)
     const body = formatted.ok ? formatted.text : rawText.trim()
-    onInsertToNote(`\n\`\`\`json\n${body}\n\`\`\`\n`)
-    onClose()
-  }, [onInsertToNote, rawText, indent, onClose])
+    const ok = await onInsertToNote(`\n\`\`\`json\n${body}\n\`\`\`\n`)
+    if (!standalone && ok !== false) onClose()
+  }, [onInsertToNote, rawText, indent, onClose, standalone])
 
-  const handleSaveAsNewNote = useCallback(() => {
+  const handleSaveAsNewNote = useCallback(async () => {
     if (!onCreateNoteWithJson || !rawText.trim()) return
     const formatted = formatJson(rawText, indent)
     const body = formatted.ok ? formatted.text : rawText.trim()
@@ -1232,13 +1330,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
     const stamp = `${now.getMonth() + 1}-${now.getDate()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     const isDefaultTitle = /^JSON\s+\d+$/.test(activeTab.title.trim())
     const noteTitle = isDefaultTitle ? `JSON 片段 ${stamp}` : activeTab.title.trim()
-    onCreateNoteWithJson(noteTitle, `\`\`\`json\n${body}\n\`\`\`\n`)
-    onClose()
-  }, [onCreateNoteWithJson, rawText, indent, activeTab.title, onClose])
+    const ok = await onCreateNoteWithJson(noteTitle, `\`\`\`json\n${body}\n\`\`\`\n`)
+    if (!standalone && ok !== false) onClose()
+  }, [onCreateNoteWithJson, rawText, indent, activeTab.title, onClose, standalone])
 
 
   const headerExtra = (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 min-w-0">
       <PluginQuickSwitcher
         plugins={plugins}
         activeId="builtin.json-workbench"
@@ -1271,6 +1369,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
       headerExtra={headerExtra}
       onClose={onClose}
     >
+      {diskLoading ? (
+        <div className="flex-1 min-h-0 flex items-center justify-center">
+          <p role="status" className="text-footnote text-secondary">正在读取大型 JSON 草稿…</p>
+        </div>
+      ) : (
       <div className="flex-1 min-h-0 flex flex-col overflow-hidden select-none">
         {/* Multi-Tab Workbench Strip */}
         <div className="shrink-0 h-[38px] px-3 border-b border-separator/70 bg-list/70 dark:bg-sidebar/60 flex items-center gap-1.5">
@@ -1385,8 +1488,8 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
           )}
         </div>
 
-        {/* Top Action Toolbar */}
-        <div className="shrink-0 px-4 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+        {/* Top Action Toolbar (Single-row crisp layout) */}
+        <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-1.5 flex-wrap">
             <Button
               variant="primary"
@@ -1411,7 +1514,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
               onClick={() => handleFormat({ sortKeys: true })}
               title="按字段名递归字母排序（便于对比 Diff）"
             >
-              排序 Key
+              排序
             </Button>
             <Button
               variant="secondary"
@@ -1422,32 +1525,50 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
             >
               智能修复
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<Filter className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={handleDedupeArrays}
+              title="递归移除 JSON 数组中值完全相同的重复元素"
+            >
+              数组去重
+            </Button>
 
-            <div className="w-px h-4 bg-separator mx-0.5" />
-
-            <Button variant="plain" size="sm"
+            <Button
+              ref={moreToolsBtnRef}
+              variant="plain"
+              size="sm"
               type="button"
-              onClick={handleUnescape}
-              title="将转义 JSON 字符串（如 {\&quot;a\&quot;:1}）还原为标准 JSON"
+              onClick={() => setMoreToolsOpen((v) => !v)}
+              title="更多字符串转义与编码转换"
             >
-              <Quote className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>去转义</span>
+              <span>更多转换</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-75" strokeWidth={1.75} />
             </Button>
-            <Button variant="plain" size="sm"
-              type="button"
-              onClick={handleEscape}
-              title="将当前 JSON 转义为单行字符串字面量"
+            <PortalMenu
+              open={moreToolsOpen}
+              anchorEl={moreToolsBtnRef.current}
+              align="left"
+              widthClass="w-48"
+              onClose={() => setMoreToolsOpen(false)}
             >
-              转义
-            </Button>
-            <Button variant="plain" size="sm"
-              type="button"
-              onClick={handleUnicodeDecode}
-              title="将 \\uXXXX 转义解码为中文等可读字符"
-            >
-              <Languages className="w-3.5 h-3.5" strokeWidth={1.75} />
-              <span>Unicode 解码</span>
-            </Button>
+              <MenuItem
+                icon={<Quote className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="去转义（还原 JSON）"
+                onSelect={handleUnescape}
+              />
+              <MenuItem
+                icon={<Quote className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="转义为字符串字面量"
+                onSelect={handleEscape}
+              />
+              <MenuItem
+                icon={<Languages className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="Unicode 解码（\uXXXX）"
+                onSelect={handleUnicodeDecode}
+              />
+            </PortalMenu>
           </div>
 
           <div className="flex items-center gap-1.5">
@@ -1475,11 +1596,9 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
               ))}
             </div>
 
-            {history.length > 0 && (
-              <IconButton label="撤销上一步操作" onClick={handleUndo}>
-                <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            )}
+            <IconButton label="撤销上一步操作" disabled={history.length === 0} onClick={handleUndo}>
+              <Undo2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
 
             <IconButton label="从剪贴板粘贴并格式化" onClick={() => void handlePasteFromClipboard()}>
               <ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />
@@ -1538,25 +1657,24 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
               </IconButton>
             )}
 
-            {rawText.trim() && (
-              <IconButton
-                label="清空画布"
-                danger
-                onClick={() => {
-                  pushAndSetText('')
-                  updateTreeSearch('')
-                  setEditingNode(null)
-                  setAddingChild(null)
-                }}
-              >
-                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            )}
+            <IconButton
+              label="清空画布"
+              danger
+              disabled={!rawText.trim()}
+              onClick={() => {
+                pushAndSetText('')
+                updateTreeSearch('')
+                setEditingNode(null)
+                setAddingChild(null)
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
           </div>
         </div>
 
-        {/* Contextual Smart Banner: Escaped JSON detection OR Error Diagnostics */}
-        {parsed.ok && parsed.isEscapedJsonString && (
+        {/* Contextual Smart Banner: Escaped JSON detection */}
+        {isParseCurrent && parsed.ok && parsed.isEscapedJsonString && (
           <div className="shrink-0 px-4 py-2 border-b border-accent/20 bg-accent-soft/75 flex items-center justify-between gap-3 text-caption">
             <div className="flex items-center gap-2 text-primary">
               <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
@@ -1565,26 +1683,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
             <Button variant="primary" size="sm" onClick={handleUnescape}>
               一键去转义
             </Button>
-          </div>
-        )}
-
-        {!parsed.ok && rawText.trim().length > 0 && (
-          <div className="shrink-0 px-4 py-2 border-b border-danger/25 bg-danger-soft/75 flex items-center justify-between gap-3 text-caption">
-            <div className="flex items-center gap-2 min-w-0 text-primary">
-              <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={2} />
-              <span className="font-semibold text-danger shrink-0 tabular-nums">
-                第 {parsed.line} 行，第 {parsed.column} 列
-              </span>
-              <span className="truncate text-secondary">{parsed.error}</span>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button variant="secondary" size="sm" onClick={jumpToErrorLine}>
-                定位错误
-              </Button>
-              <Button variant="primary" size="sm" onClick={handleRepair}>
-                智能修复
-              </Button>
-            </div>
           </div>
         )}
 
@@ -1601,12 +1699,16 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
               <div className="min-h-9 shrink-0 px-3 py-1 border-b border-separator/60 flex items-center justify-between gap-1.5 flex-wrap text-caption text-tertiary">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">JSON 源码</span>
-                  {parsed.ok ? (
+                  {isParsingLarge ? (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-subtle text-secondary text-caption font-medium">
+                      解析中…
+                    </span>
+                  ) : isParseCurrent && parsed.ok ? (
                     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-success-soft text-success text-caption font-medium">
                       <span className="w-1.5 h-1.5 rounded-full bg-success" />
                       有效
                     </span>
-                  ) : rawText.trim() ? (
+                  ) : showErrorDiagnostics ? (
                     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded-full bg-danger-soft text-danger text-caption font-medium">
                       语法错误
                     </span>
@@ -1629,7 +1731,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
                     <Search className="w-3 h-3" strokeWidth={2} />
                     <span className="hidden lg:inline">查找</span>
                   </Button>
-                  <IconButton size="sm" label="定位到节点树" disabled={!parsed.ok || deferredRawText !== rawText}
+                  <IconButton size="sm" label="定位到节点树" disabled={!parsed.ok || !isParseCurrent}
                     onClick={() => locateTreeFromSource()}>
                     <Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} />
                   </IconButton>
@@ -1727,30 +1829,59 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
 
               <div className="flex-1 min-h-0 relative flex overflow-hidden bg-[var(--mv-code-card-bg)]">
                 <JsonSourceEditor
-                  key={activeTabId}
                   ref={sourceEditorRef}
+                  tabId={activeTabId}
+                  tabIds={tabIds}
                   value={rawText}
                   indent={indent}
                   wrapLines={wrapLines}
                   matches={sourceFindMatches}
                   activeMatch={sourceActiveMatch}
                   linkedRange={linkedSource?.tabId === activeTabId && linkedSource.text === rawText ? linkedSource.range : null}
-                  errorLine={!parsed.ok && deferredRawText === rawText && rawText.trim() ? parsed.line : null}
+                  errorLine={showErrorDiagnostics && !parsed.ok ? parsed.line : null}
                   onChange={setRawText}
                   onPasteAll={(text) => {
                     if (!autoFormatOnPaste) return false
                     const formatted = formatJson(text, indent)
-                    if (!formatted.ok) return false
-                    pushAndSetText(formatted.text, true)
-                    return true
+                    if (formatted.ok) {
+                      pushAndSetText(formatted.text, true)
+                      notify('已粘贴并自动格式化', 'success')
+                      return true
+                    }
+                    const repaired = repairRelaxedJson(text, indent)
+                    if (repaired.ok) {
+                      pushAndSetText(repaired.text, true)
+                      notify('已粘贴并智能修复为标准 JSON', 'success')
+                      return true
+                    }
+                    return false
                   }}
                   onFormat={handleFormat}
                 />
+                {showErrorDiagnostics && !parsed.ok && (
+                  <div className="absolute bottom-2.5 inset-x-3 z-10 px-3 py-2 rounded-lg border border-danger/30 bg-elevated/95 backdrop-blur-md shadow-elevated flex items-center justify-between gap-2.5 text-caption mv-pop-in">
+                    <div className="flex items-center gap-2 min-w-0 text-primary">
+                      <AlertCircle className="w-3.5 h-3.5 text-danger shrink-0" strokeWidth={2} />
+                      <span className="font-semibold text-danger shrink-0 tabular-nums">
+                        第 {parsed.line} 行，第 {parsed.column} 列
+                      </span>
+                      <span className="truncate text-secondary">{parsed.error}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button variant="secondary" size="xs" onClick={jumpToErrorLine}>
+                        定位
+                      </Button>
+                      <Button variant="primary" size="xs" onClick={handleRepair}>
+                        智能修复
+                      </Button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Left Pane Live Status Strip */}
               <div className="h-8 shrink-0 px-3.5 border-t border-separator/60 bg-window flex items-center justify-between text-caption text-tertiary tabular-nums">
-                {parsed.ok ? (
+                {isParseCurrent && parsed.ok ? (
                   <div className="flex items-center gap-2.5 truncate">
                     <span>{parsed.stats.nodeCount.toLocaleString()} 个节点</span>
                     <span className="opacity-45">·</span>
@@ -1761,7 +1892,13 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
                     <span>{formatByteSize(parsed.stats.byteSize)}</span>
                   </div>
                 ) : (
-                  <span>{rawText.trim() ? '等待修复语法错误…' : '空白画布'}</span>
+                  <span>
+                    {!rawText.trim()
+                      ? '空白画布'
+                      : isParsingLarge || !showErrorDiagnostics
+                        ? '正在解析 JSON…'
+                        : '等待修复语法错误…'}
+                  </span>
                 )}
                 <span className="hidden sm:inline opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
               </div>
@@ -1926,7 +2063,16 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
                       </Button>
                     </div>
                   </div>
-                ) : !parsed.ok ? (
+                ) : !treeParsed && (isParsingLarge || (hasSyntaxError && !showErrorDiagnostics)) ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-2 font-sans text-secondary">
+                    <div className="text-body font-medium text-primary">
+                      {isParsingLarge ? '正在解析大型 JSON…' : '正在校验 JSON…'}
+                    </div>
+                    <div className="text-caption text-tertiary">
+                      {isParsingLarge ? '解析完成后自动更新节点树' : '继续输入或停顿片刻将自动更新'}
+                    </div>
+                  </div>
+                ) : !treeParsed && !parsed.ok ? (
                   <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-3 font-sans">
                     <div className="w-11 h-11 rounded-xl bg-danger-soft flex items-center justify-center text-danger">
                       <AlertCircle className="w-5 h-5" strokeWidth={1.75} />
@@ -1964,7 +2110,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
                     </Button>
                   </div>
                 ) : (
-                  <div className="space-y-[1px]">
+                  <div className={`space-y-[1px] transition-opacity duration-150 ${isTreeStale ? 'opacity-60 pointer-events-none' : 'opacity-100'}`}>
                     {treeData.rows.map((row) => {
                       const isSelected = selectedRow?.id === row.id
                       const isEditing = editingNode?.id === row.id
@@ -2427,6 +2573,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState }
           )}
         </PortalMenu>
       </div>
+      )}
     </PluginSheet>
   )
 }

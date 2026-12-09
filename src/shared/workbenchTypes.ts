@@ -32,4 +32,21 @@ export interface OcrRegion {
 export interface OcrWorkbenchResponse {
   text: string
   table: string
+  regions?: OcrRegion[]
+}
+
+export interface BackgroundClipboardEntry {
+  id: string
+  kind: 'text' | 'image'
+  value: string
+  fingerprint: string
+  savedAt: number
+  pinned: boolean
+  width?: number
+  height?: number
+}
+
+export interface BackgroundClipboardState {
+  monitoring: boolean
+  items: BackgroundClipboardEntry[]
 }

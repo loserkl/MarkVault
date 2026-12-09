@@ -808,6 +808,7 @@ export type GlobalShortcutId =
   | 'openJsonTool'
   | 'openSqlTool'
   | 'openDevToolbox'
+  | 'openClipboardHistory'
 
 export type GlobalShortcutPrefix =
   | 'Alt+Shift'

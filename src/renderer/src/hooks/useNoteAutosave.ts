@@ -22,7 +22,7 @@ export function useNoteAutosave({
   onOpenConflictCopy
 }: UseNoteAutosaveParams) {
   const toast = useToast()
-  const [activeNote, setActiveNote] = useState<Note | null>(null)
+  const [activeNote, setActiveNoteState] = useState<Note | null>(null)
   const [backlinks, setBacklinks] = useState<NoteSummary[]>([])
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
@@ -39,15 +39,43 @@ export function useNoteAutosave({
   const onNoteSavedRef = useRef(onNoteSaved)
   onNoteSavedRef.current = onNoteSaved
 
-  // Track pending unsaved patch + baseRevision for optimistic concurrency (B5)
-  const pendingRef = useRef<PendingPatch | null>(null)
+  // Per-note pending patch map so fast note switches NEVER drop Note A's queued save (B5)
+  const pendingMapRef = useRef<Map<string, PendingPatch>>(new Map())
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const inFlightRef = useRef<Promise<boolean> | null>(null)
   const selectSeqRef = useRef(0)
   const backlinksSeqRef = useRef(0)
 
+  const cancelPendingSelect = useCallback(() => {
+    selectSeqRef.current++
+  }, [])
+
+  // Safe setter that synchronously updates activeNoteRef and invalidates any stale in-flight selectNote()
+  const setActiveNote = useCallback<React.Dispatch<React.SetStateAction<Note | null>>>(
+    (action) => {
+      selectSeqRef.current++
+      if (typeof action === 'function') {
+        setActiveNoteState((prev) => {
+          const next = action(prev)
+          activeNoteRef.current = next
+          return next
+        })
+      } else {
+        activeNoteRef.current = action
+        setActiveNoteState(action)
+      }
+    },
+    []
+  )
+
   const markDirty = useCallback(() => {
     setSavingState(true)
+  }, [setSavingState])
+
+  const markClean = useCallback(() => {
+    if (pendingMapRef.current.size === 0 && !inFlightRef.current) {
+      setSavingState(false)
+    }
   }, [setSavingState])
 
   const refreshBacklinks = useCallback(async (noteId: string | null) => {
@@ -85,20 +113,26 @@ export function useNoteAutosave({
       saveTimerRef.current = null
     }
 
-    if (!pendingRef.current) {
+    if (pendingMapRef.current.size === 0) {
       setSavingState(false)
       return true
     }
 
-    const readPending = (): PendingPatch | null => pendingRef.current
+    const takeNextPending = (): PendingPatch | null => {
+      const first = pendingMapRef.current.entries().next()
+      if (first.done) return null
+      const [id, patch] = first.value
+      pendingMapRef.current.delete(id)
+      return patch
+    }
 
     const runLoop = async () => {
       setSavingState(true)
       setSaveFailed(false)
       try {
-        while (readPending()) {
-          const pending = readPending()!
-          pendingRef.current = null
+        while (pendingMapRef.current.size > 0) {
+          const pending = takeNextPending()
+          if (!pending) break
 
           let res: Awaited<ReturnType<typeof window.api.updateNoteChecked>>
           try {
@@ -108,7 +142,9 @@ export function useNoteAutosave({
               pending.baseRevision
             )
           } catch (err) {
-            pendingRef.current = readPending() ?? pending
+            if (!pendingMapRef.current.has(pending.noteId)) {
+              pendingMapRef.current.set(pending.noteId, pending)
+            }
             if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
             saveTimerRef.current = null
             setSaveFailed(true)
@@ -121,12 +157,10 @@ export function useNoteAutosave({
 
           if (res.status === 'conflict') {
             // Drop stale follow-up queued against the conflicted baseRevision
-            const queuedAfterConflict = readPending()
-            if (queuedAfterConflict && queuedAfterConflict.noteId === res.note.id) {
-              pendingRef.current = null
-            }
+            pendingMapRef.current.delete(res.note.id)
             if (activeNoteRef.current?.id === res.note.id) {
-              setActiveNote(res.note)
+              activeNoteRef.current = res.note
+              setActiveNoteState(res.note)
             }
             await onAfterSave()
             toast({
@@ -151,8 +185,8 @@ export function useNoteAutosave({
           }
           // Critical concurrency fix: if user kept typing while IPC was in flight,
           // advance queued patch's baseRevision so the follow-up save never triggers a false conflict!
-          const queuedAfterSave = readPending()
-          if (queuedAfterSave && queuedAfterSave.noteId === saved.id) {
+          const queuedAfterSave = pendingMapRef.current.get(saved.id)
+          if (queuedAfterSave) {
             queuedAfterSave.baseRevision = saved.revision
           }
 
@@ -168,7 +202,7 @@ export function useNoteAutosave({
             }
           }
 
-          setActiveNote((prev) =>
+          setActiveNoteState((prev) =>
             prev && prev.id === saved.id
               ? {
                   ...prev,
@@ -191,7 +225,7 @@ export function useNoteAutosave({
           kind: 'error',
           message: `刷新笔记时出错：${err instanceof Error ? err.message : String(err)}`
         })
-        return !readPending()
+        return pendingMapRef.current.size === 0
       } finally {
         setSavingState(false)
       }
@@ -209,15 +243,14 @@ export function useNoteAutosave({
   const scheduleSave = useCallback(
     (note: Note, nextTitle: string, nextContentMd: string) => {
       setSavingState(true)
-      const prevPending = pendingRef.current
-      const baseRevision =
-        prevPending && prevPending.noteId === note.id ? prevPending.baseRevision : note.revision
-      pendingRef.current = {
+      const prevPending = pendingMapRef.current.get(note.id)
+      const baseRevision = prevPending ? prevPending.baseRevision : note.revision
+      pendingMapRef.current.set(note.id, {
         noteId: note.id,
         title: nextTitle,
         contentMd: nextContentMd,
         baseRevision
-      }
+      })
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       saveTimerRef.current = setTimeout(() => {
         void drainPendingSaves()
@@ -227,24 +260,26 @@ export function useNoteAutosave({
   )
 
   const handleChangeTitle = useCallback(
-    (title: string) => {
+    (title: string, targetNoteId?: string) => {
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted || curr.lockedContentRedacted) return
+      if (targetNoteId && curr.id !== targetNoteId) return
       const next = { ...curr, title }
       activeNoteRef.current = next
-      setActiveNote(next)
+      setActiveNoteState(next)
       scheduleSave(curr, title, curr.contentMd)
     },
     [scheduleSave]
   )
 
   const handleChangeContent = useCallback(
-    (contentMd: string) => {
+    (contentMd: string, targetNoteId?: string) => {
       const curr = activeNoteRef.current
       if (!curr || curr.isDeleted || curr.lockedContentRedacted) return
+      if (targetNoteId && curr.id !== targetNoteId) return
       const next = { ...curr, contentMd }
       activeNoteRef.current = next
-      setActiveNote(next)
+      setActiveNoteState(next)
       scheduleSave(curr, curr.title, contentMd)
     },
     [scheduleSave]
@@ -252,13 +287,19 @@ export function useNoteAutosave({
 
   const discardPendingForNote = useCallback(
     (noteId?: string) => {
-      if (pendingRef.current && (!noteId || pendingRef.current.noteId === noteId)) {
-        pendingRef.current = null
+      if (noteId) {
+        pendingMapRef.current.delete(noteId)
+      } else {
+        pendingMapRef.current.clear()
+      }
+      if (pendingMapRef.current.size === 0) {
         if (saveTimerRef.current) {
           clearTimeout(saveTimerRef.current)
           saveTimerRef.current = null
         }
-        setSavingState(false)
+        if (!inFlightRef.current) {
+          setSavingState(false)
+        }
         setSaveFailed(false)
       }
     },
@@ -281,7 +322,13 @@ export function useNoteAutosave({
           toast({ kind: 'info', message: '这篇笔记已不存在' })
           return false
         }
-        setActiveNote(loaded)
+        // Flush any late edits typed into the previous note while getNote() was in flight
+        commitFocusedNodeViewDraft()
+        if (pendingMapRef.current.size > 0 && loaded.id !== activeNoteRef.current?.id) {
+          void drainPendingSaves()
+        }
+        activeNoteRef.current = loaded
+        setActiveNoteState(loaded)
         return true
       } catch (err) {
         if (selectSeqRef.current === seq) {
@@ -290,7 +337,7 @@ export function useNoteAutosave({
         return false
       }
     },
-    [flushPendingSave, toast]
+    [drainPendingSaves, flushPendingSave, toast]
   )
 
   // Flush on window blur and on main-process pre-integration sync:flush-request (B4)
@@ -324,17 +371,18 @@ export function useNoteAutosave({
         return
       }
       commitFocusedNodeViewDraft()
-      if ((pendingRef.current && pendingRef.current.noteId === curr.id) || inFlightRef.current) {
+      if (pendingMapRef.current.has(curr.id) || inFlightRef.current) {
         if (!(await drainPendingSaves())) return
       }
       const fresh = await window.api.getNote(curr.id)
       // Never clobber fresh typing that started while getNote() was in-flight
       if (
         activeNoteRef.current?.id === curr.id &&
-        !pendingRef.current &&
+        !pendingMapRef.current.has(curr.id) &&
         !inFlightRef.current
       ) {
-        setActiveNote(fresh)
+        activeNoteRef.current = fresh
+        setActiveNoteState(fresh)
       }
       await refreshBacklinks(fresh?.id ?? null)
     },
@@ -348,6 +396,8 @@ export function useNoteAutosave({
     saving,
     saveFailed,
     markDirty,
+    markClean,
+    cancelPendingSelect,
     flushPendingSave,
     discardPendingForNote,
     selectNote,

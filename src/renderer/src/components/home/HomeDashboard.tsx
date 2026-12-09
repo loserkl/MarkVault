@@ -70,6 +70,7 @@ interface HomeData {
 }
 
 interface HomeDashboardProps {
+  active?: boolean
   vaultPath: string
   listVisible: boolean
   folders: Folder[]
@@ -193,6 +194,7 @@ const QuickReminderForm = memo(function QuickReminderForm({
 })
 
 export const HomeDashboard = memo(function HomeDashboard({
+  active = true,
   vaultPath,
   listVisible,
   folders,
@@ -226,7 +228,20 @@ export const HomeDashboard = memo(function HomeDashboard({
   const [nickname] = usePref('nickname')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
-  const [overviewOpen, setOverviewOpen] = useState(false)
+  const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mv:home:overviewOpen') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('mv:home:overviewOpen', overviewOpen ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }, [overviewOpen])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [reminderSaving, setReminderSaving] = useState(false)
@@ -241,9 +256,13 @@ export const HomeDashboard = memo(function HomeDashboard({
   const sequence = useRef(0)
   const lastReloadAtRef = useRef(0)
   const scheduledReloadRef = useRef<number | undefined>(undefined)
+  const hasLoadedBaseRef = useRef(false)
+  const dataRef = useRef<HomeData | null>(null)
+  dataRef.current = data
+  const dirtyWhileInactiveRef = useRef(false)
   const skeleton = useDelayedLoading(loading)
 
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (overviewOnly = false) => {
     if (scheduledReloadRef.current !== undefined) {
       window.clearTimeout(scheduledReloadRef.current)
       scheduledReloadRef.current = undefined
@@ -253,19 +272,25 @@ export const HomeDashboard = memo(function HomeDashboard({
     setLoading(true)
     setFailed(false)
     try {
-      const [recent, pinned] = await Promise.all([
-        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
-        window.api.listNotes({ pinnedOnly: true, limit: 4 })
-      ])
-      if (request !== sequence.current) return
-      setData(current => ({
-        recent, pinned,
-        daily: overviewOpen ? current?.daily ?? null : null,
-        reminders: overviewOpen ? current?.reminders ?? [] : [],
-        tasks: overviewOpen ? current?.tasks ?? [] : [],
-        insights: overviewOpen ? current?.insights ?? null : null,
-        overviewLoaded: overviewOpen && Boolean(current?.overviewLoaded)
-      }))
+      let recent = dataRef.current?.recent ?? []
+      let pinned = dataRef.current?.pinned ?? []
+      if (!overviewOnly || !dataRef.current) {
+        ;[recent, pinned] = await Promise.all([
+          window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
+          window.api.listNotes({ pinnedOnly: true, limit: 4 })
+        ])
+        if (request !== sequence.current) return
+        hasLoadedBaseRef.current = true
+        setData(current => ({
+          recent,
+          pinned,
+          daily: current?.daily ?? null,
+          reminders: current?.reminders ?? [],
+          tasks: current?.tasks ?? [],
+          insights: current?.insights ?? null,
+          overviewLoaded: Boolean(current?.overviewLoaded)
+        }))
+      }
       if (overviewOpen) {
         const [daily, reminders, tasks, insights] = await Promise.all([
           window.api.getDailySummary(),
@@ -285,41 +310,53 @@ export const HomeDashboard = memo(function HomeDashboard({
   }, [overviewOpen])
 
   useEffect(() => {
+    hasLoadedBaseRef.current = false
+    dirtyWhileInactiveRef.current = false
     setData(null)
     setOverviewOpen(false)
   }, [vaultPath])
 
   useEffect(() => {
-    if (!overviewOpen) {
-      setData(current => current?.overviewLoaded
-        ? { ...current, daily: null, reminders: [], tasks: [], insights: null, overviewLoaded: false }
-        : current)
-    }
-    let dirty = true
-    const schedule = (immediate = false) => {
+    let dirty = !hasLoadedBaseRef.current || dirtyWhileInactiveRef.current || (overviewOpen && !dataRef.current?.overviewLoaded)
+    const schedule = (immediate = false, overviewOnly = false) => {
+      if (!active || document.hidden) {
+        dirty = true
+        dirtyWhileInactiveRef.current = true
+        return
+      }
       dirty = true
-      if (document.hidden || scheduledReloadRef.current !== undefined) return
-      const delay = immediate ? 50 : Math.max(180, 800 - (Date.now() - lastReloadAtRef.current))
+      if (scheduledReloadRef.current !== undefined) return
+      if (immediate) {
+        dirty = false
+        dirtyWhileInactiveRef.current = false
+        void reload(overviewOnly)
+        return
+      }
+      const delay = Math.max(180, 800 - (Date.now() - lastReloadAtRef.current))
       scheduledReloadRef.current = window.setTimeout(() => {
         scheduledReloadRef.current = undefined
-        if (document.hidden) return
+        if (!active || document.hidden) {
+          dirtyWhileInactiveRef.current = true
+          return
+        }
         dirty = false
-        void reload()
+        dirtyWhileInactiveRef.current = false
+        void reload(false)
       }, delay)
     }
-    const onChanged = () => schedule()
+    const onChanged = () => schedule(false, false)
     const stopReminders = overviewOpen ? window.api.onRemindersChanged(onChanged) : undefined
     const stopVault = window.api.onVaultReloaded(onChanged)
     window.addEventListener('mv:note-saved', onChanged)
     let day = new Date().toDateString()
     let clock: number | undefined
     const tick = () => {
-      if (document.hidden) return
+      if (!active || document.hidden) return
       const current = new Date()
       setNow(current)
       if (current.toDateString() !== day) {
         day = current.toDateString()
-        if (overviewOpen) schedule()
+        if (overviewOpen) schedule(false, false)
       }
       if (overviewOpen) clock = window.setTimeout(tick, 30_000)
       else {
@@ -331,16 +368,20 @@ export const HomeDashboard = memo(function HomeDashboard({
     }
     const syncVisibility = () => {
       window.clearTimeout(clock)
-      if (document.hidden) {
+      if (!active || document.hidden) {
         if (scheduledReloadRef.current !== undefined) {
           dirty = true
+          dirtyWhileInactiveRef.current = true
           window.clearTimeout(scheduledReloadRef.current)
           scheduledReloadRef.current = undefined
         }
         return
       }
       tick()
-      if (dirty) schedule(true)
+      if (dirty) {
+        const onlyOverview = hasLoadedBaseRef.current && !dirtyWhileInactiveRef.current && overviewOpen && !dataRef.current?.overviewLoaded
+        schedule(true, onlyOverview)
+      }
     }
     syncVisibility()
     document.addEventListener('visibilitychange', syncVisibility)
@@ -356,7 +397,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         scheduledReloadRef.current = undefined
       }
     }
-  }, [reload, vaultPath, overviewOpen])
+  }, [active, reload, vaultPath, overviewOpen])
 
   const handleError = (operation: string, error: unknown) =>
     toast({ kind: 'error', message: `${operation}失败：${error instanceof Error ? error.message : String(error)}，请重试` })
@@ -480,7 +521,13 @@ export const HomeDashboard = memo(function HomeDashboard({
     { label: '收藏夹', icon: Star, onClick: () => onNavigate({ type: 'favorites' }) },
     { label: '桌面小工具', icon: PictureInPicture2, onClick: onToggleWidget }
   ]
-  const skeletonRows = skeleton ? <div className="space-y-2.5 pt-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
+  const skeletonRows = (
+    <div className="space-y-2.5 pt-2">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-5" />
+      ))}
+    </div>
+  )
   const skeletonCards = skeleton ? (
     <div className="mv-home-notes-grid">
       {[0, 1, 2, 3].map((i) => (
@@ -539,7 +586,10 @@ export const HomeDashboard = memo(function HomeDashboard({
                     </>
                   )}
                 </div>
-                {nickname.trim() && <p className="mv-home-greeting-text">{greetingFor(now)}，{nickname.trim()}</p>}
+                <p className="mv-home-greeting-text">
+                  {greetingFor(now)}
+                  {nickname.trim() ? `，${nickname.trim()}` : ''}
+                </p>
               </div>
 
               <div className="mv-home-header-right">
@@ -558,7 +608,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 <Button variant="secondary" size="md" icon={<CalendarDays size={15} strokeWidth={1.75} />} onClick={onOpenDaily}>
                   今日日记
                 </Button>
-                <Button variant="secondary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
+                <Button variant="primary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
               </div>
@@ -1017,7 +1067,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               date.setHours(option.hour ?? 0, 0, 0, 0)
               if (date.getTime() <= Date.now()) date.setDate(date.getDate() + 1)
               const minutes = option.minutes ?? Math.ceil((date.getTime() - Date.now()) / 60_000)
-              void window.api.snoozeReminder(snooze.reminder.id, minutes).then(reload).catch((error) => handleError('稍后提醒', error))
+              void window.api.snoozeReminder(snooze.reminder.id, minutes).then(() => reload()).catch((error) => handleError('稍后提醒', error))
             }}
           />
         ))}

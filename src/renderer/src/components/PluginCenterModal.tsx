@@ -1,5 +1,4 @@
-import { Select } from '../ui'
-import React, { useContext, useEffect, useMemo, useState } from 'react'
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   Download,
@@ -11,7 +10,6 @@ import {
   Plus,
   Puzzle,
   RefreshCw,
-  Search,
   Trash2,
   Upload,
   X
@@ -23,7 +21,18 @@ import type {
   PluginRegistrySource,
   PluginTransformStep
 } from '@shared/types'
-import { Button, formatShortcut, IconButton, SegmentedControl, PluginSheet, StandalonePluginContext, Switch } from '../ui'
+import {
+  Button,
+  EmptyState,
+  formatShortcut,
+  IconButton,
+  PluginSheet,
+  SearchField,
+  SegmentedControl,
+  Select,
+  StandalonePluginContext,
+  Switch
+} from '../ui'
 import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
@@ -44,7 +53,7 @@ interface PluginCenterModalProps {
   onTogglePinned: (pluginId: string, pinned: boolean) => Promise<void>
   onInstallFromFile: () => Promise<void>
   onInstallFromUrl: (url: string) => Promise<boolean>
-  onInstallManifest: (manifest: PluginManifest) => Promise<void>
+  onInstallManifest: (manifest: PluginManifest) => Promise<boolean | void>
   onUninstallPlugin: (pluginId: string) => Promise<void>
   onExportPlugin: (pluginId: string) => Promise<void>
   onOpenPluginsDir: () => Promise<void>
@@ -203,10 +212,27 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   const [customOutputLang, setCustomOutputLang] = useState('sql')
   const [customSample, setCustomSample] = useState("SO2026001\nSO2026002\nO'Brien-003")
   const [customStepsText, setCustomStepsText] = useState(DEFAULT_CUSTOM_STEPS)
-  const [customWebUrl, setCustomWebUrl] = useState('https://')
+  const [debouncedStepsText, setDebouncedStepsText] = useState(DEFAULT_CUSTOM_STEPS)
+  const [debouncedSample, setDebouncedSample] = useState("SO2026001\nSO2026002\nO'Brien-003")
+  const [customWebUrl, setCustomWebUrl] = useState('')
+  const catalogSearchRef = useRef<HTMLInputElement>(null)
 
   const installedIdSet = useMemo(() => new Set(plugins.map((p) => p.manifest.id)), [plugins])
-  const registryFetchSeqRef = React.useRef(0)
+  const registryFetchSeqRef = useRef(0)
+
+  useEffect(() => {
+    if (catalogFilter === 'remote' && remotePlugins.length === 0) {
+      setCatalogFilter('all')
+    }
+  }, [catalogFilter, remotePlugins.length])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedStepsText(customStepsText)
+      setDebouncedSample(customSample)
+    }, 200)
+    return () => window.clearTimeout(timer)
+  }, [customStepsText, customSample])
 
   const loadAllRegistries = async (list: PluginRegistrySource[], force = false) => {
     const seq = ++registryFetchSeqRef.current
@@ -304,8 +330,10 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       return { ok: true as const, output: '', stepCount: 0 }
     }
     try {
-      const steps = JSON.parse(customStepsText) as PluginTransformStep[]
-      if (!Array.isArray(steps)) return { ok: false as const, error: 'steps 必须是 JSON 数组' }
+      const steps = JSON.parse(debouncedStepsText) as PluginTransformStep[]
+      if (!Array.isArray(steps) || steps.length === 0) {
+        return { ok: false as const, error: 'steps 必须是至少包含 1 个步骤的 JSON 数组' }
+      }
       const dummyManifest: PluginManifest = {
         id: 'custom.preview',
         name: '预览',
@@ -317,14 +345,14 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         kind: 'transform',
         steps
       }
-      return executeTransformPlugin(dummyManifest, customSample)
+      return executeTransformPlugin(dummyManifest, debouncedSample)
     } catch (err) {
       return {
         ok: false as const,
         error: err instanceof Error ? err.message : String(err)
       }
     }
-  }, [tab, createMode, customStepsText, customSample])
+  }, [tab, createMode, debouncedStepsText, debouncedSample])
 
   const handleInstallDirectUrl = async () => {
     const url = directUrl.trim()
@@ -410,11 +438,25 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
     let manifest: PluginManifest
     if (createMode === 'web-tool') {
-      const webUrl = customWebUrl.trim()
-      if (!/^https?:\/\//i.test(webUrl)) {
-        onToast?.('请输入有效的 https:// 在线工具地址', 'error')
+      const rawUrl = customWebUrl.trim()
+      const candidate = /^(?:localhost|127\.0\.0\.1)(?::\d+)?(?:\/|$)/i.test(rawUrl)
+        ? `http://${rawUrl}`
+        : rawUrl
+      let parsedUrl: URL
+      try {
+        parsedUrl = new URL(candidate)
+      } catch {
+        onToast?.('请输入完整的 https:// 或 http:// 在线工具地址', 'error')
         return
       }
+      if (
+        (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') ||
+        !parsedUrl.hostname
+      ) {
+        onToast?.('仅支持 http:// 或 https:// 协议的有效网址', 'error')
+        return
+      }
+      const webUrl = parsedUrl.toString()
       manifest = {
         id,
         name,
@@ -460,10 +502,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
     setBusyId('custom-create')
     try {
-      await onInstallManifest(manifest)
+      const installed = await onInstallManifest(manifest)
+      if (installed === false) return
       setCustomName('')
       setCustomShortName('')
       setCustomDesc('')
+      if (createMode === 'web-tool') setCustomWebUrl('')
       if (openAfter) {
         openPluginFromCenter(manifest.id)
       } else {
@@ -486,11 +530,23 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
     <PluginSheet
       pluginId="center"
       onPrimary={() => {
-        if (tab === 'create') void handleInstallCustom(true)
-        else if (tab === 'catalog') void loadAllRegistries(registries)
-        else setTab('catalog')
+        if (tab === 'create') {
+          if (busyId === 'custom-create') return
+          if (createMode === 'transform' && !customPreview.ok) return
+          void handleInstallCustom(true)
+        } else if (tab === 'catalog') {
+          if (!loadingRegistries && registries.length > 0) {
+            void loadAllRegistries(registries, true)
+          }
+        } else {
+          setTab('catalog')
+        }
       }}
-      onFind={() => { setTab('catalog'); requestAnimationFrame(() => document.querySelector<HTMLInputElement>('[placeholder="搜索插件名称或功能…"]')?.focus()) }}
+      onFind={() => {
+        if (tab === 'create') return
+        if (tab !== 'catalog') setTab('catalog')
+        requestAnimationFrame(() => catalogSearchRef.current?.focus())
+      }}
       open={open}
       title="插件中心"
       subtitle="管理内置工具、脚本与在线插件"
@@ -758,9 +814,16 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                         label="移除此插件源"
                         className="w-4 h-4 -mr-0.5"
                         onClick={async () => {
-                          const next = await window.api.removePluginRegistry(reg.id)
-                          setRegistries(next)
-                          await loadAllRegistries(next)
+                          try {
+                            const next = await window.api.removePluginRegistry(reg.id)
+                            setRegistries(next)
+                            await loadAllRegistries(next, true)
+                          } catch (err) {
+                            onToast?.(
+                              `移除插件源失败：${err instanceof Error ? err.message : String(err)}`,
+                              'error'
+                            )
+                          }
                         }}
                       >
                         <X className="w-3 h-3" strokeWidth={2} />
@@ -800,19 +863,39 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 ))}
               </div>
 
-              <div className="relative w-56">
-                <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
+              <div className="w-60">
+                <SearchField
+                  ref={catalogSearchRef}
+                  controlSize="sm"
                   value={catalogSearch}
-                  onChange={(e) => setCatalogSearch(e.target.value)}
+                  onValueChange={setCatalogSearch}
                   placeholder="搜索插件名称或功能…"
-                  className="w-full h-8 pl-7 pr-2.5 rounded-md bg-subtle border border-separator/70 focus:bg-window focus:border-accent text-footnote text-primary focus:outline-none select-text"
                 />
               </div>
             </div>
 
             {/* Catalog Cards */}
+            {filteredCatalog.length === 0 ? (
+              <EmptyState
+                icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
+                title="没有找到匹配的插件"
+                description="换个关键词，或切换分类查看全部可用插件"
+                actions={
+                  (catalogSearch || catalogFilter !== 'all') && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => {
+                        setCatalogSearch('')
+                        setCatalogFilter('all')
+                      }}
+                    >
+                      重置筛选
+                    </Button>
+                  )
+                }
+              />
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {filteredCatalog.map(({ manifest: item, sourceName }) => {
                 const installed = installedIdSet.has(item.id)
@@ -888,6 +971,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                 )
               })}
             </div>
+            )}
           </div>
         )}
 
@@ -938,7 +1022,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       value={customName}
                       onChange={(e) => setCustomName(e.target.value)}
                       placeholder="如：CyberChef 编解码"
-                      className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   </label>
                   <label className="space-y-1">
@@ -948,7 +1032,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       value={customShortName}
                       onChange={(e) => setCustomShortName(e.target.value)}
                       placeholder="如：CyberChef"
-                      className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                      className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                     />
                   </label>
                 </div>
@@ -959,7 +1043,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     value={customWebUrl}
                     onChange={(e) => setCustomWebUrl(e.target.value)}
                     placeholder="https://transform.tools/"
-                    className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
+                    className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent font-mono text-footnote text-primary focus:outline-none select-text"
                   />
                 </label>
                 <label className="block space-y-1">
@@ -969,7 +1053,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     value={customDesc}
                     onChange={(e) => setCustomDesc(e.target.value)}
                     placeholder="说明用途，方便搜索"
-                    className="w-full h-8 px-2.5 rounded-md bg-window border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
+                    className="w-full h-8 px-2.5 rounded-md bg-window dark:bg-elevated border border-separator-strong/80 focus:border-accent text-footnote text-primary focus:outline-none select-text"
                   />
                 </label>
                 <div className="flex items-center gap-2 pt-2">
@@ -1006,9 +1090,12 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                             setCustomName(tpl.name)
                             setCustomShortName(tpl.shortName)
                             setCustomDesc(tpl.desc)
+                            const formatted = JSON.stringify(tpl.steps, null, 2)
                             setCustomSample(tpl.sample)
+                            setDebouncedSample(tpl.sample)
                             setCustomOutputLang(tpl.outputLang)
-                            setCustomStepsText(JSON.stringify(tpl.steps, null, 2))
+                            setCustomStepsText(formatted)
+                            setDebouncedStepsText(formatted)
                           }}
                         >
                           {tpl.label}

@@ -1,14 +1,15 @@
 import { ViewStateCache } from '../../utils/noteViewState'
-import React, { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import React, { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
 import { renderMarkdownWithToc, type TocHeading } from '../../utils/markdown'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
-import { renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
+import { getCachedMermaidSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 import { Button, EmptyState } from '../../ui'
 
 export interface PreviewPaneHandle {
   jumpToHeadingIndex: (index: number) => void
+  setScrollRatio: (ratio: number) => void
 }
 
 interface PreviewPaneProps {
@@ -40,7 +41,7 @@ function flashPreviewHeading(el: HTMLElement, onDone: () => void): () => void {
   }
 }
 
-export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
+export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
   (
     {
       note,
@@ -63,11 +64,42 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     const [rendered, setRendered] = useState(() => ({ noteId: note.id, markdown: active ? note.contentMd : '' }))
     const [katexVersion, setKatexVersion] = useState(() => (getLoadedKatex() ? 1 : 0))
     const viewStates = useRef(new ViewStateCache<number>())
+    const noteIdRef = useRef(note.id)
+    noteIdRef.current = note.id
+    const isSplitRef = useRef(isSplit)
+    isSplitRef.current = isSplit
+    const explicitModeScrollRef = useRef(false)
+
+    // Continuously record scrollTop for current note in Reading mode (never read clamped scrollTop in cleanup!)
     useEffect(() => {
       const container = previewRef.current
-      if (!container || isSplit) return
-      const frame = requestAnimationFrame(() => { container.scrollTop = viewStates.current.get(note.id) ?? 0 })
-      return () => { cancelAnimationFrame(frame); viewStates.current.set(note.id, container.scrollTop) }
+      if (!container || !active || isSplit) return
+      let rafId: number | null = null
+      const onScroll = () => {
+        if (rafId !== null) return
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          if (!isSplitRef.current && previewRef.current) {
+            viewStates.current.set(noteIdRef.current, previewRef.current.scrollTop)
+          }
+        })
+      }
+      container.addEventListener('scroll', onScroll, { passive: true })
+      return () => {
+        if (rafId !== null) cancelAnimationFrame(rafId)
+        container.removeEventListener('scroll', onScroll)
+      }
+    }, [active, isSplit, previewRef])
+
+    // Synchronously restore/reset scrollTop BEFORE paint on note/mode switch
+    useLayoutEffect(() => {
+      const container = previewRef.current
+      if (!container) return
+      if (explicitModeScrollRef.current) {
+        explicitModeScrollRef.current = false
+        return
+      }
+      container.scrollTop = isSplit ? 0 : (viewStates.current.get(note.id) ?? 0)
     }, [note.id, isSplit, previewRef])
     const scrollSpyLockUntilRef = useRef(0)
     const lastActiveIdxRef = useRef(-1)
@@ -152,17 +184,51 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
             if (cancelHeadingFlash.current === cleanup) cancelHeadingFlash.current = null
           })
           cancelHeadingFlash.current = cleanup
+        },
+        setScrollRatio: (ratio: number) => {
+          const container = previewRef.current
+          if (!container) return
+          const clamped = Math.max(0, Math.min(1, ratio))
+          explicitModeScrollRef.current = true
+          const max = container.scrollHeight - container.clientHeight
+          container.scrollTop = max > 0 ? Math.round(max * clamped) : 0
+          if (!isSplitRef.current) {
+            viewStates.current.set(noteIdRef.current, container.scrollTop)
+          }
         }
       }),
       [previewRef]
     )
 
-    useEffect(() => {
+    // Hydrate cached Mermaid SVGs synchronously BEFORE paint so Split typing pauses NEVER collapse/flash diagrams,
+    // and only observe uncached blocks for lazy async rendering.
+    useLayoutEffect(() => {
       const container = previewRef.current
       if (!active || !previewResult.hasMermaid || !container) return
+      const uncachedBlocks: HTMLElement[] = []
+      for (const block of container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]')) {
+        const encoded = block.getAttribute('data-mermaid')
+        if (!encoded) continue
+        let code = ''
+        try {
+          code = decodeURIComponent(encoded)
+        } catch {
+          code = encoded
+        }
+        const cached = getCachedMermaidSvg(code, isDark)
+        if (cached) {
+          block.innerHTML = cached
+          block.classList.add('mermaid-rendered')
+        } else {
+          uncachedBlocks.push(block)
+        }
+      }
+      if (uncachedBlocks.length === 0) return
       const controller = new AbortController()
       if (typeof IntersectionObserver === 'undefined') {
-        void renderMermaidBlocksInContainer(container, isDark, controller.signal)
+        for (const block of uncachedBlocks) {
+          void renderMermaidBlocksInContainer(block, isDark, controller.signal)
+        }
         return () => controller.abort()
       }
       const observer = new IntersectionObserver((entries) => {
@@ -172,7 +238,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           void renderMermaidBlocksInContainer(entry.target as HTMLElement, isDark, controller.signal)
         }
       }, { root: container, rootMargin: '240px 0px' })
-      for (const block of container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]')) observer.observe(block)
+      for (const block of uncachedBlocks) observer.observe(block)
       return () => {
         controller.abort()
         observer.disconnect()
@@ -299,7 +365,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       </div>
     )
   }
-)
+))
 PreviewPane.displayName = 'PreviewPane'
 
 export default PreviewPane

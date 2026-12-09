@@ -28,7 +28,8 @@ export function SegmentedControl<T extends string>({
 }: SegmentedControlProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const [thumb, setThumb] = useState<{ left: number; width: number } | null>(null)
+  const [thumb, setThumb] = useState<{ left: number; width: number; animate: boolean } | null>(null)
+  const prevActiveIdxRef = useRef<number>(-1)
 
   const activeIdx = options.findIndex((o) => o.value === value)
 
@@ -36,11 +37,26 @@ export function SegmentedControl<T extends string>({
     const el = activeIdx >= 0 ? itemRefs.current[activeIdx] : null
     if (!el) {
       setThumb(null)
+      prevActiveIdxRef.current = activeIdx
       return
     }
-    const measure = () => setThumb({ left: el.offsetLeft, width: el.offsetWidth })
-    measure()
-    const observer = new ResizeObserver(measure)
+    const switchedTab = prevActiveIdxRef.current >= 0 && prevActiveIdxRef.current !== activeIdx
+    prevActiveIdxRef.current = activeIdx
+    const measure = (animate: boolean) => {
+      const width = el.offsetWidth
+      const left = el.offsetLeft
+      if (width <= 0) return
+      setThumb((prev) => {
+        // Never animate from 0px / hidden state or when position is unchanged
+        const allowAnim = animate && Boolean(prev && prev.width > 0)
+        if (prev && prev.left === left && prev.width === width && prev.animate === allowAnim) {
+          return prev
+        }
+        return { left, width, animate: allowAnim }
+      })
+    }
+    measure(switchedTab)
+    const observer = new ResizeObserver(() => measure(false))
     observer.observe(el)
     if (containerRef.current) observer.observe(containerRef.current)
     return () => observer.disconnect()
@@ -66,9 +82,10 @@ export function SegmentedControl<T extends string>({
       {thumb && (
         <span
           aria-hidden="true"
+          data-animate={thumb.animate ? 'true' : 'false'}
           style={{
             width: `${thumb.width}px`,
-            transform: `translateX(${thumb.left}px)`
+            transform: `translate3d(${thumb.left}px, 0, 0)`
           }}
           className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm"
         />

@@ -53,6 +53,16 @@ export const NoteTable = Table.extend({
         if (event.buttons !== 0) return false
         const target = event.target
         if (!(target instanceof Element) || !target.closest('td, th')) {
+          if (rafId !== null) {
+            window.cancelAnimationFrame(rafId)
+            rafId = null
+            pendingView = null
+            pendingEvent = null
+          }
+          const st = plugin.getState(view.state) as { activeHandle?: number } | undefined
+          if ((st && typeof st.activeHandle === 'number' && st.activeHandle > -1) || view.dom.classList.contains('resize-cursor')) {
+            origMouseMove.call(plugin, view, event)
+          }
           return false
         }
         pendingView = view

@@ -41,6 +41,11 @@ export function useVault(vaultPath: string | null) {
   const [selection, setSelection] = useState<NavSelection>({ type: 'all' })
   const [filterText, setFilterText] = useState('')
   const [debouncedFilter, setDebouncedFilter] = useState('')
+  const [loadedScope, setLoadedScope] = useState<{
+    key: string
+    selection: NavSelection
+    filter: string
+  }>({ key: '', selection: { type: 'all' }, filter: '' })
   const [sortBy, setSortByState] = useState<NoteSortBy>(() => {
     const saved = localStorage.getItem('mv:sortBy')
     return saved === 'created_at' || saved === 'title' || saved === 'updated_at'
@@ -100,6 +105,10 @@ export function useVault(vaultPath: string | null) {
     setStats(vStats)
   }, [vaultPath])
 
+  const currentScopeKey = vaultPath
+    ? `${vaultPath}|${JSON.stringify(selection)}|${debouncedFilter}`
+    : ''
+
   const refreshNotesList = useCallback(async (): Promise<NoteSummary[]> => {
     if (!vaultPath) return []
     const seq = ++listSeqRef.current
@@ -121,6 +130,7 @@ export function useVault(vaultPath: string | null) {
       })
       if (listSeqRef.current === seq) {
         loadedScopeKeyRef.current = scopeKey
+        setLoadedScope({ key: scopeKey, selection, filter: debouncedFilter })
         setNotes(list)
       }
       return list
@@ -175,6 +185,7 @@ export function useVault(vaultPath: string | null) {
       listSeqRef.current++
       metaSeqRef.current++
       loadedScopeKeyRef.current = ''
+      setLoadedScope({ key: '', selection: { type: 'all' }, filter: '' })
       setNotesLoading(true)
       setFolders([])
       setTags([])
@@ -207,11 +218,17 @@ export function useVault(vaultPath: string | null) {
     return '全部笔记'
   }, [selection, folders, tags])
 
+  const isScopePending = Boolean(vaultPath && loadedScope.key !== currentScopeKey)
+  const effectiveNotesLoading = notesLoading || isScopePending
+
   return {
     folders,
     tags,
     notes,
-    notesLoading,
+    notesLoading: effectiveNotesLoading,
+    loadedSelection: loadedScope.key ? loadedScope.selection : selection,
+    loadedFilter: loadedScope.key ? loadedScope.filter : debouncedFilter,
+    isScopePending,
     stats,
     selection,
     setSelection,

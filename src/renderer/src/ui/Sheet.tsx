@@ -11,6 +11,8 @@ export interface StandalonePluginWindowContextValue {
   standalone: boolean
   pinned: boolean
   maximized: boolean
+  visible: boolean
+  revealSeq: number
   onTogglePin: () => void
   onToggleMaximize: () => void
   onCloseWindow: () => void
@@ -21,17 +23,26 @@ export const StandalonePluginContext =
 
 // Module-level stack so Escape ONLY closes the topmost open Sheet or child modal (never parent + child together)
 const openSheetStack: string[] = []
+// Track modal sheets that actually render an overlay backdrop (excludes standalone full-window roots)
+const openOverlayStack: string[] = []
 const sheetFocusSelector = 'a[href], button, input:not([type="hidden"]), select, textarea, [tabindex], [contenteditable="true"]'
 
-export function pushSheetLayer(id: string): void {
+export function pushSheetLayer(id: string, hasOverlay = true): void {
   const existing = openSheetStack.lastIndexOf(id)
   if (existing !== -1) openSheetStack.splice(existing, 1)
   openSheetStack.push(id)
+  if (hasOverlay) {
+    const ovIdx = openOverlayStack.lastIndexOf(id)
+    if (ovIdx !== -1) openOverlayStack.splice(ovIdx, 1)
+    openOverlayStack.push(id)
+  }
 }
 
 export function popSheetLayer(id: string): void {
   const idx = openSheetStack.lastIndexOf(id)
   if (idx !== -1) openSheetStack.splice(idx, 1)
+  const ovIdx = openOverlayStack.lastIndexOf(id)
+  if (ovIdx !== -1) openOverlayStack.splice(ovIdx, 1)
 }
 
 export function isTopSheetLayer(id: string): boolean {
@@ -39,12 +50,12 @@ export function isTopSheetLayer(id: string): boolean {
 }
 
 export function isModalOpen(): boolean {
-  return openSheetStack.length > 0
+  return openOverlayStack.length > 0
 }
 
 const sheetWidths = {
   sm: 'max-w-[400px]', md: 'max-w-[560px]', lg: 'max-w-[720px]', xl: 'max-w-[min(960px,90vw)]',
-  workbench: 'max-w-[1120px] w-[92vw]'
+  workbench: 'max-w-[1220px] w-[94vw]'
 }
 
 const sheetMinSizes: Record<keyof typeof sheetWidths, { w: number; h: number }> = {
@@ -240,12 +251,12 @@ export const Sheet: React.FC<SheetProps> = ({
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
-    setNested(isModalOpen())
-    pushSheetLayer(sheetId)
+    setNested(!isStandaloneRoot && isModalOpen())
+    pushSheetLayer(sheetId, !isStandaloneRoot)
     return () => {
       popSheetLayer(sheetId)
     }
-  }, [open, sheetId])
+  }, [open, sheetId, isStandaloneRoot])
 
   useEffect(() => {
     if (!open) return
@@ -263,14 +274,19 @@ export const Sheet: React.FC<SheetProps> = ({
           getComputedStyle(el).visibility === 'visible'
       )
 
-    const raf = requestAnimationFrame(() => {
-      if (!isTopSheetLayer(sheetId) || panel.contains(document.activeElement)) return
+    const focusInitialTarget = () => {
+      if (!isTopSheetLayer(sheetId)) return
       const candidates = focusable()
       const field = candidates.find((el) =>
         el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
       )
       const target = panel.querySelector<HTMLElement>('[data-initial-focus]') ?? field ?? candidates[0] ?? panel
       target.focus()
+    }
+
+    const raf = requestAnimationFrame(() => {
+      if (panel.contains(document.activeElement)) return
+      focusInitialTarget()
     })
 
     // Listen in bubble phase so inner inputs (search box, inline rename, textarea Tab indent)
@@ -323,7 +339,31 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [open, sheetId, maximizable, preventEscInEditable, toggleMaximized])
 
-  const { present } = usePresence(open, 180)
+  // Re-focus initial field whenever a cached standalone plugin window is revealed again
+  const standaloneRevealSeq = standaloneCtx?.revealSeq ?? 0
+  useEffect(() => {
+    if (!isStandaloneRoot || !open || standaloneRevealSeq === 0) return
+    const panel = panelRef.current
+    if (!panel) return
+    const raf = requestAnimationFrame(() => {
+      if (!isTopSheetLayer(sheetId)) return
+      const target =
+        panel.querySelector<HTMLElement>('[data-initial-focus]') ??
+        Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).find(
+          (el) =>
+            el.tabIndex >= 0 &&
+            !el.matches(':disabled') &&
+            el.getClientRects().length > 0 &&
+            !el.closest('[inert]') &&
+            el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
+        ) ??
+        panel
+      target.focus()
+    })
+    return () => cancelAnimationFrame(raf)
+  }, [isStandaloneRoot, open, sheetId, standaloneRevealSeq])
+
+  const { present } = usePresence(open, 165)
 
   if (!present) return null
 
@@ -351,7 +391,7 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className="titlebar-drag select-none mv-dialog-heading h-[52px] shrink-0 px-4 sm:px-5 border-b border-separator flex items-center justify-between gap-3"
+            className="titlebar-drag select-none mv-dialog-heading h-[48px] shrink-0 px-4 border-b border-separator flex items-center justify-between gap-3"
           >
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {icon && (
@@ -370,6 +410,7 @@ export const Sheet: React.FC<SheetProps> = ({
             </div>
             <div className="titlebar-no-drag flex min-w-0 items-center gap-1.5">
               {headerExtra}
+              {headerExtra && <span aria-hidden="true" className="w-px h-4 bg-separator mx-0.5 shrink-0" />}
               <IconButton
                 label={standaloneCtx.pinned ? '取消窗口置顶' : '置顶窗口（悬浮在所有应用最前）'}
                 active={standaloneCtx.pinned}
@@ -415,7 +456,7 @@ export const Sheet: React.FC<SheetProps> = ({
           ? 'max-w-none h-full'
           : 'max-w-none max-h-none'
         : `w-full ${widthClass ?? sheetWidths[size]} ${
-            heightClass ?? (size === 'workbench' ? 'h-[84vh]' : 'max-h-[86vh]')
+            heightClass ?? (size === 'workbench' ? 'h-[86vh]' : 'max-h-[86vh]')
           }`
 
   const panelInlineStyle: React.CSSProperties | undefined =
@@ -496,6 +537,7 @@ export const Sheet: React.FC<SheetProps> = ({
             </div>
             <div className="flex min-w-0 items-center gap-1.5">
               {headerExtra}
+              {headerExtra && <span aria-hidden="true" className="w-px h-4 bg-separator mx-0.5 shrink-0" />}
               {!standaloneCtx?.standalone && popoutPluginId && (
                 <IconButton
                   label="在独立窗口打开（脱离主窗口自由悬浮）"

@@ -1,16 +1,18 @@
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import {
   Button,
-  ConfirmProvider,
-  Skeleton,
+  LaunchLoadingOverlay,
   StandalonePluginContext,
+  useConfirm,
   useToast,
   type StandalonePluginWindowContextValue
 } from '../ui'
-import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
+import { dismissBootSplash, scheduleBootSplashFailsafe } from '../utils/bootSplash'
+import { ScreenshotPluginModal, type ScreenshotEditPayload } from './ScreenshotPluginModal'
+import OcrTool from './workbench/OcrTool'
 
 const JsonToolModal = React.lazy(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
@@ -20,9 +22,6 @@ const SqlEscapePluginModal = React.lazy(() =>
 )
 const DevToolboxPluginModal = React.lazy(() =>
   import('./DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
-)
-const ScreenshotPluginModal = React.lazy(() =>
-  import('./ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
 const TransformPluginRunnerModal = React.lazy(() =>
   import('./TransformPluginRunnerModal').then((m) => ({ default: m.TransformPluginRunnerModal }))
@@ -37,10 +36,17 @@ const PluginCenterModal = React.lazy(() =>
 const WORKBENCH_COMPONENTS = {
   'builtin.api-client': React.lazy(() => import('./workbench/ApiClientTool')),
   'builtin.clipboard-history': React.lazy(() => import('./workbench/ClipboardHistoryTool')),
-  'builtin.ocr-tool': React.lazy(() => import('./workbench/OcrTool')),
+  'builtin.ocr-tool': OcrTool,
   'builtin.qr-tool': React.lazy(() => import('./workbench/QrTool')),
   'builtin.diagram-tool': React.lazy(() => import('./workbench/DiagramTool')),
-  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool'))
+  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool')),
+  // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints
+  'builtin.sql-workbench': React.lazy(() => import('./workbench/SqlWorkbenchTool')),
+  'builtin.log-analyzer': React.lazy(() => import('./workbench/LogAnalyzerTool')),
+  'builtin.data-converter': React.lazy(() => import('./workbench/DataConverterTool')),
+  'builtin.data-compare': React.lazy(() => import('./workbench/DataCompareTool')),
+  'builtin.cron-tool': React.lazy(() => import('./workbench/CronTool')),
+  'builtin.document-diff': React.lazy(() => import('./workbench/DocumentDiffTool'))
 }
 const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
 
@@ -52,31 +58,37 @@ function readInitialPluginId(): string {
   return raw
 }
 
-const PluginFallback: React.FC = () => (
-  <div className="fixed inset-0 flex flex-col bg-window">
-    <div className="mv-dialog-heading titlebar-drag h-[52px] shrink-0 px-5 border-b border-separator flex items-center justify-between">
-      <Skeleton className="h-5 w-40" />
-      <Skeleton className="h-6 w-24" />
-    </div>
-    <div className="flex-1 p-5 space-y-3">
-      <Skeleton className="h-10 w-full" />
-      <Skeleton className="h-64 w-full" />
-    </div>
+function readInitialPluginTitle(): string {
+  const [, query = ''] = window.location.hash.split('?', 2)
+  return new URLSearchParams(query).get('title')?.trim() || ''
+}
+
+const PluginFallback: React.FC<{ title?: string; subtitle?: string }> = ({ title, subtitle }) => (
+  <div className="fixed inset-0 flex flex-col bg-window titlebar-drag">
+    <LaunchLoadingOverlay title={title || '独立插件工作台'} subtitle={subtitle || '正在启动插件…'} />
   </div>
 )
 
-const PluginPaintedSignal: React.FC<{ ready: boolean; onReady: () => void }> = ({
-  ready,
-  onReady
-}) => {
-  const notifiedRef = useRef(false)
+const PluginPaintedSignal: React.FC<{
+  ready: boolean
+  signalKey: string
+  immediate?: boolean
+  onReady: () => void
+}> = ({ ready, signalKey, immediate = false, onReady }) => {
+  const notifiedKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!ready || notifiedRef.current) return
+    if (!ready || notifiedKeyRef.current === signalKey) return
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
+      if (immediate) {
+        if (notifiedKeyRef.current === signalKey) return
+        notifiedKeyRef.current = signalKey
+        onReady()
+        return
+      }
       raf2 = requestAnimationFrame(() => {
-        if (notifiedRef.current) return
-        notifiedRef.current = true
+        if (notifiedKeyRef.current === signalKey) return
+        notifiedKeyRef.current = signalKey
         onReady()
       })
     })
@@ -84,18 +96,20 @@ const PluginPaintedSignal: React.FC<{ ready: boolean; onReady: () => void }> = (
       cancelAnimationFrame(raf1)
       if (raf2) cancelAnimationFrame(raf2)
     }
-  }, [ready, onReady])
+  }, [ready, signalKey, immediate, onReady])
   return null
 }
 
 export const StandalonePluginHost: React.FC = () => {
   const toast = useToast()
+  const confirm = useConfirm()
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [windowRevealed, setWindowRevealed] = useState(false)
   const [windowVisible, setWindowVisible] = useState(true)
-  const [overlayResetKey, setOverlayResetKey] = useState(0)
+  const [revealSeq, setRevealSeq] = useState(0)
+  const [switchCount, setSwitchCount] = useState(0)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [hasActiveVault, setHasActiveVault] = useState(false)
@@ -103,11 +117,23 @@ export const StandalonePluginHost: React.FC = () => {
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const activeIdRef = useRef(activeId)
   activeIdRef.current = activeId
+  const pluginsRef = useRef(plugins)
+  pluginsRef.current = plugins
+  const switchSeqRef = useRef(0)
   const initRequest = useRef<ReturnType<typeof window.api.getPluginWindowInitState> | null>(null)
 
   const handleWindowReady = useCallback(() => {
     setWindowRevealed(true)
+    const isInstantNoSplash =
+      activeIdRef.current === 'builtin.screenshot-pin' ||
+      activeIdRef.current === 'builtin.screenshot-pin:manager' ||
+      activeIdRef.current === 'builtin.ocr-tool'
+    dismissBootSplash(isInstantNoSplash ? 0 : 160)
     window.api.notifyPluginWindowReady?.()
+  }, [])
+
+  useEffect(() => {
+    scheduleBootSplashFailsafe(3500)
   }, [])
 
   const showToast = useCallback(
@@ -117,53 +143,91 @@ export const StandalonePluginHost: React.FC = () => {
     [toast]
   )
 
-  const pluginActive = windowVisible && activeId !== '__warm-standby__'
+  const pluginMounted = activeId !== '__warm-standby__'
+
+  // Single round-trip init hydration (pluginId, plugins, vault status, platform, maximize, pin, editPayload)
+  // so Frame 0 already has complete header pills & Plugin Center data with zero post-reveal pop-in.
   useEffect(() => {
-    if (!pluginActive) return
+    let live = true
+    const request = (initRequest.current ??= window.api.getPluginWindowInitState())
+    void request
+      .then((init) => {
+        if (!live) return
+        initRequest.current = null
+        if (!init) {
+          setLoading(false)
+          return
+        }
+        if (Array.isArray(init.plugins)) setPlugins(init.plugins)
+        setHasActiveVault(Boolean(init.hasActiveVault))
+        setIsMac(Boolean(init.isMac))
+        setMaximized(Boolean(init.maximized))
+        setPinned(Boolean(init.pinned))
+        if (init.editPayload) setEditPayload(init.editPayload)
+        if (
+          init.pluginId &&
+          init.pluginId !== '__warm-standby__' &&
+          switchSeqRef.current === 0 &&
+          init.pluginId !== activeIdRef.current
+        ) {
+          setActiveId(init.pluginId)
+        }
+        setLoading(false)
+      })
+      .catch(() => {
+        if (!live) return
+        initRequest.current = null
+        void window.api
+          .listPlugins()
+          .then((list) => {
+            if (live && Array.isArray(list)) setPlugins(list)
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            if (live) setLoading(false)
+          })
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!pluginMounted) return
     let generation = 0
     const refresh = () => {
       const request = ++generation
-      void window.api.listPlugins().then((list) => {
-        if (request === generation && Array.isArray(list)) setPlugins(list)
-      }).catch(() => undefined).finally(() => {
-        if (request === generation) setLoading(false)
-      })
+      void window.api
+        .listPlugins()
+        .then((list) => {
+          if (request === generation && Array.isArray(list)) setPlugins(list)
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (request === generation) setLoading(false)
+        })
     }
     const unsubscribe = window.api.onPluginsChanged(refresh)
-    refresh()
     return () => {
       generation++
       unsubscribe()
     }
-  }, [pluginActive])
+  }, [pluginMounted])
 
   useEffect(() => {
-    let live = true
-    const request = initRequest.current ??= window.api.getPluginWindowInitState()
-    void request.then((init) => {
-      if (!live) return
-      initRequest.current = null
-      if (!init) return
-      if (init.pluginId && init.pluginId !== activeIdRef.current) setActiveId(init.pluginId)
-      if (init.editPayload) setEditPayload(init.editPayload)
-    }).catch(() => {
-      if (live) initRequest.current = null
-    })
-    return () => { live = false }
-  }, [])
-
-  useEffect(() => {
-    if (!pluginActive) return
+    if (!pluginMounted) return
     let generation = 0
     const refresh = () => {
       const request = ++generation
-      void window.api.getAppConfig().then((cfg) => {
-        if (request !== generation) return
-        setHasActiveVault(Boolean(cfg.currentVaultPath))
-        setIsMac(cfg.platform === 'darwin')
-      }).catch(() => undefined)
+      void window.api
+        .getAppConfig()
+        .then((cfg) => {
+          if (request !== generation) return
+          setHasActiveVault(Boolean(cfg.currentVaultPath))
+          setIsMac(cfg.platform === 'darwin')
+        })
+        .catch(() => undefined)
     }
-    refresh()
     const unsubscribe = window.api.onVaultReloaded(refresh)
     window.addEventListener('focus', refresh)
     return () => {
@@ -171,41 +235,56 @@ export const StandalonePluginHost: React.FC = () => {
       unsubscribe()
       window.removeEventListener('focus', refresh)
     }
-  }, [pluginActive])
+  }, [pluginMounted])
 
   const handleSwitchPlugin = useCallback(
     async (nextId: string) => {
       if (nextId === 'builtin.screenshot-pin') {
-        void window.api.startInteractiveCapture({ hideMain: false, restoreMainAfter: false })
+        try {
+          const res = await window.api.startInteractiveCapture({
+            restoreMainAfter: false
+          })
+          if (res && !res.started && res.error) {
+            showToast(res.error, 'error')
+          }
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '启动截图失败', 'error')
+        }
         return
       }
       const normalized =
         !nextId || nextId === 'center' || nextId === 'plugin-center' ? '__plugin-center__' : nextId
       if (normalized === activeIdRef.current) return
+      const seq = ++switchSeqRef.current
       const wasStandby = activeIdRef.current === '__warm-standby__'
       if (wasStandby) {
         if (normalized !== 'builtin.screenshot-pin:manager') {
           setEditPayload(null)
         }
         setWindowVisible(true)
+        setRevealSeq((n) => n + 1)
         setActiveId(normalized)
         return
       }
       try {
         const res = await window.api.updatePluginWindowActive(normalized)
+        if (seq !== switchSeqRef.current) return
         if (res?.redirected) return
       } catch {
+        if (seq !== switchSeqRef.current) return
         // fallback to local switch
       }
       if (normalized !== 'builtin.screenshot-pin:manager') {
         setEditPayload(null)
       }
-      setOverlayResetKey((k) => k + 1)
       window.dispatchEvent(new Event('blur'))
       setWindowVisible(true)
-      setActiveId(normalized)
+      setSwitchCount((n) => n + 1)
+      startTransition(() => {
+        setActiveId(normalized)
+      })
     },
-    []
+    [showToast]
   )
 
   useEffect(() => {
@@ -217,18 +296,24 @@ export const StandalonePluginHost: React.FC = () => {
       if (!visible) {
         setEditPayload(null)
         setWindowRevealed(false)
-        setOverlayResetKey((k) => k + 1)
         window.dispatchEvent(new Event('blur'))
+      } else {
+        setRevealSeq((n) => n + 1)
       }
+    })
+    const offMax = window.api.onPluginWindowMaximizedChanged?.((nextMax) => {
+      setMaximized(nextMax)
     })
     const offEdit = window.api.onScreenshotEditInWorkbench((payload) => {
       setWindowVisible(true)
       setEditPayload(payload)
+      setRevealSeq((n) => n + 1)
       void handleSwitchPlugin('builtin.screenshot-pin:manager')
     })
     return () => {
       offSwitch()
       offVisibility?.()
+      offMax?.()
       offEdit()
     }
   }, [handleSwitchPlugin])
@@ -255,35 +340,37 @@ export const StandalonePluginHost: React.FC = () => {
   }, [])
 
   const handleInsertToNote = useCallback(
-    (markdown: string) => {
-      void window.api
-        .insertPluginOutputToMain(markdown)
-        .then((ok) => {
-          if (ok) {
-            showToast('已发送到主窗口插入当前笔记', 'success')
-          } else {
-            showToast('当前未打开笔记仓库，已保留内容可先复制', 'info')
-          }
-        })
-        .catch(() => showToast('插入失败，请重试', 'error'))
+    async (markdown: string): Promise<boolean> => {
+      try {
+        const ok = await window.api.insertPluginOutputToMain(markdown)
+        if (ok) {
+          showToast('已发送到主窗口插入当前笔记', 'success')
+          return true
+        }
+        showToast('当前未打开笔记仓库，已保留内容可先复制', 'info')
+        return false
+      } catch {
+        showToast('插入失败，请重试', 'error')
+        return false
+      }
     },
     [showToast]
   )
 
   const handleCreateNoteWithText = useCallback(
-    (title: string, markdown: string) => {
+    async (title: string, markdown: string): Promise<boolean> => {
       if (!hasActiveVault) {
         showToast('尚未打开笔记仓库，无法新建笔记', 'info')
-        return
+        return false
       }
-      void window.api
-        .createNote({ title, contentMd: markdown })
-        .then((note) => {
-          showToast(`已保存到笔记「${note.title}」`, 'success')
-        })
-        .catch((err) => {
-          showToast(err instanceof Error ? err.message : '新建笔记失败', 'error')
-        })
+      try {
+        const note = await window.api.createNote({ title, contentMd: markdown })
+        showToast(`已保存到笔记「${note.title}」`, 'success')
+        return true
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : '新建笔记失败', 'error')
+        return false
+      }
     },
     [hasActiveVault, showToast]
   )
@@ -335,13 +422,15 @@ export const StandalonePluginHost: React.FC = () => {
   )
 
   const handleInstallManifest = useCallback(
-    async (manifest: PluginManifest) => {
+    async (manifest: PluginManifest): Promise<boolean> => {
       try {
         const res = await window.api.installPluginManifest(manifest)
         setPlugins(res.plugins)
         showToast(`已安装插件「${res.installed.manifest.name}」`, 'success')
+        return true
       } catch (err) {
         showToast(err instanceof Error ? err.message : '安装插件失败', 'error')
+        return false
       }
     },
     [showToast]
@@ -349,15 +438,33 @@ export const StandalonePluginHost: React.FC = () => {
 
   const handleUninstallPlugin = useCallback(
     async (pluginId: string) => {
+      const target = pluginsRef.current.find((p) => p.manifest.id === pluginId)
+      const ok = await confirm({
+        title: `卸载插件「${target?.manifest.name ?? pluginId}」？`,
+        message: '卸载后将从本地插件目录移除该插件包（不会影响已有笔记内容）。',
+        confirmText: '卸载',
+        destructive: true
+      })
+      if (!ok) return
       try {
         const next = await window.api.uninstallPlugin(pluginId)
         setPlugins(next)
+        try {
+          localStorage.removeItem(`mv:pluginDraft:${pluginId}`)
+          localStorage.removeItem(`mv:pluginMax:${pluginId}`)
+          localStorage.removeItem(`mv:sheetSize:plugin:${pluginId}`)
+          if (localStorage.getItem('mv:lastToolPluginId') === pluginId) {
+            localStorage.removeItem('mv:lastToolPluginId')
+          }
+        } catch {
+          // ignore storage cleanup errors
+        }
         showToast('已卸载插件', 'success')
       } catch (err) {
         showToast(err instanceof Error ? err.message : '卸载插件失败', 'error')
       }
     },
-    [showToast]
+    [confirm, showToast]
   )
 
   const handleExportPlugin = useCallback(
@@ -383,17 +490,29 @@ export const StandalonePluginHost: React.FC = () => {
       standalone: true,
       pinned,
       maximized,
+      visible: windowVisible,
+      revealSeq,
       onTogglePin: handleTogglePin,
       onToggleMaximize: handleToggleMaximize,
       onCloseWindow: handleCloseWindow
     }),
-    [pinned, maximized, handleTogglePin, handleToggleMaximize, handleCloseWindow]
+    [pinned, maximized, windowVisible, revealSeq, handleTogglePin, handleToggleMaximize, handleCloseWindow]
   )
 
   const activeCustomRecord = useMemo(
     () => plugins.find((p) => p.manifest.id === activeId) ?? null,
     [plugins, activeId]
   )
+  const activeLabel = useMemo(() => {
+    if (activeId === '__plugin-center__') return '插件中心'
+    const rec = plugins.find((p) => p.manifest.id === activeId)
+    return rec?.manifest.name || readInitialPluginTitle() || '插件工作台'
+  }, [activeId, plugins])
+
+  const isInstantPlugin =
+    activeId === 'builtin.screenshot-pin' ||
+    activeId === 'builtin.screenshot-pin:manager' ||
+    activeId === 'builtin.ocr-tool'
 
   const renderActivePlugin = (): React.ReactNode => {
     if (activeId === '__warm-standby__') {
@@ -420,7 +539,12 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.json-workbench') {
+    const builtinRecord = plugins.find(
+      (p) => p.manifest.id === (activeId === 'builtin.screenshot-pin:manager' ? 'builtin.screenshot-pin' : activeId)
+    )
+    const builtinEnabled = !builtinRecord || builtinRecord.enabled
+
+    if (activeId === 'builtin.json-workbench' && builtinEnabled) {
       return (
         <JsonToolModal
           open
@@ -436,7 +560,7 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.sql-escape') {
+    if (activeId === 'builtin.sql-escape' && builtinEnabled) {
       return (
         <SqlEscapePluginModal
           open
@@ -452,7 +576,7 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.dev-toolbox') {
+    if (activeId === 'builtin.dev-toolbox' && builtinEnabled) {
       return (
         <DevToolboxPluginModal
           open
@@ -467,7 +591,7 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.screenshot-pin:manager' || activeId === 'builtin.screenshot-pin') {
+    if ((activeId === 'builtin.screenshot-pin:manager' || activeId === 'builtin.screenshot-pin') && builtinEnabled) {
       return (
         <ScreenshotPluginModal
           open={windowVisible}
@@ -484,11 +608,8 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (loading) {
-      return windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />
-    }
-
-    if (isWorkbenchPlugin(activeId) && activeCustomRecord?.enabled) {
+    const workbenchEnabled = !activeCustomRecord || activeCustomRecord.enabled
+    if (isWorkbenchPlugin(activeId) && workbenchEnabled) {
       const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS] ?? DataWorkbenchTools
       return <Tool key={activeId} pluginId={activeId} plugins={plugins} hasActiveNote={hasActiveVault}
         onClose={handleCloseWindow} onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
@@ -496,10 +617,15 @@ export const StandalonePluginHost: React.FC = () => {
         onCreateNoteWithText={handleCreateNoteWithText} onToast={showToast} />
     }
 
+    if (loading) {
+      return windowRevealed && !isInstantPlugin ? <PluginFallback title={activeLabel} /> : null
+    }
+
     if (activeCustomRecord && activeCustomRecord.enabled) {
       if (activeCustomRecord.manifest.kind === 'web-tool') {
         return (
           <WebToolPluginModal
+            key={activeCustomRecord.manifest.id}
             open
             plugin={activeCustomRecord.manifest}
             plugins={plugins}
@@ -511,6 +637,7 @@ export const StandalonePluginHost: React.FC = () => {
       }
       return (
         <TransformPluginRunnerModal
+          key={activeCustomRecord.manifest.id}
           open
           plugin={activeCustomRecord.manifest}
           plugins={plugins}
@@ -560,18 +687,38 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
-  const readyToReveal = !loading || (!isWorkbenchPlugin(activeId) && activeId.startsWith('builtin.')) || activeId === '__plugin-center__'
+  const readyToReveal = pluginMounted && windowVisible && (isInstantPlugin || !loading)
+  const signalKey = `${revealSeq}:${activeId}`
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
-      <ConfirmProvider key={overlayResetKey}>
-        {pluginActive && <Suspense
-          fallback={windowRevealed ? <PluginFallback /> : <div className="fixed inset-0 bg-window" />}
+      {pluginMounted ? (
+        <Suspense
+          fallback={
+            isInstantPlugin ? null : (
+              <PluginFallback
+                title={activeLabel}
+                subtitle={switchCount > 0 ? '正在切换工作台…' : '正在启动独立工作台…'}
+              />
+            )
+          }
         >
-          {renderActivePlugin()}
-          <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
-        </Suspense>}
-      </ConfirmProvider>
+          <div
+            key={switchCount > 0 ? activeId : 'initial'}
+            className={switchCount > 0 ? 'fixed inset-0 flex flex-col mv-plugin-stage-enter' : 'fixed inset-0 flex flex-col'}
+          >
+            {renderActivePlugin()}
+          </div>
+          <PluginPaintedSignal
+            ready={readyToReveal}
+            signalKey={signalKey}
+            immediate={isInstantPlugin}
+            onReady={handleWindowReady}
+          />
+        </Suspense>
+      ) : (
+        <div className="fixed inset-0 bg-window" />
+      )}
     </StandalonePluginContext.Provider>
   )
 }

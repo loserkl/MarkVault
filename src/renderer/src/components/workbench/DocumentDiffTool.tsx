@@ -1,0 +1,735 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { createTwoFilesPatch, diffLines, diffWordsWithSpace } from 'diff'
+import {
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FileDiff,
+  FileUp,
+  Sparkles,
+  Trash2
+} from 'lucide-react'
+import {
+  Button,
+  Checkbox,
+  IconButton,
+  SearchField,
+  SegmentedControl,
+  Select
+} from '../../ui'
+import { readComparableDocument } from '../../utils/workbenchData'
+import { SplitPane } from './SplitPane'
+import {
+  downloadLocalFile,
+  formatWorkbenchError,
+  PaneHeader,
+  TextResultActions,
+  WorkbenchLayout,
+  workbenchFlushEditorClass,
+  type WorkbenchToolProps
+} from './WorkbenchLayout'
+
+const SAMPLE_OLD_DOC = `# MarkVault 同步架构方案
+
+## 1. 本地存储
+使用 SQLite 存储全部笔记与文件夹元数据，支持离线读写。
+
+## 2. 冲突处理
+当两端同时修改同一篇笔记时，提示用户手动合并。
+
+## 3. 插件架构
+所有插件均运行在主窗口弹窗内，退出主窗口时全部销毁。`
+
+const SAMPLE_NEW_DOC = `# MarkVault 同步架构方案（v2）
+
+## 1. 本地存储
+使用 better-sqlite3 存储全部笔记、附件与文件夹元数据，支持毫秒级全文检索与离线读写。
+
+## 2. 冲突处理
+当两端同时修改同一篇笔记时，通过三路自动合并优先融合，无法自动合并时保留冲突副本供对比处理。
+
+## 3. 插件架构
+支持 16 款内置工具在主窗口或独立悬浮窗口运行，隐藏后保活秒开，主窗口后台运行不受影响。`
+
+interface PairedRow {
+  id: number
+  kind: 'same' | 'added' | 'removed' | 'modified'
+  leftNo?: number
+  rightNo?: number
+  leftText: string
+  rightText: string
+}
+
+function buildPairedRows(
+  oldText: string,
+  newText: string,
+  opts: { ignoreWhitespace: boolean; ignoreCase: boolean; ignoreBlankLines: boolean }
+): PairedRow[] {
+  const prep = (raw: string) => {
+    let lines = raw.replace(/\r\n?/g, '\n').split('\n')
+    if (opts.ignoreBlankLines) lines = lines.filter((l) => l.trim().length > 0)
+    return lines.join('\n')
+  }
+  const leftSrc = prep(oldText)
+  const rightSrc = prep(newText)
+  const chunks = diffLines(leftSrc, rightSrc, {
+    ignoreWhitespace: opts.ignoreWhitespace,
+    ignoreNewlineAtEof: true,
+    ...(opts.ignoreCase
+      ? {
+          comparator: (a: string, b: string) =>
+            opts.ignoreWhitespace ? a.trim().toLowerCase() === b.trim().toLowerCase() : a.toLowerCase() === b.toLowerCase()
+        }
+      : {})
+  })
+
+  const rows: PairedRow[] = []
+  let leftNo = 1
+  let rightNo = 1
+  let id = 0
+
+  for (let i = 0; i < chunks.length; i++) {
+    const chunk = chunks[i]
+    const lines = chunk.value.split('\n')
+    if (lines.length && lines[lines.length - 1] === '') lines.pop()
+
+    if (!chunk.added && !chunk.removed) {
+      for (const line of lines) {
+        rows.push({ id: id++, kind: 'same', leftNo: leftNo++, rightNo: rightNo++, leftText: line, rightText: line })
+      }
+      continue
+    }
+
+    // Pair consecutive removed + added blocks side-by-side for word-level intra-line diff
+    if (chunk.removed && chunks[i + 1]?.added) {
+      const nextChunk = chunks[++i]
+      const addLines = nextChunk.value.split('\n')
+      if (addLines.length && addLines[addLines.length - 1] === '') addLines.pop()
+      const maxLen = Math.max(lines.length, addLines.length)
+      for (let j = 0; j < maxLen; j++) {
+        const l = lines[j]
+        const r = addLines[j]
+        if (l !== undefined && r !== undefined) {
+          rows.push({ id: id++, kind: 'modified', leftNo: leftNo++, rightNo: rightNo++, leftText: l, rightText: r })
+        } else if (l !== undefined) {
+          rows.push({ id: id++, kind: 'removed', leftNo: leftNo++, leftText: l, rightText: '' })
+        } else if (r !== undefined) {
+          rows.push({ id: id++, kind: 'added', rightNo: rightNo++, leftText: '', rightText: r })
+        }
+      }
+      continue
+    }
+
+    if (chunk.removed) {
+      for (const line of lines) {
+        rows.push({ id: id++, kind: 'removed', leftNo: leftNo++, leftText: line, rightText: '' })
+      }
+    } else if (chunk.added) {
+      for (const line of lines) {
+        rows.push({ id: id++, kind: 'added', rightNo: rightNo++, leftText: '', rightText: line })
+      }
+    }
+  }
+  return rows
+}
+
+function renderInlineWordDiff(left: string, right: string, side: 'left' | 'right'): React.ReactNode {
+  if (left.length + right.length > 2000) return side === 'left' ? left : right
+  const parts = diffWordsWithSpace(left, right)
+  return parts.map((part, idx) => {
+    if (side === 'left') {
+      if (part.added) return null
+      if (part.removed) {
+        return (
+          <mark key={idx} className="bg-danger/25 text-danger rounded-sm px-0.5">
+            {part.value}
+          </mark>
+        )
+      }
+      return <span key={idx}>{part.value}</span>
+    }
+    if (part.removed) return null
+    if (part.added) {
+      return (
+        <mark key={idx} className="bg-success/25 text-success rounded-sm px-0.5">
+          {part.value}
+        </mark>
+      )
+    }
+    return <span key={idx}>{part.value}</span>
+  })
+}
+
+export default function DocumentDiffTool(tool: WorkbenchToolProps) {
+  const [oldName, setOldName] = useState('原文档.md')
+  const [newName, setNewName] = useState('新文档.md')
+  const [oldText, setOldText] = useState(SAMPLE_OLD_DOC)
+  const [newText, setNewText] = useState(SAMPLE_NEW_DOC)
+  const [inputsOpen, setInputsOpen] = useState(false)
+
+  const [viewMode, setViewMode] = useState<'side-by-side' | 'unified'>('side-by-side')
+  const [collapseUnchanged, setCollapseUnchanged] = useState(true)
+  const [expandedGaps, setExpandedGaps] = useState<Set<number>>(() => new Set())
+  const [ignoreWhitespace, setIgnoreWhitespace] = useState(false)
+  const [ignoreCase, setIgnoreCase] = useState(false)
+  const [ignoreBlankLines, setIgnoreBlankLines] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [exportMode, setExportMode] = useState<'patch' | 'markdown'>('patch')
+  const [hunkCursor, setHunkCursor] = useState(-1)
+  const [error, setError] = useState('')
+
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const diffScrollRef = useRef<HTMLDivElement | null>(null)
+  const oldFileRef = useRef<HTMLInputElement | null>(null)
+  const newFileRef = useRef<HTMLInputElement | null>(null)
+
+  const pairedRows = useMemo(
+    () => buildPairedRows(oldText, newText, { ignoreWhitespace, ignoreCase, ignoreBlankLines }),
+    [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines]
+  )
+
+  const stats = useMemo(() => {
+    let added = 0
+    let removed = 0
+    let same = 0
+    for (const r of pairedRows) {
+      if (r.kind === 'same') same++
+      else if (r.kind === 'added') added++
+      else if (r.kind === 'removed') removed++
+      else {
+        added++
+        removed++
+      }
+    }
+    const total = same + Math.max(added, removed)
+    const similarity = total === 0 ? 100 : Math.round((same / total) * 100)
+    return { added, removed, same, similarity }
+  }, [pairedRows])
+
+  // Compute hunk start row indices for ↑ / ↓ jump navigation
+  const hunkStarts = useMemo(() => {
+    const starts: number[] = []
+    let inChange = false
+    pairedRows.forEach((row, idx) => {
+      const changed = row.kind !== 'same'
+      if (changed && !inChange) starts.push(idx)
+      inChange = changed
+    })
+    return starts
+  }, [pairedRows])
+
+  // Build visible items with collapsible unchanged runs (±3 lines of context)
+  type VisibleItem =
+    | { type: 'row'; row: PairedRow; index: number }
+    | { type: 'gap'; gapId: number; count: number; from: number; to: number }
+
+  const visibleItems = useMemo<VisibleItem[]>(() => {
+    const q = searchQuery.trim().toLowerCase()
+    const matchesSearch = (r: PairedRow) =>
+      !q || r.leftText.toLowerCase().includes(q) || r.rightText.toLowerCase().includes(q)
+
+    if (!collapseUnchanged) {
+      return pairedRows
+        .map((row, index) => ({ type: 'row' as const, row, index }))
+        .filter((item) => matchesSearch(item.row))
+    }
+
+    const CONTEXT = 3
+    const keep = new Uint8Array(pairedRows.length)
+    pairedRows.forEach((row, i) => {
+      if (row.kind !== 'same' || (q && matchesSearch(row))) {
+        const from = Math.max(0, i - CONTEXT)
+        const to = Math.min(pairedRows.length - 1, i + CONTEXT)
+        for (let j = from; j <= to; j++) keep[j] = 1
+      }
+    })
+
+    const out: VisibleItem[] = []
+    let i = 0
+    while (i < pairedRows.length) {
+      if (keep[i]) {
+        out.push({ type: 'row', row: pairedRows[i], index: i })
+        i++
+      } else {
+        const start = i
+        while (i < pairedRows.length && !keep[i]) i++
+        const count = i - start
+        if (count <= 2 || expandedGaps.has(start)) {
+          for (let j = start; j < i; j++) out.push({ type: 'row', row: pairedRows[j], index: j })
+        } else {
+          out.push({ type: 'gap', gapId: start, count, from: start, to: i - 1 })
+        }
+      }
+    }
+    return out
+  }, [pairedRows, collapseUnchanged, expandedGaps, searchQuery])
+
+  useEffect(() => {
+    setHunkCursor(-1)
+  }, [oldText, newText, ignoreWhitespace, ignoreCase, ignoreBlankLines, searchQuery])
+
+  const jumpHunk = (delta: 1 | -1) => {
+    if (!hunkStarts.length) return
+    const nextIdx =
+      hunkCursor < 0
+        ? delta > 0
+          ? 0
+          : hunkStarts.length - 1
+        : (hunkCursor + delta + hunkStarts.length) % hunkStarts.length
+    setHunkCursor(nextIdx)
+    const rowIndex = hunkStarts[nextIdx]
+    const el = diffScrollRef.current?.querySelector(`[data-diff-idx="${rowIndex}"]`) as HTMLElement | null
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+
+  const exportText = useMemo(() => {
+    if (!oldText && !newText) return ''
+    if (exportMode === 'patch') {
+      return createTwoFilesPatch(oldName, newName, oldText, newText, '', '', { context: 3 })
+    }
+    const lines = [
+      `## 文档对比摘要（${oldName} → ${newName}）`,
+      '',
+      `- 相似度：**${stats.similarity}%** · 新增 **+${stats.added}** 行 · 删除 **-${stats.removed}** 行 · 变更块 **${hunkStarts.length}** 处`,
+      '',
+      '```diff',
+      createTwoFilesPatch(oldName, newName, oldText, newText, '', '', { context: 2 }).trim(),
+      '```'
+    ]
+    return lines.join('\n')
+  }, [oldName, newName, oldText, newText, exportMode, stats, hunkStarts.length])
+
+  const loadDocFile = async (side: 'old' | 'new', file: File) => {
+    setError('')
+    try {
+      const content = await readComparableDocument(file)
+      if (side === 'old') {
+        setOldName(file.name)
+        setOldText(content)
+      } else {
+        setNewName(file.name)
+        setNewText(content)
+      }
+      setExpandedGaps(new Set())
+      tool.onToast(`已载入「${file.name}」`, 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '读取文档失败'))
+    }
+  }
+
+  return (
+    <WorkbenchLayout
+      {...tool}
+      flush
+      title="文档对比"
+      subtitle="Word (.docx) / Markdown / 文本并排对比与词级差异高亮"
+      icon={<FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onFind={() => searchRef.current?.focus()}
+      headerActions={
+        <SegmentedControl<'side-by-side' | 'unified'>
+          value={viewMode}
+          onChange={setViewMode}
+          options={[
+            { value: 'side-by-side', label: '并排对比' },
+            { value: 'unified', label: '统一视图' }
+          ]}
+        />
+      }
+      toolbar={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="w-48">
+              <SearchField ref={searchRef} value={searchQuery} onValueChange={setSearchQuery} placeholder="搜索差异内容…" />
+            </div>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Checkbox checked={collapseUnchanged} onChange={(e) => setCollapseUnchanged(e.target.checked)} />
+              <span>折叠相同行 (±3)</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Checkbox checked={ignoreWhitespace} onChange={(e) => setIgnoreWhitespace(e.target.checked)} />
+              <span>忽略空白</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Checkbox checked={ignoreCase} onChange={(e) => setIgnoreCase(e.target.checked)} />
+              <span>忽略大小写</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+              <Checkbox checked={ignoreBlankLines} onChange={(e) => setIgnoreBlankLines(e.target.checked)} />
+              <span>忽略空行</span>
+            </label>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {hunkStarts.length > 0 && (
+              <div className="inline-flex items-center gap-0.5 pr-1.5 mr-0.5 border-r border-separator">
+                <span className="text-caption text-secondary tabular-nums mr-0.5">
+                  差异 {hunkCursor >= 0 ? `${hunkCursor + 1}/` : ''}
+                  {hunkStarts.length}
+                </span>
+                <IconButton size="xs" label="上一处差异" onClick={() => jumpHunk(-1)}>
+                  <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+                </IconButton>
+                <IconButton size="xs" label="下一处差异" onClick={() => jumpHunk(1)}>
+                  <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                </IconButton>
+              </div>
+            )}
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => {
+                setOldText(newText)
+                setNewText(oldText)
+                setOldName(newName)
+                setNewName(oldName)
+              }}
+            >
+              交换
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<Sparkles className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => {
+                setOldName('方案_v1.md')
+                setNewName('方案_v2.md')
+                setOldText(SAMPLE_OLD_DOC)
+                setNewText(SAMPLE_NEW_DOC)
+                setExpandedGaps(new Set())
+              }}
+            >
+              示例
+            </Button>
+            <Button
+              size="xs"
+              variant={inputsOpen ? 'primary' : 'secondary'}
+              icon={inputsOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => setInputsOpen((v) => !v)}
+            >
+              {inputsOpen ? '收起源文' : '编辑 / 导入文档'}
+            </Button>
+          </div>
+        </div>
+      }
+      statusBar={
+        <>
+          <span>相似度 {stats.similarity}%</span>
+          <span className="opacity-40">·</span>
+          <span className="text-success">+{stats.added} 行</span>
+          <span className="text-danger">-{stats.removed} 行</span>
+          <span className="opacity-40">·</span>
+          <span>{hunkStarts.length} 处变更</span>
+        </>
+      }
+      actions={
+        <>
+          <div className="w-36">
+            <Select ariaLabel="导出格式" value={exportMode} onChange={(e) => setExportMode(e.target.value as 'patch' | 'markdown')}>
+              <option value="patch">Git Unified Patch</option>
+              <option value="markdown">Markdown 摘要</option>
+            </Select>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={!exportText}
+            icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+            onClick={() =>
+              downloadLocalFile(
+                new Blob([exportText], { type: 'text/plain;charset=utf-8' }),
+                exportMode === 'patch' ? 'document.diff' : 'document-diff.md'
+              )
+            }
+          >
+            下载
+          </Button>
+          <TextResultActions
+            compact
+            text={exportText}
+            title="文档对比结果"
+            language={exportMode === 'patch' ? 'diff' : ''}
+            tool={tool}
+          />
+        </>
+      }
+    >
+      <input
+        ref={oldFileRef}
+        type="file"
+        accept=".md,.markdown,.txt,.docx"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) void loadDocFile('old', f)
+        }}
+      />
+      <input
+        ref={newFileRef}
+        type="file"
+        accept=".md,.markdown,.txt,.docx"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          e.target.value = ''
+          if (f) void loadDocFile('new', f)
+        }}
+      />
+
+      {error && (
+        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
+          {error}
+        </div>
+      )}
+
+      {/* Collapsible dual document editor */}
+      {inputsOpen && (
+        <div className="h-[42%] min-h-[170px] shrink-0 border-b border-separator flex overflow-hidden">
+          <SplitPane
+            storageKey="mv:split:docdiff:inputs"
+            defaultRatio={50}
+            first={
+              <div
+                className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const f = e.dataTransfer.files?.[0]
+                  if (f) void loadDocFile('old', f)
+                }}
+              >
+                <PaneHeader
+                  title={`原文档 · ${oldName}`}
+                  actions={
+                    <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
+                      导入 .docx/.md
+                    </Button>
+                  }
+                />
+                <textarea
+                  className={workbenchFlushEditorClass}
+                  value={oldText}
+                  onChange={(e) => setOldText(e.target.value)}
+                  placeholder="粘贴原文档文本，或拖入 .docx / .md / .txt 文件…"
+                  spellCheck={false}
+                />
+              </div>
+            }
+            second={
+              <div
+                className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden"
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  const f = e.dataTransfer.files?.[0]
+                  if (f) void loadDocFile('new', f)
+                }}
+              >
+                <PaneHeader
+                  title={`新文档 · ${newName}`}
+                  actions={
+                    <div className="flex items-center gap-1">
+                      <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
+                        导入 .docx/.md
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => {
+                          setOldText('')
+                          setNewText('')
+                        }}
+                      >
+                        清空
+                      </Button>
+                    </div>
+                  }
+                />
+                <textarea
+                  className={workbenchFlushEditorClass}
+                  value={newText}
+                  onChange={(e) => setNewText(e.target.value)}
+                  placeholder="粘贴新文档文本，或拖入 .docx / .md / .txt 文件…"
+                  spellCheck={false}
+                />
+              </div>
+            }
+          />
+        </div>
+      )}
+
+      {/* Full-height Diff Viewer */}
+      <div ref={diffScrollRef} className="flex-1 min-h-0 overflow-auto mv-thin-scroll bg-[var(--mv-code-card-bg)] font-mono text-footnote leading-[22px] select-text">
+        {!oldText && !newText ? (
+          <div className="h-full flex flex-col items-center justify-center text-caption text-tertiary gap-3 font-sans">
+            <FileDiff className="w-7 h-7 opacity-40" strokeWidth={1.75} />
+            <p>点击「编辑 / 导入文档」粘贴或拖入 .docx / .md / .txt 文件</p>
+            <div className="flex items-center gap-2">
+              <Button size="xs" variant="primary" onClick={() => setInputsOpen(true)}>
+                编辑 / 粘贴原文
+              </Button>
+              <Button
+                size="xs"
+                variant="secondary"
+                onClick={() => {
+                  setOldText(SAMPLE_OLD_DOC)
+                  setNewText(SAMPLE_NEW_DOC)
+                  setOldName('v1.0 发布说明.md')
+                  setNewName('v1.1 发布说明.md')
+                }}
+              >
+                载入示例对比
+              </Button>
+            </div>
+          </div>
+        ) : visibleItems.length === 0 && searchQuery.trim() ? (
+          <div className="h-full flex flex-col items-center justify-center text-caption text-secondary font-sans gap-2.5">
+            <p>未找到包含「{searchQuery.trim()}」的差异行</p>
+            <Button size="xs" variant="secondary" onClick={() => setSearchQuery('')}>
+              清除搜索
+            </Button>
+          </div>
+        ) : visibleItems.length === 0 ? (
+          <div className="h-full flex items-center justify-center text-caption text-success font-sans">
+            两份文档内容完全一致（0 处差异）
+          </div>
+        ) : viewMode === 'side-by-side' ? (
+          <div className="min-w-[640px]">
+            <div className="sticky top-0 z-10 grid grid-cols-2 border-b border-separator bg-list/95 backdrop-blur-sm text-caption font-sans font-semibold text-secondary">
+              <div className="px-3 py-1.5 border-r border-separator truncate">原文档 · {oldName}</div>
+              <div className="px-3 py-1.5 truncate">新文档 · {newName}</div>
+            </div>
+            {visibleItems.map((item) => {
+              if (item.type === 'gap') {
+                return (
+                  <button
+                    key={`gap-${item.gapId}`}
+                    type="button"
+                    data-composite-row
+                    onClick={() => setExpandedGaps((prev) => new Set(prev).add(item.gapId))}
+                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-hover text-center text-caption font-sans text-secondary border-y border-separator/50 transition-colors duration-[var(--mv-dur-fast)]"
+                  >
+                    ⋯ 展开 {item.count} 行未变更上下文 ⋯
+                  </button>
+                )
+              }
+              const { row, index } = item
+              const leftBg =
+                row.kind === 'removed' || row.kind === 'modified' ? 'bg-danger-soft/50' : ''
+              const rightBg =
+                row.kind === 'added' || row.kind === 'modified' ? 'bg-success-soft/50' : ''
+              return (
+                <div
+                  key={row.id}
+                  data-diff-idx={index}
+                  className="grid grid-cols-2 border-b border-separator/25"
+                >
+                  <div className={`flex items-start border-r border-separator/60 ${leftBg}`}>
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                      {row.leftNo ?? ''}
+                    </span>
+                    <span className="w-4 shrink-0 text-center text-danger select-none">
+                      {row.kind === 'removed' || row.kind === 'modified' ? '-' : ''}
+                    </span>
+                    <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
+                      {row.kind === 'modified'
+                        ? renderInlineWordDiff(row.leftText, row.rightText, 'left')
+                        : row.leftText || ' '}
+                    </span>
+                  </div>
+                  <div className={`flex items-start ${rightBg}`}>
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                      {row.rightNo ?? ''}
+                    </span>
+                    <span className="w-4 shrink-0 text-center text-success select-none">
+                      {row.kind === 'added' || row.kind === 'modified' ? '+' : ''}
+                    </span>
+                    <span className="flex-1 min-w-0 pr-3 whitespace-pre-wrap break-words text-primary">
+                      {row.kind === 'modified'
+                        ? renderInlineWordDiff(row.leftText, row.rightText, 'right')
+                        : row.rightText || ' '}
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div>
+            {visibleItems.map((item) => {
+              if (item.type === 'gap') {
+                return (
+                  <button
+                    key={`gap-${item.gapId}`}
+                    type="button"
+                    data-composite-row
+                    onClick={() => setExpandedGaps((prev) => new Set(prev).add(item.gapId))}
+                    className="w-full py-1 px-3 bg-subtle/80 hover:bg-hover text-center text-caption font-sans text-secondary border-y border-separator/50"
+                  >
+                    ⋯ 展开 {item.count} 行未变更上下文 ⋯
+                  </button>
+                )
+              }
+              const { row, index } = item
+              if (row.kind === 'modified') {
+                return (
+                  <React.Fragment key={row.id}>
+                    <div data-diff-idx={index} className="flex items-start bg-danger-soft/50 px-2">
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                        {row.leftNo}
+                      </span>
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/40 select-none" />
+                      <span className="w-4 shrink-0 text-danger select-none">-</span>
+                      <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
+                        {renderInlineWordDiff(row.leftText, row.rightText, 'left')}
+                      </span>
+                    </div>
+                    <div className="flex items-start bg-success-soft/50 px-2">
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/40 select-none" />
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                        {row.rightNo}
+                      </span>
+                      <span className="w-4 shrink-0 text-success select-none">+</span>
+                      <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
+                        {renderInlineWordDiff(row.leftText, row.rightText, 'right')}
+                      </span>
+                    </div>
+                  </React.Fragment>
+                )
+              }
+              const bg =
+                row.kind === 'added'
+                  ? 'bg-success-soft/50'
+                  : row.kind === 'removed'
+                    ? 'bg-danger-soft/50'
+                    : ''
+              return (
+                <div key={row.id} data-diff-idx={index} className={`flex items-start px-2 ${bg}`}>
+                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                    {row.leftNo ?? ''}
+                  </span>
+                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                    {row.rightNo ?? ''}
+                  </span>
+                  <span
+                    className={`w-4 shrink-0 select-none ${
+                      row.kind === 'added' ? 'text-success' : row.kind === 'removed' ? 'text-danger' : 'text-tertiary'
+                    }`}
+                  >
+                    {row.kind === 'added' ? '+' : row.kind === 'removed' ? '-' : ' '}
+                  </span>
+                  <span className="flex-1 min-w-0 whitespace-pre-wrap break-words text-primary">
+                    {row.kind === 'removed' ? row.leftText : row.rightText || ' '}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+    </WorkbenchLayout>
+  )
+}

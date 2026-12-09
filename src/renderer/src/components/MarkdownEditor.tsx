@@ -129,8 +129,9 @@ interface MarkdownEditorProps {
   onViewModeChange: (mode: EditorViewMode) => void
   onToggleSidebar: () => void
   onDirty?: () => void
-  onChangeTitle: (title: string) => void
-  onChangeContent: (contentMd: string) => void
+  onClean?: () => void
+  onChangeTitle: (title: string, noteId?: string) => void
+  onChangeContent: (contentMd: string, noteId?: string) => void
   onChangeFolder: (folderId: string | null) => void
   onMoveNotePicker?: (note: Note, anchor: HTMLElement) => void
   onTogglePin: (note: Note) => void
@@ -187,7 +188,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
   title: string
   disabled: boolean
   inputRef: React.RefObject<HTMLTextAreaElement | null>
-  onChangeTitle: (value: string) => void
+  onChangeTitle: (value: string, noteId?: string) => void
   onEnter: () => void
 }) {
   const [localTitle, setLocalTitle] = useState(title)
@@ -206,7 +207,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
     }
     if (value !== lastEmittedRef.current) {
       lastEmittedRef.current = value
-      onChangeRef.current(value)
+      onChangeRef.current(value, ownedNoteIdRef.current)
     }
   }, [])
 
@@ -299,6 +300,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   onViewModeChange,
   onToggleSidebar,
   onDirty,
+  onClean,
   onChangeTitle,
   onChangeContent,
   onChangeFolder,
@@ -440,7 +442,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     const modeChanged = prevViewModeRef.current !== viewMode
     prevViewModeRef.current = viewMode
     const ratio = pendingScrollRatioRef.current
-    const shouldRefocus = modeChanged && (viewMode === 'edit' || viewMode === 'split') && Boolean(note && !note.isDeleted)
+    const titleFocusPending = Boolean(titleFocusTrigger && handledTitleFocus.current !== titleFocusTrigger)
+    const shouldRefocus =
+      modeChanged &&
+      !titleFocusPending &&
+      (viewMode === 'edit' || viewMode === 'split') &&
+      Boolean(note && !note.isDeleted)
     if (ratio === null && !shouldRefocus) return
 
     let tries = 0
@@ -464,7 +471,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       } else if (viewMode === 'split' && splitRef.current) {
         if (!scrollApplied && ratio !== null) {
           splitRef.current.setScrollRatio(ratio)
-          if (previewRef.current) {
+          if (previewPaneRef.current) {
+            previewPaneRef.current.setScrollRatio(ratio)
+          } else if (previewRef.current) {
             const el = previewRef.current
             const max = el.scrollHeight - el.clientHeight
             if (max > 0) el.scrollTop = Math.round(max * ratio)
@@ -476,14 +485,20 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           splitRef.current.focus()
           focusApplied = true
         }
-      } else if (viewMode === 'preview' && previewRef.current) {
+      } else if (viewMode === 'preview' && (previewPaneRef.current || previewRef.current)) {
         if (!scrollApplied && ratio !== null) {
-          const el = previewRef.current
-          const max = el.scrollHeight - el.clientHeight
-          if (max > 0) {
-            el.scrollTop = Math.round(max * ratio)
+          if (previewPaneRef.current) {
+            previewPaneRef.current.setScrollRatio(ratio)
             pendingScrollRatioRef.current = null
             scrollApplied = true
+          } else if (previewRef.current) {
+            const el = previewRef.current
+            const max = el.scrollHeight - el.clientHeight
+            if (max > 0) {
+              el.scrollTop = Math.round(max * ratio)
+              pendingScrollRatioRef.current = null
+              scrollApplied = true
+            }
           }
         }
       }
@@ -506,7 +521,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       cancelAnimationFrame(raf)
       window.clearTimeout(timer)
     }
-  }, [viewMode, note?.id, note?.isDeleted])
+  }, [viewMode, note?.id, note?.isDeleted, titleFocusTrigger])
 
   const selectionPlugins = useMemo<SelectionPluginOption[]>(() => {
     const enabled = plugins.filter(
@@ -684,16 +699,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handledEditorFocus = useRef(0)
   useEffect(() => {
     if (!focusTrigger || handledEditorFocus.current === focusTrigger) return
+    if (!workspaceVisible || !note) return
     if (isRichMode) {
       if (!richRef.current) return
       handledEditorFocus.current = focusTrigger
       richRef.current.focus()
-    } else {
+    } else if (viewMode === 'split') {
       if (!splitRef.current) return
       handledEditorFocus.current = focusTrigger
       splitRef.current.focus()
     }
-  }, [focusTrigger, isRichMode, richReadyVersion])
+  }, [focusTrigger, isRichMode, viewMode, workspaceVisible, note, richReadyVersion])
 
   const headings = useMemo<TocHeading[]>(() => {
     if (!note || !showOutline) return []
@@ -828,7 +844,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (idxAttr !== null) {
           const idx = parseInt(idxAttr, 10)
           if (!Number.isNaN(idx)) {
-            onChangeContent(toggleTaskCheckboxInMarkdown(note.contentMd, idx))
+            commitFocusedNodeViewDraft()
+            const liveMd =
+              viewMode === 'split' && splitRef.current
+                ? splitRef.current.getMarkdown()
+                : note.contentMd
+            onChangeContent(toggleTaskCheckboxInMarkdown(liveMd, idx), note.id)
           }
         }
         return
@@ -877,12 +898,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         return
       }
 
-      if (target.tagName === 'IMG' && target.classList.contains('md-zoomable-img')) {
+      if (target.tagName === 'IMG' && (target.classList.contains('md-zoomable-img') || Boolean(target.closest('.markdown-preview')))) {
         const src = target.getAttribute('src')
         if (src) setLightboxSrc(src)
       }
     },
-    [note, onChangeContent, onOpenWikiLink, onToast]
+    [note, viewMode, onChangeContent, onOpenWikiLink, onToast]
   )
 
   const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
@@ -914,7 +935,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const handlePolishTypography = () => {
     if (!note || note.isDeleted) return
     commitFocusedNodeViewDraft()
-    const liveMd = isRichMode && richRef.current ? richRef.current.getMarkdown() : note.contentMd
+    const liveMd =
+      isRichMode && richRef.current
+        ? richRef.current.getMarkdown()
+        : viewMode === 'split' && splitRef.current
+          ? splitRef.current.getMarkdown()
+          : note.contentMd
     const res = polishMarkdownTypography(liveMd)
     if (res.changeCount === 0 || res.content === liveMd) {
       onToast('当前文档排版已很整洁，无需调整', 'info')
@@ -923,7 +949,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     if (isRichMode && richRef.current) {
       richRef.current.replaceFullMarkdown(res.content)
     } else {
-      onChangeContent(res.content)
+      onChangeContent(res.content, note.id)
     }
     onToast(`已完成中英智能排版（优化 ${res.changeCount} 处间距与空行，支持 ${formatShortcut('Mod+Z')} 撤销）`, 'success')
   }
@@ -1139,10 +1165,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         else splitRef.current?.wrap(ts)
       },
       onInsertToc: () => {
+        commitFocusedNodeViewDraft()
         const curNote = noteLatestRef.current
         if (!curNote) return
-        commitFocusedNodeViewDraft()
-        const items = extractHeadingsFromMarkdown(curNote.contentMd || '').filter(
+        const liveMd =
+          isRichModeRef.current && richRef.current
+            ? richRef.current.getMarkdown()
+            : splitRef.current
+              ? splitRef.current.getMarkdown()
+              : curNote.contentMd || ''
+        const items = extractHeadingsFromMarkdown(liveMd).filter(
           (h) => h.level >= 1 && h.level <= 4
         )
         if (items.length === 0) {
@@ -1159,7 +1191,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         } else if (splitRef.current) {
           splitRef.current.insertTextAtCursor(tocBlock)
         } else {
-          onChangeContentRef.current(`${tocBlock}${curNote.contentMd}`)
+          onChangeContentRef.current(`${tocBlock}${liveMd}`, curNote.id)
         }
         onToastRef.current(`已生成 ${items.length} 项文档目录`, 'success')
       }
@@ -1168,9 +1200,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
 
   const handleTitleEnter = useCallback(() => {
+    if (viewMode === 'preview') {
+      onViewModeChange('edit')
+      requestAnimationFrame(() => richRef.current?.focus())
+      return
+    }
     if (isRichModeRef.current) richRef.current?.focus()
     else splitRef.current?.focus()
-  }, [])
+  }, [viewMode, onViewModeChange])
 
   const renderInspector = () => (
     <>
@@ -1218,9 +1255,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       return <div className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</div>
     }
     return (
-      <main className={`${documentShellClass} flex mv-ambient-hero`}>
+      <main className={`${documentShellClass} flex flex-col mv-ambient-hero`}>
+        {tabsBar}
+        <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <div className="flex-1 min-w-0 h-full flex flex-col">
-          {tabsBar}
           <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3 gap-2">
             <div className="flex items-center gap-1 titlebar-no-drag">
               {onOpenPlugin && onOpenPluginCenter && (
@@ -1276,6 +1314,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           </div>
         </div>
         {renderInspector()}
+        </div>
       </main>
     )
   }
@@ -1583,6 +1622,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onActiveHeadingChange={setActiveHeadingIdx}
                   onHeadingsChange={handleRichHeadingsChange}
                   onDirty={onDirty}
+                  onClean={onClean}
                   onChangeContent={onChangeContent}
                   onOpenWikiLink={handleOpenWikiLinkCb}
                   onOpenImageLightbox={setLightboxSrc}
@@ -1613,6 +1653,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onPickImage={(f, t) => void handlePickImage(f, t)}
                   onChangeContent={onChangeContent}
                   onDirty={onDirty}
+                  onClean={onClean}
                   onAiRecipe={handleAiRecipe}
                   onAskAiWithSelection={handleSplitAskAiWithSelection}
                   onPluginWithSelection={

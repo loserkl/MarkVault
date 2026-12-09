@@ -41,7 +41,8 @@ describe('OCR and QR local processing', () => {
   it('reconstructs OCR rows into text and tabular text from out-of-order locations', () => {
     const region = (text: string, x: number, y: number) => ({ text, x, y, width: 0.1, height: 0.05 })
     const result = formatOcrRegions([region('123', 0.6, 0.3), region('Name', 0.1, 0.1), region('Amount', 0.6, 0.1), region('Sample', 0.1, 0.3)])
-    expect(result).toEqual({ text: 'Name Amount\nSample 123', table: 'Name\tAmount\nSample\t123' })
+    expect(result).toMatchObject({ text: 'Name Amount\nSample 123', table: 'Name\tAmount\nSample\t123' })
+    expect(result.regions).toHaveLength(4)
   })
 
   it('round-trips UTF-8 QR content locally', () => {

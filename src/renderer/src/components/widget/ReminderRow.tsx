@@ -92,13 +92,20 @@ export const ReminderRow = React.memo(function ReminderRow({
             </div>
           )}
           {!item.isDone && !overdue && (
-            <Button size="xs" variant="plain" className="px-1.5" title="改为 15 分钟后提醒" disabled={busy} onClick={() => onSnooze(item, 15)}>
+            <Button
+              size="xs"
+              variant="plain"
+              className="px-1.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]"
+              title="改为 15 分钟后提醒"
+              disabled={busy}
+              onClick={() => onSnooze(item, 15)}
+            >
               15分后
             </Button>
           )}
         </div>
       </div>
-      <div className="flex shrink-0 items-center gap-0.5">
+      <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
         <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
           <Icon as={Pencil} size="sm" />
         </IconButton>

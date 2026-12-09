@@ -7,6 +7,7 @@ import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types
 import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { getPref, rememberPrefItem } from '../utils/prefs'
+import { registerMemoryCache } from '../utils/cacheRegistry'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
 import { EmptyState, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
@@ -143,13 +144,27 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
   )
 }
 
+let cachedQuickSearchNotes: NoteSummary[] = []
+
+registerMemoryCache({
+  id: 'quick-search-notes',
+  label: '快捷搜索笔记索引缓存',
+  getStats: () => ({
+    entries: cachedQuickSearchNotes.length,
+    approxBytes: cachedQuickSearchNotes.length * 256
+  }),
+  trim: () => {
+    cachedQuickSearchNotes = []
+  }
+})
+
 export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, commands = [],
   folders, tags, onSelectTag, onSelectFolder
 }) => {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
-  const [allNotes, setAllNotes] = useState<NoteSummary[]>([])
+  const [allNotes, setAllNotes] = useState<NoteSummary[]>(() => cachedQuickSearchNotes)
   const [search, setSearch] = useState<{ query: string; results: SearchResult[]; failed: boolean } | null>(null)
   const [retry, setRetry] = useState(0)
   const [activeIndex, setActiveIndex] = useState(0)
@@ -182,7 +197,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const skeleton = useDelayedLoading(searching)
 
   const pointerActiveRef = useRef(true)
-  const { present } = usePresence(open, 190)
+  const executedRef = useRef(false)
+  const { present } = usePresence(open, 165)
 
   // Reset search state only after the exit animation finishes so closing never wipes content mid-fade
   useLayoutEffect(() => {
@@ -197,16 +213,30 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     if (!open) return
     let alive = true
+    executedRef.current = false
     const previous = document.activeElement as HTMLElement | null
     const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
-    void window.api.listNotes({}).then((notes) => { if (alive) setAllNotes(notes) }).catch(() => { if (alive) setAllNotes([]) })
+    void window.api.listNotes({}).then((notes) => {
+      if (alive) {
+        cachedQuickSearchNotes = notes
+        setAllNotes(notes)
+      }
+    }).catch(() => {
+      if (alive && cachedQuickSearchNotes.length === 0) setAllNotes([])
+    })
     const resize = () => setWide(window.innerWidth >= 900)
     window.addEventListener('resize', resize)
     return () => {
       alive = false
       cancelAnimationFrame(frame)
       window.removeEventListener('resize', resize)
-      if (previous?.isConnected && (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))) previous.focus({ preventScroll: true })
+      if (
+        !executedRef.current &&
+        previous?.isConnected &&
+        (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))
+      ) {
+        previous.focus({ preventScroll: true })
+      }
     }
   }, [open])
 
@@ -243,7 +273,28 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         const ids = getPref('recentNotes')
         const matching = ids.map((id) => allNotes.find((note) => note.id === id)).filter((note): note is NoteSummary => Boolean(note)).slice(0, 8)
         for (const note of matching) result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '最近打开' })
-      } else for (const found of currentSearch?.results ?? []) result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
+      } else if (currentSearch) {
+        for (const found of currentSearch.results) {
+          result.push({ kind: 'note', key: found.note.id, result: found, group: '笔记' })
+        }
+      } else {
+        // Optimistic synchronous title/summary match during 120ms debounce + IPC so note rows
+        // never vanish/jump onto commands mid-typing and fast Enter selects the intended note.
+        const q = cmdQuery
+        const localHits = allNotes
+          .filter((note) => {
+            if (!matchNoteFilters(note, parsed, folders, new Set())) return false
+            if (!q) return true
+            return (
+              (note.title || '').toLocaleLowerCase().includes(q) ||
+              (note.summary || '').toLocaleLowerCase().includes(q)
+            )
+          })
+          .slice(0, 12)
+        for (const note of localHits) {
+          result.push({ kind: 'note', key: note.id, result: { note, snippet: note.summary }, group: '笔记' })
+        }
+      }
     }
     if ((parsed.commandOnly || filter === 'commands' || filter === 'all') && (!hasFilters || filter === 'commands')) {
       const rank = (command: PaletteCommandItem) => {
@@ -290,8 +341,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     const request = ++previewSequence.current
     if (!open) return
-    setPreview(null)
-    if (!showPreview || !noteId) return
+    if (!showPreview || !noteId) {
+      setPreview(null)
+      return
+    }
     const timer = window.setTimeout(async () => {
       try {
         const note = await window.api.getNote(noteId)
@@ -299,7 +352,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       } catch {
         if (request === previewSequence.current) setPreview({ key: noteId, note: null, failed: true })
       }
-    }, 150)
+    }, 90)
     return () => {
       window.clearTimeout(timer)
       previewSequence.current++
@@ -307,6 +360,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [noteId, open, showPreview])
 
   const execute = (selected: UnifiedRow, newTab = false) => {
+    executedRef.current = true
     onClose()
     switch (selected.kind) {
       case 'command': rememberPrefItem('recentCommands', selected.cmd.id, 5); selected.cmd.run(); break
@@ -449,8 +503,15 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             </React.Fragment>)}
           </div>
           {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
-            {row?.kind === 'note' ? preview?.key === row.result.note.id && preview.note ? <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
-              : preview?.failed ? <p className="text-danger">预览加载失败</p> : showPreviewSkeleton ? <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div> : null
+            {row?.kind === 'note' ? preview?.note ? (
+              <div className={`transition-opacity duration-150 ${preview.key === row.result.note.id ? 'opacity-100' : 'opacity-55'}`}>
+                <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>
+              </div>
+            ) : preview?.failed && preview.key === row.result.note.id ? (
+              <p className="text-danger">预览加载失败</p>
+            ) : showPreviewSkeleton ? (
+              <div className="space-y-3"><Skeleton className="h-6 w-2/3"/><Skeleton className="h-3"/><Skeleton className="h-3 w-4/5"/></div>
+            ) : null
               : row?.kind === 'command' ? <><h2 className="mb-2 text-headline font-bold">{row.cmd.label}</h2><p className="text-body text-secondary">{row.cmd.description}</p>{row.cmd.shortcut && <p className="mt-3"><Kbd keys={row.cmd.shortcut}/></p>}</>
               : row?.kind === 'tag' ? <><TagPill tag={row.tag}/><p className="mt-3 text-body text-tertiary">{row.tag.noteCount ?? 0} 篇笔记</p></>
               : row?.kind === 'folder' ? <h2 className="text-headline">{folderNameById[row.folder.id] || row.folder.name}</h2>

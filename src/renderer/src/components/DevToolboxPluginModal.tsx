@@ -1,24 +1,64 @@
-import { Checkbox } from '../ui'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { diffLines } from 'diff'
 import {
   ArrowLeftRight,
   Check,
+  ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   FileDiff,
   FileText,
   Regex,
-  Replace
+  Replace,
+  Trash2
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
-import { Button, SegmentedControl, PluginSheet } from '../ui'
+import { Button, Checkbox, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
 import { unicodeDecodeJson, unicodeEncodeJson } from '../utils/jsonTool'
 import { base64ToUtf8, utf8ToBase64 } from '../utils/pluginRuntime'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { SplitPane } from './workbench/SplitPane'
 
 type ToolboxTab = 'timestamp' | 'codec' | 'regex' | 'diff'
-type CodecKind = 'url' | 'base64' | 'unicode' | 'html'
+type CodecKind = 'url' | 'base64' | 'unicode' | 'html' | 'jwt' | 'query'
+
+function decodeJwtToken(raw: string): string {
+  const parts = raw.trim().replace(/^Bearer\s+/i, '').split('.')
+  if (parts.length < 2) throw new Error('JWT 需要包含至少两段以 . 分隔的 Base64URL 字符串')
+  const decodePart = (seg: string) => {
+    const b64 = seg.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(seg.length / 4) * 4, '=')
+    return JSON.parse(base64ToUtf8(b64))
+  }
+  const header = decodePart(parts[0])
+  const payload = decodePart(parts[1])
+  const meta: Record<string, unknown> = { header, payload }
+  if (typeof payload?.exp === 'number') {
+    const expDate = new Date(payload.exp * 1000)
+    meta.expiresAt = `${formatLocalDateTime(expDate)} (${expDate.getTime() < Date.now() ? '已过期' : '有效'})`
+  }
+  if (typeof payload?.iat === 'number') {
+    meta.issuedAt = formatLocalDateTime(new Date(payload.iat * 1000))
+  }
+  return JSON.stringify(meta, null, 2)
+}
+
+function parseUrlQueryParams(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const qs = trimmed.includes('?') ? trimmed.slice(trimmed.indexOf('?') + 1).split('#')[0] : trimmed
+  const params = new URLSearchParams(qs)
+  const obj: Record<string, string | string[]> = {}
+  for (const [k, v] of params.entries()) {
+    if (k in obj) {
+      const prev = obj[k]
+      obj[k] = Array.isArray(prev) ? [...prev, v] : [prev, v]
+    } else {
+      obj[k] = v
+    }
+  }
+  return JSON.stringify(obj, null, 2)
+}
 
 interface DevToolboxPluginModalProps {
   open: boolean
@@ -29,7 +69,7 @@ interface DevToolboxPluginModalProps {
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
-  onInsertToNote?: (markdownBlock: string) => void
+  onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
   onReplaceSelection?: (text: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -45,21 +85,33 @@ function formatLocalDateTime(date: Date, withMs = false): string {
   return withMs ? `${base}.${String(date.getMilliseconds()).padStart(3, '0')}` : base
 }
 
+const NUMERIC_TS_SEC_RE = /^-?\d{9,10}$/
+const NUMERIC_TS_MS_RE = /^-?\d{13}$/
+
 function parseTimestampToken(raw: string): Date | null {
   const s = raw.trim()
   if (!s) return null
-  if (/^-?\d{10}$/.test(s)) {
+  if (NUMERIC_TS_SEC_RE.test(s)) {
     const d = new Date(Number(s) * 1000)
     return Number.isNaN(d.getTime()) ? null : d
   }
-  if (/^-?\d{13}$/.test(s)) {
+  if (NUMERIC_TS_MS_RE.test(s)) {
     const d = new Date(Number(s))
     return Number.isNaN(d.getTime()) ? null : d
   }
+  // Reject partial/non-timestamp pure digits (e.g. "1", "1735") so mid-typing never emits bogus years
+  if (/^-?\d+$/.test(s)) return null
   // Support "YYYY-MM-DD HH:mm:ss" cleanly across engines
   const normalized = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}/.test(s) ? s.replace(/\s+/, 'T') : s
   const d = new Date(normalized)
   return Number.isNaN(d.getTime()) ? null : d
+}
+
+function formatCodecError(kind: CodecKind, err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  if (kind === 'base64') return 'Base64 格式无效，请检查字符或末尾填充位 (=)'
+  if (kind === 'url') return 'URL 编码无效（存在不完整或非法的 % 转义）'
+  return raw || '编解码失败'
 }
 
 function escapeHtmlEntities(text: string): string {
@@ -182,17 +234,35 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   onReplaceSelection,
   onToast
 }) => {
-  const [tab, setTab] = useState<ToolboxTab>('timestamp')
+  const standaloneCtx = useContext(StandalonePluginContext)
+  const [tab, setTab] = useState<ToolboxTab>(() => {
+    try {
+      const saved = localStorage.getItem('mv:devtoolbox:tab') as ToolboxTab | null
+      return saved && ['timestamp', 'codec', 'regex', 'diff'].includes(saved) ? saved : 'timestamp'
+    } catch {
+      return 'timestamp'
+    }
+  })
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [diffRenderLimit, setDiffRenderLimit] = useState(DIFF_PAGE_LINES)
   const copyTimerRef = useRef<number | null>(null)
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('mv:devtoolbox:tab', tab)
+    } catch {
+      // ignore
+    }
+  }, [tab])
+
   // 1. Timestamp state
   const [tsInput, setTsInput] = useState(() => `${Math.floor(Date.now() / 1000)}\n${formatLocalDateTime(new Date())}`)
+  const [debouncedTsInput, setDebouncedTsInput] = useState(tsInput)
   const [tsOutputOnlyValue, setTsOutputOnlyValue] = useState(false)
 
   // 2. Codec state
   const [codecKind, setCodecKind] = useState<CodecKind>('url')
+  const [codecDir, setCodecDir] = useState<'encode' | 'decode'>('decode')
   const [codecInput, setCodecInput] = useState('')
   const [codecOutput, setCodecOutput] = useState('')
   const [codecError, setCodecError] = useState<string | null>(null)
@@ -201,13 +271,45 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   const [regexPattern, setRegexPattern] = useState('\\b[A-Za-z]{1,6}[-_]?\\d{4,}\\b')
   const [regexFlags, setRegexFlags] = useState('g')
   const [regexDedupe, setRegexDedupe] = useState(true)
+  const [regexReplaceWith, setRegexReplaceWith] = useState('')
+  const [regexMode, setRegexMode] = useState<'extract' | 'replace'>('extract')
   const [regexSample, setRegexSample] = useState(
     '2026-12-07 02:10:05 [INFO] 同步成功 billNo=SO20261207001, ref=PO20261207009\n2026-12-07 02:10:08 [WARN] 重复单号 SO20261207001 已忽略'
   )
+  const [debouncedRegex, setDebouncedRegex] = useState({
+    pattern: '\\b[A-Za-z]{1,6}[-_]?\\d{4,}\\b',
+    flags: 'g',
+    sample:
+      '2026-12-07 02:10:05 [INFO] 同步成功 billNo=SO20261207001, ref=PO20261207009\n2026-12-07 02:10:08 [WARN] 重复单号 SO20261207001 已忽略'
+  })
 
   // 4. Diff state
   const [diffLeft, setDiffLeft] = useState('{\n  "env": "staging",\n  "timeout": 3000,\n  "retry": 2\n}')
   const [diffRight, setDiffRight] = useState('{\n  "env": "production",\n  "timeout": 5000,\n  "retry": 2,\n  "strict": true\n}')
+  const [diffIgnoreWs, setDiffIgnoreWs] = useState(false)
+  const [diffInputsOpen, setDiffInputsOpen] = useState(true)
+  const deferredDiffLeft = useDeferredValue(diffLeft)
+  const deferredDiffRight = useDeferredValue(diffRight)
+
+  useEffect(() => {
+    if (!tsInput.trim()) {
+      setDebouncedTsInput('')
+      return
+    }
+    const timer = window.setTimeout(() => setDebouncedTsInput(tsInput), 180)
+    return () => window.clearTimeout(timer)
+  }, [tsInput])
+
+  useEffect(() => {
+    if (!regexPattern) {
+      setDebouncedRegex({ pattern: '', flags: regexFlags, sample: regexSample })
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedRegex({ pattern: regexPattern, flags: regexFlags, sample: regexSample })
+    }, 220)
+    return () => window.clearTimeout(timer)
+  }, [regexPattern, regexFlags, regexSample])
 
   // Smartly route incoming selected text to the best-matching sub-tool tab
   useEffect(() => {
@@ -216,11 +318,13 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     if (!trimmed) return
     const firstLine = trimmed.split('\n')[0].trim()
     if (
-      /^-?\d{10}(?:\d{3})?$/.test(firstLine) ||
+      NUMERIC_TS_SEC_RE.test(firstLine) ||
+      NUMERIC_TS_MS_RE.test(firstLine) ||
       /^\d{4}-\d{2}-\d{2}(?:[ T]\d{2}:\d{2}(?::\d{2})?)?$/.test(firstLine)
     ) {
       setTab('timestamp')
       setTsInput(trimmed)
+      setDebouncedTsInput(trimmed)
       return
     }
     if (/%[0-9A-Fa-f]{2}/.test(trimmed)) {
@@ -278,21 +382,22 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   // Batch timestamp conversion (computed ONLY when timestamp tab is active)
   const tsRows = useMemo(() => {
     if (tab !== 'timestamp') return []
-    const lines = tsInput.replace(/\r\n/g, '\n').split('\n')
+    const lines = debouncedTsInput.replace(/\r\n/g, '\n').split('\n')
     return lines
       .map((raw) => raw.trim())
       .filter(Boolean)
       .map((token) => {
-        const isNumericTs = /^-?\d{10}(?:\d{3})?$/.test(token)
+        const isSec = NUMERIC_TS_SEC_RE.test(token)
+        const isMs = NUMERIC_TS_MS_RE.test(token)
         const d = parseTimestampToken(token)
         if (!d) {
           return { input: token, ok: false as const, out: '无法识别的时间格式' }
         }
-        if (isNumericTs) {
+        if (isSec || isMs) {
           return {
             input: token,
             ok: true as const,
-            out: formatLocalDateTime(d, token.length === 13),
+            out: formatLocalDateTime(d, isMs),
             iso: d.toISOString()
           }
         }
@@ -303,7 +408,9 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           sec: String(Math.floor(d.getTime() / 1000))
         }
       })
-  }, [tab, tsInput])
+  }, [tab, debouncedTsInput])
+
+  const hasValidTsRows = useMemo(() => tsRows.some((r) => r.ok), [tsRows])
 
   const tsBatchText = useMemo(
     () =>
@@ -321,6 +428,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
 
   const runCodec = useCallback(
     (mode: 'encode' | 'decode') => {
+      setCodecDir(mode)
       setCodecError(null)
       if (!codecInput) {
         setCodecOutput('')
@@ -334,29 +442,54 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
           out = mode === 'encode' ? utf8ToBase64(codecInput) : base64ToUtf8(codecInput)
         } else if (codecKind === 'unicode') {
           out = mode === 'encode' ? unicodeEncodeJson(codecInput) : unicodeDecodeJson(codecInput)
+        } else if (codecKind === 'jwt') {
+          out = decodeJwtToken(codecInput)
+        } else if (codecKind === 'query') {
+          out = parseUrlQueryParams(codecInput)
         } else {
           out = mode === 'encode' ? escapeHtmlEntities(codecInput) : unescapeHtmlEntities(codecInput)
         }
         setCodecOutput(out)
       } catch (err) {
-        setCodecError(err instanceof Error ? err.message : String(err))
+        setCodecOutput('')
+        setCodecError(
+          codecKind === 'jwt' || codecKind === 'query'
+            ? err instanceof Error
+              ? err.message
+              : '解析失败'
+            : formatCodecError(codecKind, err)
+        )
       }
     },
     [codecInput, codecKind]
   )
 
+  // Live auto-transform in Codec tab
+  useEffect(() => {
+    if (tab !== 'codec') return
+    if (!codecInput) {
+      setCodecOutput('')
+      setCodecError(null)
+      return
+    }
+    const timer = window.setTimeout(() => runCodec(codecDir), 140)
+    return () => window.clearTimeout(timer)
+  }, [tab, codecInput, codecKind, codecDir, runCodec])
+
   const regexResult = useMemo(() => {
-    if (tab !== 'regex' || !regexPattern) {
+    if (tab !== 'regex' || !debouncedRegex.pattern) {
       return { ok: true as const, matches: [] as string[], totalRaw: 0, error: '' }
     }
     try {
-      const safeFlags = regexFlags.includes('g') ? regexFlags : `${regexFlags}g`
-      const re = new RegExp(regexPattern, safeFlags)
+      const safeFlags = debouncedRegex.flags.includes('g')
+        ? debouncedRegex.flags
+        : `${debouncedRegex.flags}g`
+      const re = new RegExp(debouncedRegex.pattern, safeFlags)
       const list: string[] = []
       let m: RegExpExecArray | null
       let guard = 0
       const deadline = performance.now() + 80
-      while ((m = re.exec(regexSample)) !== null && guard < 5000) {
+      while ((m = re.exec(debouncedRegex.sample)) !== null && guard < 5000) {
         guard++
         if ((guard & 63) === 0 && performance.now() > deadline) {
           return {
@@ -379,15 +512,30 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
         error: err instanceof Error ? err.message : String(err)
       }
     }
-  }, [tab, regexPattern, regexFlags, regexSample, regexDedupe])
+  }, [tab, debouncedRegex, regexDedupe])
+
+  const regexReplacedText = useMemo(() => {
+    if (tab !== 'regex' || regexMode !== 'replace' || !debouncedRegex.pattern || !regexResult.ok) return ''
+    try {
+      const safeFlags = debouncedRegex.flags.includes('g')
+        ? debouncedRegex.flags
+        : `${debouncedRegex.flags}g`
+      return debouncedRegex.sample.replace(new RegExp(debouncedRegex.pattern, safeFlags), regexReplaceWith)
+    } catch {
+      return ''
+    }
+  }, [tab, regexMode, debouncedRegex, regexResult.ok, regexReplaceWith])
 
   const diffParts = useMemo(
-    () => (tab === 'diff' ? diffLines(diffLeft, diffRight) : []),
-    [tab, diffLeft, diffRight]
+    () =>
+      tab === 'diff' && (deferredDiffLeft || deferredDiffRight)
+        ? diffLines(deferredDiffLeft, deferredDiffRight, { ignoreWhitespace: diffIgnoreWs })
+        : [],
+    [tab, deferredDiffLeft, deferredDiffRight, diffIgnoreWs]
   )
   useEffect(() => {
     setDiffRenderLimit(DIFF_PAGE_LINES)
-  }, [diffLeft, diffRight, tab])
+  }, [deferredDiffLeft, deferredDiffRight, tab])
 
   const diffStats = useMemo(() => {
     let added = 0
@@ -421,22 +569,46 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     [tab, diffFlatRows]
   )
 
+  const hasDiffContent = Boolean(diffLeft || diffRight)
+
+  const handleInsertDiff = async () => {
+    if (!unifiedDiffText || !onInsertToNote) return
+    const ok = await onInsertToNote(`\n\`\`\`diff\n${unifiedDiffText}\n\`\`\`\n`)
+    if (ok !== false && !standaloneCtx?.standalone) onClose()
+  }
+
+  useEffect(() => {
+    if (!open) return
+    const tabs: ToolboxTab[] = ['timestamp', 'codec', 'regex', 'diff']
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '4') {
+        e.preventDefault()
+        setTab(tabs[Number(e.key) - 1])
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open])
+
   const headerExtra = (
-    <div className="flex items-center gap-2">
+    <div className="flex items-center gap-2 min-w-0">
       <PluginQuickSwitcher
         plugins={plugins}
         activeId="builtin.dev-toolbox"
+        compact
         onSwitchPlugin={onSwitchPlugin}
         onOpenPluginCenter={onOpenPluginCenter}
       />
       <SegmentedControl<ToolboxTab>
+        label="开发工具箱功能切换"
         value={tab}
         onChange={setTab}
         options={[
           { value: 'timestamp', label: '时间戳' },
           { value: 'codec', label: '编解码' },
-          { value: 'regex', label: '正则提取' },
-          { value: 'diff', label: '文本 Diff' }
+          { value: 'regex', label: '正则' },
+          { value: 'diff', label: 'Diff' }
         ]}
       />
     </div>
@@ -448,25 +620,30 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
       onPrimary={() => {
         const activeOutput =
           tab === 'timestamp'
-            ? tsBatchText
+            ? hasValidTsRows
+              ? tsBatchText
+              : ''
             : tab === 'codec'
               ? codecOutput
               : tab === 'regex'
-                ? regexResult.matches.join('\n')
+                ? regexMode === 'replace'
+                  ? regexReplacedText
+                  : regexResult.matches.join('\n')
                 : unifiedDiffText
         if (canReplaceSelection && onReplaceSelection && activeOutput) {
           onReplaceSelection(activeOutput)
           onClose()
           return
         }
-        if (tab === 'codec') runCodec('encode')
-        else if (tab === 'timestamp') void copyText(tsBatchText, '全部转换结果', 'ts-all')
-        else if (tab === 'regex') void copyText(regexResult.matches.join('\n'), '正则提取结果', 'regex-copy')
-        else void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
+        if (tab === 'codec' && codecOutput) void copyText(codecOutput, '编解码结果', 'codec-out')
+        else if (tab === 'timestamp' && hasValidTsRows) void copyText(tsBatchText, '全部转换结果', 'ts-all')
+        else if (tab === 'regex' && activeOutput)
+          void copyText(activeOutput, regexMode === 'replace' ? '替换结果' : '正则提取结果', 'regex-copy')
+        else if (tab === 'diff' && unifiedDiffText) void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
       }}
       open={open}
       title="开发工具箱"
-      subtitle="时间戳、编解码、正则与文本对比"
+      subtitle="时间戳、编解码/JWT、正则与文本对比"
       icon={<Clock className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -499,7 +676,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={!tsBatchText}
+                    disabled={!hasValidTsRows}
                     icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => {
                       onReplaceSelection(tsBatchText)
@@ -512,100 +689,154 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 <Button
                   variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
-                  disabled={!tsBatchText}
+                  disabled={!hasValidTsRows}
                   icon={copiedId === 'ts-all' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   onClick={() => void copyText(tsBatchText, '全部转换结果', 'ts-all')}
                 >
-                  复制结果
+                  {copiedId === 'ts-all' ? '已复制' : '复制结果'}
                 </Button>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-[45%] h-full border-r border-separator/70 flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">批量输入（每行一条）</span>
-                  <Button variant="link" size="sm"
-                    type="button"
-                    onClick={() => {
-                      const d = new Date()
-                      setTsInput(`${Math.floor(d.getTime() / 1000)}\n${d.getTime()}\n${formatLocalDateTime(d)}`)
-                    }}
-                  >
-                    填入当前
-                  </Button>
+            <SplitPane
+              storageKey="mv:split:dev:ts"
+              defaultRatio={44}
+              first={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
+                    <span className="font-semibold">批量输入（每行一条）</span>
+                    <div className="flex items-center gap-1">
+                      <Button
+                        variant="plain"
+                        size="xs"
+                        type="button"
+                        onClick={() => {
+                          const d = new Date()
+                          const todayZero = new Date(d.getFullYear(), d.getMonth(), d.getDate())
+                          const next = `${Math.floor(d.getTime() / 1000)}\n${d.getTime()}\n${formatLocalDateTime(todayZero)}\n${formatLocalDateTime(new Date(d.getTime() + 86400_000))}`
+                          setTsInput(next)
+                          setDebouncedTsInput(next)
+                        }}
+                      >
+                        常用时间
+                      </Button>
+                      {tsInput && (
+                        <IconButton
+                          size="xs"
+                          label="清空输入"
+                          onClick={() => {
+                            setTsInput('')
+                            setDebouncedTsInput('')
+                          }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                        </IconButton>
+                      )}
+                    </div>
+                  </div>
+                  <textarea
+                    value={tsInput}
+                    onChange={(e) => setTsInput(e.target.value)}
+                    spellCheck={false}
+                    placeholder="每行输入 10/13 位时间戳或标准日期…"
+                    className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                  />
                 </div>
-                <textarea
-                  value={tsInput}
-                  onChange={(e) => setTsInput(e.target.value)}
-                  spellCheck={false}
-                  placeholder="每行输入时间戳或日期…"
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-
-              <div className="flex-1 h-full flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">实时转换结果（共 {tsRows.length} 条）</span>
+              }
+              second={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
+                    <span className="font-semibold">实时转换结果（共 {tsRows.length} 条 · 点击任意项复制）</span>
+                  </div>
+                  <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-3 space-y-2">
+                    {tsRows.length === 0 ? (
+                      <div className="py-12 text-center text-caption text-tertiary">
+                        在左侧输入 10/13 位时间戳或日期，实时转换本地时间与 UTC/ISO-8601
+                      </div>
+                    ) : (
+                      tsRows.map((row, idx) => (
+                        <div
+                          key={`${row.input}-${idx}`}
+                          className={`rounded-lg border px-3 py-2 text-caption font-mono space-y-1 ${
+                            row.ok ? 'border-separator bg-elevated/40' : 'border-danger/30 bg-danger-soft/40'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-tertiary truncate">{row.input}</span>
+                            {row.ok && (
+                              <Button
+                                variant="plain"
+                                size="xs"
+                                onClick={() => void copyText(row.out, '转换值', `ts-row-${idx}`)}
+                                className="px-1.5 py-0.5 rounded-md bg-subtle hover:bg-hover text-primary font-mono"
+                              >
+                                {copiedId === `ts-row-${idx}` ? '✓ 已复制' : row.out}
+                              </Button>
+                            )}
+                          </div>
+                          {row.ok && 'iso' in row && row.iso && (
+                            <div className="flex items-center justify-between gap-2 text-tertiary">
+                              <span>ISO-8601 (UTC)</span>
+                              <button
+                                type="button"
+                                onClick={() => void copyText(row.iso!, 'ISO 时间', `ts-iso-${idx}`)}
+                                className="hover:text-accent transition-colors"
+                              >
+                                {copiedId === `ts-iso-${idx}` ? '✓ 已复制' : row.iso}
+                              </button>
+                            </div>
+                          )}
+                          {!row.ok && <div className="text-danger">{row.out}</div>}
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-                <textarea
-                  readOnly
-                  value={tsBatchText}
-                  spellCheck={false}
-                  onFocus={(e) => e.currentTarget.select()}
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-            </div>
+              }
+            />
           </div>
         )}
 
         {/* TAB 2: Codec */}
         {tab === 'codec' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2.5 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5">
-                {(
-                  [
-                    { id: 'url', label: 'URL 编解码' },
-                    { id: 'base64', label: 'Base64 (UTF-8)' },
-                    { id: 'unicode', label: 'Unicode (\\uXXXX)' },
-                    { id: 'html', label: 'HTML 实体' }
-                  ] as Array<{ id: CodecKind; label: string }>
-                ).map((item) => (
-                  <Button variant="plain" size="sm"
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setCodecKind(item.id)
-                      setCodecError(null)
-                    }}
-                    className={`h-7 px-3 rounded-md text-caption font-medium transition-colors ${
-                      codecKind === item.id
-                        ? 'bg-ink text-on-ink shadow-card'
-                        : 'bg-window dark:bg-elevated border border-separator/75 text-secondary hover:text-primary'
-                    }`}
-                  >
-                    {item.label}
-                  </Button>
-                ))}
-              </div>
+            <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap">
+              <SegmentedControl<CodecKind>
+                value={codecKind}
+                onChange={(next) => {
+                  setCodecKind(next)
+                  setCodecError(null)
+                }}
+                options={[
+                  { value: 'url', label: 'URL' },
+                  { value: 'base64', label: 'Base64' },
+                  { value: 'unicode', label: 'Unicode' },
+                  { value: 'html', label: 'HTML' },
+                  { value: 'jwt', label: 'JWT 解码' },
+                  { value: 'query', label: 'URL 参数' }
+                ]}
+              />
 
-              <div className="flex items-center gap-1.5">
-                <Button variant="primary" size="sm" onClick={() => runCodec('encode')}>
-                  编码 (Encode)
-                </Button>
-                <Button variant="secondary" size="sm" onClick={() => runCodec('decode')}>
-                  解码 (Decode)
-                </Button>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {codecKind !== 'jwt' && codecKind !== 'query' && (
+                  <SegmentedControl<'encode' | 'decode'>
+                    value={codecDir}
+                    onChange={(d) => runCodec(d)}
+                    options={[
+                      { value: 'encode', label: '编码' },
+                      { value: 'decode', label: '解码' }
+                    ]}
+                  />
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
                   disabled={!codecOutput}
-                  icon={<ArrowLeftRight className="w-3.5 h-3.5" />}
+                  icon={<ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => {
                     setCodecInput(codecOutput)
-                    setCodecOutput('')
+                    setCodecDir((d) => (d === 'encode' ? 'decode' : 'encode'))
+                    setCodecError(null)
                   }}
                 >
                   互换
@@ -625,45 +856,77 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   </Button>
                 )}
                 <Button
-                  variant="secondary"
+                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
                   disabled={!codecOutput}
-                  icon={<Copy className="w-3.5 h-3.5" />}
+                  icon={copiedId === 'codec-out' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   onClick={() => void copyText(codecOutput, '编解码结果', 'codec-out')}
                 >
-                  复制结果
+                  {copiedId === 'codec-out' ? '已复制' : '复制结果'}
                 </Button>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-1/2 h-full border-r border-separator/70 flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
-                  原始输入
+            <SplitPane
+              storageKey="mv:split:dev:codec"
+              defaultRatio={50}
+              first={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
+                    <span>原始输入（实时自动转换）</span>
+                    {codecInput && (
+                      <IconButton
+                        size="xs"
+                        label="清空输入"
+                        onClick={() => {
+                          setCodecInput('')
+                          setCodecOutput('')
+                          setCodecError(null)
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    )}
+                  </div>
+                  <textarea
+                    value={codecInput}
+                    onChange={(e) => {
+                      setCodecInput(e.target.value)
+                      setCodecError(null)
+                    }}
+                    spellCheck={false}
+                    placeholder={
+                      codecKind === 'jwt'
+                        ? '粘贴 JWT Token (eyJhbGciOi...) 实时解析 Header / Payload / 过期时间…'
+                        : codecKind === 'query'
+                          ? '粘贴完整 URL 或 a=1&b=2 查询串解析为 JSON…'
+                          : '输入待编码或待解码的文本…'
+                    }
+                    className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                  />
                 </div>
-                <textarea
-                  value={codecInput}
-                  onChange={(e) => setCodecInput(e.target.value)}
-                  spellCheck={false}
-                  placeholder="输入待编码或待解码的文本…"
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-              <div className="w-1/2 h-full flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">转换输出</span>
-                  {codecError && <span className="text-danger">{codecError}</span>}
+              }
+              second={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between gap-2 text-caption text-secondary">
+                    <span className="font-semibold shrink-0">转换输出</span>
+                    {codecError && (
+                      <span title={codecError} className="text-danger min-w-0 truncate">
+                        {codecError}
+                      </span>
+                    )}
+                  </div>
+                  <textarea
+                    readOnly
+                    value={codecOutput}
+                    spellCheck={false}
+                    onFocus={(e) => e.currentTarget.select()}
+                    placeholder="转换结果将实时显示在这里…"
+                    className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                  />
                 </div>
-                <textarea
-                  readOnly
-                  value={codecOutput}
-                  spellCheck={false}
-                  onFocus={(e) => e.currentTarget.select()}
-                  placeholder="转换结果将显示在这里…"
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-            </div>
+              }
+            />
           </div>
         )}
 
@@ -703,10 +966,15 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   <Button
                     variant="primary"
                     size="sm"
-                    disabled={!regexResult.ok || regexResult.matches.length === 0}
+                    disabled={
+                      !regexResult.ok ||
+                      (regexMode === 'replace' ? !regexSample : regexResult.matches.length === 0)
+                    }
                     icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => {
-                      onReplaceSelection(regexResult.matches.join('\n'))
+                      onReplaceSelection(
+                        regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')
+                      )
                       onClose()
                     }}
                   >
@@ -716,71 +984,130 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 <Button
                   variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
                   size="sm"
-                  disabled={!regexResult.ok || regexResult.matches.length === 0}
-                  icon={<Copy className="w-3.5 h-3.5" />}
+                  disabled={
+                    !regexResult.ok ||
+                    (regexMode === 'replace' ? !regexSample : regexResult.matches.length === 0)
+                  }
+                  icon={copiedId === 'regex-copy' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   onClick={() =>
-                    void copyText(regexResult.matches.join('\n'), '提取结果', 'regex-copy')
+                    void copyText(
+                      regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n'),
+                      regexMode === 'replace' ? '替换结果' : '提取结果',
+                      'regex-copy'
+                    )
                   }
                 >
-                  复制提取 ({regexResult.matches.length})
+                  {copiedId === 'regex-copy'
+                    ? '已复制'
+                    : regexMode === 'replace'
+                      ? '复制替换结果'
+                      : `复制提取 (${regexResult.matches.length})`}
                 </Button>
               </div>
 
-              <div className="flex items-center gap-1.5 flex-wrap text-caption">
-                <span className="text-tertiary">常用预设:</span>
-                {REGEX_PRESETS.map((p) => (
-                  <Button variant="secondary" size="sm"
-                    key={p.label}
-                    type="button"
-                    onClick={() => {
-                      setRegexPattern(p.pattern)
-                      setRegexFlags(p.flags)
-                    }}
-                  >
-                    {p.label}
-                  </Button>
-                ))}
+              {!regexResult.ok && (
+                <div className="text-caption text-danger truncate" title={regexResult.error}>
+                  正则语法错误：{regexResult.error}
+                </div>
+              )}
+
+              <div className="flex items-center justify-between gap-2 flex-wrap text-caption">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-tertiary">预设:</span>
+                  {REGEX_PRESETS.map((p) => (
+                    <Button
+                      variant="secondary"
+                      size="xs"
+                      key={p.label}
+                      type="button"
+                      onClick={() => {
+                        setRegexPattern(p.pattern)
+                        setRegexFlags(p.flags)
+                        setDebouncedRegex({ pattern: p.pattern, flags: p.flags, sample: regexSample })
+                      }}
+                    >
+                      {p.label}
+                    </Button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <SegmentedControl<'extract' | 'replace'>
+                    value={regexMode}
+                    onChange={setRegexMode}
+                    options={[
+                      { value: 'extract', label: '批量提取' },
+                      { value: 'replace', label: '正则替换' }
+                    ]}
+                  />
+                  {regexMode === 'replace' && (
+                    <input
+                      type="text"
+                      value={regexReplaceWith}
+                      onChange={(e) => setRegexReplaceWith(e.target.value)}
+                      placeholder="替换为（支持 $1, $&）…"
+                      className="w-44 h-7 px-2 rounded-md border border-separator bg-window font-mono text-caption text-primary focus:outline-none focus:border-accent"
+                    />
+                  )}
+                </div>
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex overflow-hidden">
-              <div className="w-[56%] h-full border-r border-separator/70 flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">待匹配源文本</span>
-                  {!regexResult.ok && <span className="text-danger">{regexResult.error}</span>}
+            <SplitPane
+              storageKey="mv:split:dev:regex"
+              defaultRatio={54}
+              first={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
+                    <span className="font-semibold">待匹配源文本</span>
+                    {regexSample && (
+                      <IconButton
+                        size="xs"
+                        label="清空源文本"
+                        onClick={() => {
+                          setRegexSample('')
+                          setDebouncedRegex((cur) => ({ ...cur, sample: '' }))
+                        }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    )}
+                  </div>
+                  <textarea
+                    value={regexSample}
+                    onChange={(e) => setRegexSample(e.target.value)}
+                    spellCheck={false}
+                    className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                  />
                 </div>
-                <textarea
-                  value={regexSample}
-                  onChange={(e) => setRegexSample(e.target.value)}
-                  spellCheck={false}
-                  className="flex-1 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-
-              <div className="flex-1 h-full flex flex-col">
-                <div className="h-8 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
-                  <span className="font-semibold">
-                    批量提取结果（每行一条，共 {regexResult.matches.length} 条）
-                  </span>
+              }
+              second={
+                <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                  <div className="h-8 shrink-0 px-4 border-b border-separator/50 flex items-center justify-between text-caption text-secondary">
+                    <span className="font-semibold">
+                      {regexMode === 'replace'
+                        ? `替换结果预览（命中 ${regexResult.totalRaw} 处）`
+                        : `批量提取（去重 ${regexResult.matches.length} / 共命中 ${regexResult.totalRaw} 处）`}
+                    </span>
+                  </div>
+                  <textarea
+                    readOnly
+                    value={regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')}
+                    spellCheck={false}
+                    onFocus={(e) => e.currentTarget.select()}
+                    placeholder={regexMode === 'replace' ? '输入替换文本查看结果…' : '没有匹配项…'}
+                    className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                  />
                 </div>
-                <textarea
-                  readOnly
-                  value={regexResult.matches.join('\n')}
-                  spellCheck={false}
-                  onFocus={(e) => e.currentTarget.select()}
-                  placeholder="没有匹配项…"
-                  className="flex-1 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-            </div>
+              }
+            />
           </div>
         )}
 
         {/* TAB 4: Text Diff */}
         {tab === 'diff' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-            <div className="shrink-0 px-5 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 text-caption">
-              <div className="flex items-center gap-2">
+            <div className="shrink-0 px-4 py-2 border-b border-separator/70 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2 flex-wrap text-caption">
+              <div className="flex items-center gap-2 flex-wrap">
                 <FileDiff className="w-4 h-4 text-accent" strokeWidth={1.75} />
                 <span className="px-2 py-0.5 rounded-full bg-success-soft text-success font-mono font-medium">
                   +{diffStats.added} 新增行
@@ -788,25 +1115,47 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                 <span className="px-2 py-0.5 rounded-full bg-danger-soft text-danger font-mono font-medium">
                   -{diffStats.removed} 删除行
                 </span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-secondary ml-1">
+                  <Checkbox checked={diffIgnoreWs} onChange={(e) => setDiffIgnoreWs(e.target.checked)} />
+                  <span>忽略空白</span>
+                </label>
               </div>
               <div className="flex items-center gap-1.5">
                 <Button
                   variant="secondary"
-                  size="sm"
-                  icon={<Copy className="w-3.5 h-3.5" />}
-                  onClick={() => void copyText(unifiedDiffText, ' Diff 差异文本', 'diff-copy')}
+                  size="xs"
+                  icon={<ArrowLeftRight className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => {
+                    setDiffLeft(diffRight)
+                    setDiffRight(diffLeft)
+                  }}
                 >
-                  复制 Diff
+                  交换
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  icon={diffInputsOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => setDiffInputsOpen((v) => !v)}
+                >
+                  {diffInputsOpen ? '折叠输入' : '展开输入'}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!hasDiffContent}
+                  icon={copiedId === 'diff-copy' ? <Check className="w-3.5 h-3.5" strokeWidth={2} /> : <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')}
+                >
+                  {copiedId === 'diff-copy' ? '已复制' : '复制 Diff'}
                 </Button>
                 {hasActiveNote && onInsertToNote && (
                   <Button
                     variant="primary"
                     size="sm"
-                    icon={<FileText className="w-3.5 h-3.5" />}
-                    onClick={() => {
-                      onInsertToNote(`\n\`\`\`diff\n${unifiedDiffText}\n\`\`\`\n`)
-                      onClose()
-                    }}
+                    disabled={!hasDiffContent}
+                    icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                    onClick={() => void handleInsertDiff()}
                   >
                     插入笔记
                   </Button>
@@ -814,65 +1163,90 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
               </div>
             </div>
 
-            <div className="h-[42%] shrink-0 flex border-b border-separator/70">
-              <div className="w-1/2 h-full border-r border-separator/70 flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
-                  原文本 (Old)
-                </div>
-                <textarea
-                  value={diffLeft}
-                  onChange={(e) => setDiffLeft(e.target.value)}
-                  spellCheck={false}
-                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none select-text"
+            <SplitPane
+              storageKey="mv:split:dev:diffv"
+              direction="vertical"
+              defaultRatio={42}
+              mode={diffInputsOpen ? 'split' : 'second'}
+              first={
+                <SplitPane
+                  storageKey="mv:split:dev:diffh"
+                  defaultRatio={50}
+                  first={
+                    <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                      <div className="h-7 shrink-0 px-3.5 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
+                        <span>原文本 (Old)</span>
+                        {diffLeft && (
+                          <IconButton size="xs" label="清空原文本" onClick={() => setDiffLeft('')}>
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                      </div>
+                      <textarea
+                        value={diffLeft}
+                        onChange={(e) => setDiffLeft(e.target.value)}
+                        spellCheck={false}
+                        className="flex-1 min-h-0 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                      />
+                    </div>
+                  }
+                  second={
+                    <div className="flex-1 min-w-0 h-full flex flex-col bg-window">
+                      <div className="h-7 shrink-0 px-3.5 border-b border-separator/50 flex items-center justify-between text-caption font-semibold text-secondary">
+                        <span>新文本 (New)</span>
+                        {diffRight && (
+                          <IconButton size="xs" label="清空新文本" onClick={() => setDiffRight('')}>
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                          </IconButton>
+                        )}
+                      </div>
+                      <textarea
+                        value={diffRight}
+                        onChange={(e) => setDiffRight(e.target.value)}
+                        spellCheck={false}
+                        className="flex-1 min-h-0 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                      />
+                    </div>
+                  }
                 />
-              </div>
-              <div className="w-1/2 h-full flex flex-col">
-                <div className="h-7 px-3.5 border-b border-separator/50 flex items-center text-caption font-semibold text-secondary">
-                  新文本 (New)
+              }
+              second={
+                <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3 bg-window font-mono text-body leading-[21px] select-text">
+                  {diffFlatRows.slice(0, diffRenderLimit).map((row, idx) => {
+                    const rowCls =
+                      row.kind === 'add'
+                        ? 'bg-success-soft/75 text-primary'
+                        : row.kind === 'del'
+                          ? 'bg-danger-soft/75 text-primary'
+                          : 'text-secondary'
+                    const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '
+                    const markerCls =
+                      row.kind === 'add'
+                        ? 'text-success font-bold'
+                        : row.kind === 'del'
+                          ? 'text-danger font-bold'
+                          : 'text-tertiary'
+                    return (
+                      <div key={idx} className={`px-2.5 rounded-sm flex gap-2 ${rowCls}`}>
+                        <span className={`w-3 shrink-0 select-none ${markerCls}`}>{marker}</span>
+                        <span className="whitespace-pre-wrap break-all">{row.text || ' '}</span>
+                      </div>
+                    )
+                  })}
+                  {diffFlatRows.length > diffRenderLimit && (
+                    <div className="pt-3 flex justify-center">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setDiffRenderLimit((n) => n + DIFF_PAGE_LINES)}
+                      >
+                        展开更多差异行（已显示 {diffRenderLimit} / {diffFlatRows.length} 行）
+                      </Button>
+                    </div>
+                  )}
                 </div>
-                <textarea
-                  value={diffRight}
-                  onChange={(e) => setDiffRight(e.target.value)}
-                  spellCheck={false}
-                  className="flex-1 w-full p-3 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[20px] text-primary resize-none focus:outline-none select-text"
-                />
-              </div>
-            </div>
-
-            <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-3 bg-window font-mono text-body leading-[21px] select-text">
-              {diffFlatRows.slice(0, diffRenderLimit).map((row, idx) => {
-                const rowCls =
-                  row.kind === 'add'
-                    ? 'bg-success-soft/75 text-primary'
-                    : row.kind === 'del'
-                      ? 'bg-danger-soft/75 text-primary'
-                      : 'text-secondary'
-                const marker = row.kind === 'add' ? '+' : row.kind === 'del' ? '-' : ' '
-                const markerCls =
-                  row.kind === 'add'
-                    ? 'text-success font-bold'
-                    : row.kind === 'del'
-                      ? 'text-danger font-bold'
-                      : 'text-tertiary'
-                return (
-                  <div key={idx} className={`px-2.5 rounded-sm flex gap-2 ${rowCls}`}>
-                    <span className={`w-3 shrink-0 select-none ${markerCls}`}>{marker}</span>
-                    <span className="whitespace-pre-wrap break-all">{row.text || ' '}</span>
-                  </div>
-                )
-              })}
-              {diffFlatRows.length > diffRenderLimit && (
-                <div className="pt-3 flex justify-center">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setDiffRenderLimit((n) => n + DIFF_PAGE_LINES)}
-                  >
-                    展开更多差异行（已显示 {diffRenderLimit} / {diffFlatRows.length} 行）
-                  </Button>
-                </div>
-              )}
-            </div>
+              }
+            />
           </div>
         )}
       </div>

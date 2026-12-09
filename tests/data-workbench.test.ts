@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { Document, Packer, Paragraph } from 'docx'
 import {
-  asDataRows, buildExcelFile, dataToDelimited, dataToXml, parseData, parseDelimited,
-  readComparableDocument, readLocalDataFile, TEXT_LIMIT, type DataRow
+  asDataRows, buildExcelFile, dataToDelimited, dataToMarkdownTable, dataToXml, detectDataFormat,
+  parseData, parseDelimited, parseMarkdownTable, readComparableDocument, readLocalDataFile, TEXT_LIMIT,
+  type DataRow
 } from '../src/renderer/src/utils/workbenchData'
 import {
-  compareDataRows, filterLog, formatSqlSafely, generateSql, nextCronRuns, parseLog,
-  scanLogFile, substituteSqlParameters
+  aggregateLogErrors, compareDataRows, convertCronDialect, describeCronExpression, filterLog,
+  filterLogAdvanced, formatSqlSafely, generateSql, minifySql, nextCronRuns, parseLog,
+  parseMyBatisParameters, scanLogFile, substituteSqlParameters
 } from '../src/renderer/src/utils/workbenchAnalysis'
+import { buildCurlCommand, parseCurlCommand } from '../src/renderer/src/utils/apiWorkbenchRequest'
+import { dedupeJsonArrays } from '../src/renderer/src/utils/jsonTool'
 
 describe('Data workbench converters', () => {
   it('preserves quoted CSV/TSV, BOM, Unicode, newlines, and empty quoted values', async () => {
@@ -145,5 +149,131 @@ describe('Cron workbench', () => {
     expect(() => nextCronRuns('60 * * * *', 'unix', after)).toThrow('范围')
     expect(() => nextCronRuns('0 0 9 * * *', 'quartz', after)).toThrow('需要')
     expect(() => nextCronRuns('*/0 * * * *', 'unix', after)).toThrow('步长')
+  })
+
+  it('handles BOM/empty YAML/XML-to-CSV/trailing blank columns, SQL parameter & dialect edge cases, and Vixie Cron */2 OR semantics', async () => {
+    // UTF-8 BOM stripped in JSON/YAML/XML and empty/comment-only YAML rejected
+    expect(await parseData('\uFEFF{"ok":true}', 'json')).toEqual({ ok: true })
+    await expect(parseData('# comment only\n', 'yaml')).rejects.toThrow('YAML 内容为空')
+
+    // Trailing blank columns from Excel CSV/TSV trimmed cleanly; unquoted quotes in TSV preserved
+    expect(await parseData('id,name,\n1,Alpha,\n2,Beta,\n', 'csv')).toEqual([
+      { id: '1', name: 'Alpha' },
+      { id: '2', name: 'Beta' }
+    ])
+    expect(await parseData('id\tlabel\n1\t24" Monitor\n', 'tsv')).toEqual([
+      { id: '1', label: '24" Monitor' }
+    ])
+
+    // Single-root XML record list unwraps cleanly to CSV/TSV
+    const xml = { root: { item: [{ id: '1', name: 'A' }, { id: '2', name: 'B' }] } }
+    expect(dataToDelimited(xml, ',')).toBe('id,name\n1,A\n2,B')
+    expect(() => dataToDelimited([], ',')).toThrow('没有可转换')
+
+    // SQL parameter mismatch & MySQL backtick escaping & strict key typing in DataCompare
+    expect(() => substituteSqlParameters('SELECT * FROM orders WHERE id = ?', { id: 1 }, 'standard')).toThrow('数组')
+    expect(await formatSqlSafely('\uFEFFselect `path\\` from orders where id = 1', 'mysql')).toContain('`path\\`')
+    const cmp = compareDataRows([{ id: '1', v: 'a' }], [{ id: '1', v: 'b' }], ' id ')
+    expect(cmp.map((e) => e.kind)).toEqual(['changed'])
+
+    // Linux Cron `*/2` on DOM with explicit DOW uses Vixie OR semantics (does NOT treat `*/2` as `*`)
+    const after = new Date('2026-12-01T00:00:00Z') // Tuesday Dec 1 -> odd days (1,3,5...) OR Monday (7)
+    const dates = nextCronRuns('0 9 */2 * 1', 'unix', after, 5, true).map((d) => d.getUTCDate())
+    expect(dates).toEqual([1, 3, 5, 7, 9])
+  })
+
+  it('supports pro workbench helpers: cURL round-trip, JSON array dedupe, MyBatis/UPSERT SQL, Markdown tables, Cron humanizer, and log aggregation', () => {
+    // 1. cURL parse + build
+    const parsedCurl = parseCurlCommand(
+      `curl -X POST 'https://api.example.com/v1/orders' -H 'Authorization: Bearer tok_1' -H 'Content-Type: application/json' --data-raw '{"id":1}'`
+    )
+    expect(parsedCurl).not.toBeNull()
+    expect(parsedCurl!.method).toBe('POST')
+    expect(parsedCurl!.url).toBe('https://api.example.com/v1/orders')
+    expect(parsedCurl!.headerRows).toEqual([
+      { key: 'Authorization', value: 'Bearer tok_1' },
+      { key: 'Content-Type', value: 'application/json' }
+    ])
+    expect(parsedCurl!.body).toBe('{"id":1}')
+    expect(
+      buildCurlCommand({
+        method: parsedCurl!.method,
+        url: parsedCurl!.url,
+        headers: parsedCurl!.headerRows.map((r): [string, string] => [r.key, r.value]),
+        body: parsedCurl!.body
+      })
+    ).toContain('curl -X POST')
+
+    // 2. Recursive deep JSON array deduplication
+    const deduped = dedupeJsonArrays(
+      JSON.stringify({
+        tags: ['a', 'b', 'a', 'c'],
+        users: [
+          { id: 1, name: 'Ada' },
+          { name: 'Ada', id: 1 },
+          { id: 2, name: 'Linus' }
+        ]
+      })
+    )
+    expect(deduped.ok).toBe(true)
+    if (deduped.ok) {
+      expect(deduped.removedCount).toBe(2)
+      expect(JSON.parse(deduped.text)).toEqual({
+        tags: ['a', 'b', 'c'],
+        users: [
+          { id: 1, name: 'Ada' },
+          { id: 2, name: 'Linus' }
+        ]
+      })
+    }
+
+    // 3. MyBatis parameter parser, SQL minify, UPSERT & SELECT IN with transaction
+    expect(parseMyBatisParameters('Parameters: 1001(Long), paid(String), null, true(Boolean)')).toEqual([
+      1001,
+      'paid',
+      null,
+      true
+    ])
+    expect(minifySql('SELECT  id,\n  name\n-- comment\nFROM users\nWHERE id = 1', 'mysql')).toBe('SELECT id, name FROM users WHERE id = 1')
+    const upsertSql = generateSql(
+      [{ id: 1, status: 'paid' }],
+      'orders',
+      'id',
+      'upsert',
+      'mysql',
+      { wrapTransaction: true }
+    )
+    expect(upsertSql).toContain('BEGIN;')
+    expect(upsertSql).toContain('ON DUPLICATE KEY UPDATE')
+    expect(upsertSql).toContain('COMMIT;')
+    const selectInSql = generateSql([{ id: 1 }, { id: 2 }], 'orders', 'id', 'select_in', 'mysql')
+    expect(selectInSql).toContain('IN (1, 2)')
+
+    // 4. Markdown table round-trip & auto-format detection
+    const mdTable = dataToMarkdownTable([{ id: 1, name: 'Ada' }, { id: 2, name: 'Bob' }])
+    expect(detectDataFormat(mdTable)).toBe('markdown')
+    expect(parseMarkdownTable(mdTable)).toEqual([{ id: '1', name: 'Ada' }, { id: '2', name: 'Bob' }])
+
+    // 5. Cron Chinese semantic description & Unix ⇄ Quartz conversion
+    expect(describeCronExpression('0 9 * * 1-5', 'unix')).toContain('09:00')
+    expect(convertCronDialect('0 9 * * 1-5', 'unix', 'quartz')).toBe('0 0 9 ? * 2-6')
+    expect(convertCronDialect('0 0 9 ? * MON-FRI', 'quartz', 'unix')).toBe('0 9 * * MON-FRI')
+
+    // 6. Advanced log filtering & error aggregation
+    const parsedLogs = parseLog([
+      '2026-12-09 10:00:01 INFO boot ok',
+      '2026-12-09 10:00:02 ERROR Timeout connecting to order 10001',
+      '2026-12-09 10:00:03 WARN slow query',
+      '2026-12-09 10:00:04 ERROR Timeout connecting to order 10002'
+    ].join('\n'))
+    const filtered = filterLogAdvanced(parsedLogs, {
+      levels: new Set(['ERROR', 'WARN']),
+      query: '',
+      exclude: 'slow',
+      exceptionsOnly: false
+    })
+    expect(filtered.rows).toHaveLength(2)
+    const buckets = aggregateLogErrors(parsedLogs)
+    expect(buckets[0].count).toBe(2)
   })
 })

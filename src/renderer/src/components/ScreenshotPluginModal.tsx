@@ -32,12 +32,14 @@ import type { InstalledPluginRecord, ScreenshotState } from '@shared/types'
 import {
   Button,
   Checkbox,
+  hasOpenPortalMenu,
   IconButton,
   Kbd,
   Sheet,
   TextField,
   Tooltip
 } from '../ui'
+import { isConfirmDialogOpen } from '../hooks/useHotkeys'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 import {
   ANNOTATION_SWATCHES,
@@ -91,17 +93,18 @@ const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
 const TOOL_BUTTONS: ReadonlyArray<{
   id: AnnotationTool
   label: string
+  shortcut: string
   icon: React.ReactNode
 }> = [
-  { id: 'rect', label: '矩形', icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'ellipse', label: '椭圆', icon: <Circle className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'arrow', label: '箭头', icon: <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'pen', label: '画笔', icon: <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'highlight', label: '荧光笔', icon: <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'step', label: '序号', icon: <Hash className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'mosaic', label: '马赛克', icon: <Grid className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'blur', label: '模糊', icon: <Droplets className="h-3.5 w-3.5" strokeWidth={1.75} /> },
-  { id: 'text', label: '文字', icon: <Type className="h-3.5 w-3.5" strokeWidth={1.75} /> }
+  { id: 'rect', label: '矩形', shortcut: 'R', icon: <Square className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'ellipse', label: '椭圆', shortcut: 'E', icon: <Circle className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'arrow', label: '箭头', shortcut: 'A', icon: <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'pen', label: '画笔', shortcut: 'P', icon: <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'highlight', label: '荧光笔', shortcut: 'H', icon: <Highlighter className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'step', label: '序号', shortcut: 'N', icon: <Hash className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'mosaic', label: '马赛克', shortcut: 'M', icon: <Grid className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'blur', label: '模糊', shortcut: 'B', icon: <Droplets className="h-3.5 w-3.5" strokeWidth={1.75} /> },
+  { id: 'text', label: '文字', shortcut: 'T', icon: <Type className="h-3.5 w-3.5" strokeWidth={1.75} /> }
 ]
 
 export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
@@ -134,10 +137,22 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const [tool, setTool] = useState<AnnotationTool>('rect')
   const [color, setColor] = useState<string>(ANNOTATION_SWATCHES[0].hex)
   const [strokeWidth, setStrokeWidth] = useState<number>(STROKE_PRESETS[1].width)
-  const [stepCounter, setStepCounter] = useState<number>(1)
-  const [annotations, setAnnotations] = useState<AnnotationItem[]>([])
-  const [redoStack, setRedoStack] = useState<AnnotationItem[]>([])
+  const [annotationHistory, setAnnotationHistory] = useState<{
+    items: AnnotationItem[]
+    redo: AnnotationItem[]
+  }>({ items: [], redo: [] })
+  const annotations = annotationHistory.items
+  const redoStack = annotationHistory.redo
+  const nextStepNumber = useMemo(() => {
+    let max = 0
+    for (const item of annotations) {
+      if (item.kind === 'step' && item.num > max) max = item.num
+    }
+    return max + 1
+  }, [annotations])
   const [pendingText, setPendingText] = useState<PendingTextInput | null>(null)
+  const pendingTextRef = useRef<PendingTextInput | null>(null)
+  pendingTextRef.current = pendingText
 
   // Shortcut settings drawer & live key recorder
   const [shortcutEditorOpen, setShortcutEditorOpen] = useState(false)
@@ -211,10 +226,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   useEffect(() => {
     if (!open) {
       setActiveImage(null)
-      setAnnotations([])
-      setRedoStack([])
-      setStepCounter(1)
+      setAnnotationHistory({ items: [], redo: [] })
       setPendingText(null)
+      pendingTextRef.current = null
       setRecordingField(null)
       draftRef.current = null
       clearDraftLayer()
@@ -227,12 +241,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       height: editPayload.height,
       editingPinId: editPayload.pinId
     })
-    setAnnotations([])
-    setRedoStack([])
-    setStepCounter(1)
+    setAnnotationHistory({ items: [], redo: [] })
+    setRecordingField(null)
     draftRef.current = null
     clearDraftLayer()
     setPendingText(null)
+    pendingTextRef.current = null
     onClearEditPayload?.()
   }, [clearDraftLayer, editPayload, onClearEditPayload, open])
 
@@ -329,22 +343,23 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const loadIntoCanvas = useCallback(
     (img: { dataUrl: string; width: number; height: number; editingPinId?: string }) => {
       setActiveImage(img)
-      setAnnotations([])
-      setRedoStack([])
+      setAnnotationHistory({ items: [], redo: [] })
+      setRecordingField(null)
       draftRef.current = null
       clearDraftLayer()
       setPendingText(null)
+      pendingTextRef.current = null
     },
     [clearDraftLayer]
   )
 
   const exitCanvasMode = useCallback(() => {
     setActiveImage(null)
-    setAnnotations([])
-    setRedoStack([])
+    setAnnotationHistory({ items: [], redo: [] })
     draftRef.current = null
     clearDraftLayer()
     setPendingText(null)
+    pendingTextRef.current = null
   }, [clearDraftLayer])
 
   const exportCompositeDataUrl = useCallback((): string | null => {
@@ -359,12 +374,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const handleStartInteractiveCapture = useCallback(() => {
     if (capturing) return
     setCapturing(true)
-    const hideMain = Boolean(shotState?.config.hideMainWindow)
+    const hideMain = shotState?.config.hideMainWindow ?? true
     onClose()
     void window.api
       .startInteractiveCapture({
         hideMain,
-        delayMs: 260,
+        delayMs: 24,
         restoreMainAfter: false
       })
       .then((res) => {
@@ -381,29 +396,37 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   }, [capturing, onClose, onToast, shotState?.config.hideMainWindow])
 
   const handleLoadClipboard = useCallback(async () => {
-    const res = await window.api.captureClipboardImage()
-    if (res.error) {
-      onToast?.(res.error, 'info')
-      return
-    }
-    if (res.dataUrl) {
-      loadIntoCanvas({
-        dataUrl: res.dataUrl,
-        width: res.width ?? 400,
-        height: res.height ?? 300
-      })
-      onToast?.('已从剪贴板载入图片，可标注后复制或固定到屏幕', 'success')
+    try {
+      const res = await window.api.captureClipboardImage()
+      if (res.error) {
+        onToast?.(res.error, 'info')
+        return
+      }
+      if (res.dataUrl) {
+        loadIntoCanvas({
+          dataUrl: res.dataUrl,
+          width: res.width ?? 400,
+          height: res.height ?? 300
+        })
+        onToast?.('已从剪贴板载入图片，可标注后复制或固定到屏幕', 'success')
+      }
+    } catch (err) {
+      onToast?.(`读取剪贴板图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }, [loadIntoCanvas, onToast])
 
   const handlePinClipboard = useCallback(async () => {
-    const res = await window.api.pinClipboardImage()
-    if (res.error) {
-      onToast?.(res.error, 'info')
-      return
-    }
-    if (res.pinId) {
-      onToast?.('已将剪贴板图片固定到屏幕（点贴图右上角 ✕ 或按 Esc 可关闭）', 'success')
+    try {
+      const res = await window.api.pinClipboardImage()
+      if (res.error) {
+        onToast?.(res.error, 'info')
+        return
+      }
+      if (res.pinId) {
+        onToast?.('已将剪贴板图片固定到屏幕（点贴图右上角 ✕ 或按 Esc 可关闭）', 'success')
+      }
+    } catch (err) {
+      onToast?.(`固定贴图失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }, [onToast])
 
@@ -412,30 +435,37 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       const dataUrl = exportCompositeDataUrl()
       if (!dataUrl || !activeImage) return
       const updatePinId = asNew ? undefined : activeImage.editingPinId
-      const pinned = await window.api.pinScreenshotImage({
-        dataUrl,
-        width: activeImage.width,
-        height: activeImage.height,
-        updatePinId
-      })
-      if (!pinned) {
-        onToast?.('固定贴图失败', 'error')
-        return
+      try {
+        const pinned = await window.api.pinScreenshotImage({
+          dataUrl,
+          width: activeImage.width,
+          height: activeImage.height,
+          updatePinId
+        })
+        if (!pinned) {
+          onToast?.('固定贴图失败', 'error')
+          return
+        }
+        setActiveImage((prev) =>
+          prev ? { ...prev, dataUrl, editingPinId: pinned.id } : prev
+        )
+        setAnnotationHistory({ items: [], redo: [] })
+        onToast?.(updatePinId ? '已更新屏幕贴图' : '已固定到屏幕置顶显示', 'success')
+      } catch (err) {
+        onToast?.(`固定贴图失败：${err instanceof Error ? err.message : String(err)}`, 'error')
       }
-      setActiveImage((prev) =>
-        prev ? { ...prev, dataUrl, editingPinId: pinned.id } : prev
-      )
-      setAnnotations([])
-      setRedoStack([])
-      onToast?.(updatePinId ? '已更新屏幕贴图' : '已固定到屏幕置顶显示', 'success')
     },
     [activeImage, exportCompositeDataUrl, onToast]
   )
 
   const handleCopyDataUrl = useCallback(
     async (dataUrl: string) => {
-      const ok = await window.api.copyScreenshotDataUrl(dataUrl)
-      onToast?.(ok ? '已复制图片到剪贴板' : '复制失败', ok ? 'success' : 'error')
+      try {
+        const ok = await window.api.copyScreenshotDataUrl(dataUrl)
+        onToast?.(ok ? '已复制图片到剪贴板' : '复制失败', ok ? 'success' : 'error')
+      } catch (err) {
+        onToast?.(`复制图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      }
     },
     [onToast]
   )
@@ -443,9 +473,13 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const handleSaveCurrent = useCallback(async () => {
     const dataUrl = exportCompositeDataUrl()
     if (!dataUrl) return
-    const res = await window.api.saveScreenshotDataUrl(dataUrl)
-    if (res?.filePath) {
-      onToast?.(`已保存 PNG：${res.filePath}`, 'success')
+    try {
+      const res = await window.api.saveScreenshotDataUrl(dataUrl)
+      if (res?.filePath) {
+        onToast?.(`已保存 PNG：${res.filePath}`, 'success')
+      }
+    } catch (err) {
+      onToast?.(`保存图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }, [exportCompositeDataUrl, onToast])
 
@@ -469,69 +503,114 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     [hasActiveNote, onInsertToNote, onToast]
   )
 
+  const pushAnnotation = useCallback((item: AnnotationItem) => {
+    setAnnotationHistory((cur) => ({ items: [...cur.items, item], redo: [] }))
+  }, [])
+
   const handleUndo = useCallback(() => {
-    setAnnotations((prev) => {
-      if (prev.length === 0) return prev
-      const last = prev[prev.length - 1]
-      setRedoStack((r) => [...r, last])
-      return prev.slice(0, -1)
+    setAnnotationHistory((cur) => {
+      if (cur.items.length === 0) return cur
+      const last = cur.items[cur.items.length - 1]
+      return {
+        items: cur.items.slice(0, -1),
+        redo: [...cur.redo, last]
+      }
     })
   }, [])
 
   const handleRedo = useCallback(() => {
-    setRedoStack((prev) => {
-      if (prev.length === 0) return prev
-      const last = prev[prev.length - 1]
-      setAnnotations((a) => [...a, last])
-      return prev.slice(0, -1)
+    setAnnotationHistory((cur) => {
+      if (cur.redo.length === 0) return cur
+      const last = cur.redo[cur.redo.length - 1]
+      return {
+        items: [...cur.items, last],
+        redo: cur.redo.slice(0, -1)
+      }
     })
   }, [])
 
   const handleClearAnnotations = useCallback(() => {
-    setAnnotations([])
-    setRedoStack([])
-    setStepCounter(1)
+    setAnnotationHistory({ items: [], redo: [] })
     draftRef.current = null
     clearDraftLayer()
     setPendingText(null)
+    pendingTextRef.current = null
   }, [clearDraftLayer])
 
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
+      if (recordingField || isConfirmDialogOpen() || hasOpenPortalMenu()) return
       const target = e.target as HTMLElement | null
       if (target?.matches('input, textarea')) return
+      if (e.key === 'Escape' && activeImage) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (pendingTextRef.current) {
+          pendingTextRef.current = null
+          setPendingText(null)
+        } else if (draftRef.current) {
+          draftRef.current = null
+          clearDraftLayer()
+        } else {
+          exitCanvasMode()
+        }
+        return
+      }
       const mod = e.metaKey || e.ctrlKey
-      if (mod && e.key.toLowerCase() === 'z' && activeImage) {
+      if (!mod && !e.altKey && activeImage) {
+        const keyMap: Record<string, AnnotationTool> = {
+          r: 'rect',
+          e: 'ellipse',
+          a: 'arrow',
+          p: 'pen',
+          h: 'highlight',
+          n: 'step',
+          m: 'mosaic',
+          b: 'blur',
+          t: 'text'
+        }
+        const matchedTool = keyMap[e.key.toLowerCase()]
+        if (matchedTool) {
+          e.preventDefault()
+          setTool(matchedTool)
+          return
+        }
+      }
+      if (mod && !e.altKey && e.key.toLowerCase() === 'z' && activeImage) {
         e.preventDefault()
         if (e.shiftKey) handleRedo()
         else handleUndo()
       } else if (!IS_MAC && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'y' && activeImage) {
         e.preventDefault()
         handleRedo()
-      } else if (mod && e.key.toLowerCase() === 'c' && activeImage) {
+      } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c' && activeImage) {
         e.preventDefault()
         const url = exportCompositeDataUrl()
         if (url) void handleCopyDataUrl(url)
-      } else if (mod && e.key.toLowerCase() === 's' && activeImage) {
+      } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 's' && activeImage) {
         e.preventDefault()
         void handleSaveCurrent()
-      } else if (mod && e.key.toLowerCase() === 'v') {
+      } else if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'v') {
         e.preventDefault()
         void handleLoadClipboard()
       }
     }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('keydown', onKeyDown, true)
+    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [
     activeImage,
+    clearDraftLayer,
+    exitCanvasMode,
     exportCompositeDataUrl,
     handleCopyDataUrl,
     handleLoadClipboard,
     handleRedo,
     handleSaveCurrent,
     handleUndo,
-    open
+    open,
+    recordingField
   ])
 
   const getCanvasPoint = useCallback(
@@ -551,23 +630,19 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   )
 
   const commitPendingText = useCallback(() => {
-    setPendingText((cur) => {
-      if (!cur) return null
-      const text = cur.value.trim()
-      if (text) {
-        const fontSize = Math.max(
-          18,
-          Math.round((loadedImgEl?.naturalWidth ?? 800) * 0.022) + strokeWidth * 2
-        )
-        setAnnotations((prev) => [
-          ...prev,
-          { kind: 'text', x: cur.imgX, y: cur.imgY, text, color, fontSize }
-        ])
-        setRedoStack([])
-      }
-      return null
-    })
-  }, [color, loadedImgEl?.naturalWidth, strokeWidth])
+    const cur = pendingTextRef.current
+    if (!cur) return
+    pendingTextRef.current = null
+    setPendingText(null)
+    const text = cur.value.trim()
+    if (text) {
+      const fontSize = Math.max(
+        18,
+        Math.round((loadedImgEl?.naturalWidth ?? 800) * 0.022) + strokeWidth * 2
+      )
+      pushAnnotation({ kind: 'text', x: cur.imgX, y: cur.imgY, text, color, fontSize })
+    }
+  }, [color, loadedImgEl?.naturalWidth, pushAnnotation, strokeWidth])
 
   const handleCanvasPointerDown = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -576,30 +651,33 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       if (!pt) return
 
       if (tool === 'text') {
+        // Prevent browser blur from firing after setting the new pending text input
+        e.preventDefault()
+        if (pendingTextRef.current) commitPendingText()
         const canvas = canvasRef.current
         if (!canvas) return
         const rect = canvas.getBoundingClientRect()
-        setPendingText({
+        const nextPending: PendingTextInput = {
           imgX: pt.x,
           imgY: pt.y,
           pctX: Math.max(4, Math.min(82, ((e.clientX - rect.left) / rect.width) * 100)),
           pctY: Math.max(4, Math.min(88, ((e.clientY - rect.top) / rect.height) * 100)),
           value: ''
-        })
+        }
+        pendingTextRef.current = nextPending
+        setPendingText(nextPending)
         return
       }
+
+      if (pendingTextRef.current) commitPendingText()
 
       if (tool === 'step') {
         const scaleBoost = Math.max(1, (loadedImgEl.naturalWidth || 800) / 800)
         const radius = Math.round((strokeWidth <= 3 ? 11 : strokeWidth <= 5 ? 14 : 18) * scaleBoost)
-        const num = stepCounter
-        setAnnotations((prev) => [...prev, { kind: 'step', x: pt.x, y: pt.y, num, color, radius }])
-        setRedoStack([])
-        setStepCounter(num + 1)
+        pushAnnotation({ kind: 'step', x: pt.x, y: pt.y, num: nextStepNumber, color, radius })
         return
       }
 
-      if (pendingText) commitPendingText()
       e.currentTarget.setPointerCapture(e.pointerId)
       drawStartRef.current = pt
       const scaleBoost = Math.max(1, (loadedImgEl.naturalWidth || 800) / 800)
@@ -636,7 +714,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       }
       scheduleDraftPaint()
     },
-    [color, commitPendingText, getCanvasPoint, loadedImgEl, pendingText, scheduleDraftPaint, stepCounter, strokeWidth, tool]
+    [color, commitPendingText, getCanvasPoint, loadedImgEl, nextStepNumber, pushAnnotation, scheduleDraftPaint, strokeWidth, tool]
   )
 
   const handleCanvasPointerMove = useCallback(
@@ -692,10 +770,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
             ? cur.points.length >= 2
             : true
     if (meaningful) {
-      setAnnotations((prev) => [...prev, cur])
-      setRedoStack([])
+      pushAnnotation(cur)
     }
-  }, [clearDraftLayer])
+  }, [clearDraftLayer, pushAnnotation])
 
   const handleDropImageFile = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
@@ -751,7 +828,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
   // Live hotkey recorder when user clicks "点击录制" (pauses OS global shortcuts while capturing)
   useEffect(() => {
-    if (!open || !recordingField) return
+    if (!open || !shortcutEditorOpen || activeImage || !recordingField) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault()
@@ -777,7 +854,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       window.removeEventListener('keydown', onKeyDown, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
-  }, [applyShortcutConfig, open, recordingField])
+  }, [activeImage, applyShortcutConfig, open, recordingField, shortcutEditorOpen])
 
   const handleToggleHideMain = useCallback(
     async (checked: boolean) => {
@@ -805,9 +882,11 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     <Sheet
       open={open}
       onClose={onClose}
-      size={isEditing ? 'xl' : 'lg'}
-      heightClass={isEditing ? 'h-[78vh] max-h-[820px]' : 'max-h-[76vh]'}
+      size="workbench"
+      heightClass="h-[86vh]"
       maximizable
+      maximizeStorageKey="mv:pluginMax:builtin.screenshot-pin"
+      preventEscInEditable
       popoutPluginId="builtin.screenshot-pin:manager"
       closeOnBackdrop={!isEditing}
       resizeStorageKey={
@@ -838,9 +917,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       >
         {activeImage ? (
           <>
-            {/* Compact Annotation Header & Tools */}
+            {/* Compact Single-Row Annotation Toolbar (icon-only tools + single-key shortcuts + context-aware swatches) */}
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-subtle/40 px-4 py-2">
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex items-center gap-1">
                 <Button
                   variant="plain"
                   size="xs"
@@ -853,43 +932,43 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 {TOOL_BUTTONS.map((item) => {
                   const isActive = tool === item.id
                   return (
-                    <Tooltip key={item.id} label={item.label}>
-                      <Button
-                        variant={isActive ? 'secondary' : 'plain'}
-                        size="xs"
-                        onClick={() => setTool(item.id)}
-                        className={isActive ? 'text-accent' : ''}
-                        icon={item.icon}
-                      >
-                        {item.label}
-                      </Button>
-                    </Tooltip>
+                    <IconButton
+                      key={item.id}
+                      size="sm"
+                      active={isActive}
+                      label={`${item.label} (${item.shortcut})`}
+                      onClick={() => setTool(item.id)}
+                    >
+                      {item.icon}
+                    </IconButton>
                   )
                 })}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1 rounded-md border border-separator bg-window px-1.5 py-1">
-                  {ANNOTATION_SWATCHES.map((swatch) => {
-                    const selected = color === swatch.hex
-                    return (
-                      <button
-                        key={swatch.id}
-                        type="button"
-                        data-composite-row="true"
-                        title={swatch.label}
-                        aria-label={swatch.label}
-                        onClick={() => setColor(swatch.hex)}
-                        style={{ backgroundColor: swatch.hex }}
-                        className={`h-4 w-4 rounded-full transition-transform ${
-                          selected
-                            ? 'scale-110 ring-2 ring-accent ring-offset-1 ring-offset-window'
-                            : 'opacity-80 hover:opacity-100'
-                        }`}
-                      />
-                    )
-                  })}
-                </div>
+                {tool !== 'mosaic' && tool !== 'blur' && (
+                  <div className="flex items-center gap-1 rounded-md border border-separator bg-window px-1.5 py-1">
+                    {ANNOTATION_SWATCHES.map((swatch) => {
+                      const selected = color === swatch.hex
+                      return (
+                        <button
+                          key={swatch.id}
+                          type="button"
+                          data-composite-row="true"
+                          title={swatch.label}
+                          aria-label={swatch.label}
+                          onClick={() => setColor(swatch.hex)}
+                          style={{ backgroundColor: swatch.hex }}
+                          className={`h-4 w-4 rounded-full transition-transform ${
+                            selected
+                              ? 'scale-110 ring-2 ring-accent ring-offset-1 ring-offset-window'
+                              : 'opacity-80 hover:opacity-100'
+                          }`}
+                        />
+                      )
+                    })}
+                  </div>
+                )}
 
                 <div className="flex items-center gap-0.5 rounded-md border border-separator bg-window p-0.5">
                   {STROKE_PRESETS.map((preset) => (
@@ -899,7 +978,13 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                       size="xs"
                       onClick={() => setStrokeWidth(preset.width)}
                     >
-                      {preset.label}
+                      {tool === 'mosaic' || tool === 'blur'
+                        ? preset.id === 'thin'
+                          ? '轻'
+                          : preset.id === 'medium'
+                            ? '中'
+                            : '强'
+                        : preset.label}
                     </Button>
                   ))}
                 </div>
@@ -934,7 +1019,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
             </div>
 
             {/* Canvas Stage */}
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-auto bg-subtle/30 p-4">
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-subtle/30 p-4">
               <div className="relative inline-flex max-h-full max-w-full items-center justify-center overflow-hidden rounded-lg border border-separator-strong bg-window shadow-card">
                 <canvas
                   ref={canvasRef}
@@ -942,7 +1027,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   onPointerMove={handleCanvasPointerMove}
                   onPointerUp={handleCanvasPointerUp}
                   onPointerCancel={handleCanvasPointerUp}
-                  className={`block max-h-[54vh] max-w-full touch-none object-contain ${
+                  className={`block max-h-full max-w-full touch-none object-contain ${
                     tool === 'text' ? 'cursor-text' : 'cursor-crosshair'
                   }`}
                 />
@@ -961,16 +1046,22 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                       type="text"
                       value={pendingText.value}
                       onChange={(e) =>
-                        setPendingText((cur) =>
-                          cur ? { ...cur, value: e.target.value } : null
-                        )
+                        setPendingText((cur) => {
+                          const next = cur ? { ...cur, value: e.target.value } : null
+                          pendingTextRef.current = next
+                          return next
+                        })
                       }
                       onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
                         if (e.key === 'Enter') {
                           e.preventDefault()
+                          e.stopPropagation()
                           commitPendingText()
                         } else if (e.key === 'Escape') {
                           e.preventDefault()
+                          e.stopPropagation()
+                          pendingTextRef.current = null
                           setPendingText(null)
                         }
                       }}
@@ -1005,6 +1096,15 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 >
                   {activeImage.editingPinId ? '更新屏幕贴图' : '固定到屏幕'}
                 </Button>
+                {activeImage.editingPinId && (
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    onClick={() => void handlePinCurrent(true)}
+                  >
+                    另存为新贴图
+                  </Button>
+                )}
                 <Button
                   variant="secondary"
                   size="sm"
@@ -1077,7 +1177,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   <Button
                     variant={shortcutEditorOpen ? 'secondary' : 'plain'}
                     size="xs"
-                    onClick={() => setShortcutEditorOpen((v) => !v)}
+                    onClick={() =>
+                      setShortcutEditorOpen((v) => {
+                        if (v) setRecordingField(null)
+                        return !v
+                      })
+                    }
                     icon={<Keyboard className="h-3.5 w-3.5" strokeWidth={1.75} />}
                   >
                     <span>快捷键</span>

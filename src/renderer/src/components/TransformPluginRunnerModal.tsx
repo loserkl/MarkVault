@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   ClipboardPaste,
   Copy,
@@ -12,12 +13,15 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Wand2
+  Wand2,
+  WrapText
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { Button, IconButton, PluginSheet } from '../ui'
+import { Button, IconButton, PluginSheet, SegmentedControl, StandalonePluginContext } from '../ui'
 import { executeSandboxedScriptPlugin, executeTransformPlugin } from '../utils/pluginRuntime'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
+import { SplitPane } from './workbench/SplitPane'
+import { CodeBlockViewer } from './workbench/WorkbenchLayout'
 
 interface TransformPluginRunnerModalProps {
   open: boolean
@@ -29,9 +33,9 @@ interface TransformPluginRunnerModalProps {
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
-  onInsertToNote?: (markdownBlock: string) => void
+  onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
   onReplaceSelection?: (text: string) => void
-  onCreateNoteWithText?: (title: string, markdownBlock: string) => void
+  onCreateNoteWithText?: (title: string, markdownBlock: string) => void | Promise<boolean | void>
   onExportPlugin?: (pluginId: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -66,15 +70,24 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   onExportPlugin,
   onToast
 }) => {
+  const standaloneCtx = useContext(StandalonePluginContext)
   const [input, setInput] = useState(() =>
     open && plugin ? resolveInitialPluginInput(plugin, initialText) : ''
   )
   const [execResult, setExecResult] = useState<
     { ok: true; output: string; info?: string } | { ok: false; error: string }
   >({ ok: true, output: '' })
+  const [lastValidOutput, setLastValidOutput] = useState('')
+  const [showErrorScreen, setShowErrorScreen] = useState(false)
   const [running, setRunning] = useState(false)
+  const [elapsedMs, setElapsedMs] = useState<number | null>(null)
+  const [splitMode, setSplitMode] = useState<'split' | 'first' | 'second'>('split')
+  const [wrap, setWrap] = useState(true)
+  const [outputView, setOutputView] = useState<'highlight' | 'raw'>('highlight')
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<number | null>(null)
+  const errorDelayTimerRef = useRef<number | null>(null)
+  const immediateRunRef = useRef(true)
   const runSeqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   // Pair draft text with its exact owning pluginId so switching plugins can never write Plugin A's text under Plugin B's key
@@ -99,7 +112,13 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
     if (!open || !plugin) return
     const nextText = resolveInitialPluginInput(plugin, initialText)
     draftStateRef.current = { pluginId: plugin.id, text: nextText }
+    immediateRunRef.current = true
     setInput(nextText)
+    setExecResult({ ok: true, output: '' })
+    setLastValidOutput('')
+    setShowErrorScreen(false)
+    setRunning(false)
+    setCopied(false)
     return () => {
       flushDraft()
     }
@@ -119,40 +138,72 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   useEffect(() => {
     return () => {
       if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      if (errorDelayTimerRef.current) window.clearTimeout(errorDelayTimerRef.current)
       abortRef.current?.abort()
       abortRef.current = null
     }
   }, [])
 
-  const runPlugin = useCallback(async (targetPlugin: PluginManifest, text: string) => {
-    abortRef.current?.abort()
-    abortRef.current = null
-    const seq = ++runSeqRef.current
-    if (!text) {
-      setExecResult({ ok: true, output: '' })
-      setRunning(false)
-      return
-    }
-    if (targetPlugin.kind === 'script' && targetPlugin.scriptCode) {
-      const controller = new AbortController()
-      abortRef.current = controller
-      setRunning(true)
-      const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text, 2000, {
-        signal: controller.signal,
-        runKey: `plugin:${targetPlugin.id}:${seq}`
-      })
-      if (seq !== runSeqRef.current || controller.signal.aborted) return
+  const applyExecResult = useCallback(
+    (
+      res: { ok: true; output: string; info?: string } | { ok: false; error: string },
+      immediateError: boolean
+    ) => {
+      if (errorDelayTimerRef.current) {
+        window.clearTimeout(errorDelayTimerRef.current)
+        errorDelayTimerRef.current = null
+      }
       setExecResult(res)
-      setRunning(false)
-      return
-    }
-    const res = executeTransformPlugin(targetPlugin, text)
-    if (seq !== runSeqRef.current) return
-    setExecResult(res.ok ? { ok: true, output: res.output } : res)
-    setRunning(false)
-  }, [])
+      if (res.ok) {
+        setLastValidOutput(res.output)
+        setShowErrorScreen(false)
+      } else if (immediateError) {
+        setShowErrorScreen(true)
+      } else {
+        errorDelayTimerRef.current = window.setTimeout(() => {
+          errorDelayTimerRef.current = null
+          setShowErrorScreen(true)
+        }, 360)
+      }
+    },
+    []
+  )
 
-  // Debounce live execution for scripts & large declarative inputs; cancel in-flight script on close/switch
+  const runPlugin = useCallback(
+    async (targetPlugin: PluginManifest, text: string, immediateError = false) => {
+      abortRef.current?.abort()
+      abortRef.current = null
+      const seq = ++runSeqRef.current
+      if (!text.trim()) {
+        applyExecResult({ ok: true, output: '' }, true)
+        setRunning(false)
+        return
+      }
+      const started = performance.now()
+      if (targetPlugin.kind === 'script' && targetPlugin.scriptCode) {
+        const controller = new AbortController()
+        abortRef.current = controller
+        setRunning(true)
+        const res = await executeSandboxedScriptPlugin(targetPlugin.scriptCode, text, 2000, {
+          signal: controller.signal,
+          runKey: `plugin:${targetPlugin.id}:${seq}`
+        })
+        if (seq !== runSeqRef.current || controller.signal.aborted) return
+        setElapsedMs(Math.round(performance.now() - started))
+        applyExecResult(res, immediateError)
+        setRunning(false)
+        return
+      }
+      const res = executeTransformPlugin(targetPlugin, text)
+      if (seq !== runSeqRef.current) return
+      setElapsedMs(Math.round(performance.now() - started))
+      applyExecResult(res.ok ? { ok: true, output: res.output } : res, immediateError)
+      setRunning(false)
+    },
+    [applyExecResult]
+  )
+
+  // Debounce live execution while typing; run immediately on open/paste/sample/clear
   useEffect(() => {
     if (!open || !plugin) {
       abortRef.current?.abort()
@@ -160,9 +211,11 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       setRunning(false)
       return
     }
-    const delay = plugin.kind === 'script' ? 160 : input.length > 32_768 ? 120 : 0
+    const immediate = immediateRunRef.current || !input.trim()
+    immediateRunRef.current = false
+    const delay = immediate ? 0 : plugin.kind === 'script' ? 280 : 180
     const timer = window.setTimeout(() => {
-      void runPlugin(plugin, input)
+      void runPlugin(plugin, input, immediate)
     }, delay)
     return () => {
       window.clearTimeout(timer)
@@ -194,6 +247,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
         onToast?.('剪贴板为空', 'info')
         return
       }
+      immediateRunRef.current = true
       setInput(text)
     } catch {
       onToast?.('读取剪贴板失败', 'error')
@@ -206,6 +260,21 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   const outLang = activePlugin.outputLanguage || 'text'
   const formatMarkdownBlock = (body: string) =>
     outLang === 'markdown' ? `\n${body}\n` : `\n\`\`\`${outLang}\n${body}\n\`\`\`\n`
+
+  const handleInsert = async () => {
+    if (!execResult.ok || !execResult.output || !onInsertToNote) return
+    const ok = await onInsertToNote(formatMarkdownBlock(execResult.output))
+    if (ok !== false && !standaloneCtx?.standalone) onClose()
+  }
+
+  const handleCreateNote = async () => {
+    if (!execResult.ok || !execResult.output || !onCreateNoteWithText) return
+    const ok = await onCreateNoteWithText(activePlugin.name, formatMarkdownBlock(execResult.output))
+    if (ok !== false && !standaloneCtx?.standalone) onClose()
+  }
+
+  const displayOutput = execResult.ok ? execResult.output : lastValidOutput
+  const renderFullError = !execResult.ok && (showErrorScreen || !lastValidOutput)
 
   return (
     <PluginSheet
@@ -227,12 +296,24 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       preventEscInEditable
       maximizable
       headerExtra={
-        <PluginQuickSwitcher
-          plugins={plugins}
-          activeId={activePlugin.id}
-          onSwitchPlugin={onSwitchPlugin}
-          onOpenPluginCenter={onOpenPluginCenter}
-        />
+        <div className="flex items-center gap-2 min-w-0">
+          <PluginQuickSwitcher
+            plugins={plugins}
+            activeId={activePlugin.id}
+            compact
+            onSwitchPlugin={onSwitchPlugin}
+            onOpenPluginCenter={onOpenPluginCenter}
+          />
+          <SegmentedControl<'split' | 'first' | 'second'>
+            value={splitMode}
+            onChange={setSplitMode}
+            options={[
+              { value: 'split', label: '分栏' },
+              { value: 'first', label: '输入' },
+              { value: 'second', label: '输出' }
+            ]}
+          />
+        </div>
       }
       onClose={onClose}
     >
@@ -267,13 +348,20 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                 size="sm"
                 disabled={running}
                 icon={<Play className="w-3 h-3" strokeWidth={2} />}
-                onClick={() => void runPlugin(activePlugin, input)}
+                onClick={() => void runPlugin(activePlugin, input, true)}
               >
                 重新运行
               </Button>
             )}
             {activePlugin.sampleInput && (
-              <Button variant="secondary" size="sm" onClick={() => setInput(activePlugin.sampleInput || '')}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  immediateRunRef.current = true
+                  setInput(activePlugin.sampleInput || '')
+                }}
+              >
                 加载示例
               </Button>
             )}
@@ -319,24 +407,16 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
               <IconButton
                 label="插入到当前笔记"
                 disabled={!execResult.ok || !execResult.output}
-                onClick={() => {
-                  if (!execResult.ok) return
-                  onInsertToNote(formatMarkdownBlock(execResult.output))
-                  onClose()
-                }}
+                onClick={() => void handleInsert()}
               >
                 <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
             )}
-            {onCreateNoteWithText && (
+            {hasActiveNote && onCreateNoteWithText && (
               <IconButton
                 label="另存为新笔记"
                 disabled={!execResult.ok || !execResult.output}
-                onClick={() => {
-                  if (!execResult.ok) return
-                  onCreateNoteWithText(activePlugin.name, formatMarkdownBlock(execResult.output))
-                  onClose()
-                }}
+                onClick={() => void handleCreateNote()}
               >
                 <FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />
               </IconButton>
@@ -349,63 +429,141 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
           </div>
         </div>
 
-        {/* Dual Pane */}
-        <div className="flex-1 min-h-0 flex overflow-hidden">
-          <div className="w-1/2 min-w-0 h-full border-r border-separator/70 flex flex-col">
-            <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
-              <span className="font-semibold">输入内容</span>
-              {input && (
-                <IconButton size="xs"
-                  type="button"
-                  onClick={() => setInput('')}
-                  label="清空"
-                >
-                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
-                </IconButton>
-              )}
-            </div>
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              spellCheck={false}
-              placeholder="在此输入或粘贴文本…"
-              className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
-            />
-          </div>
-
-          <div className="w-1/2 min-w-0 h-full flex flex-col">
-            <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
-              <span className="font-semibold">
-                实时输出结果 {running ? '（运行中…）' : ''}
-              </span>
-              {execResult.ok && (
-                <span className="text-caption text-tertiary tabular-nums">
-                  {execResult.info ? `${execResult.info} · ` : ''}
-                  {execResult.output.length.toLocaleString()} 字符
-                </span>
-              )}
-            </div>
-            {!execResult.ok ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2">
-                <AlertCircle className="w-6 h-6 text-danger" strokeWidth={1.75} />
-                <div className="text-footnote font-medium text-danger">执行失败</div>
-                <div className="text-caption text-secondary break-all">{execResult.error}</div>
+        {/* Resizable Dual Pane */}
+        <SplitPane
+          storageKey={`mv:split:transform:${activePlugin.id}`}
+          defaultRatio={48}
+          mode={splitMode}
+          first={
+            <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+              <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between text-caption text-secondary">
+                <span className="font-semibold">输入内容</span>
+                <div className="flex items-center gap-1">
+                  {displayOutput && (
+                    <IconButton
+                      size="xs"
+                      label="将输出结果回填到输入（链式转换）"
+                      onClick={() => {
+                        immediateRunRef.current = true
+                        setInput(displayOutput)
+                      }}
+                    >
+                      <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  )}
+                  {input && (
+                    <IconButton
+                      size="xs"
+                      type="button"
+                      onClick={() => {
+                        immediateRunRef.current = true
+                        setInput('')
+                      }}
+                      label="清空"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  )}
+                </div>
               </div>
-            ) : execResult.output ? (
               <textarea
-                readOnly
-                value={execResult.output}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onPaste={() => {
+                  immediateRunRef.current = true
+                }}
                 spellCheck={false}
-                onFocus={(e) => e.currentTarget.select()}
-                className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                placeholder="在此输入或粘贴文本…"
+                className={`flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
+                  wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'
+                }`}
               />
-            ) : (
-              <div className="flex-1 flex flex-col items-center justify-center text-tertiary space-y-1.5">
-                <Sparkles className="w-5 h-5 opacity-55" strokeWidth={1.75} />
-                <span className="text-caption">输入文本后实时呈现转换结果</span>
+            </div>
+          }
+          second={
+            <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+              <div className="h-8 shrink-0 px-3.5 border-b border-separator/60 flex items-center justify-between gap-2 text-caption text-secondary">
+                <span className="font-semibold shrink-0">
+                  实时输出结果 {running ? '（运行中…）' : ''}
+                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {!execResult.ok && !renderFullError && (
+                    <span className="text-caption text-warning truncate">保留上次结果…</span>
+                  )}
+                  {outLang !== 'text' && (
+                    <SegmentedControl<'highlight' | 'raw'>
+                      value={outputView}
+                      onChange={setOutputView}
+                      options={[
+                        { value: 'highlight', label: '高亮' },
+                        { value: 'raw', label: '纯文本' }
+                      ]}
+                    />
+                  )}
+                  <IconButton size="xs" active={wrap} label="切换自动换行" onClick={() => setWrap((v) => !v)}>
+                    <WrapText className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                </div>
               </div>
+              {renderFullError ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2 overflow-auto mv-thin-scroll">
+                  <AlertCircle className="w-6 h-6 text-danger shrink-0" strokeWidth={1.75} />
+                  <div className="text-footnote font-medium text-danger">执行失败</div>
+                  <div className="text-caption text-secondary break-all max-w-md">{execResult.error}</div>
+                </div>
+              ) : displayOutput ? (
+                outLang !== 'text' && outputView === 'highlight' ? (
+                  <CodeBlockViewer code={displayOutput} language={outLang} wrap={wrap} />
+                ) : (
+                  <textarea
+                    readOnly
+                    value={displayOutput}
+                    spellCheck={false}
+                    onFocus={(e) => e.currentTarget.select()}
+                    className={`flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
+                      wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'
+                    }`}
+                  />
+                )
+              ) : execResult.ok && execResult.info ? (
+                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-2 text-secondary">
+                  <Sparkles className="w-5 h-5 text-accent" strokeWidth={1.75} />
+                  <div className="text-footnote text-primary break-words max-w-md">{execResult.info}</div>
+                </div>
+              ) : (
+                <div className="flex-1 flex flex-col items-center justify-center text-tertiary space-y-1.5">
+                  <Sparkles className="w-5 h-5 opacity-55" strokeWidth={1.75} />
+                  <span className="text-caption">输入文本后实时呈现转换结果</span>
+                </div>
+              )}
+            </div>
+          }
+        />
+
+        {/* Bottom Status Bar */}
+        <div className="h-8 shrink-0 px-3.5 border-t border-separator/70 bg-window flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums">
+          <div className="flex items-center gap-2 min-w-0 truncate">
+            <span>输入 {input.length.toLocaleString()} 字符 · {input ? input.split('\n').length : 0} 行</span>
+            {execResult.ok && (
+              <>
+                <span className="opacity-40">·</span>
+                <span>输出 {execResult.output.length.toLocaleString()} 字符</span>
+                {execResult.info && (
+                  <>
+                    <span className="opacity-40">·</span>
+                    <span className="truncate">{execResult.info}</span>
+                  </>
+                )}
+              </>
+            )}
+            {elapsedMs !== null && (
+              <>
+                <span className="opacity-40">·</span>
+                <span>{elapsedMs} ms</span>
+              </>
             )}
           </div>
+          <span className="shrink-0">⌘↵ 复制结果</span>
         </div>
       </div>
     </PluginSheet>

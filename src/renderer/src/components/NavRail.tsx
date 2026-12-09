@@ -89,13 +89,28 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     if (!rail || !indicator || !scroll) return
     let activeEl = rail.querySelector<HTMLElement>('[aria-current="page"]')
     let scrollRaf: number | null = null
-    const update = (reselect = false) => {
+    let instantTimer: number | null = null
+    const update = (reselect = false, instant = false) => {
       if (reselect || !activeEl || !activeEl.isConnected) {
         activeEl = rail.querySelector<HTMLElement>('[aria-current="page"]')
       }
       if (!activeEl) {
         indicator.dataset.visible = 'false'
         return
+      }
+      if (instant) {
+        indicator.dataset.instant = 'true'
+        if (instantTimer !== null) window.clearTimeout(instantTimer)
+        instantTimer = window.setTimeout(() => {
+          instantTimer = null
+          delete indicator.dataset.instant
+        }, 80)
+      } else {
+        if (instantTimer !== null) {
+          window.clearTimeout(instantTimer)
+          instantTimer = null
+        }
+        delete indicator.dataset.instant
       }
       // Batch ALL layout reads BEFORE any DOM write to prevent Forced Synchronous Layout thrash
       const rect = activeEl.getBoundingClientRect()
@@ -106,15 +121,15 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       indicator.dataset.visible = String(visible)
       indicator.style.transform = `translate3d(0, ${center - railTop - 10}px, 0)`
     }
-    const onResize = () => update(true)
+    const onResize = () => update(true, true)
     const onScroll = () => {
       if (scrollRaf !== null) return
       scrollRaf = window.requestAnimationFrame(() => {
         scrollRaf = null
-        update(false)
+        update(false, true)
       })
     }
-    update(true)
+    update(true, false)
     const observer = new ResizeObserver(onResize)
     observer.observe(rail)
     observer.observe(scroll)
@@ -122,6 +137,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     scroll.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
+      if (instantTimer !== null) window.clearTimeout(instantTimer)
       observer.disconnect()
       scroll.removeEventListener('scroll', onScroll)
     }
@@ -287,6 +303,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                         <div key={tag.id} className="flex items-center gap-1 px-1 py-0.5">
                           <input
                             autoFocus
+                            data-escape-local="true"
                             value={renameTagText}
                             onChange={(e) => setRenameTagText(e.target.value)}
                             onKeyDown={(e) => {
@@ -326,6 +343,7 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
                       >
                         <button
                           type="button"
+                          role="menuitem"
                           data-composite-row
                           onClick={() => {
                             onSelectNav(

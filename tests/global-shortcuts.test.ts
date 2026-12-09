@@ -40,7 +40,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(() => normalizeGlobalAccelerator('Alt+A+B')).toThrow()
   })
 
-  it('registers all 8 global shortcuts, triggers actions, persists updates, and rejects duplicates', () => {
+  it('registers all global shortcuts, triggers actions, persists updates, and rejects duplicates', () => {
     const dir = makeTempDir('manager')
     const registered = new Map<string, () => void>()
     const triggered: GlobalShortcutId[] = []
@@ -66,12 +66,13 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     const initial = manager.registerAll()
     expect(initial.items).toHaveLength(GLOBAL_SHORTCUT_DEFINITIONS.length)
     expect(initial.items.every((item) => item.enabled && item.registered)).toBe(true)
-    expect(registered.size).toBe(8)
+    expect(registered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
 
     // Trigger via OS callback
     registered.get('Alt+Shift+K')?.()
     registered.get('Alt+Shift+J')?.()
-    expect(triggered).toEqual(['quickSearch', 'openJsonTool'])
+    registered.get('Alt+Shift+C')?.()
+    expect(triggered).toEqual(['quickSearch', 'openJsonTool', 'openClipboardHistory'])
 
     // Reject duplicate accelerator against another enabled shortcut
     expect(() => manager.updateItem('newNote', { accelerator: 'Alt+Shift+K' })).toThrow(/冲突|已被/)
@@ -91,7 +92,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
 
     const resumed = manager.setPaused(false)
     expect(resumed.paused).toBe(false)
-    expect(registered.size).toBe(8)
+    expect(registered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
 
     // Reload from disk preserves custom preset & disabled state
     manager.updateItem('openSqlTool', { enabled: false })
@@ -247,7 +248,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(fallbackState.engine).toBe('electron')
     expect(fallbackState.highPrioritySupported).toBe(true)
     expect(fallbackState.accessibilityTrusted).toBe(false)
-    expect(electronRegistered.size).toBe(8)
+    expect(electronRegistered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
 
     // User grants Accessibility -> reclaim upgrades to CGEventTap & clears duplicate Electron registrations
     tapTrusted = true
@@ -270,7 +271,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     // Disabling high-priority mode falls back to Electron cleanly
     const standardState = manager.setHighPriorityEnabled(false)
     expect(standardState.engine).toBe('electron')
-    expect(electronRegistered.size).toBe(8)
+    expect(electronRegistered.size).toBe(GLOBAL_SHORTCUT_DEFINITIONS.length)
     manager.destroy()
   })
 })

@@ -88,6 +88,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     tags,
     notes,
     notesLoading,
+    loadedSelection,
+    loadedFilter,
+    isScopePending = false,
     onBatchNotes,
     stats,
     selection,
@@ -168,6 +171,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
+    const filterInputRef = useRef<HTMLInputElement | null>(null)
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
     const scrollStates = useRef(new ViewStateCache<number>())
     const listViewKey = useMemo(() => JSON.stringify(selection), [selection])
@@ -207,8 +211,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }, [expandedFolders])
 
-    const isTrashView = selection.type === 'trash'
-    const isTreeView = selection.type === 'tree' && !filterText.trim()
+    const displaySelection = isScopePending && loadedSelection ? loadedSelection : selection
+    const displayFilter = loadedFilter !== undefined ? loadedFilter : filterText
+    const isTrashView = displaySelection.type === 'trash'
+    const isTreeView = displaySelection.type === 'tree' && !displayFilter.trim()
 
     const showQuickFilters = selection.type !== 'tree' && selection.type !== 'trash' && selection.type !== 'conflicts'
     const [quickFilter, setQuickFilter] = useState('all')
@@ -376,11 +382,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       setLocateRequest((request) => request + 1)
     }
 
+    const foldersRef = useRef(folders)
+    foldersRef.current = folders
+
     // Reveal notes opened from global search, tabs, links, or the explicit locate action.
     useEffect(() => {
       if (!visible || !isTreeView || !selectedNoteId || !selectedInList) return
       if (selectedFolderId) {
-        const ancestors = getFolderAncestorIds(folders, selectedFolderId)
+        const ancestors = getFolderAncestorIds(foldersRef.current, selectedFolderId)
         setExpandedFolders((prev) => {
           if (!ancestors.some((id) => prev[id] === false)) return prev
           const next = { ...prev }
@@ -394,7 +403,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           ?.scrollIntoView({ block: 'nearest' })
       }, 240)
       return () => window.clearTimeout(timer)
-    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, folders, locateRequest])
+    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest])
 
     const submitCreateFolder = async () => {
       if (creatingParentId === undefined) return
@@ -658,6 +667,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               strokeWidth={1.75}
             />
           )}
+          <IconButton
+            size="xs"
+            type="button"
+            label={`更多操作 ${note.title || '无标题笔记'}`}
+            className="opacity-0 group-hover:opacity-100 focus:opacity-100 shrink-0 transition-opacity duration-[var(--mv-dur-fast)]"
+            onClick={(e) => {
+              e.stopPropagation()
+              const rect = e.currentTarget.getBoundingClientRect()
+              setCtxMenu({ note, x: rect.right, y: rect.bottom + 4 })
+            }}
+          >
+            <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
 
         </div>
       )
@@ -899,6 +921,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-md">
                 <Search className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.75} />
                 <input
+                  ref={filterInputRef}
                   type="text"
                   aria-label="筛选当前列表"
                   value={filterText}
@@ -930,7 +953,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">
-                  {filterText && <IconButton size="xs" type="button" label="清除搜索" onClick={() => onFilterTextChange('')}><X className="w-3.5 h-3.5" /></IconButton>}
+                  {filterText && (
+                    <IconButton
+                      size="xs"
+                      type="button"
+                      label="清除搜索"
+                      onClick={() => {
+                        onFilterTextChange('')
+                        filterInputRef.current?.focus()
+                      }}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </IconButton>
+                  )}
                   <IconButton size="xs" type="button" label="打开全库搜索" className="mv-list-global-search" onClick={onOpenGlobalSearch}><Kbd keys={shortcut('search')} isMac={isMac} /></IconButton>
                 </div>
               </div>
@@ -985,7 +1020,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               else if (event.clientY > bounds.bottom - 40) event.currentTarget.scrollTop += 12
             }}
             onKeyDown={handleListKeyDown}
-            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
+            className={`mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none transition-opacity duration-150 ${
+              isScopePending ? 'opacity-65' : 'opacity-100'
+            }`}
           >
             {showSkeleton ? (
               <div className="space-y-2 px-2 pt-2" aria-label="正在加载笔记" aria-busy="true">
@@ -1126,10 +1163,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 ) : undefined}
               />
             ) : (
-              <div
-                key={selection.type === 'tag' ? `tag-${selection.tagId}` : selection.type}
-                className="pt-0.5"
-              >
+              <div className="pt-0.5">
                 {groupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}

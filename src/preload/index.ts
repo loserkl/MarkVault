@@ -3,7 +3,7 @@
  * 作者：Mr. Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardWorkbenchItem, OcrWorkbenchResponse } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -84,6 +84,31 @@ export const api = {
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
   readWorkbenchClipboard: (imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly, previousFingerprint),
   writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),
+  getClipboardHistoryState: (): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:get-state'),
+  setClipboardHistoryMonitoring: (enabled: boolean): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:set-monitoring', enabled),
+  toggleClipboardHistoryPin: (id: string): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:toggle-pin', id),
+  deleteClipboardHistoryItem: (id: string): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:delete', id),
+  clearClipboardHistoryUnpinned: (): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:clear-unpinned'),
+  updateClipboardHistoryText: (id: string, text: string): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:update-text', id, text),
+  captureClipboardHistoryNow: (): Promise<BackgroundClipboardState> =>
+    ipcRenderer.invoke('clipboard-history:capture-now'),
+  copyClipboardHistoryItem: (
+    id: string,
+    overrideText?: string,
+    closeWindow = false
+  ): Promise<boolean> =>
+    ipcRenderer.invoke('clipboard-history:copy-item', id, overrideText, closeWindow),
+  onClipboardHistoryChanged: (callback: (state: BackgroundClipboardState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: BackgroundClipboardState) => callback(state)
+    ipcRenderer.on('clipboard-history:changed', handler)
+    return () => ipcRenderer.removeListener('clipboard-history:changed', handler)
+  },
 
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
@@ -577,6 +602,11 @@ export const api = {
       width: number
       height: number
     } | null
+    plugins: InstalledPluginRecord[]
+    hasActiveVault: boolean
+    isMac: boolean
+    maximized: boolean
+    pinned: boolean
   } | null> => ipcRenderer.invoke('plugin-window:get-init-state'),
   consumePluginWindowEditPayload: (): Promise<{
     pinId?: string
@@ -607,6 +637,12 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, visible: boolean) => callback(Boolean(visible))
     ipcRenderer.on('plugin-window:visibility', handler)
     return () => ipcRenderer.removeListener('plugin-window:visibility', handler)
+  },
+  onPluginWindowMaximizedChanged: (callback: (maximized: boolean) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, maximized: boolean) =>
+      callback(Boolean(maximized))
+    ipcRenderer.on('plugin-window:maximized-changed', handler)
+    return () => ipcRenderer.removeListener('plugin-window:maximized-changed', handler)
   },
 
   // Screenshot & Screen-Pin Floating Windows

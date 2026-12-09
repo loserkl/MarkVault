@@ -4,8 +4,249 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MarkVault</title>
+    <style>
+      html, body, #root {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+      }
+      html:not([data-boot-splash='on']) #mv-boot-splash {
+        display: none !important;
+      }
+      #mv-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #fcfdff;
+        color: #16202e;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
+        -webkit-app-region: drag;
+        user-select: none;
+        opacity: 1;
+        transform: scale(1);
+        transition:
+          opacity 240ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      html.dark #mv-boot-splash {
+        background: #152536;
+        color: #f1f5fa;
+      }
+      html[data-theme='monochrome'] #mv-boot-splash {
+        background: #000000;
+        color: #ffffff;
+      }
+      #mv-boot-splash.is-leaving {
+        opacity: 0;
+        transform: scale(1.015);
+        pointer-events: none;
+      }
+      .mv-boot-icon-wrap {
+        position: relative;
+        width: 56px;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .mv-boot-halo {
+        position: absolute;
+        inset: -12px;
+        border-radius: 9999px;
+        background: radial-gradient(circle, rgba(99, 102, 241, 0.24) 0%, rgba(99, 102, 241, 0) 70%);
+        animation: mv-boot-breathe 1.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      html.dark .mv-boot-halo {
+        background: radial-gradient(circle, rgba(129, 140, 248, 0.32) 0%, rgba(129, 140, 248, 0) 70%);
+      }
+      html[data-theme='monochrome'] .mv-boot-halo {
+        background: radial-gradient(circle, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0) 70%);
+      }
+      .mv-boot-badge {
+        position: relative;
+        width: 50px;
+        height: 50px;
+        border-radius: 14px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: rgba(99, 102, 241, 0.1);
+        border: 1px solid rgba(99, 102, 241, 0.22);
+        color: #4f46e5;
+        box-shadow: 0 6px 20px -6px rgba(79, 70, 229, 0.22);
+        animation: mv-boot-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      html.dark .mv-boot-badge {
+        background: rgba(129, 140, 248, 0.14);
+        border-color: rgba(129, 140, 248, 0.28);
+        color: #a5b4fc;
+        box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+      }
+      html[data-theme='monochrome'] .mv-boot-badge {
+        background: rgba(255, 255, 255, 0.08);
+        border-color: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+        box-shadow: none;
+      }
+      .mv-boot-copy {
+        text-align: center;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+      }
+      .mv-boot-title {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+      }
+      .mv-boot-sub {
+        font-size: 12px;
+        opacity: 0.56;
+        line-height: 1.3;
+      }
+      .mv-boot-track {
+        position: relative;
+        width: 132px;
+        height: 3px;
+        border-radius: 9999px;
+        overflow: hidden;
+        background: rgba(100, 116, 139, 0.18);
+      }
+      html.dark .mv-boot-track {
+        background: rgba(148, 163, 184, 0.2);
+      }
+      .mv-boot-bar {
+        position: absolute;
+        inset-block: 0;
+        left: 0;
+        width: 42%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, rgba(99, 102, 241, 0.25), #4f46e5, rgba(99, 102, 241, 0.25));
+        animation: mv-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      html.dark .mv-boot-bar {
+        background: linear-gradient(90deg, rgba(165, 180, 252, 0.25), #818cf8, rgba(165, 180, 252, 0.25));
+      }
+      html[data-theme='monochrome'] .mv-boot-bar {
+        background: #ffffff;
+      }
+      @keyframes mv-boot-pop {
+        from { opacity: 0; transform: scale(0.92) translateY(4px); }
+        to { opacity: 1; transform: scale(1) translateY(0); }
+      }
+      @keyframes mv-boot-breathe {
+        0%, 100% { transform: scale(0.92); opacity: 0.65; }
+        50% { transform: scale(1.1); opacity: 1; }
+      }
+      @keyframes mv-boot-slide {
+        0% { transform: translateX(-115%); }
+        100% { transform: translateX(265%); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .mv-boot-halo, .mv-boot-badge, .mv-boot-bar { animation: none; }
+        .mv-boot-bar { width: 60%; left: 20%; }
+      }
+    </style>
+    <script>
+      !(function () {
+        try {
+          var parts = (location.hash || '').split('?', 2);
+          var route = parts[0];
+          var params = new URLSearchParams(parts[1] || '');
+          var rawTheme = params.get('theme');
+          var theme =
+            rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'monochrome'
+              ? rawTheme
+              : 'system';
+          var sysDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          var dark = theme === 'dark' || theme === 'monochrome' || (theme === 'system' && sysDark);
+          var root = document.documentElement;
+          root.dataset.theme = theme;
+          if (dark) root.classList.add('dark');
+          else root.classList.remove('dark');
+          if (route === '#widget') {
+            root.dataset.widget = 'true';
+            root.dataset.widgetCompact = params.get('compact') || 'false';
+          } else if (route === '#alert') root.dataset.alert = 'true';
+          else if (route === '#pin') root.dataset.pin = 'true';
+          else if (route === '#capture') root.dataset.capture = 'true';
+          else if (route === '#plugin') root.dataset.plugin = 'true';
+
+          var pluginId = params.get('id') || '';
+          var pluginTitle = params.get('title') || '';
+          var shouldShowSplash =
+            route === '' ||
+            route === '#/' ||
+            (route === '#plugin' &&
+              pluginId !== '__warm-standby__' &&
+              pluginId !== 'builtin.screenshot-pin' &&
+              pluginId !== 'builtin.screenshot-pin:manager' &&
+              pluginId !== 'builtin.ocr-tool');
+          root.dataset.bootSplash = shouldShowSplash ? 'on' : 'off';
+
+          window.__mvSplashMeta = {
+            show: shouldShowSplash,
+            title: route === '#plugin' ? (pluginTitle || '正在打开插件') : 'MarkVault',
+            subtitle: route === '#plugin' ? '正在启动独立工作台…' : '正在准备工作区…'
+          };
+          window.__mvDismissBootSplash = function () {
+            var el = document.getElementById('mv-boot-splash');
+            if (!el) return;
+            if (el.classList.contains('is-leaving')) return;
+            el.classList.add('is-leaving');
+            window.setTimeout(function () {
+              if (el && el.parentNode) el.parentNode.removeChild(el);
+            }, 260);
+          };
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body class="bg-window text-primary antialiased overflow-hidden select-none">
+    <div id="mv-boot-splash" role="status" aria-label="正在加载">
+      <div class="mv-boot-icon-wrap">
+        <div class="mv-boot-halo"></div>
+        <div class="mv-boot-badge">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/>
+            <path d="M20 3v4"/><path d="M22 5h-4"/>
+          </svg>
+        </div>
+      </div>
+      <div class="mv-boot-copy">
+        <div id="mv-boot-title" class="mv-boot-title">MarkVault</div>
+        <div id="mv-boot-sub" class="mv-boot-sub">正在准备工作区…</div>
+      </div>
+      <div class="mv-boot-track"><div class="mv-boot-bar"></div></div>
+    </div>
+    <script>
+      !(function () {
+        try {
+          var splash = document.getElementById('mv-boot-splash');
+          var meta = window.__mvSplashMeta;
+          if (!splash) return;
+          if (!meta || !meta.show) {
+            splash.style.display = 'none';
+            splash.parentNode && splash.parentNode.removeChild(splash);
+            return;
+          }
+          window.__mvSplashShownAt = performance.now();
+          var t = document.getElementById('mv-boot-title');
+          var s = document.getElementById('mv-boot-sub');
+          if (t && meta.title) t.textContent = meta.title;
+          if (s && meta.subtitle) s.textContent = meta.subtitle;
+        } catch (e) {}
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

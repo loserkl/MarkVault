@@ -246,10 +246,10 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
           remind: props.onOpenReminder, remove: () => void props.onDelete(props.note!.id)
         }} />}
       </PortalMenu>
-      {isOpen && tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
+      {tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} onJumpHeading={props.onJumpHeading} />}
-      {isOpen && tab === 'links' && <LinkList {...props} />}
-      {isOpen && tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
+      {tab === 'links' && <LinkList {...props} />}
+      {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}
     </aside>
   )

@@ -395,7 +395,16 @@ function getPreviewMarkdownIt(): MarkdownIt {
     const token = tokens[idx]
     const level = parseInt(token.tag.slice(1), 10) || 1
     const nextToken = tokens[idx + 1]
-    const text = nextToken ? nextToken.content.trim() : ''
+    const text = nextToken
+      ? (nextToken.children
+          ? nextToken.children
+              .map((child) => (child.type === 'text' || child.type === 'code_inline' ? child.content : ''))
+              .join('')
+          : nextToken.content
+        )
+          .replace(/\s+/g, ' ')
+          .trim()
+      : ''
     const id = `heading-${env ? env.headingCounter++ : idx}`
     const line = token.map ? token.map[0] : 0
     token.attrSet('id', id)
@@ -491,8 +500,20 @@ export function renderMarkdownWithToc(markdown: string): {
     html = `<div class="md-callout md-callout-warning"><div class="md-callout-title">渲染已降级保护</div><div class="md-callout-body"><p>文档中包含特殊语法导致预览异常，原文完全无损，请在源码区检查。</p></div></div><pre>${md.utils.escapeHtml(markdown || '')}</pre>`
   }
 
-  // Also rewrite raw <img src="assets/..."> in HTML blocks
+  // Also rewrite raw <img src="assets/..."> in HTML blocks & ensure zoomable/lazy styling on aligned/resized raw <img>
   html = html.replace(/src="(?:\.\/)?(assets\/[^"]+)"/gi, 'src="vault-asset://vault/$1"')
+  html = html.replace(/<img\b([^>]*?)>/gi, (match, attrs: string) => {
+    let nextAttrs = attrs
+    if (!/\bclass=/i.test(nextAttrs)) {
+      nextAttrs += ' class="md-zoomable-img"'
+    } else if (!/\bmd-zoomable-img\b/.test(nextAttrs)) {
+      nextAttrs = nextAttrs.replace(/\bclass="([^"]*)"/i, 'class="$1 md-zoomable-img"')
+    }
+    if (!/\bloading=/i.test(nextAttrs)) {
+      nextAttrs += ' loading="lazy" decoding="async"'
+    }
+    return `<img${nextAttrs}>`
+  })
 
   // Mark task checkboxes with sequential data-task-index so preview clicks toggle Markdown cleanly
   let taskIdx = 0

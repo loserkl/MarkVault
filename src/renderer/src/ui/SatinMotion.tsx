@@ -18,10 +18,10 @@ export const SatinCollapse: React.FC<SatinCollapseProps> = ({
   unmountOnExit = false,
   children
 }) => {
-  const { present, phase } = usePresence(open, 230)
+  const { present, phase } = usePresence(open, 250)
   if (unmountOnExit && !present) return null
 
-  const expanded = open && phase !== 'entering'
+  const expanded = open && phase === 'open'
 
   return (
     <div
@@ -57,14 +57,15 @@ export const SatinDrawer: React.FC<SatinDrawerProps> = ({
   className = '',
   children
 }) => {
-  const { present, phase } = usePresence(open, 240)
+  const { present, phase } = usePresence(open, 250)
   if (unmountOnExit && !present) return null
 
-  const visible = open && phase !== 'entering'
+  const visible = open && phase === 'open'
 
   return (
     <div
       data-dragging={dragging}
+      data-open={visible}
       aria-hidden={!open}
       inert={!open}
       style={{
@@ -80,8 +81,8 @@ export const SatinDrawer: React.FC<SatinDrawerProps> = ({
           transform: visible
             ? 'translate3d(0, 0, 0)'
             : side === 'right'
-              ? 'translate3d(14px, 0, 0)'
-              : 'translate3d(-14px, 0, 0)'
+              ? 'translate3d(16px, 0, 0)'
+              : 'translate3d(-16px, 0, 0)'
         }}
         className="mv-satin-drawer-inner h-full"
       >
@@ -98,12 +99,12 @@ interface LazyPresenceProps {
 }
 
 /**
- * Preserves React.lazy zero-startup-cost while keeping a modal mounted during its 200ms
- * closing animation so Sheet / QuickSearchModal gracefully dissolve instead of snapping out.
+ * Preserves React.lazy zero-startup-cost while keeping a modal mounted during its closing
+ * animation so Sheet / QuickSearchModal gracefully dissolve instead of snapping out.
  */
 export const LazyPresence: React.FC<LazyPresenceProps> = ({
   open,
-  exitDurationMs = 210,
+  exitDurationMs = 190,
   children
 }) => {
   const { present } = usePresence(open, exitDurationMs)

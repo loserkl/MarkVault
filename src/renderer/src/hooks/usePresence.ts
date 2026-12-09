@@ -55,5 +55,10 @@ export function usePresence(
     return () => clearTimeout(timer)
   }, [open, exitDurationMs])
 
-  return { present: open || present, phase }
+  // Derive 'entering' synchronously on the very first false -> true render so SatinCollapse /
+  // SatinDrawer NEVER paint Frame 1 fully open before collapsing and re-animating.
+  const effectivePhase: PresencePhase =
+    open && (phase === 'closed' || phase === 'closing') ? 'entering' : phase
+
+  return { present: open || present, phase: effectivePhase }
 }

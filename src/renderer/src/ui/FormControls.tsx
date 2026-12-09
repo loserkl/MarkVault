@@ -31,23 +31,25 @@ export const TextArea = React.forwardRef<
   )
 })
 
-export function SearchField({
-  value,
-  onValueChange,
-  shortcut,
-  ...props
-}: Omit<React.ComponentProps<typeof TextField>, 'value' | 'onChange'> & {
-  value: string
-  onValueChange: (value: string) => void
-  shortcut?: string
-}) {
-  const ref = useRef<HTMLInputElement>(null)
+export const SearchField = React.forwardRef<
+  HTMLInputElement,
+  Omit<React.ComponentProps<typeof TextField>, 'value' | 'onChange'> & {
+    value: string
+    onValueChange: (value: string) => void
+    shortcut?: string
+  }
+>(function SearchField({ value, onValueChange, shortcut, ...props }, forwardedRef) {
+  const inputRef = useRef<HTMLInputElement>(null)
   return (
     <div className="relative flex items-center min-w-0">
       <Icon as={Search} size="sm" className="absolute left-2.5 text-tertiary pointer-events-none" />
       <TextField
         {...props}
-        ref={ref}
+        ref={(node) => {
+          inputRef.current = node
+          if (typeof forwardedRef === 'function') forwardedRef(node)
+          else if (forwardedRef) forwardedRef.current = node
+        }}
         value={value}
         onChange={(event) => onValueChange(event.target.value)}
         className={`pl-8 pr-8 ${props.className ?? ''}`}
@@ -67,7 +69,7 @@ export function SearchField({
             label="清空搜索"
             onClick={() => {
               onValueChange('')
-              ref.current?.focus()
+              inputRef.current?.focus()
             }}
           >
             <Icon as={X} size="sm" />
@@ -78,7 +80,7 @@ export function SearchField({
       </div>
     </div>
   )
-}
+})
 
 export const Checkbox = React.forwardRef<
   HTMLInputElement,

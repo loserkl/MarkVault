@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 
 const commitEvent = 'markvault:commit-node-view-draft'
+const draftCommitters = new Set<() => void>()
 const contentFlushers = new Set<() => void>()
 
 export function registerEditorContentFlusher(flusher: () => void): () => void {
@@ -11,11 +12,15 @@ export function registerEditorContentFlusher(flusher: () => void): () => void {
 }
 
 export function commitFocusedNodeViewDraft(): void {
+  // Commit ALL active NodeView drafts first (even when focus moved to a card button)
+  for (const commit of Array.from(draftCommitters)) {
+    commit()
+  }
   const focused = document.activeElement
   if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement) {
     focused.dispatchEvent(new Event(commitEvent))
   }
-  for (const flush of contentFlushers) {
+  for (const flush of Array.from(contentFlushers)) {
     flush()
   }
 }
@@ -29,11 +34,15 @@ export function useNodeViewDraftInput<T extends HTMLInputElement | HTMLTextAreaE
   commitRef.current = commit
 
   useEffect(() => {
-    const input = inputRef.current
-    if (!editing || !input) return
+    if (!editing) return
     const save = () => commitRef.current()
-    input.addEventListener(commitEvent, save)
-    return () => input.removeEventListener(commitEvent, save)
+    draftCommitters.add(save)
+    const input = inputRef.current
+    input?.addEventListener(commitEvent, save)
+    return () => {
+      draftCommitters.delete(save)
+      input?.removeEventListener(commitEvent, save)
+    }
   }, [editing])
 
   return inputRef

@@ -18,6 +18,7 @@ import { ViewStateCache } from '../../utils/noteViewState'
 import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
 import { EditorState, TextSelection } from '@tiptap/pm/state'
+import { DOMParser as PmDOMParser } from '@tiptap/pm/model'
 import {
   Heading1,
   Heading2,
@@ -68,6 +69,7 @@ import {
   activeBlockFocusPluginKey,
   createRichEditorExtensions,
   EditorEditableContext,
+  EditorNoteIdContext,
   EditorThemeContext,
   findHighlightPluginKey
 } from './richExtensions'
@@ -195,7 +197,8 @@ interface RichMarkdownEditorProps {
   trackActiveHeading?: boolean
   selectionPlugins?: SelectionPluginOption[]
   onDirty?: () => void
-  onChangeContent: (contentMd: string) => void
+  onClean?: () => void
+  onChangeContent: (contentMd: string, noteId?: string) => void
   onOpenWikiLink: (title: string) => void
   onOpenImageLightbox: (src: string) => void
   onPickImage: () => void
@@ -404,6 +407,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       trackActiveHeading = false,
       selectionPlugins = [],
       onDirty,
+      onClean,
       onChangeContent,
       onOpenWikiLink,
       onOpenImageLightbox,
@@ -423,6 +427,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
   ) => {
     const onChangeRef = useRef(onChangeContent)
     const onDirtyRef = useRef(onDirty)
+    const onCleanRef = useRef(onClean)
+    const currentNoteIdRef = useRef(note.id)
+    currentNoteIdRef.current = note.id
     const onWikiRef = useRef(onOpenWikiLink)
     const onLightboxRef = useRef(onOpenImageLightbox)
     const onToastRef = useRef(onToast)
@@ -445,6 +452,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     onChangeRef.current = onChangeContent
     onDirtyRef.current = onDirty
+    onCleanRef.current = onClean
     onWikiRef.current = onOpenWikiLink
     onLightboxRef.current = onOpenImageLightbox
     onToastRef.current = onToast
@@ -699,12 +707,16 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
       if (!hasPendingSerializeRef.current) return
       hasPendingSerializeRef.current = false
+      // Guard against cross-note overwrite if flush fires while switching notes
+      if (loadedNoteIdRef.current !== currentNoteIdRef.current) return
       const ed = editorRef.current
       if (!ed || ed.isDestroyed) return
       const md = serializeProseMirrorDocToMarkdown(ed.state.doc)
       if (md !== lastEmittedMdRef.current) {
         recordEmittedMd(md)
-        onChangeRef.current(md)
+        onChangeRef.current(md, loadedNoteIdRef.current)
+      } else {
+        onCleanRef.current?.()
       }
     }, [recordEmittedMd])
 
@@ -785,7 +797,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             : text
           if (!html && polished && !inCodeBlock && (polished !== text || looksLikeMarkdown(polished))) {
             event.preventDefault()
-            editorRef.current?.commands.insertContent(markdownToTiptapHtml(polished))
+            const converted = markdownToTiptapHtml(polished).trim()
+            const singlePara = !polished.includes('\n') ? /^<p>([\s\S]*?)<\/p>$/.exec(converted) : null
+            editorRef.current?.commands.insertContent(singlePara ? singlePara[1] : converted)
             return true
           }
           return false
@@ -861,7 +875,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       extensions,
       content: initialHtml,
       editable: !note.isDeleted,
-      immediatelyRender: false,
+      immediatelyRender: true,
       shouldRerenderOnTransaction: false,
       editorProps,
       onUpdate: ({ editor: ed }) => {
@@ -1153,20 +1167,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (wikiMenuRef.current !== null) setWikiMenu(null)
     }, [editor, computeTableToolbarPos, ensureWikiCandidates])
 
-    // Refresh format state immediately when user opens the FormatBar
-    useEffect(() => {
+    // Sync spellcheck & pending scroll/focus synchronously BEFORE paint
+    useLayoutEffect(() => {
       const view = getMountedEditorView(editor)
       if (!view) return
       view.dom.spellcheck = spellcheck
       if (pendingScrollRatioRef.current !== null) {
         const ratio = pendingScrollRatioRef.current
         pendingScrollRatioRef.current = null
-        requestAnimationFrame(() => {
-          const el = editorWrapRef.current
-          if (!el) return
+        const el = editorWrapRef.current
+        if (el) {
           const max = el.scrollHeight - el.clientHeight
           if (max > 0) el.scrollTop = Math.round(max * ratio)
-        })
+        }
       }
       if (pendingFocusRef.current) {
         pendingFocusRef.current = false
@@ -1239,8 +1252,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     }, [editor, updateUiOverlays])
 
-    // Sync note switch or external content changes in-place (reusing Tiptap Editor & Schema!)
-    useEffect(() => {
+    // Sync note switch or external content changes BEFORE paint (zero stale-body frame, single ProseMirror update!)
+    useLayoutEffect(() => {
       if (!editor || editor.isDestroyed) return
 
       const noteChanged = loadedNoteIdRef.current !== note.id
@@ -1274,36 +1287,51 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           loadedNoteIdRef.current = note.id
           recentEmittedMdRef.current = new Set([fingerprintMarkdown(note.contentMd)])
           lastEmittedMdRef.current = note.contentMd
-          editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
-          if (noteChanged) {
-            // Reset EditorState in-place so Undo history from the previous note is wiped
-            // without destroying/recreating Tiptap Editor, Schema, or React extensions!
-            const view = getMountedEditorView(editor)
-            if (view) {
-              const freshState = EditorState.create({
-                doc: editor.state.doc,
-                plugins: editor.state.plugins
-              })
-              view.updateState(freshState)
-              if (paragraphFocusRef.current) {
-                view.dispatch(
-                  editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
-                )
-              }
-              const remembered = noteViewStates.current.get(note.id)
-              if (remembered) {
-                const doc = editor.state.doc
-                const limit = doc.content.size
-                view.dispatch(editor.state.tr.setSelection(TextSelection.between(doc.resolve(Math.min(remembered.anchor, limit)), doc.resolve(Math.min(remembered.head, limit)))))
-              }
-            }
+
+          const view = getMountedEditorView(editor)
+          if (noteChanged && view) {
+            // Single-pass parse + fresh EditorState (wipes previous note's undo history & runs code highlight ONCE)
+            const tempEl = document.createElement('div')
+            tempEl.innerHTML = markdownToTiptapHtml(note.contentMd)
+            const nextDoc = PmDOMParser.fromSchema(editor.schema).parse(tempEl)
             const remembered = noteViewStates.current.get(note.id)
+            const limit = nextDoc.content.size
+            const nextSelection = remembered
+              ? TextSelection.between(
+                  nextDoc.resolve(Math.min(remembered.anchor, limit)),
+                  nextDoc.resolve(Math.min(remembered.head, limit))
+                )
+              : undefined
+            const freshState = EditorState.create({
+              doc: nextDoc,
+              selection: nextSelection,
+              plugins: editor.state.plugins
+            })
+            view.updateState(freshState)
+            if (paragraphFocusRef.current) {
+              view.dispatch(
+                editor.state.tr.setMeta(activeBlockFocusPluginKey, { enabled: true })
+              )
+            }
             if (editorWrapRef.current) {
               editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0
-              requestAnimationFrame(() => { if (loadedNoteIdRef.current === note.id && editorWrapRef.current) editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0 })
             }
+            // Subtle macOS/Craft cross-dissolve AFTER new note content is committed (never flashes blank white!)
+            if (canvasRef.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+              canvasRef.current.animate(
+                [
+                  { opacity: 0.42, transform: 'translate3d(0, 4px, 0)' },
+                  { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+                ],
+                { duration: 165, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+              )
+            }
+          } else {
+            editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
           }
-          editor.setEditable(!note.isDeleted, false)
+          if (editor.isEditable !== !note.isDeleted) {
+            editor.setEditable(!note.isDeleted, false)
+          }
         } finally {
           syncingExternalRef.current = false
         }
@@ -2266,10 +2294,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const el = editorWrapRef.current
             if (!el) return
             pendingScrollRatioRef.current = null
-            requestAnimationFrame(() => {
-              const max = el.scrollHeight - el.clientHeight
-              if (max > 0) el.scrollTop = Math.round(max * clamped)
-            })
+            const max = el.scrollHeight - el.clientHeight
+            if (max > 0) el.scrollTop = Math.round(max * clamped)
           },
           replaceFullMarkdown: (md) => {
             if (!editor || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return
@@ -2403,6 +2429,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     return (
       <EditorThemeContext.Provider value={isDark}>
+        <EditorNoteIdContext.Provider value={note.id}>
         <EditorEditableContext.Provider value={!note.isDeleted}>
         <div
           ref={editorWrapRef}
@@ -2632,7 +2659,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           {/* Centered Apple Reading/Writing Canvas */}
           <div
             ref={canvasRef}
-            className={`mv-document-column mv-document-content mv-note-enter ${
+            className={`mv-document-column mv-document-content ${
               typewriterMode ? 'pb-[48vh]' : 'pb-[120px]'
             }`}
           >
@@ -2645,12 +2672,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             active={activeFormat}
             plugins={selectionPlugins}
             onToggleHeading={() => applyScopedBlockFormat(editor, 'h2')}
-            onToggleBold={() => editor?.chain().focus().toggleBold().run()}
-            onToggleItalic={() => editor?.chain().focus().toggleItalic().run()}
-            onToggleUnderline={() => editor?.chain().focus().toggleUnderline().run()}
-            onToggleStrike={() => editor?.chain().focus().toggleStrike().run()}
-            onToggleHighlight={() => editor?.chain().focus().toggleHighlight().run()}
-            onToggleCode={() => editor?.chain().focus().toggleCode().run()}
+            onToggleBold={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleBold().run() }}
+            onToggleItalic={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleItalic().run() }}
+            onToggleUnderline={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleUnderline().run() }}
+            onToggleStrike={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleStrike().run() }}
+            onToggleHighlight={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleHighlight().run() }}
+            onToggleCode={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleCode().run() }}
             onOpenLink={openLinkEditor}
             onOpenPluginCenter={onOpenPluginCenter}
             onPluginAction={
@@ -2716,10 +2743,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                 </Button>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   <Plus aria-hidden="true" size={12} strokeWidth={1.75} className="text-tertiary" />
-                  <Button variant="plain" size="xs" title="在上方插入一行" onClick={() => editor.chain().focus().addRowBefore().run()}>上行</Button>
-                  <Button variant="plain" size="xs" title="在下方插入一行" onClick={() => editor.chain().focus().addRowAfter().run()}>下行</Button>
-                  <Button variant="plain" size="xs" title="在左侧插入一列" onClick={() => editor.chain().focus().addColumnBefore().run()}>左列</Button>
-                  <Button variant="plain" size="xs" title="在右侧插入一列" onClick={() => editor.chain().focus().addColumnAfter().run()}>右列</Button>
+                  <Button variant="plain" size="xs" title="在上方插入一行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowBefore().run() }}>上行</Button>
+                  <Button variant="plain" size="xs" title="在下方插入一行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addRowAfter().run() }}>下行</Button>
+                  <Button variant="plain" size="xs" title="在左侧插入一列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnBefore().run() }}>左列</Button>
+                  <Button variant="plain" size="xs" title="在右侧插入一列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).addColumnAfter().run() }}>右列</Button>
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
                   {TABLE_ALIGNMENTS.map(({ value, label, Icon }) => (
@@ -2732,9 +2759,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                   ))}
                 </ToolbarGroup>
                 <ToolbarGroup className="border-l border-separator pl-1.5">
-                  <Button variant="danger" size="xs" title="删除当前行" onClick={() => editor.chain().focus().deleteRow().run()}>删行</Button>
-                  <Button variant="danger" size="xs" title="删除当前列" onClick={() => editor.chain().focus().deleteColumn().run()}>删列</Button>
-                  <IconButton size="xs" label="删除表格" danger onClick={() => editor.chain().focus().deleteTable().run()}>
+                  <Button variant="danger" size="xs" title="删除当前行" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteRow().run() }}>删行</Button>
+                  <Button variant="danger" size="xs" title="删除当前列" onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteColumn().run() }}>删列</Button>
+                  <IconButton size="xs" label="删除表格" danger onClick={() => { focusEditorWithoutScroll(editor); editor.chain().focus(null, { scrollIntoView: false }).deleteTable().run() }}>
                     <Trash2 strokeWidth={1.75} />
                   </IconButton>
                 </ToolbarGroup>
@@ -3032,6 +3059,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           </Sheet>
         </div>
         </EditorEditableContext.Provider>
+        </EditorNoteIdContext.Provider>
       </EditorThemeContext.Provider>
     )
   }

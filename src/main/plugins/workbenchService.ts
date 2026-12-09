@@ -18,16 +18,28 @@ export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: A
   const headers = new Headers()
   for (const pair of input.headers) {
     if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== 'string' || typeof pair[1] !== 'string' || pair[0].length > 256 || pair[1].length > 16384) throw new Error('无效的请求头')
-    headers.append(pair[0], pair[1])
+    try {
+      headers.append(pair[0], pair[1])
+    } catch {
+      throw new Error(`请求头「${pair[0]}」名称或值无效（请使用标准 ASCII 字符）`)
+    }
   }
   const start = performance.now()
-  const response = await fetch(url, {
-    method: input.method,
-    headers,
-    body: input.method === 'GET' || input.method === 'HEAD' || !input.body ? undefined : input.body,
-    redirect: 'manual',
-    signal
-  })
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: input.method,
+      headers,
+      body: input.method === 'GET' || input.method === 'HEAD' || !input.body ? undefined : input.body,
+      redirect: 'manual',
+      signal
+    })
+  } catch (err) {
+    if (signal.aborted) throw err
+    const cause = err && typeof err === 'object' && 'cause' in err ? (err as { cause?: { code?: string; message?: string } }).cause : undefined
+    const detail = cause?.code ? `${cause.code}${cause.message ? ` (${cause.message})` : ''}` : cause?.message || (err instanceof Error ? err.message : String(err))
+    throw new Error(`网络请求失败：${detail}`)
+  }
   const reader = response.body?.getReader()
   const decoder = new TextDecoder()
   const chunks: string[] = []
@@ -71,8 +83,10 @@ export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
   }
   const plain: string[] = []
   const table: string[] = []
+  const orderedRegions: OcrRegion[] = []
   for (const row of rows) {
     row.sort((a, b) => a.x - b.x)
+    orderedRegions.push(...row)
     const words: string[] = []
     let last: OcrRegion | undefined
     for (const region of row) {
@@ -87,7 +101,7 @@ export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
     table.push(line)
     plain.push(line.replace(/\t/g, ' '))
   }
-  return { text: plain.join('\n'), table: table.join('\n') }
+  return { text: plain.join('\n'), table: table.join('\n'), regions: orderedRegions }
 }
 
 export async function recognizeWorkbenchImage(
@@ -105,14 +119,23 @@ export async function recognizeWorkbenchImage(
     await fs.writeFile(imagePath, Buffer.from(match[2], 'base64'))
     const options = { signal, timeout: 60_000, maxBuffer: 2 * 1024 * 1024, windowsHide: true, encoding: 'utf8' as const }
     let stdout: string
-    if (process.platform === 'darwin') {
-      const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr') : path.join(appPath, 'build/mac/markvault-ocr')
-      ;({ stdout } = await execFileAsync(helper, [imagePath, language], options))
-    } else if (process.platform === 'win32') {
-      const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr.ps1') : path.join(appPath, 'native/windows/markvault-ocr.ps1')
-      ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
-    } else {
-      throw new Error('系统 OCR 支持 macOS 与 Windows')
+    try {
+      if (process.platform === 'darwin') {
+        const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr') : path.join(appPath, 'build/mac/markvault-ocr')
+        ;({ stdout } = await execFileAsync(helper, [imagePath, language], options))
+      } else if (process.platform === 'win32') {
+        const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr.ps1') : path.join(appPath, 'native/windows/markvault-ocr.ps1')
+        ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
+      } else {
+        throw new Error('系统 OCR 支持 macOS 与 Windows')
+      }
+    } catch (err) {
+      if (signal.aborted) throw err
+      const execErr = err as { code?: string; stderr?: string; killed?: boolean; message?: string }
+      if (execErr.code === 'ENOENT') throw new Error('系统 OCR 组件未就绪，请重新安装或构建应用')
+      if (execErr.killed) throw new Error('OCR 识别超时，请裁小图片后重试')
+      const stderrText = typeof execErr.stderr === 'string' ? execErr.stderr.trim().split(/\r?\n/).find((line) => line.trim()) : ''
+      throw new Error(stderrText || '系统 OCR 识别失败，请检查图片是否清晰')
     }
     const data = JSON.parse(stdout)
     return formatOcrRegions(Array.isArray(data) ? data : [])

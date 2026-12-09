@@ -75,6 +75,7 @@ import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
 import { PluginStore } from './plugins/pluginStore'
 import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
+import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { VaultDatabase } from './core/database'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -232,6 +233,7 @@ let trayClickTimer: ReturnType<typeof setTimeout> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let jsonDraftWrite = Promise.resolve()
 let isQuitting = false
+let clipboardHistoryService: ClipboardHistoryService | null = null
 const pendingFlushResolvers = new Map<string, () => void>()
 const activeAiStreams = new Map<string, AbortController>()
 
@@ -394,6 +396,14 @@ function normalizeStandalonePluginId(rawId: string): string {
   return trimmed
 }
 
+function isInstantNoSplashPlugin(pluginId: string): boolean {
+  return (
+    pluginId === 'builtin.screenshot-pin' ||
+    pluginId === 'builtin.screenshot-pin:manager' ||
+    pluginId === 'builtin.ocr-tool'
+  )
+}
+
 function resolveStandalonePluginLabel(pluginId: string): string {
   if (pluginId === WARM_STANDBY_PLUGIN_ID) return '独立插件'
   if (pluginId === '__plugin-center__') return '插件中心'
@@ -403,25 +413,22 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 }
 
 const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
+const STANDALONE_WORKBENCH_DEFAULT_SIZE = { width: 1120, height: 740 }
+let preferredWorkbenchWindowSize: { width: number; height: number } | null = null
 
 function computeStandalonePluginBounds(pluginId: string) {
   const cursor = screen.getCursorScreenPoint()
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
   const wa = display.workArea
-  const pluginMeta = pluginStore?.listPlugins().find((p) => p.manifest.id === pluginId)
-  const preferredW =
-    pluginId === 'builtin.sql-escape' ||
-    pluginId === 'builtin.dev-toolbox' ||
-    pluginMeta?.manifest.kind === 'transform'
-      ? 980
-      : 1060
-  const preferredH =
-    pluginId === 'builtin.sql-escape' ||
-    pluginId === 'builtin.dev-toolbox' ||
-    pluginMeta?.manifest.kind === 'transform'
-      ? 660
-      : 720
-  return fitWindowToWorkArea(wa, { width: preferredW, height: preferredH }, STANDALONE_PLUGIN_MIN_SIZE, 48)
+  if (pluginId === 'builtin.clipboard-history') {
+    const width = Math.min(540, Math.max(420, wa.width - 48))
+    const height = Math.min(620, Math.max(400, wa.height - 48))
+    const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - width - 16, Math.round(cursor.x - width * 0.35)))
+    const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
+    return { x, y, width, height, minWidth: 420, minHeight: 400 }
+  }
+  const preferred = preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
+  return fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
 }
 
 function findStandalonePluginEntryBySender(
@@ -481,8 +488,18 @@ function showStandalonePluginWindowOnActiveSpace(
     const currentBounds = entry.win.getBounds()
     const currentDisplay = screen.getDisplayMatching(currentBounds)
     const workArea = targetDisplay.workArea
-    if (currentDisplay.id !== targetDisplay.id ||
-        currentBounds.width > workArea.width || currentBounds.height > workArea.height) {
+    if (entry.pluginId === 'builtin.clipboard-history' && entry.openedFromBackground && !entry.pinned) {
+      // Win+V ergonomics: pop open right near the user's cursor, clamped safely inside workArea
+      const width = Math.min(currentBounds.width, workArea.width - 32)
+      const height = Math.min(currentBounds.height, workArea.height - 32)
+      const x = Math.max(workArea.x + 16, Math.min(workArea.x + workArea.width - width - 16, Math.round(cursor.x - width * 0.35)))
+      const y = Math.max(workArea.y + 16, Math.min(workArea.y + workArea.height - height - 16, Math.round(cursor.y + 18)))
+      entry.win.setBounds({ x, y, width, height }, false)
+    } else if (
+      currentDisplay.id !== targetDisplay.id ||
+      currentBounds.width > workArea.width ||
+      currentBounds.height > workArea.height
+    ) {
       const { minWidth, minHeight, ...bounds } = fitWindowToWorkArea(workArea, currentBounds, STANDALONE_PLUGIN_MIN_SIZE, 48)
       entry.win.setMinimumSize(minWidth, minHeight)
       entry.win.setBounds(bounds, false)
@@ -551,12 +568,19 @@ function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry,
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
   }
-  showStandalonePluginWindowOnActiveSpace(entry, true)
   deliverStandalonePluginEdit(entry)
+  showStandalonePluginWindowOnActiveSpace(entry, true)
 }
 
 function deliverStandalonePluginEdit(entry: StandalonePluginWindowEntry): void {
-  if (!entry.contentPainted || entry.hidden || entry.win.isDestroyed() || !entry.pendingEditPayload) return
+  if (
+    (!entry.contentPainted && !entry.standbyMounted) ||
+    entry.hidden ||
+    entry.win.isDestroyed() ||
+    !entry.pendingEditPayload
+  ) {
+    return
+  }
   const payload = entry.pendingEditPayload
   entry.pendingEditPayload = null
   entry.win.webContents.send('screenshot:edit-in-workbench', payload)
@@ -577,14 +601,21 @@ function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, d
 
 function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   clearStandalonePluginIdleTimer(entry)
-  if (entry.hidden) {
+  const wasHidden = entry.hidden
+  if (wasHidden) {
     entry.hidden = false
     entry.win.webContents.setBackgroundThrottling(false)
+    // When reopening a hidden window with a fresh screenshot edit payload, wait for the canvas
+    // frame to paint before showing so the user never sees Manager flash into Canvas.
+    if (entry.pendingEditPayload) {
+      entry.contentPainted = false
+      deliverStandalonePluginEdit(entry)
+    }
     entry.win.webContents.send('plugin-window:visibility', true)
   }
   if (entry.revealed) {
-    showStandalonePluginWindowOnActiveSpace(entry, true)
     deliverStandalonePluginEdit(entry)
+    showStandalonePluginWindowOnActiveSpace(entry, true)
   } else if (entry.readyToShow && entry.contentPainted) {
     revealStandalonePluginWindowIfReady(entry)
   } else if (entry.readyToShow && !entry.revealFallbackTimer) {
@@ -610,7 +641,12 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   cancelWorkbenchJob(win.webContents.id)
   entry.hidden = true
   entry.revealed = false
-  entry.contentPainted = false
+  // Keep contentPainted intact for standard plugins that stay mounted in the reuse pool so
+  // reopening within 30–90s is 0ms instant with state preserved; Screenshot Manager unmounts its
+  // canvas on hide so it re-paints cleanly before reveal.
+  if (entry.pluginId === 'builtin.screenshot-pin:manager') {
+    entry.contentPainted = false
+  }
   entry.pendingEditPayload = null
   win.webContents.send('plugin-window:visibility', false)
   win.webContents.setBackgroundThrottling(true)
@@ -663,6 +699,9 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
       return
     }
     win.hide()
+    if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+      mainWindow.focus()
+    }
     return
   }
 
@@ -670,6 +709,9 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
     win.blur()
   }
   win.hide()
+  if (!shouldStayIndependent && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()) {
+    mainWindow.focus()
+  }
 }
 
 function destroyStandalonePluginWindow(
@@ -769,6 +811,7 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
       else if (input.code === 'KeyJ') nextId = 'builtin.json-workbench'
       else if (input.code === 'KeyE') nextId = 'builtin.sql-escape'
       else if (input.code === 'KeyU') nextId = 'builtin.dev-toolbox'
+      else if (input.code === 'KeyA') nextId = 'builtin.screenshot-pin'
       if (nextId) {
         event.preventDefault()
         if (!entry.win.isDestroyed()) {
@@ -806,7 +849,10 @@ function createStandalonePluginEntry(
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      // Keep non-standby cold windows unthrottled before reveal so double-rAF plugin-window:ready
+      // fires at 60fps instead of stalling 700ms under Chromium's hidden-window 1Hz rAF throttle.
+      backgroundThrottling: isStandby
     }
   })
 
@@ -836,6 +882,27 @@ function createStandalonePluginEntry(
   const wcId = win.webContents.id
   win.on('focus', () => {
     entry.lastFocusedAt = Date.now()
+  })
+  win.on('resized', () => {
+    if (
+      win.isDestroyed() ||
+      win.isMaximized() ||
+      entry.hidden ||
+      entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
+      entry.pluginId === 'builtin.clipboard-history'
+    ) {
+      return
+    }
+    const { width, height } = win.getBounds()
+    if (width >= STANDALONE_PLUGIN_MIN_SIZE.width && height >= STANDALONE_PLUGIN_MIN_SIZE.height) {
+      preferredWorkbenchWindowSize = { width, height }
+    }
+  })
+  win.on('maximize', () => {
+    if (!win.isDestroyed()) win.webContents.send('plugin-window:maximized-changed', true)
+  })
+  win.on('unmaximize', () => {
+    if (!win.isDestroyed()) win.webContents.send('plugin-window:maximized-changed', false)
   })
   win.on('close', (event) => {
     if (isQuitting) return
@@ -874,16 +941,21 @@ function createStandalonePluginEntry(
     if (win.isDestroyed()) return
     entry.readyToShow = true
     if (entry.pluginId === WARM_STANDBY_PLUGIN_ID || entry.hidden) return
-    if (entry.contentPainted) {
-      revealStandalonePluginWindowIfReady(entry)
-    } else if (!entry.revealFallbackTimer) {
-      // Wait for React Suspense + plugin view first painted frame (plugin-window:ready)
-      // so the window frame never flashes empty before plugin content renders.
-      entry.revealFallbackTimer = setTimeout(() => {
-        entry.revealFallbackTimer = null
-        revealStandalonePluginWindowIfReady(entry, true)
-      }, 700)
+    // Screenshot & OCR windows never show a loading splash: wait cleanly for first painted frame
+    if (isInstantNoSplashPlugin(entry.pluginId)) {
+      if (entry.contentPainted) {
+        revealStandalonePluginWindowIfReady(entry)
+      } else if (!entry.revealFallbackTimer) {
+        entry.revealFallbackTimer = setTimeout(() => {
+          entry.revealFallbackTimer = null
+          revealStandalonePluginWindowIfReady(entry, true)
+        }, 280)
+      }
+      return
     }
+    // Reveal immediately with the Frame-0 native launch animation painted in index.html,
+    // so cold-opening any plugin feels instantaneous and silky instead of dead-stalling 700ms.
+    revealStandalonePluginWindowIfReady(entry, true)
   })
 
   attachStandalonePluginInputShortcuts(entry)
@@ -921,6 +993,7 @@ function createStandalonePluginEntry(
   const target = new URL(getRendererEntryBaseUrl())
   const params = new URLSearchParams({
     id: pluginId,
+    title: label,
     theme: configuredTheme
   })
   target.hash = `plugin?${params}`
@@ -949,6 +1022,10 @@ function openStandalonePluginWindow(
   }
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
+  if (pluginId === 'builtin.clipboard-history') {
+    // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
+    void clipboardHistoryService?.captureNow()
+  }
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
 
   const existing = standalonePluginWindows.get(pluginId)
@@ -983,12 +1060,20 @@ function openStandalonePluginWindow(
     standby.win.setBounds(bounds, false)
     standby.win.setTitle(`${standby.label} — MarkVault`)
     standby.win.webContents.setBackgroundThrottling(false)
+    if (standby.pendingEditPayload) {
+      deliverStandalonePluginEdit(standby)
+    }
     standby.win.webContents.send('plugin-window:switch', pluginId)
-    if (standby.revealFallbackTimer) clearTimeout(standby.revealFallbackTimer)
-    standby.revealFallbackTimer = setTimeout(() => {
-      standby.revealFallbackTimer = null
+    if (isInstantNoSplashPlugin(pluginId)) {
+      if (!standby.revealFallbackTimer) {
+        standby.revealFallbackTimer = setTimeout(() => {
+          standby.revealFallbackTimer = null
+          revealStandalonePluginWindowIfReady(standby, true)
+        }, 180)
+      }
+    } else {
       revealStandalonePluginWindowIfReady(standby, true)
-    }, 650)
+    }
     return true
   }
 
@@ -1199,7 +1284,8 @@ function openOrUpdateFloatingAlertWindow(): void {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      backgroundThrottling: false
     }
   })
 
@@ -1830,6 +1916,13 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
     openStandalonePluginWindow('builtin.sql-escape')
   } else if (id === 'openDevToolbox') {
     openStandalonePluginWindow('builtin.dev-toolbox')
+  } else if (id === 'openClipboardHistory') {
+    const existing = standalonePluginWindows.get('builtin.clipboard-history')
+    if (existing && !existing.hidden && !existing.win.isDestroyed() && existing.win.isVisible() && existing.win.isFocused()) {
+      hideStandalonePluginWindow(existing)
+    } else {
+      openStandalonePluginWindow('builtin.clipboard-history')
+    }
   }
 }
 
@@ -2034,6 +2127,7 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   showAppForWidget()
   if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
   if (widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.webContents.setBackgroundThrottling(false)
     if (options.forceCompact !== undefined && options.forceCompact !== widgetCompact) {
       return setWidgetCompact(options.forceCompact, options.anchorToTrayBounds)
     }
@@ -2104,7 +2198,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      spellcheck: false
+      spellcheck: false,
+      backgroundThrottling: false
     }
   })
 
@@ -2228,6 +2323,7 @@ function parkWidgetWindow(win: BrowserWindow): void {
     anchoredToTray: widgetAnchoredToTray
   })
   widgetRequestedVisible = false
+  win.webContents.setBackgroundThrottling(true)
   win.hide()
   if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
   widgetIdleTimer = setTimeout(() => {
@@ -2641,7 +2737,8 @@ function getPluginGlobalHint(pluginId: string): string {
     'builtin.json-workbench': 'openJsonTool',
     'builtin.sql-escape': 'openSqlTool',
     'builtin.dev-toolbox': 'openDevToolbox',
-    'builtin.screenshot-pin': 'screenshotCapture'
+    'builtin.screenshot-pin': 'screenshotCapture',
+    'builtin.clipboard-history': 'openClipboardHistory'
   }
   const gid = map[pluginId]
   if (!gid || !globalShortcutManager) return ''
@@ -4613,13 +4710,46 @@ function registerIpcHandlers(): void {
     return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64'), fingerprint }
   })
   handle('workbench:write-image', async (e, dataUrl: string) => {
-    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.qr-tool'])
+    requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.qr-tool', 'builtin.diagram-tool', 'builtin.ocr-tool'])
     if (typeof dataUrl !== 'string' || dataUrl.length > 4 * 1024 * 1024 || !/^data:image\/png;base64,/.test(dataUrl)) throw new Error('图片格式无效')
     const image = nativeImage.createFromDataURL(dataUrl)
     if (image.isEmpty()) throw new Error('图片为空')
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
     return true
   })
+  handle('clipboard-history:get-state', () => {
+    return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:set-monitoring', (_e, enabled: boolean) => {
+    return clipboardHistoryService?.setMonitoring(Boolean(enabled)) ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:toggle-pin', (_e, id: string) => {
+    return clipboardHistoryService?.togglePin(id) ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:delete', (_e, id: string) => {
+    return clipboardHistoryService?.deleteItem(id) ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:clear-unpinned', () => {
+    return clipboardHistoryService?.clearUnpinned() ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:update-text', (_e, id: string, text: string) => {
+    return clipboardHistoryService?.updateText(id, text) ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:capture-now', async () => {
+    await clipboardHistoryService?.captureNow()
+    return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
+  })
+  handle(
+    'clipboard-history:copy-item',
+    async (e, id: string, overrideText?: string, closeWindow = false) => {
+      const ok = (await clipboardHistoryService?.copyItem(id, overrideText)) ?? false
+      if (ok && closeWindow) {
+        const entry = findStandalonePluginEntryBySender(e.sender)
+        if (entry) hideStandalonePluginWindow(entry)
+      }
+      return ok
+    }
+  )
   handle('plugin-window:open', (e, pluginId: string) => {
     const workspace = mainWindow
     const fromWorkspace = Boolean(
@@ -4671,7 +4801,12 @@ function registerIpcHandlers(): void {
     entry.pendingEditPayload = null
     return {
       pluginId: entry.pluginId,
-      editPayload
+      editPayload,
+      plugins: pluginStore.listPlugins(),
+      hasActiveVault: Boolean(activeDb),
+      isMac: process.platform === 'darwin',
+      maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
+      pinned: entry.pinned
     }
   })
   handle('plugin-window:consume-edit-payload', (e) => {
@@ -4717,16 +4852,42 @@ function registerIpcHandlers(): void {
     if (nextId === entry.pluginId) return { ok: true }
     const existing = standalonePluginWindows.get(nextId)
     if (existing && existing !== entry && !existing.win.isDestroyed()) {
-      existing.openedFromBackground = entry.openedFromBackground
-      resumeStandalonePluginWindow(existing)
-      return { ok: true, redirected: true }
+      // Only redirect to an already-visible window; if the duplicate is hidden in the reuse pool,
+      // retire it silently and switch the current window in-place.
+      if (!existing.hidden && existing.win.isVisible()) {
+        existing.openedFromBackground = entry.openedFromBackground
+        resumeStandalonePluginWindow(existing)
+        return { ok: true, redirected: true }
+      }
+      destroyStandalonePluginWindow(existing, { silent: true })
     }
+    const wasCompact = entry.pluginId === 'builtin.clipboard-history'
+    const nextCompact = nextId === 'builtin.clipboard-history'
     cancelWorkbenchJob(e.sender.id)
     standalonePluginWindows.delete(entry.pluginId)
     entry.pluginId = nextId
     entry.label = resolveStandalonePluginLabel(nextId)
     standalonePluginWindows.set(nextId, entry)
     entry.win.setTitle(`${entry.label} — MarkVault`)
+    if (wasCompact !== nextCompact && !entry.win.isMaximized()) {
+      const cur = entry.win.getBounds()
+      const display = screen.getDisplayMatching(cur) || screen.getPrimaryDisplay()
+      const wa = display.workArea
+      const target = nextCompact
+        ? { width: Math.min(540, wa.width - 48), height: Math.min(620, wa.height - 48), minWidth: 420, minHeight: 400 }
+        : fitWindowToWorkArea(
+            wa,
+            preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE,
+            STANDALONE_PLUGIN_MIN_SIZE,
+            48
+          )
+      const cx = cur.x + cur.width / 2
+      const cy = cur.y + cur.height / 2
+      const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - target.width - 16, Math.round(cx - target.width / 2)))
+      const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - target.height - 16, Math.round(cy - target.height / 2)))
+      entry.win.setMinimumSize(target.minWidth, target.minHeight)
+      entry.win.setBounds({ x, y, width: target.width, height: target.height }, true)
+    }
     if (entry.hidden) {
       showStandalonePluginWindowOnActiveSpace(entry, false)
     }
@@ -4924,6 +5085,22 @@ app.whenReady().then(async () => {
     },
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
+    hideAuxWindowsForCapture: () => {
+      let hidAny = false
+      const policy = configStore.getMemoryPolicy()
+      const recycleDelay = policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000
+      for (const entry of standalonePluginWindows.values()) {
+        if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
+        entry.hidden = true
+        entry.revealed = false
+        entry.win.webContents.send('plugin-window:visibility', false)
+        entry.win.webContents.setBackgroundThrottling(true)
+        entry.win.hide()
+        scheduleStandalonePluginRecycling(entry, recycleDelay)
+        hidAny = true
+      }
+      return hidAny
+    },
     manageGlobalShortcuts: false,
     onShortcutConfigChanged: (patch) => {
       if (!globalShortcutManager) return
@@ -5141,6 +5318,18 @@ app.whenReady().then(async () => {
   memoryManager.start()
   const initialTheme = configStore.getAppConfig().theme
   nativeTheme.themeSource = initialTheme === 'monochrome' ? 'dark' : initialTheme
+  nativeTheme.on('updated', () => {
+    const currentTheme = configStore.getAppConfig().theme
+    if (currentTheme !== 'system') return
+    const bg = workspaceBackgroundColor(currentTheme)
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(bg)
+    if (process.platform === 'win32' && widgetWindow && !widgetWindow.isDestroyed()) {
+      widgetWindow.setBackgroundColor(bg)
+    }
+    for (const { win } of standalonePluginWindows.values()) {
+      if (!win.isDestroyed()) win.setBackgroundColor(bg)
+    }
+  })
 
   // Serve active capture frame zero-copy via capture-frame://frame/<sessionId>
   protocol.handle('capture-frame', async (request) => {
@@ -5224,6 +5413,11 @@ app.whenReady().then(async () => {
     }
   })
 
+  clipboardHistoryService = new ClipboardHistoryService(app.getPath('userData'), (state) => {
+    sendToAllWindows('clipboard-history:changed', state)
+  })
+  clipboardHistoryService.start()
+
   registerIpcHandlers()
 
   // Auto-open last used vault if it still exists on disk
@@ -5244,10 +5438,43 @@ app.whenReady().then(async () => {
   if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
   standalonePrewarmTimer = setTimeout(() => {
     standalonePrewarmTimer = null
-    prewarmStandalonePluginStandby()
-  }, 3500)
+    // Pre-warm the tiny 16x16 zero-VRAM screenshot capture overlay right after startup so the
+    // very first screenshot triggers instantly (~80ms instead of 500ms+ cold Chromium boot).
+    if (configStore.getMemoryPolicy() !== 'eco' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
+      screenshotService?.prewarmCaptureOverlay()
+    }
+    standalonePrewarmTimer = setTimeout(() => {
+      standalonePrewarmTimer = null
+      prewarmStandalonePluginStandby()
+    }, 1100)
+  }, 450)
+  const clampWindowToDisplay = (
+    win: BrowserWindow | null,
+    minSize: { width: number; height: number },
+    margin = 24
+  ) => {
+    if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized() || win.isFullScreen()) return
+    const b = win.getBounds()
+    const display = screen.getDisplayMatching(b) || screen.getPrimaryDisplay()
+    const wa = display.workArea
+    const visibleX = Math.max(b.x, wa.x) < Math.min(b.x + b.width, wa.x + wa.width)
+    const visibleY = Math.max(b.y, wa.y) < Math.min(b.y + b.height, wa.y + wa.height)
+    const outOfBounds =
+      !visibleX || !visibleY || b.width > wa.width || b.height > wa.height
+    if (!outOfBounds) return
+    const { minWidth, minHeight, ...fitted } = fitWindowToWorkArea(wa, b, minSize, margin)
+    win.setMinimumSize(minWidth, minHeight)
+    win.setBounds(fitted, false)
+  }
+
   const repositionWidget = () => {
     screenshotService?.repositionAllPinsOnDisplayChange()
+    clampWindowToDisplay(mainWindow, { width: 960, height: 620 }, 16)
+    for (const entry of standalonePluginWindows.values()) {
+      if (!entry.hidden) {
+        clampWindowToDisplay(entry.win, STANDALONE_PLUGIN_MIN_SIZE, 48)
+      }
+    }
     if (!widgetWindow || widgetWindow.isDestroyed()) return
     const bounds = widgetWindow.getBounds()
     const trayBounds = widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null
@@ -5311,6 +5538,18 @@ app.whenReady().then(async () => {
     ) {
       return
     }
+    if (
+      hasVisibleWindows &&
+      Array.from(standalonePluginWindows.values()).some(
+        (entry) =>
+          !entry.hidden &&
+          !entry.win.isDestroyed() &&
+          entry.win.isVisible() &&
+          entry.win.isFocused()
+      )
+    ) {
+      return
+    }
     ensureMainWindow(true)
   })
 })
@@ -5319,6 +5558,7 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   event.preventDefault()
   isQuitting = true
+  clipboardHistoryService?.stop()
 
   for (const controller of activeAiStreams.values()) {
     try {

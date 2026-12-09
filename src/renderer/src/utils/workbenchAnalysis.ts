@@ -1,7 +1,111 @@
 import { checkText, TEXT_LIMIT, type DataRow, type DataValue } from './workbenchData'
 
-export type SqlOperation = 'insert' | 'select' | 'update' | 'delete'
+export type SqlOperation = 'insert' | 'select' | 'update' | 'delete' | 'upsert' | 'select_in'
 export type SqlDialect = 'standard' | 'mysql' | 'sqlserver'
+
+export function minifySql(sql: string, dialect: SqlDialect): string {
+  checkText(sql)
+  const normalized = sql.replace(/^\uFEFF/, '').replace(/\u00A0/g, ' ').trim()
+  if (!normalized) throw new Error('请输入 SQL 语句')
+  const parts: string[] = []
+  let pos = 0
+  while (pos < normalized.length) {
+    if (/\s/.test(normalized[pos])) {
+      while (pos < normalized.length && /\s/.test(normalized[pos])) pos++
+      if (parts.length && !parts[parts.length - 1].endsWith(' ')) parts.push(' ')
+      continue
+    }
+    const end = protectedSqlTokenEnd(normalized, pos, dialect)
+    if (end !== null) {
+      const chunk = normalized.slice(pos, end)
+      const isComment =
+        chunk.startsWith('--') || chunk.startsWith('/*') || (dialect === 'mysql' && chunk.startsWith('#'))
+      if (!isComment) parts.push(chunk)
+      pos = end
+      continue
+    }
+    parts.push(normalized[pos++])
+  }
+  return parts.join('').replace(/\s+/g, ' ').trim()
+}
+
+export interface DetectedSqlPlaceholder {
+  kind: 'positional' | 'named'
+  token: string
+  name: string
+  index: number
+}
+
+export function extractSqlPlaceholders(sql: string, dialect: SqlDialect): DetectedSqlPlaceholder[] {
+  const found: DetectedSqlPlaceholder[] = []
+  const seenNamed = new Set<string>()
+  let pos = 0
+  let positionalIdx = 0
+  while (pos < sql.length) {
+    try {
+      const end = protectedSqlTokenEnd(sql, pos, dialect)
+      if (end !== null) {
+        pos = end
+        continue
+      }
+    } catch {
+      break
+    }
+    const ch = sql[pos]
+    const next = sql[pos + 1]
+    if (ch === '?') {
+      positionalIdx++
+      found.push({ kind: 'positional', token: '?', name: `参数 ${positionalIdx}`, index: positionalIdx - 1 })
+      pos++
+    } else if (ch === ':' && next !== ':' && sql[pos - 1] !== ':') {
+      const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(pos + 1))?.[0]
+      if (name) {
+        if (!seenNamed.has(name)) {
+          seenNamed.add(name)
+          found.push({ kind: 'named', token: `:${name}`, name, index: found.length })
+        }
+        pos += 1 + name.length
+      } else pos++
+    } else pos++
+  }
+  return found
+}
+
+/** Parse MyBatis / JDBC log lines like: `Parameters: 1001(Long), paid(String), null, true(Boolean)` */
+export function parseMyBatisParameters(raw: string): DataValue[] {
+  const cleaned = raw.trim().replace(/^.*?Parameters:\s*/i, '').trim()
+  if (!cleaned) return []
+  const items: string[] = []
+  let cur = ''
+  let depth = 0
+  for (let i = 0; i < cleaned.length; i++) {
+    const ch = cleaned[i]
+    if (ch === '(') depth++
+    else if (ch === ')' && depth > 0) depth--
+    if (ch === ',' && depth === 0) {
+      items.push(cur.trim())
+      cur = ''
+    } else cur += ch
+  }
+  if (cur.trim()) items.push(cur.trim())
+  return items.map((item): DataValue => {
+    if (/^null$/i.test(item)) return null
+    const typed = /^(.*)\((Integer|Long|Short|Byte|Double|Float|BigDecimal|Number|Boolean|String|Timestamp|Date|LocalDate|LocalDateTime)\)$/i.exec(item)
+    if (!typed) {
+      if (/^-?\d+(?:\.\d+)?$/.test(item)) return Number(item)
+      if (/^(?:true|false)$/i.test(item)) return item.toLowerCase() === 'true'
+      return item
+    }
+    const val = typed[1]
+    const type = typed[2].toLowerCase()
+    if (['integer', 'long', 'short', 'byte', 'double', 'float', 'bigdecimal', 'number'].includes(type)) {
+      const n = Number(val)
+      return Number.isFinite(n) ? n : val
+    }
+    if (type === 'boolean') return val.toLowerCase() === 'true'
+    return val
+  })
+}
 
 function quoteSqlIdentifier(identifier: string, dialect: SqlDialect): string {
   if (!identifier.trim() || /[\x00-\x1f\x7f]/.test(identifier)) throw new Error('表名或字段名为空或包含非法字符')
@@ -37,7 +141,7 @@ function protectedSqlTokenEnd(sql: string, position: number, dialect: SqlDialect
     const escapedString = dialect === 'standard' && char === "'" && /(?:^|[^\w])E$/i.test(sql.slice(Math.max(0, position - 2), position))
     let index = position + 1
     while (index < sql.length) {
-      if ((dialect === 'mysql' || escapedString) && sql[index] === '\\') index += 2
+      if ((dialect === 'mysql' && char !== '`' || escapedString) && sql[index] === '\\') index += 2
       else if (sql[index] === quote) {
         index++
         if (sql[index] === quote) index++
@@ -85,10 +189,11 @@ function sqlTokensForComparison(sql: string, dialect: SqlDialect): string[] {
 
 export async function formatSqlSafely(sql: string, dialect: SqlDialect): Promise<string> {
   checkText(sql)
-  if (!sql.trim()) throw new Error('请输入 SQL 语句')
-  const before = sqlTokensForComparison(sql, dialect)
+  const normalizedSql = sql.replace(/^\uFEFF/, '').replace(/\u00A0/g, ' ')
+  if (!normalizedSql.trim()) throw new Error('请输入 SQL 语句')
+  const before = sqlTokensForComparison(normalizedSql, dialect)
   const { formatCode } = await import('../components/editor/codeFormatter')
-  const { formatted, error } = formatCode(sql, 'sql')
+  const { formatted, error } = formatCode(normalizedSql, 'sql')
   if (error) throw new Error(error)
   const after = sqlTokensForComparison(formatted, dialect)
   if (before.length !== after.length || before.some((token, index) => token !== after[index])) {
@@ -104,6 +209,8 @@ export function substituteSqlParameters(sql: string, values: DataValue, dialect:
   let position = 0
   let copyStart = 0
   let positionalIndex = 0
+  let namedReplaced = 0
+  let sawPositional = false
   let outputLength = 0
   const append = (text: string) => {
     if ((outputLength += text.length) > TEXT_LIMIT) throw new Error('SQL 输出超过 2 Mi 字符上限，请分批处理')
@@ -120,52 +227,138 @@ export function substituteSqlParameters(sql: string, values: DataValue, dialect:
     const next = sql[position + 1]
     const protectedEnd = protectedSqlTokenEnd(sql, position, dialect)
     if (protectedEnd !== null) position = protectedEnd
-    else if (char === '?' && Array.isArray(values)) {
-      if (positionalIndex >= values.length) throw new Error('SQL 中的 ? 参数数量超过数组长度')
-      replace(values[positionalIndex++], position + 1)
+    else if (char === '?') {
+      sawPositional = true
+      if (Array.isArray(values)) {
+        if (positionalIndex >= values.length) throw new Error('SQL 中的 ? 参数数量超过数组长度')
+        replace(values[positionalIndex++], position + 1)
+      } else position++
     } else if (char === ':' && next !== ':' && sql[position - 1] !== ':' && !Array.isArray(values)) {
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(position + 1))?.[0]
       if (name) {
         if (!Object.hasOwn(values, name)) throw new Error(`缺少 SQL 参数 ${name}`)
+        namedReplaced++
         replace(values[name], position + 1 + name.length)
       } else position++
     } else position++
   }
   if (Array.isArray(values) && positionalIndex !== values.length) throw new Error('SQL ? 占位符数量与参数数组长度不一致')
+  if (!Array.isArray(values) && sawPositional && namedReplaced === 0) throw new Error('SQL 使用了 ? 占位符，请提供 JSON 数组参数（例如 [1, "value"]）')
   append(sql.slice(copyStart))
   return result.join('')
 }
 
-export function generateSql(records: DataRow[], table: string, key: string, operation: SqlOperation, dialect: SqlDialect): string {
+export interface GenerateSqlOptions {
+  columns?: string[]
+  batchSize?: number
+  wrapTransaction?: boolean
+}
+
+export function generateSql(
+  records: DataRow[],
+  table: string,
+  key: string,
+  operation: SqlOperation,
+  dialect: SqlDialect,
+  options?: GenerateSqlOptions
+): string {
   if (!records.length) throw new Error('没有可生成 SQL 的记录')
   const quotedTable = table.trim().split('.').map((part) => quoteSqlIdentifier(part.trim(), dialect)).join('.')
   const quote = (identifier: string) => quoteSqlIdentifier(identifier, dialect)
   const literal = (value: DataValue) => sqlValue(value, dialect)
+  const keyCol = key.trim()
+  const selectedCols = options?.columns?.length ? options.columns : null
+  const batchSize = Math.max(1, Math.min(500, Math.floor(options?.batchSize ?? 1)))
   const lines: string[] = []
   let length = 0
-  for (const [index, row] of records.entries()) {
-    const columns = Object.keys(row)
-    let line: string
-    if (operation === 'insert') {
-      if (!columns.length) throw new Error(`第 ${index + 1} 条记录没有字段`)
-      line = `INSERT INTO ${quotedTable} (${columns.map(quote).join(', ')}) VALUES (${columns.map((column) => literal(row[column])).join(', ')});`
-    } else {
-      const value = Object.hasOwn(row, key) ? row[key] : undefined
-      if (!key.trim() || value === null || value === undefined || value === '' || typeof value === 'object') {
-        throw new Error(`第 ${index + 1} 条记录缺少有效主键 ${key || '（请选择）'}`)
-      }
-      const where = `WHERE ${quote(key)} = ${literal(value)}`
-      if (operation === 'select') line = `SELECT * FROM ${quotedTable} ${where};`
-      else if (operation === 'delete') line = `DELETE FROM ${quotedTable} ${where};`
-      else {
-        const updateColumns = columns.filter((column) => column !== key)
-        if (!updateColumns.length) throw new Error(`第 ${index + 1} 条记录没有可更新的字段`)
-        line = `UPDATE ${quotedTable} SET ${updateColumns.map((column) => `${quote(column)} = ${literal(row[column])}`).join(', ')} ${where};`
-      }
-    }
+  const pushLine = (line: string) => {
     length += line.length + 1
     if (length > 2 * 1024 * 1024) throw new Error('SQL 输出过大，请分批生成')
     lines.push(line)
+  }
+
+  if (options?.wrapTransaction) {
+    pushLine(dialect === 'sqlserver' ? 'BEGIN TRANSACTION;' : 'BEGIN;')
+  }
+
+  if (operation === 'select_in') {
+    const keys: DataValue[] = []
+    for (const [index, row] of records.entries()) {
+      const value = Object.hasOwn(row, keyCol) ? row[keyCol] : undefined
+      if (!keyCol || value === null || value === undefined || value === '' || typeof value === 'object') {
+        throw new Error(`第 ${index + 1} 条记录缺少有效主键 ${keyCol || '（请选择）'}`)
+      }
+      keys.push(value)
+    }
+    const proj = selectedCols ? selectedCols.map(quote).join(', ') : '*'
+    const chunkLimit = Math.max(1, batchSize > 1 ? batchSize : 200)
+    for (let i = 0; i < keys.length; i += chunkLimit) {
+      const chunk = keys.slice(i, i + chunkLimit).map(literal).join(', ')
+      pushLine(`SELECT ${proj} FROM ${quotedTable} WHERE ${quote(keyCol)} IN (${chunk});`)
+    }
+  } else if (operation === 'insert' && batchSize > 1) {
+    const allCols = selectedCols ?? [...new Set(records.flatMap((r) => Object.keys(r)))]
+    if (!allCols.length) throw new Error('没有可生成的字段')
+    const colList = allCols.map(quote).join(', ')
+    for (let i = 0; i < records.length; i += batchSize) {
+      const slice = records.slice(i, i + batchSize)
+      const tuples = slice
+        .map((row) => `(${allCols.map((col) => literal(Object.hasOwn(row, col) ? row[col] : null)).join(', ')})`)
+        .join(',\n  ')
+      pushLine(`INSERT INTO ${quotedTable} (${colList}) VALUES\n  ${tuples};`)
+    }
+  } else {
+    for (const [index, row] of records.entries()) {
+      const rowCols = Object.keys(row)
+      const columns = selectedCols ? selectedCols.filter((c) => Object.hasOwn(row, c)) : rowCols
+      let line: string
+      if (operation === 'insert') {
+        if (!columns.length) throw new Error(`第 ${index + 1} 条记录没有字段`)
+        line = `INSERT INTO ${quotedTable} (${columns.map(quote).join(', ')}) VALUES (${columns.map((column) => literal(row[column])).join(', ')});`
+      } else {
+        const value = Object.hasOwn(row, keyCol) ? row[keyCol] : undefined
+        if (!keyCol || value === null || value === undefined || value === '' || typeof value === 'object') {
+          throw new Error(`第 ${index + 1} 条记录缺少有效主键 ${keyCol || '（请选择）'}`)
+        }
+        const where = `WHERE ${quote(keyCol)} = ${literal(value)}`
+        if (operation === 'select') {
+          const proj = selectedCols ? selectedCols.map(quote).join(', ') : '*'
+          line = `SELECT ${proj} FROM ${quotedTable} ${where};`
+        } else if (operation === 'delete') {
+          line = `DELETE FROM ${quotedTable} ${where};`
+        } else if (operation === 'upsert') {
+          const allCols = columns.includes(keyCol) ? columns : [keyCol, ...columns]
+          const updateCols = allCols.filter((c) => c !== keyCol)
+          const colList = allCols.map(quote).join(', ')
+          const valList = allCols.map((c) => literal(row[c] ?? null)).join(', ')
+          if (dialect === 'mysql') {
+            const setClause = updateCols.length
+              ? updateCols.map((c) => `${quote(c)} = VALUES(${quote(c)})`).join(', ')
+              : `${quote(keyCol)} = ${quote(keyCol)}`
+            line = `INSERT INTO ${quotedTable} (${colList}) VALUES (${valList}) ON DUPLICATE KEY UPDATE ${setClause};`
+          } else if (dialect === 'sqlserver') {
+            const setClause = updateCols.length
+              ? updateCols.map((c) => `${quote(c)} = ${literal(row[c] ?? null)}`).join(', ')
+              : `${quote(keyCol)} = ${literal(value)}`
+            line = `IF EXISTS (SELECT 1 FROM ${quotedTable} ${where}) UPDATE ${quotedTable} SET ${setClause} ${where}; ELSE INSERT INTO ${quotedTable} (${colList}) VALUES (${valList});`
+          } else {
+            const conflictClause = updateCols.length
+              ? `DO UPDATE SET ${updateCols.map((c) => `${quote(c)} = EXCLUDED.${quote(c)}`).join(', ')}`
+              : 'DO NOTHING'
+            line = `INSERT INTO ${quotedTable} (${colList}) VALUES (${valList}) ON CONFLICT (${quote(keyCol)}) ${conflictClause};`
+          }
+        } else {
+          const updateColumns = columns.filter((column) => column !== keyCol)
+          if (!updateColumns.length) throw new Error(`第 ${index + 1} 条记录没有可更新的字段`)
+          line = `UPDATE ${quotedTable} SET ${updateColumns.map((column) => `${quote(column)} = ${literal(row[column])}`).join(', ')} ${where};`
+        }
+      }
+      pushLine(line)
+    }
+  }
+
+  if (options?.wrapTransaction) {
+    pushLine('COMMIT;')
   }
   return lines.join('\n')
 }
@@ -191,18 +384,19 @@ export interface DataComparisonRow {
 }
 
 export function compareDataRows(oldRecords: DataRow[], newRecords: DataRow[], keyColumn: string, strict = false): DataComparisonRow[] {
+  const keyCol = keyColumn.trim()
   function indexRows(rows: DataRow[], side: string): Map<string, DataRow> {
     const result = new Map<string, DataRow>()
     for (const [index, row] of rows.entries()) {
-      const value = Object.hasOwn(row, keyColumn) ? row[keyColumn] : undefined
-      if (value == null || typeof value === 'object' || value === '') throw new Error(`${side}第 ${index + 1} 条记录缺少主键 ${keyColumn}`)
+      const value = Object.hasOwn(row, keyCol) ? row[keyCol] : undefined
+      if (value == null || typeof value === 'object' || value === '') throw new Error(`${side}第 ${index + 1} 条记录缺少主键 ${keyCol}`)
       const key = strict ? JSON.stringify(value) : String(value)
       if (result.has(key)) throw new Error(`${side}主键重复：${String(value)}`)
       result.set(key, row)
     }
     return result
   }
-  if (!keyColumn.trim()) throw new Error('请填写唯一主键字段，例如 id')
+  if (!keyCol) throw new Error('请填写唯一主键字段，例如 id')
   const before = indexRows(oldRecords, '原数据')
   const after = indexRows(newRecords, '新数据')
   const results: DataComparisonRow[] = []
@@ -212,7 +406,9 @@ export function compareDataRows(oldRecords: DataRow[], newRecords: DataRow[], ke
     const fields = [...new Set([...Object.keys(old ?? {}), ...Object.keys(next ?? {})])]
       .filter((field) => !equivalent(old?.[field], next?.[field], strict))
       .map((field) => ({ field, oldValue: old?.[field], newValue: next?.[field] }))
-    results.push({ key: String((old ?? next)![keyColumn]), kind: !old ? 'added' : !next ? 'removed' : fields.length ? 'changed' : 'same', fields })
+    const rawKey = (old ?? next)![keyCol]
+    const displayKey = strict && typeof rawKey === 'string' ? JSON.stringify(rawKey) : String(rawKey)
+    results.push({ key: displayKey, kind: !old ? 'added' : !next ? 'removed' : fields.length ? 'changed' : 'same', fields })
   }
   return results
 }
@@ -262,6 +458,215 @@ export function filterLog(lines: LogLine[], level: LogLevel | 'ALL', query: stri
     if (includeStack && (level === 'ALL' || line.level === level) && (!needle || line.text.toLowerCase().includes(needle))) exceptions.push(line)
   }
   return exceptions
+}
+
+export interface AdvancedLogFilterOptions {
+  levels: Set<LogLevel> | null
+  query: string
+  exclude?: string
+  regex?: boolean
+  caseSensitive?: boolean
+  exceptionsOnly: boolean
+  contextLines?: number
+}
+
+export function filterLogAdvanced(lines: LogLine[], opts: AdvancedLogFilterOptions): {
+  rows: Array<LogLine & { isContext?: boolean }>
+  directMatchCount: number
+  regexError?: string
+} {
+  let includeRe: RegExp | null = null
+  const q = opts.query.trim()
+  if (q && opts.regex) {
+    try {
+      includeRe = new RegExp(q, opts.caseSensitive ? '' : 'i')
+    } catch (err) {
+      return {
+        rows: [],
+        directMatchCount: 0,
+        regexError: err instanceof Error ? err.message : '正则表达式无效'
+      }
+    }
+  }
+  const needle = q && !opts.regex ? (opts.caseSensitive ? q : q.toLowerCase()) : ''
+  const exclude = (opts.exclude ?? '').trim()
+  const excludeNeedle = exclude ? (opts.caseSensitive ? exclude : exclude.toLowerCase()) : ''
+
+  const matchedIndexes = new Set<number>()
+  let includeStack = false
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+    if (opts.exceptionsOnly) {
+      if (/^\s*Traceback\b/.test(line.text)) includeStack = true
+      else if (!stackLine(line.text)) includeStack = line.level === 'ERROR' || containsException(line.text)
+      if (!includeStack) continue
+    }
+    if (opts.levels && opts.levels.size > 0 && !opts.levels.has(line.level)) continue
+    const hay = opts.caseSensitive ? line.text : line.text.toLowerCase()
+    if (excludeNeedle && hay.includes(excludeNeedle)) continue
+    if (includeRe) {
+      if (!includeRe.test(line.text)) continue
+    } else if (needle && !hay.includes(needle)) continue
+    matchedIndexes.add(i)
+  }
+
+  const ctx = Math.max(0, Math.min(10, opts.contextLines ?? 0))
+  if (ctx === 0) {
+    const rows: Array<LogLine & { isContext?: boolean }> = []
+    for (const idx of matchedIndexes) rows.push(lines[idx])
+    return { rows, directMatchCount: matchedIndexes.size }
+  }
+
+  const visibleIndexes = new Set<number>()
+  for (const idx of matchedIndexes) {
+    const from = Math.max(0, idx - ctx)
+    const to = Math.min(lines.length - 1, idx + ctx)
+    for (let j = from; j <= to; j++) visibleIndexes.add(j)
+  }
+  const sorted = [...visibleIndexes].sort((a, b) => a - b)
+  return {
+    rows: sorted.map((idx) => (matchedIndexes.has(idx) ? lines[idx] : { ...lines[idx], isContext: true })),
+    directMatchCount: matchedIndexes.size
+  }
+}
+
+export interface LogErrorCluster {
+  signature: string
+  count: number
+  firstLine: number
+  lastLine: number
+  level: LogLevel
+  sample: string
+}
+
+export function aggregateLogErrors(lines: LogLine[]): LogErrorCluster[] {
+  const map = new Map<string, LogErrorCluster>()
+  for (const line of lines) {
+    if (line.level !== 'ERROR' && line.level !== 'WARN') continue
+    if (stackLine(line.text)) continue
+    const sig = line.text
+      .replace(/^\d{4}[-/]\d{2}[-/]\d{2}[T\s]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s*/i, '')
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '<uuid>')
+      .replace(/\b\d{4,}\b/g, '<num>')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140)
+    if (!sig) continue
+    const key = `${line.level}:${sig}`
+    const existing = map.get(key)
+    if (existing) {
+      existing.count++
+      existing.lastLine = line.number
+    } else {
+      map.set(key, {
+        signature: sig,
+        count: 1,
+        firstLine: line.number,
+        lastLine: line.number,
+        level: line.level,
+        sample: line.text
+      })
+    }
+  }
+  return [...map.values()].sort((a, b) => b.count - a.count || a.firstLine - b.firstLine)
+}
+
+export function describeCronExpression(expression: string, dialect: CronDialect): string {
+  const parts = expression.trim().split(/\s+/)
+  if ((dialect === 'unix' && parts.length !== 5) || (dialect === 'quartz' && parts.length !== 6 && parts.length !== 7)) {
+    return ''
+  }
+  const [sec, min, hour, dom, mon, dow, year] = dialect === 'unix' ? ['0', ...parts] : parts
+  const chunks: string[] = []
+  if (year && year !== '*') chunks.push(`${year} 年`)
+  if (mon !== '*') chunks.push(mon.startsWith('*/') ? `每 ${mon.slice(2)} 个月` : `${mon} 月`)
+  const dowNames: Record<string, string> = {
+    '0': '周日', '1': '周一', '2': '周二', '3': '周三', '4': '周四', '5': '周五', '6': '周六', '7': '周日',
+    SUN: '周日', MON: '周一', TUE: '周二', WED: '周三', THU: '周四', FRI: '周五', SAT: '周六'
+  }
+  const formatDow = (raw: string) => {
+    const upper = raw.toUpperCase()
+    if (upper === '1-5' || upper === 'MON-FRI' || (dialect === 'quartz' && upper === '2-6')) return '工作日（周一至周五）'
+    if (upper === '0,6' || upper === 'SAT,SUN' || upper === '6,7') return '周末'
+    return upper
+      .split(',')
+      .map((seg) =>
+        seg
+          .split('-')
+          .map((tok) => {
+            if (dialect === 'quartz' && /^\d+$/.test(tok)) {
+              const qIdx = (Number(tok) - 1 + 7) % 7
+              return dowNames[String(qIdx)] ?? tok
+            }
+            return dowNames[tok] ?? tok
+          })
+          .join('至')
+      )
+      .join('、')
+  }
+  if (dom !== '*' && dom !== '?') {
+    chunks.push(dom.startsWith('*/') ? `每 ${dom.slice(2)} 天` : `每月 ${dom} 日`)
+  }
+  if (dow !== '*' && dow !== '?') {
+    chunks.push(`每${formatDow(dow)}`)
+  }
+  if (dom === '*' && (dow === '*' || dow === '?') && mon === '*') {
+    if (hour === '*' && min.startsWith('*/')) {
+      return `每隔 ${min.slice(2)} 分钟执行一次`
+    }
+    if (hour.startsWith('*/') && /^\d+$/.test(min)) {
+      return `每隔 ${hour.slice(2)} 小时的第 ${min.padStart(2, '0')} 分执行`
+    }
+    if (hour === '*' && min === '*' && sec === '*') return '每秒执行一次'
+    if (hour === '*' && min === '*') return '每分钟执行一次'
+    if (hour === '*' && /^\d+$/.test(min)) return `每小时的第 ${min.padStart(2, '0')} 分执行`
+    chunks.push('每天')
+  }
+  if (/^\d+$/.test(hour) && /^\d+$/.test(min)) {
+    const timeStr = `${hour.padStart(2, '0')}:${min.padStart(2, '0')}${sec !== '0' ? `:${sec.padStart(2, '0')}` : ''}`
+    chunks.push(timeStr)
+  } else {
+    if (hour !== '*') chunks.push(hour.startsWith('*/') ? `每 ${hour.slice(2)} 小时` : `${hour} 点`)
+    if (min !== '*') chunks.push(min.startsWith('*/') ? `每 ${min.slice(2)} 分钟` : `${min} 分`)
+    if (dialect === 'quartz' && sec !== '0' && sec !== '*') chunks.push(sec.startsWith('*/') ? `每 ${sec.slice(2)} 秒` : `${sec} 秒`)
+  }
+  return `${chunks.join(' ')} 执行`
+}
+
+function shiftCronWeekday(field: string, direction: 'unixToQuartz' | 'quartzToUnix'): string {
+  if (field === '*' || field === '?') return field
+  return field
+    .split(',')
+    .map((segment) => {
+      const [rangePart, stepPart] = segment.split('/')
+      const shiftedRange = rangePart.replace(/\b(\d)\b/g, (raw) => {
+        const n = Number(raw)
+        if (direction === 'unixToQuartz') {
+          if (n === 0 || n === 7) return '1'
+          return String(Math.min(7, n + 1))
+        }
+        return String(Math.max(0, Math.min(6, n - 1)))
+      })
+      return stepPart !== undefined ? `${shiftedRange}/${stepPart}` : shiftedRange
+    })
+    .join(',')
+}
+
+export function convertCronDialect(expression: string, from: CronDialect, to: CronDialect): string {
+  if (from === to) return expression.trim()
+  const parts = expression.trim().split(/\s+/)
+  if (from === 'unix' && to === 'quartz' && parts.length === 5) {
+    const [min, hour, dom, mon, dow] = parts
+    const nextDom = dom === '*' && dow !== '*' ? '?' : dom
+    const nextDow = nextDom === '?' ? shiftCronWeekday(dow, 'unixToQuartz') : '?'
+    return `0 ${min} ${hour} ${nextDom} ${mon} ${nextDow}`
+  }
+  if (from === 'quartz' && to === 'unix' && (parts.length === 6 || parts.length === 7)) {
+    const [, min, hour, dom, mon, dow] = parts
+    const nextDow = dow === '?' ? '*' : shiftCronWeekday(dow, 'quartzToUnix')
+    return `${min} ${hour} ${dom === '?' ? '*' : dom} ${mon} ${nextDow}`
+  }
+  return to === 'unix' ? '*/5 * * * *' : '0 */5 * * * ?'
 }
 
 export const LOG_FILE_LIMIT = 200 * 1024 * 1024
@@ -454,7 +859,7 @@ function readCronField(raw: string, min: number, max: number, label: string, nam
     if (start > end) throw new Error(`${label}范围起点不能大于终点`)
     for (let value = start; value <= end; value += step) values.add(value)
   }
-  return { values: [...values].sort((a, b) => a - b), any: text === '*' || text.startsWith('*/') }
+  return { values: [...values].sort((a, b) => a - b), any: text === '*' || text === '*/1' }
 }
 
 export function nextCronRuns(expression: string, dialect: CronDialect, after = new Date(), count = 10, utc = false): Date[] {

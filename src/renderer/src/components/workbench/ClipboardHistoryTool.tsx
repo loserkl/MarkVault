@@ -1,238 +1,822 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ClipboardWorkbenchItem } from '@shared/workbenchTypes'
-import { Button, SearchField, Select } from '../../ui'
-import { WorkbenchLayout, workbenchEditorClass, type WorkbenchToolProps } from './WorkbenchLayout'
+import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Braces,
+  Check,
+  Clipboard,
+  Code2,
+  Copy,
+  Download,
+  ExternalLink,
+  FilePlus2,
+  FileText,
+  Image as ImageIcon,
+  Link2,
+  Palette,
+  Pin,
+  Radio,
+  RefreshCw,
+  Trash2,
+  Type,
+  ZoomIn,
+  ZoomOut
+} from 'lucide-react'
+import type { BackgroundClipboardEntry } from '@shared/workbenchTypes'
+import {
+  Button,
+  FilterChip,
+  IconButton,
+  SearchField,
+  SegmentedControl,
+  StandalonePluginContext,
+  Switch
+} from '../../ui'
+import { imageUrlToBlob } from './imageUtils'
+import { SplitPane } from './SplitPane'
+import {
+  downloadLocalFile,
+  formatByteCount,
+  formatWorkbenchError,
+  PaneHeader,
+  WorkbenchLayout,
+  workbenchFlushEditorClass,
+  type WorkbenchToolProps
+} from './WorkbenchLayout'
 
-type Entry = ClipboardWorkbenchItem & { id: string; savedAt: number; favorite: boolean }
-const KEY = 'mv:workbench:clipboard-favorites'
-const MAX_ITEMS = 40
-const MAX_UNITS = 2_000_000
+type SmartKind = 'image' | 'url' | 'color' | 'json' | 'code' | 'text'
+type FilterMode = 'all' | 'pinned' | 'text' | 'image' | 'url' | 'color' | 'json'
+type ViewStyle = 'winv' | 'split'
 
-function trimHistory(entries: Entry[]): Entry[] {
-  let size = 0
-  const selected: Entry[] = []
-  // Keep explicitly saved items before evicting the oldest temporary entries.
-  const ordered = [...entries.filter(item => item.favorite), ...entries.filter(item => !item.favorite)]
-  for (const item of ordered) {
-    if (selected.length >= MAX_ITEMS || size + item.value.length > MAX_UNITS) continue
-    selected.push(item)
-    size += item.value.length
+const AUTO_CLOSE_KEY = 'mv:clipboard:autoCloseOnCopy'
+const VIEW_STYLE_KEY = 'mv:clipboard:viewStyle'
+const COLOR_RE = /^(?:#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})|rgba?\([^)]+\)|hsla?\([^)]+\))$/i
+const URL_RE = /^https?:\/\/[^\s]+$/i
+
+function classifyItem(item: BackgroundClipboardEntry): SmartKind {
+  if (item.kind === 'image') return 'image'
+  const t = item.value.trim()
+  if (!t) return 'text'
+  if (URL_RE.test(t)) return 'url'
+  if (COLOR_RE.test(t)) return 'color'
+  if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+    try {
+      JSON.parse(t)
+      return 'json'
+    } catch {
+      // fall through
+    }
   }
-  return selected.sort((a, b) => b.savedAt - a.savedAt)
+  if (t.includes('\n') && /[{}();=>]|^\s*(?:import|export|const|function|SELECT|def|class)\b/m.test(t)) {
+    return 'code'
+  }
+  return 'text'
 }
 
-function loadFavorites(): Entry[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(KEY) || '[]')
-    if (!Array.isArray(raw)) return []
-    return trimHistory(raw.filter((item): item is Entry => item && item.favorite === true && typeof item.id === 'string' &&
-      typeof item.value === 'string' && typeof item.savedAt === 'number' && (item.kind === 'text' || item.kind === 'image')))
-  } catch { return [] }
+function smartKindLabel(kind: SmartKind): string {
+  switch (kind) {
+    case 'image':
+      return '图片'
+    case 'url':
+      return '链接'
+    case 'color':
+      return '颜色'
+    case 'json':
+      return 'JSON'
+    case 'code':
+      return '代码'
+    default:
+      return '文本'
+  }
+}
+
+function smartKindIcon(kind: SmartKind): React.ReactNode {
+  switch (kind) {
+    case 'image':
+      return <ImageIcon className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+    case 'url':
+      return <Link2 className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+    case 'color':
+      return <Palette className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={1.75} />
+    case 'json':
+      return <Braces className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
+    case 'code':
+      return <Code2 className="w-3.5 h-3.5 text-secondary shrink-0" strokeWidth={1.75} />
+    default:
+      return <Type className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
+  }
+}
+
+function formatRelativeTime(ts: number, now: number): string {
+  const diff = Math.max(0, Math.floor((now - ts) / 1000))
+  if (diff < 15) return '刚刚'
+  if (diff < 60) return `${diff} 秒前`
+  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`
+  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`
+  return new Date(ts).toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })
 }
 
 export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
-  const [items, setItems] = useState<Entry[]>(loadFavorites)
-  const [recording, setRecording] = useState(false)
-  const [query, setQuery] = useState('')
-  const [type, setType] = useState('all')
-  const [onlyFavorites, setOnlyFavorites] = useState(false)
-  const [chosen, setChosen] = useState<string | null>(null)
-  const [error, setError] = useState('')
-  const [draft, setDraft] = useState('')
-  const [reading, setReading] = useState(false)
-  const readingManually = useRef(false)
-  const inFlight = useRef<Promise<ClipboardWorkbenchItem | null> | null>(null)
-  const mounted = useRef(false)
-  const itemsRef = useRef(items)
-  const engine = useRef(0)
-  const lastFingerprint = useRef<string | undefined>(undefined)
-  const selected = items.find(item => item.id === chosen)
-  const replaceItems = useCallback((next: Entry[]) => {
-    itemsRef.current = next
-    setItems(next)
-  }, [])
-  const persistFavorites = (next: Entry[]) => {
+  const standaloneCtx = useContext(StandalonePluginContext)
+  const isStandalone = Boolean(standaloneCtx?.standalone)
+  const revealSeq = standaloneCtx?.revealSeq ?? 0
+
+  const [monitoring, setMonitoring] = useState(true)
+  const [items, setItems] = useState<BackgroundClipboardEntry[]>([])
+  const [nowTick, setNowTick] = useState(() => Date.now())
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [viewStyle, setViewStyle] = useState<ViewStyle>(() => {
     try {
-      localStorage.setItem(KEY, JSON.stringify(next.filter(item => item.favorite)))
-      setError('')
-      return true
+      const saved = localStorage.getItem(VIEW_STYLE_KEY) as ViewStyle | null
+      return saved === 'winv' || saved === 'split' ? saved : 'winv'
     } catch {
-      setError('收藏储存空间不足，请删除部分图片收藏')
-      return false
+      return 'winv'
     }
-  }
-  const capture = useCallback(async (manual = false) => {
-    if (readingManually.current || (!manual && inFlight.current)) return
-    const request = engine.current
-    const current = () => mounted.current && (manual || request === engine.current)
-    if (manual) {
-      readingManually.current = true
-      setReading(true)
-    }
+  })
+  const [autoCloseOnCopy, setAutoCloseOnCopy] = useState<boolean>(() => {
     try {
-      // A manual read always sees the current item, even if it follows a polling read.
-      if (inFlight.current) await inFlight.current.catch(() => undefined)
-      if (!current()) return
-      const work = window.api.readWorkbenchClipboard(false, manual ? undefined : lastFingerprint.current)
-      inFlight.current = work
-      const next = await work
-      if (!current()) return
-      if (!next) {
-        if (manual) setError('剪贴板没有可读取的文本或图片')
-        return
-      }
-      lastFingerprint.current = next.fingerprint
-      const entry: Entry = { ...next, id: crypto.randomUUID(), savedAt: Date.now(), favorite: false }
-      const old = itemsRef.current
-      const existing = old.find(item => item.kind === entry.kind && item.value === entry.value)
-      const updated = { ...entry, id: existing?.id ?? entry.id, favorite: existing?.favorite ?? false }
-      const nextItems = trimHistory([updated, ...old.filter(item => item !== existing)])
-      replaceItems(nextItems)
-      if (manual) {
-        setError(nextItems.includes(updated) ? '' : '收藏已占满历史空间，请减少收藏后重试')
-        if (nextItems.includes(updated)) {
-          setChosen(updated.id)
-          setDraft(updated.kind === 'text' ? updated.value : '')
-          setQuery('')
-          setType('all')
-          setOnlyFavorites(false)
-        }
-      }
-    } catch (err) {
-      if (manual && current()) setError(err instanceof Error ? err.message : String(err))
-    } finally {
-      inFlight.current = null
-      if (manual) {
-        readingManually.current = false
-        if (mounted.current) setReading(false)
-      }
+      const saved = localStorage.getItem(AUTO_CLOSE_KEY)
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
     }
-  }, [replaceItems])
+  })
+
+  const [query, setQuery] = useState('')
+  const [filterMode, setFilterMode] = useState<FilterMode>('all')
+  const [chosenId, setChosenId] = useState<string | null>(null)
+  const [draft, setDraft] = useState('')
+  const [imgZoom100, setImgZoom100] = useState(false)
+  const [error, setError] = useState('')
+
+  const searchRef = useRef<HTMLInputElement>(null)
+  const listContainerRef = useRef<HTMLDivElement>(null)
+  const copyFlashTimerRef = useRef<number | null>(null)
+
   useEffect(() => {
-    if (!recording) return
-    let timer: number | undefined
+    return () => {
+      if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
+    }
+  }, [])
+
+  // On every standalone reveal (e.g. pressing ⌥⇧C again from reuse pool), reset search so
+  // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search.
+  useEffect(() => {
+    if (revealSeq === 0) return
+    setQuery('')
+    setFilterMode('all')
+    setNowTick(Date.now())
+    setCopiedId(null)
+    if (items[0]) {
+      setChosenId(items[0].id)
+      setDraft(items[0].kind === 'text' ? items[0].value : '')
+    }
+    requestAnimationFrame(() => {
+      searchRef.current?.focus()
+    })
+  }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIEW_STYLE_KEY, viewStyle)
+      localStorage.setItem(AUTO_CLOSE_KEY, autoCloseOnCopy ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }, [viewStyle, autoCloseOnCopy])
+
+  // Sync live with always-on main-process ClipboardHistoryService
+  useEffect(() => {
     let live = true
-    let ticking = false
-    const tick = async () => {
-      timer = undefined
-      if (!live || document.hidden || ticking) return
-      ticking = true
-      try { await capture() }
-      finally { ticking = false }
-      if (live && !document.hidden) timer = window.setTimeout(tick, 1800)
+    const applyState = (state: { monitoring: boolean; items: BackgroundClipboardEntry[] }) => {
+      if (!live) return
+      setMonitoring(state.monitoring)
+      setItems(state.items)
+      setChosenId((prev) => {
+        if (prev && state.items.some((i) => i.id === prev)) return prev
+        const first = state.items[0] ?? null
+        if (first?.kind === 'text') setDraft(first.value)
+        return first?.id ?? null
+      })
     }
-    const sync = () => {
-      window.clearTimeout(timer)
-      timer = undefined
-      if (!document.hidden && !ticking) void tick()
-    }
-    sync()
-    document.addEventListener('visibilitychange', sync)
+    void window.api
+      .getClipboardHistoryState()
+      .then(applyState)
+      .catch((err) => {
+        if (live) setError(formatWorkbenchError(err, '加载剪贴板历史失败'))
+      })
+    const off = window.api.onClipboardHistoryChanged(applyState)
     return () => {
       live = false
-      engine.current++
-      window.clearTimeout(timer)
-      document.removeEventListener('visibilitychange', sync)
-    }
-  }, [capture, recording])
-  useEffect(() => {
-    mounted.current = true
-    return () => {
-      mounted.current = false
-      engine.current++
-      lastFingerprint.current = undefined
+      off()
     }
   }, [])
-  useEffect(() => {
-    if (chosen && !selected) {
-      setChosen(null)
-      setDraft('')
-    }
-  }, [chosen, selected])
+
+  const classified = useMemo(
+    () => items.map((item) => ({ item, smartKind: classifyItem(item) })),
+    [items]
+  )
+
   const visible = useMemo(() => {
-    const keyword = query.trim().toLowerCase()
-    return items.filter(item => (type === 'all' || item.kind === type) && (!onlyFavorites || item.favorite) &&
-      (!keyword || (item.kind === 'text' ? item.value.toLowerCase().includes(keyword) : '图片 image'.includes(keyword))))
-  }, [items, query, type, onlyFavorites])
+    const kw = query.trim().toLowerCase()
+    return classified.filter(({ item, smartKind }) => {
+      if (filterMode === 'pinned' && !item.pinned) return false
+      if (filterMode === 'image' && item.kind !== 'image') return false
+      if (filterMode === 'text' && item.kind !== 'text') return false
+      if (filterMode === 'url' && smartKind !== 'url') return false
+      if (filterMode === 'color' && smartKind !== 'color') return false
+      if (filterMode === 'json' && smartKind !== 'json') return false
+      if (!kw) return true
+      return item.kind === 'text'
+        ? item.value.toLowerCase().includes(kw) || smartKindLabel(smartKind).toLowerCase().includes(kw)
+        : '图片 image png'.includes(kw)
+    })
+  }, [classified, filterMode, query])
 
-  const favorite = () => {
-    if (!selected) return
-    const next = itemsRef.current.map(item => item.id === selected.id ? { ...item, favorite: !item.favorite } : item)
-    if (persistFavorites(next)) replaceItems(next)
-  }
-  const remove = (id: string) => {
-    const next = itemsRef.current.filter(item => item.id !== id)
-    if (selected?.favorite && !persistFavorites(next)) return
-    replaceItems(next)
-    if (chosen === id) { setChosen(null); setDraft('') }
-  }
-  const clearTemporary = () => {
-    engine.current++
-    replaceItems(itemsRef.current.filter(item => item.favorite))
-    if (selected && !selected.favorite) { setChosen(null); setDraft('') }
-  }
-  const copy = async () => {
-    if (!selected) return
-    try {
-      if (selected.kind === 'image') {
-        if (!await window.api.writeWorkbenchImage(selected.value)) throw new Error('图片未能写入剪贴板')
+  // Always derive active selection from `visible` so typing a filter and pressing Enter NEVER copies a hidden item
+  const selected = useMemo(() => {
+    const inVisible = visible.find((v) => v.item.id === chosenId)?.item
+    return inVisible ?? visible[0]?.item ?? null
+  }, [visible, chosenId])
+  const effectiveChosenId = selected?.id ?? null
+  const selectedSmartKind = useMemo(() => (selected ? classifyItem(selected) : null), [selected])
+
+  const selectEntry = useCallback((item: BackgroundClipboardEntry | null) => {
+    setChosenId(item?.id ?? null)
+    setDraft(item?.kind === 'text' ? item.value : '')
+    setImgZoom100(false)
+    setError('')
+  }, [])
+
+  // Keep draft synced when filtering auto-switches active visible selection
+  useEffect(() => {
+    if (selected && selected.id !== chosenId) {
+      setChosenId(selected.id)
+      setDraft(selected.kind === 'text' ? selected.value : '')
+    }
+  }, [selected, chosenId])
+
+  const copyEntry = useCallback(
+    async (item: BackgroundClipboardEntry, overrideText?: string, forceKeepOpen = false) => {
+      try {
+        const shouldClose = !forceKeepOpen && autoCloseOnCopy && isStandalone
+        setCopiedId(item.id)
+        if (copyFlashTimerRef.current !== null) window.clearTimeout(copyFlashTimerRef.current)
+        if (shouldClose) {
+          // Write clipboard immediately, flash green checkmark ~85ms so user feels crisp confirmation, then auto-hide
+          const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
+          if (!ok) throw new Error('写入剪贴板失败')
+          setError('')
+          copyFlashTimerRef.current = window.setTimeout(() => {
+            setCopiedId(null)
+            void window.api.closePluginWindow()
+          }, 85)
+          return
+        }
+        const ok = await window.api.copyClipboardHistoryItem(item.id, overrideText, false)
+        if (!ok) throw new Error('写入剪贴板失败')
+        setError('')
+        tool.onToast('已复制到剪贴板，按 ⌘V 即可粘贴', 'success')
+        copyFlashTimerRef.current = window.setTimeout(() => setCopiedId(null), 1200)
+      } catch (err) {
+        setCopiedId(null)
+        setError(formatWorkbenchError(err, '复制失败'))
       }
-      else await navigator.clipboard.writeText(draft)
-      setError('')
-      tool.onToast('已放入剪贴板，可在其他应用中粘贴', 'success')
-    } catch (err) { setError(String(err)) }
+    },
+    [autoCloseOnCopy, isStandalone, tool]
+  )
+
+  const toggleMonitoring = async () => {
+    try {
+      const next = await window.api.setClipboardHistoryMonitoring(!monitoring)
+      setMonitoring(next.monitoring)
+      setItems(next.items)
+      tool.onToast(next.monitoring ? '已开启后台自动记录剪贴板' : '已暂停后台剪贴板记录', 'info')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '切换监听状态失败'))
+    }
   }
 
-  return <WorkbenchLayout {...tool} title="剪贴板历史" actions={<>
-    <Button disabled={!selected} onClick={favorite}>{selected?.favorite ? '取消收藏' : '收藏'}</Button>
-    <Button disabled={!selected} onClick={() => selected && remove(selected.id)}>删除</Button>
-    <Button disabled={selected?.kind !== 'text' || !draft || !tool.hasActiveNote} onClick={() => tool.onInsertToNote(draft)}>插入笔记</Button>
-    <Button variant="primary" disabled={!selected || (selected.kind === 'text' && !draft)} onClick={() => void copy()}>{selected?.kind === 'image' ? '复制图片' : '复制文本'}</Button>
-  </>}>
-    <div className="flex items-center gap-2 flex-wrap">
-      <Button variant={recording ? 'danger' : 'primary'} onClick={() => setRecording(v => !v)}>{recording ? '停止记录' : '开启记录'}</Button>
-      <Button loading={reading} disabled={reading} onClick={() => void capture(true)}>读取当前剪贴板</Button>
-      <Button onClick={clearTemporary} disabled={reading || !items.some(item => !item.favorite)}>清空临时历史</Button>
-      <span className="text-caption text-secondary ml-auto">{items.length}/{MAX_ITEMS} 条</span>
-    </div>
-    <p className="text-caption text-secondary">仅开启记录且窗口显示时读取系统剪贴板。临时历史随窗口释放，点击收藏后才会保存在本机。大图片会自动缩小。</p>
-    {error && <p role="alert" className="text-danger text-caption">{error}</p>}
-    <div className="grid grid-cols-1 min-[680px]:grid-cols-[minmax(180px,0.8fr)_minmax(0,1.2fr)] gap-3 min-h-0 flex-1">
-      <div className="flex flex-col gap-2 min-w-0">
-        <SearchField aria-label="搜索剪贴板" placeholder="搜索文本或图片…" value={query} onValueChange={setQuery} />
-        <div className="flex flex-wrap items-center gap-2">
-          <Select controlSize="sm" ariaLabel="剪贴板内容类型" value={type} onChange={e => setType(e.target.value)}>
-            <option value="all">全部类型</option><option value="text">文本</option><option value="image">图片</option>
-          </Select>
-          <Button size="sm" variant={onlyFavorites ? 'secondary' : 'plain'} aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(v => !v)}>仅看收藏</Button>
-        </div>
-        <div className="overflow-auto min-h-0 max-h-[52vh] space-y-1 mv-thin-scroll">
-          {visible.map(item => <button key={item.id} type="button" data-composite-row onClick={() => { setChosen(item.id); setDraft(item.kind === 'text' ? item.value : '') }}
-            className={'w-full text-left flex gap-2 items-center rounded-lg p-2 border ' + (chosen === item.id ? 'border-accent bg-accent-soft' : 'border-separator hover:bg-subtle')}>
-            {item.kind === 'image' && <img src={item.value} alt="剪贴板图片" className="h-10 w-14 object-contain rounded-sm" loading="lazy" />}
-            <div className="min-w-0 flex-1"><div className="truncate text-footnote">{item.favorite ? '★ ' : ''}{item.kind === 'image' ? '图片' : item.value.slice(0, 160)}</div><div className="text-caption text-tertiary">{new Date(item.savedAt).toLocaleTimeString()}</div></div>
-          </button>)}
-          {!visible.length && <p className="text-caption text-tertiary text-center py-10">{items.length ? '暂无匹配记录' : '读取当前剪贴板，或开启记录以捕获后续内容'}</p>}
-        </div>
+  const togglePin = async (id: string) => {
+    try {
+      const next = await window.api.toggleClipboardHistoryPin(id)
+      setItems(next.items)
+    } catch (err) {
+      setError(formatWorkbenchError(err, '切换置顶失败'))
+    }
+  }
+
+  const removeEntry = async (id: string) => {
+    try {
+      const next = await window.api.deleteClipboardHistoryItem(id)
+      setItems(next.items)
+      if (chosenId === id) selectEntry(next.items[0] ?? null)
+    } catch (err) {
+      setError(formatWorkbenchError(err, '删除失败'))
+    }
+  }
+
+  const clearUnpinned = async () => {
+    try {
+      const next = await window.api.clearClipboardHistoryUnpinned()
+      setItems(next.items)
+      if (selected && !selected.pinned) selectEntry(next.items[0] ?? null)
+      tool.onToast('已清空未置顶的剪贴板记录', 'info')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '清空失败'))
+    }
+  }
+
+  const captureNow = async () => {
+    try {
+      const next = await window.api.captureClipboardHistoryNow()
+      setItems(next.items)
+      if (next.items[0]) selectEntry(next.items[0])
+      tool.onToast('已同步当前系统剪贴板', 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '读取剪贴板失败'))
+    }
+  }
+
+  const saveDraftEdit = async () => {
+    if (!selected || selected.kind !== 'text' || !draft) return
+    try {
+      const next = await window.api.updateClipboardHistoryText(selected.id, draft)
+      setItems(next.items)
+      tool.onToast('已保存文本修改', 'success')
+    } catch (err) {
+      setError(formatWorkbenchError(err, '保存修改失败'))
+    }
+  }
+
+  // Windows Win+V / Maccy keyboard-first navigation:
+  // ↑/↓ move selection, Enter instant copy (+ auto-close), ⇧Enter insert to note, ⌘1–⌘9 instant pick
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return
+      const target = e.target as HTMLElement | null
+      const inTextarea = target?.tagName === 'TEXTAREA'
+      const mod = e.metaKey || e.ctrlKey
+      if (mod && !e.shiftKey && !e.altKey && e.key >= '1' && e.key <= '9') {
+        const hit = visible[Number(e.key) - 1]
+        if (hit) {
+          e.preventDefault()
+          selectEntry(hit.item)
+          void copyEntry(hit.item)
+        }
+        return
+      }
+      if (inTextarea) return
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        if (!visible.length) return
+        e.preventDefault()
+        const curIdx = visible.findIndex((v) => v.item.id === effectiveChosenId)
+        const nextIdx =
+          curIdx < 0
+            ? 0
+            : (curIdx + (e.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length
+        const nextItem = visible[nextIdx].item
+        selectEntry(nextItem)
+        requestAnimationFrame(() => {
+          listContainerRef.current
+            ?.querySelector<HTMLElement>(`[data-clip-id="${CSS.escape(nextItem.id)}"]`)
+            ?.scrollIntoView({ block: 'nearest' })
+        })
+      } else if (e.key === 'Enter' && selected) {
+        if (target?.closest('button, a, select')) return
+        e.preventDefault()
+        if (e.shiftKey && selected.kind === 'text' && tool.hasActiveNote) {
+          tool.onInsertToNote(draft || selected.value)
+        } else {
+          void copyEntry(selected, selected.kind === 'text' ? draft : undefined)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [visible, effectiveChosenId, selected, draft, selectEntry, copyEntry, tool])
+
+  const applyTransform = (fn: (text: string) => string, label: string) => {
+    if (!selected || selected.kind !== 'text') return
+    try {
+      setDraft(fn(draft))
+      tool.onToast(`已${label}`, 'info')
+    } catch (err) {
+      setError(formatWorkbenchError(err, `${label}失败`))
+    }
+  }
+
+  const filterBar = (
+    <div className="shrink-0 p-2.5 border-b border-separator/70 bg-list/40 space-y-2">
+      <SearchField
+        ref={searchRef}
+        data-initial-focus=""
+        aria-label="搜索剪贴板"
+        placeholder="搜索历史文本、链接、色值或图片…（↑↓ 选择 · Enter 秒复制 · ⌘1–9 直达）"
+        value={query}
+        onValueChange={setQuery}
+      />
+      <div className="flex items-center gap-1 flex-wrap">
+        {(
+          [
+            ['all', '全部', items.length],
+            ['pinned', '已置顶', items.filter((i) => i.pinned).length],
+            ['text', '文本', items.filter((i) => i.kind === 'text').length],
+            ['image', '图片', items.filter((i) => i.kind === 'image').length],
+            ['url', '链接', classified.filter((c) => c.smartKind === 'url').length],
+            ['color', '颜色', classified.filter((c) => c.smartKind === 'color').length],
+            ['json', 'JSON', classified.filter((c) => c.smartKind === 'json').length]
+          ] as const
+        )
+          .filter(([mode, , cnt]) => mode === 'all' || mode === 'pinned' || mode === 'text' || mode === 'image' || cnt > 0)
+          .map(([mode, label, cnt]) => (
+            <FilterChip key={mode} active={filterMode === mode} count={cnt} onClick={() => setFilterMode(mode)}>
+              {label}
+            </FilterChip>
+          ))}
       </div>
-      <div className="min-w-0 flex flex-col gap-2">
-        {selected?.kind === 'image' ? <div className="bg-subtle rounded-lg p-2 flex items-center justify-center min-h-36"><img src={selected.value} alt="图片预览" className="max-w-full max-h-[48vh] object-contain" /></div> :
-          <textarea aria-label="剪贴板文本编辑" className={workbenchEditorClass} rows={12} value={draft} maxLength={250_000} disabled={!selected} placeholder="选择一条记录后编辑" onChange={e => setDraft(e.target.value)} />}
-        {selected?.kind === 'text' && draft !== selected.value && <div className="flex items-center justify-end gap-2">
-          <Button size="sm" variant="plain" onClick={() => setDraft(selected.value)}>恢复原文</Button>
-          <Button size="sm" disabled={!draft} onClick={() => {
-            const next = trimHistory(itemsRef.current.map(item => item.id === selected.id ? { ...item, value: draft } : item))
-            if (!next.some(item => item.id === selected.id)) {
-              setError('历史空间不足，无法保存这条记录')
-              return
-            }
-            if (selected.favorite && !persistFavorites(next)) return
-            replaceItems(next)
-            setError('')
-            tool.onToast('文本已保存', 'success')
-          }}>保存文本修改</Button>
-        </div>}
-      </div>
     </div>
-  </WorkbenchLayout>
+  )
+
+  const renderCardList = (clickCopiesImmediately: boolean) => (
+    <div ref={listContainerRef} className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-2 space-y-1.5">
+      {visible.length === 0 ? (
+        <div className="py-16 px-4 text-center text-caption text-tertiary space-y-2">
+          <Clipboard className="w-7 h-7 mx-auto opacity-35" strokeWidth={1.75} />
+          <p className="text-footnote text-secondary">
+            {items.length ? '没有匹配的剪贴板条目' : '后台已自动监听系统剪贴板'}
+          </p>
+          <p>在任意软件复制文字或图片，这里都会像 Windows Win+V 一样自动归档</p>
+        </div>
+      ) : (
+        visible.map(({ item, smartKind }, index) => {
+          const active = effectiveChosenId === item.id
+          const justCopied = copiedId === item.id
+          return (
+            <div
+              key={item.id}
+              data-clip-id={item.id}
+              data-composite-row
+              onClick={() => {
+                selectEntry(item)
+                if (clickCopiesImmediately) {
+                  void copyEntry(item)
+                }
+              }}
+              onDoubleClick={() => {
+                if (!clickCopiesImmediately) void copyEntry(item)
+              }}
+              className={`group rounded-xl p-2.5 border cursor-pointer transition-colors duration-[var(--mv-dur-fast)] flex items-start gap-2.5 ${
+                justCopied
+                  ? 'border-success bg-success-soft/80 shadow-card'
+                  : active
+                    ? 'border-accent bg-accent-soft/60 shadow-card'
+                    : 'border-separator/70 bg-elevated/50 hover:border-accent/50 hover:bg-hover/60'
+              }`}
+            >
+              {item.kind === 'image' ? (
+                <img
+                  src={item.value}
+                  alt="剪贴板图片"
+                  className="h-14 w-20 object-contain rounded-md bg-subtle border border-separator/50 shrink-0"
+                  loading="lazy"
+                />
+              ) : smartKind === 'color' ? (
+                <span
+                  className="w-8 h-8 rounded-lg border border-separator-strong shrink-0 mt-0.5 shadow-card"
+                  style={{ backgroundColor: item.value.trim() }}
+                />
+              ) : (
+                <span className="w-7 h-7 rounded-lg bg-subtle/80 flex items-center justify-center shrink-0 mt-0.5">
+                  {smartKindIcon(smartKind)}
+                </span>
+              )}
+
+              <div className="min-w-0 flex-1 space-y-1">
+                <div className="text-footnote text-primary line-clamp-3 break-all leading-snug whitespace-pre-wrap">
+                  {item.kind === 'image'
+                    ? `图片截图${item.width && item.height ? ` (${item.width} × ${item.height})` : ''}`
+                    : item.value.trim().slice(0, 260) || '(空白文本)'}
+                </div>
+                <div className="flex items-center gap-1.5 text-caption text-tertiary">
+                  {item.pinned && (
+                    <span className="px-1 py-[1px] rounded-sm bg-accent-soft text-accent font-medium">置顶</span>
+                  )}
+                  <span>{smartKindLabel(smartKind)}</span>
+                  <span>·</span>
+                  <span>{formatRelativeTime(item.savedAt, nowTick)}</span>
+                  {justCopied && (
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-success text-on-ink font-medium">
+                      <Check className="w-3 h-3" strokeWidth={2} />
+                      已复制
+                    </span>
+                  )}
+                  {item.kind === 'text' && (
+                    <>
+                      <span>·</span>
+                      <span className="tabular-nums">{item.value.length} 字</span>
+                    </>
+                  )}
+                  {index < 9 && (
+                    <span className="ml-auto font-mono text-caption px-1 rounded-sm bg-subtle text-secondary">
+                      ⌘{index + 1}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100">
+                  <IconButton
+                    size="xs"
+                    label="复制"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      selectEntry(item)
+                      void copyEntry(item)
+                    }}
+                  >
+                    {justCopied ? (
+                      <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    )}
+                  </IconButton>
+                <IconButton
+                  size="xs"
+                  active={item.pinned}
+                  label={item.pinned ? '取消置顶' : '置顶（清空时不删除）'}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void togglePin(item.id)
+                  }}
+                >
+                  <Pin className={`w-3.5 h-3.5 ${item.pinned ? 'fill-current' : ''}`} strokeWidth={1.75} />
+                </IconButton>
+                <IconButton
+                  size="xs"
+                  label="删除"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void removeEntry(item.id)
+                  }}
+                >
+                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </IconButton>
+              </div>
+            </div>
+          )
+        })
+      )}
+    </div>
+  )
+
+  const rightInspectorPane = (
+    <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+      <PaneHeader
+        title={
+          selected ? (
+            <span className="inline-flex items-center gap-1.5">
+              {selectedSmartKind && smartKindIcon(selectedSmartKind)}
+              <span>{selectedSmartKind ? smartKindLabel(selectedSmartKind) : ''}详情编辑</span>
+            </span>
+          ) : (
+            '详情与文本处理'
+          )
+        }
+        badge={
+          selected ? (
+            <span className="text-caption text-tertiary font-normal tabular-nums">
+              {selected.kind === 'text'
+                ? `${draft.length} 字 · ${draft.split('\n').length} 行`
+                : selected.width && selected.height
+                  ? `${selected.width} × ${selected.height}`
+                  : formatByteCount(Math.round((selected.value.length * 3) / 4))}
+            </span>
+          ) : null
+        }
+      />
+
+      {!selected ? (
+        <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
+          选择左侧条目即可编辑、格式化或保存
+        </div>
+      ) : selected.kind === 'image' ? (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={imgZoom100 ? <ZoomOut className="w-3 h-3" strokeWidth={1.75} /> : <ZoomIn className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => setImgZoom100((v) => !v)}
+            >
+              {imgZoom100 ? '适应窗口' : '100% 原图'}
+            </Button>
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<Download className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.png`)}
+            >
+              保存 PNG
+            </Button>
+          </div>
+          <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-4 bg-subtle/50 flex items-center justify-center">
+            <img
+              src={selected.value}
+              alt="剪贴板图片"
+              className={imgZoom100 ? 'max-w-none rounded-md shadow-card' : 'max-w-full max-h-full object-contain rounded-md shadow-card'}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/30 flex items-center gap-1 flex-wrap">
+            <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.trim(), '去除空白')}>
+              去首尾空白
+            </Button>
+            <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.replace(/\s*\r?\n\s*/g, ' ').trim(), '合并单行')}>
+              合并单行
+            </Button>
+            <Button size="xs" variant="plain" onClick={() => applyTransform((t) => JSON.stringify(JSON.parse(t), null, 2), '格式化 JSON')}>
+              格式化 JSON
+            </Button>
+            <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.toUpperCase(), '转大写')}>
+              大写
+            </Button>
+            <Button size="xs" variant="plain" onClick={() => applyTransform((t) => t.toLowerCase(), '转小写')}>
+              小写
+            </Button>
+            {selectedSmartKind === 'url' && (
+              <Button
+                size="xs"
+                variant="secondary"
+                icon={<ExternalLink className="w-3 h-3" strokeWidth={1.75} />}
+                onClick={() => window.open(draft.trim(), '_blank', 'noopener')}
+              >
+                打开链接
+              </Button>
+            )}
+          </div>
+          <textarea
+            aria-label="剪贴板文本编辑"
+            className={workbenchFlushEditorClass}
+            value={draft}
+            maxLength={250_000}
+            onChange={(e) => setDraft(e.target.value)}
+            spellCheck={false}
+          />
+          {draft !== selected.value && (
+            <div className="shrink-0 px-3 py-1.5 border-t border-separator/70 bg-list/40 flex items-center justify-between gap-2">
+              <span className="text-caption text-warning">文本已修改</span>
+              <div className="flex items-center gap-1.5">
+                <Button size="xs" variant="plain" onClick={() => setDraft(selected.value)}>
+                  还原
+                </Button>
+                <Button size="xs" variant="primary" disabled={!draft} onClick={() => void saveDraftEdit()}>
+                  保存修改
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+
+  return (
+    <WorkbenchLayout
+      {...tool}
+      flush
+      preventEscInEditable={viewStyle === 'split'}
+      title="剪贴板历史"
+      subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 全局快捷键 ⌥⇧C 随时呼出'}
+      icon={<Clipboard className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
+      onFind={() => searchRef.current?.focus()}
+      headerActions={
+        <SegmentedControl<ViewStyle>
+          value={viewStyle}
+          onChange={setViewStyle}
+          options={[
+            { value: 'winv', label: '速贴流' },
+            { value: 'split', label: '分栏编辑' }
+          ]}
+        />
+      }
+      toolbar={
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <Button
+              variant="plain"
+              size="xs"
+              onClick={() => void toggleMonitoring()}
+              className={`h-7 px-2.5 rounded-full text-caption font-medium inline-flex items-center gap-1.5 border ${
+                monitoring
+                  ? 'border-success/30 bg-success-soft text-success'
+                  : 'border-separator bg-subtle text-secondary hover:text-primary'
+              }`}
+              title="软件后台运行时自动捕获系统剪贴板，点击可暂停或恢复"
+            >
+              <Radio className={`w-3.5 h-3.5 ${monitoring ? 'animate-pulse' : ''}`} strokeWidth={2} />
+              <span>{monitoring ? '后台自动记录中' : '已暂停记录'}</span>
+            </Button>
+            {isStandalone && (
+              <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
+                <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="点选复制后自动隐藏回原应用" />
+                <span>点选复制后自动隐藏回原应用</span>
+              </label>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              size="xs"
+              variant="secondary"
+              icon={<RefreshCw className="w-3 h-3" strokeWidth={1.75} />}
+              onClick={() => void captureNow()}
+            >
+              同步当前
+            </Button>
+            <Button
+              size="xs"
+              variant="plain"
+              disabled={!items.some((i) => !i.pinned)}
+              onClick={() => void clearUnpinned()}
+            >
+              清空未置顶
+            </Button>
+          </div>
+        </div>
+      }
+      statusBar={
+        isStandalone && viewStyle === 'winv' ? undefined : (
+          <span>
+            {viewStyle === 'winv'
+              ? '单击卡片 / Enter / ⌘1–9 即刻复制并回到原应用'
+              : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
+          </span>
+        )
+      }
+      actions={
+        isStandalone && viewStyle === 'winv' ? undefined : (
+          <>
+            {tool.hasActiveNote && (
+              <>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={selected?.kind !== 'text' || !draft}
+                  icon={<FileText className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => tool.onInsertToNote(draft)}
+                >
+                  插入笔记
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={selected?.kind !== 'text' || !draft}
+                  icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  onClick={() => tool.onCreateNoteWithText('剪贴板摘录', draft)}
+                >
+                  另存笔记
+                </Button>
+              </>
+            )}
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!selected || (selected.kind === 'text' && !draft)}
+              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              onClick={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
+            >
+              {selected?.kind === 'image' ? '复制图片' : '复制'}
+            </Button>
+          </>
+        )
+      }
+    >
+      {error && (
+        <div role="alert" className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20">
+          {error}
+        </div>
+      )}
+
+      {viewStyle === 'winv' ? (
+        <div className="flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
+          {filterBar}
+          {renderCardList(true)}
+        </div>
+      ) : (
+        <SplitPane
+          storageKey="mv:split:clipboard"
+          defaultRatio={45}
+          first={
+            <div className="flex-1 min-h-0 flex flex-col bg-sidebar/50 overflow-hidden">
+              {filterBar}
+              {renderCardList(false)}
+            </div>
+          }
+          second={rightInspectorPane}
+        />
+      )}
+    </WorkbenchLayout>
+  )
 }

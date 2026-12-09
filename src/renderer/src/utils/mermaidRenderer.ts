@@ -11,7 +11,7 @@ import { registerMemoryCache } from './cacheRegistry'
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 let mermaidRenderQueue: Promise<void> = Promise.resolve()
 let mermaidRenderSeq = 0
-let lastInitializedDark: boolean | null = null
+let lastInitializedKey: string | null = null
 const mermaidSvgCache = new BoundedCache<string, string>(24, 3 * 1024 * 1024)
 const MAX_MERMAID_SVG_BYTES = 200_000
 let cacheGeneration = 0
@@ -45,16 +45,45 @@ function escapeMermaidErrorHtml(str: string): string {
     .replace(/"/g, '&quot;')
 }
 
+export interface MermaidRenderOptions {
+  htmlLabels?: boolean
+  theme?: 'auto' | 'default' | 'neutral' | 'forest' | 'dark'
+  look?: 'classic' | 'handDrawn'
+}
+
+function buildMermaidConfigKey(isDark: boolean, options?: MermaidRenderOptions): string {
+  const htmlLabels = options?.htmlLabels ?? true
+  const theme = options?.theme ?? 'auto'
+  const look = options?.look ?? 'classic'
+  return `${isDark ? 'd' : 'l'}:${htmlLabels ? 'h' : 's'}:${theme}:${look}`
+}
+
+export function getCachedMermaidSvg(
+  code: string,
+  isDark: boolean,
+  options?: MermaidRenderOptions
+): string | undefined {
+  const trimmed = code.trim()
+  if (!trimmed) return undefined
+  const configKey = buildMermaidConfigKey(isDark, options)
+  return mermaidSvgCache.get(`${configKey}\0${trimmed}`)
+}
+
 export async function renderMermaidSvg(
   code: string,
   isDark: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: MermaidRenderOptions
 ): Promise<{ svg?: string; error?: string }> {
   if (signal?.aborted) return {}
   const trimmed = code.trim()
   if (!trimmed) return { error: '请输入 Mermaid 图表代码' }
 
-  const cacheKey = `${isDark ? 'd' : 'l'}\0${trimmed}`
+  const htmlLabels = options?.htmlLabels ?? true
+  const themeChoice = options?.theme ?? 'auto'
+  const look = options?.look ?? 'classic'
+  const configKey = buildMermaidConfigKey(isDark, options)
+  const cacheKey = `${configKey}\0${trimmed}`
   const cached = mermaidSvgCache.get(cacheKey)
   if (cached) return { svg: cached }
   const requestedGeneration = cacheGeneration
@@ -75,11 +104,21 @@ export async function renderMermaidSvg(
     if (signal?.aborted) return
     const mermaid = await loader
     if (signal?.aborted) return
-    if (lastInitializedDark !== isDark) {
+    if (lastInitializedKey !== configKey) {
+      const useCustomDark = (themeChoice === 'auto' && isDark) || themeChoice === 'dark'
+      const resolvedTheme =
+        themeChoice === 'auto'
+          ? isDark
+            ? 'base'
+            : 'default'
+          : themeChoice === 'dark'
+            ? 'base'
+            : themeChoice
       mermaid.initialize({
         startOnLoad: false,
-        theme: isDark ? 'base' : 'default',
-        ...(isDark
+        theme: resolvedTheme,
+        look,
+        ...(useCustomDark
           ? {
               themeVariables: {
                 darkMode: true,
@@ -101,13 +140,13 @@ export async function renderMermaidSvg(
         suppressErrorRendering: true,
         flowchart: {
           useMaxWidth: true,
-          htmlLabels: true,
+          htmlLabels,
           curve: 'basis'
         },
         fontFamily:
           '-apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif'
       })
-      lastInitializedDark = isDark
+      lastInitializedKey = configKey
     }
 
     const renderId = `mv-mermaid-${++mermaidRenderSeq}`

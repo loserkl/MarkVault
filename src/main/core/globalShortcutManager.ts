@@ -79,6 +79,13 @@ export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = 
     description: '独立窗口直接呼出时间戳、编解码、正则与文本 Diff 工具箱（不唤醒主窗口）',
     defaultKey: 'U',
     defaultAccelerator: 'Alt+Shift+U'
+  },
+  {
+    id: 'openClipboardHistory',
+    label: '打开剪贴板历史 (类 Win+V)',
+    description: '随时呼出后台自动记录的剪贴板历史，单击/回车即复制并返回原应用',
+    defaultKey: 'C',
+    defaultAccelerator: 'Alt+Shift+C'
   }
 ] as const
 

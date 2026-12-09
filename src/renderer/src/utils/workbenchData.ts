@@ -1,6 +1,36 @@
 export type DataValue = null | boolean | number | string | DataValue[] | { [key: string]: DataValue }
 export type DataRow = Record<string, DataValue>
-export type DataFormat = 'json' | 'xml' | 'yaml' | 'csv' | 'tsv' | 'excel'
+export type DataFormat = 'json' | 'xml' | 'yaml' | 'csv' | 'tsv' | 'excel' | 'markdown'
+
+export async function readTextFile(file: File): Promise<string> {
+  if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
+  return checkText(await file.text())
+}
+
+export function detectDataFormat(text: string): DataFormat {
+  const t = text.replace(/^\uFEFF/, '').trim()
+  if (!t) return 'json'
+  if ((t.startsWith('{') && t.endsWith('}')) || (t.startsWith('[') && t.endsWith(']'))) {
+    try {
+      JSON.parse(t)
+      return 'json'
+    } catch {
+      // fall through
+    }
+  }
+  if (t.startsWith('<') && t.endsWith('>')) return 'xml'
+  const lines = t.split(/\r?\n/).filter((l) => l.trim())
+  if (
+    lines.length >= 2 &&
+    lines[0].includes('|') &&
+    /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[1])
+  ) {
+    return 'markdown'
+  }
+  if (lines.length >= 2 && lines[0].includes('\t') && lines[1].includes('\t')) return 'tsv'
+  if (lines.length >= 2 && lines[0].includes(',') && !lines[0].includes(': ')) return 'csv'
+  return 'yaml'
+}
 
 export const TEXT_LIMIT = 2 * 1024 * 1024
 export const OFFICE_FILE_LIMIT = 8 * 1024 * 1024
@@ -81,11 +111,15 @@ export function parseDelimited(text: string, delimiter = ','): string[][] {
     else if (char === '\r' || char === '\n') {
       if (char === '\r' && text[index + 1] === '\n') index++
       flushRow()
-    } else if (char === '"' && !content && !closedQuote) {
+    } else if (char === '"' && !closedQuote && (!content || (delimiter !== '\t' && !cell.trim()))) {
+      cell = ''
       quoting = true
       content = true
+    } else if (closedQuote) {
+      if (char === ' ' || char === '\t') continue
+      throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
     } else {
-      if (char === '"' || closedQuote) throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
+      if (char === '"' && delimiter !== '\t') throw new Error(`第 ${rows.length + 1} 行引号格式错误`)
       cell += char
       content = true
     }
@@ -97,14 +131,22 @@ export function parseDelimited(text: string, delimiter = ','): string[][] {
 
 export function rowsToData(rows: string[][]): DataRow[] {
   if (!rows.length) throw new Error('表格为空，第一行需要字段名')
-  const headers = rows[0].map((name) => name.trim())
+  let colCount = rows[0].length
+  while (colCount > 0 && rows.every((r) => !(r[colCount - 1] ?? '').trim())) {
+    colCount--
+  }
+  const headers = rows[0].slice(0, colCount).map((name) => name.trim())
+  if (!headers.length) throw new Error('表格为空，第一行需要字段名')
   if (headers.some((name) => !name)) throw new Error('表头包含空字段名')
   if (new Set(headers).size !== headers.length) throw new Error('表头字段名不能重复')
   if (rows.length > MAX_ROWS + 1 || rows.length * headers.length > MAX_CELLS) throw new Error('表格过大，请分批处理')
   return rows.slice(1).map((values, index) => {
-    if (values.length > headers.length) throw new Error(`第 ${index + 2} 行字段数量超过表头`)
+    const trimmedValues = values.length > headers.length && values.slice(headers.length).every((v) => !v.trim())
+      ? values.slice(0, headers.length)
+      : values
+    if (trimmedValues.length > headers.length) throw new Error(`第 ${index + 2} 行字段数量超过表头`)
     const row: DataRow = Object.create(null)
-    headers.forEach((header, column) => { row[header] = values[column] ?? '' })
+    headers.forEach((header, column) => { row[header] = trimmedValues[column] ?? '' })
     return row
   })
 }
@@ -129,11 +171,91 @@ function cellText(value: DataValue | undefined): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value)
 }
 
-export function dataToDelimited(value: DataValue, delimiter = ','): string {
-  const records = asDataRows(value)
+export function unwrapTabularRecords(value: DataValue): DataValue {
+  if (Array.isArray(value) || value === null || typeof value !== 'object') return value
+  const entries = Object.entries(value)
+  if (entries.length !== 1) return value
+  const inner = entries[0][1]
+  if (Array.isArray(inner) && inner.length > 0 && inner.every((item) => item !== null && typeof item === 'object' && !Array.isArray(item))) {
+    return inner
+  }
+  if (inner !== null && typeof inner === 'object' && !Array.isArray(inner)) {
+    const nested = Object.entries(inner)
+    if (nested.length === 1 && Array.isArray(nested[0][1]) && nested[0][1].length > 0 &&
+        nested[0][1].every((item) => item !== null && typeof item === 'object' && !Array.isArray(item))) {
+      return nested[0][1]
+    }
+  }
+  return value
+}
+
+export function flattenDataRows(records: DataRow[]): DataRow[] {
+  const flattenObj = (obj: DataRow, prefix = '', out: DataRow = Object.create(null)): DataRow => {
+    for (const [k, v] of Object.entries(obj)) {
+      const key = prefix ? `${prefix}.${k}` : k
+      if (v !== null && typeof v === 'object' && !Array.isArray(v)) {
+        flattenObj(v as DataRow, key, out)
+      } else {
+        out[key] = v
+      }
+    }
+    return out
+  }
+  return records.map((r) => flattenObj(r))
+}
+
+function sortDataKeys(value: DataValue): DataValue {
+  if (Array.isArray(value)) return value.map(sortDataKeys)
+  if (value !== null && typeof value === 'object') {
+    const out: DataRow = Object.create(null)
+    for (const key of Object.keys(value).sort()) {
+      out[key] = sortDataKeys(value[key])
+    }
+    return out
+  }
+  return value
+}
+
+export function parseMarkdownTable(text: string): DataRow[] {
+  checkText(text)
+  const lines = text
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+  if (lines.length < 2) throw new Error('Markdown 表格至少需要表头行与分隔行')
+  const splitRow = (line: string): string[] => {
+    const stripped = line.replace(/^\|/, '').replace(/\|$/, '')
+    return stripped.split(/(?<!\\)\|/).map((cell) => cell.replace(/\\\|/g, '|').trim())
+  }
+  const headerIdx = lines.findIndex(
+    (l, i) => l.includes('|') && i + 1 < lines.length && /^\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])
+  )
+  if (headerIdx < 0) throw new Error('未识别到有效的 Markdown 表格（需要 | 列1 | 列2 | 与 | --- | --- |）')
+  const headers = splitRow(lines[headerIdx])
+  const dataLines = lines.slice(headerIdx + 2).filter((l) => l.includes('|'))
+  const rows: string[][] = [headers, ...dataLines.map(splitRow)]
+  return rowsToData(rows)
+}
+
+export function dataToMarkdownTable(value: DataValue, flatten = false): string {
+  const rawRecords = asDataRows(unwrapTabularRecords(value))
+  const records = flatten ? flattenDataRows(rawRecords) : rawRecords
+  const headers = rowHeaders(records)
+  if (!records.length || !headers.length) throw new Error('没有可转换为 Markdown 表格的数据行')
+  const esc = (s: string) => s.replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+  const head = `| ${headers.map(esc).join(' | ')} |`
+  const sep = `| ${headers.map(() => '---').join(' | ')} |`
+  const body = records.map((row) => `| ${headers.map((h) => esc(cellText(row[h]))).join(' | ')} |`)
+  return checkText([head, sep, ...body].join('\n'))
+}
+
+export function dataToDelimited(value: DataValue, delimiter = ',', flatten = false): string {
+  const rawRecords = asDataRows(unwrapTabularRecords(value))
+  const records = flatten ? flattenDataRows(rawRecords) : rawRecords
   const headers = rowHeaders(records)
   if (headers.length * (records.length + 1) > MAX_CELLS) throw new Error('输出表格过大，请分批处理')
-  if (!headers.length) return ''
+  if (!records.length || !headers.length) throw new Error('没有可转换为表格的数据行')
   const quote = (field: string) => field.includes(delimiter) || /["\r\n]/.test(field) ? `"${field.replaceAll('"', '""')}"` : field
   return checkText([headers, ...records.map((row) => headers.map((header) => cellText(row[header])))].map((row) => row.map(quote).join(delimiter)).join('\n'))
 }
@@ -162,7 +284,7 @@ function xmlToData(text: string): DataValue {
   return { [document.documentElement.tagName]: convert(document.documentElement, 0) }
 }
 
-export function dataToXml(value: DataValue): string {
+export function dataToXml(value: DataValue, options?: { rootTag?: string; itemTag?: string }): string {
   const namePattern = /^[:_\p{L}][:_\p{L}\p{N}.\-]*$/u
   const escape = (text: string) => {
     if (/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]/u.test(text)) throw new Error('数据包含 XML 不允许的字符')
@@ -191,33 +313,64 @@ export function dataToXml(value: DataValue): string {
     if (text) return `${pad}<${name}${attrs}>${text}${body.trim()}</${name}>\n`
     return `${pad}<${name}${attrs}>\n${body}${pad}</${name}>\n`
   }
+  const rootTag = options?.rootTag?.trim() || 'root'
+  const itemTag = options?.itemTag?.trim() || 'item'
   const isRecord = value !== null && typeof value === 'object' && !Array.isArray(value)
   const entries = isRecord ? Object.entries(value) : []
-  const preserveRoot = entries.length === 1 && !Array.isArray(entries[0][1]) && !entries[0][0].startsWith('@') && entries[0][0] !== '#text'
-  const body = preserveRoot ? tag(entries[0][0], entries[0][1], 0) : tag('root', Array.isArray(value) ? { item: value } : value, 0)
+  const preserveRoot = !options?.rootTag && entries.length === 1 && !Array.isArray(entries[0][1]) && !entries[0][0].startsWith('@') && entries[0][0] !== '#text'
+  const body = preserveRoot ? tag(entries[0][0], entries[0][1], 0) : tag(rootTag, Array.isArray(value) ? { [itemTag]: value } : value, 0)
   return checkText(`<?xml version="1.0" encoding="UTF-8"?>\n${body.trimEnd()}`)
 }
 
 export async function parseData(text: string, format: DataFormat): Promise<DataValue> {
   checkText(text)
-  if (!text.trim()) throw new Error('请先输入数据')
-  if (format === 'json') return normalize(JSON.parse(text.replace(/^\uFEFF/, '')))
-  if (format === 'xml') return xmlToData(text)
+  const cleaned = text.replace(/^\uFEFF/, '')
+  if (!cleaned.trim()) throw new Error('请先输入数据')
+  if (format === 'json') return normalize(JSON.parse(cleaned))
+  if (format === 'xml') return xmlToData(cleaned)
+  if (format === 'markdown') return parseMarkdownTable(cleaned)
   if (format === 'yaml') {
     const yaml = await import('js-yaml')
-    return normalize(yaml.load(text, { schema: yaml.JSON_SCHEMA }))
+    const loaded = yaml.load(cleaned, { schema: yaml.JSON_SCHEMA })
+    if (loaded === undefined || (loaded === null && cleaned.trim() !== 'null')) {
+      throw new Error('YAML 内容为空')
+    }
+    return normalize(loaded)
   }
-  return rowsToData(parseDelimited(text, format === 'tsv' ? '\t' : ','))
+  return rowsToData(parseDelimited(cleaned, format === 'tsv' ? '\t' : ','))
 }
 
-export async function stringifyData(value: DataValue, format: DataFormat): Promise<string> {
-  if (format === 'json') return checkText(JSON.stringify(value, null, 2))
-  if (format === 'xml') return dataToXml(value)
+export interface StringifyDataOptions {
+  jsonIndent?: number
+  sortKeys?: boolean
+  flatten?: boolean
+  csvDelimiter?: string
+  xmlRoot?: string
+  xmlItem?: string
+}
+
+export async function stringifyData(
+  value: DataValue,
+  format: DataFormat,
+  options?: StringifyDataOptions
+): Promise<string> {
+  const prepared = options?.sortKeys ? sortDataKeys(value) : value
+  if (format === 'json') {
+    const indent = options?.jsonIndent ?? 2
+    return checkText(JSON.stringify(prepared, null, indent > 0 ? indent : undefined))
+  }
+  if (format === 'xml') {
+    return dataToXml(prepared, { rootTag: options?.xmlRoot, itemTag: options?.xmlItem })
+  }
+  if (format === 'markdown') {
+    return dataToMarkdownTable(prepared, Boolean(options?.flatten))
+  }
   if (format === 'yaml') {
     const yaml = await import('js-yaml')
-    return checkText(yaml.dump(value, { noRefs: true, lineWidth: -1 }))
+    return checkText(yaml.dump(prepared, { noRefs: true, lineWidth: -1 }))
   }
-  return dataToDelimited(value, format === 'tsv' ? '\t' : ',')
+  const delimiter = format === 'tsv' ? '\t' : (options?.csvDelimiter || ',')
+  return dataToDelimited(prepared, delimiter, Boolean(options?.flatten))
 }
 
 // Office files are ZIP containers. Validate their declared sizes before invoking decompression.
@@ -242,15 +395,19 @@ export function validateOfficeArchive(buffer: ArrayBuffer): void {
   if (entry !== end) throw new Error('Office 文件目录损坏')
 }
 
-export async function readLocalDataFile(file: File): Promise<{ text: string; format: DataFormat; info: string }> {
+export async function readLocalDataFile(
+  file: File,
+  sheetIndex = 0
+): Promise<{ text: string; format: DataFormat; info: string; sheets?: string[] }> {
   const extension = file.name.toLowerCase().split('.').pop()
   if (extension === 'xlsx' || extension === 'xls') {
     if (file.size > OFFICE_FILE_LIMIT) throw new Error('Excel 文件超过 8 MiB 上限')
     const buffer = await file.arrayBuffer()
     if (extension === 'xlsx') validateOfficeArchive(buffer)
     const xlsx = await import('xlsx')
-    const workbook = xlsx.read(buffer, { sheetRows: MAX_ROWS + 2, sheets: 0, cellHTML: false, cellFormula: false })
-    const name = workbook.SheetNames[0]
+    const workbook = xlsx.read(buffer, { sheetRows: MAX_ROWS + 2, cellHTML: false, cellFormula: false })
+    const safeIdx = Math.max(0, Math.min(sheetIndex, workbook.SheetNames.length - 1))
+    const name = workbook.SheetNames[safeIdx]
     const sheet = workbook.Sheets[name]
     if (!sheet) throw new Error('Excel 工作簿为空')
     const range = sheet['!fullref'] ?? sheet['!ref']
@@ -261,20 +418,34 @@ export async function readLocalDataFile(file: File): Promise<{ text: string; for
       if (rows > MAX_ROWS + 1 || rows * columns > MAX_CELLS) throw new Error('Excel 工作表过大，请分批处理')
     }
     const rows = xlsx.utils.sheet_to_json<string[]>(sheet, { header: 1, raw: false, defval: '', blankrows: false })
-    return { text: checkText(JSON.stringify(rowsToData(rows), null, 2)), format: 'json', info: `${file.name} · ${name} 工作表${workbook.SheetNames.length > 1 ? '（首张）' : ''}` }
+    return {
+      text: checkText(JSON.stringify(rowsToData(rows), null, 2)),
+      format: 'json',
+      info: `${file.name} · ${name}`,
+      sheets: workbook.SheetNames
+    }
   }
   if (file.size > TEXT_LIMIT) throw new Error('文本文件超过 2 MiB 上限')
-  const formats: Record<string, DataFormat> = { json: 'json', yaml: 'yaml', yml: 'yaml', xml: 'xml', csv: 'csv', tsv: 'tsv' }
-  if (!extension || !formats[extension]) throw new Error('请选择 JSON、XML、YAML、CSV、TSV 或 Excel 文件')
+  const formats: Record<string, DataFormat> = {
+    json: 'json',
+    yaml: 'yaml',
+    yml: 'yaml',
+    xml: 'xml',
+    csv: 'csv',
+    tsv: 'tsv',
+    md: 'markdown',
+    markdown: 'markdown'
+  }
+  if (!extension || !formats[extension]) throw new Error('请选择 JSON、XML、YAML、CSV、TSV、Markdown 或 Excel 文件')
   return { text: checkText(await file.text()), format: formats[extension], info: file.name }
 }
 
-export async function buildExcelFile(csvText: string): Promise<Blob> {
+export async function buildExcelFile(csvText: string, sheetName = '数据'): Promise<Blob> {
   const rows = parseDelimited(csvText)
   if (!rows.length) throw new Error('没有可以导出的表格数据')
   const xlsx = await import('xlsx')
   const workbook = xlsx.utils.book_new()
-  xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet(rows), '数据')
+  xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet(rows), sheetName.trim().slice(0, 31) || '数据')
   const bytes = xlsx.write(workbook, { bookType: 'xlsx', type: 'array', compression: true }) as ArrayBuffer
   return new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
 }
