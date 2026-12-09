@@ -9,17 +9,28 @@ import {
   HardDrive,
   NotebookPen
 } from 'lucide-react'
-import type { GitAuthType } from '@shared/types'
+import type { GitAuthType, InstalledPluginRecord } from '@shared/types'
 import { Button, Select, TextField } from '../ui'
+import { HomePluginBoard } from './home/HomePluginBoard'
 
 interface WelcomeScreenProps {
   recentVaults: string[]
+  plugins: InstalledPluginRecord[]
+  pluginsLoading: boolean
+  onOpenPlugin: (id: string) => void
+  onOpenPluginCenter: () => void
+  onOpenGuide: () => void
   isMac: boolean
   onVaultOpened: (vaultPath: string) => void
 }
 
 export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   recentVaults,
+  plugins,
+  pluginsLoading,
+  onOpenPlugin,
+  onOpenPluginCenter,
+  onOpenGuide,
   isMac,
   onVaultOpened
 }) => {
@@ -109,24 +120,31 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-shell mv-ambient-hero">
+    <div className="h-full w-full flex flex-col bg-window">
       <div
-        className={`h-12 shrink-0 titlebar-drag flex items-center ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
+        className={`h-11 shrink-0 titlebar-drag flex items-center border-b border-separator ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
       </div>
 
-      <div className="flex-1 overflow-y-auto mv-thin-scroll flex items-center justify-center p-6">
-        <div className="w-full max-w-2xl mv-view-enter">
-          <div className="text-center mb-9">
-            <div aria-hidden="true" className="mv-brand-mark inline-flex items-center justify-center w-16 h-16 rounded-xl mb-4">
-              <NotebookPen className="w-7 h-7" strokeWidth={1.75} />
+      <div className="flex-1 overflow-y-auto mv-thin-scroll p-5 sm:p-7">
+        <div className={`w-full mx-auto ${mode === 'choice' ? 'max-w-5xl' : 'max-w-2xl'}`}>
+          <header className="mb-5 flex items-center gap-3">
+            <div aria-hidden="true" className="mv-brand-mark flex shrink-0 items-center justify-center w-10 h-10 rounded-lg">
+              <NotebookPen className="w-5 h-5" strokeWidth={1.75} />
             </div>
-            <h1 className="text-doc-title tracking-tight text-primary">欢迎使用 MarkVault</h1>
-            <p className="mt-2 text-body text-secondary">
-              本地优先，支持 Git 多端同步
-            </p>
-          </div>
+            <div className="min-w-0">
+              <h1 className="text-title font-semibold tracking-tight text-primary">欢迎使用 MarkVault</h1>
+              <p className="text-footnote text-secondary">插件可直接使用。打开仓库后可保存和整理笔记。</p>
+            </div>
+          </header>
+
+          {mode === 'choice' && (
+            <div className="mb-6">
+              <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} />
+              <h2 className="mt-5 text-headline font-semibold text-primary">笔记仓库</h2>
+            </div>
+          )}
 
           {feedback && (
             <div
@@ -146,15 +164,15 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
           )}
 
           {mode === 'choice' ? (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mv-stagger">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <button
                   type="button"
                   data-composite-row
                   onClick={() => void handleOpenOrCreateLocal()}
-                  className="mv-keyboard-focus group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="mv-keyboard-focus group text-left px-4 py-3 rounded-lg bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-base)] group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2 transition-colors">
                     <FolderOpen className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">
@@ -176,9 +194,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     setFeedback(null)
                     setMode('clone')
                   }}
-                  className="mv-keyboard-focus group text-left p-5 rounded-xl mv-surface-card mv-card-interactive hover:border-accent/60"
+                  className="mv-keyboard-focus group text-left px-4 py-3 rounded-lg bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
                 >
-                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:bg-accent-soft group-hover:text-accent group-hover:border-accent/20 flex items-center justify-center mb-3.5 transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-base)] group-hover:scale-105">
+                  <div className="w-10 h-10 rounded-xl bg-subtle text-primary border border-separator group-hover:text-accent flex items-center justify-center mb-2 transition-colors">
                     <GitBranch className="w-5 h-5" strokeWidth={1.75} />
                   </div>
                   <div className="text-callout font-semibold text-primary flex items-center justify-between">

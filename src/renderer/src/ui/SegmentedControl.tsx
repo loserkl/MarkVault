@@ -10,6 +10,7 @@ interface SegmentedControlProps<T extends string> {
   value: T
   options: Array<SegmentedOption<T>>
   onChange: (value: T) => void
+  panelId?: string
   className?: string
   size?: 'sm' | 'md'
   fullWidth?: boolean
@@ -20,6 +21,7 @@ export function SegmentedControl<T extends string>({
   value,
   options,
   onChange,
+  panelId,
   className = '',
   size = 'md',
   fullWidth = false
@@ -81,6 +83,8 @@ export function SegmentedControl<T extends string>({
             }}
             type="button"
             role="tab"
+            id={panelId ? `${panelId}-${opt.value}` : undefined}
+            aria-controls={panelId}
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}

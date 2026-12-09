@@ -60,8 +60,9 @@ export function parseDelimited(text: string, delimiter = ','): string[][] {
     content = false
   }
   const flushRow = () => {
+    const quotedEmpty = closedQuote && row.length === 0
     flushCell()
-    if (row.some((value) => value !== '') || row.length > 1) {
+    if (quotedEmpty || row.some((value) => value !== '') || row.length > 1) {
       if (rows.length >= MAX_ROWS + 1) throw new Error('表格最多支持 5000 条数据，请分批处理')
       rows.push(row)
     }
@@ -284,7 +285,8 @@ export async function readComparableDocument(file: File): Promise<string> {
     const buffer = await file.arrayBuffer()
     validateOfficeArchive(buffer)
     const mammoth = await import('mammoth')
-    const result = await mammoth.extractRawText({ arrayBuffer: buffer })
+    const input = typeof Buffer === 'undefined' ? { arrayBuffer: buffer } : { arrayBuffer: buffer, buffer: Buffer.from(buffer) }
+    const result = await mammoth.extractRawText(input)
     return checkText(result.value)
   }
   if (!/\.(?:md|markdown|txt)$/i.test(file.name)) throw new Error('请选择 Markdown、TXT 或 .docx 文件')

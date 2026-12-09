@@ -23,7 +23,7 @@ function sqlValue(value: DataValue, dialect: SqlDialect): string {
 function protectedSqlTokenEnd(sql: string, position: number, dialect: SqlDialect): number | null {
   const char = sql[position]
   const next = sql[position + 1]
-  if (char === '-' && next === '-' || (dialect === 'mysql' && char === '#')) {
+  if ((char === '-' && next === '-' && (dialect !== 'mysql' || /[\s\x00-\x1f]/.test(sql[position + 2] ?? ' '))) || (dialect === 'mysql' && char === '#')) {
     const end = sql.indexOf('\n', position)
     return end < 0 ? sql.length : end
   }
@@ -62,6 +62,7 @@ function sqlTokensForComparison(sql: string, dialect: SqlDialect): string[] {
   const pattern = /(?:\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?|[\p{L}_$][\p{L}\p{N}_$]*|::|->>|->|#>>|#>|>=|<=|<>|!=|\|\||:=|&&|!~\*|!~|~\*|@>|<@|\?\||\?&|\$\d+|[^\s])/uy
   let position = 0
   while (position < sql.length) {
+    if (tokens.length > 100_000) throw new Error('SQL 语句过长，请分段处理')
     if (/\s/.test(sql[position])) { position++; continue }
     const protectedEnd = protectedSqlTokenEnd(sql, position, dialect)
     if (protectedEnd !== null) {
@@ -101,32 +102,38 @@ export function substituteSqlParameters(sql: string, values: DataValue, dialect:
   if (!values || typeof values !== 'object') throw new Error('参数需要 JSON 对象或数组')
   const result: string[] = []
   let position = 0
+  let copyStart = 0
   let positionalIndex = 0
+  let outputLength = 0
+  const append = (text: string) => {
+    if ((outputLength += text.length) > TEXT_LIMIT) throw new Error('SQL 输出超过 2 Mi 字符上限，请分批处理')
+    result.push(text)
+  }
+  const replace = (value: DataValue, end: number) => {
+    append(sql.slice(copyStart, position))
+    append(sqlValue(value, dialect))
+    position = end
+    copyStart = end
+  }
   while (position < sql.length) {
-    const start = position
     const char = sql[position]
     const next = sql[position + 1]
     const protectedEnd = protectedSqlTokenEnd(sql, position, dialect)
     if (protectedEnd !== null) position = protectedEnd
     else if (char === '?' && Array.isArray(values)) {
       if (positionalIndex >= values.length) throw new Error('SQL 中的 ? 参数数量超过数组长度')
-      result.push(sqlValue(values[positionalIndex++], dialect))
-      position++
-      continue
+      replace(values[positionalIndex++], position + 1)
     } else if (char === ':' && next !== ':' && sql[position - 1] !== ':' && !Array.isArray(values)) {
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(sql.slice(position + 1))?.[0]
       if (name) {
         if (!Object.hasOwn(values, name)) throw new Error(`缺少 SQL 参数 ${name}`)
-        result.push(sqlValue(values[name], dialect))
-        position += 1 + name.length
-        continue
-      }
-      position++
+        replace(values[name], position + 1 + name.length)
+      } else position++
     } else position++
-    result.push(sql.slice(start, position))
   }
   if (Array.isArray(values) && positionalIndex !== values.length) throw new Error('SQL ? 占位符数量与参数数组长度不一致')
-  return checkText(result.join(''))
+  append(sql.slice(copyStart))
+  return result.join('')
 }
 
 export function generateSql(records: DataRow[], table: string, key: string, operation: SqlOperation, dialect: SqlDialect): string {
@@ -227,6 +234,10 @@ function stackLine(line: string): boolean {
   return /^\s*(?:at\s+|Caused by:|Suppressed:|Traceback\b|File\s+"|\.\.\. \d+ more)/.test(line)
 }
 
+function containsException(line: string): boolean {
+  return /\b(?:[\w.$]*Exception|Traceback|[\w.$]*Error)\b/.test(line)
+}
+
 export function parseLog(text: string): LogLine[] {
   checkText(text)
   const lines = text.replace(/\r\n?/g, '\n').split('\n')
@@ -247,7 +258,7 @@ export function filterLog(lines: LogLine[], level: LogLevel | 'ALL', query: stri
   let includeStack = false
   for (const line of lines) {
     if (/^\s*Traceback\b/.test(line.text)) includeStack = true
-    else if (!stackLine(line.text)) includeStack = line.level === 'ERROR' || /\b(?:[\w.$]+Exception|Traceback|[\w.$]+Error)\b/.test(line.text)
+    else if (!stackLine(line.text)) includeStack = line.level === 'ERROR' || containsException(line.text)
     if (includeStack && (level === 'ALL' || line.level === level) && (!needle || line.text.toLowerCase().includes(needle))) exceptions.push(line)
   }
   return exceptions
@@ -298,6 +309,8 @@ export async function scanLogFile(file: File, options: {
   let currentTruncated = false
   let currentContainsQuery = !needle
   let searchTail = ''
+  let exceptionTail = ''
+  let currentContainsException = false
   let ignoreNextLF = false
 
   const appendFragment = (fragment: string) => {
@@ -309,6 +322,11 @@ export async function scanLogFile(file: File, options: {
       currentContainsQuery = search.includes(needle)
       searchTail = needle.length > 1 ? search.slice(-(needle.length - 1)) : ''
     }
+    if (options.exceptionsOnly && !currentContainsException) {
+      const search = exceptionTail + fragment
+      currentContainsException = containsException(search)
+      exceptionTail = search.slice(-128)
+    }
   }
   const completeLine = () => {
     const text = current
@@ -316,7 +334,7 @@ export async function scanLogFile(file: File, options: {
     const isStackLine = stackLine(text)
     level = logLevel(text) ?? (isTraceback ? 'ERROR' : isStackLine ? level : 'OTHER')
     if (isTraceback) includeStack = true
-    else if (!isStackLine) includeStack = level === 'ERROR' || /\b(?:[\w.$]+Exception|Traceback|[\w.$]+Error)\b/.test(text)
+    else if (!isStackLine) includeStack = level === 'ERROR' || currentContainsException
     total++
     counts[level] = (counts[level] ?? 0) + 1
     if ((options.level === 'ALL' || level === options.level) && (!options.exceptionsOnly || includeStack) && currentContainsQuery) {
@@ -342,6 +360,8 @@ export async function scanLogFile(file: File, options: {
     current = ''
     searchTail = ''
     currentContainsQuery = !needle
+    currentContainsException = false
+    exceptionTail = ''
     currentTruncated = false
   }
   const consume = (chunk: string) => {

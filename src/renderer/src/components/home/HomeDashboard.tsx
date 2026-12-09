@@ -9,6 +9,7 @@ import {
   Bell,
   CalendarDays,
   ChevronDown,
+  ChartNoAxesCombined,
   FileText,
   FolderOpen,
   House,
@@ -35,9 +36,9 @@ import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
 import { resolveTagColor } from '../../utils/tagColor'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
-import { PluginToolbarMenu } from '../editor/PluginToolbarMenu'
 import { Heatmap } from './Heatmap'
 import { HomeFocusCard } from './HomeFocusCard'
+import { HomePluginBoard } from './HomePluginBoard'
 import './HomeDashboard.css'
 
 const ReminderEditorSheet = lazy(() =>
@@ -65,6 +66,7 @@ interface HomeData {
   insights: VaultInsights | null
   recent: NoteSummary[]
   pinned: NoteSummary[]
+  overviewLoaded: boolean
 }
 
 interface HomeDashboardProps {
@@ -91,9 +93,10 @@ interface HomeDashboardProps {
   onChanged: () => Promise<void>
   onOpenAi: () => void
   plugins?: InstalledPluginRecord[]
+  pluginsLoading?: boolean
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
-  onInstallPluginFromFile?: () => void
+  onOpenGuide: () => void
   statusControls: ReactNode
 }
 
@@ -189,7 +192,7 @@ const QuickReminderForm = memo(function QuickReminderForm({
   )
 })
 
-export function HomeDashboard({
+export const HomeDashboard = memo(function HomeDashboard({
   vaultPath,
   listVisible,
   folders,
@@ -213,15 +216,17 @@ export function HomeDashboard({
   onChanged,
   onOpenAi,
   plugins = [],
+  pluginsLoading = false,
   onOpenPlugin,
   onOpenPluginCenter,
-  onInstallPluginFromFile,
+  onOpenGuide,
   statusControls
 }: HomeDashboardProps) {
   const toast = useToast()
   const [nickname] = usePref('nickname')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
+  const [overviewOpen, setOverviewOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
   const [reminderSaving, setReminderSaving] = useState(false)
@@ -248,73 +253,110 @@ export function HomeDashboard({
     setLoading(true)
     setFailed(false)
     try {
-      const [daily, reminders, tasks, insights, recent, pinned] = await Promise.all([
-        window.api.getDailySummary(),
-        window.api.listReminders(),
-        window.api.listNoteTasks({ includeDone: false, limit: 13 }),
-        window.api.getVaultInsights(112),
-        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 8 }),
-        window.api.listNotes({ pinnedOnly: true, limit: 6 })
+      const [recent, pinned] = await Promise.all([
+        window.api.listNotes({ sortBy: 'updated_at', sortDir: 'desc', prioritizePinned: false, limit: 4 }),
+        window.api.listNotes({ pinnedOnly: true, limit: 4 })
       ])
       if (request !== sequence.current) return
-      setData({ daily, reminders, tasks, insights, recent, pinned })
+      setData(current => ({
+        recent, pinned,
+        daily: overviewOpen ? current?.daily ?? null : null,
+        reminders: overviewOpen ? current?.reminders ?? [] : [],
+        tasks: overviewOpen ? current?.tasks ?? [] : [],
+        insights: overviewOpen ? current?.insights ?? null : null,
+        overviewLoaded: overviewOpen && Boolean(current?.overviewLoaded)
+      }))
+      if (overviewOpen) {
+        const [daily, reminders, tasks, insights] = await Promise.all([
+          window.api.getDailySummary(),
+          window.api.listReminders(),
+          window.api.listNoteTasks({ includeDone: false, limit: 13 }),
+          window.api.getVaultInsights(112)
+        ])
+        if (request !== sequence.current) return
+        setData({ daily, reminders, tasks, insights, recent, pinned, overviewLoaded: true })
+      }
     } catch {
       if (request !== sequence.current) return
       setFailed(true)
     } finally {
       if (request === sequence.current) setLoading(false)
     }
-  }, [])
+  }, [overviewOpen])
 
   useEffect(() => {
     setData(null)
-    void reload()
-    const schedule = () => {
-      if (scheduledReloadRef.current !== undefined) return
-      const delay = Math.max(180, 800 - (Date.now() - lastReloadAtRef.current))
+    setOverviewOpen(false)
+  }, [vaultPath])
+
+  useEffect(() => {
+    if (!overviewOpen) {
+      setData(current => current?.overviewLoaded
+        ? { ...current, daily: null, reminders: [], tasks: [], insights: null, overviewLoaded: false }
+        : current)
+    }
+    let dirty = true
+    const schedule = (immediate = false) => {
+      dirty = true
+      if (document.hidden || scheduledReloadRef.current !== undefined) return
+      const delay = immediate ? 50 : Math.max(180, 800 - (Date.now() - lastReloadAtRef.current))
       scheduledReloadRef.current = window.setTimeout(() => {
         scheduledReloadRef.current = undefined
+        if (document.hidden) return
+        dirty = false
         void reload()
       }, delay)
     }
-    const stopReminders = window.api.onRemindersChanged(schedule)
-    const stopVault = window.api.onVaultReloaded(schedule)
-    window.addEventListener('mv:note-saved', schedule)
+    const onChanged = () => schedule()
+    const stopReminders = overviewOpen ? window.api.onRemindersChanged(onChanged) : undefined
+    const stopVault = window.api.onVaultReloaded(onChanged)
+    window.addEventListener('mv:note-saved', onChanged)
     let day = new Date().toDateString()
-    let clock: number | null = null
+    let clock: number | undefined
     const tick = () => {
       if (document.hidden) return
       const current = new Date()
       setNow(current)
       if (current.toDateString() !== day) {
         day = current.toDateString()
-        schedule()
+        if (overviewOpen) schedule()
+      }
+      if (overviewOpen) clock = window.setTimeout(tick, 30_000)
+      else {
+        const hours = [5, 11, 13, 18, 24]
+        const next = new Date(current)
+        next.setHours(hours.find(hour => hour > current.getHours()) ?? 24, 0, 0, 0)
+        clock = window.setTimeout(tick, Math.max(1_000, next.getTime() - current.getTime()))
       }
     }
-    const syncClock = () => {
-      if (clock !== null) {
-        window.clearInterval(clock)
-        clock = null
+    const syncVisibility = () => {
+      window.clearTimeout(clock)
+      if (document.hidden) {
+        if (scheduledReloadRef.current !== undefined) {
+          dirty = true
+          window.clearTimeout(scheduledReloadRef.current)
+          scheduledReloadRef.current = undefined
+        }
+        return
       }
-      if (document.hidden) return
       tick()
-      clock = window.setInterval(tick, 30_000)
+      if (dirty) schedule(true)
     }
-    syncClock()
-    document.addEventListener('visibilitychange', syncClock)
+    syncVisibility()
+    document.addEventListener('visibilitychange', syncVisibility)
     return () => {
       sequence.current++
-      stopReminders()
+      stopReminders?.()
       stopVault()
-      window.removeEventListener('mv:note-saved', schedule)
-      document.removeEventListener('visibilitychange', syncClock)
-      if (clock !== null) window.clearInterval(clock)
+      window.removeEventListener('mv:note-saved', onChanged)
+      document.removeEventListener('visibilitychange', syncVisibility)
+      window.clearTimeout(clock)
       if (scheduledReloadRef.current !== undefined) {
         window.clearTimeout(scheduledReloadRef.current)
         scheduledReloadRef.current = undefined
       }
     }
-  }, [reload, vaultPath])
+  }, [reload, vaultPath, overviewOpen])
 
   const handleError = (operation: string, error: unknown) =>
     toast({ kind: 'error', message: `${operation}失败：${error instanceof Error ? error.message : String(error)}，请重试` })
@@ -420,7 +462,7 @@ export function HomeDashboard({
     [data?.tasks]
   )
   const recent = data?.recent ?? []
-  const pinned = data?.pinned ?? []
+  const pinned = useMemo(() => (data?.pinned ?? []).filter(note => note.id !== currentNote?.id), [data?.pinned, currentNote?.id])
   const insights = data?.insights
   const folderNameById = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders])
   const rootFolders = useMemo(() => folders.filter((folder) => folder.parentId === null).slice(0, 6), [folders])
@@ -441,7 +483,7 @@ export function HomeDashboard({
   const skeletonRows = skeleton ? <div className="space-y-2.5 pt-2">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-5" />)}</div> : null
   const skeletonCards = skeleton ? (
     <div className="mv-home-notes-grid">
-      {[0, 1, 2, 3, 4, 5].map((i) => (
+      {[0, 1, 2, 3].map((i) => (
         <div key={i} className="mv-home-note-card">
           <div className="space-y-2">
             <Skeleton className="h-4 w-2/3" />
@@ -465,26 +507,17 @@ export function HomeDashboard({
             <PanelLeftOpen size={16} strokeWidth={1.75} />
           </IconButton>
         )}
-        <div className="flex shrink-0 items-center gap-1.5 font-medium text-primary">
+        <h1 className="flex shrink-0 items-center gap-1.5 font-medium text-primary">
           <House size={15} strokeWidth={1.75} aria-hidden="true" />首页
-        </div>
+        </h1>
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
           {statusControls}
-          {onOpenPlugin && onOpenPluginCenter && (
-            <PluginToolbarMenu
-              plugins={plugins}
-              onOpenPlugin={onOpenPlugin}
-              onOpenPluginCenter={onOpenPluginCenter}
-              onInstallPluginFromFile={onInstallPluginFromFile}
-            />
-          )}
           <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
         </div>
       </div>
 
       <div className="mv-home-scroll min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
         <div className="mv-home-content">
-          {/* 1. Panoramic Full-Width Header + Unified Ribbon */}
           <header className="mv-home-header">
             <div className="mv-home-header-main">
               <div className="mv-home-greeting-col">
@@ -506,9 +539,7 @@ export function HomeDashboard({
                     </>
                   )}
                 </div>
-                <h1 className="break-words text-display tracking-tight text-primary">
-                  {greetingFor(now)}{nickname.trim() ? `，${nickname.trim()}` : ''}
-                </h1>
+                {nickname.trim() && <p className="mv-home-greeting-text">{greetingFor(now)}，{nickname.trim()}</p>}
               </div>
 
               <div className="mv-home-header-right">
@@ -520,19 +551,38 @@ export function HomeDashboard({
                 >
                   <Search size={14} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-footnote text-tertiary">
-                    搜索笔记或命令…
+                    搜索笔记或命令
                   </span>
                   <Kbd keys={shortcut('search')} isMac={isMac} />
                 </button>
                 <Button variant="secondary" size="md" icon={<CalendarDays size={15} strokeWidth={1.75} />} onClick={onOpenDaily}>
                   今日日记
                 </Button>
-                <Button variant="primary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
+                <Button variant="secondary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
               </div>
             </div>
+          </header>
 
+          {onOpenPlugin && onOpenPluginCenter && (
+            <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} />
+          )}
+
+          <section className="mv-home-secondary" aria-label="笔记与今日工作">
+            <div className="mv-home-secondary-heading">
+              <h2 className="mv-home-section-title">
+                <FileText size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
+                <span>笔记与今日工作</span>
+              </h2>
+              <Button size="sm" variant={overviewOpen ? 'secondary' : 'plain'}
+                aria-expanded={overviewOpen} aria-controls={overviewOpen ? 'mv-home-overview' : undefined}
+                icon={<ChartNoAxesCombined size={14} strokeWidth={1.75} />}
+                onClick={() => setOverviewOpen(value => !value)}>
+                {overviewOpen ? '收起今日概览' : '展开今日概览'}
+                <ChevronDown size={13} strokeWidth={1.75} className={overviewOpen ? 'rotate-180' : ''} aria-hidden="true" />
+              </Button>
+            </div>
             <div className="mv-home-ribbon">
               {(currentNote || pinned.length > 0) && (
                 <div className="mv-home-ribbon-left">
@@ -587,7 +637,7 @@ export function HomeDashboard({
                 ))}
               </div>
             </div>
-          </header>
+          </section>
 
           {failed && (
             <div role="alert" className="mt-4 flex items-center justify-between gap-2 rounded-lg bg-danger-soft px-3.5 py-2.5 text-body text-danger">
@@ -597,7 +647,7 @@ export function HomeDashboard({
           )}
 
           {/* 2. Full-Width Two-Zone Studio Workspace (Left Main Stage + Right Studio Rail) */}
-          <div className="mv-home-studio">
+          <div className="mv-home-studio" data-overview={overviewOpen}>
             {/* LEFT MAIN STAGE: Recent Editorial Cards + Twin Reminders/Tasks */}
             <div className="mv-home-main-stage">
               <section aria-label="最近编辑">
@@ -605,7 +655,6 @@ export function HomeDashboard({
                   <h2 className="mv-home-section-title">
                     <FileText size={15} strokeWidth={1.75} className="text-accent" aria-hidden="true" />
                     <span>最近编辑</span>
-                    {recent.length > 0 && <span className="mv-home-section-count">{recent.length}</span>}
                   </h2>
                   <Button variant="link" onClick={() => onNavigate({ type: 'all' })}>
                     全部笔记 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -616,7 +665,7 @@ export function HomeDashboard({
                   skeletonCards
                 ) : recent.length > 0 ? (
                   <div className="mv-home-notes-grid">
-                    {recent.map((note, idx) => {
+                    {recent.map((note) => {
                       const title = note.title || '无标题笔记'
                       const excerpt = cleanNoteExcerpt(note.summary)
                       const showExcerpt = Boolean(excerpt && excerpt !== title.trim())
@@ -626,7 +675,7 @@ export function HomeDashboard({
                           key={note.id}
                           type="button"
                           data-composite-row
-                          className={`mv-home-note-card mv-keyboard-focus group ${idx >= 6 ? 'mv-home-note-extra' : ''}`}
+                          className="mv-home-note-card mv-keyboard-focus group"
                           onClick={() => onOpenNote(note.id)}
                         >
                           <div className="min-w-0">
@@ -636,9 +685,9 @@ export function HomeDashboard({
                                 {title}
                               </span>
                             </div>
-                            <p className="mt-1.5 line-clamp-2 text-footnote leading-relaxed text-secondary">
-                              {note.isLocked ? '内容已锁定' : showExcerpt ? excerpt : '点击继续编辑…'}
-                            </p>
+                            {(note.isLocked || showExcerpt) && <p className="mt-1 line-clamp-2 text-footnote leading-relaxed text-secondary">
+                              {note.isLocked ? '内容已锁定' : excerpt}
+                            </p>}
                           </div>
 
                           <div className="mv-home-note-card-footer">
@@ -675,7 +724,7 @@ export function HomeDashboard({
                 )}
               </section>
 
-              <div className="mv-home-twin-grid">
+              {overviewOpen && <div className="mv-home-twin-grid" id="mv-home-overview">
                 {/* Reminders Card */}
                 <section className="mv-home-bento-card" aria-label="定时提醒">
                   <div className="mv-home-card-head">
@@ -704,7 +753,7 @@ export function HomeDashboard({
                     onSubmit={handleAddQuickReminder}
                   />
 
-                  {!data ? (
+                  {!data?.overviewLoaded ? (
                     skeletonRows
                   ) : reminders.length > 0 ? (
                     <div className="divide-y divide-separator/60">
@@ -765,7 +814,7 @@ export function HomeDashboard({
                     </Button>
                   </div>
 
-                  {!data ? (
+                  {!data?.overviewLoaded ? (
                     skeletonRows
                   ) : tasks.length > 0 ? (
                     <div className="divide-y divide-separator/60">
@@ -794,11 +843,11 @@ export function HomeDashboard({
                     <p className="mv-home-empty">笔记待办已全部完成</p>
                   )}
                 </section>
-              </div>
+              </div>}
             </div>
 
             {/* RIGHT STUDIO RAIL: Daily Memos + Writing Pulse & Focus + Knowledge Index */}
-            <aside className="mv-home-side-rail" aria-label="今日工具与统计">
+            {overviewOpen && <aside className="mv-home-side-rail" aria-label="今日工具与统计">
               {/* Today's Memos */}
               <section className="mv-home-bento-card" aria-label="今日闪念">
                 <div className="mv-home-card-head">
@@ -818,11 +867,11 @@ export function HomeDashboard({
 
                 <QuickMemoForm onSubmit={handleAppendMemo} />
 
-                {!data ? (
+                {!data?.overviewLoaded ? (
                   skeletonRows
                 ) : data.daily?.memos.length ? (
                   <div className="mv-home-memo-list">
-                    {data.daily.memos.slice(-3).reverse().map((entry, index) => (
+                    {data.daily.memos.slice(0, 3).map((entry, index) => (
                       <div key={index} className="mv-home-memo-item">
                         <span className="mv-home-memo-time">{entry.time}</span>
                         <span className="min-w-0 line-clamp-2 break-words text-body text-primary leading-snug">
@@ -850,7 +899,7 @@ export function HomeDashboard({
                   </Button>
                 </div>
 
-                {!data ? (
+                {!data?.overviewLoaded ? (
                   skeletonRows
                 ) : (
                   <>
@@ -946,7 +995,7 @@ export function HomeDashboard({
                   )}
                 </section>
               )}
-            </aside>
+            </aside>}
           </div>
         </div>
       </div>
@@ -1002,4 +1051,4 @@ export function HomeDashboard({
       </LazyPresence>
     </main>
   )
-}
+})

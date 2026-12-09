@@ -18,6 +18,7 @@ export interface ApiWorkbenchResponse {
 export interface ClipboardWorkbenchItem {
   kind: 'text' | 'image'
   value: string
+  fingerprint?: string
 }
 
 export interface OcrRegion {

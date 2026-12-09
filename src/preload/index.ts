@@ -82,7 +82,7 @@ export const api = {
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
-  readWorkbenchClipboard: (imageOnly = false): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly),
+  readWorkbenchClipboard: (imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly, previousFingerprint),
   writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),
 
   // App & Vault

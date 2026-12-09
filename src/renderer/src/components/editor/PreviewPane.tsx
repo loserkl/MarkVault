@@ -13,6 +13,7 @@ export interface PreviewPaneHandle {
 
 interface PreviewPaneProps {
   note: Note
+  active?: boolean
   isDark: boolean
   isSplit: boolean
   heading?: React.ReactNode
@@ -25,19 +26,25 @@ interface PreviewPaneProps {
   onHeadingsChange: (noteId: string, headings: TocHeading[]) => void
 }
 
-function flashPreviewHeading(el: HTMLElement): void {
+function flashPreviewHeading(el: HTMLElement, onDone: () => void): () => void {
   el.classList.remove('mv-heading-flash')
   void el.offsetWidth
   el.classList.add('mv-heading-flash')
-  window.setTimeout(() => {
+  const timer = window.setTimeout(() => {
     el.classList.remove('mv-heading-flash')
+    onDone()
   }, 850)
+  return () => {
+    window.clearTimeout(timer)
+    el.classList.remove('mv-heading-flash')
+  }
 }
 
 export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
   (
     {
       note,
+      active = true,
       isDark,
       isSplit,
       heading,
@@ -53,9 +60,8 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
   ) => {
     // Debounce heavy markdown-it + hljs + KaTeX + sanitize-html compilation during live typing in split mode,
     // while keeping note switching and initial mount instantaneous!
-    const [renderedMd, setRenderedMd] = useState(note.contentMd)
+    const [rendered, setRendered] = useState(() => ({ noteId: note.id, markdown: active ? note.contentMd : '' }))
     const [katexVersion, setKatexVersion] = useState(() => (getLoadedKatex() ? 1 : 0))
-    const lastNoteIdRef = useRef(note.id)
     const viewStates = useRef(new ViewStateCache<number>())
     useEffect(() => {
       const container = previewRef.current
@@ -65,20 +71,26 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     }, [note.id, isSplit, previewRef])
     const scrollSpyLockUntilRef = useRef(0)
     const lastActiveIdxRef = useRef(-1)
+    const cancelHeadingFlash = useRef<(() => void) | null>(null)
+    useEffect(() => () => {
+      cancelHeadingFlash.current?.()
+      cancelHeadingFlash.current = null
+    }, [note.id])
 
     useEffect(() => {
-      if (lastNoteIdRef.current !== note.id || !isSplit) {
-        lastNoteIdRef.current = note.id
-        setRenderedMd(note.contentMd)
+      if (!active || (rendered.noteId === note.id && rendered.markdown === note.contentMd)) return
+      const next = { noteId: note.id, markdown: note.contentMd }
+      if (rendered.noteId !== note.id || !isSplit) {
+        setRendered(next)
         return
       }
       const timer = setTimeout(() => {
-        setRenderedMd(note.contentMd)
+        setRendered(next)
       }, 140)
       return () => clearTimeout(timer)
-    }, [note.id, note.contentMd, isSplit])
+    }, [active, note.id, note.contentMd, isSplit, rendered])
 
-    const effectiveMd = lastNoteIdRef.current !== note.id ? note.contentMd : renderedMd
+    const effectiveMd = active && (!isSplit || rendered.noteId !== note.id) ? note.contentMd : rendered.markdown
 
     const previewResult = useMemo(
       () => renderMarkdownWithToc(effectiveMd || ''),
@@ -88,7 +100,11 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     )
 
     useEffect(() => {
-      if (!previewResult.hasMath || getLoadedKatex()) return
+      if (!active || !previewResult.hasMath || katexVersion) return
+      if (getLoadedKatex()) {
+        setKatexVersion(1)
+        return
+      }
       let alive = true
       void loadKatex()
         .then(() => {
@@ -98,11 +114,11 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       return () => {
         alive = false
       }
-    }, [previewResult.hasMath])
+    }, [active, previewResult.hasMath, katexVersion])
 
     useEffect(() => {
-      onHeadingsChange(note.id, previewResult.headings)
-    }, [note.id, previewResult.headings, onHeadingsChange])
+      if (active && trackActiveHeading) onHeadingsChange(note.id, previewResult.headings)
+    }, [active, trackActiveHeading, note.id, previewResult.headings, onHeadingsChange])
 
     const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
     onActiveHeadingChangeRef.current = onActiveHeadingChange
@@ -131,23 +147,41 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
               24
           )
           container.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-          flashPreviewHeading(target)
+          cancelHeadingFlash.current?.()
+          const cleanup = flashPreviewHeading(target, () => {
+            if (cancelHeadingFlash.current === cleanup) cancelHeadingFlash.current = null
+          })
+          cancelHeadingFlash.current = cleanup
         }
       }),
       [previewRef]
     )
 
     useEffect(() => {
-      if (!previewResult.hasMermaid || !previewRef.current) return
-      const timer = setTimeout(() => {
-        if (previewRef.current) void renderMermaidBlocksInContainer(previewRef.current, isDark)
-      }, 80)
-      return () => clearTimeout(timer)
-    }, [previewResult.html, previewResult.hasMermaid, isDark, previewRef])
+      const container = previewRef.current
+      if (!active || !previewResult.hasMermaid || !container) return
+      const controller = new AbortController()
+      if (typeof IntersectionObserver === 'undefined') {
+        void renderMermaidBlocksInContainer(container, isDark, controller.signal)
+        return () => controller.abort()
+      }
+      const observer = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting || controller.signal.aborted) continue
+          observer.unobserve(entry.target)
+          void renderMermaidBlocksInContainer(entry.target as HTMLElement, isDark, controller.signal)
+        }
+      }, { root: container, rootMargin: '240px 0px' })
+      for (const block of container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]')) observer.observe(block)
+      return () => {
+        controller.abort()
+        observer.disconnect()
+      }
+    }, [active, note.id, previewResult.html, previewResult.hasMermaid, isDark, previewRef])
 
     // Track active heading in Preview / Split mode while scrolling (caches heading elements per render)
     useEffect(() => {
-      if (!trackActiveHeading) return
+      if (!active || !trackActiveHeading) return
       const container = previewRef.current
       if (!container) return
       let rafId: number | null = null
@@ -186,12 +220,15 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         if (atBottom && container.scrollTop > 0) {
           current = headingEls.length - 1
         } else {
-          for (let i = 0; i < headingEls.length; i++) {
-            if (headingEls[i].getBoundingClientRect().top <= threshold) {
-              current = i
-            } else {
-              break
-            }
+          // Reading DOM rectangles only for the binary-search path keeps long documents responsive.
+          let low = 0
+          let high = headingEls.length - 1
+          while (low <= high) {
+            const mid = (low + high) >>> 1
+            if (headingEls[mid].getBoundingClientRect().top <= threshold) {
+              current = mid
+              low = mid + 1
+            } else high = mid - 1
           }
         }
         if (force || current !== lastActiveIdxRef.current) {
@@ -218,7 +255,7 @@ export const PreviewPane = forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         container.removeEventListener('pointerdown', unlockScrollSpy)
         if (rafId !== null) cancelAnimationFrame(rafId)
       }
-    }, [trackActiveHeading, note.id, previewResult.html, previewRef])
+    }, [active, trackActiveHeading, note.id, previewResult.html, previewRef])
 
     return (
       <div

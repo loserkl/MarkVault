@@ -31,13 +31,14 @@ const readers = {
   lineHeight: choices(['1.6', '1.75', '1.9'] as const, '1.75'),
   paraSpacing: choices(['compact', 'standard', 'loose'] as const, 'standard'),
   nickname: text,
-  mainView: choices(['editor', 'home'] as const, 'editor'),
-  startupView: choices(['editor', 'home'] as const, 'editor'),
+  mainView: choices(['editor', 'home'] as const, 'home'),
+  startupView: choices(['editor', 'home'] as const, 'home'),
   listMode: choices(LIST_MODES, 'compact'),
   inspectorWidth: number(220, 420, 260),
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,
   recentNotes: strings,
+  recentPlugins: strings,
   recentCommands: strings,
   recentSlash: strings,
   tabOrder: strings,
@@ -123,7 +124,7 @@ export function usePref<K extends PrefKey>(key: K) {
   return [value, update] as const
 }
 
-export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash', id: string, limit: number) {
+export function rememberPrefItem(key: 'recentNotes' | 'recentCommands' | 'recentSlash' | 'recentPlugins', id: string, limit: number) {
   setPref(key, [id, ...getPref(key).filter((entry) => entry !== id)].slice(0, limit))
 }
 

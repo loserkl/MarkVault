@@ -186,7 +186,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
   noteId: string
   title: string
   disabled: boolean
-  inputRef: React.RefObject<HTMLInputElement | null>
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
   onChangeTitle: (value: string) => void
   onEnter: () => void
 }) {
@@ -248,14 +248,15 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
   }, [noteId, flushTitle])
 
   return (
-    <input
-      type="text"
+    <textarea
+      rows={1}
       ref={inputRef}
       aria-label="笔记标题"
       disabled={disabled}
       value={localTitle}
       onChange={(e) => {
-        const next = e.target.value
+        const next = e.target.value.replace(/[\r\n]+/g, ' ')
+        localTitleRef.current = next
         setLocalTitle(next)
         if (timerRef.current !== null) window.clearTimeout(timerRef.current)
         timerRef.current = window.setTimeout(() => {
@@ -274,7 +275,7 @@ const NoteTitleInput = React.memo(function NoteTitleInput({
         }
       }}
       placeholder="无标题笔记"
-      className="mv-document-title w-full bg-transparent placeholder:text-tertiary focus:outline-none select-text"
+      className="mv-document-title block w-full resize-none bg-transparent placeholder:text-tertiary focus:outline-none select-text"
     />
   )
 })
@@ -347,7 +348,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const [showFormatBar, setShowFormatBar] = usePref('formatBar')
   const [inspectorOpen, setInspectorOpen] = usePref('showInspector')
   const [inspectorTab] = usePref('inspectorTab')
-  const showOutline = inspectorOpen && inspectorTab === 'outline'
+  const showOutline = workspaceVisible && inspectorOpen && inspectorTab === 'outline'
   const [outlineEverOpened, setOutlineEverOpened] = useState(inspectorOpen)
   const [storedWidth, setOutlineWidth] = usePref('inspectorWidth')
   const [hasCustomWidth, setHasCustomWidth] = useState(
@@ -658,7 +659,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [isRichMode, note, onChangeContent]
   )
 
-  const titleRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLTextAreaElement>(null)
   const handledTitleFocus = useRef(0)
   const [richReadyVersion, setRichReadyVersion] = useState(0)
   const handleRichRef = useCallback((instance: RichEditorHandle | null) => {
@@ -668,7 +669,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   useLayoutEffect(() => {
     if (!titleFocusTrigger || handledTitleFocus.current === titleFocusTrigger) return
     const focusTitle = () => {
-      const input = titleRef.current ?? document.querySelector<HTMLInputElement>('.mv-document-title')
+      const input = titleRef.current ?? document.querySelector<HTMLTextAreaElement>('.mv-document-title')
       if (!input?.isConnected || input.disabled || !input.getClientRects().length) return false
       input.focus()
       input.select()
@@ -695,7 +696,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [focusTrigger, isRichMode, richReadyVersion])
 
   const headings = useMemo<TocHeading[]>(() => {
-    if (!note || !inspectorOpen || inspectorTab !== 'outline') return []
+    if (!note || !showOutline) return []
     if (viewMode === 'edit') {
       if (richHeadingsState.noteId === note.id) return richHeadingsState.items
       return extractHeadingsFromMarkdown(note.contentMd || '')
@@ -704,8 +705,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     return extractHeadingsFromMarkdown(note.contentMd || '')
   }, [
     note,
-    inspectorOpen,
-    inspectorTab,
+    showOutline,
     viewMode,
     richHeadingsState,
     previewHeadingsState
@@ -1635,6 +1635,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                 <PreviewPane
                   ref={previewPaneRef}
                   note={note}
+                  active={workspaceVisible}
                   isDark={isDark}
                   isSplit={viewMode === 'split'}
                   heading={viewMode === 'preview' ? documentHeading : undefined}

@@ -3,7 +3,7 @@ import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Mr. Tang
  */
-import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Tags,
   House,
@@ -61,7 +61,7 @@ import type { PaletteCommandItem } from './components/QuickSearchModal'
 import type { InsightsTab } from './components/VaultInsightsModal'
 import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
-import { getPref, setPref, usePref } from './utils/prefs'
+import { getPref, rememberPrefItem, setPref, usePref } from './utils/prefs'
 import { shortcut } from './data/shortcuts'
 import {
   useHotkeys,
@@ -160,6 +160,7 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
   const startupView = useRef(getPref('startupView'))
+  useLayoutEffect(() => setMainView(startupView.current), [setMainView])
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const [homeSidebarOpen, setHomeSidebarOpen] = useState(false)
   const homeActive = mainView === 'home'
@@ -204,6 +205,7 @@ export default function App() {
   const [insightsOpen, setInsightsOpen] = useState(false)
   const [insightsTab, setInsightsTab] = useState<InsightsTab>('heatmap')
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
+  const [pluginsLoaded, setPluginsLoaded] = useState(false)
   const pluginsRef = useRef<InstalledPluginRecord[]>(plugins)
   pluginsRef.current = plugins
   const [pluginCenterOpen, setPluginCenterOpen] = useState(false)
@@ -264,7 +266,7 @@ export default function App() {
   shortcutsOpenRef.current = shortcutsOpen
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
   const openTagManager = useCallback(() => setTagManagerOpen(true), [])
-  const [helpTab, setHelpTab] = useState<HelpTab>('quickstart')
+  const [helpTab, setHelpTab] = useState<HelpTab>('operations')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [conflictCopyId, setConflictCopyId] = useState<string | null>(null)
   const [importProgress, setImportProgress] = useState<ImportProgress | null>(null)
@@ -340,7 +342,7 @@ export default function App() {
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])
   const handleOpenHelp = useCallback(() => {
-    setHelpTab('shortcuts')
+    setHelpTab('operations')
     setHelpOpen(true)
   }, [])
 
@@ -398,6 +400,12 @@ export default function App() {
     },
     onOpenConflictCopy: handleOpenConflictCopy
   })
+
+  const handleHomeChanged = useCallback(async () => {
+    await refreshVaultLists()
+    await handleVaultReloaded()
+    clearWikiPreviewCache()
+  }, [handleVaultReloaded, refreshVaultLists])
 
   const selectNote = useCallback(async (id: string) => {
     const selected = await selectNoteInternal(id)
@@ -1362,22 +1370,42 @@ export default function App() {
     setPluginCenterOpen(true)
   }, [closeAllPluginModals])
 
-  // Load installed & built-in plugins from persistent main-process PluginStore & keep synced across standalone plugin windows
+  // Plugins are metadata-only here. Tool windows load their implementation when opened.
   useEffect(() => {
+    let generation = 0
     const loadPlugins = () => {
-      void window.api
-        ?.listPlugins?.()
-        .then((list) => {
-          if (Array.isArray(list)) setPlugins(list)
-        })
-        .catch(() => undefined)
+      const request = ++generation
+      void window.api.listPlugins().then(list => {
+        if (request === generation && Array.isArray(list)) setPlugins(list)
+      }).catch(() => undefined).finally(() => {
+        if (request === generation) setPluginsLoaded(true)
+      })
     }
+    const offPluginsChanged = window.api.onPluginsChanged(loadPlugins)
     loadPlugins()
-    const offPluginsChanged = window.api?.onPluginsChanged?.(loadPlugins)
     return () => {
-      offPluginsChanged?.()
+      generation++
+      offPluginsChanged()
     }
   }, [])
+
+  const handleLaunchPluginFromHome = useCallback((pluginId: string) => {
+    const plugin = pluginsRef.current.find(item => item.manifest.id === pluginId)
+    if (plugin && !plugin.enabled) {
+      toast({ kind: 'info', message: '该插件已停用，请在插件中心启用' })
+      return
+    }
+    void window.api.openPluginWindow(pluginId).then(opened => {
+      if (!opened) throw new Error('插件窗口未能打开')
+      if (pluginId !== '__plugin-center__') {
+        rememberPrefItem('recentPlugins', pluginId, 12)
+        if (pluginId !== 'builtin.screenshot-pin') localStorage.setItem('mv:lastToolPluginId', pluginId)
+      }
+    }).catch(error => toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
+  }, [toast])
+  const handleOpenStandalonePluginCenter = useCallback(() => {
+    handleLaunchPluginFromHome('__plugin-center__')
+  }, [handleLaunchPluginFromHome])
 
   const pinnedPlugins = useMemo(
     () => plugins.filter((p) => p.enabled && p.pinned),
@@ -1457,6 +1485,7 @@ export default function App() {
           })
           return
         }
+        if (rec || pluginId.startsWith('builtin.')) rememberPrefItem('recentPlugins', pluginId, 12)
         if (isWorkbenchPlugin(pluginId)) {
           rememberTool(pluginId)
           closeAllPluginModals(false)
@@ -2135,6 +2164,15 @@ export default function App() {
         run: handleOpenVaultInOs
       },
       {
+        id: 'help-guide',
+        category: '仓库与设置',
+        label: '打开操作指引',
+        description: '查找插件、保存结果、导入文档及使用桌面小工具',
+        keywords: 'help guide manual 帮助 指南 操作指引 快速上手',
+        icon: <BookOpen size={15} strokeWidth={1.75} />,
+        run: handleOpenHelp
+      },
+      {
         id: 'help-shortcuts',
         category: '仓库与设置',
         label: '快捷键速查',
@@ -2282,6 +2320,7 @@ export default function App() {
     setViewMode,
     handleSyncNow,
     handleOpenVaultInOs,
+    handleOpenHelp,
     focusMode,
     toggleFocusMode,
     handleOpenHome,
@@ -2426,8 +2465,7 @@ export default function App() {
         return
       }
       if (action === 'open-help') {
-        setHelpTab('quickstart')
-        setHelpOpen(true)
+        handleOpenHelp()
         return
       }
       if (action === 'install-plugin-file') {
@@ -2489,6 +2527,7 @@ export default function App() {
     handleImportAny,
     handleImportMdFolder,
     handleImportZipFolder,
+    handleOpenHelp,
     handleExportNote,
     setViewMode,
     toggleSidebar,
@@ -2686,14 +2725,19 @@ export default function App() {
     setScreenshotEditPayload(null)
   }, [])
 
-  // Subscribe to floating pin actions sent back to main window (insert into active note / open in workbench)
+  // The main editor receives Markdown from pinned screenshots and standalone tools.
   useEffect(() => {
     const offInsert = window.api.onScreenshotInsertMarkdown((md) => {
-      if (!activeNoteRef.current || activeNoteRef.current.isDeleted) {
-        toast({ kind: 'info', message: '请先打开一篇笔记后再插入截图' })
+      const note = activeNoteRef.current
+      if (!note || note.isDeleted) {
+        toast({ kind: 'info', message: '请先打开一篇笔记后再插入' })
         return
       }
-      handleInsertPluginOutputToNote(md, '已将屏幕贴图插入当前笔记')
+      if (note.lockedContentRedacted || (note.isLocked && !lockStatusRef.current.sessionUnlocked)) {
+        toast({ kind: 'info', message: '请先解锁当前笔记' })
+        return
+      }
+      handleInsertPluginOutputToNote(md, '已插入当前笔记')
     })
     const offEdit = window.api.onScreenshotEditInWorkbench((payload) => {
       closeAllPluginModals(false)
@@ -2772,11 +2816,46 @@ export default function App() {
 
   const isMac = appConfig.platform === 'darwin'
 
+  const helpGuide = (
+    <LazyPresence open={helpOpen}>
+      <Suspense fallback={null}>
+        <HelpGuideModal
+          open={helpOpen}
+          initialTab={helpTab}
+          isMac={isMac}
+          hasActiveNote={Boolean(
+            activeNote &&
+              !activeNote.isDeleted &&
+              !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
+          )}
+          onClose={() => setHelpOpen(false)}
+          onOpenPlugin={handleLaunchPluginFromHome}
+          onInsertExample={(snippet) => {
+            commitFocusedNodeViewDraft()
+            const curr = activeNoteRef.current
+            if (!curr || curr.isDeleted) return
+            if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
+              toast({ kind: 'info', message: '请先解锁当前笔记' })
+              return
+            }
+            handleChangeContent(`${curr.contentMd}${snippet}`)
+            toast({ kind: 'success', message: '已插入语法示例' })
+          }}
+        />
+      </Suspense>
+    </LazyPresence>
+  )
+
   if (!appConfig.currentVaultPath) {
     return (
       <Suspense fallback={<div className="h-full w-full bg-window" />}>
         <WelcomeScreen
           recentVaults={appConfig.recentVaults}
+          plugins={plugins}
+          pluginsLoading={!pluginsLoaded}
+          onOpenPlugin={handleLaunchPluginFromHome}
+          onOpenPluginCenter={handleOpenStandalonePluginCenter}
+          onOpenGuide={handleOpenHelp}
           isMac={isMac}
           onVaultOpened={async () => {
             runMemoryTrimHandlers()
@@ -2786,6 +2865,7 @@ export default function App() {
             setSelection({ type: 'all' })
           }}
         />
+        {helpGuide}
       </Suspense>
     )
   }
@@ -2820,15 +2900,12 @@ export default function App() {
             onOpenNote={handleSelectNoteCb} onNavigate={handleSelectNav} onManageTags={openTagManager}
             onOpenTemplates={handleOpenTemplates} onImportFiles={handleImportAnyCb} onToggleWidget={handleToggleWidget}
             onTasks={handleOpenTasks} onInsights={handleOpenInsightsDefault} onReminders={handleOpenDailyHub}
-            beforeWrite={flushPendingSave} onChanged={async () => {
-              await refreshVaultLists()
-              await handleVaultReloaded()
-              clearWikiPreviewCache()
-            }} onOpenAi={handleOpenAiPanel}
+            beforeWrite={flushPendingSave} onChanged={handleHomeChanged} onOpenAi={handleOpenAiPanel}
             plugins={plugins}
-            onOpenPlugin={handleOpenPlugin}
-            onOpenPluginCenter={handleOpenPluginCenter}
-            onInstallPluginFromFile={handleInstallPluginFromFileCb}
+            pluginsLoading={!pluginsLoaded}
+            onOpenPlugin={handleLaunchPluginFromHome}
+            onOpenPluginCenter={handleOpenStandalonePluginCenter}
+            onOpenGuide={handleOpenHelp}
             statusControls={statusControls} />
   ) : undefined
 
@@ -2860,6 +2937,7 @@ export default function App() {
       }}
       onDrop={(e) => void handleGlobalDrop(e)}
       data-focus={focusMode}
+      data-home={homeActive}
       className="mv-workspace h-full w-full flex flex-col relative overflow-hidden"
     >
       <div className="mv-workspace-body flex flex-1 min-h-0 min-w-0 relative overflow-hidden">
@@ -3197,32 +3275,7 @@ export default function App() {
           />
         </Suspense>
       </LazyPresence>
-      <LazyPresence open={helpOpen}>
-        <Suspense fallback={null}>
-          <HelpGuideModal
-            open={helpOpen}
-            initialTab={helpTab}
-            isMac={isMac}
-            hasActiveNote={Boolean(
-              activeNote &&
-                !activeNote.isDeleted &&
-                !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
-            )}
-            onClose={() => setHelpOpen(false)}
-            onInsertExample={(snippet) => {
-              commitFocusedNodeViewDraft()
-              const curr = activeNoteRef.current
-              if (!curr || curr.isDeleted) return
-              if (curr.isLocked && (curr.lockedContentRedacted || !lockStatusRef.current.sessionUnlocked)) {
-                toast({ kind: 'info', message: '请先解锁当前笔记' })
-                return
-              }
-              handleChangeContent(`${curr.contentMd}${snippet}`)
-              toast({ kind: 'success', message: '已插入语法示例' })
-            }}
-          />
-        </Suspense>
-      </LazyPresence>
+      {helpGuide}
 
       <LazyPresence open={historyOpen}>
         <Suspense fallback={null}>

@@ -117,6 +117,6 @@ export async function recognizeWorkbenchImage(
     const data = JSON.parse(stdout)
     return formatOcrRegions(Array.isArray(data) ? data : [])
   } finally {
-    await fs.rm(dir, { recursive: true, force: true }).catch(() => undefined)
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined)
   }
 }

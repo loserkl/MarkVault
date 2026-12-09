@@ -1,4 +1,5 @@
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import { rememberPrefItem } from '../utils/prefs'
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
@@ -394,6 +395,10 @@ export const StandalonePluginHost: React.FC = () => {
     () => plugins.find((p) => p.manifest.id === activeId) ?? null,
     [plugins, activeId]
   )
+
+  useEffect(() => {
+    if (pluginActive && activeCustomRecord?.enabled) rememberPrefItem('recentPlugins', activeId, 12)
+  }, [pluginActive, activeId, activeCustomRecord?.enabled])
 
   const renderActivePlugin = (): React.ReactNode => {
     if (activeId === '__warm-standby__') {

@@ -40,7 +40,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [draft, setDraft] = useState('')
   const inFlight = useRef(false)
   const engine = useRef(0)
-  const last = useRef<ClipboardWorkbenchItem | null>(null)
+  const lastFingerprint = useRef<string | undefined>(undefined)
   const selected = items.find(item => item.id === chosen)
   const persistFavorites = (next: Entry[]) => {
     try {
@@ -54,14 +54,13 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     const request = engine.current
     inFlight.current = true
     try {
-      const next = await window.api.readWorkbenchClipboard()
+      const next = await window.api.readWorkbenchClipboard(false, manual ? undefined : lastFingerprint.current)
       if (request !== engine.current) return
       if (!next) {
         if (manual) setError('剪贴板没有可读取的文本或图片')
         return
       }
-      if (!manual && last.current?.kind === next.kind && last.current.value === next.value) return
-      last.current = next
+      lastFingerprint.current = next.fingerprint
       const entry: Entry = { ...next, id: crypto.randomUUID(), savedAt: Date.now(), favorite: false }
       setItems(old => {
         const existing = old.find(item => item.kind === entry.kind && item.value === entry.value)
@@ -101,7 +100,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       document.removeEventListener('visibilitychange', sync)
     }
   }, [capture, recording])
-  useEffect(() => () => { engine.current++; last.current = null }, [])
+  useEffect(() => () => { engine.current++; lastFingerprint.current = undefined }, [])
   const visible = useMemo(() => {
     const keyword = query.trim().toLowerCase()
     return items.filter(item => (!onlyFavorites || item.favorite) &&

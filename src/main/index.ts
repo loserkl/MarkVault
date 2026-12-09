@@ -8,6 +8,7 @@ import path from 'path'
 import v8 from 'v8'
 import vm from 'vm'
 import { execFile } from 'child_process'
+import { createHash } from 'node:crypto'
 import {
   app,
   BrowserWindow,
@@ -936,7 +937,10 @@ function prewarmStandalonePluginStandby(): void {
 
 function openStandalonePluginWindow(
   rawPluginId: string,
-  options?: { editPayload?: { pinId?: string; dataUrl: string; width: number; height: number } }
+  options?: {
+    editPayload?: { pinId?: string; dataUrl: string; width: number; height: number }
+    fromWorkspace?: boolean
+  }
 ): boolean {
   if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
     void screenshotService?.triggerGlobalCapture()
@@ -944,7 +948,7 @@ function openStandalonePluginWindow(
   }
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
-  const openedFromBackground = !isMainWorkspaceForeground()
+  const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
 
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && !existing.win.isDestroyed()) {
@@ -4562,19 +4566,26 @@ function registerIpcHandlers(): void {
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)
   })
-  handle('workbench:read-clipboard', async (e, imageOnly = false): Promise<ClipboardWorkbenchItem | null> => {
+  handle('workbench:read-clipboard', async (e, imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => {
     requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.ocr-tool', 'builtin.qr-tool'])
     if (!imageOnly) {
       const text = await clipboard.readText()
-      if (text && text.length <= 250_000) return { kind: 'text', value: text }
+      if (text && text.length <= 250_000) {
+        const fingerprint = createHash('sha256').update('text').update(text).digest('hex')
+        return fingerprint === previousFingerprint ? null : { kind: 'text', value: text, fingerprint }
+      }
     }
     let image: Electron.NativeImage | undefined
+    let fingerprint: string | undefined
     for (const item of await clipboard.read()) {
       const type = item.types.find((value) => value === 'image/png') ?? item.types.find((value) => value.startsWith('image/'))
       if (!type) continue
       const blob = await item.getType(type)
       if (!(blob instanceof Blob) || blob.size > 25 * 1024 * 1024) continue
-      image = nativeImage.createFromBuffer(Buffer.from(await blob.arrayBuffer()))
+      const raw = Buffer.from(await blob.arrayBuffer())
+      fingerprint = createHash('sha256').update('image').update(raw).digest('hex')
+      if (fingerprint === previousFingerprint) return null
+      image = nativeImage.createFromBuffer(raw)
       if (!image.isEmpty()) break
     }
     if (!image || image.isEmpty()) return null
@@ -4591,7 +4602,7 @@ function registerIpcHandlers(): void {
       data = image.resize({ width: Math.max(1, Math.round(dimensions.width * scale)), height: Math.max(1, Math.round(dimensions.height * scale)) }).toPNG()
     }
     if (data.length > (imageOnly ? 10 * 1024 * 1024 : 1_300_000)) return null
-    return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64') }
+    return { kind: 'image', value: 'data:image/png;base64,' + data.toString('base64'), fingerprint }
   })
   handle('workbench:write-image', async (e, dataUrl: string) => {
     requireWorkbench(e.sender, ['builtin.clipboard-history', 'builtin.qr-tool'])
@@ -4601,7 +4612,14 @@ function registerIpcHandlers(): void {
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' }) })])
     return true
   })
-  handle('plugin-window:open', (_e, pluginId: string) => openStandalonePluginWindow(pluginId))
+  handle('plugin-window:open', (e, pluginId: string) => {
+    const workspace = mainWindow
+    const fromWorkspace = Boolean(
+      workspace && !workspace.isDestroyed() && workspace.webContents === e.sender &&
+      workspace.isVisible() && !workspace.isMinimized()
+    )
+    return openStandalonePluginWindow(pluginId, { fromWorkspace })
+  })
   handle('plugin-window:set-pinned', (e, pinned: boolean) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.win.isDestroyed()) return false

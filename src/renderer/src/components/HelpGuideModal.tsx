@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useState } from 'react'
+import React, { useId, useLayoutEffect, useState } from 'react'
 import {
   BookOpen,
   Code2,
@@ -7,12 +7,19 @@ import {
   PlusCircle,
   FolderOpen,
   Upload,
-  GitBranch
+  GitBranch,
+  Puzzle,
+  Clipboard,
+  NotebookPen,
+  Timer,
+  Activity,
+  Palette
 } from 'lucide-react'
+import { shortcut } from '../data/shortcuts'
 import { ShortcutList } from './ShortcutSheet'
-import { Button, formatShortcut, SegmentedControl, Sheet } from '../ui'
+import { Button, formatShortcut, Kbd, SegmentedControl, Sheet } from '../ui'
 
-export type HelpTab = 'quickstart' | 'syntax' | 'shortcuts' | 'safety'
+export type HelpTab = 'operations' | 'quickstart' | 'syntax' | 'shortcuts' | 'safety'
 
 interface HelpGuideModalProps {
   open: boolean
@@ -21,6 +28,7 @@ interface HelpGuideModalProps {
   hasActiveNote: boolean
   onClose: () => void
   onInsertExample: (snippet: string) => void
+  onOpenPlugin?: (id: string) => void
 }
 
 const SYNTAX_EXAMPLES = [
@@ -86,9 +94,16 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   isMac,
   hasActiveNote,
   onClose,
-  onInsertExample
+  onInsertExample,
+  onOpenPlugin
 }) => {
   const [tab, setTab] = useState<HelpTab>(initialTab)
+  const panelId = useId()
+
+  const selectTabFromPanel = (nextTab: HelpTab) => {
+    setTab(nextTab)
+    document.getElementById(`${panelId}-${nextTab}`)?.focus()
+  }
 
   useLayoutEffect(() => {
     if (open) setTab(initialTab)
@@ -103,11 +118,14 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       heightClass="h-[620px] max-h-[86vh]"
       onClose={onClose}
     >
-      <div className="px-5 py-3 bg-sidebar border-b border-separator flex items-center">
+      <div className="px-5 py-3 bg-sidebar border-b border-separator flex items-center overflow-x-auto mv-thin-scroll">
         <SegmentedControl<HelpTab>
+          label="帮助分类"
+          panelId={panelId}
           value={tab}
           onChange={setTab}
           options={[
+            { value: 'operations', label: '操作指引' },
             { value: 'quickstart', label: '快速上手' },
             { value: 'syntax', label: 'Markdown 语法' },
             { value: 'shortcuts', label: '快捷键' },
@@ -116,9 +134,20 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
         />
       </div>
 
-      <div className="flex-1 overflow-y-auto p-5 text-footnote leading-relaxed bg-window">
+      <div key={tab} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} tabIndex={0}
+        className="mv-keyboard-focus flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 text-footnote leading-relaxed bg-window mv-thin-scroll">
+        {tab === 'operations' && (
+          <OperationGuide isMac={isMac} onSelectTab={selectTabFromPanel} onOpenExample={onOpenPlugin ? () => {
+            onClose()
+            onOpenPlugin('builtin.json-workbench')
+          } : undefined} />
+        )}
         {tab === 'quickstart' && (
           <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-body font-semibold text-primary">快速上手</h2>
+              <Button size="sm" onClick={() => selectTabFromPanel('operations')}>查看操作指引</Button>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <GuideCard
                 icon={<FolderOpen className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
@@ -222,3 +251,81 @@ const GuideCard: React.FC<{ icon: React.ReactNode; title: string; desc: string }
     <p className="text-footnote text-secondary leading-relaxed">{desc}</p>
   </div>
 )
+
+function OperationGuide({ isMac, onSelectTab, onOpenExample }: {
+  isMac: boolean
+  onSelectTab: (tab: HelpTab) => void
+  onOpenExample?: () => void
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-1">
+        <h2 className="text-title font-semibold text-primary">从首页开始</h2>
+        <p className="text-secondary">打开 MarkVault 后先用插件处理内容，需要整理笔记时再打开本地仓库。</p>
+        {onOpenExample && <Button variant="primary" size="sm" className="mt-2" onClick={onOpenExample}>打开 JSON 工具</Button>}
+      </div>
+
+      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="查找并打开插件"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看快捷键</Button>}>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>打开首页的「插件工作台」。首次使用时，即使尚未打开仓库，也可以打开 JSON 工具、SQL 工作台、数据转换等插件。</li>
+          <li>按「全部、常用、开发、数据、文本、效率」筛选，或搜索插件名称、简称与功能。输入搜索词后按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，也可按 <Kbd keys="↓" isMac={isMac} /> 进入结果，用方向键选择，再按回车打开。<Kbd keys="Esc" isMac={isMac} /> 返回搜索框或清除搜索词。</li>
+          <li>在「插件中心」启用停用的工具并固定常用插件。固定和最近用过的工具会出现在「常用」。</li>
+          <li>在 JSON 工具的源码编辑区按 <Kbd keys="Mod+F" isMac={isMac} /> 查找并高亮文本，也可在「节点搜索」中查找键、值或 <code>$.路径</code>。搜索时按 <Kbd keys="Enter" isMac={isMac} /> 定位下一处，按 <Kbd keys="Shift+Enter" isMac={isMac} /> 返回上一处。</li>
+        </ol>
+      </GuideSection>
+
+      <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="处理与保存插件结果">
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>例如搜索并打开「万能数据转换」，粘贴 JSON，选择输出 CSV，再点「转换」。</li>
+          <li>需要修改时直接编辑结果，然后「复制结果」或使用工具提供的下载按钮。没有仓库时也可以使用这些操作。</li>
+          <li>打开仓库后可「另存笔记」。选中一篇可编辑笔记后，还可以「插入当前笔记」。用标题栏的工具按钮或「更多插件」切换工具。</li>
+        </ol>
+      </GuideSection>
+
+      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="创建仓库、写笔记与导入资料"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('syntax')}>查看 Markdown 示例</Button>}>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>点「创建或打开本地仓库」，选择一个文件夹。已有远程仓库时可用「从 Git 仓库恢复」。</li>
+          <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记。编辑器顶部可切换「写作」「源码」「阅读」。按 <Kbd keys={shortcut('search')} isMac={isMac} /> 搜索已存笔记或执行命令。</li>
+          <li>在侧栏选择「辅助功能 → 导入文件夹…」，也可把文件夹拖入笔记工作区。可识别 Markdown、Word（.docx）、PDF、Excel、HTML、TXT 和 JSON 等文档，保留原目录层级并自动跳过无关文件。</li>
+        </ol>
+      </GuideSection>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <GuideSection icon={<Timer size={16} strokeWidth={1.75} />} title="桌面小工具">
+          <p>从首页「桌面小工具」或系统托盘打开。在小工具中处理待办、记闪念或开始专注计时。关闭小工具窗口后，进行中的计时会继续。</p>
+        </GuideSection>
+        <GuideSection icon={<Activity size={16} strokeWidth={1.75} />} title="查看与释放内存">
+          <p>在「设置 → 数据与备份」查看内存读数和回收策略。需要手动清理时，从命令面板搜索「释放内存」，也可在系统托盘右键菜单中执行。</p>
+        </GuideSection>
+      </div>
+
+      <GuideSection icon={<Palette size={16} strokeWidth={1.75} />} title="设置工作区外观"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('safety')}>查看同步与备份</Button>}>
+        <p>在「设置 → 外观」选择浅色、深色、纯黑白或跟随系统。如果希望启动时回到最近的笔记，在设置中更改「启动时打开」。</p>
+      </GuideSection>
+      {!isMac && <p className="border-t border-separator px-1 pt-3 text-caption text-secondary">Windows 上，从开始菜单打开已安装的 MarkVault。导入旧版 .doc 需要 Microsoft Word 或 LibreOffice。OCR 缺少目标语言时，可在 Windows 的「时间和语言」设置中添加语言包。</p>}
+    </div>
+  )
+}
+
+function GuideSection({ icon, title, action, children }: {
+  icon: React.ReactNode
+  title: string
+  action?: React.ReactNode
+  children: React.ReactNode
+}) {
+  return (
+    <section className="rounded-lg border border-separator bg-list p-3.5 sm:p-4">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2 text-body font-semibold text-primary">
+          <span aria-hidden="true" className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-accent-soft text-accent">{icon}</span>
+          {title}
+        </h3>
+        {action}
+      </div>
+      <div className="text-secondary">{children}</div>
+    </section>
+  )
+}

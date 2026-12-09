@@ -471,7 +471,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       formatRowH: 0
     })
     const outlineUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-    const rebuildHeadingOffsetCacheRef = useRef<() => void>(() => undefined)
+    const rebuildHeadingOffsetCacheRef = useRef<(positions?: number[]) => void>(() => undefined)
     const syncingExternalRef = useRef<boolean>(false)
     const hasPendingSerializeRef = useRef<boolean>(false)
     const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -873,14 +873,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           outlineUpdateTimerRef.current = setTimeout(() => {
             outlineUpdateTimerRef.current = null
             if (ed.isDestroyed || !trackActiveHeadingRef.current || !onHeadingsChangeRef.current) return
-            const { headings } = collectLiveDocHeadings(ed.state.doc)
+            const { headings, positions } = collectLiveDocHeadings(ed.state.doc)
             const noteId = loadedNoteIdRef.current
             const prev = lastEmittedHeadingsRef.current
             if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
               lastEmittedHeadingsRef.current = { noteId, items: headings }
               onHeadingsChangeRef.current(noteId, headings)
             }
-            rebuildHeadingOffsetCacheRef.current()
+            rebuildHeadingOffsetCacheRef.current(positions)
           }, 160)
         }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
@@ -1336,11 +1336,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
     }, [editor, note.id, note.contentMd, note.revision, note.isDeleted])
 
-    const resolveHeadingDomElements = useCallback((): HTMLElement[] => {
+    const resolveHeadingDomElements = useCallback((providedPositions?: number[]): HTMLElement[] => {
       const ed = editorRef.current
       const view = getMountedEditorView(ed)
       if (!ed || !view) return []
-      const { positions } = collectLiveDocHeadings(ed.state.doc)
+      const positions = providedPositions ?? collectLiveDocHeadings(ed.state.doc).positions
       const els: HTMLElement[] = []
       for (const pos of positions) {
         const dom = view.nodeDOM(pos)
@@ -1356,13 +1356,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       ).filter((el) => Boolean(el.textContent?.trim()))
     }, [])
 
-    const rebuildHeadingOffsetCache = useCallback(() => {
+    const rebuildHeadingOffsetCache = useCallback((positions?: number[]) => {
       const wrapEl = editorWrapRef.current
       if (!wrapEl) {
         cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
         return
       }
-      const allHeadings = resolveHeadingDomElements()
+      const allHeadings = resolveHeadingDomElements(positions)
       if (allHeadings.length === 0) {
         cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
         return
@@ -1422,8 +1422,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const ed = editorRef.current
         const wrapEl = editorWrapRef.current
         if (!ed || ed.isDestroyed || !wrapEl) return
+        let positions: number[] | undefined
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
-          const { headings } = collectLiveDocHeadings(ed.state.doc)
+          const outline = collectLiveDocHeadings(ed.state.doc)
+          const { headings } = outline
+          positions = outline.positions
           const noteId = loadedNoteIdRef.current
           const prev = lastEmittedHeadingsRef.current
           if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
@@ -1431,7 +1434,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onHeadingsChangeRef.current(noteId, headings)
           }
         }
-        rebuildHeadingOffsetCache()
+        rebuildHeadingOffsetCache(positions)
         updateActiveHeadingFromScroll(forceActiveSync)
       },
       [rebuildHeadingOffsetCache, updateActiveHeadingFromScroll]
@@ -1439,20 +1442,42 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     // Immediately sync live headings & active section when Outline opens, note switches, or viewport resizes
     useEffect(() => {
-      if (!trackActiveHeading || !editor || editor.isDestroyed) return
+      if (!trackActiveHeading || !editor || editor.isDestroyed) {
+        if (outlineUpdateTimerRef.current) {
+          clearTimeout(outlineUpdateTimerRef.current)
+          outlineUpdateTimerRef.current = null
+        }
+        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        return
+      }
       const wrapEl = editorWrapRef.current
       const raf = requestAnimationFrame(() => {
         syncLiveOutlineAndActiveHeading(true)
       })
+      let layoutTimer: number | null = null
       const ro = wrapEl
         ? new ResizeObserver(() => {
-            rebuildHeadingOffsetCache()
-            updateActiveHeadingFromScroll(false)
+            if (layoutTimer !== null) window.clearTimeout(layoutTimer)
+            // A pending edit refresh already updates offsets; coalesce rapid layout changes.
+            if (outlineUpdateTimerRef.current) {
+              layoutTimer = null
+              return
+            }
+            layoutTimer = window.setTimeout(() => {
+              layoutTimer = null
+              rebuildHeadingOffsetCache()
+              updateActiveHeadingFromScroll(false)
+            }, 80)
           })
         : null
-      if (wrapEl && ro) ro.observe(wrapEl)
+      if (wrapEl && ro) {
+        ro.observe(wrapEl)
+        const content = getMountedEditorView(editor)?.dom
+        if (content) ro.observe(content)
+      }
       return () => {
         cancelAnimationFrame(raf)
+        if (layoutTimer !== null) window.clearTimeout(layoutTimer)
         ro?.disconnect()
       }
     }, [trackActiveHeading, editor, note.id, syncLiveOutlineAndActiveHeading, rebuildHeadingOffsetCache, updateActiveHeadingFromScroll])

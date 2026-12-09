@@ -42,3 +42,16 @@ it('stores independent note goals and bounds recent history', () => {
   rememberPrefItem('recentNotes', 'c', 2)
   expect(getPref('recentNotes')).toEqual(['c', 'a'])
 })
+
+it('opens the plugin-first homepage by default while preserving an explicit editor startup choice', () => {
+  installStorage()
+  expect(getPref('startupView')).toBe('home')
+  expect(getPref('mainView')).toBe('home')
+  expect(getPref('recentPlugins')).toEqual([])
+  rememberPrefItem('recentPlugins', 'builtin.api-client', 2)
+  rememberPrefItem('recentPlugins', 'builtin.log-analyzer', 2)
+  rememberPrefItem('recentPlugins', 'builtin.api-client', 2)
+  expect(getPref('recentPlugins')).toEqual(['builtin.api-client', 'builtin.log-analyzer'])
+  setPref('startupView', 'editor')
+  expect(getPref('startupView')).toBe('editor')
+})

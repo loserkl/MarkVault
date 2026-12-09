@@ -13,6 +13,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(EXAMPLES.flow)
   const [example, setExample] = useState<keyof typeof EXAMPLES>('flow')
   const [svg, setSvg] = useState('')
+  const [renderedSource, setRenderedSource] = useState('')
   const [preview, setPreview] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -35,8 +36,8 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       setBusy(false)
       return
     }
+    setBusy(true)
     const timer = window.setTimeout(() => {
-      setBusy(true)
       setError('')
       queue.current = queue.current.catch(() => undefined).then(async () => {
         if (seq.current !== request) return
@@ -45,6 +46,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
           const result = await renderMermaidSvg(source, dark)
           if (seq.current !== request) return
           setSvg(result.svg ?? '')
+          setRenderedSource(source)
           setError(result.error ?? '')
         } catch (err) { if (seq.current === request) { setSvg(''); setError(String(err)) } }
         finally { if (seq.current === request) setBusy(false) }
@@ -83,8 +85,8 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
   }
 
   return <WorkbenchLayout {...tool} title="流程图工具" actions={<>
-    <Button disabled={!svg || busy} onClick={() => downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')}>导出 SVG</Button>
-    <Button disabled={!svg || busy} onClick={() => void exportPng()}>导出 PNG</Button>
+    <Button disabled={!svg || busy || renderedSource !== source} onClick={() => downloadLocalFile(new Blob([svg], { type: 'image/svg+xml' }), 'MarkVault-Diagram.svg')}>导出 SVG</Button>
+    <Button disabled={!svg || busy || renderedSource !== source} onClick={() => void exportPng()}>导出 PNG</Button>
     <TextResultActions text={source.trim() ? markdown : ''} title="Mermaid 流程图" tool={tool} />
   </>}>
     <div className="flex items-center gap-2 flex-wrap">
@@ -98,12 +100,12 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-3 min-h-0 flex-1">
       <section className="min-w-0 flex flex-col gap-2">
         <h3 className="text-body font-medium">Mermaid 源码</h3>
-        <textarea aria-label="Mermaid 源码" rows={16} className={workbenchEditorClass} value={source} onChange={e => { setSource(e.target.value); if (!auto) setManualRevision(0) }} spellCheck={false} />
+        <textarea aria-label="Mermaid 源码" rows={16} maxLength={40_000} className={workbenchEditorClass} value={source} onChange={e => { setSource(e.target.value); if (!auto) setManualRevision(0) }} spellCheck={false} />
       </section>
       <section className="min-w-0 flex flex-col gap-2">
         <h3 className="text-body font-medium">图表预览</h3>
         <div className="flex-1 rounded-lg border border-separator bg-window overflow-auto min-h-48 max-h-[55vh] p-4 flex items-start justify-center">
-          {preview ? <img src={preview} alt="Mermaid 图表预览" className="max-w-full object-contain" /> : <p className="text-caption text-secondary py-12">图表生成后显示于此</p>}
+          {preview ? <img src={preview} alt="Mermaid 图表预览" className="max-w-full max-h-[48vh] w-auto h-auto object-contain" /> : <p className="text-caption text-secondary py-12">图表生成后显示于此</p>}
         </div>
       </section>
     </div>

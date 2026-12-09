@@ -7,8 +7,8 @@ import {
   stringifyData, TEXT_LIMIT, type DataFormat
 } from '../../utils/workbenchData'
 import {
-  compareDataRows, CRON_FIELDS, filterLog, formatSqlSafely, generateSql, nextCronRuns, parseLog, substituteSqlParameters,
-  type CronDialect, type DataComparisonRow, type LogLevel, type LogLine, type SqlDialect, type SqlOperation
+  compareDataRows, CRON_FIELDS, filterLog, formatSqlSafely, generateSql, LOG_FILE_LIMIT, nextCronRuns, parseLog, scanLogFile, substituteSqlParameters,
+  type CronDialect, type DataComparisonRow, type LogLevel, type LogLine, type SqlDialect, type SqlOperation, type StreamLogResult
 } from '../../utils/workbenchAnalysis'
 
 const dataAccept = '.json,.xml,.yaml,.yml,.csv,.tsv,.xlsx,.xls'
@@ -39,7 +39,8 @@ function useOperation() {
       if (request === generation.current) setBusy(false)
     }
   }
-  return { busy, error, setError, run }
+  const cancel = () => { generation.current++; setBusy(false); setError('') }
+  return { busy, error, setError, run, cancel }
 }
 
 function ErrorNotice({ message }: { message: string }) {
@@ -198,45 +199,102 @@ function Pagination({ page, count, onPage }: { page: number; count: number; onPa
 function LogWorkbench(tool: WorkbenchToolProps) {
   const [text, setText] = useState('2026-12-09 09:00:00 INFO service started\n2026-12-09 09:02:00 WARN retrying task\n2026-12-09 09:03:00 ERROR java.lang.IllegalStateException: task failed\n    at demo.Service.run(Service.java:42)\n2026-12-09 09:04:00 INFO service recovered')
   const [lines, setLines] = useState<LogLine[]>([])
+  const [file, setFile] = useState<File | null>(null)
+  const [streamed, setStreamed] = useState<StreamLogResult | null>(null)
+  const [progress, setProgress] = useState(0)
+  const [filtersDirty, setFiltersDirty] = useState(false)
+  const scanController = useRef<AbortController | null>(null)
   const [query, setQuery] = useState('')
   const [level, setLevel] = useState<LogLevel | 'ALL'>('ALL')
   const [exceptionOnly, setExceptionOnly] = useState(false)
   const [result, setResult] = useState('')
   const [page, setPage] = useState(0)
   const work = useOperation()
+  useEffect(() => () => scanController.current?.abort(), [])
   const deferredQuery = useDeferredValue(query)
   const filtered = useMemo(() => filterLog(lines, level, deferredQuery, exceptionOnly), [lines, level, deferredQuery, exceptionOnly])
-  const counts = useMemo(() => lines.reduce((stats, line) => { stats[line.level] = (stats[line.level] ?? 0) + 1; return stats }, {} as Partial<Record<LogLevel, number>>), [lines])
-  const safePage = Math.min(page, Math.max(Math.ceil(filtered.length / PAGE_SIZE) - 1, 0))
+  const localCounts = useMemo(() => lines.reduce((stats, line) => { stats[line.level] = (stats[line.level] ?? 0) + 1; return stats }, {} as Partial<Record<LogLevel, number>>), [lines])
+  const counts = file ? streamed?.counts ?? {} : localCounts
+  const matched = file ? streamed?.matched ?? 0 : filtered.length
+  const total = file ? streamed?.total ?? 0 : lines.length
+  const safePage = Math.min(file ? streamed?.page ?? 0 : page, Math.max(Math.ceil(matched / PAGE_SIZE) - 1, 0))
+  const displayed = file ? streamed?.rows ?? [] : filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE)
   const levels: (LogLevel | 'ALL')[] = ['ALL', 'ERROR', 'WARN', 'INFO', 'DEBUG', 'TRACE', 'OTHER']
   const changeInput = (value: string) => { setText(value); setLines([]); setResult(''); setPage(0) }
+  const stopScan = () => { scanController.current?.abort(); scanController.current = null; work.cancel() }
+  const scan = (targetFile: File, targetPage = 0) => {
+    scanController.current?.abort()
+    const controller = new AbortController()
+    scanController.current = controller
+    setProgress(0)
+    void work.run(() => scanLogFile(targetFile, {
+      level, query, exceptionsOnly: exceptionOnly, page: targetPage, pageSize: PAGE_SIZE, signal: controller.signal,
+      onProgress: (percent) => { if (!controller.signal.aborted) setProgress(percent) }
+    }), (data) => {
+      if (scanController.current === controller) scanController.current = null
+      setStreamed(data)
+      setFiltersDirty(false)
+    })
+  }
+  const chooseFile = (selected: File) => {
+    if (selected.size > LOG_FILE_LIMIT) { work.setError('日志文件超过 200 MiB 上限，请分段分析'); return }
+    setFile(selected)
+    setLines([])
+    setStreamed(null)
+    setResult('')
+    setFiltersDirty(false)
+    scan(selected)
+  }
+  const changeFilter = () => {
+    setPage(0)
+    setResult('')
+    if (file) { stopScan(); setFiltersDirty(true) }
+  }
+  const picker = <FilePicker accept=".log,.txt,.jsonl" onPick={chooseFile} />
+  const extract = () => {
+    if (file && streamed) {
+      setResult(streamed.output)
+      if (streamed.truncated) tool.onToast('结果超过 2 MiB，仅保留前 2 Mi 字符。可缩小筛选条件。', 'info')
+    } else setResult(filtered.map((line) => line.text).join('\n'))
+  }
   return <WorkbenchLayout {...tool} title="日志分析" actions={<OutputActions text={result} title="日志分析结果" tool={tool} downloadName="filtered.log" />}>
-    <Editor label="源日志" value={text} onChange={changeInput} rows={6} placeholder="粘贴日志或选择 .log / .txt 文件" extra={<>
-      <FilePicker accept=".log,.txt,.jsonl" disabled={work.busy} onPick={(file) => void work.run(async () => {
-        if (file.size > TEXT_LIMIT) throw new Error('日志文件超过 2 MiB 上限，请分段分析')
-        return checkText(await file.text())
-      }, changeInput)} />
+    {file ? <div className="rounded-md border border-separator p-3 bg-window space-y-2">
+      <div className="flex items-center justify-between gap-2 text-footnote flex-wrap">
+        <div className="min-w-0 grow"><p className="font-semibold text-primary truncate" title={file.name}>{file.name}</p><p className="text-tertiary mt-1">{(file.size / (1024 * 1024)).toFixed(2)} MiB · 流式读取，上限 200 MiB</p></div>
+        {picker}
+        <Button onClick={() => { stopScan(); setFile(null); setStreamed(null); setResult(''); setFiltersDirty(false) }}>改为粘贴</Button>
+        <Button variant="primary" disabled={work.busy} onClick={() => { if (filtersDirty) setResult(''); scan(file) }}>{filtersDirty ? '应用筛选' : '重新分析'}</Button>
+        {work.busy && <Button variant="plain" onClick={stopScan}>取消</Button>}
+      </div>
+      {work.busy && <div role="progressbar" aria-label="读取日志进度" aria-valuenow={progress} aria-valuemin={0} aria-valuemax={100} className="flex items-center gap-2 text-caption text-secondary"><div className="grow h-1.5 rounded-full bg-subtle overflow-hidden"><div className="h-full bg-accent" style={{ width: `${progress}%` }} /></div><span>{progress}%</span></div>}
+      {filtersDirty && <p className="text-caption text-warning">筛选条件已修改，点击应用筛选后重新读取文件。</p>}
+    </div> : <Editor label="源日志" value={text} onChange={changeInput} rows={6} placeholder="粘贴日志或选择 .log / .txt 文件" extra={<>
+      {picker}
       <Button variant="primary" loading={work.busy} icon={<RefreshCw size={14} />} onClick={() => void work.run(() => parseLog(text), (loaded) => { setLines(loaded); setPage(0); setResult('') })}>解析日志</Button>
-    </>} />
+    </>} />}
     <ErrorNotice message={work.error} />
     <div className="flex items-center flex-wrap gap-2">
-      <SearchField aria-label="搜索日志内容" value={query} placeholder="关键词搜索" onValueChange={(value) => { setQuery(value); setPage(0) }} />
-      <Select ariaLabel="日志级别" controlSize="sm" value={level} onChange={(event) => { setLevel(event.target.value as typeof level); setPage(0) }}>
+      <SearchField aria-label="搜索日志内容" maxLength={512} value={query} placeholder="关键词搜索" onValueChange={(value) => { setQuery(value); changeFilter() }} />
+      <Select ariaLabel="日志级别" controlSize="sm" value={level} onChange={(event) => { setLevel(event.target.value as typeof level); changeFilter() }}>
         {levels.map((item) => <option key={item} value={item}>{item === 'ALL' ? '全部级别' : `${item} (${counts[item] ?? 0})`}</option>)}
       </Select>
-      <label className="flex items-center gap-1.5 text-footnote text-secondary"><Checkbox checked={exceptionOnly} onChange={(event) => { setExceptionOnly(event.target.checked); setPage(0) }} />仅异常与堆栈</label>
-      <Button className="ml-auto" disabled={!filtered.length} onClick={() => setResult(filtered.map((line) => line.text).join('\n'))}>提取筛选结果</Button>
+      <label className="flex items-center gap-1.5 text-footnote text-secondary"><Checkbox checked={exceptionOnly} onChange={(event) => { setExceptionOnly(event.target.checked); changeFilter() }} />仅异常与堆栈</label>
+      <Button className="ml-auto" disabled={!matched || filtersDirty || work.busy} onClick={extract}>提取筛选结果</Button>
     </div>
     <div className="rounded-md border border-separator bg-window overflow-hidden">
-      <div className="p-2 border-b border-separator flex items-center justify-between gap-2 text-footnote text-secondary"><span>{lines.length} 行 · ERROR {counts.ERROR ?? 0} · WARN {counts.WARN ?? 0}</span><Pagination page={safePage} count={filtered.length} onPage={setPage} /></div>
+      <div className="p-2 border-b border-separator flex flex-wrap items-center justify-between gap-2 text-footnote text-secondary"><span>{total.toLocaleString()} 行 · ERROR {counts.ERROR ?? 0} · WARN {counts.WARN ?? 0}</span>
+        <div className={work.busy || filtersDirty ? 'pointer-events-none opacity-40' : ''}><Pagination page={safePage} count={matched} onPage={(next) => file ? scan(file, next) : setPage(next)} /></div>
+      </div>
       <div className="max-h-[32vh] min-h-24 overflow-auto mv-thin-scroll font-mono text-caption leading-relaxed">
-        {!filtered.length && <p className="px-3 py-5 text-tertiary font-sans text-center">{lines.length ? '没有匹配的日志' : '选择解析日志后查看结果'}</p>}
-        {filtered.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE).map((line) => <div key={line.number} className={`flex gap-3 px-3 py-1 border-b border-separator/40 ${line.level === 'ERROR' ? 'bg-danger-soft text-danger' : line.level === 'WARN' ? 'bg-warning-soft text-warning' : 'text-primary'}`}>
+        {!(filtersDirty || work.busy) && !displayed.length && <p className="px-3 py-5 text-tertiary font-sans text-center">{total ? '没有匹配的日志' : '选择解析日志后查看结果'}</p>}
+        {(filtersDirty || work.busy) && <p className="px-3 py-3 text-tertiary font-sans text-center">{work.busy ? '正在流式分析…' : '尚未应用新筛选条件'}</p>}
+        {!(filtersDirty || work.busy) && displayed.map((line) => <div key={line.number} className={`flex gap-3 px-3 py-1 border-b border-separator/40 ${line.level === 'ERROR' ? 'bg-danger-soft text-danger' : line.level === 'WARN' ? 'bg-warning-soft text-warning' : 'text-primary'}`}>
           <span className="text-tertiary shrink-0 w-11 text-right select-none">{line.number}</span><span className="whitespace-pre-wrap break-all min-w-0" title={line.text.length > 2000 ? line.text.slice(0, 4000) : undefined}>{highlight(line.text.length > 2000 ? `${line.text.slice(0, 2000)}…` : line.text, deferredQuery)}</span>
         </div>)}
       </div>
     </div>
     <Editor label="提取结果（可编辑）" value={result} onChange={setResult} rows={6} />
+    <span className="text-caption text-tertiary">文件模式支持 UTF-8 日志且不加载整份文件。分页时按需重新读取。粘贴或提取文本最多 2 Mi 字符，长行预览会截断。</span>
   </WorkbenchLayout>
 }
 

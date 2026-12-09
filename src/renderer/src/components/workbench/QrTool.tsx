@@ -22,7 +22,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
     setError('')
     setBusy(true)
     try {
-      const QR = await import('qrcode')
+      const { default: QR } = await import('qrcode')
       const data = await QR.toDataURL(text, { width: 512, margin: 3, errorCorrectionLevel: level })
       if (seq.current === request) setPreview(data)
     } catch (err) { if (seq.current === request) setError(err instanceof Error ? err.message : String(err)) }

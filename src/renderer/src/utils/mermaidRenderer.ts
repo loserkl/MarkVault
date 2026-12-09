@@ -47,8 +47,10 @@ function escapeMermaidErrorHtml(str: string): string {
 
 export async function renderMermaidSvg(
   code: string,
-  isDark: boolean
+  isDark: boolean,
+  signal?: AbortSignal
 ): Promise<{ svg?: string; error?: string }> {
+  if (signal?.aborted) return {}
   const trimmed = code.trim()
   if (!trimmed) return { error: '请输入 Mermaid 图表代码' }
 
@@ -70,7 +72,9 @@ export async function renderMermaidSvg(
 
   let result: { svg?: string; error?: string } = {}
   const run = async () => {
+    if (signal?.aborted) return
     const mermaid = await loader
+    if (signal?.aborted) return
     if (lastInitializedDark !== isDark) {
       mermaid.initialize({
         startOnLoad: false,
@@ -134,9 +138,11 @@ export async function renderMermaidSvg(
 
 export async function renderMermaidBlocksInContainer(
   container: HTMLElement,
-  isDark: boolean
+  isDark: boolean,
+  signal?: AbortSignal
 ): Promise<void> {
-  const blocks = Array.from(container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]'))
+  const selector = '.mermaid-block[data-mermaid]'
+  const blocks = container.matches(selector) ? [container] : Array.from(container.querySelectorAll<HTMLElement>(selector))
   if (blocks.length === 0) return
 
   const token = String(++mermaidRenderSeq)
@@ -145,6 +151,7 @@ export async function renderMermaidBlocksInContainer(
   }
 
   for (const block of blocks) {
+    if (signal?.aborted) return
     if (!block.isConnected || block.getAttribute('data-render-token') !== token) continue
     const encoded = block.getAttribute('data-mermaid')
     if (!encoded) continue
@@ -154,8 +161,9 @@ export async function renderMermaidBlocksInContainer(
     } catch {
       code = encoded
     }
-    const { svg, error } = await renderMermaidSvg(code, isDark)
+    const { svg, error } = await renderMermaidSvg(code, isDark, signal)
     // Skip stale writes if container unmounted or a newer render superseded this block
+    if (signal?.aborted) return
     if (!block.isConnected || block.getAttribute('data-render-token') !== token) continue
 
     if (svg) {
