@@ -1656,11 +1656,22 @@ function sendToWidget(action: string): boolean {
   return true
 }
 
+function tuckUnpinnedStandalonePlugins(onlyBuried = false): void {
+  for (const entry of Array.from(standalonePluginWindows.values())) {
+    if (entry.hidden || entry.pinned || entry.win.isDestroyed() || !entry.win.isVisible()) continue
+    if (onlyBuried && !entry.buriedBehindExternalApp) continue
+    tuckBuriedStandalonePluginWindow(entry)
+  }
+}
+
 function ensureMainWindow(focus = true): BrowserWindow {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow()
   }
   if (focus && mainWindow && !mainWindow.isDestroyed()) {
+    // Tuck any unpinned standalone plugins buried behind external apps BEFORE activating NSApp
+    // so waking the note app never photobombs stale plugins onto the screen.
+    tuckUnpinnedStandalonePlugins(true)
     clearStandalonePluginBackgroundFlags()
     const alreadyFront =
       mainWindow.isVisible() &&
@@ -5756,6 +5767,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
 
 if (gotSingleInstanceLock) {
   app.on('second-instance', () => {
+    tuckUnpinnedStandalonePlugins(false)
     ensureMainWindow(true)
   })
 }
@@ -6277,32 +6289,14 @@ app.whenReady().then(async () => {
     restoreFrequentPlugins()
   })
 
-  app.on('activate', (_event, hasVisibleWindows) => {
-    // Tray panel & standalone plugin windows have their own independent lifecycle
-    // and must never restore the main editor when activating/closing.
+  app.on('activate', () => {
+    // Guard against internal programmatic transitions (e.g. opening/closing a plugin or widget),
+    // but clicking the MarkVault Dock/app icon MUST ALWAYS open the note app — never a standalone plugin.
     if (widgetTransitioning || standalonePluginTransitioning) return
-    if (widgetRequestedVisible && isTransientTrayWidget()) return
-    if (
-      hasVisibleWindows &&
-      widgetRequestedVisible &&
-      widgetWindow &&
-      !widgetWindow.isDestroyed() &&
-      widgetWindow.isVisible() &&
-      !widgetWindow.isMinimized()
-    ) {
-      return
-    }
-    if (
-      hasVisibleWindows &&
-      Array.from(standalonePluginWindows.values()).some(
-        (entry) =>
-          !entry.hidden &&
-          !entry.win.isDestroyed() &&
-          entry.win.isVisible() &&
-          !entry.win.isMinimized()
-      )
-    ) {
-      return
+    tuckUnpinnedStandalonePlugins(false)
+    if (widgetRequestedVisible && isTransientTrayWidget() && widgetWindow && !widgetWindow.isDestroyed()) {
+      parkWidgetWindow(widgetWindow)
+      broadcastWidgetState()
     }
     ensureMainWindow(true)
   })
