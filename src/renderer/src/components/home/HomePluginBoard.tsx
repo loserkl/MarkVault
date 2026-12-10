@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
   Code2, Database, FileCheck2, FileCode2, FileDiff, FileSearch, FileText, GitCompare, Globe2, Hash,
@@ -7,6 +7,7 @@ import {
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
+import { handleSpotlightPointerMove } from '../../utils/spotlight'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
 
@@ -77,7 +78,53 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const searchId = useId()
   const resultsId = useId()
   const gridRef = useRef<HTMLDivElement>(null)
+  const catTrackRef = useRef<HTMLDivElement>(null)
+  const catBtnRefs = useRef<Array<HTMLButtonElement | null>>([])
+  const prevCatIdxRef = useRef<number>(-1)
+  const [catThumb, setCatThumb] = useState<{ left: number; width: number; height: number; top: number; animate: boolean } | null>(null)
   const showSkeleton = useDelayedLoading(loading)
+
+  const activeCategoryIdx = categories.findIndex((item) => item.value === category)
+  useLayoutEffect(() => {
+    const el = activeCategoryIdx >= 0 ? catBtnRefs.current[activeCategoryIdx] : null
+    if (!el) {
+      setCatThumb(null)
+      prevCatIdxRef.current = activeCategoryIdx
+      return
+    }
+    const switched = prevCatIdxRef.current >= 0 && prevCatIdxRef.current !== activeCategoryIdx
+    prevCatIdxRef.current = activeCategoryIdx
+    const measure = (animate: boolean): void => {
+      const width = el.offsetWidth
+      const height = el.offsetHeight
+      const left = el.offsetLeft
+      const top = el.offsetTop
+      if (width <= 0 || height <= 0) {
+        return
+      }
+      setCatThumb((prev) => {
+        const allowAnim = animate && Boolean(prev && prev.width > 0)
+        if (
+          prev &&
+          prev.left === left &&
+          prev.top === top &&
+          prev.width === width &&
+          prev.height === height &&
+          prev.animate === allowAnim
+        ) {
+          return prev
+        }
+        return { left, top, width, height, animate: allowAnim }
+      })
+    }
+    measure(switched)
+    const observer = new ResizeObserver(() => measure(false))
+    observer.observe(el)
+    if (catTrackRef.current) {
+      observer.observe(catTrackRef.current)
+    }
+    return () => observer.disconnect()
+  }, [activeCategoryIdx, plugins.length])
 
   const enabled = useMemo(() => plugins
     .filter((plugin) => plugin.enabled), [plugins])
@@ -111,6 +158,13 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const visiblePlugins = filtered.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE)
   const hasResults = !loading && visiblePlugins.length > 0
   const canOpenFromSearch = hasResults && (Boolean(query.trim()) || visiblePlugins.length === 1)
+  const gridStageKey = `${category}:${visiblePage}`
+  const prevGridStageRef = useRef(gridStageKey)
+  const gridAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
+  if (prevGridStageRef.current !== gridStageKey) {
+    gridAnimParityRef.current = gridAnimParityRef.current === 'a' ? 'b' : 'a'
+    prevGridStageRef.current = gridStageKey
+  }
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || !hasResults) return
@@ -177,10 +231,35 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       </div>
     </div>
     <div className="mv-home-plugins-controls">
-      <div className="mv-home-plugins-categories" role="group" aria-label="插件分类">
-        {categories.map(item => (
-          <button type="button" key={item.value} className="mv-home-plugin-filter mv-keyboard-focus"
-            aria-pressed={category === item.value} onClick={() => { setCategory(item.value); setPage(0) }}>
+      <div ref={catTrackRef} className="mv-home-plugins-categories" role="group" aria-label="插件分类">
+        {catThumb && (
+          <span
+            aria-hidden="true"
+            data-animate={catThumb.animate ? 'true' : 'false'}
+            style={{
+              width: `${catThumb.width}px`,
+              height: `${catThumb.height}px`,
+              transform: `translate3d(${catThumb.left}px, ${catThumb.top}px, 0)`
+            }}
+            className="mv-seg-thumb mv-home-plugin-filter-thumb"
+          />
+        )}
+        {categories.map((item, idx) => (
+          <button
+            type="button"
+            key={item.value}
+            ref={(el) => {
+              catBtnRefs.current[idx] = el
+            }}
+            data-composite-row
+            data-thumb-ready={catThumb ? 'true' : undefined}
+            className="mv-home-plugin-filter mv-keyboard-focus"
+            aria-pressed={category === item.value}
+            onClick={() => {
+              setCategory(item.value)
+              setPage(0)
+            }}
+          >
             <span>{item.label}</span>
             <span className="mv-home-plugin-filter-count">{categoryCounts[item.value]}</span>
           </button>
@@ -200,13 +279,15 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       <div
         id={resultsId}
         ref={gridRef}
-        className="mv-home-plugin-grid"
+        data-grid-anim={gridAnimParityRef.current}
+        className="mv-home-plugin-grid mv-grid-stage"
         data-compact-row={visiblePlugins.length > 0 && visiblePlugins.length <= 5 ? 'true' : undefined}
+        onPointerMove={handleSpotlightPointerMove}
         onKeyDown={gridKeys}
       >
         {visiblePlugins.map(({ manifest, pinned }) => {
           const Icon = icons[manifest.id]
-          return <button type="button" key={manifest.id} className="mv-home-plugin-card mv-keyboard-focus group"
+          return <button type="button" key={manifest.id} data-composite-row className="mv-home-plugin-card mv-spotlight-card mv-keyboard-focus group"
             data-plugin-category={manifest.category} data-plugin-id={manifest.id}
             title={manifest.name + '\n' + manifest.description}
             aria-label={`打开插件 ${manifest.name}`}

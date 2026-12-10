@@ -3,6 +3,15 @@
   background-color: var(--mv-bg-home);
 }
 
+.mv-home-topbar {
+  transition: box-shadow 180ms var(--mv-ease-out), border-color 180ms var(--mv-ease-out);
+}
+
+.mv-home-topbar[data-scrolled='true'] {
+  box-shadow: var(--mv-toolbar-scroll-shadow);
+  border-bottom-color: var(--mv-separator-strong);
+}
+
 .mv-home-scroll {
   background-color: var(--mv-bg-home);
   background-image: var(--mv-ambient-hero);
@@ -160,16 +169,21 @@
   color: var(--mv-text-primary);
   font-size: 13px;
   font-weight: 500;
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform 125ms var(--mv-ease-apple);
 }
 
 .mv-home-resume-chip:hover {
   border-color: var(--mv-separator-strong);
-  box-shadow: var(--mv-shadow-card);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+}
+
+.mv-home-resume-chip:active {
+  transform: scale(0.98);
 }
 
 .mv-home-resume-badge {
@@ -195,16 +209,22 @@
   color: var(--mv-text-secondary);
   font-size: 13px;
   font-weight: 500;
+  box-shadow: var(--mv-surface-sheen);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
-    color var(--mv-dur-fast) var(--mv-ease-out);
+    color var(--mv-dur-fast) var(--mv-ease-out),
+    transform 125ms var(--mv-ease-apple);
 }
 
 .mv-home-pin-chip:hover {
   border-color: var(--mv-separator-strong);
   background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
+}
+
+.mv-home-pin-chip:active {
+  transform: scale(0.98);
 }
 
 .mv-home-utility-strip {
@@ -230,13 +250,20 @@
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
-    border-color var(--mv-dur-fast) var(--mv-ease-out);
+    border-color var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform 125ms var(--mv-ease-apple);
 }
 
 .mv-home-utility-pill:hover {
   border-color: var(--mv-separator);
   background: var(--mv-bg-elevated);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   color: var(--mv-text-primary);
+}
+
+.mv-home-utility-pill:active {
+  transform: scale(0.975);
 }
 
 .mv-home-utility-pill > svg {
@@ -514,8 +541,18 @@
 .mv-home-metric-tile {
   padding: 8px 9px;
   border-radius: var(--mv-radius-md);
+  border: 1px solid color-mix(in srgb, var(--mv-separator) 65%, transparent);
   background: color-mix(in srgb, var(--mv-bg-subtle) 72%, transparent);
+  box-shadow: var(--mv-surface-sheen);
   min-width: 0;
+  transition:
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
+    border-color var(--mv-dur-fast) var(--mv-ease-out);
+}
+
+.mv-home-metric-tile:hover {
+  border-color: var(--mv-separator-strong);
+  background: var(--mv-bg-subtle);
 }
 
 .mv-home-metrics dt {

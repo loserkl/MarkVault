@@ -488,17 +488,20 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {!rows.length && !searching && !currentSearch?.failed && <EmptyState compact icon={<Search size={24}/>} title="没有匹配的结果" description="试试其他关键词或筛选条件"/>}
             {rows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
-              <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left"
-                onMouseEnter={() => { if (pointerActiveRef.current) setActiveIndex(index) }} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
-                <span className="shrink-0 text-accent">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={16}/> : item.kind === 'tag' ? <TagIcon size={16}/> : item.kind === 'create' ? <FilePlus2 size={16}/> : item.result.note.isLocked ? <Lock size={15} strokeWidth={2}/> : <FileText size={16}/>}</span>
+              <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
+                onMouseEnter={() => { if (pointerActiveRef.current) { setActiveIndex(index) } }} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
+                <span className="mv-palette-icon-badge">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
                   {item.kind === 'note' && <span className="block truncate text-caption text-tertiary">{item.result.note.isLocked ? '内容已锁定' : highlightTokens(item.result.snippet || item.result.note.summary, parsed.text)}</span>}
                   {item.kind === 'note' && item.result.note.folderId && <span className="block truncate text-caption text-tertiary">{folderNameById[item.result.note.folderId]}</span>}
                 </span>
-                {item.kind === 'note' && <span className="shrink-0 text-caption text-tertiary">{formatRelativeTime(item.result.note.updatedAt)}</span>}
+                {item.kind === 'note' && <span className="shrink-0 text-caption tabular-nums text-tertiary">{formatRelativeTime(item.result.note.updatedAt)}</span>}
                 {item.kind === 'command' && item.cmd.shortcut && <Kbd keys={item.cmd.shortcut}/>}
-                {item.kind === 'tag' && <span className="shrink-0 text-caption text-tertiary">{item.tag.noteCount ?? 0} 篇</span>}
+                {item.kind === 'tag' && <span className="shrink-0 text-caption tabular-nums text-tertiary">{item.tag.noteCount ?? 0} 篇</span>}
+                {!(item.kind === 'command' && item.cmd.shortcut) && (
+                  <span aria-hidden="true" className="mv-palette-enter-hint shrink-0"><Kbd keys="↵" /></span>
+                )}
               </button>
             </React.Fragment>)}
           </div>

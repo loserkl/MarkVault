@@ -35,6 +35,7 @@ import { usePref } from '../../utils/prefs'
 import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
 import { resolveTagColor } from '../../utils/tagColor'
+import { handleSpotlightPointerMove } from '../../utils/spotlight'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { Heatmap } from './Heatmap'
 import { HomeFocusCard } from './HomeFocusCard'
@@ -260,6 +261,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   const dataRef = useRef<HomeData | null>(null)
   dataRef.current = data
   const dirtyWhileInactiveRef = useRef(false)
+  const topBarRef = useRef<HTMLDivElement | null>(null)
   const skeleton = useDelayedLoading(loading)
 
   const reload = useCallback(async (overviewOnly = false) => {
@@ -548,7 +550,10 @@ export const HomeDashboard = memo(function HomeDashboard({
 
   return (
     <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页">
-      <div className={`mv-tabs titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
+      <div
+        ref={topBarRef}
+        className={`mv-tabs mv-home-topbar titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}
+      >
         {!listVisible && (
           <IconButton label="展开侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
             <PanelLeftOpen size={16} strokeWidth={1.75} />
@@ -563,7 +568,18 @@ export const HomeDashboard = memo(function HomeDashboard({
         </div>
       </div>
 
-      <div className="mv-home-scroll min-h-0 flex-1 overflow-y-auto mv-thin-scroll">
+      <div
+        onScroll={(event) => {
+          const bar = topBarRef.current
+          if (bar) {
+            const next = event.currentTarget.scrollTop > 6 ? 'true' : 'false'
+            if (bar.dataset.scrolled !== next) {
+              bar.dataset.scrolled = next
+            }
+          }
+        }}
+        className="mv-home-scroll min-h-0 flex-1 overflow-y-auto mv-thin-scroll"
+      >
         <div className="mv-home-content">
           <header className="mv-home-header">
             <div className="mv-home-header-main">
@@ -630,7 +646,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 icon={<ChartNoAxesCombined size={14} strokeWidth={1.75} />}
                 onClick={() => setOverviewOpen(value => !value)}>
                 {overviewOpen ? '收起今日概览' : '展开今日概览'}
-                <ChevronDown size={13} strokeWidth={1.75} className={overviewOpen ? 'rotate-180' : ''} aria-hidden="true" />
+                <ChevronDown size={13} strokeWidth={1.75} className={`transition-transform duration-[var(--mv-dur-base)] ${overviewOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
               </Button>
             </div>
             <div className="mv-home-ribbon">
@@ -697,7 +713,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           )}
 
           {/* 2. Full-Width Two-Zone Studio Workspace (Left Main Stage + Right Studio Rail) */}
-          <div className="mv-home-studio" data-overview={overviewOpen}>
+          <div className="mv-home-studio" data-overview={overviewOpen} onPointerMove={handleSpotlightPointerMove}>
             {/* LEFT MAIN STAGE: Recent Editorial Cards + Twin Reminders/Tasks */}
             <div className="mv-home-main-stage">
               <section aria-label="最近编辑">
@@ -725,7 +741,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                           key={note.id}
                           type="button"
                           data-composite-row
-                          className="mv-home-note-card mv-keyboard-focus group"
+                          className="mv-home-note-card mv-spotlight-card mv-keyboard-focus group"
                           onClick={() => onOpenNote(note.id)}
                         >
                           <div className="min-w-0">
@@ -774,9 +790,9 @@ export const HomeDashboard = memo(function HomeDashboard({
                 )}
               </section>
 
-              {overviewOpen && <div className="mv-home-twin-grid" id="mv-home-overview">
+              {overviewOpen && <div className="mv-home-twin-grid mv-stagger" id="mv-home-overview">
                 {/* Reminders Card */}
-                <section className="mv-home-bento-card" aria-label="定时提醒">
+                <section className="mv-home-bento-card mv-spotlight-card" aria-label="定时提醒">
                   <div className="mv-home-card-head">
                     <h2 className="mv-home-panel-title">
                       <span className="mv-home-card-icon" aria-hidden="true">
@@ -850,7 +866,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 </section>
 
                 {/* Cross-Note Tasks Card */}
-                <section className="mv-home-bento-card" aria-label="笔记待办">
+                <section className="mv-home-bento-card mv-spotlight-card" aria-label="笔记待办">
                   <div className="mv-home-card-head">
                     <h2 className="mv-home-panel-title">
                       <span className="mv-home-card-icon" aria-hidden="true">
@@ -897,9 +913,9 @@ export const HomeDashboard = memo(function HomeDashboard({
             </div>
 
             {/* RIGHT STUDIO RAIL: Daily Memos + Writing Pulse & Focus + Knowledge Index */}
-            {overviewOpen && <aside className="mv-home-side-rail" aria-label="今日工具与统计">
+            {overviewOpen && <aside className="mv-home-side-rail mv-stagger" aria-label="今日工具与统计">
               {/* Today's Memos */}
-              <section className="mv-home-bento-card" aria-label="今日闪念">
+              <section className="mv-home-bento-card mv-spotlight-card" aria-label="今日闪念">
                 <div className="mv-home-card-head">
                   <h2 className="mv-home-panel-title">
                     <span className="mv-home-card-icon" aria-hidden="true">
@@ -936,7 +952,7 @@ export const HomeDashboard = memo(function HomeDashboard({
               </section>
 
               {/* Writing Pulse + Embedded Focus Timer */}
-              <section className="mv-home-bento-card" aria-label="写作脉搏与专注">
+              <section className="mv-home-bento-card mv-spotlight-card" aria-label="写作脉搏与专注">
                 <div className="mv-home-card-head">
                   <h2 className="mv-home-panel-title">
                     <span className="mv-home-card-icon" aria-hidden="true">
@@ -983,7 +999,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 
               {/* Compact Unified Knowledge Index (Folders + Popular Tags) */}
               {(rootFolders.length > 0 || popularTags.length > 0) && (
-                <section className="mv-home-bento-card mv-home-index-card" aria-label="知识库导航">
+                <section className="mv-home-bento-card mv-spotlight-card mv-home-index-card" aria-label="知识库导航">
                   {rootFolders.length > 0 && (
                     <div className="mv-home-index-group">
                       <div className="mv-home-index-head">

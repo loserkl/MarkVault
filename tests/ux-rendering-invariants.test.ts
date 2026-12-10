@@ -84,5 +84,15 @@ describe('Rendering & UX invariants', () => {
     for (const css of [tokensCss, motionCss, componentsCss, workspaceCss]) {
       expect(css).not.toMatch(/^\s*will-change\s*:/m)
     }
+
+    // Luxury tactile & spatial feedback invariants (cursor spotlight, reading progress, switch physics, toast hairline)
+    expect(tokensCss).toContain('--mv-spotlight-fill:')
+    expect(tokensCss).toContain('--mv-toolbar-scroll-shadow:')
+    expect(componentsCss).toContain('.mv-spotlight-card::after')
+    expect(componentsCss).toContain('.mv-switch:enabled:active .mv-switch-thumb')
+    expect(componentsCss).toContain('.mv-toast-progress')
+    expect(workspaceCss).toContain('.mv-reading-progress-bar')
+    expect(workspaceCss).toContain(".mv-note-tab[aria-selected='true']::before")
+    expect(workspaceCss).toContain('.mv-palette-icon-badge')
   })
 })

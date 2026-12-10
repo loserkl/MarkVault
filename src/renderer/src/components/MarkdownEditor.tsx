@@ -1260,6 +1260,71 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     </>
   )
 
+  const mainShellRef = useRef<HTMLElement | null>(null)
+  const progressBarRef = useRef<HTMLSpanElement | null>(null)
+  const scrollProgressRafRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    if (scrollProgressRafRef.current !== null) {
+      window.cancelAnimationFrame(scrollProgressRafRef.current)
+      scrollProgressRafRef.current = null
+    }
+    if (mainShellRef.current) {
+      mainShellRef.current.dataset.scrolled = 'false'
+    }
+    if (progressBarRef.current) {
+      progressBarRef.current.dataset.visible = 'false'
+      progressBarRef.current.style.transform = 'scaleX(0)'
+    }
+  }, [note?.id, viewMode])
+
+  useEffect(() => {
+    return () => {
+      if (scrollProgressRafRef.current !== null) {
+        window.cancelAnimationFrame(scrollProgressRafRef.current)
+      }
+    }
+  }, [])
+
+  const handleCanvasScrollCapture = useCallback((event: React.UIEvent<HTMLDivElement>) => {
+    const target = event.target
+    if (!(target instanceof HTMLElement)) {
+      return
+    }
+    if (
+      !target.classList.contains('mv-rich-scroll') &&
+      !target.classList.contains('mv-preview-scroll') &&
+      !target.classList.contains('cm-scroller')
+    ) {
+      return
+    }
+    if (scrollProgressRafRef.current !== null) {
+      return
+    }
+    scrollProgressRafRef.current = window.requestAnimationFrame(() => {
+      scrollProgressRafRef.current = null
+      if (!target.isConnected) {
+        return
+      }
+      const scrollTop = target.scrollTop
+      const maxScroll = target.scrollHeight - target.clientHeight
+      const scrolled = scrollTop > 8 ? 'true' : 'false'
+      if (mainShellRef.current && mainShellRef.current.dataset.scrolled !== scrolled) {
+        mainShellRef.current.dataset.scrolled = scrolled
+      }
+      const bar = progressBarRef.current
+      if (bar) {
+        if (maxScroll > 160 && scrollTop > 4) {
+          const ratio = Math.max(0, Math.min(1, scrollTop / maxScroll))
+          bar.dataset.visible = 'true'
+          bar.style.transform = `scaleX(${ratio.toFixed(4)})`
+        } else if (bar.dataset.visible !== 'false') {
+          bar.dataset.visible = 'false'
+        }
+      }
+    })
+  }, [])
+
   const documentShellClass = 'mv-document flex-1 min-w-0 h-full bg-window relative overflow-hidden'
 
   if (!note) {
@@ -1496,7 +1561,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
 
   return (
-    <main className={`${documentShellClass} flex flex-col`}>
+    <main ref={mainShellRef} className={`${documentShellClass} flex flex-col`}>
       {tabsBar}
       {focusMode && <div className="mv-focus-strip titlebar-drag flex items-center justify-center text-footnote">
         <div className="titlebar-no-drag flex items-center gap-1.5">
@@ -1566,6 +1631,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onCopyNoteLink={onCopyWikiLink ? () => onCopyWikiLink(note.title) : undefined}
         onMoveNotePicker={onMoveNotePicker ? (anchor) => onMoveNotePicker(note, anchor) : undefined}
       />
+      <div aria-hidden="true" className="mv-reading-progress">
+        <span ref={progressBarRef} className="mv-reading-progress-bar" />
+      </div>
 
       <div className="mv-editor-body flex-1 min-h-0 flex overflow-hidden relative">
         <div className="mv-document-center flex-1 min-w-0 h-full flex flex-col overflow-hidden">
@@ -1617,6 +1685,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           {/* Editor Canvas */}
           <div
             data-doc-anim={docAnimParityRef.current}
+            onScrollCapture={handleCanvasScrollCapture}
             className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >

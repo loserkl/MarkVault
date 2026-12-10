@@ -623,6 +623,62 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   animation: mv-toast-out 155ms var(--mv-ease-out) both;
 }
 
+@keyframes mv-toast-countdown {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@keyframes mv-bubble-mode-enter {
+  from {
+    opacity: 0;
+    scale: 0.965;
+    translate: 0 2px;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+}
+
+.mv-bubble-mode-in {
+  animation: mv-bubble-mode-enter 145ms var(--mv-ease-apple) both;
+}
+
+@keyframes mv-grid-glide-a {
+  from {
+    opacity: 0.35;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes mv-grid-glide-b {
+  from {
+    opacity: 0.35;
+    translate: 0 4px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+.mv-grid-stage[data-grid-anim='a'] {
+  animation: mv-grid-glide-a 170ms var(--mv-ease-apple);
+}
+
+.mv-grid-stage[data-grid-anim='b'] {
+  animation: mv-grid-glide-b 170ms var(--mv-ease-apple);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .mv-animate-in,
   .mv-sheet-in,
@@ -631,7 +687,8 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   .mv-note-enter,
   .mv-plugin-stage-enter,
   .mv-tab-in,
-  .mv-slide-down {
+  .mv-slide-down,
+  .mv-bubble-mode-in {
     animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important;
   }
 
@@ -651,6 +708,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   .mv-doc-heading-stage[data-doc-anim],
   .mv-scope-stage[data-scope-anim],
   .mv-plugin-stage[data-reveal-parity],
+  .mv-grid-stage[data-grid-anim],
   .mv-stagger > * {
     animation: none !important;
   }

@@ -28,10 +28,10 @@ type ShowToastFn = (input: string | ToastInput) => void
 
 const ToastContext = createContext<ShowToastFn>(() => {})
 const kinds = {
-  info: { Icon: Info, color: 'text-accent' },
-  success: { Icon: CheckCircle2, color: 'text-success' },
-  warning: { Icon: TriangleAlert, color: 'text-warning' },
-  error: { Icon: AlertCircle, color: 'text-danger' }
+  info: { Icon: Info, color: 'text-accent', accentVar: 'var(--mv-fill-accent)' },
+  success: { Icon: CheckCircle2, color: 'text-success', accentVar: 'var(--mv-fill-success)' },
+  warning: { Icon: TriangleAlert, color: 'text-warning', accentVar: 'var(--mv-fill-warning)' },
+  error: { Icon: AlertCircle, color: 'text-danger', accentVar: 'var(--mv-fill-danger)' }
 }
 
 function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => void }) {
@@ -39,15 +39,19 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
   const remaining = useRef(duration)
   const started = useRef(0)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const { Icon, color } = kinds[item.kind ?? 'info']
+  const { Icon, color, accentVar } = kinds[item.kind ?? 'info']
   const pause = useCallback(() => {
-    if (timer.current === null) return
+    if (timer.current === null) {
+      return
+    }
     clearTimeout(timer.current)
     timer.current = null
     remaining.current = Math.max(0, remaining.current - (performance.now() - started.current))
   }, [])
   const resume = useCallback(() => {
-    if (timer.current !== null) return
+    if (timer.current !== null) {
+      return
+    }
     started.current = performance.now()
     timer.current = setTimeout(() => dismiss(item.id), remaining.current)
   }, [dismiss, item.id])
@@ -62,14 +66,24 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
       role={item.kind === 'error' ? 'alert' : 'status'}
       onMouseEnter={pause}
       onMouseLeave={(event) => {
-        if (!event.currentTarget.contains(document.activeElement)) resume()
+        if (!event.currentTarget.contains(document.activeElement)) {
+          resume()
+        }
       }}
       onFocus={pause}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) resume()
+        if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(':hover')) {
+          resume()
+        }
       }}
       inert={item.closing}
-      className={`pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
+      style={
+        {
+          '--mv-toast-dur': `${duration}ms`,
+          '--mv-toast-accent': accentVar
+        } as React.CSSProperties
+      }
+      className={`mv-toast-card relative overflow-hidden pointer-events-auto max-w-lg py-2 pl-3 pr-1.5 rounded-xl mv-glass border border-separator-strong text-primary flex items-center gap-2 text-footnote ${item.closing ? 'mv-toast-out' : 'mv-toast-in'}`}
     >
       <Icon size={16} strokeWidth={1.75} className={`shrink-0 ${color}`} />
       <span className="break-words min-w-0" title={item.message}>{item.message}</span>
@@ -82,6 +96,7 @@ function Toast({ item, dismiss }: { item: ToastItem; dismiss: (id: number) => vo
         </Button>
       )}
       <CloseButton label="关闭通知" onClick={() => dismiss(item.id)} />
+      <span aria-hidden="true" className="mv-toast-progress" />
     </div>
   )
 }

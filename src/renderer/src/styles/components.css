@@ -212,3 +212,78 @@ body.mv-modal-resizing iframe { pointer-events: none !important; }
     transparent 78%
   );
 }
+
+/* Cursor-tracking satin foil spotlight (GPU opacity-only reveal, 0 per-card JS state) */
+.mv-spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.mv-spotlight-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background-image: var(--mv-spotlight-fill);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms var(--mv-ease-out);
+}
+
+.mv-spotlight-card:hover::after {
+  opacity: 1;
+}
+
+/* Sculpted physical keycap bevel */
+.mv-kbd:not([data-inverted='true']) {
+  box-shadow: var(--mv-kbd-shadow);
+}
+
+/* Tactile Apple System Settings switch elastic thumb micro-physics */
+.mv-switch-thumb {
+  transform-origin: left center;
+}
+
+.mv-switch[aria-checked='true'] .mv-switch-thumb {
+  transform-origin: right center;
+}
+
+.mv-switch:enabled:active .mv-switch-thumb {
+  scale: 1.15 0.94;
+}
+
+/* Toast auto-dismiss whisper hairline (pauses smoothly on hover/focus) */
+.mv-toast-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 1.5px;
+  transform-origin: left center;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--mv-toast-accent, var(--mv-fill-accent)) 35%, transparent),
+    var(--mv-toast-accent, var(--mv-fill-accent))
+  );
+  opacity: 0.72;
+  pointer-events: none;
+  animation: mv-toast-countdown var(--mv-toast-dur, 4000ms) linear forwards;
+}
+
+.mv-toast-card:is(:hover, :focus-within) .mv-toast-progress {
+  animation-play-state: paused;
+}
+
+:root[data-theme='monochrome'] .mv-spotlight-card::after,
+:root[data-theme='monochrome'] .mv-toast-progress {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-spotlight-card::after,
+  .mv-toast-progress {
+    display: none !important;
+  }
+  .mv-switch:enabled:active .mv-switch-thumb {
+    scale: none !important;
+  }
+}
+

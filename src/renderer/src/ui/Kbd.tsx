@@ -21,10 +21,11 @@ export const Kbd: React.FC<KbdProps> = ({ keys, isMac, inverted = false, classNa
   const formatted = formatShortcut(keys, isMac)
   return (
     <kbd
-      className={`inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-micro leading-none ${
+      data-inverted={inverted ? 'true' : undefined}
+      className={`mv-kbd inline-flex items-center px-1.5 py-0.5 rounded-sm font-mono text-micro leading-none select-none ${
         inverted
           ? 'bg-hud-text/15 border border-hud-text/20 text-hud-text'
-          : 'bg-elevated/90 border border-separator-strong/80 shadow-[0_1px_0_var(--mv-separator-strong)] text-secondary'
+          : 'bg-elevated/95 border border-separator-strong/80 text-secondary'
       } ${className}`}
     >
       {formatted}

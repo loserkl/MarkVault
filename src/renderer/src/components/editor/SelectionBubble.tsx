@@ -133,8 +133,9 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
         e.stopPropagation()
       }}
       onClick={(e) => e.stopPropagation()}
-      className="fixed z-editor-popover max-w-[calc(100vw-24px)] overflow-x-auto mv-thin-scroll px-1.5 py-1 rounded-xl bg-popover shadow-floating-bar border border-separator-strong flex items-center gap-0.5 select-none mv-animate-in"
+      className="fixed z-editor-popover max-w-[calc(100vw-24px)] overflow-x-auto mv-thin-scroll px-1.5 py-1 rounded-xl mv-glass border border-separator-strong flex items-center select-none mv-animate-in"
     >
+      <div key={mode} className="mv-bubble-mode-in flex items-center gap-0.5">
       {mode === 'ai' && onAiAction ? (
         <>
           <span className="inline-flex items-center gap-1 pl-1.5 pr-1 text-caption font-semibold text-accent shrink-0">
@@ -307,6 +308,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           )}
         </>
       )}
+      </div>
     </div>,
     document.body
   )
