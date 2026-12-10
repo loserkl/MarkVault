@@ -94,6 +94,17 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
   currentTaskRef.current = currentTask
   const soundRef = useRef(soundEnabled)
   soundRef.current = soundEnabled
+  const onToastRef = useRef(props.onToast)
+  onToastRef.current = props.onToast
+
+  const toggleRunning = useCallback(() => {
+    setRunning((prev) => {
+      if (!prev && mode !== 'stopwatch') {
+        setRemainingSec((sec) => (sec <= 0 ? totalSec : sec))
+      }
+      return !prev
+    })
+  }, [mode, totalSec])
 
   useEffect(() => {
     try {
@@ -123,9 +134,9 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
               finishedAt: nowTimeLabel()
             }
             setSessions((list) => [record, ...list])
-            props.onToast(`完成 1 个番茄专注（${mins} 分钟），休息一下吧！`, 'success')
+            onToastRef.current(`完成 1 个番茄专注（${mins} 分钟），休息一下吧！`, 'success')
           } else {
-            props.onToast('计时结束！', 'success')
+            onToastRef.current('计时结束！', 'success')
           }
           return 0
         }
@@ -133,7 +144,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       })
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [running, mode, phase, props])
+  }, [running, mode, phase])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -141,11 +152,11 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase()
       if (tag === 'input' || tag === 'textarea' || (e.target as HTMLElement | null)?.isContentEditable) return
       e.preventDefault()
-      setRunning((v) => !v)
+      toggleRunning()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [toggleRunning])
 
   const switchMode = useCallback((nextMode: TimerMode) => {
     setRunning(false)
@@ -221,7 +232,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       onClose={props.onClose}
       onSwitchPlugin={props.onSwitchPlugin}
       onOpenPluginCenter={props.onOpenPluginCenter}
-      onPrimary={() => setRunning((v) => !v)}
+      onPrimary={toggleRunning}
       toolbar={
         <>
           <SegmentedControl
@@ -344,7 +355,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                   <Play className="w-4 h-4" strokeWidth={1.75} />
                 )
               }
-              onClick={() => setRunning((v) => !v)}
+              onClick={toggleRunning}
             >
               {running ? '暂停' : '开始专注'}
             </Button>
