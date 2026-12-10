@@ -91,85 +91,9 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onInsertTimestamp,
   onInsertToc,
 }) => {
-  const barRef = useRef<HTMLDivElement | null>(null)
-  const barInnerRef = useRef<HTMLDivElement | null>(null)
   const toolsRef = useRef<HTMLDivElement | null>(null)
   const insertBtnRef = useRef<HTMLButtonElement | null>(null)
   const [openMenu, setOpenMenu] = useState<'insert' | null>(null)
-  const dimmedRef = useRef(false)
-  const openMenuRef = useRef(openMenu)
-  openMenuRef.current = openMenu
-
-  useEffect(() => {
-    if (barInnerRef.current) {
-      barInnerRef.current.dataset.dimmed = String(dimmedRef.current && !openMenu)
-    }
-  }, [openMenu])
-
-  useEffect(() => {
-    const scope = barRef.current?.closest('.mv-document-center')
-    if (!scope) return
-    let lastScrollTop = 0
-    let scrollRaf: number | null = null
-    let pendingTarget: HTMLElement | null = null
-    let scopeTop = scope.getBoundingClientRect().top
-
-    const applyDimmed = (next: boolean) => {
-      if (dimmedRef.current === next) return
-      dimmedRef.current = next
-      if (barInnerRef.current) {
-        barInnerRef.current.dataset.dimmed = String(next && !openMenuRef.current)
-      }
-    }
-
-    const syncBounds = () => {
-      scopeTop = scope.getBoundingClientRect().top
-    }
-    const resizeObserver = new ResizeObserver(syncBounds)
-    resizeObserver.observe(scope)
-    window.addEventListener('resize', syncBounds, { passive: true })
-
-    const onScroll = (event: Event) => {
-      const target = event.target
-      if (
-        !(target instanceof HTMLElement) ||
-        (!target.classList.contains('mv-rich-scroll') &&
-          !target.classList.contains('mv-preview-scroll') &&
-          !target.classList.contains('cm-scroller'))
-      ) {
-        return
-      }
-      pendingTarget = target
-      if (scrollRaf !== null) return
-      scrollRaf = window.requestAnimationFrame(() => {
-        scrollRaf = null
-        const el = pendingTarget
-        pendingTarget = null
-        if (!el) return
-        const top = el.scrollTop
-        if (top !== lastScrollTop) {
-          applyDimmed(top > 120 && top > lastScrollTop)
-          lastScrollTop = top
-        }
-      })
-    }
-    const onPointer = (event: Event) => {
-      // Zero geometry reads unless the bar is currently dimmed
-      if (!dimmedRef.current) return
-      if (event instanceof PointerEvent && event.clientY <= scopeTop + 48) {
-        applyDimmed(false)
-      }
-    }
-    scope.addEventListener('scroll', onScroll, { capture: true, passive: true })
-    scope.addEventListener('pointermove', onPointer, { passive: true })
-    return () => {
-      if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
-      resizeObserver.disconnect()
-      window.removeEventListener('resize', syncBounds)
-      scope.removeEventListener('scroll', onScroll, true)
-      scope.removeEventListener('pointermove', onPointer)
-    }
-  }, [])
 
   // Non-passive horizontal wheel scroll + edge fade masks when format tools overflow horizontally
   useEffect(() => {
@@ -200,15 +124,10 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
 
   return (
     <div
-      ref={barRef}
       onMouseDown={(e) => e.preventDefault()}
       className="mv-format-row shrink-0 select-none"
     >
-      <div
-        ref={barInnerRef}
-        className="mv-format-bar flex max-w-full items-center gap-0.5"
-        data-dimmed="false"
-      >
+      <div className="mv-format-bar flex max-w-full items-center gap-0.5">
         <div
           ref={toolsRef}
           className="mv-format-tools flex min-w-0 items-center gap-0.5 overflow-x-auto"

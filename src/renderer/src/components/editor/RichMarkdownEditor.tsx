@@ -209,7 +209,6 @@ interface RichMarkdownEditorProps {
   note: Note
   isDark: boolean
   showFormatBar?: boolean
-  toolbar?: React.ReactNode
   heading?: React.ReactNode
   typewriterMode?: boolean
   paragraphFocus?: boolean
@@ -419,7 +418,6 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       note,
       isDark,
       showFormatBar = false,
-      toolbar,
       heading,
       typewriterMode = false,
       paragraphFocus = false,
@@ -492,10 +490,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     }
     const tableToolbarElRef = useRef<HTMLDivElement | null>(null)
     const activeTableElRef = useRef<HTMLElement | null>(null)
-    const cachedHeadingOffsetsRef = useRef<{ offsets: number[]; formatRowH: number }>({
-      offsets: [],
-      formatRowH: 0
-    })
+    const cachedHeadingOffsetsRef = useRef<number[]>([])
     const outlineUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const rebuildHeadingOffsetCacheRef = useRef<(positions?: number[]) => void>(() => undefined)
     const syncingExternalRef = useRef<boolean>(false)
@@ -959,9 +954,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const tableEl = el?.closest('table')
         if (!tableEl) return null
         const rect = tableEl.getBoundingClientRect()
-        const wrapEl = editorWrapRef.current
-        const formatRowH = wrapEl?.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
-        const safeTop = (wrapEl?.getBoundingClientRect().top ?? 56) + (formatRowH > 0 ? formatRowH + 8 : 8)
+        const safeTop = (editorWrapRef.current?.getBoundingClientRect().top ?? 56) + 8
         if (rect.bottom < safeTop || rect.top > window.innerHeight - 20) return null
         const toolbarH = tableToolbarElRef.current?.offsetHeight || 36
         const toolbarW = tableToolbarElRef.current?.offsetWidth || TABLE_TOOLBAR_MAX_WIDTH
@@ -1057,9 +1050,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const endCoords = view.coordsAtPos(to)
           const centerX = (startCoords.left + endCoords.right) / 2
           const clampedX = Math.max(170, Math.min(window.innerWidth - 170, centerX))
-          const wrapEl = editorWrapRef.current
-          const formatRowH = wrapEl?.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
-          const safeTop = (wrapEl?.getBoundingClientRect().top ?? 76) + (formatRowH > 0 ? formatRowH + 14 : 8)
+          const safeTop = (editorWrapRef.current?.getBoundingClientRect().top ?? 76) + 8
           const topY = startCoords.top - 48 >= safeTop ? startCoords.top - 44 : endCoords.bottom + 8
           const nextBubble = { x: clampedX, y: topY }
           if (!samePoint(bubblePosRef.current, nextBubble)) {
@@ -1399,22 +1390,21 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const rebuildHeadingOffsetCache = useCallback((positions?: number[]) => {
       const wrapEl = editorWrapRef.current
       if (!wrapEl) {
-        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        cachedHeadingOffsetsRef.current = []
         return
       }
       const allHeadings = resolveHeadingDomElements(positions)
       if (allHeadings.length === 0) {
-        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        cachedHeadingOffsetsRef.current = []
         return
       }
       const wrapRectTop = wrapEl.getBoundingClientRect().top
       const scrollTop = wrapEl.scrollTop
-      const formatRowH = wrapEl.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
       const offsets: number[] = new Array(allHeadings.length)
       for (let i = 0; i < allHeadings.length; i++) {
         offsets[i] = allHeadings[i].getBoundingClientRect().top - wrapRectTop + scrollTop
       }
-      cachedHeadingOffsetsRef.current = { offsets, formatRowH }
+      cachedHeadingOffsetsRef.current = offsets
     }, [resolveHeadingDomElements])
     rebuildHeadingOffsetCacheRef.current = rebuildHeadingOffsetCache
 
@@ -1423,7 +1413,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       if (!wrapEl || !trackActiveHeadingRef.current || !onActiveHeadingChangeRef.current) return
       if (!forceActiveSync && performance.now() < scrollSpyLockUntilRef.current) return
 
-      const { offsets, formatRowH } = cachedHeadingOffsetsRef.current
+      const offsets = cachedHeadingOffsetsRef.current
       if (offsets.length === 0) {
         if (forceActiveSync || lastActiveHeadingIdxRef.current !== -1) {
           lastActiveHeadingIdxRef.current = -1
@@ -1438,7 +1428,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         activeIdx = offsets.length - 1
       } else {
         // O(log H) binary search over cached heading offsets — ZERO doc walk & ZERO getBoundingClientRect per scroll frame!
-        const threshold = scrollTop + formatRowH + 84
+        const threshold = scrollTop + 84
         let lo = 0
         let hi = offsets.length - 1
         while (lo <= hi) {
@@ -1487,7 +1477,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           clearTimeout(outlineUpdateTimerRef.current)
           outlineUpdateTimerRef.current = null
         }
-        cachedHeadingOffsetsRef.current = { offsets: [], formatRowH: 0 }
+        cachedHeadingOffsetsRef.current = []
         return
       }
       const wrapEl = editorWrapRef.current
@@ -2275,7 +2265,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onActiveHeadingChangeRef.current?.(index)
             const targetTop = Math.max(
               0,
-              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24 - (wrap.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0)
+              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24
             )
             wrap.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
             flashHeadingElement(target)
@@ -2513,12 +2503,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               }
             }
           }}
-          data-has-format-bar={Boolean(toolbar)}
           className={`mv-rich-scroll mv-thin-scroll select-text flex-1 min-w-0 h-full overflow-y-auto bg-window relative cursor-text ${
             paragraphFocus ? 'mv-focus-paragraph' : ''
           }`}
         >
-          {toolbar}
           {heading}
 
           {/* Scoped ProseMirror Find & Replace Bar (0px flow height overlay — zero document layout jump!) */}

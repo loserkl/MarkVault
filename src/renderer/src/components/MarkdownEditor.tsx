@@ -1639,7 +1639,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       </div>
 
       <div className="mv-editor-body flex-1 min-h-0 flex overflow-hidden relative">
-        <div className="mv-document-center flex-1 min-w-0 h-full flex flex-col overflow-hidden">
+        <div
+          className="mv-document-center relative flex-1 min-w-0 h-full flex flex-col overflow-hidden"
+          data-has-format-bar={Boolean(formatBar)}
+        >
           {note.isDeleted && (
             <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">
               <div className="flex items-center gap-2 min-w-0">
@@ -1683,7 +1686,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             </div>
           )}
 
-          {viewMode === 'split' && <>{formatBar}{documentHeading}</>}
+          {formatBar}
+          {viewMode === 'split' && documentHeading}
 
           {/* Editor Canvas */}
           <div
@@ -1700,7 +1704,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   note={note}
                   isDark={isDark}
                   showFormatBar={showFormatBar}
-                  toolbar={formatBar}
                   heading={documentHeading}
                   typewriterMode={typewriterMode}
                   paragraphFocus={paragraphFocus}

@@ -45,6 +45,23 @@ describe('Rendering & UX invariants', () => {
     expect(getCachedMermaidSvg('graph TD\n  A-->B', true)).toBeUndefined()
   })
 
+  it('keeps the docked format row independent of document scrolling', async () => {
+    const { readFileSync } = await import('node:fs')
+    const stylesheet = readFileSync(
+      new URL('../src/renderer/src/styles/workspace.css', import.meta.url), 'utf8'
+    )
+    const formatBarSource = readFileSync(
+      new URL('../src/renderer/src/components/editor/FormatBar.tsx', import.meta.url), 'utf8'
+    )
+    const row = stylesheet.match(/^\.mv-format-row\s*\{([^}]+)\}/m)?.[1]
+    const bar = stylesheet.match(/^\.mv-format-bar\s*\{([^}]+)\}/m)?.[1]
+
+    expect(row).toContain('position: relative;')
+    expect(bar).toContain('background: var(--mv-bg-elevated);')
+    expect(bar).not.toContain('backdrop-filter')
+    expect(formatBarSource).not.toContain('data-dimmed')
+  })
+
   it('enforces GPU-safe motion, frosted floating layers, and zero fixed-portal transform leaks', async () => {
     const fs = await import('node:fs')
     const path = await import('node:path')
