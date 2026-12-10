@@ -2918,17 +2918,27 @@ flowchart LR
     }
   }
 
-  public getStats(): VaultStats {
+  public getGitStorageBytes(): Promise<number> {
+    return dirSizeBytes(path.join(this.paths.root, '.git'))
+  }
+
+  public async getStats(): Promise<VaultStats> {
     const light = this.getLightStats()
-    const orphans = this.findOrphanAttachments()
+    const orphans = light.attachmentCount > 0 ? this.findOrphanAttachments() : []
     const orphanAttachmentBytes = orphans.reduce((sum, a) => sum + a.sizeBytes, 0)
+    const [snapshotDbBytes, workingDbBytes, assetsBytes, gitBytes] = await Promise.all([
+      safeFileSize(this.paths.snapshotDb),
+      safeFileSize(this.paths.workingDb),
+      dirSizeBytes(this.paths.assetsDir),
+      this.getGitStorageBytes()
+    ])
 
     return {
       ...light,
-      snapshotDbBytes: safeFileSize(this.paths.snapshotDb),
-      workingDbBytes: safeFileSize(this.paths.workingDb),
-      assetsBytes: dirSizeBytes(this.paths.assetsDir),
-      gitBytes: dirSizeBytes(path.join(this.paths.root, '.git')),
+      snapshotDbBytes,
+      workingDbBytes,
+      assetsBytes,
+      gitBytes,
       orphanAttachmentCount: orphans.length,
       orphanAttachmentBytes
     }
@@ -3824,35 +3834,36 @@ function parseDailyMemos(md: string): DailyMemoEntry[] {
   return memos.reverse()
 }
 
-function safeFileSize(filePath: string): number {
+async function safeFileSize(filePath: string): Promise<number> {
   try {
-    return fs.existsSync(filePath) ? fs.statSync(filePath).size : 0
+    return (await fs.promises.stat(filePath)).size
   } catch {
     return 0
   }
 }
 
-function dirSizeBytes(dirPath: string): number {
-  if (!fs.existsSync(dirPath)) return 0
+async function dirSizeBytes(dirPath: string): Promise<number> {
   let total = 0
   const stack = [dirPath]
+  const batchSize = 32
   while (stack.length > 0) {
     const current = stack.pop()!
     let entries: fs.Dirent[]
     try {
-      entries = fs.readdirSync(current, { withFileTypes: true })
+      entries = await fs.promises.readdir(current, { withFileTypes: true })
     } catch {
       continue
     }
-    for (const entry of entries) {
-      const full = path.join(current, entry.name)
-      if (entry.isDirectory()) {
-        stack.push(full)
-      } else if (entry.isFile()) {
-        try {
-          total += fs.statSync(full).size
-        } catch {
-          // ignore
+    for (let offset = 0; offset < entries.length; offset += batchSize) {
+      const fileSizes = entries.slice(offset, offset + batchSize).flatMap((entry) => {
+        const full = path.join(current, entry.name)
+        if (entry.isDirectory()) stack.push(full)
+        if (entry.isFile()) return [safeFileSize(full)]
+        return []
+      })
+      if (fileSizes.length > 0) {
+        for (const bytes of await Promise.all(fileSizes)) {
+          total += bytes
         }
       }
     }

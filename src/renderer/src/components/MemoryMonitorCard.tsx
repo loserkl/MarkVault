@@ -41,8 +41,8 @@ const POLICY_OPTIONS: Array<{ value: MemoryPolicy; label: string }> = [
 
 const POLICY_HINTS: Record<MemoryPolicy, string> = {
   eco: '高频回收，精简缓存占用',
-  balanced: '自适应整理，兼顾流畅与省内存',
-  performance: '保留更多缓存，优先响应速度'
+  balanced: '按需启动插件，短暂保留最近关闭的窗口',
+  performance: '预先启动常用插件，保留更多缓存'
 }
 
 function formatMb(bytes: number): string {

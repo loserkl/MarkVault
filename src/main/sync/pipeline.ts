@@ -1167,7 +1167,7 @@ export class SyncPipeline {
     let switchedToTemp = false
 
     try {
-      const beforeBytes = db.getStats().gitBytes
+      const beforeBytes = await db.getGitStorageBytes()
       const branch = await this.preflight(cfg, token)
       origBranch = branch
 
@@ -1196,7 +1196,7 @@ export class SyncPipeline {
         await runGit(['push', '--force-with-lease', 'origin', branch], opts, true)
       }
 
-      const afterBytes = db.getStats().gitBytes
+      const afterBytes = await db.getGitStorageBytes()
       const savedBytes = Math.max(0, beforeBytes - afterBytes)
       const msg = `同步历史压缩完成，释放约 ${(savedBytes / 1024 / 1024).toFixed(2)} MB`
       db.addSyncLog({

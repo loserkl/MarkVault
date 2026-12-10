@@ -143,7 +143,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const loadSeqRef = useRef(0)
 
-  const loadAll = async () => {
+  const loadAll = async (targetTab: SettingsTab = tab) => {
     const seq = ++loadSeqRef.current
     // Fast config IPCs resolve immediately so Sync/AI/Notifications tabs render without waiting for disk scans
     const fastPromise = Promise.all([
@@ -161,17 +161,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setClearAiKey(false)
     })
 
-    // Heavier disk/process stats load concurrently in the background
+    if (targetTab !== 'sync' && targetTab !== 'storage') {
+      await fastPromise
+      return
+    }
+
     const statsPromise = Promise.all([
-      window.api.getVaultStats(),
-      window.api.listSyncLogs(),
-      window.api.listLocalBackups(),
-      window.api.getMemoryStats().catch(() => null)
+      window.api.getVaultStats().catch(() => null),
+      targetTab === 'sync' ? window.api.listSyncLogs().catch(() => null) : null,
+      targetTab === 'storage' ? window.api.listLocalBackups().catch(() => null) : null,
+      targetTab === 'storage' ? window.api.getMemoryStats().catch(() => null) : null
     ]).then(([s, l, b, mem]) => {
       if (loadSeqRef.current !== seq) return
-      setStats(s)
-      setLogs(l)
-      setBackups(b)
+      if (s) setStats(s)
+      if (l) setLogs(l)
+      if (b) setBackups(b)
       if (mem) setMemoryStats(mem)
     })
 
@@ -193,8 +197,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       loadSeqRef.current++
       return
     }
-    void loadAll()
-  }, [open])
+    void loadAll(initialTab)
+  }, [open, initialTab])
 
   const patchNotifPrefs = async (patch: Partial<NotificationPreferences>) => {
     if (!notifPrefs) return
@@ -597,7 +601,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onClick={() => {
                     setTab(item.id)
                     if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
-                      void loadAll()
+                      void loadAll(item.id)
                     }
                   }}
                   className={`mv-keyboard-focus w-full h-8 px-0 sm:px-2.5 rounded-lg flex items-center justify-center sm:justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
@@ -1065,7 +1069,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         size="sm"
                         loading={syncStatus.state === 'syncing'}
                         icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void onSyncNow().then(loadAll)}
+                        onClick={() => void onSyncNow().then(() => loadAll())}
                       >
                         立即同步
                       </Button>

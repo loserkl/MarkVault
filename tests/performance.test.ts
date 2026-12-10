@@ -1,7 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EditorState } from '@tiptap/pm/state'
 import { getSchema } from '@tiptap/core'
 import StarterKit from '@tiptap/starter-kit'
@@ -95,7 +95,7 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     expect(remainingInTsBlock.length).toBe(beforeTsDecos.length)
   })
 
-  it('serves getLightStats, getConflictCount, listNotes, and FTS-accelerated getBacklinks fast & accurately', () => {
+  it('serves getLightStats, getConflictCount, listNotes, and FTS-accelerated getBacklinks fast & accurately', async () => {
     const dir = makeTempVault()
     const db = new VaultDatabase(dir, 'PerfMac', { deferStartupBackup: true })
     try {
@@ -118,7 +118,7 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
 
       // Verify lightweight stats counts match full stats counts
       const light = db.getLightStats()
-      const full = db.getStats()
+      const full = await db.getStats()
       expect(light.noteCount).toBe(full.noteCount)
       expect(light.folderCount).toBe(full.folderCount)
       expect(light.tagCount).toBe(full.tagCount)
@@ -195,6 +195,31 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     }
   })
 
+  it('totals nested attachment and Git directories without synchronous filesystem calls', async () => {
+    const root = makeTempVault()
+    const db = new VaultDatabase(root, 'PerfMac', { deferStartupBackup: true })
+    const assets = path.join(db.paths.assetsDir, 'nested')
+    const gitObjects = path.join(root, '.git', 'objects')
+    fs.mkdirSync(assets, { recursive: true })
+    fs.mkdirSync(gitObjects, { recursive: true })
+    fs.writeFileSync(path.join(assets, 'asset.bin'), Buffer.alloc(120))
+    fs.writeFileSync(path.join(gitObjects, 'object'), Buffer.alloc(240))
+
+    const readDir = vi.spyOn(fs, 'readdirSync')
+    const stat = vi.spyOn(fs, 'statSync')
+    try {
+      const stats = await db.getStats()
+      expect(stats.assetsBytes).toBe(120)
+      expect(stats.gitBytes).toBe(240)
+      expect(readDir).not.toHaveBeenCalled()
+      expect(stat).not.toHaveBeenCalled()
+    } finally {
+      readDir.mockRestore()
+      stat.mockRestore()
+      db.close()
+    }
+  })
+
   it('caches compiled Markdown previews with defensive TOC copies and trims under gentle/deep memory pressure', () => {
     clearMarkdownPreviewCaches()
     const sample = '# 一级标题\n\n> [!TIP]\n> 高性能缓存提示\n\n```ts\nexport const ok = true\n```\n\n## 二级标题\n- [x] 已完成'
@@ -238,9 +263,9 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
 
     const mainProcessSrc = fs.readFileSync(path.join(rootDir, 'src/main/index.ts'), 'utf8')
     expect(mainProcessSrc).toContain("if (configStore.getMemoryPolicy() === 'eco') usage.frequentPluginIds = []")
-    expect(mainProcessSrc).toContain(
-      "const next = new Set(\n    pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))"
-    )
+    const prewarm = mainProcessSrc.match(/function refreshFrequentPluginWindows\([\s\S]*?\n\}/)?.[0]
+    expect(prewarm).toMatch(/policy === 'performance'\s*\? new Set\(pluginIds\.map\(/)
+    expect(prewarm).toContain("'builtin.screenshot-pin:manager'")
     expect(mainProcessSrc).toContain(
       "if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {\n      screenshotService?.prewarmCaptureOverlay()"
     )

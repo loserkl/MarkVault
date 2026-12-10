@@ -681,8 +681,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
     entry.win.setVisibleOnAllWorkspaces(false)
   }
   entry.win.hide()
-  const policy = configStore.getMemoryPolicy()
-  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 45_000)
+  scheduleClosedStandalonePluginRecycling(entry)
 }
 
 function showStandalonePluginWindowOnActiveSpace(
@@ -856,6 +855,16 @@ function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, d
   }, delayMs)
 }
 
+function scheduleClosedStandalonePluginRecycling(entry: StandalonePluginWindowEntry, balancedDelayMs = 45_000): void {
+  const policy = configStore.getMemoryPolicy()
+  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : balancedDelayMs)
+  if (policy === 'performance') return
+
+  for (const other of standalonePluginWindows.values()) {
+    if (other !== entry && other.hidden) scheduleStandalonePluginRecycling(other, 250)
+  }
+}
+
 function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   clearStandalonePluginIdleTimer(entry)
   const wasHidden = entry.hidden
@@ -914,15 +923,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.pendingInitialText = null
   win.webContents.send('plugin-window:visibility', false)
   win.webContents.setBackgroundThrottling(true)
-  const policy = configStore.getMemoryPolicy()
-  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 45_000)
-  if (policy !== 'performance') {
-    for (const other of standalonePluginWindows.values()) {
-      if (other !== entry && other.hidden) {
-        scheduleStandalonePluginRecycling(other, 250)
-      }
-    }
-  }
+  scheduleClosedStandalonePluginRecycling(entry)
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
   globalShortcutManager?.setPaused(false)
   beginStandalonePluginTransitionGuard()
@@ -1393,10 +1394,10 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
     return
   }
   const policy = configStore.getMemoryPolicy()
-  // The usage snapshot already limits this list to the five highest-ranked enabled plugins.
-  const next = new Set(
-    pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
-  )
+  // Only performance mode starts plugin renderers speculatively. The other modes reuse recently closed windows.
+  const next = policy === 'performance'
+    ? new Set(pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id)))
+    : new Set<string>()
   const changed =
     next.size !== frequentStandalonePluginIds.size ||
     [...next].some((id) => !frequentStandalonePluginIds.has(id))
@@ -3914,7 +3915,12 @@ function registerIpcHandlers(): void {
 
   handle('vault:light-stats', () => requireDb().getLightStats())
 
-  handle('vault:stats', () => requireDb().getStats())
+  handle('vault:stats', async () => {
+    const db = requireDb()
+    const stats = await db.getStats()
+    requireSameDb(db)
+    return stats
+  })
 
   handle('vault:cleanup-orphans', () =>
     runDbWrite(() => {
@@ -5836,14 +5842,12 @@ app.whenReady().then(async () => {
       if (!manager || manager.hidden || manager.win.isDestroyed() || !manager.win.isVisible()) {
         return false
       }
-      const policy = configStore.getMemoryPolicy()
-      const recycleDelay = policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000
       manager.hidden = true
       manager.revealed = false
       manager.win.webContents.send('plugin-window:visibility', false)
       manager.win.webContents.setBackgroundThrottling(true)
       manager.win.hide()
-      scheduleStandalonePluginRecycling(manager, recycleDelay)
+      scheduleClosedStandalonePluginRecycling(manager, 30_000)
       return true
     },
     manageGlobalShortcuts: false,
