@@ -415,18 +415,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const pendingScrollRatioRef = useRef<number | null>(null)
 
   const isRichMode = viewMode === 'edit'
+  const viewModeRef = useRef<EditorViewMode>(viewMode)
+  viewModeRef.current = viewMode
   const prevViewModeRef = useRef<EditorViewMode>(viewMode)
-  const docTransitionKey = note ? `${note.id}:${viewMode}` : ''
-  const committedDoc = useRef<{ key: string; animation?: 'a' | 'b' }>({ key: '' })
-  const previousDoc = committedDoc.current
-  const docAnimation = !docTransitionKey || !previousDoc.key
-    ? undefined
-    : previousDoc.key === docTransitionKey
-      ? previousDoc.animation
-      : previousDoc.animation === 'a' ? 'b' : 'a'
-  useLayoutEffect(() => {
-    committedDoc.current = { key: docTransitionKey, animation: docAnimation }
-  }, [docTransitionKey, docAnimation])
 
   const captureCurrentScrollRatio = useCallback(() => {
     let ratio = 0
@@ -1069,6 +1060,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   isRichModeRef.current = isRichMode
   const noteLatestRef = useRef(note)
   noteLatestRef.current = note
+  const handleGetContentMd = useCallback(() => noteLatestRef.current?.contentMd ?? '', [])
   const handlePickImageRef = useRef(handlePickImage)
   handlePickImageRef.current = handlePickImage
   const onChangeContentRef = useRef(onChangeContent)
@@ -1292,6 +1284,11 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     if (!(target instanceof HTMLElement)) {
       return
     }
+    // In split mode, .mv-preview-scroll is slaved to .cm-scroller; ignore its secondary scroll
+    // events so .mv-reading-progress-bar tracks .cm-scroller monotonically without oscillating.
+    if (viewModeRef.current === 'split' && target.classList.contains('mv-preview-scroll')) {
+      return
+    }
     if (
       !target.classList.contains('mv-rich-scroll') &&
       !target.classList.contains('mv-preview-scroll') &&
@@ -1424,7 +1421,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   ) : null
 
   const documentHeading = (
-    <div className="mv-doc-heading-stage shrink-0" data-doc-anim={docAnimation}>
+    <div className="mv-doc-heading-stage shrink-0">
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
         <NoteTitleInput
           noteId={note.id}
@@ -1691,7 +1688,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
           {/* Editor Canvas */}
           <div
-            data-doc-anim={docAnimation}
             onScrollCapture={handleCanvasScrollCapture}
             className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
@@ -1781,7 +1777,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onToggleFocus={onToggleFocus}
         syncControl={syncControl}
         wordCount={note.wordCount}
-        contentMd={note.contentMd}
+        getContentMd={handleGetContentMd}
         saving={saving}
         saveFailed={saveFailed}
         onRetrySave={onRetrySave}

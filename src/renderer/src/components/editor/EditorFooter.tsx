@@ -15,6 +15,7 @@ interface EditorFooterProps {
   noteId: string
   wordCount: number
   contentMd?: string
+  getContentMd?: () => string
   saving: boolean
   saveFailed: boolean
   onRetrySave: () => void
@@ -35,6 +36,7 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
     noteId,
     wordCount,
     contentMd = '',
+    getContentMd,
     saving,
     saveFailed,
     onRetrySave,
@@ -136,19 +138,22 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
 
     // Compute fine-grained stats ONLY when user opens the popover (zero typing overhead!)
     const detailStats = useMemo(() => {
-      if (!statsPresence.present) return null
-      const cjkCount = (contentMd.match(/[\u4e00-\u9fff]/g) || []).length
-      const enWordCount = (contentMd.match(/[A-Za-z0-9_'-]+/g) || []).length
-      const lines = contentMd ? contentMd.split('\n').length : 0
-      const paragraphs = contentMd
-        ? contentMd
+      if (!statsPresence.present) {
+        return null
+      }
+      const md = getContentMd ? getContentMd() : contentMd
+      const cjkCount = (md.match(/[\u4e00-\u9fff]/g) || []).length
+      const enWordCount = (md.match(/[A-Za-z0-9_'-]+/g) || []).length
+      const lines = md ? md.split('\n').length : 0
+      const paragraphs = md
+        ? md
             .split(/\n\s*\n/)
             .map((p) => p.trim())
             .filter(Boolean).length
         : 0
-      const charsNoSpace = contentMd.replace(/\s+/g, '').length
+      const charsNoSpace = md.replace(/\s+/g, '').length
       return { cjkCount, enWordCount, lines, paragraphs, charsNoSpace }
-    }, [statsPresence.present, contentMd])
+    }, [statsPresence.present, contentMd, getContentMd, wordCount])
 
     useEffect(() => {
       if (!statsOpen) return

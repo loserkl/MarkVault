@@ -101,7 +101,7 @@
   --mv-shadow-popover: 0 14px 36px -6px rgba(0, 0, 0, 0.13), 0 3px 10px -2px rgba(0, 0, 0, 0.055);
   --mv-shadow-modal: 0 26px 68px -12px rgba(0, 0, 0, 0.2), 0 6px 18px -4px rgba(0, 0, 0, 0.07);
   --mv-ambient-hero: radial-gradient(96% 52% at 50% 0%, color-mix(in srgb, var(--mv-fill-accent) 4.5%, transparent) 0%, transparent 72%);
-  --mv-spotlight-fill: radial-gradient(240px circle at var(--mv-spot-x, 50%) var(--mv-spot-y, 0%), color-mix(in srgb, var(--mv-fill-accent) 7.5%, rgba(255, 255, 255, 0.55)), transparent 74%);
+  --mv-spotlight-fill: radial-gradient(closest-side, color-mix(in srgb, var(--mv-fill-accent) 7.5%, rgba(255, 255, 255, 0.55)), transparent 74%);
   --mv-toolbar-scroll-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.03);
   --mv-kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1.5px 0 var(--mv-separator-strong), 0 2px 3px rgba(0, 0, 0, 0.04);
 
@@ -213,7 +213,7 @@
   --mv-shadow-popover: 0 16px 40px -8px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --mv-shadow-modal: 0 28px 72px -14px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --mv-ambient-hero: radial-gradient(96% 52% at 50% 0%, color-mix(in srgb, var(--mv-fill-accent) 6%, transparent) 0%, transparent 72%);
-  --mv-spotlight-fill: radial-gradient(240px circle at var(--mv-spot-x, 50%) var(--mv-spot-y, 0%), color-mix(in srgb, var(--mv-fill-accent) 12%, rgba(255, 255, 255, 0.06)), transparent 74%);
+  --mv-spotlight-fill: radial-gradient(closest-side, color-mix(in srgb, var(--mv-fill-accent) 12%, rgba(255, 255, 255, 0.06)), transparent 74%);
   --mv-toolbar-scroll-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.55), 0 1px 0 rgba(255, 255, 255, 0.04);
   --mv-kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1.5px 0 rgba(0, 0, 0, 0.55);
 

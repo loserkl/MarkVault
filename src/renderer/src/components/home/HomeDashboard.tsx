@@ -784,7 +784,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 )}
               </section>
 
-              {overviewOpen && <div className="mv-home-twin-grid mv-stagger" id="mv-home-overview">
+              {overviewOpen && <div className="mv-home-twin-grid" id="mv-home-overview">
                 {/* Reminders Card */}
                 <section className="mv-home-bento-card mv-spotlight-card" aria-label="定时提醒">
                   <div className="mv-home-card-head">
@@ -907,7 +907,7 @@ export const HomeDashboard = memo(function HomeDashboard({
             </div>
 
             {/* RIGHT STUDIO RAIL: Daily Memos + Writing Pulse & Focus + Knowledge Index */}
-            {overviewOpen && <aside className="mv-home-side-rail mv-stagger" aria-label="今日工具与统计">
+            {overviewOpen && <aside className="mv-home-side-rail" aria-label="今日工具与统计">
               {/* Today's Memos */}
               <section className="mv-home-bento-card mv-spotlight-card" aria-label="今日闪念">
                 <div className="mv-home-card-head">

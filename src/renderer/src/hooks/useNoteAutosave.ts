@@ -30,11 +30,30 @@ export function useNoteAutosave({
   const activeNoteRef = useRef<Note | null>(null)
   activeNoteRef.current = activeNote
   const savingRef = useRef(false)
+  const savingIndicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const setSavingState = useCallback((next: boolean) => {
+    if (savingIndicatorTimerRef.current) {
+      clearTimeout(savingIndicatorTimerRef.current)
+      savingIndicatorTimerRef.current = null
+    }
     if (savingRef.current !== next) {
       savingRef.current = next
       setSaving(next)
     }
+  }, [])
+  const scheduleDelayedSavingIndicator = useCallback(() => {
+    if (savingRef.current || savingIndicatorTimerRef.current) {
+      return
+    }
+    // Local SQLite saves finish in ~2ms; delay visual spinner by 450ms so typing never
+    // triggers 2x whole-app re-renders or flashes yellow "保存中…" every 500ms.
+    savingIndicatorTimerRef.current = setTimeout(() => {
+      savingIndicatorTimerRef.current = null
+      if (inFlightRef.current && !savingRef.current) {
+        savingRef.current = true
+        setSaving(true)
+      }
+    }, 450)
   }, [])
   const onNoteSavedRef = useRef(onNoteSaved)
   onNoteSavedRef.current = onNoteSaved
@@ -69,8 +88,8 @@ export function useNoteAutosave({
   )
 
   const markDirty = useCallback(() => {
-    setSavingState(true)
-  }, [setSavingState])
+    // Kept for editor dirty lifecycle compatibility without forcing immediate whole-app re-render
+  }, [])
 
   const markClean = useCallback(() => {
     if (pendingMapRef.current.size === 0 && !inFlightRef.current) {
@@ -127,8 +146,8 @@ export function useNoteAutosave({
     }
 
     const runLoop = async () => {
-      setSavingState(true)
-      setSaveFailed(false)
+      scheduleDelayedSavingIndicator()
+      setSaveFailed((prev) => (prev ? false : prev))
       try {
         while (pendingMapRef.current.size > 0) {
           const pending = takeNextPending()
@@ -238,11 +257,10 @@ export function useNoteAutosave({
     })
     inFlightRef.current = promise
     return promise
-  }, [onAfterSave, onOpenConflictCopy, setSavingState, toast])
+  }, [onAfterSave, onOpenConflictCopy, refreshBacklinks, scheduleDelayedSavingIndicator, setSavingState, toast])
 
   const scheduleSave = useCallback(
     (note: Note, nextTitle: string, nextContentMd: string) => {
-      setSavingState(true)
       const prevPending = pendingMapRef.current.get(note.id)
       const baseRevision = prevPending ? prevPending.baseRevision : note.revision
       pendingMapRef.current.set(note.id, {
@@ -356,8 +374,14 @@ export function useNoteAutosave({
   }, [flushPendingSave])
 
   useEffect(() => () => {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = null
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    if (savingIndicatorTimerRef.current) {
+      clearTimeout(savingIndicatorTimerRef.current)
+      savingIndicatorTimerRef.current = null
+    }
   }, [])
 
   // Refresh active note safely on vault:reloaded without clobbering unsaved edits

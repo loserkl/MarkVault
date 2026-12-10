@@ -373,21 +373,18 @@
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   text-align: left;
   transition:
-    transform 140ms var(--mv-ease-apple),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     box-shadow 150ms var(--mv-ease-out);
 }
 
 .mv-home-note-card:hover {
-  transform: translateY(-1.5px);
   border-color: var(--mv-separator-strong);
   background: var(--mv-bg-elevated);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-home-note-card:active {
-  transform: translateY(0) scale(0.99);
   background: var(--mv-bg-subtle);
 }
 

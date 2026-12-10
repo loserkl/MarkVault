@@ -112,4 +112,57 @@ describe('Rendering & UX invariants', () => {
     expect(workspaceCss).toContain(".mv-note-tab[aria-selected='true']::before")
     expect(workspaceCss).toContain('.mv-palette-icon-badge')
   })
+
+  it('prevents scroll-height jitter, inner vertical wheel traps, font-weight width shifts, and spotlight repaint storms', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const srcRoot = path.join(process.cwd(), 'src/renderer/src')
+    const indexCss = fs.readFileSync(path.join(srcRoot, 'index.css'), 'utf8')
+    const tokensCss = fs.readFileSync(path.join(srcRoot, 'styles/tokens.css'), 'utf8')
+    const componentsCss = fs.readFileSync(path.join(srcRoot, 'styles/components.css'), 'utf8')
+    const workspaceCss = fs.readFileSync(path.join(srcRoot, 'styles/workspace.css'), 'utf8')
+    const homePluginCss = fs.readFileSync(
+      path.join(srcRoot, 'components/home/HomePluginBoard.css'),
+      'utf8'
+    )
+
+    // 1. Sidebar rows must NOT use content-visibility: auto (prevents mid-scroll intrinsic-height mutations)
+    const noteItemBlock = indexCss.match(/\.mv-note-item\s*\{[^}]*\}/)?.[0] ?? ''
+    const treeItemBlock = indexCss.match(/\.mv-tree-item\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(noteItemBlock).not.toContain('content-visibility')
+    expect(treeItemBlock).not.toContain('content-visibility')
+
+    // 2. Sidebar list rows & sticky group headings must NOT force real-time backdrop-filter GPU readbacks
+    const groupHeadingBlock = workspaceCss.match(/\.mv-note-group-heading\s*\{[^}]*\}/)?.[0] ?? ''
+    const rowActionsBlock = workspaceCss.match(/\.mv-note-row-actions\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(groupHeadingBlock).not.toContain('backdrop-filter')
+    expect(rowActionsBlock).not.toContain('backdrop-filter')
+
+    // 3. Horizontal inner scrollers & document title textarea must explicitly disable vertical scroll traps
+    const titleTextareaBlock = workspaceCss.match(/textarea\.mv-document-title\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(titleTextareaBlock).toContain('overflow-y: hidden;')
+    for (const selector of [
+      /\.markdown-preview\s+\.code-card\s+pre\.hljs\s*\{[^}]*\}/,
+      /\.markdown-preview\s+\.math-block\s*\{[^}]*\}/,
+      /\.markdown-preview\s+\.mermaid-block\s*\{[^}]*\}/,
+      /\.mv-rich-code-pre\s*\{[^}]*\}/
+    ]) {
+      const block = indexCss.match(selector)?.[0] ?? ''
+      expect(block).toContain('overflow-x: auto;')
+      expect(block).toContain('overflow-y: hidden;')
+    }
+
+    // 4. Active tabs & category pills must keep constant font-weight (zero horizontal width jump on click)
+    const activeNoteTabBlock =
+      workspaceCss.match(/\.mv-note-tab\[aria-selected='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
+    const activeCategoryBlock =
+      homePluginCss.match(/\.mv-home-plugin-filter\[aria-pressed='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(activeNoteTabBlock).not.toContain('font-weight')
+    expect(activeCategoryBlock).not.toContain('font-weight')
+
+    // 5. Spotlight card glow uses static radial gradient + pure GPU translate3d positioning
+    expect(tokensCss).not.toContain('circle at var(--mv-spot-x')
+    const spotlightAfterBlock = componentsCss.match(/\.mv-spotlight-card::after\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(spotlightAfterBlock).toContain('translate3d(var(--mv-spot-x')
+  })
 })

@@ -208,13 +208,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const displaySelection = isScopePending && loadedSelection ? loadedSelection : selection
     const displayFilter = loadedFilter !== undefined ? loadedFilter : filterText
-    const scopeAnimKey = `${displaySelection.type}:${'folderId' in displaySelection ? displaySelection.folderId : 'tagId' in displaySelection ? displaySelection.tagId : ''}`
-    const prevScopeAnimKeyRef = useRef(scopeAnimKey)
-    const scopeAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
-    if (prevScopeAnimKeyRef.current !== scopeAnimKey) {
-      scopeAnimParityRef.current = scopeAnimParityRef.current === 'a' ? 'b' : 'a'
-      prevScopeAnimKeyRef.current = scopeAnimKey
-    }
     const isTrashView = displaySelection.type === 'trash'
     const isTreeView = displaySelection.type === 'tree' && !displayFilter.trim()
 
@@ -381,25 +374,60 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const foldersRef = useRef(folders)
     foldersRef.current = folders
 
-    // Reveal notes opened from global search, tabs, links, or the explicit locate action.
+    const revealRowInScrollArea = useCallback((selector: string) => {
+      const container = scrollAreaRef.current
+      if (!container) {
+        return
+      }
+      const target = container.querySelector<HTMLElement>(selector)
+      if (!target) {
+        return
+      }
+      const containerRect = container.getBoundingClientRect()
+      const targetRect = target.getBoundingClientRect()
+      const topDelta = targetRect.top - containerRect.top
+      const bottomDelta = targetRect.bottom - containerRect.bottom
+      if (topDelta < 6) {
+        container.scrollTop = Math.max(0, container.scrollTop + topDelta - 8)
+      } else if (bottomDelta > -6) {
+        container.scrollTop += bottomDelta + 8
+      }
+    }, [])
+
+    const prevRevealKeyRef = useRef('')
+
+    // Reveal notes opened from global search, tabs, links, or the explicit locate action
+    // without firing delayed scrollIntoView yanks during user scrolling or autosave refreshes.
     useEffect(() => {
-      if (!visible || !isTreeView || !selectedNoteId || !selectedInList) return
+      if (!visible || !isTreeView || !selectedNoteId || !selectedInList) {
+        return
+      }
+      const revealKey = `${selectedNoteId}:${locateRequest}`
+      if (prevRevealKeyRef.current === revealKey) {
+        return
+      }
+      prevRevealKeyRef.current = revealKey
+
       if (selectedFolderId) {
         const ancestors = getFolderAncestorIds(foldersRef.current, selectedFolderId)
         setExpandedFolders((prev) => {
-          if (!ancestors.some((id) => prev[id] === false)) return prev
+          if (!ancestors.some((id) => prev[id] === false)) {
+            return prev
+          }
           const next = { ...prev }
-          for (const id of ancestors) next[id] = true
+          for (const id of ancestors) {
+            next[id] = true
+          }
           return next
         })
       }
-      const timer = window.setTimeout(() => {
-        scrollAreaRef.current
-          ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(selectedNoteId)}"]`)
-          ?.scrollIntoView({ block: 'nearest' })
-      }, 240)
-      return () => window.clearTimeout(timer)
-    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest])
+      const rafId = window.requestAnimationFrame(() => {
+        revealRowInScrollArea(`[data-note-id="${CSS.escape(selectedNoteId)}"]`)
+      })
+      return () => {
+        window.cancelAnimationFrame(rafId)
+      }
+    }, [visible, isTreeView, selectedNoteId, selectedFolderId, selectedInList, locateRequest, revealRowInScrollArea])
 
     const submitCreateFolder = async () => {
       if (creatingParentId === undefined) return
@@ -537,15 +565,11 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             } else if (action.target.kind === 'folder') {
               setKeyboardFolderId(action.target.id)
               setKeyboardNoteId(null)
-              scrollAreaRef.current
-                ?.querySelector<HTMLElement>(`[data-folder-id="${CSS.escape(action.target.id)}"]`)
-                ?.scrollIntoView({ block: 'nearest' })
+              revealRowInScrollArea(`[data-folder-id="${CSS.escape(action.target.id)}"]`)
             } else {
               setKeyboardFolderId(null)
               setKeyboardNoteId(action.target.id)
-              scrollAreaRef.current
-                ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(action.target.id)}"]`)
-                ?.scrollIntoView({ block: 'nearest' })
+              revealRowInScrollArea(`[data-note-id="${CSS.escape(action.target.id)}"]`)
             }
           }
           return
@@ -581,10 +605,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         const step = key === 'arrowdown' ? 1 : -1
         const next = visibleOrderedNotes[Math.max(0, Math.min(visibleIds.length - 1, index + step))]
         setKeyboardNoteId(next.id)
-        if (!selectedRows.length) onSelectNote(next.id)
-        scrollAreaRef.current
-          ?.querySelector<HTMLElement>(`[data-note-id="${CSS.escape(next.id)}"]`)
-          ?.scrollIntoView({ block: 'nearest' })
+        if (!selectedRows.length) {
+          onSelectNote(next.id)
+        }
+        revealRowInScrollArea(`[data-note-id="${CSS.escape(next.id)}"]`)
       } else if (key === 'enter' || key === ' ') {
         event.preventDefault()
         setMultiSelection(multi.clear())
@@ -654,7 +678,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             />
           )}
 
-          <span className={`text-footnote truncate flex-1 ${isSelected ? 'font-semibold' : ''}`}>
+          <span className="text-footnote font-medium truncate flex-1">
             {note.title || '无标题笔记'}
           </span>
 
@@ -831,7 +855,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 )}
 
                 {(isExp || creatingParentId === folder.id) && (
-                  <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5 mv-tree-branch-in">
+                  <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
                         {creatingParentId === folder.id && (
                           <div className="flex items-center gap-1 py-0.5">
                             <input
@@ -941,11 +965,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       setKeyboardFolderId(null)
                       setKeyboardNoteId(visibleOrderedNotes[0].id)
                       scrollAreaRef.current?.focus({ preventScroll: true })
-                      scrollAreaRef.current
-                        ?.querySelector<HTMLElement>(
-                          `[data-note-id="${CSS.escape(visibleOrderedNotes[0].id)}"]`
-                        )
-                        ?.scrollIntoView({ block: 'nearest' })
+                      revealRowInScrollArea(`[data-note-id="${CSS.escape(visibleOrderedNotes[0].id)}"]`)
                     } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
                       onSelectNote(visibleOrderedNotes[0].id)
@@ -1046,7 +1066,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   }
                 />
               ) : (
-                <div key="tree-view" data-scope-anim={scopeAnimParityRef.current} className="mv-scope-stage space-y-0.5 pt-0.5">
+                <div key="tree-view" className="space-y-0.5 pt-0.5">
                   {creatingParentId === null && (
                     <div className="flex items-center gap-1 py-0.5 px-1">
                       <input
@@ -1165,7 +1185,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 ) : undefined}
               />
             ) : (
-              <div data-scope-anim={scopeAnimParityRef.current} className="mv-scope-stage pt-0.5">
+              <div className="pt-0.5">
                 {groupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}

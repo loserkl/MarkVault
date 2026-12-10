@@ -74,10 +74,8 @@ function applyHandleTransform(
     return false
   }
   const rect = blockEl.getBoundingClientRect()
-  const formatRowH =
-    hostRect?.scrollHost?.querySelector<HTMLElement>('.mv-format-row')?.offsetHeight ?? 0
   const minLeft = hostRect ? hostRect.left + 4 : 4
-  const minTop = hostRect ? hostRect.top + formatRowH + 6 : 56
+  const minTop = hostRect ? hostRect.top + 6 : 56
   const maxBottom = hostRect ? hostRect.bottom - 16 : window.innerHeight - 16
   const visible = rect.bottom >= minTop && rect.top <= maxBottom
   if (!visible) {

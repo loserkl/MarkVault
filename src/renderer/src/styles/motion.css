@@ -482,25 +482,24 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   transition: transform 240ms var(--mv-ease-apple);
 }
 
-/* Satin Recipe Showcase Card (GPU transform + crisp border + top sheen) */
+/* Satin Recipe Showcase Card (crisp border + top sheen without hover vertical bounce) */
 .mv-satin-card {
   background: var(--mv-bg-elevated);
   border: 1px solid var(--mv-separator);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   transition:
-    transform var(--mv-dur-fast) var(--mv-ease-apple),
+    background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     box-shadow var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-satin-card:hover {
-  transform: translateY(-2px);
   border-color: var(--mv-separator-strong);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-satin-card:active {
-  transform: translateY(0) scale(0.992);
+  background: var(--mv-bg-subtle);
 }
 
 .mv-toast-in {

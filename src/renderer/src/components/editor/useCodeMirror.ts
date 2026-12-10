@@ -158,16 +158,32 @@ export function useCodeMirror(params: {
   const cachedSourceLineNodesRef = useRef<{
     container: HTMLElement | null
     firstChild: ChildNode | null
-    items: Array<{ el: HTMLElement; line: number }>
-  }>({ container: null, firstChild: null, items: [] })
+    childCount: number
+    scrollHeight: number
+    clientWidth: number
+    items: Array<{ line: number; top: number }>
+  }>({
+    container: null,
+    firstChild: null,
+    childCount: -1,
+    scrollHeight: -1,
+    clientWidth: -1,
+    items: []
+  })
 
   const syncPreviewToEditorScroll = (view: EditorView) => {
-    if (performance.now() < suppressSyncUntilRef.current) return
+    if (performance.now() < suppressSyncUntilRef.current) {
+      return
+    }
     const previewEl = previewRef.current
-    if (!previewEl) return
+    if (!previewEl) {
+      return
+    }
     const scroller = view.scrollDOM
     const maxEditorScroll = scroller.scrollHeight - scroller.clientHeight
-    if (maxEditorScroll <= 0) return
+    if (maxEditorScroll <= 0) {
+      return
+    }
 
     if (scroller.scrollTop >= maxEditorScroll - 16) {
       previewEl.scrollTop = previewEl.scrollHeight - previewEl.clientHeight
@@ -177,27 +193,42 @@ export function useCodeMirror(params: {
     const topBlock = view.lineBlockAtHeight(scroller.scrollTop)
     const topLine = view.state.doc.lineAt(topBlock.from).number - 1
 
+    const articleEl = previewEl.firstElementChild as HTMLElement | null
+    const childCount = articleEl?.childElementCount ?? 0
+    const scrollHeight = previewEl.scrollHeight
+    const clientWidth = previewEl.clientWidth
     const cache = cachedSourceLineNodesRef.current
     const cacheStale =
       cache.container !== previewEl ||
       cache.firstChild !== previewEl.firstChild ||
-      (cache.items.length > 0 && !cache.items[0].el.isConnected)
+      cache.childCount !== childCount ||
+      cache.scrollHeight !== scrollHeight ||
+      cache.clientWidth !== clientWidth
     if (cacheStale) {
+      const previewRectTop = previewEl.getBoundingClientRect().top
+      const baseScrollTop = previewEl.scrollTop
       const els = previewEl.querySelectorAll<HTMLElement>('[data-source-line]')
-      const items: Array<{ el: HTMLElement; line: number }> = []
+      const items: Array<{ line: number; top: number }> = []
       for (let i = 0; i < els.length; i++) {
-        items.push({ el: els[i], line: parseInt(els[i].getAttribute('data-source-line') || '0', 10) })
+        const el = els[i]
+        items.push({
+          line: parseInt(el.getAttribute('data-source-line') || '0', 10),
+          top: el.getBoundingClientRect().top - previewRectTop + baseScrollTop
+        })
       }
       cachedSourceLineNodesRef.current = {
         container: previewEl,
         firstChild: previewEl.firstChild,
+        childCount,
+        scrollHeight,
+        clientWidth,
         items
       }
     }
     const items = cachedSourceLineNodesRef.current.items
     if (items.length === 0) {
       const ratio = scroller.scrollTop / maxEditorScroll
-      previewEl.scrollTop = ratio * (previewEl.scrollHeight - previewEl.clientHeight)
+      previewEl.scrollTop = ratio * (scrollHeight - previewEl.clientHeight)
       return
     }
 
@@ -217,19 +248,12 @@ export function useCodeMirror(params: {
 
     const prevItem = idx >= 0 ? items[idx] : null
     const nextItem = idx + 1 < items.length ? items[idx + 1] : null
-    // Measure true viewport-relative top inside previewEl (avoids offsetTop=0 inside position:relative task items)
-    const previewRectTop = previewEl.getBoundingClientRect().top
-    const elTop = (el: HTMLElement) =>
-      el.getBoundingClientRect().top - previewRectTop + previewEl.scrollTop
-
     if (prevItem && nextItem && nextItem.line > prevItem.line) {
       const fraction = (topLine - prevItem.line) / (nextItem.line - prevItem.line)
-      const prevTop = elTop(prevItem.el)
-      const nextTop = elTop(nextItem.el)
-      const targetTop = prevTop + fraction * (nextTop - prevTop) - 24
+      const targetTop = prevItem.top + fraction * (nextItem.top - prevItem.top) - 24
       previewEl.scrollTop = Math.max(0, targetTop)
     } else if (prevItem) {
-      previewEl.scrollTop = Math.max(0, elTop(prevItem.el) - 24)
+      previewEl.scrollTop = Math.max(0, prevItem.top - 24)
     } else {
       previewEl.scrollTop = 0
     }
@@ -571,7 +595,14 @@ export function useCodeMirror(params: {
       window.removeEventListener('mouseup', onWindowMouseUp, true)
       window.removeEventListener('blur', onWindowMouseUp)
       view.scrollDOM.removeEventListener('scroll', onScroll)
-      cachedSourceLineNodesRef.current = { container: null, firstChild: null, items: [] }
+      cachedSourceLineNodesRef.current = {
+        container: null,
+        firstChild: null,
+        childCount: -1,
+        scrollHeight: -1,
+        clientWidth: -1,
+        items: []
+      }
       viewRefLocal = null
       view.destroy()
       viewRef.current = null

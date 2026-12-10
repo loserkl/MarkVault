@@ -683,7 +683,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               </div>
             </div>
 
-            <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 mv-view-enter">
+            <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5">
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
@@ -835,7 +835,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
         {tab === 'catalog' && (
-          <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4 mv-view-enter">
+          <div onPointerMove={handleSpotlightPointerMove} className="mv-plugin-canvas flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-5 space-y-4">
             {/* Online Direct URL Installer (supports GitHub/Gitee raw .json & Boop .js scripts!) */}
             <div className="p-3.5 rounded-xl border border-separator/80 bg-list/50 dark:bg-sidebar/40 space-y-2.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -1099,7 +1099,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
 
         {/* Tab 3: Create Custom Transform Plugin OR Embed Online Web Tool */}
         {tab === 'create' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden mv-view-enter">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5">
                 <Button

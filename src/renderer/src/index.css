@@ -38,16 +38,13 @@
   -webkit-app-region: no-drag;
 }
 
-/* Use the same row estimate for visible and offscreen notes. */
+/* Stable row sizing without offscreen intrinsic-height mutations during scroll */
 .mv-note-item {
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto calc(var(--mv-row-h) + 3px);
+  display: block;
 }
 
 .mv-tree-item {
   min-height: var(--mv-row-h);
-  content-visibility: auto;
-  contain-intrinsic-block-size: auto var(--mv-row-h);
 }
 
 /* Prevent horizontal layout jitter and isolate scrolling/paint inside editor panes */
@@ -164,7 +161,7 @@
 
 .cm-editor .cm-scroller {
   font-family: var(--mv-font-mono);
-  padding: 24px clamp(14px, 3cqw, 28px) 140px;
+  padding: 24px 24px 140px;
   overflow: auto;
 }
 
@@ -458,6 +455,7 @@
   margin: 0;
   padding: 14px 16px;
   overflow-x: auto;
+  overflow-y: hidden;
   background: transparent;
   color: var(--mv-code-card-text);
   font-size: 0.88em;
@@ -547,6 +545,7 @@
   margin: 1.25em 0;
   padding: 16px;
   overflow-x: auto;
+  overflow-y: hidden;
   text-align: center;
   border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-subtle);
@@ -563,6 +562,7 @@
   display: flex;
   justify-content: center;
   overflow-x: auto;
+  overflow-y: hidden;
   min-height: 72px;
 }
 
@@ -577,6 +577,7 @@
   align-items: center;
   min-height: 72px;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .mermaid-block svg {
@@ -674,6 +675,7 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: auto;
+  overflow-y: hidden;
   contain: layout style;
 }
 
@@ -738,7 +740,7 @@
 }
 
 .markdown-preview img { max-width: 100%; height: auto; }
-.markdown-preview > pre { overflow-x: auto; white-space: pre; overflow-wrap: normal; }
+.markdown-preview > pre { overflow-x: auto; overflow-y: hidden; white-space: pre; overflow-wrap: normal; }
 
 .markdown-preview hr {
   border: none;
@@ -1086,6 +1088,7 @@
   padding: 14px 16px;
   tab-size: 2;
   overflow-x: auto;
+  overflow-y: hidden;
 }
 
 .mv-rich-code-content {

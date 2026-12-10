@@ -158,13 +158,6 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const visiblePlugins = filtered.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE)
   const hasResults = !loading && visiblePlugins.length > 0
   const canOpenFromSearch = hasResults && (Boolean(query.trim()) || visiblePlugins.length === 1)
-  const gridStageKey = `${category}:${visiblePage}`
-  const prevGridStageRef = useRef(gridStageKey)
-  const gridAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
-  if (prevGridStageRef.current !== gridStageKey) {
-    gridAnimParityRef.current = gridAnimParityRef.current === 'a' ? 'b' : 'a'
-    prevGridStageRef.current = gridStageKey
-  }
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || !hasResults) return
@@ -279,8 +272,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       <div
         id={resultsId}
         ref={gridRef}
-        data-grid-anim={gridAnimParityRef.current}
-        className="mv-home-plugin-grid mv-grid-stage"
+        className="mv-home-plugin-grid"
         data-compact-row={visiblePlugins.length > 0 && visiblePlugins.length <= 5 ? 'true' : undefined}
         onPointerMove={handleSpotlightPointerMove}
         onKeyDown={gridKeys}

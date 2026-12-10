@@ -81,8 +81,21 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     } | null>(null)
 
     useEffect(() => {
-      activeTabRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' })
-    }, [activeNoteId, tabs, pinnedTabs])
+      const strip = stripRef.current
+      const tabEl = activeTabRef.current
+      if (!strip || !tabEl) {
+        return
+      }
+      const stripRect = strip.getBoundingClientRect()
+      const tabRect = tabEl.getBoundingClientRect()
+      const leftOverflow = tabRect.left - stripRect.left
+      const rightOverflow = tabRect.right - stripRect.right
+      if (leftOverflow < 12) {
+        strip.scrollLeft = Math.max(0, strip.scrollLeft + leftOverflow - 22)
+      } else if (rightOverflow > -12) {
+        strip.scrollLeft += rightOverflow + 22
+      }
+    }, [activeNoteId])
     useEffect(() => {
       const strip = stripRef.current
       if (!strip) return
@@ -246,7 +259,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   setDropTarget(null)
                 }}
                 title={pinned ? `${t.title || '无标题笔记'}（右键查看更多标签操作）` : undefined}
-                className="mv-note-tab mv-tab-in group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
+                className="mv-note-tab group relative h-7 pl-2.5 pr-2 flex items-center gap-1.5 max-w-[200px] shrink-0 cursor-pointer transition-colors duration-[var(--mv-dur-fast)]"
               >
                 {t.isLocked ? (
                   <Lock
