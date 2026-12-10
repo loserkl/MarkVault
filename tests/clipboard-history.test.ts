@@ -281,5 +281,17 @@ describe('Standalone plugin independence invariants', () => {
     expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.sql-escape')")
     expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.dev-toolbox')")
     expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.clipboard-history')")
+
+    const shouldHideMatch = mainSrc.match(
+      /function shouldHideStandalonePluginOnRepeatShortcut\([\s\S]*?\n\}/
+    )
+    expect(shouldHideMatch).toBeTruthy()
+    expect(shouldHideMatch![0]).toContain('decideRepeatShortcutWindowAction')
+    expect(shouldHideMatch![0]).toContain('outsideNoteApp')
+    expect(shouldHideMatch![0]).toContain('focusedCursorMargin')
+
+    const toggleWidgetMatch = mainSrc.match(/function toggleWidgetWindow\([\s\S]*?\n\}/)
+    expect(toggleWidgetMatch).toBeTruthy()
+    expect(toggleWidgetMatch![0]).toContain('decideRepeatShortcutWindowAction')
   })
 })

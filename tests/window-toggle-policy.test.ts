@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest'
+import {
+  decideRepeatShortcutWindowAction,
+  isPointInsideRect,
+  type RectLike
+} from '../src/main/core/windowTogglePolicy'
+
+const WINDOW_BOUNDS: RectLike = { x: 400, y: 200, width: 600, height: 500 }
+
+describe('Window repeat-shortcut ergonomic policy', () => {
+  it('checks point-in-rect accurately with optional directional margins', () => {
+    expect(isPointInsideRect({ x: 500, y: 300 }, WINDOW_BOUNDS)).toBe(true)
+    expect(isPointInsideRect({ x: 399, y: 300 }, WINDOW_BOUNDS)).toBe(false)
+    expect(isPointInsideRect({ x: 500, y: 182 }, WINDOW_BOUNDS)).toBe(false)
+    expect(isPointInsideRect({ x: 500, y: 182 }, WINDOW_BOUNDS, { top: 28 })).toBe(true)
+    expect(isPointInsideRect({ x: 500, y: 170 }, WINDOW_BOUNDS, { top: 28 })).toBe(false)
+  })
+
+  it('brings buried or minimized windows forward instead of closing them when invoked outside MarkVault', () => {
+    // Buried behind IDE even if cursor happens to sit over the same screen coordinates
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: false,
+        pinned: false,
+        outsideNoteApp: true,
+        cursor: { x: 550, y: 350 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('focus')
+
+    // Minimized window always restores & focuses
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: true,
+        focused: false,
+        pinned: true,
+        outsideNoteApp: true,
+        cursor: { x: 550, y: 350 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('focus')
+  })
+
+  it('only hides outside-invoked standalone plugins when visibly on top AND cursor is inside the plugin window', () => {
+    // Focused + cursor inside -> hide
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: false,
+        outsideNoteApp: true,
+        cursor: { x: 600, y: 400 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('hide')
+
+    // Focused + cursor outside (e.g. moved to IDE or second display) -> keep / bring to cursor display
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: false,
+        outsideNoteApp: true,
+        cursor: { x: 100, y: 100 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('focus')
+
+    // Pinned floating window (unfocused) + cursor hovering over plugin -> hide
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: false,
+        pinned: true,
+        outsideNoteApp: true,
+        cursor: { x: 500, y: 300 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('hide')
+
+    // Pinned floating window (unfocused) + cursor in IDE -> focus pinned window instead of hiding
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: false,
+        pinned: true,
+        outsideNoteApp: true,
+        cursor: { x: 50, y: 50 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('focus')
+  })
+
+  it('handles Clipboard History 18px spawn offset cleanly while still following far cursor moves', () => {
+    const clipBounds: RectLike = { x: 300, y: 318, width: 400, height: 560 }
+    const clipMargin = { top: 28, right: 8, bottom: 8, left: 8 }
+
+    // Rapid double-press without moving mouse (cursor sits 18px above top border) -> hide
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: false,
+        outsideNoteApp: true,
+        cursor: { x: 440, y: 300 },
+        bounds: clipBounds,
+        focusedCursorMargin: clipMargin
+      })
+    ).toBe('hide')
+
+    // Moved mouse far away to another input field -> reposition/focus near new cursor
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: false,
+        outsideNoteApp: true,
+        cursor: { x: 1200, y: 200 },
+        bounds: clipBounds,
+        focusedCursorMargin: clipMargin
+      })
+    ).toBe('focus')
+  })
+
+  it('expands compact desktop widget instead of closing it on repeat shortcut', () => {
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: true,
+        outsideNoteApp: true,
+        compact: true,
+        cursor: { x: 500, y: 300 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('expand')
+  })
+
+  it('toggles focused windows inside the note workspace even if cursor sits elsewhere', () => {
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: true,
+        pinned: false,
+        outsideNoteApp: false,
+        cursor: { x: 50, y: 50 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('hide')
+
+    // Behind main note window -> bring forward
+    expect(
+      decideRepeatShortcutWindowAction({
+        visible: true,
+        minimized: false,
+        focused: false,
+        pinned: false,
+        outsideNoteApp: false,
+        cursor: { x: 50, y: 50 },
+        bounds: WINDOW_BOUNDS
+      })
+    ).toBe('focus')
+  })
+})

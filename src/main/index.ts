@@ -95,6 +95,7 @@ import {
   testAiConnection
 } from './core/aiService'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
+import { decideRepeatShortcutWindowAction } from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
 
@@ -978,7 +979,9 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
         if (nextId === 'builtin.screenshot-pin') {
           void screenshotService?.triggerGlobalCapture()
         } else if (nextId === entry.pluginId) {
-          hideStandalonePluginWindow(entry)
+          if (shouldHideStandalonePluginOnRepeatShortcut(entry)) {
+            hideStandalonePluginWindow(entry)
+          }
         } else if (!entry.win.isDestroyed()) {
           entry.win.webContents.send('plugin-window:switch', nextId)
         }
@@ -1394,6 +1397,33 @@ function openStandalonePluginWindow(
   return true
 }
 
+function getCursorScreenPointSafe(): { x: number; y: number } | null {
+  try {
+    return screen.getCursorScreenPoint()
+  } catch {
+    return null
+  }
+}
+
+function shouldHideStandalonePluginOnRepeatShortcut(entry: StandalonePluginWindowEntry): boolean {
+  if (entry.hidden || entry.win.isDestroyed()) return false
+  return (
+    decideRepeatShortcutWindowAction({
+      visible: entry.win.isVisible(),
+      minimized: entry.win.isMinimized(),
+      focused: entry.win.isFocused(),
+      pinned: entry.pinned,
+      outsideNoteApp: entry.openedFromBackground || !isMainWorkspaceForeground(),
+      cursor: getCursorScreenPointSafe(),
+      bounds: entry.win.getBounds(),
+      focusedCursorMargin:
+        entry.pluginId === 'builtin.clipboard-history'
+          ? { top: 28, right: 8, bottom: 8, left: 8 }
+          : undefined
+    }) === 'hide'
+  )
+}
+
 function toggleStandalonePluginWindow(rawPluginId: string): boolean {
   if (rawPluginId === 'builtin.screenshot-pin') {
     void screenshotService?.triggerGlobalCapture()
@@ -1406,13 +1436,7 @@ function toggleStandalonePluginWindow(rawPluginId: string): boolean {
     }
   }
   const existing = standalonePluginWindows.get(pluginId)
-  if (
-    existing &&
-    !existing.hidden &&
-    !existing.win.isDestroyed() &&
-    existing.win.isVisible() &&
-    !existing.win.isMinimized()
-  ) {
+  if (existing && shouldHideStandalonePluginOnRepeatShortcut(existing)) {
     hideStandalonePluginWindow(existing)
     return true
   }
@@ -2693,7 +2717,23 @@ function restoreWidgetAfterCapture(): void {
 
 function toggleWidgetWindow(): WidgetState {
   if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
-    return closeWidgetWindow()
+    const decision = decideRepeatShortcutWindowAction({
+      visible: widgetWindow.isVisible(),
+      minimized: widgetWindow.isMinimized(),
+      focused: widgetWindow.isFocused(),
+      pinned: Boolean(configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray),
+      outsideNoteApp: !isMainWorkspaceForeground(),
+      compact: widgetCompact,
+      cursor: getCursorScreenPointSafe(),
+      bounds: widgetWindow.getBounds()
+    })
+    if (decision === 'hide') {
+      return closeWidgetWindow()
+    }
+    if (decision === 'expand') {
+      return setWidgetCompact(false)
+    }
+    return openWidgetWindow({ forceCompact: false })
   }
   return openWidgetWindow({ forceCompact: false })
 }

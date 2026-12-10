@@ -2505,6 +2505,10 @@ export default function App() {
       const fromGlobalShortcut = rawAction.startsWith('global:')
       const action = fromGlobalShortcut ? rawAction.slice('global:'.length) : rawAction
       if (!claimGlobalAction(action)) return
+      if (fromGlobalShortcut && action === 'quick-search' && searchOpenRef.current && document.hasFocus()) {
+        setSearchOpen(false)
+        return
+      }
       if (fromGlobalShortcut) {
         dismissNonConfirmModals()
       }
