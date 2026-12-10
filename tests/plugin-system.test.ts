@@ -236,6 +236,44 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     ).toThrow(/不支持的插件转换操作/)
   })
 
+  it('ranks the five most opened enabled plugins and persists opens across restarts', () => {
+    const dir = makeTempDir()
+    const store = new PluginStore(dir)
+    expect(store.getPluginUsage().frequentPluginIds).toEqual(DEFAULT_INSTALLED_BUILTIN_IDS)
+
+    const optional = WORKBENCH_PLUGIN_MANIFESTS.find((manifest) => manifest.id === 'builtin.api-client')!
+    store.installManifest(optional)
+    expect(store.getPluginUsage().frequentPluginIds).not.toContain(optional.id)
+    for (const id of [optional.id, 'builtin.sql-escape', optional.id]) {
+      expect(store.recordPluginOpen(id)).toBe(true)
+    }
+    expect(store.recordPluginOpen('ext.missing')).toBe(false)
+    const usage = store.getPluginUsage()
+    expect(usage.frequentPluginIds).toEqual([
+      optional.id,
+      'builtin.sql-escape',
+      'builtin.json-workbench',
+      'builtin.clipboard-history',
+      'builtin.screenshot-pin'
+    ])
+    expect(usage.openCounts[optional.id]).toBe(2)
+    expect(usage.openCounts['builtin.dev-toolbox']).toBe(0)
+
+    store.flushPluginUsage()
+    const reopened = new PluginStore(dir)
+    expect(reopened.getPluginUsage()).toEqual(usage)
+    reopened.setPluginState(optional.id, { enabled: false })
+    expect(reopened.recordPluginOpen(optional.id)).toBe(false)
+    expect(reopened.getPluginUsage().frequentPluginIds).toEqual([
+      'builtin.sql-escape',
+      'builtin.json-workbench',
+      'builtin.clipboard-history',
+      'builtin.screenshot-pin',
+      'builtin.dev-toolbox'
+    ])
+    expect(reopened.getPluginUsage().openCounts[optional.id]).toBe(2)
+  })
+
   it('executes every official catalog plugin cleanly (transform & sandboxed Boop JS scripts) and terminates infinite loops', async () => {
     expect(OFFICIAL_PLUGIN_CATALOG.length).toBeGreaterThanOrEqual(28)
     const ids = OFFICIAL_PLUGIN_CATALOG.map((m) => m.id)

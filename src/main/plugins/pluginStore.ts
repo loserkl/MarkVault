@@ -10,6 +10,7 @@ import type {
   PluginManifest,
   PluginRegistrySource,
   PluginTransformStep,
+  PluginUsageSnapshot,
   RemoteRegistryFetchResult
 } from '../../shared/types'
 
@@ -455,17 +456,77 @@ export class PluginStore {
   readonly rootDir: string
   readonly installedDir: string
   private readonly statePath: string
+  private readonly usagePath: string
+  private readonly openCounts: Map<string, number>
+  private usageSaveTimer: ReturnType<typeof setTimeout> | null = null
+  private usageDirty = false
 
   constructor(userDataDir: string) {
     this.rootDir = path.join(userDataDir, 'plugins')
     this.installedDir = path.join(this.rootDir, 'installed')
     this.statePath = path.join(this.rootDir, 'state.json')
+    this.usagePath = path.join(this.rootDir, 'usage.json')
     fs.mkdirSync(this.installedDir, { recursive: true })
+    this.openCounts = this.readOpenCounts()
   }
 
   private cachedStateFile: PluginStateFile | null = null
   private cachedExternals: Map<string, StoredExternalPlugin> | null = null
   private cachedPlugins: InstalledPluginRecord[] | null = null
+
+  private readOpenCounts(): Map<string, number> {
+    try {
+      const data: unknown = JSON.parse(fs.readFileSync(this.usagePath, 'utf8'))
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        return new Map(Object.entries(data).filter(
+          ([, count]) => Number.isSafeInteger(count) && count > 0
+        ))
+      }
+    } catch {
+      // Missing or invalid usage data has no effect on installed plugins.
+    }
+    return new Map()
+  }
+
+  recordPluginOpen(id: string): boolean {
+    if (!this.isPluginEnabled(id)) return false
+    const count = this.openCounts.get(id) ?? 0
+    this.openCounts.set(id, Math.min(count + 1, Number.MAX_SAFE_INTEGER))
+    this.usageDirty = true
+    if (!this.usageSaveTimer) {
+      this.usageSaveTimer = setTimeout(() => this.flushPluginUsage(), 500)
+      this.usageSaveTimer.unref()
+    }
+    return true
+  }
+
+  flushPluginUsage(): void {
+    if (this.usageSaveTimer) clearTimeout(this.usageSaveTimer)
+    this.usageSaveTimer = null
+    if (!this.usageDirty) return
+    try {
+      const tmp = `${this.usagePath}.tmp`
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.openCounts)), 'utf8')
+      fs.renameSync(tmp, this.usagePath)
+      this.usageDirty = false
+    } catch (error) {
+      console.warn('[PluginStore] Failed to save plugin usage:', error)
+    }
+  }
+
+  getPluginUsage(): PluginUsageSnapshot {
+    const plugins = this.listPlugins()
+    const openCounts = Object.fromEntries(
+      plugins.map(({ manifest }) => [manifest.id, this.openCounts.get(manifest.id) ?? 0])
+    )
+    // Until there is usage history, warm the built-ins in their default order.
+    const frequentPluginIds = plugins
+      .filter(({ enabled, builtin, manifest }) => enabled && (builtin || openCounts[manifest.id] > 0))
+      .sort((a, b) => openCounts[b.manifest.id] - openCounts[a.manifest.id])
+      .slice(0, 5)
+      .map(({ manifest }) => manifest.id)
+    return { openCounts, frequentPluginIds }
+  }
 
   private readStateFile(): PluginStateFile {
     if (this.cachedStateFile) {

@@ -111,6 +111,7 @@ describe('MemoryManager & Active Memory Reclamation', () => {
         { type: 'GPU', workingSetSizeKb: 50_000 }
       ],
       getProcessMemoryUsage: () => process.memoryUsage(),
+      getSystemMemory: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }),
       getWindowCount: () => 1,
       getScreenshotMemoryStats: () => ({
         historyCount,
@@ -126,7 +127,11 @@ describe('MemoryManager & Active Memory Reclamation', () => {
 
     const res = await manager.release('deep', 'manual')
     expect(reclaimDatabaseMemory).toHaveBeenCalledTimes(1)
-    expect(destroyIdleAuxWindows).toHaveBeenCalledTimes(1)
+    expect(destroyIdleAuxWindows).toHaveBeenCalledExactlyOnceWith({
+      reason: 'manual',
+      mode: 'deep',
+      osPressure: 'normal'
+    })
     expect(notifyRendererTrim).toHaveBeenCalledWith('deep')
     expect(trimScreenshotHistory).toHaveBeenCalledWith(0)
     expect(clearSessionCaches).toHaveBeenCalledWith(true)

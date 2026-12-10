@@ -1,5 +1,6 @@
 import { dismissBootSplash, scheduleBootSplashFailsafe } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import { lazyWithPreload } from './utils/lazyWithPreload'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Mr. Tang
@@ -46,7 +47,8 @@ import type {
   Note,
   NoteLockStatus,
   NoteSummary,
-  PluginManifest
+  PluginManifest,
+  PluginUsageSnapshot
 } from '@shared/types'
 import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
@@ -120,25 +122,22 @@ const VaultInsightsModal = lazy(() =>
 const VisualManagementModal = lazy(() =>
   import('./components/VisualManagementModal').then((m) => ({ default: m.VisualManagementModal }))
 )
-const JsonToolModal = lazy(() =>
+const JsonToolModal = lazyWithPreload(() =>
   import('./components/JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
-const SqlEscapePluginModal = lazy(() =>
+const SqlEscapePluginModal = lazyWithPreload(() =>
   import('./components/SqlEscapePluginModal').then((m) => ({ default: m.SqlEscapePluginModal }))
 )
-const DevToolboxPluginModal = lazy(() =>
+const DevToolboxPluginModal = lazyWithPreload(() =>
   import('./components/DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
 )
-const ScreenshotPluginModal = lazy(() =>
+const ScreenshotPluginModal = lazyWithPreload(() =>
   import('./components/ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
-const TransformPluginRunnerModal = lazy(() =>
+const TransformPluginRunnerModal = lazyWithPreload(() =>
   import('./components/TransformPluginRunnerModal').then((m) => ({
     default: m.TransformPluginRunnerModal
   }))
-)
-const WebToolPluginModal = lazy(() =>
-  import('./components/WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
 const PluginCenterModal = lazy(() =>
   import('./components/PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
@@ -229,7 +228,6 @@ export default function App() {
     null
   )
   const [activeTransformPluginId, setActiveTransformPluginId] = useState<string | null>(null)
-  const [activeWebPluginId, setActiveWebPluginId] = useState<string | null>(null)
   const editorHandleRef = useRef<MarkdownEditorHandle | null>(null)
   const pluginInputRef = useRef(pluginInput)
   pluginInputRef.current = pluginInput
@@ -245,8 +243,7 @@ export default function App() {
     sqlEscapeOpen ||
     devToolboxOpen ||
     screenshotOpen ||
-    Boolean(activeTransformPluginId) ||
-    Boolean(activeWebPluginId)
+    Boolean(activeTransformPluginId)
   const [openTabs, setOpenTabs] = useState<OpenNoteTab[]>([])
   const [, setPinnedTabs] = usePref('pinnedTabs')
   const [restoredTabVault, setRestoredTabVault] = useState<string | null>(null)
@@ -262,9 +259,8 @@ export default function App() {
   const closedTabs = useRef<Array<{ tab: OpenNoteTab; index: number; pinned: boolean }>>([])
   const navigatingHistoryRef = useRef(false)
   const replaceTabTargetRef = useRef<{ oldId: string; newId: string } | null>(null)
-  const lastPluginModalRef = useRef<'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | 'web' | null>(null)
+  const lastPluginModalRef = useRef<'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | null>(null)
   const lastTransformPluginRef = useRef<PluginManifest | null>(null)
-  const lastWebPluginRef = useRef<PluginManifest | null>(null)
   const [reminderBadge, setReminderBadge] = useState<{ pendingCount: number; dueCount: number }>({
     pendingCount: 0,
     dueCount: 0
@@ -1386,7 +1382,6 @@ export default function App() {
     setDevToolboxOpen(false)
     setScreenshotOpen(false)
     setActiveTransformPluginId(null)
-    setActiveWebPluginId(null)
     if (clearInput) setPluginInput(null)
   }, [])
 
@@ -1397,7 +1392,7 @@ export default function App() {
     })
   }, [closeAllPluginModals])
 
-  // Plugins are metadata-only here. Tool windows load their implementation when opened.
+  // Keep the initial workspace bundle independent of the plugins' implementation.
   useEffect(() => {
     let generation = 0
     const loadPlugins = () => {
@@ -1415,6 +1410,44 @@ export default function App() {
       offPluginsChanged()
     }
   }, [])
+
+  useEffect(() => {
+    if (!pluginsLoaded) return
+    let live = true
+    let receivedUpdate = false
+    let idle: number | null = null
+    let frequentIds: string[] = []
+    const schedule = (usage: PluginUsageSnapshot) => {
+      frequentIds = usage.frequentPluginIds
+      if (idle !== null) return
+      idle = window.requestIdleCallback(() => {
+        idle = null
+        for (const id of frequentIds) {
+          const manifest = pluginsRef.current.find((record) => record.manifest.id === id)?.manifest
+          const component =
+            id === 'builtin.json-workbench' ? JsonToolModal :
+            id === 'builtin.sql-escape' ? SqlEscapePluginModal :
+            id === 'builtin.dev-toolbox' ? DevToolboxPluginModal :
+            id === 'builtin.screenshot-pin' ? ScreenshotPluginModal :
+            manifest?.kind === 'script' || manifest?.kind === 'transform' ? TransformPluginRunnerModal :
+            null
+          void component?.preload().catch(() => undefined)
+        }
+      }, { timeout: 1500 })
+    }
+    const unsubscribe = window.api.onPluginUsageChanged((usage) => {
+      receivedUpdate = true
+      schedule(usage)
+    })
+    void window.api.getPluginUsage().then((usage) => {
+      if (live && !receivedUpdate) schedule(usage)
+    }).catch(() => undefined)
+    return () => {
+      live = false
+      unsubscribe()
+      if (idle !== null) window.cancelIdleCallback(idle)
+    }
+  }, [pluginsLoaded])
 
   const handleLaunchPluginFromHome = useCallback((pluginId: string) => {
     const plugin = pluginsRef.current.find(item => item.manifest.id === pluginId)
@@ -1450,14 +1483,6 @@ export default function App() {
         ? plugins.find((p) => p.enabled && p.manifest.id === activeTransformPluginId)?.manifest ?? null
         : null,
     [plugins, activeTransformPluginId]
-  )
-
-  const activeWebPlugin = useMemo(
-    () =>
-      activeWebPluginId
-        ? plugins.find((p) => p.enabled && p.manifest.id === activeWebPluginId)?.manifest ?? null
-        : null,
-    [plugins, activeWebPluginId]
   )
 
   const handleOpenPlugin = useCallback(
@@ -1511,16 +1536,20 @@ export default function App() {
           })
           return
         }
-        if (isWorkbenchPlugin(pluginId)) {
+        if (isWorkbenchPlugin(pluginId) || rec?.manifest.kind === 'web-tool') {
           rememberTool(pluginId)
           closeAllPluginModals(false)
           void window.api.openPluginWindow(pluginId).catch((error) => toast({ kind: 'error', message: String(error) }))
           return
         }
         const nextInput = resolveIncomingInput()
+        const openInWorkspace = (show: () => void) => {
+          startTransition(show)
+          window.api.recordWorkspacePluginOpen(pluginId)
+        }
         if (pluginId === 'builtin.json-workbench') {
           rememberTool(pluginId)
-          startTransition(() => {
+          openInWorkspace(() => {
             closeAllPluginModals(false)
             setPluginInput(nextInput)
             setJsonToolOpen(true)
@@ -1529,7 +1558,7 @@ export default function App() {
         }
         if (pluginId === 'builtin.sql-escape') {
           rememberTool(pluginId)
-          startTransition(() => {
+          openInWorkspace(() => {
             closeAllPluginModals(false)
             setPluginInput(nextInput)
             setSqlEscapeOpen(true)
@@ -1538,7 +1567,7 @@ export default function App() {
         }
         if (pluginId === 'builtin.dev-toolbox') {
           rememberTool(pluginId)
-          startTransition(() => {
+          openInWorkspace(() => {
             closeAllPluginModals(false)
             setPluginInput(nextInput)
             setDevToolboxOpen(true)
@@ -1562,24 +1591,17 @@ export default function App() {
           return
         }
         if (pluginId === 'builtin.screenshot-pin:manager') {
-          startTransition(() => {
+          openInWorkspace(() => {
             closeAllPluginModals(false)
             setScreenshotOpen(true)
           })
           return
         }
         if (rec && (rec.manifest.kind === 'transform' || rec.manifest.kind === 'script')) {
-          startTransition(() => {
+          openInWorkspace(() => {
             closeAllPluginModals(false)
             setPluginInput(nextInput)
             setActiveTransformPluginId(pluginId)
-          })
-          return
-        }
-        if (rec && rec.manifest.kind === 'web-tool') {
-          startTransition(() => {
-            closeAllPluginModals(false)
-            setActiveWebPluginId(pluginId)
           })
         }
       }
@@ -1617,7 +1639,6 @@ export default function App() {
         const target = next.find((p) => p.manifest.id === pluginId)
         if (!enabled) {
           setActiveTransformPluginId((cur) => (cur === pluginId ? null : cur))
-          setActiveWebPluginId((cur) => (cur === pluginId ? null : cur))
         }
         toast({
           kind: 'info',
@@ -1717,7 +1738,6 @@ export default function App() {
         const next = await window.api.uninstallPlugin(pluginId)
         setPlugins(next)
         setActiveTransformPluginId((cur) => (cur === pluginId ? null : cur))
-        setActiveWebPluginId((cur) => (cur === pluginId ? null : cur))
         // Clean up persisted plugin drafts & modal geometry so uninstalled plugins never leak localStorage
         try {
           localStorage.removeItem(`mv:pluginDraft:${pluginId}`)
@@ -2809,6 +2829,7 @@ export default function App() {
       closeAllPluginModals(false)
       setScreenshotEditPayload(payload)
       setScreenshotOpen(true)
+      window.api.recordWorkspacePluginOpen('builtin.screenshot-pin:manager')
     })
     return () => {
       offInsert()
@@ -2990,7 +3011,7 @@ export default function App() {
   )
   const showHomeLayer = homeActive && !isHydratingStartup
 
-  const currentPluginModal: 'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | 'web' | null =
+  const currentPluginModal: 'center' | 'json' | 'sql' | 'dev' | 'screenshot' | 'transform' | null =
     pluginCenterOpen
       ? 'center'
       : jsonToolOpen
@@ -3003,15 +3024,11 @@ export default function App() {
               ? 'screenshot'
               : activeTransformPlugin
                 ? 'transform'
-                : activeWebPlugin
-                  ? 'web'
-                  : null
+                : null
   if (currentPluginModal) lastPluginModalRef.current = currentPluginModal
   if (activeTransformPlugin) lastTransformPluginRef.current = activeTransformPlugin
-  if (activeWebPlugin) lastWebPluginRef.current = activeWebPlugin
   const displayedPluginModal = currentPluginModal ?? lastPluginModalRef.current
   const displayedTransformPlugin = activeTransformPlugin ?? lastTransformPluginRef.current
-  const displayedWebPlugin = activeWebPlugin ?? lastWebPluginRef.current
 
   return (
     <div
@@ -3590,17 +3607,6 @@ export default function App() {
               }
               onClearEditPayload={handleClearScreenshotEditPayload}
               onToast={handleToastCb}
-            />
-          )}
-          {displayedPluginModal === 'web' && displayedWebPlugin && (
-            <WebToolPluginModal
-              key={displayedWebPlugin.id}
-              open={currentPluginModal === 'web'}
-              plugin={displayedWebPlugin}
-              plugins={plugins}
-              onClose={handleClosePluginModals}
-              onSwitchPlugin={handleOpenPlugin}
-              onOpenPluginCenter={handleOpenPluginCenter}
             />
           )}
           {displayedPluginModal === 'json' && (

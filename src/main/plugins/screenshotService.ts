@@ -124,6 +124,7 @@ export interface ScreenshotServiceDeps {
   onInsertMarkdownToMain?: (markdown: string) => void
   onEditInWorkbench?: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
   onOpenManager?: () => void
+  onCaptureStarted?: () => void
   /** Hide the desktop widget immediately before capture; returns whether it was visible and whether to restore after */
   hideWidgetForCapture?: () => { wasVisible: boolean; shouldRestore: boolean }
   restoreWidgetAfterCapture?: () => void
@@ -509,6 +510,7 @@ export class ScreenshotService {
   private warmCaptureWin: BrowserWindow | null = null
   private warmCaptureReady = false
   private warmIdleTimer: ReturnType<typeof setTimeout> | null = null
+  private keepCaptureWarm = false
   private maxHistoryItems = MAX_HISTORY_ITEMS
   private maxHistoryTotalBytes = MAX_HISTORY_TOTAL_BYTES
   private destroyed = false
@@ -1026,7 +1028,7 @@ export class ScreenshotService {
     const policy = this.deps.getMemoryPolicy?.() ?? 'balanced'
     // In performance mode keep the 16x16 zero-VRAM standby alive until memory pressure or app quit;
     // in balanced mode keep it warm for 10 minutes so daily screenshots are always instant.
-    if (policy === 'performance') return
+    if (policy === 'performance' || this.keepCaptureWarm) return
     const delay = policy === 'eco' ? 45_000 : WARM_CAPTURE_IDLE_MS
     this.warmIdleTimer = setTimeout(() => {
       this.warmIdleTimer = null
@@ -1202,6 +1204,12 @@ export class ScreenshotService {
     } catch {
       // ignore on unready display
     }
+  }
+
+  setKeepCaptureWarm(keepWarm: boolean): void {
+    if (this.keepCaptureWarm === keepWarm) return
+    this.keepCaptureWarm = keepWarm
+    this.scheduleWarmCaptureIdleDestroy()
   }
 
   /** Destroy the idle capture overlay on timeout or memory pressure. */
@@ -1576,6 +1584,7 @@ export class ScreenshotService {
         win.webContents.send('capture:start-session', this.buildCaptureOverlayPayload(session))
       }
 
+      this.deps.onCaptureStarted?.()
       return { started: true }
     } catch (err) {
       if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()

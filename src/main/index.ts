@@ -57,6 +57,7 @@ import type {
   NoteUpdatePatch,
   NotificationPreferences,
   PluginManifest,
+  PluginUsageSnapshot,
   PublishTheme,
   ReminderCreateInput,
   ReminderItem,
@@ -319,6 +320,7 @@ interface StandalonePluginWindowEntry {
   win: BrowserWindow
   pinned: boolean
   hidden: boolean
+  prewarming: boolean
   standbyMounted: boolean
   openedFromBackground: boolean
   lastFocusedAt: number
@@ -334,6 +336,7 @@ interface StandalonePluginWindowEntry {
 const MAX_STANDALONE_PLUGIN_WINDOWS = 3
 const WARM_STANDBY_PLUGIN_ID = '__warm-standby__'
 const standalonePluginWindows = new Map<string, StandalonePluginWindowEntry>()
+let frequentStandalonePluginIds = new Set<string>()
 let standalonePluginTransitioning = false
 let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
@@ -680,6 +683,7 @@ function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): voi
 
 function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
   clearStandalonePluginIdleTimer(entry)
+  if (frequentStandalonePluginIds.has(entry.pluginId)) return
   entry.idleDestroyTimer = setTimeout(() => {
     entry.idleDestroyTimer = null
     if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
@@ -713,7 +717,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   }
 }
 
-function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switching = false): void {
   if (entry.spaceRestoreTimer) {
     clearTimeout(entry.spaceRestoreTimer)
     entry.spaceRestoreTimer = null
@@ -747,6 +751,10 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
   globalShortcutManager?.setPaused(false)
   beginStandalonePluginTransitionGuard()
+  if (switching) {
+    win.hide()
+    return
+  }
 
   const otherVisiblePlugins = Array.from(standalonePluginWindows.values())
     .filter((other) => other !== entry && !other.hidden && !other.win.isDestroyed() && other.win.isVisible() && !other.win.isMinimized())
@@ -910,7 +918,8 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
 function createStandalonePluginEntry(
   pluginId: string,
   openedFromBackground: boolean,
-  editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
+  editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null,
+  prewarming = false
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -935,8 +944,7 @@ function createStandalonePluginEntry(
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
-      // Keep non-standby cold windows unthrottled before reveal so double-rAF plugin-window:ready
-      // fires at 60fps instead of stalling 700ms under Chromium's hidden-window 1Hz rAF throttle.
+      // Allow the initial paint signal to run at full speed, including during prewarm.
       backgroundThrottling: isStandby
     }
   })
@@ -950,7 +958,8 @@ function createStandalonePluginEntry(
     label,
     win,
     pinned: false,
-    hidden: isStandby,
+    hidden: isStandby || prewarming,
+    prewarming,
     standbyMounted: false,
     openedFromBackground,
     lastFocusedAt: Date.now(),
@@ -1029,11 +1038,14 @@ function createStandalonePluginEntry(
       screenshotService?.clearSubscribersForWebContents(wcId)
     }
   })
-  win.webContents.on('did-fail-load', (_event, errorCode, errorDesc) => {
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDesc, _url, isMainFrame) => {
+    if (!isMainFrame || win.isDestroyed()) return
     console.error('[StandalonePluginWindow] failed to load:', errorCode, errorDesc)
-    if (!win.isDestroyed()) {
-      revealStandalonePluginWindowIfReady(entry, true)
-    }
+    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+    else revealStandalonePluginWindowIfReady(entry, true)
+  })
+  win.webContents.on('render-process-gone', () => {
+    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
   })
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
@@ -1094,8 +1106,9 @@ function createStandalonePluginEntry(
     title: label,
     theme: configuredTheme
   })
+  if (prewarming) params.set('prewarm', '1')
   target.hash = `plugin?${params}`
-  void win.loadURL(target.href)
+  void win.loadURL(target.href).catch(() => undefined)
   return entry
 }
 
@@ -1105,6 +1118,91 @@ function prewarmStandalonePluginStandby(): void {
   if (standalonePluginWindows.size > 0) return
   const entry = createStandalonePluginEntry(WARM_STANDBY_PLUGIN_ID, true, null)
   scheduleStandalonePluginRecycling(entry, 90_000)
+}
+
+function getPluginUsageForRenderer(): PluginUsageSnapshot {
+  const usage = pluginStore.getPluginUsage()
+  if (configStore.getMemoryPolicy() === 'eco') usage.frequentPluginIds = []
+  return usage
+}
+
+function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
+  if (isQuitting || !rendererEntryUrl) return
+  const next = new Set(pluginIds.map((id) => id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
+  const changed = next.size !== frequentStandalonePluginIds.size ||
+    [...next].some((id) => !frequentStandalonePluginIds.has(id))
+  const previous = frequentStandalonePluginIds
+  frequentStandalonePluginIds = next
+
+  const keepCaptureWarm = next.has('builtin.screenshot-pin:manager')
+  screenshotService?.setKeepCaptureWarm(keepCaptureWarm)
+  if (keepCaptureWarm) screenshotService?.prewarmCaptureOverlay()
+  for (const id of previous) {
+    const entry = standalonePluginWindows.get(id)
+    if (!next.has(id) && entry?.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+  }
+  for (const id of next) {
+    const entry = standalonePluginWindows.get(id)
+    if (entry) clearStandalonePluginIdleTimer(entry)
+  }
+
+  if (standalonePrewarmTimer && !changed) return
+  if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
+  standalonePrewarmTimer = null
+  const missing = [...next].filter((id) => !standalonePluginWindows.has(id))
+  const warmNext = () => {
+    standalonePrewarmTimer = null
+    if (isQuitting) return
+    const id = missing.shift()
+    if (id && frequentStandalonePluginIds.has(id) && !standalonePluginWindows.has(id)) {
+      try {
+        createStandalonePluginEntry(id, false, null, true)
+      } catch (error) {
+        console.warn('[StandalonePluginWindow] Failed to prewarm:', id, error)
+      }
+    }
+    if (missing.length) standalonePrewarmTimer = setTimeout(warmNext, 300)
+  }
+  if (missing.length) standalonePrewarmTimer = setTimeout(warmNext, 300)
+}
+
+function publishPluginUsage(): void {
+  const usage = getPluginUsageForRenderer()
+  refreshFrequentPluginWindows(usage.frequentPluginIds)
+  sendToRenderer('plugins:usage-changed', usage)
+  const center = standalonePluginWindows.get('__plugin-center__')
+  if (center && !center.win.isDestroyed()) center.win.webContents.send('plugins:usage-changed', usage)
+}
+
+function publishPluginCatalogChange(): void {
+  buildAppMenu()
+  sendToAllWindows('plugins:changed')
+  publishPluginUsage()
+}
+
+function recordPluginOpen(pluginId: string): void {
+  if (pluginId === '__plugin-center__' || pluginId === WARM_STANDBY_PLUGIN_ID || isQuitting) return
+  const id = pluginId === 'builtin.screenshot-pin:manager' ? 'builtin.screenshot-pin' : pluginId
+  try {
+    if (pluginStore?.recordPluginOpen(id)) publishPluginUsage()
+  } catch (error) {
+    console.warn('[StandalonePluginWindow] Failed to update plugin usage:', error)
+  }
+}
+
+function reserveStandalonePluginSlot(except?: StandalonePluginWindowEntry): void {
+  // Hidden frequent plugins have a separate budget. Keep the existing cap for open
+  // windows and other plugin windows that may be waiting for idle recycling.
+  const candidates = [...standalonePluginWindows.values()].filter(
+    (entry) => entry !== except && (!entry.hidden || !frequentStandalonePluginIds.has(entry.pluginId))
+  )
+  if (candidates.length < MAX_STANDALONE_PLUGIN_WINDOWS) return
+  candidates.sort((a, b) => {
+    if (a.hidden !== b.hidden) return a.hidden ? -1 : 1
+    if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
+    return a.lastFocusedAt - b.lastFocusedAt
+  })
+  destroyStandalonePluginWindow(candidates[0], { silent: true })
 }
 
 function openStandalonePluginWindow(
@@ -1136,9 +1234,11 @@ function openStandalonePluginWindow(
 
   const existing = standalonePluginWindows.get(pluginId)
   if (existing && !existing.win.isDestroyed()) {
+    if (existing.hidden) reserveStandalonePluginSlot(existing)
     existing.openedFromBackground = openedFromBackground
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
     resumeStandalonePluginWindow(existing)
+    recordPluginOpen(pluginId)
     return true
   }
 
@@ -1180,25 +1280,13 @@ function openStandalonePluginWindow(
     } else {
       revealStandalonePluginWindowIfReady(standby, true)
     }
+    recordPluginOpen(pluginId)
     return true
   }
 
-  // Enforce memory cap: evict standby first, then hidden LRU windows, then unpinned visible LRU
-  while (standalonePluginWindows.size >= MAX_STANDALONE_PLUGIN_WINDOWS) {
-    const candidates = Array.from(standalonePluginWindows.values()).sort((a, b) => {
-      const aStandby = a.pluginId === WARM_STANDBY_PLUGIN_ID ? 0 : 1
-      const bStandby = b.pluginId === WARM_STANDBY_PLUGIN_ID ? 0 : 1
-      if (aStandby !== bStandby) return aStandby - bStandby
-      if (a.hidden !== b.hidden) return a.hidden ? -1 : 1
-      if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
-      return a.lastFocusedAt - b.lastFocusedAt
-    })
-    const victim = candidates[0]
-    if (!victim) break
-    destroyStandalonePluginWindow(victim, { silent: true })
-  }
-
+  reserveStandalonePluginSlot()
   createStandalonePluginEntry(pluginId, openedFromBackground, options?.editPayload ?? null)
+  recordPluginOpen(pluginId)
   return true
 }
 
@@ -3209,6 +3297,7 @@ function createWindow(): void {
     lastExternalPidMac = null
     if (!startupSyncTimer) activeSync?.notifyWindowFocus()
     memoryManager?.cancelBackgroundTrim()
+    if (pluginStore) refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
     globalShortcutManager?.refreshHighPriorityStatus()
   })
   mainWindow.on('blur', () => {
@@ -3429,7 +3518,9 @@ function registerIpcHandlers(): void {
   handle('app:set-memory-policy', (_e, policy: MemoryPolicy) => {
     if (!memoryManager) throw new Error('内存管理服务尚未就绪')
     const saved = configStore.setMemoryPolicy(policy)
-    return memoryManager.setPolicy(saved)
+    const stats = memoryManager.setPolicy(saved)
+    publishPluginUsage()
+    return stats
   })
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
@@ -4648,6 +4739,12 @@ function registerIpcHandlers(): void {
 
   // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
   handle('plugins:list', () => pluginStore.listPlugins())
+  handle('plugins:get-usage', () => getPluginUsageForRenderer())
+  ipcMain.on('plugins:record-workspace-open', (e, id: string) => {
+    if (e.sender === mainWindow?.webContents && isAppRenderer(e) && typeof id === 'string') {
+      recordPluginOpen(id)
+    }
+  })
   handle(
     'plugins:run-script',
     (_e, scriptCode: string, input: string, timeoutMs?: number, runKey?: string) =>
@@ -4658,8 +4755,7 @@ function registerIpcHandlers(): void {
     'plugins:set-state',
     (_e, id: string, patch: { enabled?: boolean; pinned?: boolean }) => {
       const next = pluginStore.setPluginState(id, patch)
-      buildAppMenu()
-      sendToAllWindows('plugins:changed')
+      publishPluginCatalogChange()
       return next
     }
   )
@@ -4680,26 +4776,22 @@ function registerIpcHandlers(): void {
       : await dialog.showOpenDialog(dialogOpts)
     if (res.canceled || res.filePaths.length === 0) return null
     const installed = pluginStore.installFromFile(res.filePaths[0])
-    buildAppMenu()
-    sendToAllWindows('plugins:changed')
+    publishPluginCatalogChange()
     return installed
   })
   handle('plugins:install-manifest', (_e, manifest: PluginManifest) => {
     const installed = pluginStore.installManifest(manifest)
-    buildAppMenu()
-    sendToAllWindows('plugins:changed')
+    publishPluginCatalogChange()
     return installed
   })
   handle('plugins:install-url', async (_e, url: string) => {
     const installed = await pluginStore.installFromUrl(url)
-    buildAppMenu()
-    sendToAllWindows('plugins:changed')
+    publishPluginCatalogChange()
     return installed
   })
   handle('plugins:uninstall', (_e, id: string) => {
     const next = pluginStore.uninstallPlugin(id)
-    buildAppMenu()
-    sendToAllWindows('plugins:changed')
+    publishPluginCatalogChange()
     return next
   })
   handle('plugins:list-registries', () => pluginStore.listRegistries())
@@ -5040,6 +5132,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       plugins: pluginStore.listPlugins(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
+      visible: !entry.hidden,
       maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
       pinned: entry.pinned
     }
@@ -5051,12 +5144,19 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.pendingEditPayload = null
     return payload
   })
-  ipcMain.on('plugin-window:ready', (e) => {
+  ipcMain.on('plugin-window:ready', (e, pluginId: string, contentPainted: boolean) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry || entry.hidden || entry.win.isDestroyed()) return
-    entry.contentPainted = true
-    revealStandalonePluginWindowIfReady(entry)
-    deliverStandalonePluginEdit(entry)
+    if (!entry || entry.pluginId !== pluginId || !isAppRenderer(e) || (entry.hidden && !entry.prewarming)) return
+    entry.contentPainted = contentPainted === true
+    entry.prewarming = false
+    if (entry.hidden) {
+      entry.win.webContents.setBackgroundThrottling(true)
+      return
+    }
+    if (entry.contentPainted) {
+      revealStandalonePluginWindowIfReady(entry)
+      deliverStandalonePluginEdit(entry)
+    }
   })
   ipcMain.on('widget:ready', (e) => {
     if (!widgetWindow || widgetWindow.isDestroyed() || widgetWindow.webContents.id !== e.sender.id) return
@@ -5085,17 +5185,29 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry || entry.win.isDestroyed()) return { ok: false }
     const nextId = normalizeStandalonePluginId(nextRawId)
     if (nextId === entry.pluginId) return { ok: true }
-    const existing = standalonePluginWindows.get(nextId)
-    if (existing && existing !== entry && !existing.win.isDestroyed()) {
-      // Only redirect to an already-visible window; if the duplicate is hidden in the reuse pool,
-      // retire it silently and switch the current window in-place.
-      if (!existing.hidden && existing.win.isVisible()) {
+    const candidate = standalonePluginWindows.get(nextId)
+    const existing = candidate && !candidate.win.isDestroyed() ? candidate : null
+    if (existing && !existing.hidden && existing.win.isVisible()) {
+      existing.openedFromBackground = entry.openedFromBackground
+      resumeStandalonePluginWindow(existing)
+      recordPluginOpen(nextId)
+      return { ok: true, redirected: true }
+    }
+    const keepCurrent = frequentStandalonePluginIds.has(entry.pluginId)
+    if (keepCurrent || (existing && frequentStandalonePluginIds.has(nextId))) {
+      if (existing) {
+        if (!keepCurrent) reserveStandalonePluginSlot(existing)
         existing.openedFromBackground = entry.openedFromBackground
         resumeStandalonePluginWindow(existing)
-        return { ok: true, redirected: true }
+      } else {
+        reserveStandalonePluginSlot(entry)
+        createStandalonePluginEntry(nextId, entry.openedFromBackground, null)
       }
-      destroyStandalonePluginWindow(existing, { silent: true })
+      hideStandalonePluginWindow(entry, true)
+      recordPluginOpen(nextId)
+      return { ok: true, redirected: true }
     }
+    if (existing) destroyStandalonePluginWindow(existing, { silent: true })
     const wasCompact = entry.pluginId === 'builtin.clipboard-history'
     const nextCompact = nextId === 'builtin.clipboard-history'
     cancelWorkbenchJob(e.sender.id)
@@ -5125,6 +5237,11 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     if (entry.hidden) {
       showStandalonePluginWindowOnActiveSpace(entry, false)
+    }
+    if (nextId === '__plugin-center__') {
+      refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+    } else {
+      recordPluginOpen(nextId)
     }
     return { ok: true }
   })
@@ -5349,6 +5466,7 @@ app.whenReady().then(async () => {
     onOpenManager: () => {
       openStandalonePluginWindow('builtin.screenshot-pin:manager')
     },
+    onCaptureStarted: () => recordPluginOpen('builtin.screenshot-pin'),
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
     hideAuxWindowsForCapture: () => {
@@ -5549,8 +5667,14 @@ app.whenReady().then(async () => {
       mainProcessGc()
       return true
     },
-    destroyIdleAuxWindows: () => {
+    destroyIdleAuxWindows: ({ reason, mode, osPressure }) => {
       let destroyed = false
+      const keepFrequent = mode === 'gentle' && osPressure === 'normal' &&
+        (reason === 'idle' || reason === 'pressure' || reason === 'resume')
+      if (!keepFrequent && standalonePrewarmTimer) {
+        clearTimeout(standalonePrewarmTimer)
+        standalonePrewarmTimer = null
+      }
       if (!widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
         if (widgetIdleTimer) {
           clearTimeout(widgetIdleTimer)
@@ -5563,11 +5687,18 @@ app.whenReady().then(async () => {
         alertWindow.destroy()
         destroyed = true
       }
-      if (screenshotService?.destroyWarmCaptureWindow()) {
+      if (
+        (!keepFrequent || !frequentStandalonePluginIds.has('builtin.screenshot-pin:manager')) &&
+        screenshotService?.destroyWarmCaptureWindow()
+      ) {
         destroyed = true
       }
       for (const entry of Array.from(standalonePluginWindows.values())) {
-        if (entry.hidden && !entry.win.isDestroyed()) {
+        if (
+          entry.hidden &&
+          !entry.win.isDestroyed() &&
+          (!keepFrequent || !frequentStandalonePluginIds.has(entry.pluginId))
+        ) {
           destroyStandalonePluginWindow(entry, { silent: true })
           destroyed = true
         }
@@ -5704,19 +5835,16 @@ app.whenReady().then(async () => {
 
   // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
   globalShortcutManager.registerAll()
-  if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
-  standalonePrewarmTimer = setTimeout(() => {
-    standalonePrewarmTimer = null
+  setTimeout(() => {
+    if (isQuitting) return
     // Pre-warm the tiny 16x16 zero-VRAM screenshot capture overlay right after startup so the
     // very first screenshot triggers instantly (~80ms instead of 500ms+ cold Chromium boot).
     if (configStore.getMemoryPolicy() !== 'eco' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
       screenshotService?.prewarmCaptureOverlay()
     }
-    standalonePrewarmTimer = setTimeout(() => {
-      standalonePrewarmTimer = null
-      prewarmStandalonePluginStandby()
-    }, 1100)
-  }, 450)
+    prewarmStandalonePluginStandby()
+    refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+  }, 450).unref()
   const clampWindowToDisplay = (
     win: BrowserWindow | null,
     minSize: { width: number; height: number },
@@ -5773,6 +5901,11 @@ app.whenReady().then(async () => {
       relockNoteSession()
     })
   }
+  const restoreFrequentPlugins = (): void => {
+    if (memoryManager?.getStats().osPressure === 'normal') {
+      refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+    }
+  }
   powerMonitor.on('suspend', () => {
     flushThenRelock()
     void memoryManager?.notifySystemSleep()
@@ -5785,12 +5918,15 @@ app.whenReady().then(async () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
     globalShortcutManager?.reclaimAll()
-    void memoryManager?.checkPressureAndTrim('resume')
+    void memoryManager?.checkPressureAndTrim('resume').then((released) => {
+      if (released?.mode !== 'deep') restoreFrequentPlugins()
+    }).catch(() => undefined)
   })
   powerMonitor.on('unlock-screen', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
     globalShortcutManager?.reclaimAll()
+    restoreFrequentPlugins()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
@@ -5828,6 +5964,7 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   event.preventDefault()
   isQuitting = true
+  pluginStore?.flushPluginUsage()
   clipboardHistoryService?.stop()
 
   for (const controller of activeAiStreams.values()) {
