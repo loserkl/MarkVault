@@ -108,7 +108,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const confirm = useConfirm()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
   const contentScrollRef = useRef<HTMLDivElement | null>(null)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (contentScrollRef.current) {
       contentScrollRef.current.scrollTop = 0
     }
@@ -581,7 +581,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Left Apple Settings Sidebar */}
-        <div className="w-12 sm:w-[200px] shrink-0 bg-sidebar border-r border-separator p-1.5 sm:p-3 flex flex-col justify-between overflow-y-auto">
+        <div className="w-12 sm:w-[200px] shrink-0 bg-sidebar border-r border-separator p-1.5 sm:p-3 flex flex-col justify-between overflow-y-auto overscroll-y-contain">
           <div className="space-y-1">
             <div className="hidden sm:block px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">偏好设置</div>
             {navItems.map((item) => {
@@ -620,7 +620,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         {/* Right Panel */}
-        <div className="flex-1 min-w-0 flex flex-col bg-window">
+        <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-window">
           <div className="h-[52px] shrink-0 px-5 border-b border-separator bg-chrome flex items-center justify-between">
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
@@ -628,7 +628,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <CloseButton label="关闭偏好设置" onClick={onClose} />
           </div>
 
-          <div ref={contentScrollRef} className="flex-1 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
+          <div ref={contentScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-4 py-5 md:px-8 bg-window">
             <div key={tab} className="space-y-5 mv-view-enter">
             {/* 1. General */}
             {tab === 'general' && (

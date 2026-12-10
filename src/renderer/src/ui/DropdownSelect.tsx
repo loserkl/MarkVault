@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
+import { scrollItemIntoView } from '../utils/scrollItemIntoView'
+import { isScrollingActive } from '../utils/spotlight'
 import { PortalMenu } from './Menu'
 
 export interface DropdownOption {
@@ -89,11 +91,20 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
     )
   }, [options, query])
 
-  useEffect(() => {
+  const selectedIndex = filtered.findIndex((option) => option.value === value)
+
+  const revealOption = (index: number) => {
+    const list = listRef.current
+    const item = list?.children[index]
+    if (list && item) scrollItemIntoView(list, item)
+  }
+
+  useLayoutEffect(() => {
     if (!open) return
-    const activeIdx = filtered.findIndex((o) => o.value === value)
-    setHighlightIdx(activeIdx >= 0 ? activeIdx : 0)
-  }, [open, query, filtered, value])
+    const index = Math.max(0, selectedIndex)
+    setHighlightIdx(index)
+    revealOption(index)
+  }, [open, query, selectedIndex])
 
   useEffect(() => {
     if (!open || !searchable) return
@@ -103,28 +114,9 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
     return () => cancelAnimationFrame(raf)
   }, [open, searchable])
 
-  useEffect(() => {
-    if (!open || !listRef.current) return
-    const list = listRef.current
-    const item = list.children[highlightIdx] as HTMLElement | undefined
-    if (!item) return
-    // Adjust only the menu's internal scrollTop so ancestor editor scrollbars NEVER jump
-    const itemTop = item.offsetTop
-    const itemBottom = itemTop + item.offsetHeight
-    if (itemTop < list.scrollTop) {
-      list.scrollTop = itemTop
-    } else if (itemBottom > list.scrollTop + list.clientHeight) {
-      list.scrollTop = itemBottom - list.clientHeight
-    }
-  }, [open, highlightIdx])
-
   const handleClose = () => {
     setOpen(false)
   }
-
-  useEffect(() => {
-    if (open) setQuery('')
-  }, [open])
 
   return (
     <>
@@ -141,7 +133,8 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
         }}
         onClick={(e) => {
           e.stopPropagation()
-          if (!disabled) setOpen((v) => !v)
+          if (!open) setQuery('')
+          setOpen(!open)
         }}
         className={`mv-keyboard-focus inline-flex items-center font-medium transition-[color,background-color,border-color,box-shadow] disabled:opacity-40 disabled:pointer-events-none select-none ${
           SIZE_CLASSES[size]
@@ -183,12 +176,11 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                  if (e.key === 'ArrowDown' && filtered.length > 0) {
+                  if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && filtered.length > 0) {
                     e.preventDefault()
-                    setHighlightIdx((i) => (i + 1) % filtered.length)
-                  } else if (e.key === 'ArrowUp' && filtered.length > 0) {
-                    e.preventDefault()
-                    setHighlightIdx((i) => (i - 1 + filtered.length) % filtered.length)
+                    const index = (highlightIdx + (e.key === 'ArrowDown' ? 1 : -1) + filtered.length) % filtered.length
+                    setHighlightIdx(index)
+                    revealOption(index)
                   } else if (e.key === 'Enter' && filtered.length > 0) {
                     e.preventDefault()
                     const chosen = filtered[Math.min(highlightIdx, filtered.length - 1)]
@@ -217,7 +209,11 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                   key={opt.value}
                   type="button"
                   role="menuitem"
-                  onMouseEnter={() => setHighlightIdx(idx)}
+                  onPointerMove={(event) => {
+                    if (searchable && event.pointerType !== 'touch' && idx !== highlightIdx && !isScrollingActive()) {
+                      setHighlightIdx(idx)
+                    }
+                  }}
                   onClick={() => {
                     onChange(opt.value)
                     handleClose()

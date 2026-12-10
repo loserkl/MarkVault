@@ -256,11 +256,14 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg mv-glass border border-separator-strong p-1 text-footnote text-primary outline-none ${
+        className={`fixed z-popover ${widthClass} rounded-lg text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
-        {closing ? frozenChildrenRef.current : children}
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] mv-glass border border-separator-strong" />
+        <div className="relative max-h-[75vh] overflow-y-auto overscroll-y-contain mv-thin-scroll rounded-[inherit] p-1">
+          {closing ? frozenChildrenRef.current : children}
+        </div>
       </div>
     </MenuCtx.Provider>,
     document.body

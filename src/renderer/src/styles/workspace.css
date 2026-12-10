@@ -1428,7 +1428,7 @@ textarea.mv-document-title {
 .mv-side-sheet {
   border-radius: 14px 0 0 14px;
 }
-.mv-side-sheet.mv-sheet-in { animation: mv-side-enter 220ms var(--mv-ease-apple) both; }
+.mv-side-sheet.mv-sheet-in { animation: mv-side-enter 220ms var(--mv-ease-apple) backwards; }
 .mv-side-sheet.mv-sheet-out { animation: mv-side-exit 160ms var(--mv-ease-out) both; }
 @keyframes mv-side-enter { from { translate: 100% 0; } to { translate: 0 0; } }
 @keyframes mv-side-exit { from { translate: 0 0; } to { translate: 100% 0; } }
@@ -1444,7 +1444,7 @@ textarea.mv-document-title {
   .mv-editor-footer { padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .mv-side-sheet.mv-sheet-in { animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important; }
+  .mv-side-sheet.mv-sheet-in { animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) backwards !important; }
   .mv-side-sheet.mv-sheet-out { animation: mv-fade-out var(--mv-dur-base) var(--mv-ease-out) both !important; }
   .mv-rich-prosemirror ul[data-type='taskList'] li > label input[type='checkbox']:checked { animation: none !important; }
   .mv-workspace .mv-format-bar { scale: none !important; }

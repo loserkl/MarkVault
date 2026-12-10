@@ -63,6 +63,11 @@
 /* Serene recessed gallery canvas behind cards */
 .mv-plugin-canvas {
   background: var(--mv-bg-home);
+  overscroll-behavior-y: contain;
+}
+
+.mv-plugin-canvas[data-scrolling='true'] :is(.mv-plugin-card, .mv-plugin-badge) {
+  transition: none;
 }
 
 /* Clean pane header bar */

@@ -517,10 +517,16 @@ export const Sheet: React.FC<SheetProps> = ({
         if (closeOnBackdrop) onClose()
         else triggerBackdropNudge()
       }}
-      className={`mv-overlay fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} ${nested ? 'mv-overlay-nested' : ''} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} ${
+      className={`fixed inset-0 ${nested && zIndexClass === 'z-modal' ? 'z-modal-nested' : zIndexClass} flex items-center ${side === 'right' ? 'justify-end' : 'justify-center'} ${
         isMax ? 'p-2.5' : side === 'right' || hasCustomSize ? 'p-0' : 'p-4'
-      } ${closing ? 'mv-backdrop-out pointer-events-none' : 'mv-backdrop-in'}`}
+      } ${closing ? 'pointer-events-none' : ''}`}
     >
+      {!nested && (
+        <div
+          aria-hidden="true"
+          className={`mv-overlay pointer-events-none absolute inset-0 ${closing ? 'mv-backdrop-out' : 'mv-backdrop-in'}`}
+        />
+      )}
       <div
         ref={panelRef}
         tabIndex={-1}

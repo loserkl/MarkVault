@@ -10,6 +10,8 @@ import { getPref, rememberPrefItem } from '../utils/prefs'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
 import { renderMarkdownWithToc } from '../utils/markdown'
+import { scrollItemIntoView } from '../utils/scrollItemIntoView'
+import { isScrollingActive } from '../utils/spotlight'
 import { EmptyState, Kbd, ResizeHandles, Skeleton, TagPill, useDelayedLoading, useModalResize } from '../ui'
 
 const COMMAND_CATEGORIES = ['笔记与编辑', '日程与统计', '工具与插件', '仓库与设置'] as const
@@ -89,7 +91,7 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
       alive = false
     }
   }, [compiled.hasMath])
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = ref.current
     if (!root) return
     root.innerHTML = html
@@ -118,9 +120,12 @@ function NotePreview({ note, query, folderName }: { note: Note; query: string; f
       element.tabIndex = -1
       if (element instanceof HTMLInputElement || element instanceof HTMLButtonElement) element.disabled = true
     })
-    const first = root.querySelector('mark.mv-palette-mark')
-    if (first) first.scrollIntoView({ block: 'nearest' })
-    else root.parentElement?.scrollTo({ top: 0 })
+    const viewport = root.closest<HTMLElement>('.mv-palette-preview')
+    if (viewport) {
+      const first = root.querySelector('mark.mv-palette-mark')
+      if (first) scrollItemIntoView(viewport, first)
+      else viewport.scrollTop = 0
+    }
   }, [html, query])
   return (
     <>
@@ -196,7 +201,6 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const searching = noteSearch && !currentSearch
   const skeleton = useDelayedLoading(searching)
 
-  const pointerActiveRef = useRef(true)
   const executedRef = useRef(false)
   const { present } = usePresence(open, 165)
 
@@ -335,9 +339,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   useEffect(() => {
     setActiveIndex((current) => Math.min(current, Math.max(0, rows.length - 1)))
   }, [rows.length])
-  useEffect(() => {
-    listRef.current?.querySelector(`[data-row-idx="${activeIndex}"]`)?.scrollIntoView({ block: 'nearest' })
-  }, [activeIndex, rows.length])
+  useLayoutEffect(() => {
+    if (open && listRef.current) listRef.current.scrollTop = 0
+  }, [open, query, filter])
   useEffect(() => {
     const request = ++previewSequence.current
     if (!open) return
@@ -424,8 +428,11 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       else inputRef.current?.focus()
     } else if (!inPreview && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
-      pointerActiveRef.current = false
-      setActiveIndex((index) => (index + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length)
+      const next = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
+      setActiveIndex(next)
+      const list = listRef.current
+      const item = list?.querySelector(`[data-row-idx="${next}"]`)
+      if (list && item) scrollItemIntoView(list, item)
     } else if (event.key === 'Enter' && (event.target === inputRef.current || inPreview || mod) && row) {
       event.preventDefault()
       execute(row, mod)
@@ -457,7 +464,8 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         backdropDownRef.current = false
         onClose()
       }}
-      className={`fixed inset-0 z-modal flex items-start justify-center bg-overlay pt-[12vh] ${open ? 'mv-backdrop-in' : 'mv-backdrop-out pointer-events-none'}`}>
+      className={`fixed inset-0 z-modal flex items-start justify-center pt-[12vh] ${open ? '' : 'pointer-events-none'}`}>
+      <div aria-hidden="true" className={`pointer-events-none absolute inset-0 bg-overlay ${open ? 'mv-backdrop-in' : 'mv-backdrop-out'}`} />
       <div ref={panelRef} style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
@@ -480,8 +488,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         <div className="flex min-h-0 flex-1">
           <div
             ref={listRef}
-            onMouseMove={() => { pointerActiveRef.current = true }}
-            className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-2 py-2"
+            className="mv-palette-results mv-thin-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-y-contain px-2 py-2"
           >
             {currentSearch?.failed && <div className="p-2 text-footnote text-danger">搜索失败。 <Button variant="link" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button></div>}
             {!rows.length && searching && skeleton && <div className="space-y-2 p-2">{[0,1,2,3].map((index) => <Skeleton key={index} className="h-10"/>)}</div>}
@@ -489,7 +496,10 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
             {rows.map((item, index) => <React.Fragment key={item.key}>
               {index === 0 || rows[index - 1].group !== item.group ? <h3 className="px-2 pb-1 pt-2 text-caption font-semibold text-tertiary">{item.group}</h3> : null}
               <button type="button" data-row-idx={index} data-active={index === activeIndex} className="mv-palette-row flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left"
-                onMouseEnter={() => { if (pointerActiveRef.current) { setActiveIndex(index) } }} onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
+                onPointerMove={(event) => {
+                  if (event.pointerType !== 'touch' && index !== activeIndex && !isScrollingActive()) setActiveIndex(index)
+                }}
+                onFocus={() => setActiveIndex(index)} onClick={(event) => execute(item, event.metaKey || event.ctrlKey)}>
                 <span className="mv-palette-icon-badge">{item.kind === 'command' ? item.cmd.icon : item.kind === 'folder' ? <FolderIcon size={15} strokeWidth={1.75}/> : item.kind === 'tag' ? <TagIcon size={15} strokeWidth={1.75}/> : item.kind === 'create' ? <FilePlus2 size={15} strokeWidth={1.75}/> : item.result.note.isLocked ? <Lock size={14} strokeWidth={2}/> : <FileText size={15} strokeWidth={1.75}/>}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body font-medium">{item.kind === 'command' ? item.cmd.label : item.kind === 'note' ? highlightTokens(item.result.note.title, parsed.text) : item.kind === 'tag' ? item.tag.name : item.kind === 'folder' ? item.folder.name : `新建笔记「${item.title}」`}</span>
@@ -505,7 +515,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               </button>
             </React.Fragment>)}
           </div>
-          {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto border-l border-separator bg-window p-4">
+          {showPreview && <div ref={previewRef} tabIndex={0} aria-label="结果预览" className="mv-palette-preview mv-keyboard-focus mv-thin-scroll min-w-0 overflow-y-auto overscroll-y-contain border-l border-separator bg-window p-4">
             {row?.kind === 'note' ? preview?.note ? (
               <div className={`transition-opacity duration-150 ${preview.key === row.result.note.id ? 'opacity-100' : 'opacity-55'}`}>
                 <NotePreview note={preview.note} query={parsed.text} folderName={preview.note.folderId ? folderNameById[preview.note.folderId] : undefined}/>

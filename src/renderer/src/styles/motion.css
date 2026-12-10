@@ -330,7 +330,7 @@
 }
 
 .mv-animate-in {
-  animation: mv-pop-in 165ms var(--mv-ease-apple) both;
+  animation: mv-pop-in 165ms var(--mv-ease-apple) backwards;
 }
 
 .mv-animate-in[data-side='top'] {
@@ -354,7 +354,7 @@
 }
 
 .mv-backdrop-in {
-  animation: mv-fade-in 200ms var(--mv-ease-out) both;
+  animation: mv-fade-in 200ms var(--mv-ease-out) backwards;
 }
 
 .mv-backdrop-out {
@@ -362,7 +362,7 @@
 }
 
 .mv-sheet-in {
-  animation: mv-sheet-enter 235ms var(--mv-ease-apple) both;
+  animation: mv-sheet-enter 235ms var(--mv-ease-apple) backwards;
 }
 
 .mv-sheet-out {
@@ -512,11 +512,11 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 }
 
 .mv-note-enter {
-  animation: mv-note-fade var(--mv-dur-base) var(--mv-ease-out) both;
+  animation: mv-note-fade var(--mv-dur-base) var(--mv-ease-out) backwards;
 }
 
 .mv-view-enter {
-  animation: mv-view-fade var(--mv-dur-base) var(--mv-ease-out) both;
+  animation: mv-view-fade var(--mv-dur-base) var(--mv-ease-out) backwards;
 }
 
 .mv-tab-in {
@@ -680,7 +680,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   .mv-tab-in,
   .mv-slide-down,
   .mv-bubble-mode-in {
-    animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) both !important;
+    animation: mv-fade-in var(--mv-dur-base) var(--mv-ease-out) backwards !important;
   }
 
   .mv-animate-out,

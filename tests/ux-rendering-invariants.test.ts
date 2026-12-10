@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { clearMarkdownPreviewCaches, renderMarkdownWithToc } from '../src/renderer/src/utils/markdown'
 import { clearMermaidCache, getCachedMermaidSvg } from '../src/renderer/src/utils/mermaidRenderer'
+import { scrollItemIntoView } from '../src/renderer/src/utils/scrollItemIntoView'
 
 describe('Rendering & UX invariants', () => {
   it('extracts plain heading text for TOC instead of raw Markdown syntax', () => {
@@ -62,6 +63,28 @@ describe('Rendering & UX invariants', () => {
     expect(formatBarSource).not.toContain('data-dimmed')
   })
 
+  it('reveals keyboard selections inside their own scroll viewport while it scales in', () => {
+    const outer = { scrollTop: 45 }
+    const viewport = {
+      parentElement: outer,
+      scrollTop: 100,
+      clientHeight: 200,
+      clientTop: 2,
+      offsetHeight: 204,
+      getBoundingClientRect: () => ({ top: 40, height: 102 })
+    }
+    const item = (top: number, bottom: number) =>
+      ({ getBoundingClientRect: () => ({ top, bottom }) }) as Element
+
+    scrollItemIntoView(viewport as unknown as HTMLElement, item(60, 110))
+    expect(viewport.scrollTop).toBe(100)
+    scrollItemIntoView(viewport as unknown as HTMLElement, item(132, 153))
+    expect(viewport.scrollTop).toBe(124)
+    scrollItemIntoView(viewport as unknown as HTMLElement, item(31, 55))
+    expect(viewport.scrollTop).toBe(104)
+    expect(outer.scrollTop).toBe(45)
+  })
+
   it('enforces GPU-safe motion, frosted floating layers, and zero fixed-portal transform leaks', async () => {
     const fs = await import('node:fs')
     const path = await import('node:path')
@@ -91,6 +114,10 @@ describe('Rendering & UX invariants', () => {
     // Directional menu/tooltip keyframes & fixed-portal-safe pure-opacity editor canvas dissolve
     expect(motionCss).toContain('@keyframes mv-pop-in-up')
     expect(motionCss).toContain('@keyframes mv-pop-in-right')
+    for (const selector of ['mv-backdrop-in', 'mv-sheet-in', 'mv-view-enter', 'mv-animate-in']) {
+      const rule = motionCss.match(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`))?.[1]
+      expect(rule).toContain('backwards')
+    }
     const docFadeBlocks = motionCss.match(/@keyframes mv-doc-fade-[ab]\s*\{[\s\S]*?\n\}/g) ?? []
     expect(docFadeBlocks).toHaveLength(2)
     for (const block of docFadeBlocks) {
