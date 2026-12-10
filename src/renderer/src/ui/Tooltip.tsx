@@ -148,10 +148,17 @@ export const Tooltip: React.FC<TooltipProps> = ({
           <div
             ref={tooltipRef}
             role="tooltip"
+            data-side={coords.actualSide}
             style={{
               left: `${coords.x}px`,
               top: `${coords.y}px`,
               visibility: 'hidden',
+              transformOrigin:
+                coords.actualSide === 'right'
+                  ? 'left center'
+                  : coords.actualSide === 'top'
+                    ? 'bottom center'
+                    : 'top center',
               transform:
                 coords.actualSide === 'right'
                   ? 'translateY(-50%)'

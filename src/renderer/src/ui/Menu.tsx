@@ -28,40 +28,60 @@ interface PortalMenuProps {
   children: React.ReactNode
 }
 
+interface MenuCoords {
+  left: number
+  top: number
+  origin: string
+  side: 'top' | 'bottom' | 'right'
+}
+
 function computeMenuCoords(
   anchorEl: HTMLElement | null | undefined,
   point: { x: number; y: number } | null | undefined,
   align: 'left' | 'right',
   placement: 'bottom' | 'right-start',
   el: HTMLDivElement | null
-): { left: number; top: number } {
+): MenuCoords {
   const mw = el?.offsetWidth || 224
   const mh = el?.offsetHeight || 260
   const margin = 8
 
   let left = margin
   let top = margin
+  let side: 'top' | 'bottom' | 'right' = 'bottom'
+  let origin = align === 'right' ? 'top right' : 'top left'
 
   if (point) {
     left = point.x
     top = point.y
+    const flipUp = top + mh > window.innerHeight - margin && point.y - mh > margin
+    const flipLeft = left + mw > window.innerWidth - margin
+    if (flipUp) {
+      top = point.y - mh
+      side = 'top'
+    }
+    origin = `${flipUp ? 'bottom' : 'top'} ${flipLeft ? 'right' : 'left'}`
   } else if (anchorEl) {
     const rect = anchorEl.getBoundingClientRect()
     if (placement === 'right-start') {
       left = rect.right + 8
       top = rect.top
+      side = 'right'
+      origin = 'left top'
     } else {
       left = align === 'right' ? rect.right - mw : rect.left
       top = rect.bottom + 6
       if (top + mh > window.innerHeight - margin && rect.top - mh - 6 > margin) {
         top = rect.top - mh - 6
+        side = 'top'
+        origin = align === 'right' ? 'bottom right' : 'bottom left'
       }
     }
   }
 
   left = Math.max(margin, Math.min(window.innerWidth - mw - margin, left))
   top = Math.max(margin, Math.min(window.innerHeight - mh - margin, top))
-  return { left, top }
+  return { left, top, origin, side }
 }
 
 export const PortalMenu: React.FC<PortalMenuProps> = ({
@@ -77,22 +97,36 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
 }) => {
   const menuRef = useRef<HTMLDivElement | null>(null)
   const frozenChildrenRef = useRef<React.ReactNode>(null)
-  if (open) frozenChildrenRef.current = children
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(() =>
+  if (open) {
+    frozenChildrenRef.current = children
+  }
+  const [pos, setPos] = useState<MenuCoords | null>(() =>
     open ? computeMenuCoords(anchorEl, point, align, placement, null) : null
   )
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
   useLayoutEffect(() => {
-    if (!open) return
+    if (!open) {
+      return
+    }
     const update = () => {
       const next = computeMenuCoords(anchorEl, point, align, placement, menuRef.current)
-      setPos((prev) => prev && Math.abs(prev.left - next.left) < 1 && Math.abs(prev.top - next.top) < 1 ? prev : next)
+      setPos((prev) =>
+        prev &&
+        Math.abs(prev.left - next.left) < 1 &&
+        Math.abs(prev.top - next.top) < 1 &&
+        prev.origin === next.origin &&
+        prev.side === next.side
+          ? prev
+          : next
+      )
     }
     update()
     const observer = new ResizeObserver(update)
-    if (menuRef.current) observer.observe(menuRef.current)
+    if (menuRef.current) {
+      observer.observe(menuRef.current)
+    }
     return () => observer.disconnect()
   }, [open, anchorEl, point, align, placement])
 
@@ -196,9 +230,11 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
   }, [open, anchorEl, dialogLabel])
 
-  const { present } = usePresence(open, 180)
+  const { present } = usePresence(open, 145)
 
-  if (!present) return null
+  if (!present) {
+    return null
+  }
 
   const closing = !open
   const effectivePos = pos ?? computeMenuCoords(anchorEl, point, align, placement, menuRef.current)
@@ -209,16 +245,18 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         ref={menuRef}
         role={dialogLabel ? 'dialog' : 'menu'}
         aria-label={dialogLabel}
+        data-side={effectivePos.side}
         tabIndex={-1}
         inert={closing}
         aria-hidden={closing || undefined}
         style={{
           left: `${effectivePos.left}px`,
-          top: `${effectivePos.top}px`
+          top: `${effectivePos.top}px`,
+          transformOrigin: effectivePos.origin
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg bg-popover border border-separator-strong shadow-popover p-1 text-footnote text-primary outline-none ${
+        className={`fixed z-popover ${widthClass} max-h-[75vh] overflow-y-auto mv-thin-scroll rounded-lg mv-glass border border-separator-strong p-1 text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >

@@ -1,10 +1,12 @@
 .mv-home {
   container: home / inline-size;
-  background: var(--mv-bg-home);
+  background-color: var(--mv-bg-home);
 }
 
 .mv-home-scroll {
-  background: var(--mv-bg-home);
+  background-color: var(--mv-bg-home);
+  background-image: var(--mv-ambient-hero);
+  background-repeat: no-repeat;
   scrollbar-gutter: stable;
 }
 
@@ -102,17 +104,22 @@
   background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
   text-align: left;
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   transition:
     border-color var(--mv-dur-fast) var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    transform 130ms var(--mv-ease-apple);
 }
 
 .mv-home-search-pill:hover {
   border-color: var(--mv-separator-strong);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-card);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+}
+
+.mv-home-search-pill:active {
+  transform: scale(0.988);
 }
 
 /* Full-width Secondary Ribbon: Resume + Pinned left, Quiet Actions right */
@@ -336,20 +343,20 @@
   border: 1px solid var(--mv-separator);
   border-radius: var(--mv-radius-xl);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   text-align: left;
   transition:
-    transform var(--mv-dur-fast) var(--mv-ease-out),
+    transform 140ms var(--mv-ease-apple),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow 150ms var(--mv-ease-out);
 }
 
 .mv-home-note-card:hover {
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
   border-color: var(--mv-separator-strong);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-home-note-card:active {
@@ -401,7 +408,12 @@
   border: 1px solid var(--mv-separator);
   border-radius: calc(var(--mv-radius-xl) + 2px);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
+  transition: border-color 150ms var(--mv-ease-out), box-shadow 160ms var(--mv-ease-out);
+}
+
+.mv-home-bento-card:hover {
+  border-color: color-mix(in srgb, var(--mv-separator-strong) 72%, var(--mv-separator));
 }
 
 .mv-home-card-head {

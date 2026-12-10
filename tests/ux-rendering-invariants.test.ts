@@ -44,4 +44,45 @@ describe('Rendering & UX invariants', () => {
     expect(getCachedMermaidSvg('graph TD\n  A-->B', false)).toBeUndefined()
     expect(getCachedMermaidSvg('graph TD\n  A-->B', true)).toBeUndefined()
   })
+
+  it('enforces GPU-safe motion, frosted floating layers, and zero fixed-portal transform leaks', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const stylesDir = path.join(process.cwd(), 'src/renderer/src/styles')
+    const tokensCss = fs.readFileSync(path.join(stylesDir, 'tokens.css'), 'utf8')
+    const motionCss = fs.readFileSync(path.join(stylesDir, 'motion.css'), 'utf8')
+    const componentsCss = fs.readFileSync(path.join(stylesDir, 'components.css'), 'utf8')
+    const workspaceCss = fs.readFileSync(path.join(stylesDir, 'workspace.css'), 'utf8')
+
+    // Frosted glass tokens & monochrome pure-flat override
+    expect(tokensCss).toContain('--mv-glass-bg:')
+    expect(tokensCss).toContain('--mv-glass-blur:')
+    expect(tokensCss).toMatch(/:root\.dark\[data-theme="monochrome"\][\s\S]*--mv-glass-blur:\s*none;/)
+    expect(componentsCss).toMatch(/\.mv-glass\s*\{[\s\S]*backdrop-filter:\s*var\(--mv-glass-blur\);/)
+
+    // Tactile spring rebound on shared interactive controls
+    expect(componentsCss).toMatch(
+      /:is\(\.mv-button,\s*\.mv-icon-button,\s*\.mv-tab-close\)\s*\{[\s\S]*transform\s+\d+ms\s+var\(--mv-ease-apple\)/
+    )
+
+    // Sidebar drawer smooth width/opacity glide & drag freeze
+    expect(workspaceCss).toMatch(
+      /\.mv-note-list-shell\s*\{[\s\S]*width\s+240ms\s+var\(--mv-ease-apple\)/
+    )
+    expect(workspaceCss).toMatch(/\.mv-note-list-shell\[data-dragging='true'\]\s*\{\s*transition:\s*none;\s*\}/)
+
+    // Directional menu/tooltip keyframes & fixed-portal-safe pure-opacity editor canvas dissolve
+    expect(motionCss).toContain('@keyframes mv-pop-in-up')
+    expect(motionCss).toContain('@keyframes mv-pop-in-right')
+    const docFadeBlocks = motionCss.match(/@keyframes mv-doc-fade-[ab]\s*\{[\s\S]*?\n\}/g) ?? []
+    expect(docFadeBlocks).toHaveLength(2)
+    for (const block of docFadeBlocks) {
+      expect(block).not.toMatch(/\b(?:transform|translate|scale)\b/)
+    }
+
+    // Zero permanent will-change memory bloat across core stylesheets
+    for (const css of [tokensCss, motionCss, componentsCss, workspaceCss]) {
+      expect(css).not.toMatch(/^\s*will-change\s*:/m)
+    }
+  })
 })

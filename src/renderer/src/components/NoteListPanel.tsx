@@ -213,6 +213,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
 
     const displaySelection = isScopePending && loadedSelection ? loadedSelection : selection
     const displayFilter = loadedFilter !== undefined ? loadedFilter : filterText
+    const scopeAnimKey = `${displaySelection.type}:${'folderId' in displaySelection ? displaySelection.folderId : 'tagId' in displaySelection ? displaySelection.tagId : ''}`
+    const prevScopeAnimKeyRef = useRef(scopeAnimKey)
+    const scopeAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
+    if (prevScopeAnimKeyRef.current !== scopeAnimKey) {
+      scopeAnimParityRef.current = scopeAnimParityRef.current === 'a' ? 'b' : 'a'
+      prevScopeAnimKeyRef.current = scopeAnimKey
+    }
     const isTrashView = displaySelection.type === 'trash'
     const isTreeView = displaySelection.type === 'tree' && !displayFilter.trim()
 
@@ -757,7 +764,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group relative min-h-[var(--mv-row-h)] py-0.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer text-footnote select-none ${
+                    className={`group relative min-h-[var(--mv-row-h)] py-0.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-subtle'
@@ -828,7 +835,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 )}
 
                 {(isExp || creatingParentId === folder.id) && (
-                  <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5">
+                  <div className="ml-3.5 pl-2.5 border-l border-separator space-y-0.5 py-0.5 mv-tree-branch-in">
                         {creatingParentId === folder.id && (
                           <div className="flex items-center gap-1 py-0.5">
                             <input
@@ -1044,7 +1051,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   }
                 />
               ) : (
-                <div key="tree-view" className="space-y-0.5 pt-0.5">
+                <div key="tree-view" data-scope-anim={scopeAnimParityRef.current} className="mv-scope-stage space-y-0.5 pt-0.5">
                   {creatingParentId === null && (
                     <div className="flex items-center gap-1 py-0.5 px-1">
                       <input
@@ -1163,7 +1170,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 ) : undefined}
               />
             ) : (
-              <div className="pt-0.5">
+              <div data-scope-anim={scopeAnimParityRef.current} className="mv-scope-stage pt-0.5">
                 {groupedNotes.map(group => (
                   <section key={group.id} className="mv-note-group" aria-label={group.label || '笔记列表'}>
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}

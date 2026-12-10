@@ -5,7 +5,7 @@
   border: 1px solid var(--mv-separator);
   border-radius: calc(var(--mv-radius-xl) + 3px);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
 }
 
 .mv-home-plugins-top {
@@ -178,18 +178,19 @@
   border-radius: var(--mv-radius-xl);
   color: var(--mv-text-primary);
   background: var(--mv-bg-window);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs);
   transition:
-    transform var(--mv-dur-fast) var(--mv-ease-out),
+    transform 140ms var(--mv-ease-apple),
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out);
+    box-shadow 150ms var(--mv-ease-out);
 }
 
 .mv-home-plugin-card:hover {
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
   border-color: var(--mv-separator-strong);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-home-plugin-card:active {
@@ -211,7 +212,8 @@
   transition:
     background-color var(--mv-dur-fast) var(--mv-ease-out),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    color var(--mv-dur-fast) var(--mv-ease-out);
+    color var(--mv-dur-fast) var(--mv-ease-out),
+    transform 140ms var(--mv-ease-apple);
 }
 
 .mv-home-plugin-card:hover .mv-home-plugin-icon,
@@ -219,6 +221,7 @@
   background: var(--mv-btn-ink);
   border-color: var(--mv-btn-ink);
   color: var(--mv-text-on-ink);
+  transform: scale(1.04);
 }
 
 .mv-home-plugin-copy {

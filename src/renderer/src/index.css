@@ -409,7 +409,7 @@
   overflow: hidden;
   background: var(--mv-code-card-bg);
   border: 1px solid var(--mv-code-card-border);
-  box-shadow: var(--mv-code-card-shadow);
+  box-shadow: var(--mv-surface-sheen), var(--mv-code-card-shadow);
 }
 
 .markdown-preview .code-card-header {
@@ -439,7 +439,15 @@
   font-weight: 500;
   cursor: pointer;
   border: 1px solid var(--mv-separator);
-  transition: color 120ms ease, background-color 120ms ease, border-color 120ms ease;
+  transition:
+    color 120ms var(--mv-ease-out),
+    background-color 120ms var(--mv-ease-out),
+    border-color 120ms var(--mv-ease-out),
+    transform 120ms var(--mv-ease-apple);
+}
+
+.markdown-preview .code-copy-btn:active {
+  transform: scale(0.95);
 }
 
 .markdown-preview .code-copy-btn:focus-visible {
@@ -473,9 +481,9 @@
 /* Blockquote */
 .markdown-preview blockquote {
   border-left: 3px solid var(--mv-fill-accent);
-  background: var(--mv-fill-accent-soft);
+  background: linear-gradient(to right, var(--mv-fill-accent-soft), color-mix(in srgb, var(--mv-fill-accent) 2%, transparent));
   margin: 1.15em 0;
-  padding: 0.65em 1.1em;
+  padding: 0.7em 1.15em;
   border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
   color: var(--mv-text-secondary);
 }
@@ -487,6 +495,7 @@
   border-radius: var(--mv-radius-lg);
   border: 1px solid var(--mv-separator);
   border-left-width: 4px;
+  box-shadow: var(--mv-shadow-xs);
 }
 
 .markdown-preview .md-callout-title {
@@ -990,9 +999,9 @@
 /* Blockquote */
 .mv-rich-prosemirror blockquote {
   margin: 0.9em 0;
-  padding: 0.55em 1em;
+  padding: 0.6em 1.05em;
   border-left: 3px solid var(--mv-fill-accent);
-  background: var(--mv-fill-accent-soft);
+  background: linear-gradient(to right, var(--mv-fill-accent-soft), color-mix(in srgb, var(--mv-fill-accent) 2%, transparent));
   border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
   color: var(--mv-text-secondary);
 }
@@ -1056,9 +1065,9 @@
 .mv-rich-code-card {
   background: var(--mv-code-card-bg);
   border-color: var(--mv-code-card-border);
-  box-shadow: var(--mv-code-card-shadow);
+  box-shadow: var(--mv-surface-sheen), var(--mv-code-card-shadow);
   contain: layout style;
-  transition: border-color 100ms ease-out;
+  transition: border-color 130ms var(--mv-ease-out), box-shadow 130ms var(--mv-ease-out);
 }
 
 .mv-rich-code-card:focus-within {

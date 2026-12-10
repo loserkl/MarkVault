@@ -15,7 +15,7 @@ export const Switch: React.FC<SwitchProps> = ({ checked, onChange, disabled = fa
     aria-label={ariaLabel}
     disabled={disabled}
     onClick={() => onChange(!checked)}
-    className={`mv-keyboard-focus relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-[var(--mv-dur-base)] active:scale-[0.94] disabled:opacity-40 ${
+    className={`mv-keyboard-focus relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-[background-color,transform] duration-[var(--mv-dur-base)] active:scale-[0.94] disabled:opacity-40 ${
       checked ? 'bg-accent' : 'bg-separator-strong'
     }`}
   >

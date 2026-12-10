@@ -91,28 +91,29 @@
   border-radius: var(--mv-radius-xl);
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
-  box-shadow: var(--mv-shadow-xs);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card);
   transition:
-    transform var(--mv-dur-fast) var(--mv-ease-out),
+    transform 140ms var(--mv-ease-apple),
     border-color var(--mv-dur-fast) var(--mv-ease-out),
-    box-shadow var(--mv-dur-fast) var(--mv-ease-out),
+    box-shadow 150ms var(--mv-ease-out),
     background-color var(--mv-dur-fast) var(--mv-ease-out);
 }
 
 .mv-plugin-card:hover {
-  transform: translateY(-1px);
+  transform: translateY(-1.5px);
   border-color: var(--mv-separator-strong);
-  box-shadow: var(--mv-shadow-card-hover);
+  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-card-hover);
 }
 
 .mv-plugin-card:active {
-  transform: translateY(0) scale(0.994);
+  transform: translateY(0) scale(0.993);
 }
 
 .mv-plugin-card:hover .mv-plugin-badge {
   background: var(--mv-btn-ink);
   border-color: var(--mv-btn-ink);
   color: var(--mv-text-on-ink);
+  transform: scale(1.03);
 }
 
 .mv-plugin-card-disabled {

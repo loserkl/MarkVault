@@ -795,7 +795,8 @@ export const StandalonePluginHost: React.FC = () => {
         >
           <div
             key={switchCount > 0 ? activeId : 'initial'}
-            className={switchCount > 0 ? 'fixed inset-0 flex flex-col mv-plugin-stage-enter' : 'fixed inset-0 flex flex-col'}
+            data-reveal-parity={revealSeq > 0 ? (revealSeq % 2 === 1 ? 'odd' : 'even') : undefined}
+            className={`mv-plugin-stage fixed inset-0 flex flex-col ${switchCount > 0 ? 'mv-plugin-stage-enter' : ''}`}
           >
             {preloadOnly ? null : renderActivePlugin()}
           </div>

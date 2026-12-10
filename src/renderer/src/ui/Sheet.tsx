@@ -516,7 +516,7 @@ export const Sheet: React.FC<SheetProps> = ({
         tabIndex={-1}
         style={panelInlineStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`mv-dialog-surface relative shrink-0 outline-none ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} flex flex-col overflow-hidden ${
+        className={`mv-dialog-surface relative shrink-0 outline-none ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} ${(maximizable || canResize) && variant !== 'lightbox' ? 'mv-sheet-maximizable' : ''} flex flex-col overflow-hidden ${
           backdropNudge ? 'transition-transform duration-[var(--mv-dur-fast)] outline outline-2 outline-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >

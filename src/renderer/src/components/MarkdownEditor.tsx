@@ -414,6 +414,18 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const isRichMode = viewMode === 'edit'
   const prevViewModeRef = useRef<EditorViewMode>(viewMode)
+  const docTransitionKey = note ? `${note.id}:${viewMode}` : ''
+  const prevDocTransitionRef = useRef(docTransitionKey)
+  const docAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
+  if (docTransitionKey && prevDocTransitionRef.current !== docTransitionKey) {
+    if (prevDocTransitionRef.current) {
+      docAnimParityRef.current = docAnimParityRef.current === 'a' ? 'b' : 'a'
+    }
+    prevDocTransitionRef.current = docTransitionKey
+  } else if (!docTransitionKey) {
+    prevDocTransitionRef.current = ''
+    docAnimParityRef.current = undefined
+  }
 
   const captureCurrentScrollRatio = useCallback(() => {
     let ratio = 0
@@ -1344,7 +1356,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   ) : null
 
   const documentHeading = (
-    <div className="shrink-0">
+    <div className="mv-doc-heading-stage shrink-0" data-doc-anim={docAnimParityRef.current}>
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
         <NoteTitleInput
           noteId={note.id}
@@ -1426,7 +1438,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   <div
                     role="listbox"
                     aria-label="已有标签建议"
-                    className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl bg-elevated border border-separator-strong shadow-popover space-y-0.5"
+                    className="absolute left-0 top-full mt-1.5 z-editor-popover w-48 max-h-52 overflow-y-auto mv-thin-scroll p-1 rounded-xl mv-glass border border-separator-strong space-y-0.5 mv-animate-in"
                   >
                     {tagPickerOptions.map((opt, idx) => {
                       const active = idx === tagHighlightIdx
@@ -1604,7 +1616,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
           {/* Editor Canvas */}
           <div
-            className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
+            data-doc-anim={docAnimParityRef.current}
+            className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
             {viewMode === 'edit' && (
