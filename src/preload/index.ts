@@ -608,7 +608,8 @@ export const api = {
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
-  notifyPluginWindowReady: (pluginId: string): void => ipcRenderer.send('plugin-window:ready', pluginId),
+  notifyPluginWindowReady: (pluginId: string, contentPainted: boolean): void =>
+    ipcRenderer.send('plugin-window:ready', pluginId, contentPainted),
   getPluginWindowInitState: (): Promise<{
     pluginId: string
     editPayload: {
@@ -620,6 +621,7 @@ export const api = {
     plugins: InstalledPluginRecord[]
     noteAvailability: PluginNoteAvailability
     isMac: boolean
+    visible: boolean
     maximized: boolean
     pinned: boolean
   } | null> => ipcRenderer.invoke('plugin-window:get-init-state'),

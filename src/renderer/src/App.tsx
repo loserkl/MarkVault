@@ -1,5 +1,6 @@
 import { dismissBootSplash, scheduleBootSplashFailsafe } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import { lazyWithPreload } from './utils/lazyWithPreload'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Mr. Tang
@@ -121,28 +122,19 @@ const VaultInsightsModal = lazy(() =>
 const VisualManagementModal = lazy(() =>
   import('./components/VisualManagementModal').then((m) => ({ default: m.VisualManagementModal }))
 )
-function lazyWorkspacePlugin<T extends React.ComponentType<any>>(load: () => Promise<{ default: T }>) {
-  let pending: ReturnType<typeof load> | undefined
-  const preload = () => (pending ??= load().catch((error) => {
-    pending = undefined
-    throw error
-  }))
-  return Object.assign(lazy(preload), { preload })
-}
-
-const JsonToolModal = lazyWorkspacePlugin(() =>
+const JsonToolModal = lazyWithPreload(() =>
   import('./components/JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
-const SqlEscapePluginModal = lazyWorkspacePlugin(() =>
+const SqlEscapePluginModal = lazyWithPreload(() =>
   import('./components/SqlEscapePluginModal').then((m) => ({ default: m.SqlEscapePluginModal }))
 )
-const DevToolboxPluginModal = lazyWorkspacePlugin(() =>
+const DevToolboxPluginModal = lazyWithPreload(() =>
   import('./components/DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
 )
-const ScreenshotPluginModal = lazyWorkspacePlugin(() =>
+const ScreenshotPluginModal = lazyWithPreload(() =>
   import('./components/ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
-const TransformPluginRunnerModal = lazyWorkspacePlugin(() =>
+const TransformPluginRunnerModal = lazyWithPreload(() =>
   import('./components/TransformPluginRunnerModal').then((m) => ({
     default: m.TransformPluginRunnerModal
   }))

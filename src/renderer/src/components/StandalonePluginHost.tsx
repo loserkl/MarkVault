@@ -12,62 +12,76 @@ import {
   type StandalonePluginWindowContextValue
 } from '../ui'
 import { dismissBootSplash, scheduleBootSplashFailsafe } from '../utils/bootSplash'
+import { lazyWithPreload } from '../utils/lazyWithPreload'
 import { ScreenshotPluginModal, type ScreenshotEditPayload } from './ScreenshotPluginModal'
 import OcrTool from './workbench/OcrTool'
 
-const JsonToolModal = React.lazy(() =>
+const JsonToolModal = lazyWithPreload(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
-const SqlEscapePluginModal = React.lazy(() =>
+const SqlEscapePluginModal = lazyWithPreload(() =>
   import('./SqlEscapePluginModal').then((m) => ({ default: m.SqlEscapePluginModal }))
 )
-const DevToolboxPluginModal = React.lazy(() =>
+const DevToolboxPluginModal = lazyWithPreload(() =>
   import('./DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
 )
-const TransformPluginRunnerModal = React.lazy(() =>
+const TransformPluginRunnerModal = lazyWithPreload(() =>
   import('./TransformPluginRunnerModal').then((m) => ({ default: m.TransformPluginRunnerModal }))
 )
-const WebToolPluginModal = React.lazy(() =>
+const WebToolPluginModal = lazyWithPreload(() =>
   import('./WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
-const PluginCenterModal = React.lazy(() =>
+const PluginCenterModal = lazyWithPreload(() =>
   import('./PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
 )
 
 const WORKBENCH_COMPONENTS = {
-  'builtin.api-client': React.lazy(() => import('./workbench/ApiClientTool')),
-  'builtin.clipboard-history': React.lazy(() => import('./workbench/ClipboardHistoryTool')),
+  'builtin.api-client': lazyWithPreload(() => import('./workbench/ApiClientTool')),
+  'builtin.clipboard-history': lazyWithPreload(() => import('./workbench/ClipboardHistoryTool')),
   'builtin.ocr-tool': OcrTool,
-  'builtin.qr-tool': React.lazy(() => import('./workbench/QrTool')),
-  'builtin.diagram-tool': React.lazy(() => import('./workbench/DiagramTool')),
-  'builtin.command-library': React.lazy(() => import('./workbench/CommandLibraryTool')),
+  'builtin.qr-tool': lazyWithPreload(() => import('./workbench/QrTool')),
+  'builtin.diagram-tool': lazyWithPreload(() => import('./workbench/DiagramTool')),
+  'builtin.command-library': lazyWithPreload(() => import('./workbench/CommandLibraryTool')),
   // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints
-  'builtin.sql-workbench': React.lazy(() => import('./workbench/SqlWorkbenchTool')),
-  'builtin.log-analyzer': React.lazy(() => import('./workbench/LogAnalyzerTool')),
-  'builtin.data-converter': React.lazy(() => import('./workbench/DataConverterTool')),
-  'builtin.data-compare': React.lazy(() => import('./workbench/DataCompareTool')),
-  'builtin.cron-tool': React.lazy(() => import('./workbench/CronTool')),
-  'builtin.document-diff': React.lazy(() => import('./workbench/DocumentDiffTool')),
-  'builtin.password-crypto': React.lazy(() => import('./workbench/PasswordCryptoTool')),
-  'builtin.color-studio': React.lazy(() => import('./workbench/ColorStudioTool')),
-  'builtin.text-studio': React.lazy(() => import('./workbench/TextStudioTool')),
-  'builtin.calc-converter': React.lazy(() => import('./workbench/CalcConverterTool')),
-  'builtin.code-gen': React.lazy(() => import('./workbench/CodeGenTool')),
-  'builtin.image-studio': React.lazy(() => import('./workbench/ImageStudioTool')),
-  'builtin.regex-lab': React.lazy(() => import('./workbench/RegexLabTool')),
-  'builtin.net-url-studio': React.lazy(() => import('./workbench/NetUrlStudioTool')),
-  'builtin.json-extract': React.lazy(() => import('./workbench/JsonExtractTool')),
-  'builtin.table-paste': React.lazy(() => import('./workbench/TablePasteTool')),
-  'builtin.image-stitch': React.lazy(() => import('./workbench/ImageStitchTool')),
-  'builtin.rich-paste': React.lazy(() => import('./workbench/RichPasteTool')),
-  'builtin.text-redact': React.lazy(() => import('./workbench/TextRedactTool')),
-  'builtin.scratch-note': React.lazy(() => import('./workbench/ScratchNoteTool')),
-  'builtin.text-count': React.lazy(() => import('./workbench/TextCountTool')),
-  'builtin.list-reconcile': React.lazy(() => import('./workbench/ListReconcileTool')),
-  'builtin.amount-tax': React.lazy(() => import('./workbench/AmountTaxTool')),
-  'builtin.file-hash': React.lazy(() => import('./workbench/FileHashTool'))
+  'builtin.sql-workbench': lazyWithPreload(() => import('./workbench/SqlWorkbenchTool')),
+  'builtin.log-analyzer': lazyWithPreload(() => import('./workbench/LogAnalyzerTool')),
+  'builtin.data-converter': lazyWithPreload(() => import('./workbench/DataConverterTool')),
+  'builtin.data-compare': lazyWithPreload(() => import('./workbench/DataCompareTool')),
+  'builtin.cron-tool': lazyWithPreload(() => import('./workbench/CronTool')),
+  'builtin.document-diff': lazyWithPreload(() => import('./workbench/DocumentDiffTool')),
+  'builtin.password-crypto': lazyWithPreload(() => import('./workbench/PasswordCryptoTool')),
+  'builtin.color-studio': lazyWithPreload(() => import('./workbench/ColorStudioTool')),
+  'builtin.text-studio': lazyWithPreload(() => import('./workbench/TextStudioTool')),
+  'builtin.calc-converter': lazyWithPreload(() => import('./workbench/CalcConverterTool')),
+  'builtin.code-gen': lazyWithPreload(() => import('./workbench/CodeGenTool')),
+  'builtin.image-studio': lazyWithPreload(() => import('./workbench/ImageStudioTool')),
+  'builtin.regex-lab': lazyWithPreload(() => import('./workbench/RegexLabTool')),
+  'builtin.net-url-studio': lazyWithPreload(() => import('./workbench/NetUrlStudioTool')),
+  'builtin.json-extract': lazyWithPreload(() => import('./workbench/JsonExtractTool')),
+  'builtin.table-paste': lazyWithPreload(() => import('./workbench/TablePasteTool')),
+  'builtin.image-stitch': lazyWithPreload(() => import('./workbench/ImageStitchTool')),
+  'builtin.rich-paste': lazyWithPreload(() => import('./workbench/RichPasteTool')),
+  'builtin.text-redact': lazyWithPreload(() => import('./workbench/TextRedactTool')),
+  'builtin.scratch-note': lazyWithPreload(() => import('./workbench/ScratchNoteTool')),
+  'builtin.text-count': lazyWithPreload(() => import('./workbench/TextCountTool')),
+  'builtin.list-reconcile': lazyWithPreload(() => import('./workbench/ListReconcileTool')),
+  'builtin.amount-tax': lazyWithPreload(() => import('./workbench/AmountTaxTool')),
+  'builtin.file-hash': lazyWithPreload(() => import('./workbench/FileHashTool')),
 }
-const DataWorkbenchTools = React.lazy(() => import('./workbench/DataWorkbenchTools'))
+const DataWorkbenchTools = lazyWithPreload(() => import('./workbench/DataWorkbenchTools'))
+
+function preloadStandalonePlugin(id: string) {
+  if (id === 'builtin.json-workbench') return JsonToolModal.preload()
+  if (id === 'builtin.sql-escape') return SqlEscapePluginModal.preload()
+  if (id === 'builtin.dev-toolbox') return DevToolboxPluginModal.preload()
+  if (id === 'builtin.screenshot-pin:manager' || id === 'builtin.ocr-tool') return
+  if (isWorkbenchPlugin(id)) {
+    const component = WORKBENCH_COMPONENTS[id as keyof typeof WORKBENCH_COMPONENTS]
+    if (component && 'preload' in component) return component.preload()
+    return DataWorkbenchTools.preload()
+  }
+  return TransformPluginRunnerModal.preload()
+}
 
 function readInitialPluginId(): string {
   const [, query = ''] = window.location.hash.split('?', 2)
@@ -126,7 +140,12 @@ export const StandalonePluginHost: React.FC = () => {
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
   const [windowRevealed, setWindowRevealed] = useState(false)
-  const [windowVisible, setWindowVisible] = useState(true)
+  const [windowVisible, setWindowVisible] = useState(() => {
+    const [, query = ''] = window.location.hash.split('?', 2)
+    return new URLSearchParams(query).get('prewarm') !== '1'
+  })
+  const [hasOpened, setHasOpened] = useState(windowVisible)
+  const [preloadedId, setPreloadedId] = useState<string | null>(null)
   const [revealSeq, setRevealSeq] = useState(0)
   const [switchCount, setSwitchCount] = useState(0)
   const [pinned, setPinned] = useState(false)
@@ -141,16 +160,31 @@ export const StandalonePluginHost: React.FC = () => {
   pluginsRef.current = plugins
   const switchSeqRef = useRef(0)
   const initRequest = useRef<ReturnType<typeof window.api.getPluginWindowInitState> | null>(null)
+  const receivedVisibility = useRef(false)
+  const preloadOnly = !hasOpened && !plugins.some(
+    ({ manifest }) => manifest.id === activeId && manifest.kind === 'web-tool'
+  )
+
+  useEffect(() => {
+    if (!preloadOnly || loading) return
+    let live = true
+    void Promise.resolve(preloadStandalonePlugin(activeId))
+      .catch(() => undefined)
+      .then(() => {
+        if (live) setPreloadedId(activeId)
+      })
+    return () => { live = false }
+  }, [activeId, loading, preloadOnly])
 
   const handleWindowReady = useCallback(() => {
-    setWindowRevealed(true)
+    if (!preloadOnly) setWindowRevealed(true)
     const isInstantNoSplash =
       activeId === 'builtin.screenshot-pin' ||
       activeId === 'builtin.screenshot-pin:manager' ||
       activeId === 'builtin.ocr-tool'
     dismissBootSplash(isInstantNoSplash ? 0 : 160)
-    window.api.notifyPluginWindowReady(activeId)
-  }, [activeId])
+    window.api.notifyPluginWindowReady(activeId, !preloadOnly)
+  }, [activeId, preloadOnly])
 
   useEffect(() => {
     scheduleBootSplashFailsafe(3500)
@@ -183,6 +217,10 @@ export const StandalonePluginHost: React.FC = () => {
         setIsMac(Boolean(init.isMac))
         setMaximized(Boolean(init.maximized))
         setPinned(Boolean(init.pinned))
+        if (!receivedVisibility.current && init.visible) {
+          setWindowVisible(true)
+          setHasOpened(true)
+        }
         if (init.editPayload) setEditPayload(init.editPayload)
         if (
           init.pluginId &&
@@ -297,12 +335,14 @@ export const StandalonePluginHost: React.FC = () => {
       void handleSwitchPlugin(nextId)
     })
     const offVisibility = window.api.onPluginWindowVisibility?.((visible) => {
+      receivedVisibility.current = true
       setWindowVisible(visible)
       if (!visible) {
         setEditPayload(null)
         setWindowRevealed(false)
         window.dispatchEvent(new Event('blur'))
       } else {
+        setHasOpened(true)
         setRevealSeq((n) => n + 1)
       }
     })
@@ -310,6 +350,7 @@ export const StandalonePluginHost: React.FC = () => {
       setMaximized(nextMax)
     })
     const offEdit = window.api.onScreenshotEditInWorkbench((payload) => {
+      setHasOpened(true)
       setWindowVisible(true)
       setEditPayload(payload)
       setRevealSeq((n) => n + 1)
@@ -699,8 +740,11 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
-  const readyToReveal = pluginMounted && windowVisible && (isInstantPlugin || !loading)
-  const signalKey = `${revealSeq}:${activeId}`
+  const readyToReveal = pluginMounted && (
+    (windowVisible && (isInstantPlugin || !loading)) ||
+    (!hasOpened && !loading && (!preloadOnly || preloadedId === activeId))
+  )
+  const signalKey = `${revealSeq}:${activeId}:${preloadOnly ? 'preload' : 'content'}`
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
@@ -719,7 +763,7 @@ export const StandalonePluginHost: React.FC = () => {
             key={switchCount > 0 ? activeId : 'initial'}
             className={switchCount > 0 ? 'fixed inset-0 flex flex-col mv-plugin-stage-enter' : 'fixed inset-0 flex flex-col'}
           >
-            {renderActivePlugin()}
+            {preloadOnly ? null : renderActivePlugin()}
           </div>
           <PluginPaintedSignal
             ready={readyToReveal}

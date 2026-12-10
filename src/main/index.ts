@@ -717,7 +717,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   }
 }
 
-function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switching = false): void {
   if (entry.spaceRestoreTimer) {
     clearTimeout(entry.spaceRestoreTimer)
     entry.spaceRestoreTimer = null
@@ -751,6 +751,10 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
   globalShortcutManager?.setPaused(false)
   beginStandalonePluginTransitionGuard()
+  if (switching) {
+    win.hide()
+    return
+  }
 
   const otherVisiblePlugins = Array.from(standalonePluginWindows.values())
     .filter((other) => other !== entry && !other.hidden && !other.win.isDestroyed() && other.win.isVisible() && !other.win.isMinimized())
@@ -1102,6 +1106,7 @@ function createStandalonePluginEntry(
     title: label,
     theme: configuredTheme
   })
+  if (prewarming) params.set('prewarm', '1')
   target.hash = `plugin?${params}`
   void win.loadURL(target.href).catch(() => undefined)
   return entry
@@ -5127,6 +5132,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       plugins: pluginStore.listPlugins(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
+      visible: !entry.hidden,
       maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
       pinned: entry.pinned
     }
@@ -5138,17 +5144,19 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.pendingEditPayload = null
     return payload
   })
-  ipcMain.on('plugin-window:ready', (e, pluginId: string) => {
+  ipcMain.on('plugin-window:ready', (e, pluginId: string, contentPainted: boolean) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.pluginId !== pluginId || !isAppRenderer(e) || (entry.hidden && !entry.prewarming)) return
-    entry.contentPainted = true
+    entry.contentPainted = contentPainted === true
     entry.prewarming = false
     if (entry.hidden) {
       entry.win.webContents.setBackgroundThrottling(true)
       return
     }
-    revealStandalonePluginWindowIfReady(entry)
-    deliverStandalonePluginEdit(entry)
+    if (entry.contentPainted) {
+      revealStandalonePluginWindowIfReady(entry)
+      deliverStandalonePluginEdit(entry)
+    }
   })
   ipcMain.on('widget:ready', (e) => {
     if (!widgetWindow || widgetWindow.isDestroyed() || widgetWindow.webContents.id !== e.sender.id) return
@@ -5177,23 +5185,29 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry || entry.win.isDestroyed()) return { ok: false }
     const nextId = normalizeStandalonePluginId(nextRawId)
     if (nextId === entry.pluginId) return { ok: true }
-    const existing = standalonePluginWindows.get(nextId)
-    if (existing && existing !== entry && !existing.win.isDestroyed()) {
-      if (!existing.hidden && existing.win.isVisible()) {
-        existing.openedFromBackground = entry.openedFromBackground
-        resumeStandalonePluginWindow(existing)
-        recordPluginOpen(nextId)
-        return { ok: true, redirected: true }
-      }
-      if (existing.readyToShow && existing.contentPainted && frequentStandalonePluginIds.has(nextId)) {
-        existing.openedFromBackground = entry.openedFromBackground
-        resumeStandalonePluginWindow(existing)
-        hideStandalonePluginWindow(entry)
-        recordPluginOpen(nextId)
-        return { ok: true, redirected: true }
-      }
-      destroyStandalonePluginWindow(existing, { silent: true })
+    const candidate = standalonePluginWindows.get(nextId)
+    const existing = candidate && !candidate.win.isDestroyed() ? candidate : null
+    if (existing && !existing.hidden && existing.win.isVisible()) {
+      existing.openedFromBackground = entry.openedFromBackground
+      resumeStandalonePluginWindow(existing)
+      recordPluginOpen(nextId)
+      return { ok: true, redirected: true }
     }
+    const keepCurrent = frequentStandalonePluginIds.has(entry.pluginId)
+    if (keepCurrent || (existing && frequentStandalonePluginIds.has(nextId))) {
+      if (existing) {
+        if (!keepCurrent) reserveStandalonePluginSlot(existing)
+        existing.openedFromBackground = entry.openedFromBackground
+        resumeStandalonePluginWindow(existing)
+      } else {
+        reserveStandalonePluginSlot(entry)
+        createStandalonePluginEntry(nextId, entry.openedFromBackground, null)
+      }
+      hideStandalonePluginWindow(entry, true)
+      recordPluginOpen(nextId)
+      return { ok: true, redirected: true }
+    }
+    if (existing) destroyStandalonePluginWindow(existing, { silent: true })
     const wasCompact = entry.pluginId === 'builtin.clipboard-history'
     const nextCompact = nextId === 'builtin.clipboard-history'
     cancelWorkbenchJob(e.sender.id)
@@ -5653,9 +5667,10 @@ app.whenReady().then(async () => {
       mainProcessGc()
       return true
     },
-    destroyIdleAuxWindows: (reason) => {
+    destroyIdleAuxWindows: ({ reason, mode, osPressure }) => {
       let destroyed = false
-      const keepFrequent = reason === 'idle'
+      const keepFrequent = mode === 'gentle' && osPressure === 'normal' &&
+        (reason === 'idle' || reason === 'pressure' || reason === 'resume')
       if (!keepFrequent && standalonePrewarmTimer) {
         clearTimeout(standalonePrewarmTimer)
         standalonePrewarmTimer = null
@@ -5886,6 +5901,11 @@ app.whenReady().then(async () => {
       relockNoteSession()
     })
   }
+  const restoreFrequentPlugins = (): void => {
+    if (memoryManager?.getStats().osPressure === 'normal') {
+      refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+    }
+  }
   powerMonitor.on('suspend', () => {
     flushThenRelock()
     void memoryManager?.notifySystemSleep()
@@ -5898,12 +5918,15 @@ app.whenReady().then(async () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
     globalShortcutManager?.reclaimAll()
-    void memoryManager?.checkPressureAndTrim('resume')
+    void memoryManager?.checkPressureAndTrim('resume').then((released) => {
+      if (released?.mode !== 'deep') restoreFrequentPlugins()
+    }).catch(() => undefined)
   })
   powerMonitor.on('unlock-screen', () => {
     activeSync?.notifySystemResume()
     activeReminderScheduler?.notifySystemResume()
     globalShortcutManager?.reclaimAll()
+    restoreFrequentPlugins()
   })
 
   app.on('activate', (_event, hasVisibleWindows) => {
