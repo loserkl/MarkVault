@@ -1,4 +1,4 @@
-import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   Braces,
   Check,
@@ -177,8 +177,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }, [])
 
   // On every standalone reveal (e.g. pressing ⌥⇧C again from reuse pool), reset search so
-  // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search.
-  useEffect(() => {
+  // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search
+  // synchronously before paint to eliminate any focus-ring flash.
+  useLayoutEffect(() => {
     if (revealSeq === 0) return
     pastingRef.current = false
     setQuery('')
@@ -192,9 +193,9 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       setChosenId(null)
       setDraft('')
     }
-    requestAnimationFrame(() => {
-      searchRef.current?.focus()
-    })
+    if (searchRef.current && document.activeElement !== searchRef.current) {
+      searchRef.current.focus({ preventScroll: true })
+    }
   }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -504,6 +505,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         ref={searchRef}
         data-initial-focus=""
         controlSize="sm"
+        className="transition-none"
         aria-label="搜索剪贴板"
         placeholder="搜索历史文本、链接、色值或图片…"
         value={query}

@@ -283,7 +283,9 @@ export const Sheet: React.FC<SheetProps> = ({
         el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
       )
       const target = panel.querySelector<HTMLElement>('[data-initial-focus]') ?? field ?? candidates[0] ?? panel
-      target.focus()
+      if (document.activeElement !== target) {
+        target.focus({ preventScroll: true })
+      }
     }
 
     const raf = requestAnimationFrame(() => {
@@ -323,7 +325,9 @@ export const Sheet: React.FC<SheetProps> = ({
           e.preventDefault()
           const next = e.shiftKey ? candidates.at(-1) : candidates[0]
           const target = next ?? panel
-          target.focus()
+          if (document.activeElement !== target) {
+        target.focus({ preventScroll: true })
+      }
         }
       }
     }
@@ -360,7 +364,9 @@ export const Sheet: React.FC<SheetProps> = ({
             el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
         ) ??
         panel
-      target.focus()
+      if (document.activeElement !== target) {
+        target.focus({ preventScroll: true })
+      }
     })
     return () => cancelAnimationFrame(raf)
   }, [isStandaloneRoot, open, sheetId, standaloneRevealSeq])

@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 
 if (process.platform !== 'darwin') {
   process.exit(0)
@@ -10,6 +12,9 @@ if (!fs.existsSync(appPath)) {
   console.log(`[sign-mac-local] App not found at ${appPath}, skipping.`)
   process.exit(0)
 }
+
+const LOCAL_DEV_KEYCHAIN = path.join(os.homedir(), 'Library', 'Keychains', 'markvault-dev.keychain-db')
+const LOCAL_DEV_KEYCHAIN_PASS = process.env.MARKVAULT_KEYCHAIN_PASS || 'markvault-local-dev-keychain'
 
 function parseIdentities(raw) {
   const identities = []
@@ -22,11 +27,31 @@ function parseIdentities(raw) {
 
 function findCodeSigningIdentity() {
   const explicit = process.env.MARKVAULT_SIGN_IDENTITY?.trim()
-  if (explicit) return explicit
+  if (explicit) return { hash: explicit, keychain: null, isSelfSigned: false }
 
-    const validRaw = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
-      encoding: 'utf8'
-    })
+  // 1. Prefer dedicated MarkVault Local Dev keychain (zero Keychain popups, permanent 10-year cert)
+  if (fs.existsSync(LOCAL_DEV_KEYCHAIN)) {
+    try {
+      execFileSync('/usr/bin/security', ['unlock-keychain', '-p', LOCAL_DEV_KEYCHAIN_PASS, LOCAL_DEV_KEYCHAIN], {
+        stdio: 'ignore'
+      })
+      const raw = execFileSync('/usr/bin/security', ['find-identity', '-p', 'codesigning', LOCAL_DEV_KEYCHAIN], {
+        encoding: 'utf8'
+      })
+      const ids = parseIdentities(raw)
+      const localDev = ids.find((i) => i.name === 'MarkVault Local Dev') ?? ids[0]
+      if (localDev) {
+        return { hash: localDev.hash, keychain: LOCAL_DEV_KEYCHAIN, isSelfSigned: true }
+      }
+    } catch {
+      // fall through to default keychains
+    }
+  }
+
+  // 2. Otherwise check default keychains for a valid Apple / Developer / local cert
+  const validRaw = execFileSync('/usr/bin/security', ['find-identity', '-v', '-p', 'codesigning'], {
+    encoding: 'utf8'
+  })
   const valid = parseIdentities(validRaw)
   if (valid.length > 0) {
     const preferred =
@@ -35,10 +60,10 @@ function findCodeSigningIdentity() {
       valid.find((i) => /Developer ID Application/i.test(i.name)) ??
       valid.find((i) => /Apple Development/i.test(i.name)) ??
       valid[0]
-    return preferred.hash
+    return { hash: preferred.hash, keychain: null, isSelfSigned: /MarkVault/i.test(preferred.name) }
   }
 
-  // Also accept a locally created self-signed "MarkVault Local Dev" code-signing cert even if trust is still default
+  // 3. Also accept a locally created self-signed "MarkVault Local Dev" cert in login keychain
   const allRaw = execFileSync('/usr/bin/security', ['find-identity', '-p', 'codesigning'], {
     encoding: 'utf8'
   })
@@ -46,7 +71,7 @@ function findCodeSigningIdentity() {
   const localMarkVault =
     all.find((i) => i.name === 'MarkVault Local Dev') ??
     all.find((i) => /MarkVault/i.test(i.name))
-  return localMarkVault ? localMarkVault.hash : null
+  return localMarkVault ? { hash: localMarkVault.hash, keychain: null, isSelfSigned: true } : null
 }
 
 try {
@@ -67,12 +92,16 @@ try {
     process.exit(0)
   }
 
-  console.log(`[sign-mac-local] Signing ${appPath} with stable identity ${identity}...`)
-  execFileSync(
-    '/usr/bin/codesign',
-    ['--force', '--deep', '--sign', identity, '--identifier', 'com.markvault.app', appPath],
-    { stdio: 'inherit' }
-  )
+  console.log(`[sign-mac-local] Signing ${appPath} with stable identity ${identity.hash}...`)
+  const signArgs = ['--force', '--deep', '--sign', identity.hash, '--identifier', 'com.markvault.app']
+  if (identity.keychain) {
+    signArgs.push('--keychain', identity.keychain)
+  }
+  if (identity.isSelfSigned) {
+    signArgs.push('--timestamp=none')
+  }
+  signArgs.push(appPath)
+  execFileSync('/usr/bin/codesign', signArgs, { stdio: 'inherit' })
   const reqOut = execFileSync('/usr/bin/codesign', ['-dv', '-r-', appPath], {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe']

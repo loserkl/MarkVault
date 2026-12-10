@@ -198,7 +198,8 @@ export const StandalonePluginHost: React.FC = () => {
     const isInstantNoSplash =
       activeId === 'builtin.screenshot-pin' ||
       activeId === 'builtin.screenshot-pin:manager' ||
-      activeId === 'builtin.ocr-tool'
+      activeId === 'builtin.ocr-tool' ||
+      activeId === 'builtin.clipboard-history'
     dismissBootSplash(isInstantNoSplash ? 0 : 160)
     window.api.notifyPluginWindowReady(activeId, !preloadOnly)
   }, [activeId, preloadOnly])
@@ -581,7 +582,8 @@ export const StandalonePluginHost: React.FC = () => {
   const isInstantPlugin =
     activeId === 'builtin.screenshot-pin' ||
     activeId === 'builtin.screenshot-pin:manager' ||
-    activeId === 'builtin.ocr-tool'
+    activeId === 'builtin.ocr-tool' ||
+    activeId === 'builtin.clipboard-history'
 
   const renderActivePlugin = (): React.ReactNode => {
     if (activeId === '__warm-standby__') {

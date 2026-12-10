@@ -530,7 +530,8 @@ function isInstantNoSplashPlugin(pluginId: string): boolean {
   return (
     pluginId === 'builtin.screenshot-pin' ||
     pluginId === 'builtin.screenshot-pin:manager' ||
-    pluginId === 'builtin.ocr-tool'
+    pluginId === 'builtin.ocr-tool' ||
+    pluginId === 'builtin.clipboard-history'
   )
 }
 
@@ -662,22 +663,30 @@ function showStandalonePluginWindowOnActiveSpace(
   if (entry.win.isMinimized()) {
     entry.win.restore()
   }
+  if (process.platform === 'darwin') {
+    app.focus({ steal: true })
+  }
   entry.win.show()
   entry.win.moveTop()
   entry.win.focus()
 
   if (process.platform === 'darwin') {
-    app.focus({ steal: true })
-    entry.win.focus()
-    if (entry.spaceRestoreTimer) clearTimeout(entry.spaceRestoreTimer)
-    entry.spaceRestoreTimer = setTimeout(() => {
+    if (entry.spaceRestoreTimer) {
+      clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
-      if (entry.win.isDestroyed()) return
-      if (!entry.pinned) {
-        entry.win.setAlwaysOnTop(false)
-        entry.win.setVisibleOnAllWorkspaces(false)
-      }
-    }, 160)
+    }
+    // Keep Clipboard History floating while open so macOS does not blink key-window focus
+    // (which flickers the search input ring) 160ms after opening; levels reset cleanly on hide.
+    if (entry.pluginId !== 'builtin.clipboard-history') {
+      entry.spaceRestoreTimer = setTimeout(() => {
+        entry.spaceRestoreTimer = null
+        if (entry.win.isDestroyed()) return
+        if (!entry.pinned) {
+          entry.win.setAlwaysOnTop(false)
+          entry.win.setVisibleOnAllWorkspaces(false)
+        }
+      }, 160)
+    }
   }
 
   entry.lastFocusedAt = Date.now()
@@ -815,6 +824,12 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
       mainWindow.isMinimized())
 
   if (process.platform === 'darwin') {
+    const resetFloatingLevelsIfUnpinned = () => {
+      if (!entry.pinned && !win.isDestroyed()) {
+        win.setAlwaysOnTop(false)
+        win.setVisibleOnAllWorkspaces(false)
+      }
+    }
     const hasVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
       (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
     )
@@ -831,9 +846,11 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
         win.blur()
         win.hide()
       }
+      resetFloatingLevelsIfUnpinned()
       return
     }
     win.hide()
+    resetFloatingLevelsIfUnpinned()
     return
   }
 
