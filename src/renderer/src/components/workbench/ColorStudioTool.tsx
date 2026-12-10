@@ -13,7 +13,7 @@ import {
   rgbToHexColor,
   wcagContrastRatio
 } from '../../utils/workbenchExtras'
-import { TextResultActions, useCopyFeedback, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
+import { PasteClipboardButton, TextResultActions, useCopyFeedback, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 interface EyeDropperCtor {
   new (): { open: () => Promise<{ sRGBHex: string }> }
@@ -78,6 +78,23 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
       title="配色与取色板"
       subtitle="HEX / RGB / HSL / HSB 互转 · 屏幕滴管 · WCAG 对比度 · 50–950 色阶与渐变"
       icon={<Palette className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onCopyResult={() => void copyText(formats.hex, 'hex', `已复制色值 ${formats.hex}`)}
+      headerActions={
+        <PasteClipboardButton
+          label="粘贴色值"
+          title="从剪贴板识别 HEX / RGB / HSL 色值"
+          variant="secondary"
+          onPaste={(text) => {
+            const parsed = parseColorInput(text.trim())
+            if (parsed) {
+              applyHexOrRaw(text.trim())
+            } else {
+              tool.onToast('剪贴板内容不是有效的色值格式（支持 HEX / RGB / HSL）', 'info')
+            }
+          }}
+          onToast={tool.onToast}
+        />
+      }
       statusBar={
         <span>
           当前 {formats.hex} · 对比度 {contrast}:1（{contrast >= 7 ? 'AAA 通过' : contrast >= 4.5 ? 'AA 正文通过' : contrast >= 3 ? 'AA 大字通过' : '对比度偏低'}）

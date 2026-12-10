@@ -4,7 +4,10 @@ import { Button, IconButton } from '../../ui'
 import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
+  useCopyFeedback,
+  useUndoableClear,
   WorkbenchLayout,
   workbenchFlushEditorClass,
   type WorkbenchToolProps
@@ -128,6 +131,13 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
     })
   }
 
+  const { copyText } = useCopyFeedback(tool.onToast)
+  const { clearWithUndo, undoButton } = useUndoableClear(
+    activePad?.content ?? '',
+    updateActiveContent,
+    tool.onToast
+  )
+
   const stats = useMemo(() => {
     const text = activePad?.content ?? ''
     const chars = text.replace(/\s/g, '').length
@@ -142,6 +152,9 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       title="随手记"
       subtitle="轻量多页临时便签，实时保存在本机，随时一键转存为正式笔记"
       icon={<StickyNote className="w-4 h-4 text-accent" strokeWidth={1.75} />}
+      onCopyResult={() => {
+        if (activePad?.content) void copyText(activePad.content, 'pad', '已复制当前便签')
+      }}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2">
           <Button
@@ -168,16 +181,24 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
           >
             插入待办
           </Button>
-          <Button
-            size="xs"
-            variant="plain"
-            className="ml-auto"
-            icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
-            disabled={!activePad?.content}
-            onClick={() => updateActiveContent('')}
-          >
-            清空当前页
-          </Button>
+          <div className="ml-auto flex items-center gap-1">
+            <PasteClipboardButton
+              label="粘贴追加"
+              title="将剪贴板内容粘贴到当前光标位置"
+              onPaste={(text) => insertSnippet(text)}
+              onToast={tool.onToast}
+            />
+            {undoButton}
+            <Button
+              size="xs"
+              variant="plain"
+              icon={<Eraser className="w-3.5 h-3.5" strokeWidth={1.75} />}
+              disabled={!activePad?.content}
+              onClick={clearWithUndo}
+            >
+              清空当前页
+            </Button>
+          </div>
         </div>
       }
       statusBar={

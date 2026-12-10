@@ -105,6 +105,10 @@
   box-shadow: var(--mv-shadow-card-hover);
 }
 
+.mv-plugin-card:active {
+  transform: translateY(0) scale(0.994);
+}
+
 .mv-plugin-card:hover .mv-plugin-badge {
   background: var(--mv-btn-ink);
   border-color: var(--mv-btn-ink);
@@ -193,4 +197,16 @@
 :root[data-theme='monochrome'] .mv-plugin-card,
 :root[data-theme='monochrome'] .mv-clip-card {
   box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-plugin-card,
+  .mv-plugin-badge,
+  .mv-clip-card {
+    transition: none !important;
+  }
+  .mv-plugin-card:hover,
+  .mv-plugin-card:active {
+    transform: none !important;
+  }
 }

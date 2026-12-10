@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronDown, Copy, FilePlus2, FileText, X } from 'lucide-react'
+import { Check, ChevronDown, ClipboardPaste, Copy, FilePlus2, FileText, RotateCcw, X } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
@@ -28,6 +28,7 @@ export function WorkbenchLayout({
   onSwitchPlugin,
   onOpenPluginCenter,
   onPrimary,
+  onCopyResult,
   onFind,
   headerActions,
   hideSwitcher = false,
@@ -47,6 +48,7 @@ export function WorkbenchLayout({
   onSwitchPlugin: (id: string) => void
   onOpenPluginCenter: () => void
   onPrimary?: () => void
+  onCopyResult?: () => void
   onFind?: () => void
   headerActions?: ReactNode
   hideSwitcher?: boolean
@@ -57,6 +59,20 @@ export function WorkbenchLayout({
   children: ReactNode
   actions?: ReactNode
 }) {
+  useEffect(() => {
+    if (!onCopyResult) return
+    const handleKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        const sel = window.getSelection()?.toString() ?? ''
+        if (sel.length > 0) return
+        e.preventDefault()
+        onCopyResult()
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [onCopyResult])
+
   return (
     <PluginSheet
       pluginId={pluginId}
@@ -255,7 +271,11 @@ export function resultForNote(text: string, pluginId: string, languageOverride?:
     'builtin.text-count': '',
     'builtin.list-reconcile': 'text',
     'builtin.amount-tax': 'text',
-    'builtin.file-hash': 'text'
+    'builtin.file-hash': 'text',
+    'builtin.pomodoro-focus': '',
+    'builtin.chinese-typography': '',
+    'builtin.jwt-inspector': '',
+    'builtin.uuid-mock': 'text'
   }
   const language = languageOverride === '' ? '' : (languageOverride ?? languages[pluginId])
   if (!language) return text
@@ -337,7 +357,10 @@ export function TextResultActions({
           onClick={() => setMenuOpen((v) => !v)}
         >
           <span>发到笔记</span>
-          <ChevronDown className="w-3.5 h-3.5 opacity-75" strokeWidth={1.75} />
+          <ChevronDown
+            className={`w-3.5 h-3.5 opacity-75 transition-transform duration-[var(--mv-dur-fast)] ${menuOpen ? 'rotate-180' : ''}`}
+            strokeWidth={1.75}
+          />
         </Button>
         <PortalMenu
           open={menuOpen}
@@ -455,7 +478,7 @@ export function WorkbenchErrorBanner({
   return (
     <div
       role="alert"
-      className="shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20 flex items-center justify-between gap-2"
+      className="mv-slide-down shrink-0 bg-danger-soft text-danger px-3.5 py-2 text-caption border-b border-danger/20 flex items-center justify-between gap-2"
     >
       <span className="min-w-0 break-words">{error}</span>
       <IconButton size="xs" label="关闭错误提示" onClick={onDismiss}>
@@ -496,4 +519,114 @@ export function handleCodeEditorKeyDown(
     el.selectionStart = start + 2
     el.selectionEnd = start + 2
   })
+}
+
+/** One-click clipboard paste button with subtle inline checkmark & friendly feedback */
+export function PasteClipboardButton({
+  onPaste,
+  onToast,
+  label = '粘贴',
+  title = '从剪贴板一键粘贴',
+  size = 'xs',
+  variant = 'plain'
+}: {
+  onPaste: (text: string) => void
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+  label?: string
+  title?: string
+  size?: 'xs' | 'sm'
+  variant?: 'plain' | 'secondary'
+}) {
+  const [pasted, setPasted] = useState(false)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    },
+    []
+  )
+
+  const handlePaste = useCallback(async () => {
+    try {
+      const text = await navigator.clipboard.readText()
+      if (!text || !text.trim()) {
+        onToast?.('剪贴板暂无文本内容', 'info')
+        return
+      }
+      onPaste(text)
+      setPasted(true)
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = window.setTimeout(() => setPasted(false), 1200)
+      onToast?.('已粘贴剪贴板内容', 'success')
+    } catch {
+      onToast?.('读取剪贴板失败，请直接使用 Cmd/Ctrl+V 粘贴', 'error')
+    }
+  }, [onPaste, onToast])
+
+  return (
+    <Button
+      size={size}
+      variant={variant}
+      title={title}
+      icon={
+        pasted ? (
+          <Check className="w-3.5 h-3.5 text-success" strokeWidth={2} />
+        ) : (
+          <ClipboardPaste className="w-3.5 h-3.5" strokeWidth={1.75} />
+        )
+      }
+      onClick={() => void handlePaste()}
+    >
+      {pasted ? '已粘贴' : label}
+    </Button>
+  )
+}
+
+/** Reversible clear helper so accidental clears can be undone in one click */
+export function useUndoableClear(
+  value: string,
+  onChange: (next: string) => void,
+  onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
+) {
+  const [undoSnapshot, setUndoSnapshot] = useState<string | null>(null)
+  const timerRef = useRef<number | null>(null)
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    },
+    []
+  )
+
+  const clearWithUndo = useCallback(() => {
+    if (!value) return
+    setUndoSnapshot(value)
+    onChange('')
+    onToast?.('已清空内容（可点击撤销恢复）', 'info')
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    timerRef.current = window.setTimeout(() => setUndoSnapshot(null), 10_000)
+  }, [value, onChange, onToast])
+
+  const restoreCleared = useCallback(() => {
+    if (undoSnapshot === null) return
+    onChange(undoSnapshot)
+    setUndoSnapshot(null)
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    onToast?.('已恢复刚刚清空的内容', 'success')
+  }, [undoSnapshot, onChange, onToast])
+
+  const undoButton =
+    undoSnapshot !== null ? (
+      <Button
+        size="xs"
+        variant="plain"
+        icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+        onClick={restoreCleared}
+      >
+        撤销清空
+      </Button>
+    ) : null
+
+  return { clearWithUndo, restoreCleared, canUndoClear: undoSnapshot !== null, undoButton }
 }

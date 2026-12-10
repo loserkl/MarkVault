@@ -3,6 +3,15 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { EVERYDAY_PLUGINS, isWorkbenchPlugin, WORKBENCH_PLUGIN_MANIFESTS } from '../src/shared/workbenchPlugins'
 import {
+  base64UrlEncodeUtf8,
+  buildFocusReviewMarkdown,
+  decodeJwtToken,
+  formatChineseTypography,
+  formatJwtMarkdownSummary,
+  formatPomodoroClock,
+  generateMockDataset
+} from '../src/shared/newPlugins'
+import {
   calculateBatchTaxAmounts,
   calculateTaxAmount,
   countPastedText,
@@ -32,9 +41,9 @@ import {
 } from '../src/renderer/src/utils/workbenchExtras2'
 import { nextCronRuns } from '../src/renderer/src/utils/workbenchAnalysis'
 
-describe('10 New Everyday High-Frequency Plugins', () => {
-  it('registers all 10 everyday plugins with concise labels and wires them in both plugin hosts', () => {
-    expect(EVERYDAY_PLUGINS).toHaveLength(10)
+describe('Everyday High-Frequency Plugins', () => {
+  it('registers all 14 everyday plugins with concise labels and wires them in both plugin hosts', () => {
+    expect(EVERYDAY_PLUGINS).toHaveLength(14)
     const standaloneSrc = fs.readFileSync(
       path.resolve(__dirname, '../src/renderer/src/components/StandalonePluginHost.tsx'),
       'utf8'
@@ -213,5 +222,38 @@ describe('Workbench Plugin Bug-Fix Regressions', () => {
     const nyRuns = nextCronRuns('0 9 * * *', 'unix', after, 1, false, 'America/New_York')
     expect(shanghaiRuns[0].toISOString()).toBe('2026-01-05T01:00:00.000Z')
     expect(nyRuns[0].toISOString()).toBe('2026-01-05T14:00:00.000Z')
+  })
+
+  it('covers chinese typography, jwt decode, mock dataset, and pomodoro helpers', () => {
+    const typo = formatChineseTypography('测试MarkVault2.0版本,支持中文排版!', {
+      panguSpacing: true,
+      normalizePunctuation: true,
+      trimWhitespace: true,
+      convertMode: 'none'
+    })
+    expect(typo.output).toBe('测试 MarkVault2.0 版本，支持中文排版！')
+
+    const s2t = formatChineseTypography('软件开发', {
+      panguSpacing: false,
+      normalizePunctuation: false,
+      trimWhitespace: false,
+      convertMode: 's2t'
+    })
+    expect(s2t.output).toBe('軟件開發')
+
+    const nowMs = 1_760_000_000_000
+    const nowSec = Math.floor(nowMs / 1000)
+    const segA = base64UrlEncodeUtf8(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
+    const segB = base64UrlEncodeUtf8(JSON.stringify({ sub: 'u1', exp: nowSec + 7200 }))
+    const decoded = decodeJwtToken([segA, segB, 'demo'].join('.'), nowMs)
+    expect(decoded.ok).toBe(true)
+    expect(decoded.status).toBe('valid')
+    expect(formatJwtMarkdownSummary(decoded)).toContain('JWT')
+
+    const mockData = generateMockDataset({ kind: 'bill-no', count: 2, format: 'lines', prefix: 'PO2026' })
+    expect(mockData.output).toBe('PO20260001\nPO20260002')
+
+    expect(formatPomodoroClock(1505)).toBe('25:05')
+    expect(buildFocusReviewMarkdown([{ id: '1', task: '联调', minutes: 25, finishedAt: '10:30' }], '2026-12-10')).toContain('25 分钟')
   })
 })

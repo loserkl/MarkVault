@@ -26,6 +26,10 @@ const TextCountTool = React.lazy(() => import('./TextCountTool'))
 const ListReconcileTool = React.lazy(() => import('./ListReconcileTool'))
 const AmountTaxTool = React.lazy(() => import('./AmountTaxTool'))
 const FileHashTool = React.lazy(() => import('./FileHashTool'))
+const PomodoroFocusTool = React.lazy(() => import('./PomodoroFocusTool'))
+const ChineseTypographyTool = React.lazy(() => import('./ChineseTypographyTool'))
+const JwtInspectorTool = React.lazy(() => import('./JwtInspectorTool'))
+const UuidMockTool = React.lazy(() => import('./UuidMockTool'))
 
 export default function DataWorkbenchTools(props: WorkbenchToolProps) {
   const renderTool = () => {
@@ -78,6 +82,14 @@ export default function DataWorkbenchTools(props: WorkbenchToolProps) {
         return <AmountTaxTool {...props} />
       case 'builtin.file-hash':
         return <FileHashTool {...props} />
+      case 'builtin.pomodoro-focus':
+        return <PomodoroFocusTool {...props} />
+      case 'builtin.chinese-typography':
+        return <ChineseTypographyTool {...props} />
+      case 'builtin.jwt-inspector':
+        return <JwtInspectorTool {...props} />
+      case 'builtin.uuid-mock':
+        return <UuidMockTool {...props} />
       default:
         return null
     }

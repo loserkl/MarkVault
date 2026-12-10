@@ -38,6 +38,7 @@ import {
   downloadLocalFile,
   formatByteCount,
   formatWorkbenchError,
+  PasteClipboardButton,
   TextResultActions,
   WorkbenchLayout,
   type WorkbenchToolProps
@@ -610,6 +611,16 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
           <div className="px-3 py-1.5 border-t border-separator/60 bg-list/40 flex items-center justify-between gap-2">
             <span className="text-caption text-tertiary">支持 Ctrl/⌘+Enter 一键解析并全屏展示日志流</span>
             <div className="flex items-center gap-1.5">
+              <PasteClipboardButton
+                label="粘贴并解析"
+                title="从剪贴板粘贴日志文本并立即解析"
+                variant="secondary"
+                onPaste={(text) => {
+                  setSourceText(text)
+                  parseRawText(text)
+                }}
+                onToast={tool.onToast}
+              />
               <Button
                 size="xs"
                 variant="secondary"

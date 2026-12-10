@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, Puzzle, Settings2 } from 'lucide-react'
+import { ChevronDown, Puzzle, Search, Settings2 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
 import { Button, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
@@ -23,11 +23,17 @@ const EMPTY_PLUGINS: InstalledPluginRecord[] = []
 export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.memo(
   ({ plugins = EMPTY_PLUGINS, activeId, compact = false, onSwitchPlugin, onOpenPluginCenter }) => {
     const [menuOpen, setMenuOpen] = useState(false)
+    const [filterQuery, setFilterQuery] = useState('')
     const moreBtnRef = useRef<HTMLButtonElement | null>(null)
 
     useEffect(() => {
       setMenuOpen(false)
+      setFilterQuery('')
     }, [activeId])
+
+    useEffect(() => {
+      if (!menuOpen) setFilterQuery('')
+    }, [menuOpen])
 
     const enabledPlugins = useMemo(() => plugins.filter((p) => p.enabled), [plugins])
 
@@ -48,6 +54,19 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
       return enabledPlugins.filter((p) => !quickIds.has(p.manifest.id))
     }, [enabledPlugins, quickPills])
     const hasOverflow = overflowPlugins.length > 0
+    const filteredOverflow = useMemo(() => {
+      const q = filterQuery.trim().toLowerCase()
+      if (!q) return overflowPlugins
+      return overflowPlugins.filter((rec) => {
+        const { name, shortName, description, id } = rec.manifest
+        return (
+          name.toLowerCase().includes(q) ||
+          (shortName?.toLowerCase().includes(q) ?? false) ||
+          description.toLowerCase().includes(q) ||
+          id.toLowerCase().includes(q)
+        )
+      })
+    }, [overflowPlugins, filterQuery])
     const activeInOverflow = useMemo(
       () => overflowPlugins.some((p) => p.manifest.id === activeId),
       [overflowPlugins, activeId]
@@ -140,22 +159,49 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
               open={menuOpen}
               anchorEl={moreBtnRef.current}
               align="right"
-              widthClass="w-60"
+              widthClass="w-64"
               onClose={() => setMenuOpen(false)}
             >
-              <MenuSection title={`更多已启用插件 (${overflowPlugins.length})`} />
-              {overflowPlugins.map((rec) => (
-                <MenuItem
-                  key={rec.manifest.id}
-                  icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
-                  label={rec.manifest.name}
-                  shortcut={rec.manifest.shortcut}
-                  checked={rec.manifest.id === activeId}
-                  onSelect={() => {
-                    if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
-                  }}
-                />
-              ))}
+              {overflowPlugins.length > 6 && (
+                <div className="px-2 pt-1.5 pb-1">
+                  <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-subtle border border-separator/80 focus-within:border-accent/60 transition-colors duration-[var(--mv-dur-fast)]">
+                    <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
+                    <input
+                      type="text"
+                      value={filterQuery}
+                      onChange={(e) => setFilterQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && filteredOverflow.length > 0) {
+                          e.preventDefault()
+                          const target = filteredOverflow[0].manifest.id
+                          setMenuOpen(false)
+                          if (target !== activeId) onSwitchPlugin?.(target)
+                        }
+                      }}
+                      placeholder={`搜索 ${overflowPlugins.length} 个插件…`}
+                      className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
+                      autoFocus
+                    />
+                  </div>
+                </div>
+              )}
+              <MenuSection title={filterQuery.trim() ? `匹配插件 (${filteredOverflow.length})` : `更多已启用插件 (${overflowPlugins.length})`} />
+              {filteredOverflow.length === 0 ? (
+                <div className="px-3 py-3 text-center text-caption text-tertiary">没有匹配的插件</div>
+              ) : (
+                filteredOverflow.map((rec) => (
+                  <MenuItem
+                    key={rec.manifest.id}
+                    icon={<PluginIcon icon={rec.manifest.icon} className="w-3 h-3 shrink-0" active={rec.manifest.id === activeId} />}
+                    label={rec.manifest.name}
+                    shortcut={rec.manifest.shortcut}
+                    checked={rec.manifest.id === activeId}
+                    onSelect={() => {
+                      if (rec.manifest.id !== activeId) onSwitchPlugin?.(rec.manifest.id)
+                    }}
+                  />
+                ))
+              )}
               {onOpenPluginCenter && (
                 <>
                   <MenuSeparator />

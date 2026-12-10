@@ -24,6 +24,7 @@ import { SplitPane } from './SplitPane'
 import {
   formatWorkbenchError,
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
   useCopyFeedback,
   WorkbenchErrorBanner,
@@ -410,7 +411,19 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             defaultRatio={50}
             first={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <PaneHeader title="原文 / MV1 密文" />
+                <PaneHeader
+                  title="原文 / MV1 密文"
+                  actions={
+                    <div className="flex items-center gap-1">
+                      <PasteClipboardButton onPaste={setAesInput} onToast={tool.onToast} />
+                      {aesInput && (
+                        <Button size="xs" variant="plain" onClick={() => setAesInput('')}>
+                          清空
+                        </Button>
+                      )}
+                    </div>
+                  }
+                />
                 <textarea
                   value={aesInput}
                   onChange={(e) => setAesInput(e.target.value)}
@@ -421,7 +434,23 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             }
             second={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <PaneHeader title="输出结果" />
+                <PaneHeader
+                  title="输出结果"
+                  actions={
+                    aesOutput ? (
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        onClick={() => {
+                          setAesInput(aesOutput)
+                          tool.onToast('已将结果回填至左侧输入区', 'info')
+                        }}
+                      >
+                        回填左侧
+                      </Button>
+                    ) : undefined
+                  }
+                />
                 <textarea
                   readOnly
                   value={aesOutput}
@@ -477,7 +506,20 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
             defaultRatio={42}
             first={
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
-                <PaneHeader title="输入文本" badge={`${hashInput.length} 字符`} />
+                <PaneHeader
+                  title="输入文本"
+                  badge={`${hashInput.length} 字符`}
+                  actions={
+                    <div className="flex items-center gap-1">
+                      <PasteClipboardButton onPaste={setHashInput} onToast={tool.onToast} />
+                      {hashInput && (
+                        <Button size="xs" variant="plain" onClick={() => setHashInput('')}>
+                          清空
+                        </Button>
+                      )}
+                    </div>
+                  }
+                />
                 <textarea
                   value={hashInput}
                   onChange={(e) => setHashInput(e.target.value)}

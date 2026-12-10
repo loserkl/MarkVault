@@ -41,6 +41,7 @@ import {
   formatByteCount,
   formatWorkbenchError,
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
@@ -504,6 +505,17 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
               >
                 清空
               </Button>
+              <PasteClipboardButton
+                size="sm"
+                variant="secondary"
+                onPaste={(text) => {
+                  setSourceText(text)
+                  setExcelFile(null)
+                  setExcelSheets([])
+                  setError('')
+                }}
+                onToast={tool.onToast}
+              />
               <Button
                 size="sm"
                 variant="primary"

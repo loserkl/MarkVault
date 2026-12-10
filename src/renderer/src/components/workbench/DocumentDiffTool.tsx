@@ -24,6 +24,7 @@ import {
   downloadLocalFile,
   formatWorkbenchError,
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
@@ -508,9 +509,29 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 <PaneHeader
                   title={`原文档 · ${oldName}`}
                   actions={
-                    <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
-                      导入 .docx/.md
-                    </Button>
+                    <div className="flex items-center gap-1">
+                      <PasteClipboardButton
+                        onPaste={(text) => {
+                          setOldText(text)
+                          setOldName('剪贴板原文档')
+                        }}
+                        onToast={tool.onToast}
+                      />
+                      <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
+                        导入 .docx/.md
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="plain"
+                        icon={<Trash2 className="w-3 h-3" strokeWidth={1.75} />}
+                        onClick={() => {
+                          setOldText('')
+                          setOldName('原文档')
+                        }}
+                      >
+                        清空
+                      </Button>
+                    </div>
                   }
                 />
                 <textarea
@@ -536,6 +557,13 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                   title={`新文档 · ${newName}`}
                   actions={
                     <div className="flex items-center gap-1">
+                      <PasteClipboardButton
+                        onPaste={(text) => {
+                          setNewText(text)
+                          setNewName('剪贴板新文档')
+                        }}
+                        onToast={tool.onToast}
+                      />
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
                         导入 .docx/.md
                       </Button>

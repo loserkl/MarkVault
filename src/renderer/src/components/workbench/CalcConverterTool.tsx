@@ -14,6 +14,7 @@ import {
 import { SplitPane } from './SplitPane'
 import {
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
   useCopyFeedback,
   WorkbenchLayout,
@@ -160,9 +161,17 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
               <PaneHeader
                 title="多行算式（支持变量、%、万/亿、prev、sum、round/sqrt）"
                 actions={
-                  <Button size="xs" variant="plain" onClick={() => setSheet(SAMPLE_SCRATCHPAD)}>
-                    重置示例
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <PasteClipboardButton onPaste={setSheet} onToast={tool.onToast} />
+                    <Button size="xs" variant="plain" onClick={() => setSheet(SAMPLE_SCRATCHPAD)}>
+                      重置示例
+                    </Button>
+                    {sheet && (
+                      <Button size="xs" variant="plain" onClick={() => setSheet('')}>
+                        清空
+                      </Button>
+                    )}
+                  </div>
                 }
               />
               <textarea

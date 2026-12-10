@@ -67,6 +67,10 @@ const WORKBENCH_COMPONENTS = {
   'builtin.list-reconcile': lazyWithPreload(() => import('./workbench/ListReconcileTool')),
   'builtin.amount-tax': lazyWithPreload(() => import('./workbench/AmountTaxTool')),
   'builtin.file-hash': lazyWithPreload(() => import('./workbench/FileHashTool')),
+  'builtin.pomodoro-focus': lazyWithPreload(() => import('./workbench/PomodoroFocusTool')),
+  'builtin.chinese-typography': lazyWithPreload(() => import('./workbench/ChineseTypographyTool')),
+  'builtin.jwt-inspector': lazyWithPreload(() => import('./workbench/JwtInspectorTool')),
+  'builtin.uuid-mock': lazyWithPreload(() => import('./workbench/UuidMockTool'))
 }
 const DataWorkbenchTools = lazyWithPreload(() => import('./workbench/DataWorkbenchTools'))
 

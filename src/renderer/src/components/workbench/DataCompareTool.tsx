@@ -40,6 +40,7 @@ import {
   downloadLocalFile,
   formatWorkbenchError,
   PaneHeader,
+  PasteClipboardButton,
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
@@ -521,6 +522,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>
                       </Select>
+                      <PasteClipboardButton onPaste={setOldText} onToast={tool.onToast} />
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => oldFileRef.current?.click()}>
                         导入
                       </Button>
@@ -558,6 +560,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
                         <option value="csv">CSV</option>
                         <option value="tsv">TSV</option>
                       </Select>
+                      <PasteClipboardButton onPaste={setNewText} onToast={tool.onToast} />
                       <Button size="xs" variant="secondary" icon={<FileUp className="w-3 h-3" strokeWidth={1.75} />} onClick={() => newFileRef.current?.click()}>
                         导入
                       </Button>

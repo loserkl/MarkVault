@@ -10,7 +10,11 @@ export const EVERYDAY_PLUGINS = [
   { id: 'builtin.text-count', name: '字数统计', shortName: '字数统计', description: '统计汉字、词数、字节与高频词', icon: 'hash', category: 'text' },
   { id: 'builtin.list-reconcile', name: '清单核对', shortName: '清单核对', description: '双清单找缺项、交集与重复项', icon: 'table', category: 'data' },
   { id: 'builtin.amount-tax', name: '金额与税率', shortName: '金额税率', description: '含税未税精准互算与大写人民币', icon: 'database', category: 'data' },
-  { id: 'builtin.file-hash', name: '文件校验', shortName: '文件校验', description: '计算 SHA-256/MD5 并核对校验值', icon: 'hash', category: 'developer' }
+  { id: 'builtin.file-hash', name: '文件校验', shortName: '文件校验', description: '计算 SHA-256/MD5 并核对校验值', icon: 'hash', category: 'developer' },
+  { id: 'builtin.pomodoro-focus', name: '番茄专注', shortName: '番茄专注', description: '番茄钟、倒计时、秒表与今日专注复盘', icon: 'clock', category: 'text' },
+  { id: 'builtin.chinese-typography', name: '中文排版与简繁', shortName: '中文排版', description: '中英自动加空格、标点规范与简繁互转', icon: 'wand', category: 'text' },
+  { id: 'builtin.jwt-inspector', name: 'JWT 令牌解析', shortName: 'JWT解析', description: 'JWT 离线解码、过期提醒与 HS256 验签', icon: 'code', category: 'developer' },
+  { id: 'builtin.uuid-mock', name: '编号与批量造数', shortName: '批量造数', description: '批量生成 UUID、单号与模拟测试数据', icon: 'database', category: 'developer' }
 ] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]
 
 export const WORKBENCH_PLUGIN_MANIFESTS = [
