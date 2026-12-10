@@ -313,17 +313,22 @@ function captureFrontmostExternalPidMac(): Promise<number | null> {
 }
 
 function scheduleExternalAppSwitchCheck(): void {
-  if (process.platform !== 'darwin') return
-  if (externalBlurCheckTimer) clearTimeout(externalBlurCheckTimer)
+  if (externalBlurCheckTimer) {
+    clearTimeout(externalBlurCheckTimer)
+  }
   externalBlurCheckTimer = setTimeout(() => {
     externalBlurCheckTimer = null
-    if (isQuitting || BrowserWindow.getFocusedWindow()) return
+    if (isQuitting || BrowserWindow.getFocusedWindow()) {
+      return
+    }
     for (const entry of standalonePluginWindows.values()) {
       if (!entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()) {
         entry.openedFromBackground = true
       }
     }
-    void captureFrontmostExternalPidMac()
+    if (process.platform === 'darwin') {
+      void captureFrontmostExternalPidMac()
+    }
   }, 80)
 }
 
@@ -3875,7 +3880,10 @@ function registerIpcHandlers(): void {
   )
 
   handle('shell:show-item-in-folder', (_e, filePath: string) => {
-    shell.showItemInFolder(filePath)
+    if (typeof filePath !== 'string' || filePath.trim().length === 0) {
+      return false
+    }
+    shell.showItemInFolder(path.normalize(path.resolve(filePath)))
     return true
   })
 
@@ -3994,10 +4002,11 @@ function registerIpcHandlers(): void {
     async (_e, html: string, text: string, theme: PublishTheme = 'apple', title?: string) => {
       const db = activeDb
       const resolvePublishImg = (rawSrc: string): string | null => {
-        const cleaned = rawSrc
+        const stripped = rawSrc
           .trim()
           .replace(/^vault-asset:\/\/vault\//i, '')
-          .replace(/^\.\//, '')
+          .replace(/^\.[\\/]/, '')
+        const cleaned = /^assets[\\/]/i.test(stripped) ? stripped.replace(/\\/g, '/') : stripped
         if (/^https?:\/\//i.test(cleaned) || /^data:image\//i.test(cleaned)) {
           return cleaned
         }
@@ -5228,9 +5237,19 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     return entry.pinned
   })
+  handle('plugin-window:minimize', (e) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry || entry.win.isDestroyed()) {
+      return false
+    }
+    entry.win.minimize()
+    return true
+  })
   handle('plugin-window:toggle-maximize', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry || entry.win.isDestroyed()) return false
+    if (!entry || entry.win.isDestroyed()) {
+      return false
+    }
     if (entry.win.isMaximized()) {
       entry.win.unmaximize()
       return false

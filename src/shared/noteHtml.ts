@@ -6,9 +6,21 @@ const SAFE_LINK_SCHEME_RE = /^(https?:\/\/|mailto:)/i
 const VAULT_ASSET_SCHEME_RE = /^vault-asset:/i
 const DATA_SCHEME_RE = /^data:/i
 
+export function normalizeRelativeVaultAssetPath(rawSrc: string): string | null {
+  const trimmed = rawSrc.trim()
+  if (!/^(?:\.(?:[\\/]|%5c))?assets(?:[\\/]|%5c)/i.test(trimmed)) {
+    return null
+  }
+  const normalized = trimmed
+    .replace(/%5c/gi, '/')
+    .replace(/\\/g, '/')
+    .replace(/^\.\//, '')
+  return normalized.startsWith('assets/') ? normalized : null
+}
+
 export function previewImageSrc(src: string): string {
-  const relative = src.trim().replace(/^\.\//, '')
-  return relative.startsWith('assets/') ? `vault-asset://vault/${relative}` : src
+  const normalized = normalizeRelativeVaultAssetPath(src)
+  return normalized ? `vault-asset://vault/${normalized}` : src
 }
 
 const ALLOWED_TAGS = [

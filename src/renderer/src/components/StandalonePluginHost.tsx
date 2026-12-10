@@ -389,6 +389,10 @@ export const StandalonePluginHost: React.FC = () => {
     void window.api.closePluginWindow()
   }, [])
 
+  const handleMinimizeWindow = useCallback(() => {
+    void window.api.minimizePluginWindow?.()
+  }, [])
+
   const handleTogglePin = useCallback(() => {
     void window.api
       .setPluginWindowPinned(!pinned)
@@ -563,10 +567,11 @@ export const StandalonePluginHost: React.FC = () => {
       visible: windowVisible,
       revealSeq,
       onTogglePin: handleTogglePin,
+      onMinimizeWindow: handleMinimizeWindow,
       onToggleMaximize: handleToggleMaximize,
       onCloseWindow: handleCloseWindow
     }),
-    [pinned, maximized, windowVisible, revealSeq, handleTogglePin, handleToggleMaximize, handleCloseWindow]
+    [pinned, maximized, windowVisible, revealSeq, handleTogglePin, handleMinimizeWindow, handleToggleMaximize, handleCloseWindow]
   )
 
   const activeCustomRecord = useMemo(

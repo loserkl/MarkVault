@@ -605,6 +605,8 @@ export const api = {
   },
   setPluginWindowPinned: (pinned: boolean): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:set-pinned', pinned),
+  minimizePluginWindow: (): Promise<boolean> =>
+    ipcRenderer.invoke('plugin-window:minimize'),
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),

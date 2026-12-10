@@ -1,6 +1,6 @@
 import React, { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ExternalLink, Maximize2, Minimize2, Pin } from 'lucide-react'
+import { ExternalLink, Maximize2, Minimize2, Minus, Pin } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
 import { IconButton } from './IconButton'
 import { CloseButton } from './ControlButtons'
@@ -14,6 +14,7 @@ export interface StandalonePluginWindowContextValue {
   visible: boolean
   revealSeq: number
   onTogglePin: () => void
+  onMinimizeWindow?: () => void
   onToggleMaximize: () => void
   onCloseWindow: () => void
 }
@@ -433,6 +434,15 @@ export const Sheet: React.FC<SheetProps> = ({
                     strokeWidth={1.75}
                   />
                 </IconButton>
+                {standaloneCtx.onMinimizeWindow && (
+                  <IconButton
+                    size="xs"
+                    label="最小化窗口"
+                    onClick={standaloneCtx.onMinimizeWindow}
+                  >
+                    <Minus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  </IconButton>
+                )}
                 <IconButton
                   size="xs"
                   label={standaloneCtx.maximized ? '还原窗口大小' : '最大化窗口'}

@@ -25,7 +25,19 @@ import {
 } from './errors'
 
 const execFileAsync = promisify(execFile)
-const gitSafetyArgs = ['-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'protocol.ext.allow=never']
+
+export function resolveGitNullHooksPath(platform: NodeJS.Platform = process.platform): string {
+  return platform === 'win32' ? 'NUL' : '/dev/null'
+}
+
+const gitSafetyArgs = [
+  '-c',
+  `core.hooksPath=${resolveGitNullHooksPath()}`,
+  '-c',
+  'core.fsmonitor=false',
+  '-c',
+  'protocol.ext.allow=never'
+]
 const gitAuthHeaderEnv = 'MARKVAULT_GIT_AUTH_HEADER'
 
 export interface GitExecOptions {

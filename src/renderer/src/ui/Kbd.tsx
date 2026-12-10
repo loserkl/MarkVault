@@ -1,4 +1,5 @@
 import React from 'react'
+import { formatShortcut as formatPlatformShortcut } from '@shared/shortcutFormat'
 
 interface KbdProps {
   keys: string
@@ -8,13 +9,7 @@ interface KbdProps {
 }
 
 export function formatShortcut(keys: string, isMac = navigator.platform.includes('Mac')): string {
-  return keys
-    .replace(/(?:CommandOrControl|CmdOrCtrl|Mod)\+/gi, isMac ? '⌘' : 'Ctrl+')
-    .replace(/(?:Command|Cmd)\+/gi, isMac ? '⌘' : 'Win+')
-    .replace(/Super\+/gi, isMac ? '⌘' : 'Win+')
-    .replace(/(?:Control|Ctrl)\+/gi, isMac ? '⌃' : 'Ctrl+')
-    .replace(/Shift\+/gi, isMac ? '⇧' : 'Shift+')
-    .replace(/(?:Alt|Option)\+/gi, isMac ? '⌥' : 'Alt+')
+  return formatPlatformShortcut(keys, isMac)
 }
 
 export const Kbd: React.FC<KbdProps> = ({ keys, isMac, inverted = false, className = '' }) => {

@@ -41,7 +41,13 @@ try {
             }
         }
     )
-    ConvertTo-Json -InputObject $regions -Compress -Depth 3
+    if ($regions.Count -eq 0) {
+        '[]'
+    } elseif ($regions.Count -eq 1) {
+        '[' + (ConvertTo-Json -InputObject $regions[0] -Compress -Depth 3) + ']'
+    } else {
+        ConvertTo-Json -InputObject $regions -Compress -Depth 3
+    }
 } finally {
     if ($null -ne $bitmap) { $bitmap.Dispose() }
     $stream.Dispose()

@@ -2,7 +2,7 @@ import MarkdownIt from 'markdown-it'
 // @ts-ignore markdown-it-task-lists lacks bundled types
 import taskLists from 'markdown-it-task-lists'
 import hljs from '@shared/hljsCore'
-import { sanitizeNoteHtml } from '@shared/noteHtml'
+import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
@@ -473,10 +473,9 @@ function getPreviewMarkdownIt(): MarkdownIt {
     const token = tokens[idx]
     const srcIdx = token.attrIndex('src')
     if (srcIdx >= 0 && token.attrs) {
-      const rawSrc = token.attrs[srcIdx][1]
-      const cleaned = rawSrc.replace(/^\.\//, '')
-      if (cleaned.startsWith('assets/')) {
-        token.attrs[srcIdx][1] = `vault-asset://vault/${cleaned}`
+      const normalized = normalizeRelativeVaultAssetPath(token.attrs[srcIdx][1])
+      if (normalized) {
+        token.attrs[srcIdx][1] = `vault-asset://vault/${normalized}`
       }
     }
     token.attrJoin('class', 'md-zoomable-img')
@@ -524,8 +523,8 @@ export function renderMarkdownWithToc(markdown: string): CompiledMarkdownResult 
     html = `<div class="md-callout md-callout-warning"><div class="md-callout-title">渲染已降级保护</div><div class="md-callout-body"><p>文档中包含特殊语法导致预览异常，原文完全无损，请在源码区检查。</p></div></div><pre>${md.utils.escapeHtml(raw)}</pre>`
   }
 
-  // Also rewrite raw <img src="assets/..."> in HTML blocks & ensure zoomable/lazy styling on aligned/resized raw <img>
-  html = html.replace(/src="(?:\.\/)?(assets\/[^"]+)"/gi, 'src="vault-asset://vault/$1"')
+  // Also rewrite raw <img src="assets/..."> (including Windows assets\...) in HTML blocks & ensure zoomable/lazy styling
+  html = html.replace(/src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi, (_m, rel: string) => `src="vault-asset://vault/${rel.replace(/\\/g, '/')}"`)
   html = html.replace(/<img\b([^>]*?)>/gi, (_match, attrs: string) => {
     let nextAttrs = attrs
     if (!/\bclass=/i.test(nextAttrs)) {

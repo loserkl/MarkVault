@@ -129,15 +129,33 @@ export function formatOcrRegions(input: OcrRegion[]): OcrWorkbenchResponse {
   return { text: plain.join('\n'), table: table.join('\n'), regions: orderedRegions }
 }
 
+export function normalizeOcrJsonPayload(data: unknown): OcrRegion[] {
+  if (Array.isArray(data)) {
+    return data as OcrRegion[]
+  }
+  if (data && typeof data === 'object' && 'text' in data) {
+    return [data as OcrRegion]
+  }
+  return []
+}
+
 export async function recognizeWorkbenchImage(
   dataUrl: string, language: 'auto' | 'zh' | 'en',
   appPath: string, resourcePath: string | null, signal: AbortSignal
 ): Promise<OcrWorkbenchResponse> {
-  if (typeof dataUrl !== 'string' || dataUrl.length > 15 * 1024 * 1024) throw new Error('图片过大，请使用 10 MB 以内的图片')
+  if (typeof dataUrl !== 'string' || dataUrl.length > 15 * 1024 * 1024) {
+    throw new Error('图片过大，请使用 10 MB 以内的图片')
+  }
   const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl)
-  if (!match) throw new Error('请选择 PNG 或 JPEG 图片')
-  if (!['auto', 'zh', 'en'].includes(language)) throw new Error('请选择有效语言')
-  if (signal.aborted) throw signal.reason
+  if (!match) {
+    throw new Error('请选择 PNG 或 JPEG 图片')
+  }
+  if (!['auto', 'zh', 'en'].includes(language)) {
+    throw new Error('请选择有效语言')
+  }
+  if (signal.aborted) {
+    throw signal.reason
+  }
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'markvault-ocr-'))
   try {
     const imagePath = path.join(dir, match[1] === 'png' ? 'source.png' : 'source.jpg')
@@ -150,15 +168,21 @@ export async function recognizeWorkbenchImage(
         ;({ stdout } = await execFileAsync(helper, [imagePath, language], options))
       } else if (process.platform === 'win32') {
         const helper = resourcePath ? path.join(resourcePath, 'bin/markvault-ocr.ps1') : path.join(appPath, 'native/windows/markvault-ocr.ps1')
-        ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
+        ;({ stdout } = await execFileAsync('powershell.exe', ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper, '-ImagePath', imagePath, '-Language', language], options))
       } else {
         throw new Error('系统 OCR 支持 macOS 与 Windows')
       }
     } catch (err) {
-      if (signal.aborted) throw err
+      if (signal.aborted) {
+        throw err
+      }
       const execErr = err as { code?: string; stderr?: string; killed?: boolean; message?: string }
-      if (execErr.code === 'ENOENT') throw new Error('系统 OCR 组件未就绪，请重新安装或构建应用')
-      if (execErr.killed) throw new Error('OCR 识别超时，请裁小图片后重试')
+      if (execErr.code === 'ENOENT') {
+        throw new Error('系统 OCR 组件未就绪，请重新安装或构建应用')
+      }
+      if (execErr.killed) {
+        throw new Error('OCR 识别超时，请裁小图片后重试')
+      }
       const stderrText = typeof execErr.stderr === 'string' ? execErr.stderr.trim().split(/\r?\n/).find((line) => line.trim()) : ''
       throw new Error(stderrText || '系统 OCR 识别失败，请检查图片是否清晰')
     }
@@ -168,7 +192,7 @@ export async function recognizeWorkbenchImage(
     } catch {
       throw new Error('系统 OCR 返回结果解析失败，请重试')
     }
-    return formatOcrRegions(Array.isArray(data) ? data : [])
+    return formatOcrRegions(normalizeOcrJsonPayload(data))
   } finally {
     await fs.rm(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }).catch(() => undefined)
   }

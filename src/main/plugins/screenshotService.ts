@@ -414,12 +414,31 @@ function convertWinPhysicalToDip(
   }
 }
 
+export function normalizeWinDetectedWindows(parsed: unknown): CaptureDetectedWindow[] {
+  if (Array.isArray(parsed)) {
+    return parsed as CaptureDetectedWindow[]
+  }
+  if (
+    parsed &&
+    typeof parsed === 'object' &&
+    'width' in parsed &&
+    'height' in parsed &&
+    typeof (parsed as { width: unknown }).width === 'number' &&
+    typeof (parsed as { height: unknown }).height === 'number'
+  ) {
+    return [parsed as CaptureDetectedWindow]
+  }
+  return []
+}
+
 function detectOnScreenWindowsWin(
   displayBounds: PinBounds,
   scaleFactor: number,
   signal: AbortSignal
 ): Promise<CaptureDetectedWindow[]> {
-  if (process.platform !== 'win32') return Promise.resolve([])
+  if (process.platform !== 'win32') {
+    return Promise.resolve([])
+  }
   return new Promise((resolve) => {
     execFile(
       'powershell.exe',
@@ -431,12 +450,12 @@ function detectOnScreenWindowsWin(
           return
         }
         try {
-          const parsed = JSON.parse(stdout.trim()) as CaptureDetectedWindow[]
-          if (!Array.isArray(parsed)) {
+          const items = normalizeWinDetectedWindows(JSON.parse(stdout.trim()))
+          if (items.length === 0) {
             resolve([])
             return
           }
-          const converted = parsed
+          const converted = items
             .map((w) => convertWinPhysicalToDip(w, scaleFactor))
             .filter((w) => w.width >= 36 && w.height >= 28)
           resolve(filterWindowsForDisplay(converted, displayBounds))

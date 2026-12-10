@@ -1,6 +1,6 @@
 import MarkdownIt from 'markdown-it'
 import type { Node as PMNode, Mark } from '@tiptap/pm/model'
-import { sanitizeNoteHtml } from '@shared/noteHtml'
+import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
 
@@ -46,11 +46,12 @@ function escapeHtml(str: string): string {
 }
 
 export function resolveVaultAssetUrl(rawSrc: string): string {
-  const cleaned = rawSrc.trim().replace(/^\.\//, '')
-  if (cleaned.startsWith('assets/')) {
-    return `vault-asset://vault/${cleaned}`
+  const trimmed = rawSrc.trim()
+  const normalized = normalizeRelativeVaultAssetPath(trimmed)
+  if (normalized) {
+    return `vault-asset://vault/${normalized}`
   }
-  return rawSrc.trim()
+  return trimmed
 }
 
 export function stripVaultAssetPrefix(src: string): string {
@@ -402,11 +403,12 @@ function createEditorMarkdownParser(): MarkdownIt {
     const token = tokens[idx]
     const srcIdx = token.attrIndex('src')
     if (srcIdx >= 0 && token.attrs) {
-      const rawSrc = token.attrs[srcIdx][1]
-      const cleaned = rawSrc.trim().replace(/^\.\//, '')
+      const rawSrc = token.attrs[srcIdx][1].trim()
+      const normalized = normalizeRelativeVaultAssetPath(rawSrc)
+      const cleaned = normalized ?? rawSrc.replace(/^\.\//, '')
       token.attrSet('data-raw-src', cleaned)
-      if (cleaned.startsWith('assets/')) {
-        token.attrs[srcIdx][1] = `vault-asset://vault/${cleaned}`
+      if (normalized) {
+        token.attrs[srcIdx][1] = `vault-asset://vault/${normalized}`
       }
     }
     return defaultImage(tokens, idx, options, env, self)

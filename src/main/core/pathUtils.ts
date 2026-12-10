@@ -108,7 +108,7 @@ export function extFromMimeType(mime: string): string {
  */
 export function extractSummaryAndWordCount(md: string): { summary: string; wordCount: number } {
   const plain = stripTableLayoutComments(md)
-    .replace(/^---[\s\S]*?---\n?/, '') // Strip frontmatter
+    .replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/, '') // Strip frontmatter (LF & CRLF)
     .replace(/```[\s\S]*?```/g, ' ') // Strip fenced code
     .replace(/`[^`]*`/g, ' ') // Strip inline code
     .replace(/!\[[^\]]*\]\([^)]+\)/g, '') // Strip images
@@ -160,7 +160,7 @@ export function decodeSafe(str: string): string {
 }
 
 export function normalizeVaultAssetRef(raw: string): string | null {
-  const cleaned = raw.replace(/^vault-asset:\/\/vault\//i, '').replace(/^\.\//, '')
+  const cleaned = raw.replace(/^vault-asset:\/\/vault\//i, '').replace(/^\.[\\/]/, '')
   const posix = toPosixPath(cleaned)
   if (posix.startsWith('assets/')) {
     return posix
@@ -251,7 +251,7 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
       continue
     }
     const alt = scanText.slice(bangIdx + 2, closeBracket)
-    if (alt.includes('\n')) {
+    if (alt.includes('\n') || alt.includes('\r')) {
       i = bangIdx + 2
       continue
     }
@@ -261,7 +261,9 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
     let quote: string | null = null
     while (pos < scanText.length && depth > 0) {
       const ch = scanText[pos]
-      if (ch === '\n') break
+      if (ch === '\n' || ch === '\r') {
+        break
+      }
       if (quote) {
         if (ch === '\\') {
           pos += 2
@@ -321,8 +323,8 @@ export function findMarkdownImages(md: string): MarkdownImageMatch[] {
     })
   }
 
-  // 4. Markdown reference-style image definitions: [id]: ./images/logo.png "title"
-  const refDefRegex = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(<[^>]+>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*$/gm
+  // 4. Markdown reference-style image definitions: [id]: ./images/logo.png "title" (supports Windows CRLF)
+  const refDefRegex = /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*(<[^>]+>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'))?[ \t]*\r?$/gm
   while ((m = refDefRegex.exec(scanText)) !== null) {
     const rawTarget = m[2].replace(/^<|>$/g, '').trim()
     if (rawTarget.startsWith('data:image/') || isImagePathLike(rawTarget)) {
