@@ -737,7 +737,7 @@ function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): voi
 
 function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
   clearStandalonePluginIdleTimer(entry)
-  if (configStore.getMemoryPolicy() === 'performance' && frequentStandalonePluginIds.has(entry.pluginId)) {
+  if (frequentStandalonePluginIds.has(entry.pluginId)) {
     return
   }
   entry.idleDestroyTimer = setTimeout(() => {
@@ -1123,8 +1123,8 @@ function createStandalonePluginEntry(
     if (win.isDestroyed()) return
     entry.readyToShow = true
     if (entry.pluginId === WARM_STANDBY_PLUGIN_ID || entry.hidden) return
-    // Screenshot & OCR windows never show a loading splash: wait cleanly for first painted frame
-    if (isInstantNoSplashPlugin(entry.pluginId)) {
+    // Prewarmed windows skip the launch splash, so wait for content if opened during prewarm.
+    if (prewarming || isInstantNoSplashPlugin(entry.pluginId)) {
       if (entry.contentPainted) {
         revealStandalonePluginWindowIfReady(entry)
       } else if (!entry.revealFallbackTimer) {
@@ -1204,13 +1204,9 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
     return
   }
   const policy = configStore.getMemoryPolicy()
-  // Only pre-spawn standby Chromium renderer processes in explicit 'performance' mode (capped at top 2);
-  // default 'balanced' mode preloads JS chunks inside mainWindow at 0 extra OS processes.
-  const warmLimit = policy === 'performance' ? 2 : 0
+  // The usage snapshot already limits this list to the five highest-ranked enabled plugins.
   const next = new Set(
-    pluginIds
-      .slice(0, warmLimit)
-      .map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
+    pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
   )
   const changed =
     next.size !== frequentStandalonePluginIds.size ||
@@ -1246,7 +1242,7 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
   const missing = [...next].filter((id) => !standalonePluginWindows.has(id))
   const warmNext = (): void => {
     standalonePrewarmTimer = null
-    if (isQuitting || configStore.getMemoryPolicy() !== 'performance') {
+    if (isQuitting || (memoryManager && memoryManager.getOsMemoryPressure() !== 'normal')) {
       return
     }
     const id = missing.shift()
@@ -5821,7 +5817,6 @@ app.whenReady().then(async () => {
     destroyIdleAuxWindows: ({ reason, mode, osPressure }) => {
       let destroyed = false
       const keepFrequent =
-        configStore.getMemoryPolicy() === 'performance' &&
         mode === 'gentle' &&
         osPressure === 'normal' &&
         (reason === 'idle' || reason === 'pressure' || reason === 'resume')
@@ -5841,10 +5836,11 @@ app.whenReady().then(async () => {
         alertWindow.destroy()
         destroyed = true
       }
-      if (
-        (!keepFrequent || !frequentStandalonePluginIds.has('builtin.screenshot-pin:manager')) &&
-        screenshotService?.destroyWarmCaptureWindow()
-      ) {
+      const keepCaptureWarm =
+        keepFrequent &&
+        configStore.getMemoryPolicy() === 'performance' &&
+        frequentStandalonePluginIds.has('builtin.screenshot-pin:manager')
+      if (!keepCaptureWarm && screenshotService?.destroyWarmCaptureWindow()) {
         destroyed = true
       }
       for (const entry of Array.from(standalonePluginWindows.values())) {
@@ -5998,8 +5994,7 @@ app.whenReady().then(async () => {
     if (isQuitting) {
       return
     }
-    // Pre-spawn standby Chromium renderer processes only in explicit 'performance' mode so
-    // default 'balanced' startup holds zero idle auxiliary OS processes.
+    // Performance mode also prewarms the capture overlay and a general-purpose plugin shell.
     if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
       screenshotService?.prewarmCaptureOverlay()
     }
@@ -6063,7 +6058,7 @@ app.whenReady().then(async () => {
     })
   }
   const restoreFrequentPlugins = (): void => {
-    if (memoryManager?.getStats().osPressure === 'normal') {
+    if (memoryManager?.getOsMemoryPressure() === 'normal') {
       refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
     }
   }

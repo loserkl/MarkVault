@@ -308,6 +308,11 @@ export class MemoryManager {
     return { totalBytes: 0, freeBytes: 0 }
   }
 
+  getOsMemoryPressure(): OsMemoryPressure {
+    const { totalBytes, freeBytes } = this.getSystemMemory()
+    return detectOsMemoryPressure(totalBytes, freeBytes)
+  }
+
   private pushSample(sample: AppMemorySample, force = false): void {
     const last = this.history[this.history.length - 1]
     if (!force && last && sample.at - last.at < MIN_SAMPLE_GAP_MS) {

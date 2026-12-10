@@ -226,7 +226,7 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     expect(afterDeep!.entries).toBe(0)
   })
 
-  it('enforces entry-chunk decoupling, balanced zero-prewarm policy, and memoized editor/home props', () => {
+  it('keeps plugin prewarm separate from the entry chunk and memoizes editor/home props', () => {
     const rootDir = path.resolve(__dirname, '..')
     const mainEntrySrc = fs.readFileSync(path.join(rootDir, 'src/renderer/src/main.tsx'), 'utf8')
     expect(mainEntrySrc).toContain("from './ui/ConfirmDialog'")
@@ -237,7 +237,10 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     expect(confirmSrc).toContain('{options !== null && (')
 
     const mainProcessSrc = fs.readFileSync(path.join(rootDir, 'src/main/index.ts'), 'utf8')
-    expect(mainProcessSrc).toContain("const warmLimit = policy === 'performance' ? 2 : 0")
+    expect(mainProcessSrc).toContain("if (configStore.getMemoryPolicy() === 'eco') usage.frequentPluginIds = []")
+    expect(mainProcessSrc).toContain(
+      "const next = new Set(\n    pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))"
+    )
     expect(mainProcessSrc).toContain(
       "if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {\n      screenshotService?.prewarmCaptureOverlay()"
     )

@@ -824,7 +824,6 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       preventEscInEditable={viewStyle === 'split'}
       title="剪贴板历史"
       subtitle={isStandalone && viewStyle === 'winv' ? undefined : '后台自动记录 · 快捷键随时呼出'}
-      icon={<Clipboard className="w-4 h-4" strokeWidth={1.75} />}
       onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
       headerActions={
