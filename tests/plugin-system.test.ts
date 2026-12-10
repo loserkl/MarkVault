@@ -473,6 +473,23 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const appCenterMatch = appSrc.match(/const handleOpenPluginCenter = useCallback\([\s\S]*?\}, \[toast\]\)/)
     expect(appCenterMatch).toBeTruthy()
     expect(appCenterMatch![0]).toContain("openPluginWindow('__plugin-center__')")
+
+    // 6. Opening a plugin from an external app tucks buried unpinned sibling plugins BEFORE app.focus
+    //    so macOS NSApp activation never drags multiple old plugins onto screen together
+    const showSpaceMatch = mainSrc.match(/function showStandalonePluginWindowOnActiveSpace\([\s\S]*?\n\}/)
+    expect(showSpaceMatch).toBeTruthy()
+    expect(showSpaceMatch![0]).toContain('tuckBuriedStandalonePluginWindow(other)')
+
+    // 7. Closing one plugin NEVER force-focuses or pops up another plugin window
+    const hidePluginMatch = mainSrc.match(/function hideStandalonePluginWindow\([\s\S]*?\n\}/)
+    expect(hidePluginMatch).toBeTruthy()
+    expect(hidePluginMatch![0]).not.toContain('otherVisiblePlugins[0].win.focus()')
+
+    // 8. Clicking outside onto an external app drops alwaysOnTop on all unpinned plugins and auto-tucks Clipboard History
+    const blurCheckMatch = mainSrc.match(/function scheduleExternalAppSwitchCheck\([\s\S]*?\n\}/)
+    expect(blurCheckMatch).toBeTruthy()
+    expect(blurCheckMatch![0]).toContain('entry.win.setAlwaysOnTop(false)')
+    expect(blurCheckMatch![0]).toContain('tuckBuriedStandalonePluginWindow(entry)')
   })
 
   it('keeps builtin and official catalog plugin titles and descriptions concise and refreshes legacy installed copies', () => {

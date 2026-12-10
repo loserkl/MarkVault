@@ -322,9 +322,23 @@ function scheduleExternalAppSwitchCheck(): void {
     if (isQuitting || BrowserWindow.getFocusedWindow()) {
       return
     }
-    for (const entry of standalonePluginWindows.values()) {
-      if (!entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()) {
-        entry.openedFromBackground = true
+    for (const entry of Array.from(standalonePluginWindows.values())) {
+      if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
+      entry.openedFromBackground = true
+      if (!entry.pinned) {
+        if (entry.spaceRestoreTimer) {
+          clearTimeout(entry.spaceRestoreTimer)
+          entry.spaceRestoreTimer = null
+        }
+        if (process.platform === 'darwin') {
+          entry.win.setAlwaysOnTop(false)
+          entry.win.setVisibleOnAllWorkspaces(false)
+        }
+        if (entry.pluginId === 'builtin.clipboard-history' && !clipboardPasteInFlight) {
+          tuckBuriedStandalonePluginWindow(entry)
+          continue
+        }
+        entry.buriedBehindExternalApp = true
       }
     }
     if (process.platform === 'darwin') {
@@ -356,10 +370,12 @@ interface StandalonePluginWindowEntry {
   prewarming: boolean
   standbyMounted: boolean
   openedFromBackground: boolean
+  buriedBehindExternalApp: boolean
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   pendingInitialText: string | null
   spaceRestoreTimer: ReturnType<typeof setTimeout> | null
+  blurHideTimer: ReturnType<typeof setTimeout> | null
   readyToShow: boolean
   contentPainted: boolean
   revealed: boolean
@@ -636,12 +652,49 @@ function isMainWorkspaceForeground(): boolean {
   return false
 }
 
+function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (entry.hidden || entry.win.isDestroyed()) return
+  if (entry.spaceRestoreTimer) {
+    clearTimeout(entry.spaceRestoreTimer)
+    entry.spaceRestoreTimer = null
+  }
+  if (entry.revealFallbackTimer) {
+    clearTimeout(entry.revealFallbackTimer)
+    entry.revealFallbackTimer = null
+  }
+  if (entry.blurHideTimer) {
+    clearTimeout(entry.blurHideTimer)
+    entry.blurHideTimer = null
+  }
+  entry.hidden = true
+  entry.revealed = false
+  entry.buriedBehindExternalApp = false
+  entry.pendingEditPayload = null
+  entry.pendingInitialText = null
+  if (!entry.win.webContents.isDestroyed()) {
+    entry.win.webContents.send('plugin-window:visibility', false)
+    entry.win.webContents.setBackgroundThrottling(true)
+  }
+  if (process.platform === 'darwin' && !entry.pinned) {
+    entry.win.setAlwaysOnTop(false)
+    entry.win.setVisibleOnAllWorkspaces(false)
+  }
+  entry.win.hide()
+  const policy = configStore.getMemoryPolicy()
+  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 45_000)
+}
+
 function showStandalonePluginWindowOnActiveSpace(
   entry: StandalonePluginWindowEntry,
   recenterIfOtherDisplay: boolean
 ): void {
   if (entry.win.isDestroyed()) return
+  if (entry.blurHideTimer) {
+    clearTimeout(entry.blurHideTimer)
+    entry.blurHideTimer = null
+  }
   entry.hidden = false
+  entry.buriedBehindExternalApp = false
   entry.win.webContents.setBackgroundThrottling(false)
   beginStandalonePluginTransitionGuard()
 
@@ -670,6 +723,7 @@ function showStandalonePluginWindowOnActiveSpace(
   }
 
   if (process.platform === 'darwin') {
+    const externalAppWasForeground = !BrowserWindow.getFocusedWindow()
     // Whenever a standalone plugin is opened while mainWindow is in the background
     // (either NSApp hidden or mainWindow sitting behind other apps/Spaces), hide mainWindow
     // BEFORE activating NSApp so macOS NEVER drags mainWindow to the front or jumps Spaces.
@@ -681,6 +735,17 @@ function showStandalonePluginWindowOnActiveSpace(
       !mainWindow.isFocused()
     ) {
       mainWindow.hide()
+    }
+    // Also tuck away any OTHER unpinned standalone plugins that were sitting buried behind external
+    // apps BEFORE activating NSApp, otherwise macOS automatically raises every visible NSWindow
+    // of MarkVault together (making multiple old plugins pop up at once!).
+    for (const other of Array.from(standalonePluginWindows.values())) {
+      if (other === entry || other.hidden || other.pinned || other.win.isDestroyed() || !other.win.isVisible()) {
+        continue
+      }
+      if (other.buriedBehindExternalApp || (entry.openedFromBackground && externalAppWasForeground)) {
+        tuckBuriedStandalonePluginWindow(other)
+      }
     }
     if (app.isHidden()) {
       app.show()
@@ -827,12 +892,17 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
   }
+  if (entry.blurHideTimer) {
+    clearTimeout(entry.blurHideTimer)
+    entry.blurHideTimer = null
+  }
   const win = entry.win
   if (win.isDestroyed() || entry.hidden) return
 
   cancelWorkbenchJob(win.webContents.id)
   entry.hidden = true
   entry.revealed = false
+  entry.buriedBehindExternalApp = false
   // Keep contentPainted intact for standard plugins that stay mounted in the reuse pool so
   // reopening within 30–90s is 0ms instant with state preserved; Screenshot Manager unmounts its
   // canvas on hide so it re-paints cleanly before reveal.
@@ -855,18 +925,53 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
   globalShortcutManager?.setPaused(false)
   beginStandalonePluginTransitionGuard()
+  const resetFloatingLevelsIfUnpinned = () => {
+    if (process.platform === 'darwin' && !entry.pinned && !win.isDestroyed()) {
+      win.setAlwaysOnTop(false)
+      win.setVisibleOnAllWorkspaces(false)
+    }
+  }
   if (switching) {
     win.hide()
+    resetFloatingLevelsIfUnpinned()
+    return
+  }
+
+  // If the user already focused another MarkVault window (e.g. mainWindow or another plugin),
+  // hide ONLY this window without disturbing focus or calling app.hide().
+  const focusedOther = BrowserWindow.getFocusedWindow()
+  if (focusedOther && !focusedOther.isDestroyed() && focusedOther !== win) {
+    win.hide()
+    resetFloatingLevelsIfUnpinned()
     return
   }
 
   const otherVisiblePlugins = Array.from(standalonePluginWindows.values())
-    .filter((other) => other !== entry && !other.hidden && !other.win.isDestroyed() && other.win.isVisible() && !other.win.isMinimized())
+    .filter(
+      (other) =>
+        other !== entry &&
+        !other.hidden &&
+        !other.buriedBehindExternalApp &&
+        !other.win.isDestroyed() &&
+        other.win.isVisible() &&
+        !other.win.isMinimized()
+    )
     .sort((a, b) => b.lastFocusedAt - a.lastFocusedAt)
 
   if (otherVisiblePlugins.length > 0) {
+    // NEVER force-focus or pop up another plugin when closing this one:
+    // if only pinned overlays remain after a background-invoked plugin closes, yield focus back to the external app.
+    if (entry.openedFromBackground && otherVisiblePlugins.every((other) => other.pinned)) {
+      win.blur()
+      win.hide()
+      resetFloatingLevelsIfUnpinned()
+      if (process.platform === 'darwin' && lastExternalPidMac) {
+        void activatePidMac(lastExternalPidMac)
+      }
+      return
+    }
     win.hide()
-    otherVisiblePlugins[0].win.focus()
+    resetFloatingLevelsIfUnpinned()
     return
   }
 
@@ -879,12 +984,6 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
       mainWindow.isMinimized())
 
   if (process.platform === 'darwin') {
-    const resetFloatingLevelsIfUnpinned = () => {
-      if (!entry.pinned && !win.isDestroyed()) {
-        win.setAlwaysOnTop(false)
-        win.setVisibleOnAllWorkspaces(false)
-      }
-    }
     const hasVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
       (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
     )
@@ -929,6 +1028,10 @@ function destroyStandalonePluginWindow(
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
+  }
+  if (entry.blurHideTimer) {
+    clearTimeout(entry.blurHideTimer)
+    entry.blurHideTimer = null
   }
   const wasVisible = !entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()
   for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
@@ -982,6 +1085,7 @@ function closeAllStandalonePluginWindows(): void {
   for (const entry of Array.from(standalonePluginWindows.values())) {
     clearStandalonePluginIdleTimer(entry)
     entry.pendingEditPayload = null
+    entry.pendingInitialText = null
     if (entry.spaceRestoreTimer) {
       clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
@@ -989,6 +1093,10 @@ function closeAllStandalonePluginWindows(): void {
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
+    }
+    if (entry.blurHideTimer) {
+      clearTimeout(entry.blurHideTimer)
+      entry.blurHideTimer = null
     }
     if (!entry.win.isDestroyed()) {
       screenshotService?.clearSubscribersForWebContents(entry.win.webContents.id)
@@ -1083,10 +1191,12 @@ function createStandalonePluginEntry(
     prewarming,
     standbyMounted: false,
     openedFromBackground,
+    buriedBehindExternalApp: false,
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
     pendingInitialText: initialText,
     spaceRestoreTimer: null,
+    blurHideTimer: null,
     readyToShow: false,
     contentPainted: false,
     revealed: false,
@@ -1097,6 +1207,11 @@ function createStandalonePluginEntry(
 
   const wcId = win.webContents.id
   win.on('focus', () => {
+    if (entry.blurHideTimer) {
+      clearTimeout(entry.blurHideTimer)
+      entry.blurHideTimer = null
+    }
+    entry.buriedBehindExternalApp = false
     entry.lastFocusedAt = Date.now()
     if (
       process.platform === 'darwin' &&
@@ -1111,6 +1226,25 @@ function createStandalonePluginEntry(
   })
   win.on('blur', () => {
     scheduleExternalAppSwitchCheck()
+    // Unpinned Clipboard History behaves like a transient Spotlight/Win+V popover:
+    // clicking anywhere outside (external app OR another MarkVault window) cleanly dismisses it
+    // instead of leaving it glued on top of the clicked window.
+    if (entry.pluginId === 'builtin.clipboard-history' && !entry.pinned) {
+      if (entry.blurHideTimer) clearTimeout(entry.blurHideTimer)
+      entry.blurHideTimer = setTimeout(() => {
+        entry.blurHideTimer = null
+        if (
+          entry.hidden ||
+          entry.pinned ||
+          clipboardPasteInFlight ||
+          win.isDestroyed() ||
+          win.isFocused()
+        ) {
+          return
+        }
+        tuckBuriedStandalonePluginWindow(entry)
+      }, 90)
+    }
   })
   win.on('resized', () => {
     if (
@@ -1149,6 +1283,10 @@ function createStandalonePluginEntry(
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
+    }
+    if (entry.blurHideTimer) {
+      clearTimeout(entry.blurHideTimer)
+      entry.blurHideTimer = null
     }
     for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
       if (val === entry) standalonePluginWindows.delete(key)
