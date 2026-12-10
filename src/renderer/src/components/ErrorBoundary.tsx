@@ -1,6 +1,7 @@
 import React from 'react'
 import { AlertTriangle, RotateCcw, ShieldCheck } from 'lucide-react'
 import { Button } from '../ui'
+import { dismissBootSplash } from '../utils/bootSplash'
 
 interface State {
   hasError: boolean
@@ -26,6 +27,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('[MarkVault ErrorBoundary]', error, info)
+    dismissBootSplash()
   }
 
   render() {

@@ -2,7 +2,7 @@ import { Select, Slider } from '../ui'
 import { Check, FileText } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { ACCENTS, usePref } from '../utils/prefs'
-import { SegmentedControl, Switch, TagPill, Tooltip } from '../ui'
+import { SegmentedControl, Switch, Tooltip } from '../ui'
 
 export function PreferenceRow({ label, description, children }: { label: string; description?: string; children: ReactNode }) {
   return (
@@ -49,7 +49,6 @@ const accentNames: Record<(typeof ACCENTS)[number], string> = {
 export function AppearancePreferences({ showAccents = true }: { showAccents?: boolean }) {
   const [accent, setAccent] = usePref('accent')
   const [density, setDensity] = usePref('density')
-  const [listMode, setListMode] = usePref('listMode')
   const [railLabels, setRailLabels] = usePref('railLabels')
   const [fontSize] = usePref('fontSize')
   const [fontStyle] = usePref('fontStyle')
@@ -73,9 +72,6 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           <PreferenceRow label="界面密度">
             <SegmentedControl label="界面密度" value={density} onChange={setDensity} options={[{ value: 'comfortable', label: '舒适' }, { value: 'standard', label: '标准' }, { value: 'compact', label: '紧凑' }]} />
           </PreferenceRow>
-          <PreferenceRow label="列表显示">
-            <SegmentedControl label="列表显示" value={listMode} onChange={setListMode} options={[{ value: 'card', label: '卡片' }, { value: 'compact', label: '紧凑' }, { value: 'title', label: '仅标题' }]} />
-          </PreferenceRow>
           <PreferenceRow label="图标栏显示文字标签">
             <Switch ariaLabel="图标栏显示文字标签" checked={railLabels} onChange={setRailLabels} />
           </PreferenceRow>
@@ -90,9 +86,7 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
             </div>
             <div className="min-w-0 flex-1 bg-list p-1.5">
               <div className="rounded-sm bg-selected px-2" style={{ paddingBlock: 'var(--mv-card-py)' }}>
-                <strong className="block truncate" style={{ fontSize }}>MarkVault 笔记示例</strong>
-                {listMode === 'card' && <p className="mb-1 text-caption text-secondary">整理想法与写作计划</p>}
-                {listMode !== 'title' && <TagPill tag={{ name: '写作' }} />}
+                <strong className="mv-font-sample block truncate" style={{ fontSize }}>MarkVault 笔记示例</strong>
               </div>
             </div>
           </div>

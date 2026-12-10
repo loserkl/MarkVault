@@ -28,7 +28,8 @@ import {
 } from 'lucide-react'
 import type { DailySummary, Folder, HeatmapDay, InstalledPluginRecord, NoteSummary, NoteTaskItem, ReminderItem, Tag, VaultInsights } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
-import { Button, Checkbox, IconButton, Kbd, LazyPresence, MenuItem, PortalMenu, Skeleton, TagPill, useDelayedLoading, useToast } from '../../ui'
+import { Button, Checkbox, IconButton, Kbd, LazyPresence, MenuItem, PortalMenu, Skeleton, TagPill, useToast } from '../../ui'
+import { BootSplashReady } from '../../utils/bootSplash'
 import { shortcut } from '../../data/shortcuts'
 import type { NavSelection } from '../../hooks/useVault'
 import { usePref } from '../../utils/prefs'
@@ -262,7 +263,6 @@ export const HomeDashboard = memo(function HomeDashboard({
   dataRef.current = data
   const dirtyWhileInactiveRef = useRef(false)
   const topBarRef = useRef<HTMLDivElement | null>(null)
-  const skeleton = useDelayedLoading(loading)
 
   const reload = useCallback(async (overviewOnly = false) => {
     if (scheduledReloadRef.current !== undefined) {
@@ -310,13 +310,6 @@ export const HomeDashboard = memo(function HomeDashboard({
       if (request === sequence.current) setLoading(false)
     }
   }, [overviewOpen])
-
-  useEffect(() => {
-    hasLoadedBaseRef.current = false
-    dirtyWhileInactiveRef.current = false
-    setData(null)
-    setOverviewOpen(false)
-  }, [vaultPath])
 
   useEffect(() => {
     let dirty = !hasLoadedBaseRef.current || dirtyWhileInactiveRef.current || (overviewOpen && !dataRef.current?.overviewLoaded)
@@ -530,7 +523,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       ))}
     </div>
   )
-  const skeletonCards = skeleton ? (
+  const skeletonCards = loading ? (
     <div className="mv-home-notes-grid">
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="mv-home-note-card">
@@ -550,6 +543,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 
   return (
     <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页">
+      <BootSplashReady ready={active && (Boolean(data) || failed)} />
       <div
         ref={topBarRef}
         className={`mv-tabs mv-home-topbar titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}

@@ -1338,16 +1338,6 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             if (editorWrapRef.current) {
               editorWrapRef.current.scrollTop = remembered?.scrollTop ?? 0
             }
-            // Subtle macOS/Craft cross-dissolve AFTER new note content is committed (never flashes blank white!)
-            if (canvasRef.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-              canvasRef.current.animate(
-                [
-                  { opacity: 0.42, transform: 'translate3d(0, 4px, 0)' },
-                  { opacity: 1, transform: 'translate3d(0, 0, 0)' }
-                ],
-                { duration: 165, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
-              )
-            }
           } else {
             editor.commands.setContent(markdownToTiptapHtml(note.contentMd), { emitUpdate: false })
           }

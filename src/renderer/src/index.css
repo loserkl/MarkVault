@@ -38,28 +38,16 @@
   -webkit-app-region: no-drag;
 }
 
-/* Native CSS content-visibility virtualization with mode-matched intrinsic heights to prevent scroll jump */
+/* Use the same row estimate for visible and offscreen notes. */
 .mv-note-item {
   content-visibility: auto;
-  contain-intrinsic-size: auto 72px;
-}
-
-.mv-note-item[data-mode='title'] {
-  contain-intrinsic-size: auto 32px;
-}
-
-.mv-note-item[data-mode='compact'] {
-  contain-intrinsic-size: auto 52px;
-}
-
-.mv-note-item[data-mode='card'] {
-  contain-intrinsic-size: auto 92px;
+  contain-intrinsic-block-size: auto calc(var(--mv-row-h) + 3px);
 }
 
 .mv-tree-item {
   min-height: var(--mv-row-h);
   content-visibility: auto;
-  contain-intrinsic-size: auto 32px;
+  contain-intrinsic-block-size: auto var(--mv-row-h);
 }
 
 /* Prevent horizontal layout jitter and isolate scrolling/paint inside editor panes */
@@ -154,14 +142,14 @@
 }
 
 /* Typography style presets for editor & preview */
-.editor-font-sans .markdown-preview {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+.editor-font-sans :is(.markdown-preview, .mv-rich-prosemirror, .mv-font-sample) {
+  font-family: var(--mv-font-sans);
 }
-.editor-font-serif .markdown-preview {
-  font-family: 'New York', 'Iowan Old Style', Georgia, 'Songti SC', 'Noto Serif SC', serif;
+.editor-font-serif :is(.markdown-preview, .mv-rich-prosemirror, .mv-font-sample) {
+  font-family: var(--mv-font-serif);
 }
-.editor-font-mono .markdown-preview {
-  font-family: 'SF Mono', Menlo, Monaco, Consolas, 'PingFang SC', monospace;
+.editor-font-mono :is(.markdown-preview, .mv-rich-prosemirror, .mv-font-sample) {
+  font-family: var(--mv-font-mono);
 }
 
 /* CodeMirror 6 Apple Studio Theme */
@@ -175,13 +163,13 @@
 }
 
 .cm-editor .cm-scroller {
-  font-family: 'SF Mono', Menlo, Monaco, Consolas, 'PingFang SC', 'Microsoft YaHei', monospace;
+  font-family: var(--mv-font-mono);
   padding: 24px clamp(14px, 3cqw, 28px) 140px;
   overflow: auto;
 }
 
 .editor-font-serif .cm-editor .cm-scroller {
-  font-family: 'New York', Georgia, 'Songti SC', serif;
+  font-family: var(--mv-font-serif);
 }
 
 .cm-editor .cm-content {
@@ -213,7 +201,7 @@
   gap: 8px;
   padding: 8px 16px !important;
   font-size: 13px !important;
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', sans-serif !important;
+  font-family: var(--mv-font-sans) !important;
 }
 
 .cm-search input.cm-textfield {
@@ -393,7 +381,7 @@
 }
 
 .markdown-preview code:not(pre code) {
-  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-family: var(--mv-font-mono);
   font-size: 0.86em;
   background: var(--mv-cm-code-bg);
   color: var(--mv-cm-code);
@@ -423,7 +411,7 @@
 }
 
 .markdown-preview .code-lang {
-  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-family: var(--mv-font-mono);
   color: var(--mv-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -803,18 +791,6 @@
   border-radius: var(--mv-radius-md);
 }
 
-.editor-font-sans .mv-rich-prosemirror {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-}
-
-.editor-font-serif .mv-rich-prosemirror {
-  font-family: 'New York', 'Iowan Old Style', Georgia, 'Songti SC', serif;
-}
-
-.editor-font-mono .mv-rich-prosemirror {
-  font-family: 'SF Mono', Menlo, Monaco, Consolas, 'PingFang SC', monospace;
-}
-
 .mv-rich-prosemirror p.is-editor-empty:first-child::before {
   content: attr(data-placeholder);
   float: left;
@@ -897,7 +873,7 @@
 }
 
 .mv-rich-prosemirror :not(pre) > code {
-  font-family: 'SF Mono', Menlo, Consolas, monospace;
+  font-family: var(--mv-font-mono);
   font-size: 0.85em;
   background: var(--mv-cm-code-bg);
   color: var(--mv-cm-code);
@@ -1104,7 +1080,7 @@
 .mv-rich-code-pre {
   background: var(--mv-code-card-bg);
   color: var(--mv-code-card-text);
-  font-family: 'SF Mono', Menlo, Monaco, Consolas, 'Liberation Mono', monospace;
+  font-family: var(--mv-font-mono);
   font-size: 0.88em;
   line-height: 1.72;
   padding: 14px 16px;

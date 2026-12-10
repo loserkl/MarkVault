@@ -18,16 +18,16 @@ export const THEME_PALETTES = {
     label: '纯黑白', scheme: 'dark', window: '#000000', sidebar: '#000000', text: '#ffffff', accent: '#ffffff'
   },
   paper: {
-    label: '暖纸', scheme: 'light', window: '#fff8ed', sidebar: '#f3e7d5', text: '#30251c', accent: '#86501f'
+    label: '暖纸', scheme: 'light', window: '#fffcf6', sidebar: '#f1e9dc', text: '#332820', accent: '#815122'
   },
   mist: {
-    label: '雾蓝', scheme: 'light', window: '#f5faff', sidebar: '#eaf2fa', text: '#1a2e43', accent: '#215b96'
+    label: '雾蓝', scheme: 'light', window: '#f8fbfe', sidebar: '#e9eff6', text: '#1f3043', accent: '#295b88'
   },
   midnight: {
-    label: '午夜蓝', scheme: 'dark', window: '#141e31', sidebar: '#111a2c', text: '#edf4ff', accent: '#8ab7ff'
+    label: '午夜蓝', scheme: 'dark', window: '#192331', sidebar: '#131c2a', text: '#edf3fc', accent: '#9abbf4'
   },
   pine: {
-    label: '松林绿', scheme: 'dark', window: '#15251f', sidebar: '#102019', text: '#edf6f0', accent: '#86d6ad'
+    label: '松林绿', scheme: 'dark', window: '#1a2923', sidebar: '#14221c', text: '#eef5f0', accent: '#94d1ad'
   }
 } as const satisfies Record<string, ThemePalette>
 

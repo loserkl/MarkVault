@@ -139,37 +139,15 @@ export function useVault(vaultPath: string | null) {
     }
   }, [vaultPath, selection, debouncedFilter, sortBy, sortDir])
 
-  /**
-   * Fast in-memory patch for normal title/content autosaves — avoids 4 redundant IPC + SQLite
-   * round-trips (listFolders / listTags / getStats / listNotes) on every 400ms save pause!
-   */
-  const patchNoteInList = useCallback((saved: Note) => {
+  // The sidebar uses the last loaded order until the next list query.
+  const patchNoteTitle = useCallback(({ id, title }: Pick<Note, 'id' | 'title'>) => {
     setNotes((prev) => {
-      const idx = prev.findIndex((n) => n.id === saved.id)
-      if (idx === -1) return prev
-      const old = prev[idx]
-      if (
-        old.title === saved.title &&
-        old.summary === saved.summary &&
-        old.wordCount === saved.wordCount &&
-        old.updatedAt === saved.updatedAt
-      ) {
-        return prev
-      }
-      const nextItem: NoteSummary = {
-        ...old,
-        title: saved.title,
-        summary: saved.summary,
-        wordCount: saved.wordCount,
-        updatedAt: saved.updatedAt,
-        updatedBy: saved.updatedBy
-      }
+      const index = prev.findIndex((note) => note.id === id)
+      if (index === -1 || prev[index].title === title) return prev
       const next = prev.slice()
-      next[idx] = nextItem
-      const currentSort = sortByRef.current
-      const currentDir = sortDirRef.current
-      if (currentSort === 'updated_at' || currentSort === 'title') {
-        next.sort((a, b) => compareNotes(a, b, currentSort, currentDir))
+      next[index] = { ...prev[index], title }
+      if (sortByRef.current === 'title') {
+        next.sort((a, b) => compareNotes(a, b, 'title', sortDirRef.current))
       }
       return next
     })
@@ -226,7 +204,7 @@ export function useVault(vaultPath: string | null) {
     tags,
     notes,
     notesLoading: effectiveNotesLoading,
-    loadedSelection: loadedScope.key ? loadedScope.selection : selection,
+    loadedSelection: loadedScope.key ? loadedScope.selection : undefined,
     loadedFilter: loadedScope.key ? loadedScope.filter : debouncedFilter,
     isScopePending,
     stats,
@@ -240,7 +218,7 @@ export function useVault(vaultPath: string | null) {
     activeListTitle,
     refreshMetadata,
     refreshNotesList,
-    patchNoteInList,
+    patchNoteTitle,
     patchNoteFlags
   }
 }

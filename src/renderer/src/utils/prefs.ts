@@ -3,7 +3,6 @@ import { useCallback, useSyncExternalStore } from 'react'
 export const ACCENTS = ['ice', 'indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
 export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
 export const DOC_WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
-export const LIST_MODES = ['card', 'compact', 'title'] as const
 export const INSPECTOR_TABS = ['outline', 'links', 'info', 'ai'] as const
 
 const choices = <T extends string>(values: readonly T[], fallback: T) =>
@@ -33,7 +32,6 @@ const readers = {
   nickname: text,
   mainView: choices(['editor', 'home'] as const, 'home'),
   startupView: choices(['editor', 'home'] as const, 'home'),
-  listMode: choices(LIST_MODES, 'compact'),
   inspectorWidth: number(220, 420, 260),
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,

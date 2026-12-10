@@ -13,7 +13,7 @@ import {
 } from '../src/shared/theme'
 
 const customThemes = ['paper', 'mist', 'midnight', 'pine'] as const
-const reviewedThemes = ['dark', 'monochrome', ...customThemes] as const
+const reviewedThemes = ['light', 'dark', 'monochrome', ...customThemes] as const
 const stylesheet = postcss.parse(fs.readFileSync(
   new URL('../src/renderer/src/styles/tokens.css', import.meta.url), 'utf8'
 ))

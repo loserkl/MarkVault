@@ -21,6 +21,7 @@ import {
   executeTransformPlugin,
   OFFICIAL_PLUGIN_CATALOG
 } from '../src/renderer/src/utils/pluginRuntime'
+import { OPTIONAL_WORKBENCH_CATALOG } from '../src/renderer/src/utils/officialPluginCatalog'
 
 const tempDirs: string[] = []
 
@@ -111,6 +112,17 @@ describe('Built-in SQL IN / Excel Column Escape Plugin', () => {
 })
 
 describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Tools & Sandboxed Execution)', () => {
+  it.each(['builtin.link-extract', 'builtin.task-filter'])('lists and installs %s from Plugin Center', (id) => {
+    const dir = makeTempDir()
+    const store = new PluginStore(dir)
+    const manifest = OPTIONAL_WORKBENCH_CATALOG.find((plugin) => plugin.id === id)
+    expect(manifest).toMatchObject({ id, kind: 'builtin-ui', category: 'text' })
+    expect(store.listPlugins().some((plugin) => plugin.manifest.id === id)).toBe(false)
+    expect(store.installManifest(manifest!).installed.enabled).toBe(true)
+    expect(new PluginStore(dir).listPlugins().some((plugin) => plugin.manifest.id === id)).toBe(true)
+    expect(store.uninstallPlugin(id).some((plugin) => plugin.manifest.id === id)).toBe(false)
+  })
+
   it('ships with 5 core builtin plugins installed and pinned by default, supports optional workbench install/uninstall & registries', () => {
     const dir = makeTempDir()
     const store = new PluginStore(dir)

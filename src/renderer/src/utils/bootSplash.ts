@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+
 declare global {
   interface Window {
     __mvSplashShownAt?: number
@@ -39,11 +41,17 @@ export function dismissBootSplash(minVisibleMs = 180): void {
   }
 }
 
-/**
- * Safety net so no error path or edge route can ever leave the boot splash stuck on screen.
- */
-export function scheduleBootSplashFailsafe(timeoutMs = 3500): void {
-  window.setTimeout(() => {
-    dismissBootSplash(0)
-  }, timeoutMs)
+export function BootSplashReady({ ready = true }: { ready?: boolean }) {
+  useEffect(() => {
+    if (!ready || dismissed || !document.getElementById('mv-boot-splash')) return
+    let paintFrame = 0
+    const frame = requestAnimationFrame(() => {
+      paintFrame = requestAnimationFrame(() => dismissBootSplash())
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(paintFrame)
+    }
+  }, [ready])
+  return null
 }

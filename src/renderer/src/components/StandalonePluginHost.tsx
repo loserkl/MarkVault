@@ -11,7 +11,7 @@ import {
   useToast,
   type StandalonePluginWindowContextValue
 } from '../ui'
-import { dismissBootSplash, scheduleBootSplashFailsafe } from '../utils/bootSplash'
+import { dismissBootSplash } from '../utils/bootSplash'
 import { runMemoryTrimHandlers } from '../utils/cacheRegistry'
 import { lazyWithPreload } from '../utils/lazyWithPreload'
 import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
@@ -73,6 +73,8 @@ const WORKBENCH_COMPONENTS = {
   'builtin.file-hash': lazyWithPreload(() => import('./workbench/FileHashTool')),
   'builtin.pomodoro-focus': lazyWithPreload(() => import('./workbench/PomodoroFocusTool')),
   'builtin.chinese-typography': lazyWithPreload(() => import('./workbench/ChineseTypographyTool')),
+  'builtin.link-extract': lazyWithPreload(() => import('./workbench/MarkdownExtractTool')),
+  'builtin.task-filter': lazyWithPreload(() => import('./workbench/MarkdownExtractTool')),
   'builtin.jwt-inspector': lazyWithPreload(() => import('./workbench/JwtInspectorTool')),
   'builtin.uuid-mock': lazyWithPreload(() => import('./workbench/UuidMockTool'))
 }
@@ -203,10 +205,6 @@ export const StandalonePluginHost: React.FC = () => {
     dismissBootSplash(isInstantNoSplash ? 0 : 160)
     window.api.notifyPluginWindowReady(activeId, !preloadOnly)
   }, [activeId, preloadOnly])
-
-  useEffect(() => {
-    scheduleBootSplashFailsafe(3500)
-  }, [])
 
   const showToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'error' = 'info') => {

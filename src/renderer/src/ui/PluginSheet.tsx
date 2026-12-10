@@ -20,6 +20,8 @@ const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'forma
   'builtin.text-redact': 'text',
   'builtin.scratch-note': 'text',
   'builtin.text-count': 'text',
+  'builtin.link-extract': 'text',
+  'builtin.task-filter': 'text',
   'builtin.clipboard-history': 'format',
   'builtin.screenshot-pin': 'format',
   'builtin.screenshot-pin:manager': 'format',

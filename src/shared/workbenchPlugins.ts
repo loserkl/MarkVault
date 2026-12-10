@@ -13,6 +13,8 @@ export const EVERYDAY_PLUGINS = [
   { id: 'builtin.file-hash', name: '文件校验', shortName: '文件校验', description: '计算 SHA-256/MD5 并核对校验值', icon: 'hash', category: 'developer' },
   { id: 'builtin.pomodoro-focus', name: '番茄专注', shortName: '番茄专注', description: '番茄钟、倒计时、秒表与今日专注复盘', icon: 'clock', category: 'text' },
   { id: 'builtin.chinese-typography', name: '中文排版与简繁', shortName: '中文排版', description: '中英自动加空格、标点规范与简繁互转', icon: 'wand', category: 'text' },
+  { id: 'builtin.link-extract', name: '链接提取', shortName: '链接提取', description: '从文档提取网页链接，去重并保留标题', icon: 'code', category: 'text' },
+  { id: 'builtin.task-filter', name: '待办筛选', shortName: '待办筛选', description: '筛出 Markdown 待办并整理为独立清单', icon: 'table', category: 'text' },
   { id: 'builtin.jwt-inspector', name: 'JWT 令牌解析', shortName: 'JWT解析', description: 'JWT 离线解码、过期提醒与 HS256 验签', icon: 'code', category: 'developer' },
   { id: 'builtin.uuid-mock', name: '编号与批量造数', shortName: '批量造数', description: '批量生成 UUID、单号与模拟测试数据', icon: 'database', category: 'developer' }
 ] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]

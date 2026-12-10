@@ -16,8 +16,14 @@
   else if (route === '#plugin') root.dataset.plugin = 'true'
 
   const pluginId = params.get('id')
-  const instantPlugins = ['__warm-standby__', 'builtin.screenshot-pin', 'builtin.screenshot-pin:manager', 'builtin.ocr-tool']
-  const showSplash = route === '' || route === '#/' || (
+  const instantPlugins = [
+    '__warm-standby__',
+    'builtin.screenshot-pin',
+    'builtin.screenshot-pin:manager',
+    'builtin.ocr-tool',
+    'builtin.clipboard-history'
+  ]
+  const showSplash = route === '#workspace' || route === '' || route === '#/' || (
     route === '#plugin' && params.get('prewarm') !== '1' && !instantPlugins.includes(pluginId)
   )
   root.dataset.bootSplash = showSplash ? 'on' : 'off'
@@ -28,13 +34,30 @@
     return
   }
 
+  const background = params.get('background')
+  if (/^#[\da-f]{6}$/i.test(background ?? '')) root.style.setProperty('--mv-boot-bg', background)
+  const status = document.getElementById('mv-boot-sub')
   if (route === '#plugin') {
     document.getElementById('mv-boot-title').textContent = params.get('title') || '正在打开插件'
-    document.getElementById('mv-boot-sub').textContent = '正在启动独立工作台…'
+    status.textContent = '正在加载插件…'
   }
+  const retry = document.getElementById('mv-boot-retry')
+  retry.addEventListener('click', () => window.location.reload())
+  const slowLoadTimer = window.setTimeout(() => {
+    status.textContent = '加载时间比平时更长'
+    retry.hidden = false
+  }, 12_000)
   window.__mvSplashShownAt = performance.now()
   window.__mvDismissBootSplash = () => {
+    window.clearTimeout(slowLoadTimer)
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      splash.remove()
+      return
+    }
     splash.classList.add('is-leaving')
-    window.setTimeout(() => splash.remove(), 260)
+    splash.setAttribute('aria-hidden', 'true')
+    retry.disabled = true
+    splash.addEventListener('transitionend', () => splash.remove(), { once: true })
+    window.setTimeout(() => splash.remove(), 300)
   }
 })()

@@ -1,4 +1,4 @@
-import { dismissBootSplash, scheduleBootSplashFailsafe } from './utils/bootSplash'
+import { BootSplashReady } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import { lazyWithPreload } from './utils/lazyWithPreload'
 /**
@@ -89,7 +89,7 @@ import { useSyncStatus } from './hooks/useSyncStatus'
 import { runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { commitFocusedNodeViewDraft } from './components/editor/nodeViewDraft'
 import { buildFolderHierarchy } from './utils/folders'
-import { formatShortcut, LazyPresence, MenuItem, Popover, SearchField, useConfirm, useToast } from './ui'
+import { formatShortcut, LaunchLoadingOverlay, LazyPresence, MenuItem, Popover, SearchField, useConfirm, useToast } from './ui'
 
 // Lazy-load secondary screens & modals so initial startup bundle stays lean
 const WelcomeScreen = lazy(() =>
@@ -154,6 +154,7 @@ export default function App() {
   const confirm = useConfirm()
 
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null)
+  const [configError, setConfigError] = useState<Error | null>(null)
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains('dark'))
 
   // Workspace layout
@@ -177,11 +178,11 @@ export default function App() {
   viewModeRef.current = viewMode
   useEffect(() => {
     commitFocusedNodeViewDraft()
-    setViewModeState(defaultView)
+    startTransition(() => setViewModeState(defaultView))
   }, [defaultView])
   const setViewMode = useCallback((mode: EditorViewMode) => {
     commitFocusedNodeViewDraft()
-    setViewModeState(mode)
+    startTransition(() => setViewModeState(mode))
   }, [])
   const switchViewMode = useCallback((mode: EditorViewMode) => {
     if (viewModeRef.current === mode) return
@@ -340,7 +341,7 @@ export default function App() {
     refreshMetadata,
     refreshNotesList,
     patchNoteFlags,
-    patchNoteInList
+    patchNoteTitle
   } = useVault(vaultPath)
 
   const [visualCenterOpen, setVisualCenterOpen] = useState(false)
@@ -420,7 +421,7 @@ export default function App() {
   } = useNoteAutosave({
     onAfterSave: refreshVaultLists,
     onNoteSaved: (saved) => {
-      patchNoteInList(saved)
+      patchNoteTitle(saved)
       window.dispatchEvent(new Event('mv:note-saved'))
     },
     onOpenConflictCopy: handleOpenConflictCopy
@@ -678,7 +679,12 @@ export default function App() {
   }, [appConfig?.theme])
 
   useEffect(() => {
-    void window.api.getAppConfig().then(setAppConfig)
+    let live = true
+    void window.api.getAppConfig().then(
+      (config) => { if (live) setAppConfig(config) },
+      (error: unknown) => { if (live) setConfigError(new Error(`工作区加载失败：${String(error)}`)) }
+    )
+    return () => { live = false }
   }, [])
 
   const getCurrentTargetFolderId = useCallback(
@@ -3116,34 +3122,7 @@ export default function App() {
     ]
   )
 
-  const bootSplashDismissedRef = useRef(false)
-  useEffect(() => {
-    scheduleBootSplashFailsafe(4000)
-  }, [])
-
-  const isStartupHydrating = Boolean(
-    appConfig?.currentVaultPath &&
-      startupHydratedVault !== appConfig.currentVaultPath &&
-      !activeNote &&
-      startupView.current !== 'home'
-  )
-
-  useEffect(() => {
-    if (bootSplashDismissedRef.current || !appConfig || isStartupHydrating) return
-    let raf2 = 0
-    const raf1 = requestAnimationFrame(() => {
-      raf2 = requestAnimationFrame(() => {
-        if (bootSplashDismissedRef.current) return
-        bootSplashDismissedRef.current = true
-        dismissBootSplash(200)
-      })
-    })
-    return () => {
-      cancelAnimationFrame(raf1)
-      if (raf2) cancelAnimationFrame(raf2)
-    }
-  }, [appConfig, isStartupHydrating])
-
+  if (configError) throw configError
   if (!appConfig) {
     return null
   }
@@ -3182,7 +3161,8 @@ export default function App() {
 
   if (!appConfig.currentVaultPath) {
     return (
-      <Suspense fallback={<div className="h-full w-full bg-window" />}>
+      <Suspense fallback={<LaunchLoadingOverlay subtitle="正在加载欢迎页…" />}>
+        <BootSplashReady />
         <WelcomeScreen
           recentVaults={appConfig.recentVaults}
           plugins={plugins}
@@ -3354,7 +3334,7 @@ export default function App() {
           onOpenHelp={handleOpenHelp}
         />
 
-        {/* Layered Home <-> Workspace Stage: pure GPU crossfade-glide, zero unmount, zero scroll reset */}
+        {/* Keep both pages mounted so switching preserves their scroll positions. */}
         <div className="relative min-w-0 h-full flex-1 overflow-hidden bg-window">
           <div
             className="mv-stage-layer"
@@ -3363,6 +3343,7 @@ export default function App() {
             inert={!showHomeLayer}
           >
             <HomeDashboard
+              key={vaultPath}
               active={showHomeLayer}
               vaultPath={vaultPath!}
               listVisible={listVisible}
@@ -3402,7 +3383,7 @@ export default function App() {
           >
         <MarkdownEditor
           workspaceVisible={!showHomeLayer}
-          emptyView={!activeNote && isHydratingStartup ? <div className="flex-1 bg-window" /> : undefined}
+          emptyView={isHydratingStartup ? <LaunchLoadingOverlay title="正在打开笔记" subtitle="" compact /> : undefined}
           focusMode={focusMode}
           onToggleFocus={toggleFocusMode}
           syncControl={statusControls}

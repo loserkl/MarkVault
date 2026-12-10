@@ -390,7 +390,10 @@
 }
 
 .mv-note-card {
-  padding: calc(var(--mv-card-py) + 1px) 11px;
+  min-height: var(--mv-row-h);
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
   border-radius: var(--mv-radius-md);
   margin-bottom: 3px;
   border: 1px solid transparent;
@@ -409,27 +412,6 @@
   font-size: var(--mv-ui-font);
   line-height: 20px;
   font-weight: 600;
-}
-
-.mv-note-card-summary {
-  margin-top: 3px;
-  font-size: 13px;
-  line-height: 19px;
-  color: var(--mv-text-secondary);
-}
-
-.mv-note-card-meta {
-  margin-top: 4px;
-}
-
-.mv-note-card-chip {
-  max-height: 20px;
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: var(--mv-bg-subtle);
-  color: var(--mv-text-secondary);
-  font-size: 12px;
-  line-height: 17px;
 }
 
 .mv-library-list {
@@ -965,10 +947,10 @@
 .mv-document-title {
   min-height: 1.25em;
   color: var(--mv-text-primary);
-  font-size: clamp(24px, 4.4cqw, 32px);
+  font-size: clamp(23px, 4cqw, 30px);
   font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   caret-color: var(--mv-fill-accent);
   overflow-wrap: anywhere;
 }
@@ -1269,21 +1251,10 @@ textarea.mv-document-title {
   outline-offset: 2px;
 }
 
-.mv-note-card[data-mode="title"] {
-  min-height: var(--mv-row-h);
-  display: grid;
-  align-items: center;
-  padding-block: 0;
-}
-
-.mv-note-card[data-mode="compact"] {
-  min-height: var(--mv-row-h);
-  padding-block: calc(var(--mv-card-py) / 2);
-}
-
 .mv-note-row-actions {
   position: absolute;
-  top: calc(var(--mv-card-py) - 2px);
+  top: 50%;
+  transform: translateY(-50%);
   right: 7px;
   display: flex;
   align-items: center;
@@ -1299,18 +1270,10 @@ textarea.mv-document-title {
   transition: opacity var(--mv-dur-fast) var(--mv-ease-out);
 }
 
-.mv-note-card[data-mode="title"] .mv-note-row-actions {
-  top: 50%;
-  transform: translateY(-50%);
-}
-
-
 .mv-note-card:is(:hover, :focus-within) .mv-note-row-actions {
   opacity: 1;
   pointer-events: auto;
 }
-
-.mv-note-card:is(:hover, :focus-within) .mv-note-card-time { opacity: 0; }
 
 .mv-batch-bar {
   position: relative;

@@ -26,6 +26,7 @@ import type {
   Tag
 } from '@shared/types'
 import { usePref } from '../utils/prefs'
+import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
 import {
@@ -40,6 +41,7 @@ import {
   Sheet,
   DropdownSelect,
   IconButton,
+  LaunchLoadingOverlay,
   LazyPresence,
   SatinDrawer
 } from '../ui'
@@ -415,17 +417,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const isRichMode = viewMode === 'edit'
   const prevViewModeRef = useRef<EditorViewMode>(viewMode)
   const docTransitionKey = note ? `${note.id}:${viewMode}` : ''
-  const prevDocTransitionRef = useRef(docTransitionKey)
-  const docAnimParityRef = useRef<'a' | 'b' | undefined>(undefined)
-  if (docTransitionKey && prevDocTransitionRef.current !== docTransitionKey) {
-    if (prevDocTransitionRef.current) {
-      docAnimParityRef.current = docAnimParityRef.current === 'a' ? 'b' : 'a'
-    }
-    prevDocTransitionRef.current = docTransitionKey
-  } else if (!docTransitionKey) {
-    prevDocTransitionRef.current = ''
-    docAnimParityRef.current = undefined
-  }
+  const committedDoc = useRef<{ key: string; animation?: 'a' | 'b' }>({ key: '' })
+  const previousDoc = committedDoc.current
+  const docAnimation = !docTransitionKey || !previousDoc.key
+    ? undefined
+    : previousDoc.key === docTransitionKey
+      ? previousDoc.animation
+      : previousDoc.animation === 'a' ? 'b' : 'a'
+  useLayoutEffect(() => {
+    committedDoc.current = { key: docTransitionKey, animation: docAnimation }
+  }, [docTransitionKey, docAnimation])
 
   const captureCurrentScrollRatio = useCallback(() => {
     let ratio = 0
@@ -1246,7 +1247,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onMoveNotePicker={onMoveNotePicker} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
-              <Suspense fallback={<div className="h-full bg-window" />}>
+              <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" compact />}>
                 <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
@@ -1333,6 +1334,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     }
     return (
       <main className={`${documentShellClass} flex flex-col mv-ambient-hero`}>
+        <BootSplashReady ready={workspaceVisible} />
         {tabsBar}
         <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <div className="flex-1 min-w-0 h-full flex flex-col">
@@ -1402,6 +1404,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   if (isLockedRedacted) {
     return (
       <main className={`${documentShellClass} flex flex-col`}>
+        <BootSplashReady ready={workspaceVisible} />
         {tabsBar}
         <LockedNoteView
           noteId={note.id}
@@ -1421,7 +1424,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   ) : null
 
   const documentHeading = (
-    <div className="mv-doc-heading-stage shrink-0" data-doc-anim={docAnimParityRef.current}>
+    <div className="mv-doc-heading-stage shrink-0" data-doc-anim={docAnimation}>
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
         <NoteTitleInput
           noteId={note.id}
@@ -1684,13 +1687,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
           {/* Editor Canvas */}
           <div
-            data-doc-anim={docAnimParityRef.current}
+            data-doc-anim={docAnimation}
             onScrollCapture={handleCanvasScrollCapture}
             className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
-            {viewMode === 'edit' && (
-              <Suspense fallback={<div className="flex-1 bg-window" />}>
+            <Suspense fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" compact />}>
+              <BootSplashReady ready={workspaceVisible} />
+              {viewMode === 'edit' && (
                 <RichMarkdownEditor
                   ref={handleRichRef}
                   note={note}
@@ -1721,11 +1725,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}
                 />
-              </Suspense>
-            )}
+              )}
 
-            {viewMode === 'split' && (
-              <Suspense fallback={<div className="flex-1 basis-1/2 bg-window border-r border-separator" />}>
+              {viewMode === 'split' && (
                 <SplitCodeEditor
                   ref={splitRef}
                   note={note}
@@ -1744,17 +1746,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}
                 />
-              </Suspense>
-            )}
+              )}
 
-            {viewMode !== 'edit' && (
-              <Suspense
-                fallback={
-                  <div
-                    className={`h-full flex-1 ${viewMode === 'split' ? 'basis-1/2 bg-list' : 'bg-window'}`}
-                  />
-                }
-              >
+              {viewMode !== 'edit' && (
                 <PreviewPane
                   ref={previewPaneRef}
                   note={note}
@@ -1770,8 +1764,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onOpenTableModal={openTableModal}
                   onHeadingsChange={handlePreviewHeadingsChange}
                 />
-              </Suspense>
-            )}
+              )}
+            </Suspense>
           </div>
         </div>
 

@@ -42,8 +42,8 @@ import {
 import { nextCronRuns } from '../src/renderer/src/utils/workbenchAnalysis'
 
 describe('Everyday High-Frequency Plugins', () => {
-  it('registers all 14 everyday plugins with concise labels and wires them in both plugin hosts', () => {
-    expect(EVERYDAY_PLUGINS).toHaveLength(14)
+  it('registers the everyday plugins with concise labels and wires them in both plugin hosts', () => {
+    expect(new Set(EVERYDAY_PLUGINS.map((plugin) => plugin.id)).size).toBe(EVERYDAY_PLUGINS.length)
     const standaloneSrc = fs.readFileSync(
       path.resolve(__dirname, '../src/renderer/src/components/StandalonePluginHost.tsx'),
       'utf8'

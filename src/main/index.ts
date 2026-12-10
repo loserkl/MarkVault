@@ -1176,7 +1176,8 @@ function createStandalonePluginEntry(
   const params = new URLSearchParams({
     id: pluginId,
     title: label,
-    theme: configuredTheme
+    theme: configuredTheme,
+    background: workspaceBackgroundColor(configuredTheme)
   })
   if (prewarming) params.set('prewarm', '1')
   target.hash = `plugin?${params}`
@@ -3545,7 +3546,8 @@ function createWindow(): void {
 
   const devUrl = !app.isPackaged && process.env.ELECTRON_RENDERER_URL
   rendererEntryUrl = new URL(devUrl || pathToFileURL(path.join(__dirname, '../renderer/index.html'))).href
-  const workspaceParams = new URLSearchParams({ theme: configStore.getAppConfig().theme })
+  const theme = configStore.getAppConfig().theme
+  const workspaceParams = new URLSearchParams({ theme, background: workspaceBackgroundColor(theme) })
   if (isProcessResume) workspaceParams.set('resume', '1')
   void mainWindow.loadURL(`${getRendererEntryBaseUrl()}#workspace?${workspaceParams.toString()}`)
 }

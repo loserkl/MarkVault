@@ -37,10 +37,7 @@ import type {
   NoteSummary,
 } from '@shared/types'
 import type { NoteSortBy } from '../hooks/useVault'
-import { formatRelativeTime } from '../utils/format'
-import { usePref } from '../utils/prefs'
 import { shortcut } from '../data/shortcuts'
-import { resolveTagColor } from '../utils/tagColor'
 import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
@@ -56,7 +53,6 @@ import {
   PortalMenu,
   Popover,
   Skeleton,
-  TagPill,
   useDelayedLoading,
   useToast,
   useConfirm
@@ -125,8 +121,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   }) => {
     const confirm = useConfirm()
     const toast = useToast()
-    const showSkeleton = useDelayedLoading(notesLoading)
-    const [listMode, setListMode] = usePref('listMode')
+    const showSkeleton = useDelayedLoading(notesLoading && !loadedSelection)
     const [multiSelection, setMultiSelection] = useState(multi.clear)
     const [batchBusy, setBatchBusy] = useState(false)
     const batchLock = useRef(false)
@@ -273,21 +268,16 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const {
       childrenByParent,
       notesByFolder,
-      folderNameById,
       subtreeNoteCounts,
       visibleOrderedNotes,
       visibleTreeItems
     } = useMemo(() => {
-      const nameMap = new Map<string, string>()
-      for (const f of folders) nameMap.set(f.id, f.name)
-
       if (!isTreeView) {
         const ordered: NoteSummary[] = []
         for (const group of groupedNotes) ordered.push(...group.notes)
         return {
           childrenByParent: new Map<string | null, Folder[]>(),
           notesByFolder: new Map<string | null, NoteSummary[]>(),
-          folderNameById: nameMap,
           subtreeNoteCounts: new Map<string, number>(),
           visibleOrderedNotes: ordered,
           visibleTreeItems: [] as ReturnType<typeof buildVisibleTreeItems>
@@ -348,7 +338,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       return {
         childrenByParent: childMap,
         notesByFolder: noteMap,
-        folderNameById: nameMap,
         subtreeNoteCounts: counts,
         visibleOrderedNotes: ordered,
         visibleTreeItems: treeItems
@@ -614,7 +603,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       }
     }
 
-    // Crisp Notion / Craft single-row note item inside unified Directory Tree
+    const startNoteDrag = (event: React.DragEvent, noteId: string) => {
+      event.dataTransfer.setData('application/x-markvault-note', noteId)
+      event.dataTransfer.effectAllowed = 'move'
+      if (selectedRows.length < 2 || !multiSelection.ids.has(noteId)) return
+      const image = document.createElement('div')
+      image.className = 'mv-drag-count'
+      image.textContent = `${selectedRows.length} 篇笔记`
+      document.body.append(image)
+      event.dataTransfer.setDragImage(image, 20, 16)
+      requestAnimationFrame(() => image.remove())
+    }
+
     const renderTreeNoteRow = (note: NoteSummary) => {
       const isSelected = note.id === selectedNoteId
       return (
@@ -629,11 +629,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           data-multi-selected={multiSelection.ids.has(note.id) || undefined}
           title={note.title || '无标题笔记'}
           draggable={!isTrashView}
-          onDragStart={(e) => {
-            e.dataTransfer.setData('application/x-markvault-note', note.id)
-            e.dataTransfer.effectAllowed = 'move'
-            if (selectedRows.length > 1 && multiSelection.ids.has(note.id)) { const image = document.createElement('div'); image.className = 'mv-drag-count'; image.textContent = `${selectedRows.length} 篇笔记`; document.body.append(image); e.dataTransfer.setDragImage(image, 20, 16); requestAnimationFrame(() => image.remove()) }
-          }}
+          onDragStart={(event) => startNoteDrag(event, note.id)}
           onClick={(event) => selectRow(event, note.id)}
           onDoubleClick={() => onFocusEditor()}
           onContextMenu={(e) => {
@@ -1027,15 +1023,14 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               else if (event.clientY > bounds.bottom - 40) event.currentTarget.scrollTop += 12
             }}
             onKeyDown={handleListKeyDown}
-            className={`mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none transition-opacity duration-150 ${
-              isScopePending ? 'opacity-65' : 'opacity-100'
-            }`}
+            aria-busy={notesLoading}
+            className="mv-thin-scroll mv-library-list flex-1 min-h-0 overflow-y-auto px-2 pb-3 focus:outline-none"
           >
             {showSkeleton ? (
               <div className="space-y-2 px-2 pt-2" aria-label="正在加载笔记" aria-busy="true">
-                {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-12" />)}
+                {Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="h-[var(--mv-row-h)]" />)}
               </div>
-            ) : notesLoading && !notes.length ? null : isTreeView ? (
+            ) : notesLoading && !loadedSelection ? null : isTreeView ? (
               rootFolders.length === 0 &&
               rootNotes.length === 0 &&
               creatingParentId === undefined ? (
@@ -1176,25 +1171,19 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                     {group.label && <h3 className="mv-note-group-heading">{group.id === 'pinned' && <Pin className="w-3 h-3 text-accent" />} {group.label}</h3>}
                     {group.notes.map(note => {
                       const isSelected = note.id === selectedNoteId
-                      const folderName = note.folderId ? folderNameById.get(note.folderId) : null
-                      const hasSummary = Boolean(note.summary && note.summary.trim())
 
                       return (
-                        <div key={note.id} className="mv-note-item" data-mode={listMode}>
+                        <div key={note.id} className="mv-note-item">
                           <div
                             id={`mv-note-option-${note.id}`}
-          role="option"
-          aria-selected={isSelected || multiSelection.ids.has(note.id)}
-          data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
-          data-note-id={note.id}
+                            role="option"
+                            aria-selected={isSelected || multiSelection.ids.has(note.id)}
+                            data-kb-cursor={(!keyboardFolderId && (keyboardNoteId ?? selectedNoteId) === note.id) || undefined}
+                            data-note-id={note.id}
                             data-selected={isSelected || multiSelection.ids.has(note.id)}
                             data-multi-selected={multiSelection.ids.has(note.id) || undefined}
                             draggable={!isTrashView}
-                            onDragStart={(e) => {
-                              e.dataTransfer.setData('application/x-markvault-note', note.id)
-                              e.dataTransfer.effectAllowed = 'move'
-            if (selectedRows.length > 1 && multiSelection.ids.has(note.id)) { const image = document.createElement('div'); image.className = 'mv-drag-count'; image.textContent = `${selectedRows.length} 篇笔记`; document.body.append(image); e.dataTransfer.setDragImage(image, 20, 16); requestAnimationFrame(() => image.remove()) }
-                            }}
+                            onDragStart={(event) => startNoteDrag(event, note.id)}
                             onClick={(event) => selectRow(event, note.id)}
                             onDoubleClick={() => onFocusEditor()}
                             onContextMenu={(e) => {
@@ -1202,9 +1191,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                               setCtxMenu({ note, x: e.clientX, y: e.clientY })
                             }}
                             className="mv-sidebar-note mv-note-card relative cursor-pointer select-none"
-                            data-mode={listMode}
+                            title={note.title || '无标题笔记'}
                           >
-                            <div className="flex items-center gap-1.5 min-w-0">
+                            <div className="flex flex-1 items-center gap-1.5 min-w-0">
                               {note.isPinned && (
                                 <Pin
                                   className="w-3 h-3 text-accent shrink-0 fill-current"
@@ -1232,9 +1221,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                   strokeWidth={1.75}
                                 />
                               )}
-                              <span className="mv-note-card-time shrink-0 tabular-nums text-caption text-tertiary">
-                                {isTrashView ? `${formatRelativeTime(note.deletedAt)}删除` : formatRelativeTime(sortBy === 'created_at' ? note.createdAt : note.updatedAt)}
-                              </span>
                             </div>
 
                             <div className="mv-note-row-actions" onClick={(event) => event.stopPropagation()}>
@@ -1251,31 +1237,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                                 </>
                               )}
                             </div>
-                            {listMode === 'compact' && (note.isLocked || hasSummary || folderName || note.tags.length > 0) && (
-                              <div className="mt-1 flex min-w-0 items-center gap-1.5 text-caption text-tertiary">
-                                <span className="min-w-0 flex-1 truncate">{note.isLocked ? '内容已锁定' : note.summary || folderName}</span>
-                                {note.tags.slice(0, 3).map((tag) => <span key={tag.id} className="mv-tag-dot" aria-label={tag.name} style={{ background: resolveTagColor(tag) }} />)}
-                              </div>
-                            )}
-                            {listMode === 'card' && (note.isLocked || hasSummary) && (
-                              <p className="mv-note-card-summary truncate">
-                                {note.isLocked ? '内容已锁定' : note.summary}
-                              </p>
-                            )}
-
-                            {listMode === 'card' && (folderName || note.tags.length > 0) && (
-                              <div className="mv-note-card-meta flex items-center gap-1.5 overflow-hidden text-caption">
-                                {folderName && (
-                                  <span className="mv-note-card-chip inline-flex items-center gap-1 truncate max-w-[112px]">
-                                    <FolderIcon className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                                    <span className="truncate">{folderName}</span>
-                                  </span>
-                                )}
-                                {note.tags.slice(0, 2).map((t) => (
-                                  <TagPill key={t.id} tag={t} />
-                                ))}
-                              </div>
-                            )}
                           </div>
 
                         </div>
@@ -1352,11 +1313,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           onClose={() => setSortMenuOpen(false)}
         >
           <MenuItem icon={<Crosshair className="w-4 h-4" />} label="定位当前笔记" disabled={!selectedNoteId} onSelect={locateActiveNote} />
-          <MenuSeparator />
-          <MenuSection title="列表显示" />
-          {([{ id: 'card', label: '卡片' }, { id: 'compact', label: '紧凑' }, { id: 'title', label: '仅标题' }] as const).map(({ id, label }) => (
-            <MenuItem key={id} label={label} checked={listMode === id} onSelect={() => setListMode(id)} />
-          ))}
           <MenuSeparator />
           <MenuSection title="排序方式（再点切换升降序）" />
           {(['updated_at', 'created_at', 'title'] as const).map((key) => {

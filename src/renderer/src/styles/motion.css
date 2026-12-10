@@ -261,19 +261,19 @@
 }
 
 @keyframes mv-doc-fade-a {
-  from { opacity: 0.38; }
+  from { opacity: 0.88; }
   to { opacity: 1; }
 }
 
 @keyframes mv-doc-fade-b {
-  from { opacity: 0.38; }
+  from { opacity: 0.88; }
   to { opacity: 1; }
 }
 
 @keyframes mv-heading-glide-a {
   from {
-    opacity: 0.35;
-    translate: 0 3px;
+    opacity: 0.88;
+    translate: 0 2px;
   }
   to {
     opacity: 1;
@@ -283,8 +283,8 @@
 
 @keyframes mv-heading-glide-b {
   from {
-    opacity: 0.35;
-    translate: 0 3px;
+    opacity: 0.88;
+    translate: 0 2px;
   }
   to {
     opacity: 1;
@@ -419,7 +419,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   animation: mv-doc-fade-b 140ms var(--mv-ease-out);
 }
 
-/* Layered Home <-> Workspace Stage (100% GPU crossfade + micro-scale, preserves Chromium scrollTop!) */
+/* Keep the outgoing page painted under the incoming page's fade. */
 .mv-stage-layer {
   position: absolute;
   inset: 0;
@@ -427,30 +427,21 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  transition:
-    opacity 200ms var(--mv-ease-out),
-    transform 250ms var(--mv-ease-apple),
-    visibility 0s linear 210ms;
+  --mv-stage-duration: 180ms;
 }
 
 .mv-stage-layer[data-active='true'] {
-  opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
   visibility: visible;
   pointer-events: auto;
   z-index: 2;
-  transition:
-    opacity 220ms var(--mv-ease-out),
-    transform 260ms var(--mv-ease-apple),
-    visibility 0s linear 0s;
+  animation: mv-fade-in var(--mv-stage-duration) var(--mv-ease-out);
 }
 
 .mv-stage-layer[data-active='false'] {
-  opacity: 0;
-  transform: translate3d(0, 5px, 0) scale(0.994);
   visibility: hidden;
   pointer-events: none;
   z-index: 1;
+  transition: visibility 0s linear var(--mv-stage-duration);
 }
 
 /* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift) */
@@ -704,6 +695,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   .mv-launch-halo,
   .mv-launch-badge,
   .mv-tree-branch-in,
+  .mv-stage-layer[data-active='true'],
   .mv-doc-canvas[data-doc-anim],
   .mv-doc-heading-stage[data-doc-anim],
   .mv-scope-stage[data-scope-anim],
@@ -725,10 +717,6 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   .mv-sheet-maximizable,
   .mv-seg-thumb {
     transition: none !important;
-  }
-
-  .mv-stage-layer[data-active='false'] {
-    transform: none !important;
   }
 
   .mv-satin-card:hover,

@@ -28,6 +28,7 @@ const AmountTaxTool = React.lazy(() => import('./AmountTaxTool'))
 const FileHashTool = React.lazy(() => import('./FileHashTool'))
 const PomodoroFocusTool = React.lazy(() => import('./PomodoroFocusTool'))
 const ChineseTypographyTool = React.lazy(() => import('./ChineseTypographyTool'))
+const MarkdownExtractTool = React.lazy(() => import('./MarkdownExtractTool'))
 const JwtInspectorTool = React.lazy(() => import('./JwtInspectorTool'))
 const UuidMockTool = React.lazy(() => import('./UuidMockTool'))
 
@@ -86,6 +87,9 @@ export default function DataWorkbenchTools(props: WorkbenchToolProps) {
         return <PomodoroFocusTool {...props} />
       case 'builtin.chinese-typography':
         return <ChineseTypographyTool {...props} />
+      case 'builtin.link-extract':
+      case 'builtin.task-filter':
+        return <MarkdownExtractTool {...props} />
       case 'builtin.jwt-inspector':
         return <JwtInspectorTool {...props} />
       case 'builtin.uuid-mock':
