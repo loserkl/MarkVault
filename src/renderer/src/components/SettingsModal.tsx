@@ -46,6 +46,7 @@ import type {
   VaultStats
 } from '@shared/types'
 import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
+import { THEME_MODES, THEME_PALETTES } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { MemoryMonitorCard } from './MemoryMonitorCard'
 import { ShortcutList } from './ShortcutSheet'
@@ -794,90 +795,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <>
               <SettingsGroup title="界面主题">
                   <div role="group" aria-label="界面主题" className="mv-theme-options grid gap-2 p-4">
-                    {([
-                      { id: 'system', label: '跟随系统' },
-                      { id: 'light', label: '浅色' },
-                      { id: 'dark', label: '深色' },
-                      { id: 'monochrome', label: '纯黑白' }
-                    ] satisfies { id: ThemeMode; label: string }[]).map((opt) => {
-                      const active = appConfig.theme === opt.id
+                    {THEME_MODES.map((theme) => {
+                      const active = appConfig.theme === theme
+                      const label = theme === 'system' ? '跟随系统' : THEME_PALETTES[theme].label
                       return (
-                        <button data-composite-row
-                          key={opt.id}
+                        <button
+                          key={theme}
                           type="button"
+                          data-composite-row
                           aria-pressed={active}
-                          onClick={() => void handleThemeChange(opt.id)}
-                          className={`mv-keyboard-focus min-w-0 text-left p-2 rounded-lg border transition-colors duration-[var(--mv-dur-fast)] ${
+                          onClick={() => void handleThemeChange(theme)}
+                          className={`mv-keyboard-focus min-w-0 rounded-lg border p-2 text-left transition-colors duration-[var(--mv-dur-fast)] ${
                             active
                               ? 'border-accent bg-accent-soft shadow-xs'
                               : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
                           }`}
                         >
-                          <div aria-hidden="true" className="h-12 rounded-md overflow-hidden border border-separator-strong/80 flex mb-2">
-                            {opt.id === 'system' ? (
-                              <>
-                                <div className="w-1/2 h-full bg-preview-light-sidebar p-1.5 flex flex-col gap-1">
-                                  <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
-                                  </div>
-                                  <div className="h-1.5 w-3/4 rounded-xs bg-preview-light-text/20" />
-                                  <div className="h-1.5 w-1/2 rounded-xs bg-preview-light-accent/60" />
-                                </div>
-                                <div className="w-1/2 h-full bg-preview-dark-window p-1.5 flex flex-col gap-1">
-                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/30 mt-2" />
-                                  <div className="h-1.5 w-2/3 rounded-xs bg-preview-dark-accent/80" />
-                                  <div className="h-1.5 w-1/2 rounded-xs bg-preview-dark-text/20" />
-                                </div>
-                              </>
-                            ) : opt.id === 'light' ? (
-                              <>
-                                <div className="w-1/3 h-full bg-preview-light-sidebar border-r border-black/[0.06] p-1.5 space-y-1">
-                                  <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
-                                  </div>
-                                  <div className="h-1.5 w-full rounded-xs bg-preview-light-accent/70" />
-                                  <div className="h-1.5 w-4/5 rounded-xs bg-black/15" />
-                                </div>
-                                <div className="flex-1 h-full bg-white p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-xs bg-preview-light-text/75" />
-                                  <div className="h-1.5 w-full rounded-xs bg-black/10" />
-                                  <div className="h-1.5 w-4/5 rounded-xs bg-black/10" />
-                                </div>
-                              </>
-                            ) : opt.id === 'monochrome' ? (
-                              <div className="flex h-full w-full bg-black">
-                                <div className="w-1/3 border-r border-white/30 p-1.5 space-y-1">
-                                  <div className="h-1.5 w-1.5 rounded-sm bg-white" />
-                                  <div className="h-1 w-full rounded-xs bg-white" />
-                                  <div className="h-1 w-3/4 rounded-xs bg-white/60" />
-                                </div>
-                                <div className="flex-1 p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-xs bg-white" />
-                                  <div className="h-1 w-full rounded-xs bg-white/50" />
-                                  <div className="h-1 w-4/5 rounded-xs bg-white/50" />
-                                </div>
-                              </div>
-                            ) : (
-                              <>
-                                <div className="w-1/3 h-full bg-preview-dark-sidebar border-r border-white/[0.1] p-1.5 space-y-1">
-                                  <div className="flex gap-0.5">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-red" />
-                                    <span className="w-1.5 h-1.5 rounded-full bg-preview-yellow" />
-                                  </div>
-                                  <div className="h-1.5 w-full rounded-xs bg-preview-dark-accent/80" />
-                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/25" />
-                                </div>
-                                <div className="flex-1 h-full bg-preview-dark-window p-2 space-y-1.5">
-                                  <div className="h-2 w-2/3 rounded-xs bg-preview-dark-text/80" />
-                                  <div className="h-1.5 w-full rounded-xs bg-preview-dark-text/25" />
-                                  <div className="h-1.5 w-4/5 rounded-xs bg-preview-dark-text/15" />
-                                </div>
-                              </>
-                            )}
-                          </div>
-                          <div className="text-footnote font-medium text-primary">{opt.label}</div>
+                          <ThemePreview theme={theme} />
+                          <span className="text-footnote font-medium text-primary">{label}</span>
                         </button>
                       )
                     })}
@@ -1825,6 +1760,32 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       </div>
     </Sheet>
+  )
+}
+
+function ThemePreview({ theme }: { theme: ThemeMode }) {
+  const palettes = theme === 'system' ? [THEME_PALETTES.light, THEME_PALETTES.dark] : [THEME_PALETTES[theme]]
+  return (
+    <div aria-hidden="true" className="mb-2 flex h-12 overflow-hidden rounded-md border border-separator-strong">
+      {palettes.map((palette) => (
+        <div
+          key={palette.label}
+          className="flex min-w-0 flex-1"
+          style={{ backgroundColor: palette.window, color: palette.text }}
+        >
+          <div className="w-1/3 space-y-1 p-1.5" style={{ backgroundColor: palette.sidebar }}>
+            <div className="h-1 w-1 rounded-full" style={{ backgroundColor: palette.accent }} />
+            <div className="h-1 w-full rounded-xs bg-current opacity-30" />
+            <div className="h-1 w-3/4 rounded-xs" style={{ backgroundColor: palette.accent }} />
+          </div>
+          <div className="flex-1 space-y-1.5 p-2">
+            <div className="h-1.5 w-2/3 rounded-xs bg-current opacity-90" />
+            <div className="h-1 w-full rounded-xs bg-current opacity-40" />
+            <div className="h-1 w-4/5 rounded-xs bg-current opacity-25" />
+          </div>
+        </div>
+      ))}
+    </div>
   )
 }
 

@@ -7,6 +7,7 @@ electronLanguages:
 directories:
   buildResources: build
   output: dist
+afterSign: scripts/after-sign-mac.cjs
 asarUnpack:
   - node_modules/better-sqlite3/**
 mac:

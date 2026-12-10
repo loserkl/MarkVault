@@ -124,7 +124,9 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
       statusBar={
         <span>
           {input
-            ? `共优化 ${result.stats.totalChanges} 处（空格 ${result.stats.spacingFixes} · 标点 ${result.stats.punctuationFixes} · 空行 ${result.stats.whitespaceFixes} · 简繁 ${result.stats.convertedChars}）`
+            ? result.truncated
+              ? `输入超出 50 万字上限，已安全截取前 50 万字并优化 ${result.stats.totalChanges} 处`
+              : `共优化 ${result.stats.totalChanges} 处（空格 ${result.stats.spacingFixes} · 标点 ${result.stats.punctuationFixes} · 空行 ${result.stats.whitespaceFixes} · 简繁 ${result.stats.convertedChars}）`
             : '粘贴文章、周报或 Markdown 内容，右侧实时生成规范排版 · Cmd/Ctrl+Enter 快速复制'}
         </span>
       }

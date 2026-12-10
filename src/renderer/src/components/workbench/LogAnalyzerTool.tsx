@@ -754,7 +754,7 @@ export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
                               : 'border-transparent hover:bg-hover/40'
                       } ${row.isContext ? 'opacity-60' : ''}`}
                     >
-                      <span className="w-11 shrink-0 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                      <span className="w-11 shrink-0 text-right text-caption text-tertiary select-none tabular-nums">
                         {row.number}
                       </span>
                       <span

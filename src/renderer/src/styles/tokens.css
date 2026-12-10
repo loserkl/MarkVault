@@ -1,13 +1,4 @@
 :root {
-  --mv-preview-light-sidebar: #f5f5f7;
-  --mv-preview-red: #ff5f57;
-  --mv-preview-yellow: #febc2e;
-  --mv-preview-light-text: #18181b;
-  --mv-preview-light-accent: #18181b;
-  --mv-preview-dark-window: #1c1c1f;
-  --mv-preview-dark-text: #f4f4f5;
-  --mv-preview-dark-accent: #e4e4e7;
-  --mv-preview-dark-sidebar: #161618;
   --mv-focus-ring: color-mix(in srgb, var(--mv-fill-accent) 42%, transparent);
   --mv-hairline: rgba(0, 0, 0, 0.055);
   --mv-highlight-bg: #fff2b2;
@@ -196,8 +187,8 @@
 
   /* Pure Neutral Snow & Silver Typography */
   --mv-text-primary: #f4f4f5;
-  --mv-text-secondary: #a1a1aa;
-  --mv-text-tertiary: #71717a;
+  --mv-text-secondary: #c1c1ca;
+  --mv-text-tertiary: #a7a7b1;
   --mv-text-on-accent: #0f1115;
 
   /* Razor-Fine Hairlines & Subtle Dark Elevation */
@@ -214,16 +205,16 @@
   --mv-cm-text: #f4f4f5;
   --mv-cm-heading: #ffffff;
   --mv-cm-emphasis: #d4d4d8;
-  --mv-cm-muted: #8e8e93;
+  --mv-cm-muted: var(--mv-text-tertiary);
   --mv-cm-code: #f48fb1;
   --mv-cm-code-bg: rgba(255, 255, 255, 0.08);
-  --mv-cm-punct: #71717a;
+  --mv-cm-punct: var(--mv-text-tertiary);
 
   /* Recessed Obsidian Code Card */
   --mv-code-card-bg: #141417;
   --mv-code-card-header-bg: #1b1b1f;
   --mv-code-card-gutter-bg: #161619;
-  --mv-code-card-gutter-text: #71717a;
+  --mv-code-card-gutter-text: var(--mv-text-tertiary);
   --mv-code-card-border: rgba(255, 255, 255, 0.08);
   --mv-code-card-text: #e4e4e7;
   --mv-code-card-shadow: 0 2px 10px -2px rgba(0, 0, 0, 0.30);
@@ -231,7 +222,7 @@
   /* Crisp Syntax Highlighting (Dark) */
   --mv-hljs-keyword: #ff857b;
   --mv-hljs-string: #9ee493;
-  --mv-hljs-comment: #7c8594;
+  --mv-hljs-comment: #a4adbc;
   --mv-hljs-number: #7cc4ff;
   --mv-hljs-title: #d6b4ff;
   --mv-hljs-attr: #86efac;
@@ -241,6 +232,112 @@
   --mv-hljs-property: #7dd3fc;
   --mv-hljs-punctuation: #a1a1aa;
   --mv-hljs-meta: #c4b5fd;
+}
+
+:root:is([data-theme="paper"], [data-theme="mist"], [data-theme="midnight"], [data-theme="pine"]) {
+  --mv-cm-text: var(--mv-text-primary);
+  --mv-cm-heading: var(--mv-text-primary);
+  --mv-cm-emphasis: var(--mv-text-secondary);
+  --mv-cm-muted: var(--mv-text-tertiary);
+  --mv-cm-punct: var(--mv-text-tertiary);
+  --mv-code-card-text: var(--mv-text-primary);
+  --mv-code-card-gutter-text: var(--mv-text-tertiary);
+  --mv-hljs-comment: var(--mv-text-tertiary);
+}
+
+:root:is([data-theme="paper"], [data-theme="mist"]) {
+  --mv-fill-danger: #b42318;
+  --mv-fill-danger-hover: #912018;
+  --mv-fill-warning: #914008;
+  --mv-fill-success: #146637;
+}
+
+:root[data-theme="paper"] {
+  --mv-bg-shell: #efe3d1;
+  --mv-bg-window: #fff8ed;
+  --mv-bg-sidebar: #f3e7d5;
+  --mv-bg-list: #f8eee0;
+  --mv-bg-elevated: #fffbf4;
+  --mv-bg-chrome: #f4e8d7;
+  --mv-bg-popover: #fffaf1;
+  --mv-bg-home: #f8eddd;
+  --mv-bg-hud: #392b20;
+  --mv-text-primary: #30251c;
+  --mv-text-secondary: #504236;
+  --mv-text-tertiary: #605344;
+  --mv-fill-ice: #86501f;
+  --mv-fill-accent-hover: #6d3e15;
+  --mv-btn-ink: #6b431f;
+  --mv-btn-ink-hover: #533416;
+  --mv-code-card-bg: #fbf1e4;
+  --mv-code-card-header-bg: #f4e8d7;
+  --mv-code-card-gutter-bg: #f3e7d5;
+}
+
+:root[data-theme="mist"] {
+  --mv-bg-shell: #e5eef8;
+  --mv-bg-window: #f5faff;
+  --mv-bg-sidebar: #eaf2fa;
+  --mv-bg-list: #eff6fd;
+  --mv-bg-elevated: #f8fbff;
+  --mv-bg-chrome: #e9f1f9;
+  --mv-bg-popover: #f8fbff;
+  --mv-bg-home: #edf4fb;
+  --mv-bg-hud: #22374e;
+  --mv-text-primary: #1a2e43;
+  --mv-text-secondary: #3f536a;
+  --mv-text-tertiary: #52647a;
+  --mv-fill-ice: #215b96;
+  --mv-fill-accent-hover: #174674;
+  --mv-btn-ink: #264f78;
+  --mv-btn-ink-hover: #1b3d60;
+  --mv-code-card-bg: #eff6fd;
+  --mv-code-card-header-bg: #e8f0f9;
+  --mv-code-card-gutter-bg: #eaf2fa;
+}
+
+:root[data-theme="midnight"] {
+  --mv-bg-shell: #0c1424;
+  --mv-bg-window: #141e31;
+  --mv-bg-sidebar: #111a2c;
+  --mv-bg-list: #162238;
+  --mv-bg-elevated: #1d2a43;
+  --mv-bg-chrome: #121c2e;
+  --mv-bg-popover: #202e48;
+  --mv-bg-home: #0f192c;
+  --mv-bg-hud: #202d46;
+  --mv-text-primary: #edf4ff;
+  --mv-text-secondary: #c2d0e9;
+  --mv-text-tertiary: #a6b6d1;
+  --mv-fill-ice: #8ab7ff;
+  --mv-fill-accent-hover: #a9cbff;
+  --mv-btn-ink: #b1cbfb;
+  --mv-btn-ink-hover: #c6dafe;
+  --mv-code-card-bg: #10192b;
+  --mv-code-card-header-bg: #18243a;
+  --mv-code-card-gutter-bg: #121d30;
+}
+
+:root[data-theme="pine"] {
+  --mv-bg-shell: #0d1813;
+  --mv-bg-window: #15251f;
+  --mv-bg-sidebar: #102019;
+  --mv-bg-list: #172a22;
+  --mv-bg-elevated: #1c3027;
+  --mv-bg-chrome: #13241d;
+  --mv-bg-popover: #20352b;
+  --mv-bg-home: #102119;
+  --mv-bg-hud: #253930;
+  --mv-text-primary: #edf6f0;
+  --mv-text-secondary: #bfd3c5;
+  --mv-text-tertiary: #a8bdae;
+  --mv-fill-ice: #86d6ad;
+  --mv-fill-accent-hover: #a1e4c4;
+  --mv-btn-ink: #a4dec0;
+  --mv-btn-ink-hover: #baeacf;
+  --mv-code-card-bg: #112019;
+  --mv-code-card-header-bg: #1a2c23;
+  --mv-code-card-gutter-bg: #14251d;
 }
 
 :root[data-accent="indigo"] {
@@ -341,8 +438,8 @@
   --mv-bg-subtle: rgb(255 255 255 / 8%);
   --mv-bg-subtle-hover: rgb(255 255 255 / 14%);
   --mv-text-primary: #fff;
-  --mv-text-secondary: #dedede;
-  --mv-text-tertiary: #a6a6a6;
+  --mv-text-secondary: #e2e2e2;
+  --mv-text-tertiary: #b4b4b4;
   --mv-text-hud: #fff;
   --mv-text-on-accent: #000;
   --mv-text-on-ink: #000;
@@ -382,20 +479,20 @@
   --mv-cm-text: #fff;
   --mv-cm-heading: #fff;
   --mv-cm-emphasis: #dedede;
-  --mv-cm-muted: #a6a6a6;
+  --mv-cm-muted: var(--mv-text-tertiary);
   --mv-cm-code: #e0e0e0;
   --mv-cm-code-bg: #1c1c1c;
-  --mv-cm-punct: #a6a6a6;
+  --mv-cm-punct: var(--mv-text-tertiary);
   --mv-code-card-bg: #0a0a0a;
   --mv-code-card-header-bg: #151515;
   --mv-code-card-gutter-bg: #101010;
-  --mv-code-card-gutter-text: #a6a6a6;
+  --mv-code-card-gutter-text: var(--mv-text-tertiary);
   --mv-code-card-border: #303030;
   --mv-code-card-text: #eee;
   --mv-code-card-shadow: none;
   --mv-hljs-keyword: #fff;
   --mv-hljs-string: #d9d9d9;
-  --mv-hljs-comment: #a6a6a6;
+  --mv-hljs-comment: var(--mv-text-tertiary);
   --mv-hljs-number: #d1d1d1;
   --mv-hljs-title: #fff;
   --mv-hljs-attr: #ddd;

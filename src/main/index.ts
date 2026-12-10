@@ -74,7 +74,7 @@ import type {
   PluginNoteInsertResult
 } from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
-import { usesDarkPalette } from '../shared/theme'
+import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
@@ -450,8 +450,21 @@ function getRendererEntryBaseUrl(): string {
 }
 
 function workspaceBackgroundColor(theme = configStore.getAppConfig().theme): string {
-  if (theme === 'monochrome') return '#000000'
-  return usesDarkPalette(theme, nativeTheme.shouldUseDarkColors) ? '#1c1c1f' : '#ffffff'
+  return resolveThemePalette(theme, nativeTheme.shouldUseDarkColors).window
+}
+
+function updateWindowThemeBackgrounds(theme: ThemeMode): void {
+  const background = workspaceBackgroundColor(theme)
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(background)
+  if (process.platform === 'win32' && widgetWindow && !widgetWindow.isDestroyed()) {
+    widgetWindow.setBackgroundColor(background)
+  }
+  if (process.platform !== 'darwin' && alertWindow && !alertWindow.isDestroyed()) {
+    alertWindow.setBackgroundColor(background)
+  }
+  for (const { win } of standalonePluginWindows.values()) {
+    if (!win.isDestroyed()) win.setBackgroundColor(background)
+  }
 }
 
 function isAllowedWebToolSubframe(
@@ -3472,14 +3485,8 @@ function registerIpcHandlers(): void {
   handle('app:set-theme', (_e, theme: ThemeMode) => {
     configStore.setTheme(theme)
     const updated = configStore.getAppConfig()
-    nativeTheme.themeSource = updated.theme === 'monochrome' ? 'dark' : updated.theme
-    mainWindow?.setBackgroundColor(workspaceBackgroundColor(updated.theme))
-    if (process.platform === 'win32' && widgetWindow && !widgetWindow.isDestroyed()) {
-      widgetWindow.setBackgroundColor(workspaceBackgroundColor(updated.theme))
-    }
-    for (const { win } of standalonePluginWindows.values()) {
-      if (!win.isDestroyed()) win.setBackgroundColor(workspaceBackgroundColor(updated.theme))
-    }
+    nativeTheme.themeSource = getNativeThemeSource(updated.theme)
+    updateWindowThemeBackgrounds(updated.theme)
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) win.webContents.send('theme:changed', updated.theme)
     }
@@ -5717,18 +5724,9 @@ app.whenReady().then(async () => {
   applyMemoryPolicyProfile(memoryManager.getPolicyProfile())
   memoryManager.start()
   const initialTheme = configStore.getAppConfig().theme
-  nativeTheme.themeSource = initialTheme === 'monochrome' ? 'dark' : initialTheme
+  nativeTheme.themeSource = getNativeThemeSource(initialTheme)
   nativeTheme.on('updated', () => {
-    const currentTheme = configStore.getAppConfig().theme
-    if (currentTheme !== 'system') return
-    const bg = workspaceBackgroundColor(currentTheme)
-    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setBackgroundColor(bg)
-    if (process.platform === 'win32' && widgetWindow && !widgetWindow.isDestroyed()) {
-      widgetWindow.setBackgroundColor(bg)
-    }
-    for (const { win } of standalonePluginWindows.values()) {
-      if (!win.isDestroyed()) win.setBackgroundColor(bg)
-    }
+    if (configStore.getAppConfig().theme === 'system') updateWindowThemeBackgrounds('system')
   })
 
   // Serve active capture frame zero-copy via capture-frame://frame/<sessionId>

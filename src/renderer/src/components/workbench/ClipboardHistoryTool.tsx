@@ -618,7 +618,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                       置顶
                     </span>
                   )}
-                  <span className="font-medium text-secondary/80">{smartKindLabel(smartKind)}</span>
+                  <span className="font-medium text-secondary">{smartKindLabel(smartKind)}</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{formatRelativeTime(item.savedAt, nowTick)}</span>
                   {item.kind === 'text' && (

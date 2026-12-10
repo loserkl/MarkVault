@@ -21,6 +21,9 @@ import {
 } from './WorkbenchLayout'
 
 async function signHs256(signingInput: string, secret: string): Promise<string> {
+  if (typeof crypto === 'undefined' || !crypto.subtle) {
+    throw new Error('当前运行环境不支持 WebCrypto 离线验签')
+  }
   const key = await crypto.subtle.importKey(
     'raw',
     new TextEncoder().encode(secret),
@@ -53,13 +56,28 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
   const [token, setToken] = useState('')
   const [secret, setSecret] = useState('')
   const [verifyState, setVerifyState] = useState<'idle' | 'valid' | 'invalid'>('idle')
+  const verifySeqRef = React.useRef(0)
+  const mountedRef = React.useRef(true)
+
+  React.useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      verifySeqRef.current += 1
+    }
+  }, [])
+
+  const invalidateVerify = useCallback(() => {
+    verifySeqRef.current += 1
+    setVerifyState('idle')
+  }, [])
 
   const { copiedKey, copyText } = useCopyFeedback(props.onToast)
   const { clearWithUndo, undoButton } = useUndoableClear(
     token,
     (next) => {
       setToken(next)
-      setVerifyState('idle')
+      invalidateVerify()
     },
     props.onToast
   )
@@ -72,34 +90,51 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
   )
 
   const handleVerifyHs256 = useCallback(async () => {
-    if (!decoded.ok) return
+    if (!decoded.ok) {
+      return
+    }
     if (!secret) {
       props.onToast('请先输入 HS256 密钥（Secret）', 'info')
       return
     }
+    const seq = ++verifySeqRef.current
     try {
       const expected = await signHs256(decoded.signingInput, secret)
+      if (!mountedRef.current || seq !== verifySeqRef.current) {
+        return
+      }
       const matched = expected === decoded.signature
       setVerifyState(matched ? 'valid' : 'invalid')
       props.onToast(matched ? 'HS256 签名验证通过' : '签名不匹配，请检查密钥或 Token 是否被篡改', matched ? 'success' : 'error')
-    } catch {
+    } catch (err) {
+      if (!mountedRef.current || seq !== verifySeqRef.current) {
+        return
+      }
       setVerifyState('invalid')
-      props.onToast('签名验证失败', 'error')
+      props.onToast(err instanceof Error ? err.message : '签名验证失败', 'error')
     }
   }, [decoded, secret, props])
 
   const handleResignDemo = useCallback(async () => {
     const sampleSecret = secret.trim() || 'markvault-demo-secret'
-    if (!secret.trim()) setSecret(sampleSecret)
+    if (!secret.trim()) {
+      setSecret(sampleSecret)
+    }
     const sample = buildSampleJwt()
     const [h, p] = sample.split('.')
+    const seq = ++verifySeqRef.current
     try {
       const sig = await signHs256(`${h}.${p}`, sampleSecret)
+      if (!mountedRef.current || seq !== verifySeqRef.current) {
+        return
+      }
       setToken(`${h}.${p}.${sig}`)
       setVerifyState('valid')
       props.onToast('已生成带有效 HS256 签名的示例令牌', 'success')
     } catch {
-      setToken(sample)
+      if (mountedRef.current && seq === verifySeqRef.current) {
+        setToken(sample)
+      }
     }
   }, [secret, props])
 

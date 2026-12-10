@@ -759,7 +759,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                               v{manifest.version}
                             </span>
                             {record.builtin && (
-                              <span className="text-caption text-tertiary/80">内置</span>
+                              <span className="text-caption text-tertiary">内置</span>
                             )}
                             <span className="text-caption text-tertiary tabular-nums whitespace-nowrap">
                               打开 {openCount} 次

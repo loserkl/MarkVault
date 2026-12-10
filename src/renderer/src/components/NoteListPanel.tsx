@@ -645,7 +645,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           ) : (
             <FileText
               className={`w-3.5 h-3.5 shrink-0 transition-colors ${
-                isSelected ? 'text-accent' : 'text-tertiary/90 group-hover:text-secondary'
+                isSelected ? 'text-accent' : 'text-tertiary group-hover:text-secondary'
               }`}
               strokeWidth={1.75}
             />

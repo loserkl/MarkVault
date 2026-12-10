@@ -1,3 +1,5 @@
+import type { ThemeMode } from './theme'
+
 export interface Folder {
   id: string
   name: string
@@ -193,7 +195,7 @@ export interface VaultStats {
   orphanAttachmentBytes: number
 }
 
-export type ThemeMode = 'system' | 'light' | 'dark' | 'monochrome'
+export type { ThemeMode } from './theme'
 
 export interface AppConfig {
   currentVaultPath: string | null

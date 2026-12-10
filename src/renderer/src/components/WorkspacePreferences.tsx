@@ -37,7 +37,7 @@ export function GeneralPreferences() {
 }
 
 const accentNames: Record<(typeof ACCENTS)[number], string> = {
-  ice: '冰蓝',
+  ice: '主题默认',
   indigo: '靛蓝',
   ocean: '海蓝',
   forest: '森绿',

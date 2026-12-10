@@ -23,8 +23,8 @@
         align-items: center;
         justify-content: center;
         gap: 16px;
-        background: #ffffff;
-        color: #18181b;
+        background: var(--mv-bg-window, #ffffff);
+        color: var(--mv-text-primary, #18181b);
         font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'PingFang SC', 'Segoe UI', sans-serif;
         -webkit-app-region: drag;
         user-select: none;
@@ -35,12 +35,8 @@
           transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
       }
       html.dark #mv-boot-splash {
-        background: #1c1c1f;
-        color: #f4f4f5;
-      }
-      html[data-theme='monochrome'] #mv-boot-splash {
-        background: #000000;
-        color: #ffffff;
+        background: var(--mv-bg-window, #1c1c1f);
+        color: var(--mv-text-primary, #f4f4f5);
       }
       #mv-boot-splash.is-leaving {
         opacity: 0;
@@ -76,16 +72,15 @@
         display: flex;
         align-items: center;
         justify-content: center;
-        background: #f5f5f7;
+        background: var(--mv-bg-sidebar, #f5f5f7);
         border: 1px solid rgba(0, 0, 0, 0.08);
-        color: #18181b;
+        color: inherit;
         box-shadow: 0 4px 16px -6px rgba(0, 0, 0, 0.12);
         animation: mv-boot-pop 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
       html.dark .mv-boot-badge {
-        background: #232327;
+        background: var(--mv-bg-elevated, #232327);
         border-color: rgba(255, 255, 255, 0.1);
-        color: #f4f4f5;
         box-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
       }
       html[data-theme='monochrome'] .mv-boot-badge {
@@ -109,7 +104,7 @@
       }
       .mv-boot-sub {
         font-size: 12px;
-        opacity: 0.56;
+        color: var(--mv-text-secondary, currentColor);
         line-height: 1.3;
       }
       .mv-boot-track {
@@ -129,11 +124,8 @@
         left: 0;
         width: 42%;
         border-radius: 9999px;
-        background: linear-gradient(90deg, rgba(24, 24, 27, 0.15), #18181b, rgba(24, 24, 27, 0.15));
+        background: linear-gradient(90deg, transparent, var(--mv-fill-accent, currentColor), transparent);
         animation: mv-boot-slide 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-      }
-      html.dark .mv-boot-bar {
-        background: linear-gradient(90deg, rgba(244, 244, 245, 0.2), #f4f4f5, rgba(244, 244, 245, 0.2));
       }
       html[data-theme='monochrome'] .mv-boot-bar {
         background: #ffffff;
@@ -155,61 +147,6 @@
         .mv-boot-bar { width: 60%; left: 20%; }
       }
     </style>
-    <script>
-      !(function () {
-        try {
-          var parts = (location.hash || '').split('?', 2);
-          var route = parts[0];
-          var params = new URLSearchParams(parts[1] || '');
-          var rawTheme = params.get('theme');
-          var theme =
-            rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'monochrome'
-              ? rawTheme
-              : 'system';
-          var sysDark =
-            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-          var dark = theme === 'dark' || theme === 'monochrome' || (theme === 'system' && sysDark);
-          var root = document.documentElement;
-          root.dataset.theme = theme;
-          if (dark) root.classList.add('dark');
-          else root.classList.remove('dark');
-          if (route === '#widget') {
-            root.dataset.widget = 'true';
-            root.dataset.widgetCompact = params.get('compact') || 'false';
-          } else if (route === '#alert') root.dataset.alert = 'true';
-          else if (route === '#pin') root.dataset.pin = 'true';
-          else if (route === '#capture') root.dataset.capture = 'true';
-          else if (route === '#plugin') root.dataset.plugin = 'true';
-
-          var pluginId = params.get('id') || '';
-          var pluginTitle = params.get('title') || '';
-          var shouldShowSplash =
-            route === '' ||
-            route === '#/' ||
-            (route === '#plugin' &&
-              pluginId !== '__warm-standby__' &&
-              pluginId !== 'builtin.screenshot-pin' &&
-              pluginId !== 'builtin.screenshot-pin:manager' &&
-              pluginId !== 'builtin.ocr-tool');
-          root.dataset.bootSplash = shouldShowSplash ? 'on' : 'off';
-
-          window.__mvSplashMeta = {
-            show: shouldShowSplash,
-            title: route === '#plugin' ? (pluginTitle || '正在打开插件') : 'MarkVault',
-            subtitle: route === '#plugin' ? '正在启动独立工作台…' : '正在准备工作区…'
-          };
-          window.__mvDismissBootSplash = function () {
-            var el = document.getElementById('mv-boot-splash');
-            if (!el) return;
-            if (el.classList.contains('is-leaving')) return;
-            el.classList.add('is-leaving');
-            window.setTimeout(function () {
-              if (el && el.parentNode) el.parentNode.removeChild(el);
-            }, 260);
-          };
-        } catch (e) {}
-      })();
-    </script>
   </head>
   <body class="bg-window text-primary antialiased overflow-hidden select-none">
     <div id="mv-boot-splash" role="status" aria-label="正在加载">
@@ -228,25 +165,7 @@
       </div>
       <div class="mv-boot-track"><div class="mv-boot-bar"></div></div>
     </div>
-    <script>
-      !(function () {
-        try {
-          var splash = document.getElementById('mv-boot-splash');
-          var meta = window.__mvSplashMeta;
-          if (!splash) return;
-          if (!meta || !meta.show) {
-            splash.style.display = 'none';
-            splash.parentNode && splash.parentNode.removeChild(splash);
-            return;
-          }
-          window.__mvSplashShownAt = performance.now();
-          var t = document.getElementById('mv-boot-title');
-          var s = document.getElementById('mv-boot-sub');
-          if (t && meta.title) t.textContent = meta.title;
-          if (s && meta.subtitle) s.textContent = meta.subtitle;
-        } catch (e) {}
-      })();
-    </script>
+    <script src="/boot-splash.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

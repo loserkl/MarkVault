@@ -353,10 +353,10 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                             key={idx}
                             className={`flex items-start px-3 py-0.5 ${rowCls}`}
                           >
-                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary/70 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary tabular-nums select-none">
                               {row.oldLineNo ?? ''}
                             </span>
-                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary/70 tabular-nums select-none">
+                            <span className="w-9 shrink-0 pr-2 text-right text-caption text-tertiary tabular-nums select-none">
                               {row.newLineNo ?? ''}
                             </span>
                             <span className={`w-4 shrink-0 text-center select-none ${signCls}`}>

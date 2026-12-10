@@ -661,7 +661,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                   className="grid grid-cols-2 border-b border-separator/25"
                 >
                   <div className={`flex items-start border-r border-separator/60 ${leftBg}`}>
-                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                       {row.leftNo ?? ''}
                     </span>
                     <span className="w-4 shrink-0 text-center text-danger select-none">
@@ -674,7 +674,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     </span>
                   </div>
                   <div className={`flex items-start ${rightBg}`}>
-                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                    <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                       {row.rightNo ?? ''}
                     </span>
                     <span className="w-4 shrink-0 text-center text-success select-none">
@@ -711,7 +711,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                 return (
                   <React.Fragment key={row.id}>
                     <div data-diff-idx={index} className="flex items-start bg-danger-soft/50 px-2">
-                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                         {row.leftNo}
                       </span>
                       <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/40 select-none" />
@@ -722,7 +722,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     </div>
                     <div className="flex items-start bg-success-soft/50 px-2">
                       <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/40 select-none" />
-                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                      <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                         {row.rightNo}
                       </span>
                       <span className="w-4 shrink-0 text-success select-none">+</span>
@@ -741,10 +741,10 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
                     : ''
               return (
                 <div key={row.id} data-diff-idx={index} className={`flex items-start px-2 ${bg}`}>
-                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                     {row.leftNo ?? ''}
                   </span>
-                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary/70 select-none tabular-nums">
+                  <span className="w-10 shrink-0 pr-2 text-right text-caption text-tertiary select-none tabular-nums">
                     {row.rightNo ?? ''}
                   </span>
                   <span

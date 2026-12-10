@@ -735,7 +735,7 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
                 }}
                 spellCheck={false}
                 placeholder="粘贴数据列（每行一条）…"
-                className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary/70 resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
+                className="flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary placeholder:text-tertiary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
               />
 
               <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">

@@ -1142,7 +1142,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   ? '围绕当前笔记提问或输入指令…'
                   : '输入问题或写作需求…'
             }
-            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary/80 focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text"
+            className="w-full resize-none bg-transparent text-footnote text-primary placeholder:text-tertiary focus:outline-none leading-relaxed max-h-[120px] mv-thin-scroll select-text"
           />
 
           <div className="flex items-center justify-between gap-2">

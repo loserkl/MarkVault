@@ -5,7 +5,18 @@
 // 4) Pomodoro Focus Clock & Daily Review Formatter (builtin.pomodoro-focus)
 
 // ============================================================================
-// 1. Chinese Typography & Simplified/Traditional Conversion
+// Safety Bounds (Memory & Main-Thread Protection)
+// ============================================================================
+
+export const MAX_TYPOGRAPHY_INPUT_CHARS = 500_000
+export const MAX_JWT_INPUT_CHARS = 65_536
+export const MIN_MOCK_COUNT = 1
+export const MAX_MOCK_COUNT = 200
+const MAX_PREFIX_LENGTH = 32
+const MAX_TABLE_NAME_LENGTH = 64
+
+// ============================================================================
+// 1. Chinese Typography & Simplified/Traditional Conversion (Strategy Pipeline)
 // ============================================================================
 
 export type ChineseConvertMode = 'none' | 's2t' | 't2s'
@@ -19,6 +30,7 @@ export interface ChineseTypographyOptions {
 
 export interface ChineseTypographyResult {
   output: string
+  truncated?: boolean
   stats: {
     spacingFixes: number
     punctuationFixes: number
@@ -27,6 +39,12 @@ export interface ChineseTypographyResult {
     totalChanges: number
   }
 }
+
+type TypographySegmentStrategy = (
+  segment: string,
+  options: ChineseTypographyOptions,
+  stats: ChineseTypographyResult['stats']
+) => string
 
 // High-frequency everyday Simplified <-> Traditional character pairs (1-to-1 safe mappings)
 const S2T_PAIRS: readonly [string, string][] = [
@@ -91,25 +109,44 @@ const S2T_PAIRS: readonly [string, string][] = [
   ['众', '眾'], ['周', '週'], ['洲', '洲'], ['猪', '豬'], ['诸', '諸'],
   ['筑', '築'], ['专', '專'], ['转', '轉'], ['装', '裝'], ['状', '狀'],
   ['准', '準'], ['资', '資'], ['总', '總'], ['纵', '縱'], ['组', '組'],
-  ['钻', '鑽'], ['对', '對'], ['仅', '僅'], ['请', '請'], ['欢', '歡'],
-  ['迎', '迎'], ['键', '鍵'], ['盘', '盤'], ['标', '標'], ['签', '籤']
+  ['钻', '鑽'], ['仅', '僅'], ['欢', '歡'], ['迎', '迎'], ['键', '鍵']
 ]
 
 const S2T_MAP = new Map<string, string>()
 const T2S_MAP = new Map<string, string>()
 for (const [s, t] of S2T_PAIRS) {
   if (s !== t) {
-    if (!S2T_MAP.has(s)) S2T_MAP.set(s, t)
-    if (!T2S_MAP.has(t)) T2S_MAP.set(t, s)
+    if (!S2T_MAP.has(s)) {
+      S2T_MAP.set(s, t)
+    }
+    if (!T2S_MAP.has(t)) {
+      T2S_MAP.set(t, s)
+    }
   }
 }
 
-function convertChineseChars(text: string, mode: ChineseConvertMode): { text: string; count: number } {
-  if (mode === 'none') return { text, count: 0 }
-  const map = mode === 's2t' ? S2T_MAP : T2S_MAP
+const CONVERT_MAPS: Record<Exclude<ChineseConvertMode, 'none'>, Map<string, string>> = {
+  s2t: S2T_MAP,
+  t2s: T2S_MAP
+}
+
+const PUNCTUATION_RULES: readonly [RegExp, string][] = [
+  [/([\u4e00-\u9fff]),\s*/g, '$1，'],
+  [/([\u4e00-\u9fff]);\s*/g, '$1；'],
+  [/([\u4e00-\u9fff]):\s*(?!\/\/)/g, '$1：'],
+  [/([\u4e00-\u9fff])!\s*/g, '$1！'],
+  [/([\u4e00-\u9fff])\?\s*/g, '$1？'],
+  [/([\u4e00-\u9fff])\(([^()\n]*[\u4e00-\u9fff][^()\n]*)\)/g, '$1（$2）']
+]
+
+const convertChineseStep: TypographySegmentStrategy = (segment, options, stats) => {
+  if (options.convertMode === 'none') {
+    return segment
+  }
+  const map = CONVERT_MAPS[options.convertMode]
   let count = 0
   let out = ''
-  for (const ch of text) {
+  for (const ch of segment) {
     const mapped = map.get(ch)
     if (mapped && mapped !== ch) {
       out += mapped
@@ -118,59 +155,51 @@ function convertChineseChars(text: string, mode: ChineseConvertMode): { text: st
       out += ch
     }
   }
-  return { text: out, count }
-}
-
-function processPlainSegment(
-  segment: string,
-  options: ChineseTypographyOptions,
-  stats: ChineseTypographyResult['stats']
-): string {
-  let out = segment
-
-  if (options.convertMode !== 'none') {
-    const conv = convertChineseChars(out, options.convertMode)
-    out = conv.text
-    stats.convertedChars += conv.count
-  }
-
-  if (options.normalizePunctuation) {
-    const replacements: Array<[RegExp, string]> = [
-      // Half-width punctuation adjacent to CJK -> full-width
-      [/([\u4e00-\u9fff]),\s*/g, '$1，'],
-      [/([\u4e00-\u9fff]);\s*/g, '$1；'],
-      [/([\u4e00-\u9fff]):\s*(?!\/\/)/g, '$1：'],
-      [/([\u4e00-\u9fff])!\s*/g, '$1！'],
-      [/([\u4e00-\u9fff])\?\s*/g, '$1？'],
-      [/([\u4e00-\u9fff])\(([^()\n]*[\u4e00-\u9fff][^()\n]*)\)/g, '$1（$2）']
-    ]
-    for (const [re, rep] of replacements) {
-      out = out.replace(re, (...args) => {
-        stats.punctuationFixes += 1
-        const match = args[0] as string
-        return match.replace(re, rep)
-      })
-    }
-  }
-
-  if (options.panguSpacing) {
-    // CJK followed by Latin/digit
-    out = out.replace(/([\u4e00-\u9fff])([A-Za-z0-9@#%$¥€£])/g, (_, a: string, b: string) => {
-      stats.spacingFixes += 1
-      return `${a} ${b}`
-    })
-    // Latin/digit followed by CJK
-    out = out.replace(/([A-Za-z0-9%])([\u4e00-\u9fff])/g, (_, a: string, b: string) => {
-      stats.spacingFixes += 1
-      return `${a} ${b}`
-    })
-  }
-
+  stats.convertedChars += count
   return out
 }
 
+const normalizePunctuationStep: TypographySegmentStrategy = (segment, options, stats) => {
+  if (!options.normalizePunctuation) {
+    return segment
+  }
+  let out = segment
+  for (const [re, rep] of PUNCTUATION_RULES) {
+    out = out.replace(re, (...args) => {
+      stats.punctuationFixes += 1
+      const match = args[0] as string
+      return match.replace(re, rep)
+    })
+  }
+  return out
+}
+
+const panguSpacingStep: TypographySegmentStrategy = (segment, options, stats) => {
+  if (!options.panguSpacing) {
+    return segment
+  }
+  let out = segment.replace(/([\u4e00-\u9fff])([A-Za-z0-9@#%$¥€£])/g, (_, a: string, b: string) => {
+    stats.spacingFixes += 1
+    return `${a} ${b}`
+  })
+  out = out.replace(/([A-Za-z0-9%])([\u4e00-\u9fff])/g, (_, a: string, b: string) => {
+    stats.spacingFixes += 1
+    return `${a} ${b}`
+  })
+  return out
+}
+
+const TYPOGRAPHY_SEGMENT_PIPELINE: readonly TypographySegmentStrategy[] = [
+  convertChineseStep,
+  normalizePunctuationStep,
+  panguSpacingStep
+]
+
+const INLINE_PROTECT_RE = /(`[^`]+`|https?:\/\/[^\s)]+|\([^()\s]*https?:\/\/[^()\s]*\))/g
+
 /**
- * Format Chinese Markdown/text safely: skips fenced code blocks, inline code, and URLs.
+ * Format Chinese Markdown/text safely: skips fenced code blocks, inline code, and URLs,
+ * and caps oversized inputs to prevent renderer main-thread stalls.
  */
 export function formatChineseTypography(
   input: string,
@@ -183,10 +212,13 @@ export function formatChineseTypography(
     convertedChars: 0,
     totalChanges: 0
   }
-  if (!input) return { output: '', stats }
+  if (!input) {
+    return { output: '', stats }
+  }
 
-  const normalized = input.replace(/\r\n?/g, '\n')
-  const lines = normalized.split('\n')
+  const truncated = input.length > MAX_TYPOGRAPHY_INPUT_CHARS
+  const boundedInput = truncated ? input.slice(0, MAX_TYPOGRAPHY_INPUT_CHARS) : input
+  const lines = boundedInput.replace(/\r\n?/g, '\n').split('\n')
   const resultLines: string[] = []
   let inFence: { char: string; len: number } | null = null
 
@@ -213,10 +245,14 @@ export function formatChineseTypography(
       continue
     }
 
-    // Protect inline code (`...`), Markdown links [text](url), and bare URLs
-    const tokens = rawLine.split(/(`[^`]+`|https?:\/\/[^\s)]+|\([^()\s]*https?:\/\/[^()\s]*\))/g)
+    const tokens = rawLine.split(INLINE_PROTECT_RE)
     let processed = tokens
-      .map((part, idx) => (idx % 2 === 1 ? part : processPlainSegment(part, options, stats)))
+      .map((part, idx) => {
+        if (idx % 2 === 1) {
+          return part
+        }
+        return TYPOGRAPHY_SEGMENT_PIPELINE.reduce((acc, step) => step(acc, options, stats), part)
+      })
       .join('')
 
     if (options.trimWhitespace) {
@@ -231,21 +267,20 @@ export function formatChineseTypography(
 
   let output = resultLines.join('\n')
   if (options.trimWhitespace) {
-    const collapsed = output.replace(/\n{3,}/g, () => {
+    output = output.replace(/\n{3,}/g, () => {
       stats.whitespaceFixes += 1
       return '\n\n'
     })
-    output = collapsed
   }
 
   stats.totalChanges =
     stats.spacingFixes + stats.punctuationFixes + stats.whitespaceFixes + stats.convertedChars
 
-  return { output, stats }
+  return { output, truncated: truncated || undefined, stats }
 }
 
 // ============================================================================
-// 2. JWT Inspector
+// 2. JWT Inspector (Strategy-Based Status Evaluation & Strict Validation)
 // ============================================================================
 
 export interface JwtClaimNote {
@@ -254,6 +289,8 @@ export interface JwtClaimNote {
   value: string
   humanTime?: string
 }
+
+export type JwtStatus = 'valid' | 'expiring-soon' | 'expired' | 'not-yet-valid' | 'no-exp'
 
 export interface DecodedJwtResult {
   ok: boolean
@@ -264,11 +301,13 @@ export interface DecodedJwtResult {
   signature: string
   alg: string
   typ: string
-  status: 'valid' | 'expiring-soon' | 'expired' | 'not-yet-valid' | 'no-exp'
+  status: JwtStatus
   statusLabel: string
   claims: JwtClaimNote[]
   signingInput: string
 }
+
+const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+$/
 
 const STANDARD_CLAIM_LABELS: Record<string, string> = {
   iss: '签发方 (iss)',
@@ -288,8 +327,72 @@ const STANDARD_CLAIM_LABELS: Record<string, string> = {
   userId: '用户 ID (userId)'
 }
 
+interface JwtStatusContext {
+  nowSec: number
+  exp: number | null
+  nbf: number | null
+}
+
+interface JwtStatusStrategy {
+  matches: (ctx: JwtStatusContext) => boolean
+  evaluate: (ctx: JwtStatusContext) => { status: JwtStatus; statusLabel: string }
+}
+
+const JWT_STATUS_STRATEGIES: readonly JwtStatusStrategy[] = [
+  {
+    matches: ({ nowSec, nbf }) => nbf !== null && nowSec < nbf,
+    evaluate: ({ nowSec, nbf }) => ({
+      status: 'not-yet-valid',
+      statusLabel: `尚未生效（${formatRelativeDurationZh((nbf as number) - nowSec)}后生效）`
+    })
+  },
+  {
+    matches: ({ nowSec, exp }) => exp !== null && exp - nowSec <= 0,
+    evaluate: ({ nowSec, exp }) => ({
+      status: 'expired',
+      statusLabel: `已过期 ${formatRelativeDurationZh(nowSec - (exp as number))}`
+    })
+  },
+  {
+    matches: ({ nowSec, exp }) => exp !== null && exp - nowSec <= 3600,
+    evaluate: ({ nowSec, exp }) => ({
+      status: 'expiring-soon',
+      statusLabel: `即将过期（剩余 ${formatRelativeDurationZh((exp as number) - nowSec)}）`
+    })
+  },
+  {
+    matches: ({ exp }) => exp !== null,
+    evaluate: ({ nowSec, exp }) => ({
+      status: 'valid',
+      statusLabel: `有效（剩余 ${formatRelativeDurationZh((exp as number) - nowSec)}）`
+    })
+  }
+]
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function buildJwtError(rawToken: string, statusLabel: string, error: string): DecodedJwtResult {
+  return {
+    ok: false,
+    error,
+    rawToken,
+    header: {},
+    payload: {},
+    signature: '',
+    alg: '',
+    typ: '',
+    status: 'no-exp',
+    statusLabel,
+    claims: [],
+    signingInput: ''
+  }
+}
+
 export function base64UrlDecodeUtf8(segment: string): string {
-  const padded = segment.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(segment.length / 4) * 4, '=')
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=')
   const binary = atob(padded)
   const bytes = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) {
@@ -311,88 +414,85 @@ export function base64UrlEncodeUtf8(text: string): string {
 }
 
 export function formatRelativeDurationZh(diffSeconds: number): string {
+  if (!Number.isFinite(diffSeconds)) {
+    return '0 秒'
+  }
   const abs = Math.abs(Math.round(diffSeconds))
-  if (abs < 60) return `${abs} 秒`
+  if (abs < 60) {
+    return `${abs} 秒`
+  }
   const days = Math.floor(abs / 86400)
   const hours = Math.floor((abs % 86400) / 3600)
   const mins = Math.floor((abs % 3600) / 60)
   const parts: string[] = []
-  if (days > 0) parts.push(`${days} 天`)
-  if (hours > 0) parts.push(`${hours} 小时`)
-  if (mins > 0 && days === 0) parts.push(`${mins} 分钟`)
+  if (days > 0) {
+    parts.push(`${days} 天`)
+  }
+  if (hours > 0) {
+    parts.push(`${hours} 小时`)
+  }
+  if (mins > 0 && days === 0) {
+    parts.push(`${mins} 分钟`)
+  }
   return parts.join(' ') || '不足 1 分钟'
 }
 
 function formatEpochSecLocal(sec: number): string {
+  if (!Number.isFinite(sec)) {
+    return String(sec)
+  }
   const d = new Date(sec * 1000)
-  if (Number.isNaN(d.getTime())) return String(sec)
+  if (Number.isNaN(d.getTime())) {
+    return String(sec)
+  }
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
 export function decodeJwtToken(input: string, nowMs = Date.now()): DecodedJwtResult {
+  if (!input || typeof input !== 'string') {
+    return buildJwtError('', '等待输入', '请粘贴 JWT Token（支持自动去除 Bearer 前缀）')
+  }
+  if (input.length > MAX_JWT_INPUT_CHARS) {
+    return buildJwtError('', '超出长度上限', `输入内容超过 ${MAX_JWT_INPUT_CHARS} 字符上限，请确认粘贴的是单个 JWT 令牌`)
+  }
   const cleaned = input.trim().replace(/^Bearer\s+/i, '').replace(/^["']|["']$/g, '').trim()
   if (!cleaned) {
-    return {
-      ok: false,
-      error: '请粘贴 JWT Token（支持自动去除 Bearer 前缀）',
-      rawToken: '',
-      header: {},
-      payload: {},
-      signature: '',
-      alg: '',
-      typ: '',
-      status: 'no-exp',
-      statusLabel: '等待输入',
-      claims: [],
-      signingInput: ''
-    }
+    return buildJwtError('', '等待输入', '请粘贴 JWT Token（支持自动去除 Bearer 前缀）')
   }
   const parts = cleaned.split('.')
   if (parts.length !== 3 || !parts[0] || !parts[1]) {
-    return {
-      ok: false,
-      error: 'JWT 格式不正确：标准 JWT 应包含用小数点分隔的 3 段（Header.Payload.Signature）',
-      rawToken: cleaned,
-      header: {},
-      payload: {},
-      signature: '',
-      alg: '',
-      typ: '',
-      status: 'no-exp',
-      statusLabel: '格式无效',
-      claims: [],
-      signingInput: ''
-    }
+    return buildJwtError(
+      cleaned,
+      '格式无效',
+      'JWT 格式不正确：标准 JWT 应包含用小数点分隔的 3 段（Header.Payload.Signature）'
+    )
   }
-  try {
-    const header = JSON.parse(base64UrlDecodeUtf8(parts[0])) as Record<string, unknown>
-    const payload = JSON.parse(base64UrlDecodeUtf8(parts[1])) as Record<string, unknown>
-    const nowSec = Math.floor(nowMs / 1000)
-    const exp = typeof payload.exp === 'number' ? payload.exp : null
-    const nbf = typeof payload.nbf === 'number' ? payload.nbf : null
+  if (!BASE64URL_SEGMENT_RE.test(parts[0]) || !BASE64URL_SEGMENT_RE.test(parts[1])) {
+    return buildJwtError(cleaned, '编码无效', 'Header 或 Payload 包含非法的 Base64URL 字符')
+  }
 
-    let status: DecodedJwtResult['status'] = 'no-exp'
-    let statusLabel = '未设置过期时间 (exp)'
-    if (nbf !== null && nowSec < nbf) {
-      status = 'not-yet-valid'
-      statusLabel = `尚未生效（${formatRelativeDurationZh(nbf - nowSec)}后生效）`
-    } else if (exp !== null) {
-      const remain = exp - nowSec
-      if (remain <= 0) {
-        status = 'expired'
-        statusLabel = `已过期 ${formatRelativeDurationZh(-remain)}`
-      } else if (remain <= 3600) {
-        status = 'expiring-soon'
-        statusLabel = `即将过期（剩余 ${formatRelativeDurationZh(remain)}）`
-      } else {
-        status = 'valid'
-        statusLabel = `有效（剩余 ${formatRelativeDurationZh(remain)}）`
-      }
+  try {
+    const parsedHeader: unknown = JSON.parse(base64UrlDecodeUtf8(parts[0]))
+    const parsedPayload: unknown = JSON.parse(base64UrlDecodeUtf8(parts[1]))
+    if (!isPlainRecord(parsedHeader) || !isPlainRecord(parsedPayload)) {
+      return buildJwtError(cleaned, '结构无效', 'JWT 的 Header 与 Payload 必须为 JSON 对象')
     }
 
-    const claims: JwtClaimNote[] = Object.entries(payload).map(([key, val]) => {
-      const isTimeClaim = (key === 'exp' || key === 'iat' || key === 'nbf') && typeof val === 'number'
+    const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+    const ctx: JwtStatusContext = {
+      nowSec: Math.floor(safeNowMs / 1000),
+      exp: typeof parsedPayload.exp === 'number' && Number.isFinite(parsedPayload.exp) ? parsedPayload.exp : null,
+      nbf: typeof parsedPayload.nbf === 'number' && Number.isFinite(parsedPayload.nbf) ? parsedPayload.nbf : null
+    }
+
+    const matchedStrategy = JWT_STATUS_STRATEGIES.find((s) => s.matches(ctx))
+    const { status, statusLabel } = matchedStrategy
+      ? matchedStrategy.evaluate(ctx)
+      : { status: 'no-exp' as const, statusLabel: '未设置过期时间 (exp)' }
+
+    const claims: JwtClaimNote[] = Object.entries(parsedPayload).map(([key, val]) => {
+      const isTimeClaim = (key === 'exp' || key === 'iat' || key === 'nbf') && typeof val === 'number' && Number.isFinite(val)
       return {
         key,
         label: STANDARD_CLAIM_LABELS[key] ?? key,
@@ -404,36 +504,29 @@ export function decodeJwtToken(input: string, nowMs = Date.now()): DecodedJwtRes
     return {
       ok: true,
       rawToken: cleaned,
-      header,
-      payload,
+      header: parsedHeader,
+      payload: parsedPayload,
       signature: parts[2],
-      alg: String(header.alg ?? 'unknown'),
-      typ: String(header.typ ?? 'JWT'),
+      alg: String(parsedHeader.alg ?? 'unknown'),
+      typ: String(parsedHeader.typ ?? 'JWT'),
       status,
       statusLabel,
       claims,
       signingInput: `${parts[0]}.${parts[1]}`
     }
   } catch {
-    return {
-      ok: false,
-      error: '无法解析 Header 或 Payload 的 Base64URL JSON 内容，请确认 Token 未被截断',
-      rawToken: cleaned,
-      header: {},
-      payload: {},
-      signature: '',
-      alg: '',
-      typ: '',
-      status: 'no-exp',
-      statusLabel: '解析失败',
-      claims: [],
-      signingInput: ''
-    }
+    return buildJwtError(
+      cleaned,
+      '解析失败',
+      '无法解析 Header 或 Payload 的 Base64URL JSON 内容，请确认 Token 未被截断'
+    )
   }
 }
 
 export function formatJwtMarkdownSummary(decoded: DecodedJwtResult): string {
-  if (!decoded.ok) return ''
+  if (!decoded.ok) {
+    return ''
+  }
   const lines = [
     `## JWT 令牌解析摘要`,
     '',
@@ -446,7 +539,8 @@ export function formatJwtMarkdownSummary(decoded: DecodedJwtResult): string {
     '| --- | --- | --- |',
     ...decoded.claims.map((c) => {
       const displayVal = c.humanTime ? `${c.value} (${c.humanTime})` : c.value
-      return `| \`${c.key}\` | ${c.label} | ${displayVal.replace(/\|/g, '\\|')} |`
+      const safeVal = displayVal.replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+      return `| \`${c.key}\` | ${c.label} | ${safeVal} |`
     }),
     '',
     '### 原始 Payload JSON',
@@ -459,7 +553,7 @@ export function formatJwtMarkdownSummary(decoded: DecodedJwtResult): string {
 }
 
 // ============================================================================
-// 3. UUID / Business Code / Mock Dataset Generator
+// 3. UUID / Business Code / Mock Dataset Generator (Strategy Registries)
 // ============================================================================
 
 export type MockKind =
@@ -481,6 +575,17 @@ export interface MockGenerateOptions {
   rng?: () => number
 }
 
+type MockRowRecord = Record<string, string | number>
+
+interface MockRowContext {
+  index: number
+  prefix: string
+  rng: () => number
+}
+
+type MockRowStrategy = (ctx: MockRowContext) => MockRowRecord
+type MockFormatStrategy = (rows: MockRowRecord[], keys: string[], tableName: string) => string
+
 const NANOID_ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-'
 const SURNAMES = ['陈', '林', '张', '李', '王', '刘', '杨', '黄', '周', '吴', '徐', '孙', '胡', '朱', '高', '何']
 const GIVEN_NAMES = ['明', '宇', '晨', '嘉', '浩', '思', '雨', '欣', '杰', '航', '悦', '泽', '然', '安', '宁', '远']
@@ -489,7 +594,9 @@ const STATUSES = ['已完成', '处理中', '待审核', '已发货']
 
 function nextUuidV4(rng: () => number): string {
   const bytes = new Uint8Array(16)
-  for (let i = 0; i < 16; i++) bytes[i] = Math.floor(rng() * 256)
+  for (let i = 0; i < 16; i++) {
+    bytes[i] = Math.floor(rng() * 256)
+  }
   bytes[6] = (bytes[6] & 0x0f) | 0x40
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
@@ -508,99 +615,103 @@ function pick<T>(arr: readonly T[], rng: () => number): T {
   return arr[Math.floor(rng() * arr.length)]
 }
 
-function formatRecordsAsOutput(
-  rows: Record<string, string | number>[],
-  format: MockOutputFormat,
-  tableName: string
-): string {
-  if (rows.length === 0) return ''
-  const keys = Object.keys(rows[0])
-  if (format === 'json') {
-    return JSON.stringify(rows, null, 2)
+/** Strategy Registry 1: Mock data row generators keyed by MockKind */
+const MOCK_ROW_STRATEGIES: Record<MockKind, MockRowStrategy> = {
+  uuid: ({ rng }) => ({ uuid: nextUuidV4(rng) }),
+  'uuid-compact': ({ rng }) => ({ id: nextUuidV4(rng).replace(/-/g, '') }),
+  nanoid: ({ rng }) => ({ nanoid: nextNanoId(rng, 21) }),
+  'bill-no': ({ index, prefix }) => ({ bill_no: `${prefix}${String(index + 1).padStart(4, '0')}` }),
+  'user-records': ({ index, rng }) => {
+    const name = `${pick(SURNAMES, rng)}${pick(GIVEN_NAMES, rng)}${rng() > 0.4 ? pick(GIVEN_NAMES, rng) : ''}`
+    const tail = String(Math.floor(rng() * 10000)).padStart(4, '0')
+    return {
+      user_id: `U${String(10001 + index)}`,
+      name,
+      mobile: `1380000${tail}`,
+      email: `user${10001 + index}@example.com`,
+      city: pick(CITIES, rng)
+    }
+  },
+  'order-records': ({ index, prefix, rng }) => {
+    const billNo = `${prefix}${String(index + 1).padStart(4, '0')}`
+    const qty = Math.floor(rng() * 20) + 1
+    const amount = Number(((Math.floor(rng() * 98000) + 1500) / 100).toFixed(2))
+    const day = String(Math.floor(rng() * 28) + 1).padStart(2, '0')
+    return {
+      bill_no: billNo,
+      customer: `${pick(SURNAMES, rng)}${pick(GIVEN_NAMES, rng)}`,
+      qty,
+      amount,
+      status: pick(STATUSES, rng),
+      order_date: `2026-12-${day}`
+    }
   }
-  if (format === 'csv') {
+}
+
+/** Strategy Registry 2: Output formatters keyed by MockOutputFormat */
+const MOCK_FORMAT_STRATEGIES: Record<MockOutputFormat, MockFormatStrategy> = {
+  lines: (rows, keys) => {
+    if (keys.length === 1) {
+      return rows.map((r) => String(r[keys[0]])).join('\n')
+    }
+    return rows.map((r) => keys.map((k) => `${k}=${r[k]}`).join('  ')).join('\n')
+  },
+  json: (rows) => JSON.stringify(rows, null, 2),
+  csv: (rows, keys) => {
     const esc = (v: string | number) => {
       const s = String(v)
-      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+      return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
     }
     return [keys.join(','), ...rows.map((r) => keys.map((k) => esc(r[k])).join(','))].join('\n')
-  }
-  if (format === 'markdown') {
+  },
+  markdown: (rows, keys) => {
+    const esc = (v: string | number) => String(v).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
     const header = `| ${keys.join(' | ')} |`
     const sep = `| ${keys.map(() => '---').join(' | ')} |`
-    const body = rows.map((r) => `| ${keys.map((k) => String(r[k]).replace(/\|/g, '\\|')).join(' | ')} |`)
+    const body = rows.map((r) => `| ${keys.map((k) => esc(r[k])).join(' | ')} |`)
     return [header, sep, ...body].join('\n')
-  }
-  if (format === 'sql') {
-    const safeTable = (tableName || 'mock_data').replace(/[^a-zA-Z0-9_]/g, '') || 'mock_data'
+  },
+  sql: (rows, keys, tableName) => {
+    const safeTable =
+      (tableName || 'mock_data').replace(/[^a-zA-Z0-9_]/g, '').slice(0, MAX_TABLE_NAME_LENGTH) || 'mock_data'
     const cols = keys.map((k) => `\`${k}\``).join(', ')
     const vals = rows.map((r) => {
       const formatted = keys.map((k) => {
         const v = r[k]
-        return typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`
+        if (typeof v === 'number') {
+          return Number.isFinite(v) ? String(v) : '0'
+        }
+        return `'${String(v).replace(/\\/g, '\\\\').replace(/'/g, "''")}'`
       })
       return `  (${formatted.join(', ')})`
     })
     return `INSERT INTO \`${safeTable}\` (${cols}) VALUES\n${vals.join(',\n')};`
   }
-  // lines
-  if (keys.length === 1) {
-    return rows.map((r) => String(r[keys[0]])).join('\n')
-  }
-  return rows.map((r) => keys.map((k) => `${k}=${r[k]}`).join('  ')).join('\n')
 }
 
 export function generateMockDataset(options: MockGenerateOptions): {
   output: string
-  rows: Record<string, string | number>[]
+  rows: MockRowRecord[]
 } {
-  const count = Math.max(1, Math.min(200, Math.round(options.count || 10)))
+  const rawCount = Number.isFinite(options.count) ? Math.round(options.count) : 10
+  const count = Math.max(MIN_MOCK_COUNT, Math.min(MAX_MOCK_COUNT, rawCount))
   const rng = options.rng ?? Math.random
-  const prefix = (options.prefix ?? 'SO2026').trim() || 'SO2026'
+  const prefix = (options.prefix ?? 'SO2026').replace(/[\r\n\t]/g, '').trim().slice(0, MAX_PREFIX_LENGTH) || 'SO2026'
   const tableName = options.tableName?.trim() || (options.kind === 'order-records' ? 'biz_orders' : 'mock_records')
-  const rows: Record<string, string | number>[] = []
 
-  for (let i = 0; i < count; i++) {
-    if (options.kind === 'uuid') {
-      rows.push({ uuid: nextUuidV4(rng) })
-    } else if (options.kind === 'uuid-compact') {
-      rows.push({ id: nextUuidV4(rng).replace(/-/g, '') })
-    } else if (options.kind === 'nanoid') {
-      rows.push({ nanoid: nextNanoId(rng, 21) })
-    } else if (options.kind === 'bill-no') {
-      const seq = String(i + 1).padStart(4, '0')
-      rows.push({ bill_no: `${prefix}${seq}` })
-    } else if (options.kind === 'user-records') {
-      const name = `${pick(SURNAMES, rng)}${pick(GIVEN_NAMES, rng)}${rng() > 0.4 ? pick(GIVEN_NAMES, rng) : ''}`
-      const tail = String(Math.floor(rng() * 10000)).padStart(4, '0')
-      const mobile = `1380000${tail}`
-      const city = pick(CITIES, rng)
-      rows.push({
-        user_id: `U${String(10001 + i)}`,
-        name,
-        mobile,
-        email: `user${10001 + i}@example.com`,
-        city
-      })
-    } else {
-      const billNo = `${prefix}${String(i + 1).padStart(4, '0')}`
-      const qty = Math.floor(rng() * 20) + 1
-      const amount = Number(((Math.floor(rng() * 98000) + 1500) / 100).toFixed(2))
-      const day = String(Math.floor(rng() * 28) + 1).padStart(2, '0')
-      rows.push({
-        bill_no: billNo,
-        customer: `${pick(SURNAMES, rng)}${pick(GIVEN_NAMES, rng)}`,
-        qty,
-        amount,
-        status: pick(STATUSES, rng),
-        order_date: `2026-12-${day}`
-      })
-    }
+  const rowStrategy = MOCK_ROW_STRATEGIES[options.kind] ?? MOCK_ROW_STRATEGIES.uuid
+  const rows: MockRowRecord[] = Array.from({ length: count }, (_, index) =>
+    rowStrategy({ index, prefix, rng })
+  )
+
+  if (rows.length === 0) {
+    return { rows, output: '' }
   }
-
+  const keys = Object.keys(rows[0])
+  const formatStrategy = MOCK_FORMAT_STRATEGIES[options.format] ?? MOCK_FORMAT_STRATEGIES.lines
   return {
     rows,
-    output: formatRecordsAsOutput(rows, options.format, tableName)
+    output: formatStrategy(rows, keys, tableName)
   }
 }
 
@@ -616,7 +727,7 @@ export interface FocusSessionRecord {
 }
 
 export function formatPomodoroClock(totalSeconds: number): string {
-  const safe = Math.max(0, Math.floor(totalSeconds))
+  const safe = Number.isFinite(totalSeconds) ? Math.max(0, Math.floor(totalSeconds)) : 0
   const hours = Math.floor(safe / 3600)
   const mins = Math.floor((safe % 3600) / 60)
   const secs = safe % 60
@@ -628,18 +739,21 @@ export function buildFocusReviewMarkdown(
   sessions: readonly FocusSessionRecord[],
   dateLabel: string
 ): string {
-  const totalMinutes = sessions.reduce((sum, s) => sum + s.minutes, 0)
+  const safeSessions = Array.isArray(sessions) ? sessions : []
+  const totalMinutes = safeSessions.reduce((sum, s) => sum + (Number.isFinite(s.minutes) ? Math.max(0, s.minutes) : 0), 0)
   const lines = [
     `## 今日专注复盘（${dateLabel}）`,
     '',
-    `- **完成番茄数**：${sessions.length} 次`,
+    `- **完成番茄数**：${safeSessions.length} 次`,
     `- **累计专注时长**：${totalMinutes} 分钟`,
     ''
   ]
-  if (sessions.length > 0) {
+  if (safeSessions.length > 0) {
     lines.push('### 专注明细', '')
-    for (const s of sessions) {
-      lines.push(`- [x] ${s.finishedAt} · **${s.task || '自由专注'}**（${s.minutes} 分钟）`)
+    for (const s of safeSessions) {
+      const safeTask = (s.task || '自由专注').replace(/\r?\n/g, ' ').trim()
+      const safeMins = Number.isFinite(s.minutes) ? Math.max(0, s.minutes) : 0
+      lines.push(`- [x] ${s.finishedAt} · **${safeTask}**（${safeMins} 分钟）`)
     }
   }
   return lines.join('\n')

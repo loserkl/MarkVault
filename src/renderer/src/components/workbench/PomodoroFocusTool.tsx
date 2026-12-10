@@ -12,6 +12,8 @@ type TimerMode = 'pomodoro' | 'countdown' | 'stopwatch'
 type PomodoroPhase = 'focus' | 'short-break' | 'long-break'
 
 const STORAGE_KEY = 'mv:pomodoro-focus:v1'
+const MAX_FOCUS_SESSIONS = 200
+const MAX_STOPWATCH_LAPS = 500
 
 const PHASE_PRESETS: Record<PomodoroPhase, { label: string; minutes: number }> = {
   focus: { label: '专注', minutes: 25 },
@@ -33,30 +35,53 @@ function nowTimeLabel(): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function playGentleChime(): void {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    const ctx = new AudioCtx()
-    const notes = [523.25, 659.25, 783.99] // C5 -> E5 -> G5
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-      osc.type = 'sine'
-      osc.frequency.value = freq
-      const start = ctx.currentTime + idx * 0.16
-      gain.gain.setValueAtTime(0.0001, start)
-      gain.gain.exponentialRampToValueAtTime(0.14, start + 0.03)
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45)
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-      osc.start(start)
-      osc.stop(start + 0.48)
-    })
-    window.setTimeout(() => void ctx.close().catch(() => undefined), 1200)
-  } catch {
-    // ignore audio restrictions
+function createManagedChimePlayer() {
+  let activeCtx: AudioContext | null = null
+  let closeTimer: number | null = null
+
+  const dispose = () => {
+    if (closeTimer !== null) {
+      window.clearTimeout(closeTimer)
+      closeTimer = null
+    }
+    if (activeCtx) {
+      const ctx = activeCtx
+      activeCtx = null
+      void ctx.close().catch(() => undefined)
+    }
   }
+
+  const play = () => {
+    try {
+      dispose()
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      if (!AudioCtx) {
+        return
+      }
+      const ctx = new AudioCtx()
+      activeCtx = ctx
+      const notes = [523.25, 659.25, 783.99]
+      notes.forEach((freq, idx) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.type = 'sine'
+        osc.frequency.value = freq
+        const start = ctx.currentTime + idx * 0.16
+        gain.gain.setValueAtTime(0.0001, start)
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.03)
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45)
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start(start)
+        osc.stop(start + 0.48)
+      })
+      closeTimer = window.setTimeout(dispose, 1200)
+    } catch {
+      dispose()
+    }
+  }
+
+  return { play, dispose }
 }
 
 export default function PomodoroFocusTool(props: WorkbenchToolProps) {
@@ -96,6 +121,22 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
   soundRef.current = soundEnabled
   const onToastRef = useRef(props.onToast)
   onToastRef.current = props.onToast
+  const chimeRef = useRef<ReturnType<typeof createManagedChimePlayer> | null>(null)
+  const backupTimerRef = useRef<number | null>(null)
+
+  if (!chimeRef.current) {
+    chimeRef.current = createManagedChimePlayer()
+  }
+
+  useEffect(() => {
+    return () => {
+      chimeRef.current?.dispose()
+      if (backupTimerRef.current !== null) {
+        window.clearTimeout(backupTimerRef.current)
+        backupTimerRef.current = null
+      }
+    }
+  }, [])
 
   const toggleRunning = useCallback(() => {
     setRunning((prev) => {
@@ -115,7 +156,9 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
   }, [sessions])
 
   useEffect(() => {
-    if (!running) return
+    if (!running) {
+      return
+    }
     const timer = window.setInterval(() => {
       if (mode === 'stopwatch') {
         setElapsedSec((prev) => prev + 1)
@@ -124,7 +167,9 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       setRemainingSec((prev) => {
         if (prev <= 1) {
           setRunning(false)
-          if (soundRef.current) playGentleChime()
+          if (soundRef.current) {
+            chimeRef.current?.play()
+          }
           if (mode === 'pomodoro' && phase === 'focus') {
             const mins = PHASE_PRESETS.focus.minutes
             const record: FocusSessionRecord = {
@@ -133,7 +178,8 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
               minutes: mins,
               finishedAt: nowTimeLabel()
             }
-            setSessions((list) => [record, ...list])
+            setClearedBackup(null)
+            setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
             onToastRef.current(`完成 1 个番茄专注（${mins} 分钟），休息一下吧！`, 'success')
           } else {
             onToastRef.current('计时结束！', 'success')
@@ -203,7 +249,8 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
       minutes: mins,
       finishedAt: nowTimeLabel()
     }
-    setSessions((list) => [record, ...list])
+    setClearedBackup(null)
+    setSessions((list) => [record, ...list].slice(0, MAX_FOCUS_SESSIONS))
     props.onToast(`已记录「${record.task}」${mins} 分钟`, 'success')
   }, [mode, customMinutes, currentTask, props])
 
@@ -372,7 +419,11 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                 size="md"
                 variant="secondary"
                 icon={<Clock className="w-4 h-4" strokeWidth={1.75} />}
-                onClick={() => setLaps((prev) => [`#${prev.length + 1}  ${formatPomodoroClock(elapsedSec)}`, ...prev])}
+                onClick={() =>
+                  setLaps((prev) =>
+                    [`#${prev.length + 1}  ${formatPomodoroClock(elapsedSec)}`, ...prev].slice(0, MAX_STOPWATCH_LAPS)
+                  )
+                }
               >
                 计次
               </Button>
@@ -402,6 +453,10 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                     onClick={() => {
                       setSessions(clearedBackup)
                       setClearedBackup(null)
+                      if (backupTimerRef.current !== null) {
+                        window.clearTimeout(backupTimerRef.current)
+                        backupTimerRef.current = null
+                      }
                       props.onToast('已恢复今日专注记录', 'success')
                     }}
                   >
@@ -416,7 +471,14 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
                     onClick={() => {
                       setClearedBackup(sessions)
                       setSessions([])
-                      props.onToast('已清空今日专注记录（可点击撤销恢复）', 'info')
+                      if (backupTimerRef.current !== null) {
+                        window.clearTimeout(backupTimerRef.current)
+                      }
+                      backupTimerRef.current = window.setTimeout(() => {
+                        setClearedBackup(null)
+                        backupTimerRef.current = null
+                      }, 15_000)
+                      props.onToast('已清空今日专注记录（15 秒内可撤销恢复）', 'info')
                     }}
                   >
                     清空

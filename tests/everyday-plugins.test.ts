@@ -254,6 +254,19 @@ describe('Workbench Plugin Bug-Fix Regressions', () => {
     expect(mockData.output).toBe('PO20260001\nPO20260002')
 
     expect(formatPomodoroClock(1505)).toBe('25:05')
+    expect(formatPomodoroClock(-10)).toBe('00:00')
+    expect(formatPomodoroClock(Number.NaN)).toBe('00:00')
     expect(buildFocusReviewMarkdown([{ id: '1', task: '联调', minutes: 25, finishedAt: '10:30' }], '2026-12-10')).toContain('25 分钟')
+
+    // Edge-case guards: non-object JWT payload, invalid base64url, count bounds, SQL escaping
+    const arrSeg = base64UrlEncodeUtf8('[1,2,3]')
+    expect(decodeJwtToken([arrSeg, segB, 'demo'].join('.'), nowMs).ok).toBe(false)
+    expect(decodeJwtToken('bad$chars.abc.sig', nowMs).ok).toBe(false)
+
+    const clamped = generateMockDataset({ kind: 'uuid', count: 9999, format: 'json' })
+    expect(clamped.rows).toHaveLength(200)
+    const minClamped = generateMockDataset({ kind: 'bill-no', count: -5, format: 'markdown', prefix: 'A|B' })
+    expect(minClamped.rows).toHaveLength(1)
+    expect(minClamped.output).toContain('A\\|B0001')
   })
 })

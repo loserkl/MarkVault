@@ -438,25 +438,43 @@ export function downloadLocalFile(data: Blob, fileName: string) {
 export function useCopyFeedback(onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const timerRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    },
-    []
-  )
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [])
 
   const copyText = useCallback(
     async (text: string, key = 'default', toastMsg = '已复制到剪贴板') => {
       try {
         await navigator.clipboard.writeText(text)
+        if (!mountedRef.current) {
+          return true
+        }
         setCopiedKey(key)
-        if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-        timerRef.current = window.setTimeout(() => setCopiedKey(null), 1400)
-        if (toastMsg) onToast?.(toastMsg, 'success')
+        if (timerRef.current !== null) {
+          window.clearTimeout(timerRef.current)
+        }
+        timerRef.current = window.setTimeout(() => {
+          if (mountedRef.current) {
+            setCopiedKey(null)
+          }
+        }, 1400)
+        if (toastMsg) {
+          onToast?.(toastMsg, 'success')
+        }
         return true
       } catch {
-        onToast?.('复制失败，请检查剪贴板权限', 'error')
+        if (mountedRef.current) {
+          onToast?.('复制失败，请检查剪贴板权限', 'error')
+        }
         return false
       }
     },
@@ -521,7 +539,9 @@ export function handleCodeEditorKeyDown(
   })
 }
 
-/** One-click clipboard paste button with subtle inline checkmark & friendly feedback */
+const MAX_UNDO_SNAPSHOT_CHARS = 512_000
+
+/** One-click clipboard paste button with subtle inline checkmark & unmount-safe async handling */
 export function PasteClipboardButton({
   onPaste,
   onToast,
@@ -539,28 +559,44 @@ export function PasteClipboardButton({
 }) {
   const [pasted, setPasted] = useState(false)
   const timerRef = useRef<number | null>(null)
+  const mountedRef = useRef(true)
 
-  useEffect(
-    () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    },
-    []
-  )
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [])
 
   const handlePaste = useCallback(async () => {
     try {
       const text = await navigator.clipboard.readText()
+      if (!mountedRef.current) {
+        return
+      }
       if (!text || !text.trim()) {
         onToast?.('剪贴板暂无文本内容', 'info')
         return
       }
       onPaste(text)
       setPasted(true)
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      timerRef.current = window.setTimeout(() => setPasted(false), 1200)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+      }
+      timerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) {
+          setPasted(false)
+        }
+      }, 1200)
       onToast?.('已粘贴剪贴板内容', 'success')
     } catch {
-      onToast?.('读取剪贴板失败，请直接使用 Cmd/Ctrl+V 粘贴', 'error')
+      if (mountedRef.current) {
+        onToast?.('读取剪贴板失败，请直接使用 Cmd/Ctrl+V 粘贴', 'error')
+      }
     }
   }, [onPaste, onToast])
 
@@ -583,7 +619,7 @@ export function PasteClipboardButton({
   )
 }
 
-/** Reversible clear helper so accidental clears can be undone in one click */
+/** Reversible clear helper with bounded memory snapshot and immediate release once new input arrives */
 export function useUndoableClear(
   value: string,
   onChange: (next: string) => void,
@@ -594,25 +630,56 @@ export function useUndoableClear(
 
   useEffect(
     () => () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
     },
     []
   )
 
+  // Release retained undo snapshot immediately once the user enters new content
+  useEffect(() => {
+    if (value && undoSnapshot !== null) {
+      setUndoSnapshot(null)
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current)
+        timerRef.current = null
+      }
+    }
+  }, [value, undoSnapshot])
+
   const clearWithUndo = useCallback(() => {
-    if (!value) return
-    setUndoSnapshot(value)
+    if (!value) {
+      return
+    }
     onChange('')
+    if (value.length > MAX_UNDO_SNAPSHOT_CHARS) {
+      setUndoSnapshot(null)
+      onToast?.('已清空大段内容（超出撤销缓存上限）', 'info')
+      return
+    }
+    setUndoSnapshot(value)
     onToast?.('已清空内容（可点击撤销恢复）', 'info')
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    timerRef.current = window.setTimeout(() => setUndoSnapshot(null), 10_000)
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+    }
+    timerRef.current = window.setTimeout(() => {
+      setUndoSnapshot(null)
+      timerRef.current = null
+    }, 10_000)
   }, [value, onChange, onToast])
 
   const restoreCleared = useCallback(() => {
-    if (undoSnapshot === null) return
+    if (undoSnapshot === null) {
+      return
+    }
     onChange(undoSnapshot)
     setUndoSnapshot(null)
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
     onToast?.('已恢复刚刚清空的内容', 'success')
   }, [undoSnapshot, onChange, onToast])
 

@@ -29,15 +29,6 @@ module.exports = {
         ]
       },
       colors: {
-        'preview-light-sidebar': withAlpha('--mv-preview-light-sidebar'),
-        'preview-red': withAlpha('--mv-preview-red'),
-        'preview-yellow': withAlpha('--mv-preview-yellow'),
-        'preview-light-text': withAlpha('--mv-preview-light-text'),
-        'preview-light-accent': withAlpha('--mv-preview-light-accent'),
-        'preview-dark-window': withAlpha('--mv-preview-dark-window'),
-        'preview-dark-text': withAlpha('--mv-preview-dark-text'),
-        'preview-dark-accent': withAlpha('--mv-preview-dark-accent'),
-        'preview-dark-sidebar': withAlpha('--mv-preview-dark-sidebar'),
         chrome: withAlpha('--mv-bg-chrome'),
         hairline: withAlpha('--mv-hairline'),
         shell: withAlpha('--mv-bg-shell'),

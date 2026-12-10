@@ -347,7 +347,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
         <div
           ref={gutterRef}
           aria-hidden="true"
-          className="w-9 shrink-0 py-3 pr-2 text-right font-mono text-footnote leading-[22px] text-tertiary/60 border-r border-separator/50 select-none overflow-hidden tabular-nums"
+          className="w-9 shrink-0 py-3 pr-2 text-right font-mono text-footnote leading-[22px] text-tertiary border-r border-separator/50 select-none overflow-hidden tabular-nums"
         >
           {Array.from({ length: Math.min(lineCount, 400) }, (_, i) => (
             <div key={i}>{i + 1}</div>
