@@ -114,8 +114,8 @@ export function WorkbenchLayout({
         </div>
       )}
       {(actions || statusBar) && (
-        <div className="mv-plugin-statusbar shrink-0 min-h-[42px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums">
+        <div className="mv-plugin-statusbar shrink-0 min-h-[38px] px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-2">
+          <div className={`${actions ? '' : 'flex-1 '}flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums`}>
             {statusBar}
           </div>
           {actions && <div className="flex flex-wrap items-center gap-1.5 justify-end">{actions}</div>}

@@ -552,11 +552,11 @@ function computeStandalonePluginBounds(pluginId: string) {
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay()
   const wa = display.workArea
   if (pluginId === 'builtin.clipboard-history') {
-    const width = Math.min(540, Math.max(420, wa.width - 48))
-    const height = Math.min(620, Math.max(400, wa.height - 48))
+    const width = Math.min(400, Math.max(340, wa.width - 48))
+    const height = Math.min(560, Math.max(380, wa.height - 48))
     const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - width - 16, Math.round(cursor.x - width * 0.35)))
     const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
-    return { x, y, width, height, minWidth: 420, minHeight: 400 }
+    return { x, y, width, height, minWidth: 340, minHeight: 380 }
   }
   const preferred = preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
   return fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)

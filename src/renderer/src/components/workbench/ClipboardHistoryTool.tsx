@@ -10,11 +10,12 @@ import {
   FilePlus2,
   FileText,
   Image as ImageIcon,
+  Keyboard,
   Link2,
   Palette,
   Pin,
-  Radio,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   Type,
   ZoomIn,
@@ -26,6 +27,9 @@ import {
   FilterChip,
   IconButton,
   Kbd,
+  MenuItem,
+  MenuSeparator,
+  Popover,
   SearchField,
   SegmentedControl,
   StandalonePluginContext,
@@ -162,8 +166,10 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [draft, setDraft] = useState('')
   const [imgZoom100, setImgZoom100] = useState(false)
   const [error, setError] = useState('')
+  const [settingsOpen, setSettingsOpen] = useState(false)
 
   const searchRef = useRef<HTMLInputElement>(null)
+  const settingsBtnRef = useRef<HTMLButtonElement>(null)
   const listContainerRef = useRef<HTMLDivElement>(null)
   const copyFlashTimerRef = useRef<number | null>(null)
   const pastingRef = useRef(false)
@@ -182,6 +188,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   useLayoutEffect(() => {
     if (revealSeq === 0) return
     pastingRef.current = false
+    setSettingsOpen(false)
     setQuery('')
     setFilterMode('all')
     setNowTick(Date.now())
@@ -500,14 +507,14 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }
 
   const filterBar = (
-    <div className="shrink-0 px-3 pt-2.5 pb-2 border-b border-separator/70 bg-window space-y-2">
+    <div className="shrink-0 px-2.5 pt-2 pb-2 border-b border-separator/70 bg-window space-y-1.5">
       <SearchField
         ref={searchRef}
         data-initial-focus=""
         controlSize="sm"
         className="transition-none"
         aria-label="搜索剪贴板"
-        placeholder="搜索历史文本、链接、色值或图片…"
+        placeholder="搜索剪贴板历史…"
         value={query}
         onValueChange={setQuery}
       />
@@ -515,7 +522,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         {(
           [
             ['all', '全部', items.length],
-            ['pinned', '已置顶', items.filter((i) => i.pinned).length],
+            ['pinned', '置顶', items.filter((i) => i.pinned).length],
             ['text', '文本', items.filter((i) => i.kind === 'text').length],
             ['image', '图片', items.filter((i) => i.kind === 'image').length],
             ['url', '链接', classified.filter((c) => c.smartKind === 'url').length],
@@ -821,97 +828,107 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
       onPrimary={() => selected && void copyEntry(selected, selected.kind === 'text' ? draft : undefined)}
       onFind={() => searchRef.current?.focus()}
       headerActions={
-        <SegmentedControl<ViewStyle>
-          size="sm"
-          value={viewStyle}
-          onChange={setViewStyle}
-          options={[
-            { value: 'winv', label: '速贴流' },
-            { value: 'split', label: '分栏编辑' }
-          ]}
-        />
-      }
-      toolbar={
-        <div className="w-full flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <Button
-              variant="plain"
-              size="xs"
-              onClick={() => void toggleMonitoring()}
-              className={`h-6 px-2.5 rounded-full text-caption font-medium inline-flex items-center gap-1.5 border ${
-                monitoring
-                  ? 'border-success/30 bg-success-soft text-success'
-                  : 'border-separator bg-subtle text-secondary hover:text-primary'
-              }`}
-              title="软件后台运行时自动捕获系统剪贴板，点击可暂停或恢复"
-            >
-              <Radio className={`w-3 h-3 ${monitoring ? 'animate-pulse' : ''}`} strokeWidth={2} />
-              <span>{monitoring ? '自动记录中' : '已暂停'}</span>
-            </Button>
-            {isStandalone && (
-              <>
-                <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
-                  <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="选后自动隐藏回原应用" />
-                  <span>回原应用</span>
-                </label>
-                {autoCloseOnCopy && (
-                  <label className="inline-flex items-center gap-1.5 text-caption text-secondary cursor-pointer select-none">
-                    <Switch
-                      checked={autoPasteOnCopy}
-                      onChange={setAutoPasteOnCopy}
-                      ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
-                    />
-                    <span>自动 {PASTE_HOTKEY_LABEL}</span>
+        <div className="flex items-center gap-1">
+          <SegmentedControl<ViewStyle>
+            size="sm"
+            value={viewStyle}
+            onChange={setViewStyle}
+            options={[
+              { value: 'winv', label: '速贴' },
+              { value: 'split', label: '编辑' }
+            ]}
+          />
+          <IconButton
+            ref={settingsBtnRef}
+            size="xs"
+            active={settingsOpen}
+            label="剪贴板偏好与操作"
+            onClick={() => setSettingsOpen((v) => !v)}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+          <Popover
+            open={settingsOpen}
+            anchorEl={settingsBtnRef.current}
+            align="right"
+            label="剪贴板偏好与操作"
+            onClose={() => setSettingsOpen(false)}
+          >
+            <div className="w-[216px] p-1 space-y-0.5">
+              <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
+                <span>自动记录</span>
+                <Switch checked={monitoring} onChange={() => void toggleMonitoring()} ariaLabel="自动记录剪贴板" />
+              </label>
+              {isStandalone && (
+                <>
+                  <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
+                    <span>选后回原应用</span>
+                    <Switch checked={autoCloseOnCopy} onChange={setAutoCloseOnCopy} ariaLabel="选后自动隐藏回原应用" />
                   </label>
-                )}
-              </>
-            )}
-            {clipboardShortcut.toLowerCase() !== RECOMMENDED_CLIPBOARD_ACCEL.toLowerCase() && (
-              <Button
-                size="xs"
-                variant="plain"
-                onClick={() => void bindRecommendedShortcut()}
-                title={`将全局呼出剪贴板历史改为 ${RECOMMENDED_CLIPBOARD_LABEL}（不与系统 ${PASTE_HOTKEY_LABEL} 冲突）`}
-              >
-                设为 {RECOMMENDED_CLIPBOARD_LABEL}
-              </Button>
-            )}
-          </div>
-
-          <div className="flex items-center gap-1">
-            <IconButton
-              size="xs"
-              label="同步当前系统剪贴板"
-              onClick={() => void captureNow()}
-            >
-              <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-            <Button
-              size="xs"
-              variant="plain"
-              disabled={!items.some((i) => !i.pinned)}
-              onClick={() => void clearUnpinned()}
-            >
-              清空未置顶
-            </Button>
-          </div>
+                  {autoCloseOnCopy && (
+                    <label className="px-2 py-1.5 rounded-md hover:bg-subtle flex items-center justify-between gap-2 text-footnote text-primary cursor-pointer select-none">
+                      <span>自动 {PASTE_HOTKEY_LABEL} 粘贴</span>
+                      <Switch
+                        checked={autoPasteOnCopy}
+                        onChange={setAutoPasteOnCopy}
+                        ariaLabel={`自动模拟 ${PASTE_HOTKEY_LABEL} 粘贴到原应用`}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
+              <MenuSeparator />
+              <MenuItem
+                icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="立即同步剪贴板"
+                onSelect={() => void captureNow()}
+              />
+              {clipboardShortcut.toLowerCase() !== RECOMMENDED_CLIPBOARD_ACCEL.toLowerCase() && (
+                <MenuItem
+                  icon={<Keyboard className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                  label={`呼出改为 ${RECOMMENDED_CLIPBOARD_LABEL}`}
+                  onSelect={() => void bindRecommendedShortcut()}
+                />
+              )}
+              <MenuItem
+                icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="清空未置顶条目"
+                danger
+                disabled={!items.some((i) => !i.pinned)}
+                onSelect={() => void clearUnpinned()}
+              />
+            </div>
+          </Popover>
         </div>
       }
       statusBar={
         isStandalone && viewStyle === 'winv' ? (
-          <div className="flex items-center gap-2 text-caption text-tertiary">
-            <span>↑↓ 选择</span>
-            <span aria-hidden="true">·</span>
-            <span>Enter 粘贴</span>
-            <span aria-hidden="true">·</span>
-            <span>⌘1–9 直达</span>
-            <span aria-hidden="true">·</span>
-            <span>Esc 关闭</span>
+          <div className="w-full flex items-center justify-between gap-2 text-caption text-tertiary">
+            <Button
+              variant="plain"
+              size="xs"
+              onClick={() => void toggleMonitoring()}
+              className="h-5 px-1.5 -ml-1.5 text-caption inline-flex items-center gap-1.5"
+              title="点击切换后台自动记录状态"
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${monitoring ? 'bg-success' : 'bg-tertiary/50'}`}
+                aria-hidden="true"
+              />
+              <span>{monitoring ? '记录中' : '已暂停'}</span>
+            </Button>
+            <div className="flex items-center gap-1.5 truncate">
+              <span>Enter 粘贴</span>
+              <span aria-hidden="true">·</span>
+              <span>⌘1–9</span>
+              <span aria-hidden="true">·</span>
+              <span>Esc 关闭</span>
+            </div>
           </div>
         ) : (
           <span>
             {viewStyle === 'winv'
-              ? '单击卡片 / Enter / ⌘1–9 即刻复制并回到原应用'
+              ? '单击卡片 / Enter / ⌘1–9 即刻复制'
               : '双击左侧条目秒复制 · ⇧Enter 插入笔记'}
           </span>
         )
