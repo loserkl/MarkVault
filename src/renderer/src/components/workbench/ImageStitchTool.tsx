@@ -55,11 +55,19 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const framesRef = useRef<StitchFrame[]>([])
   framesRef.current = frames
+  const outputUrlRef = useRef('')
+  outputUrlRef.current = output?.url ?? ''
   const copyTimerRef = useRef<number | null>(null)
 
   useEffect(
     () => () => {
-      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      if (outputUrlRef.current) {
+        URL.revokeObjectURL(outputUrlRef.current)
+        outputUrlRef.current = ''
+      }
       for (const f of framesRef.current) {
         f.bitmap.close()
         URL.revokeObjectURL(f.thumbUrl)

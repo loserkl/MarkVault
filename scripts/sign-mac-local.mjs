@@ -53,11 +53,16 @@ try {
   const identity = findCodeSigningIdentity()
   if (!identity) {
     console.log(
-      '[sign-mac-local] 未检测到可用的本机代码签名证书，当前仍为临时签名（每次重新打包后需重新授屏幕录制/辅助功能权限）。\n' +
+      '[sign-mac-local] 未检测到可用的本机代码签名证书，使用临时签名（每次重新打包后需重新授屏幕录制/辅助功能权限）。\n' +
       '  一劳永逸方法（仅需 30 秒）：\n' +
       '  1. 打开「钥匙串访问」→ 顶部菜单「钥匙串访问 → 证书助理 → 创建证书」\n' +
       '  2. 名称填 MarkVault Local Dev，身份类型选「自签名根证书」，证书类型选「代码签名」，点击创建\n' +
       '  3. 之后运行 npm run sign:mac（或以后每次打包会自动签名），重新授权一次即可永久保留权限。'
+    )
+    execFileSync(
+      '/usr/bin/codesign',
+      ['--force', '--deep', '--sign', '-', '--identifier', 'com.markvault.app', appPath],
+      { stdio: 'inherit' }
     )
     process.exit(0)
   }

@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CoreGraphics
 import ApplicationServices
 
@@ -23,6 +24,9 @@ struct KeyBinding: Codable {
 struct InputCommand: Codable {
     let cmd: String
     let bindings: [KeyBinding]?
+    let pid: Int32?
+    let delayMs: Int?
+    let reqId: String?
 }
 
 final class HotkeyTapController {
@@ -139,9 +143,11 @@ final class HotkeyTapController {
             if binding.keyCode == keyCode && binding.modifierMask == flags {
                 let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
                 if !isRepeat {
+                    let frontPid = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
                     emit([
                         "type": "triggered",
-                        "id": binding.id
+                        "id": binding.id,
+                        "frontPid": Int(frontPid)
                     ])
                 }
                 // Consume the matched keystroke so the foreground app does not also react.
@@ -150,6 +156,42 @@ final class HotkeyTapController {
         }
 
         return Unmanaged.passUnretained(event)
+    }
+
+    private func performNativePaste(targetPid: Int32, delayMs: Int, reqId: String) {
+        if targetPid > 0, let targetApp = NSRunningApplication(processIdentifier: targetPid) {
+            if #available(macOS 14.0, *) {
+                targetApp.activate()
+            } else {
+                targetApp.activate(options: [.activateIgnoringOtherApps])
+            }
+        }
+
+        let dispatchPaste = { [weak self] in
+            guard let self = self else { return }
+            guard AXIsProcessTrusted() else {
+                self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
+                return
+            }
+            // Virtual key 9 is ANSI 'V' on macOS
+            let src = CGEventSource(stateID: .combinedSessionState)
+            guard let keyDown = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: true),
+                  let keyUp = CGEvent(keyboardEventSource: src, virtualKey: 9, keyDown: false) else {
+                self.emit(["type": "paste-done", "reqId": reqId, "ok": false])
+                return
+            }
+            keyDown.flags = .maskCommand
+            keyUp.flags = .maskCommand
+            keyDown.post(tap: .cgAnnotatedSessionEventTap)
+            keyUp.post(tap: .cgAnnotatedSessionEventTap)
+            self.emit(["type": "paste-done", "reqId": reqId, "ok": true])
+        }
+
+        if delayMs > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: dispatchPaste)
+        } else {
+            dispatchPaste()
+        }
     }
 
     func applyCommand(_ command: InputCommand) {
@@ -174,6 +216,11 @@ final class HotkeyTapController {
         case "status":
             ensureTap(recreate: false)
             emitStatus()
+        case "paste":
+            let reqId = command.reqId ?? ""
+            let targetPid = command.pid ?? 0
+            let delayMs = max(0, min(500, command.delayMs ?? 35))
+            performNativePaste(targetPid: targetPid, delayMs: delayMs, reqId: reqId)
         case "quit":
             teardownTap()
             CFRunLoopStop(CFRunLoopGetMain())

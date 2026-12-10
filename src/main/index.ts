@@ -248,10 +248,37 @@ let suppressClipboardReopenUntil = 0
 let clipboardPrevExternalPid: number | null = null
 let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
+let macEventTapBridge: MacEventTapBridge | null = null
 
 function captureFrontmostExternalPidMacSync(): number | null {
   if (process.platform !== 'darwin') return null
   const ownPid = process.pid
+  // Fast native path via /usr/bin/lsappinfo (~20ms vs ~180ms for osascript JXA)
+  try {
+    const frontAsn = execFileSync('/usr/bin/lsappinfo', ['front'], {
+      timeout: 120,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore']
+    }).trim()
+    if (frontAsn) {
+      const info = execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'pid', frontAsn], {
+        timeout: 120,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore']
+      })
+      const match = info.match(/"pid"\s*=\s*(\d+)/)
+      if (match) {
+        const pid = Number(match[1])
+        if (Number.isInteger(pid) && pid > 0 && pid !== ownPid) {
+          lastExternalPidMac = pid
+          return pid
+        }
+        if (pid === ownPid) return null
+      }
+    }
+  } catch {
+    // fall through to osascript fallback
+  }
   const script = `ObjC.import('AppKit'); const app = $.NSWorkspace.sharedWorkspace.frontmostApplication; const pid = app ? Number(app.processIdentifier) : 0; pid && pid !== ${ownPid} ? String(pid) : '';`
   try {
     const stdout = execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script], {
@@ -1238,11 +1265,19 @@ function openStandalonePluginWindow(
     }
     // Capture immediately before revealing so ⌘C → ⌥⇧C never misses a freshly copied item
     void clipboardHistoryService?.captureNow()
-    // Capture the external frontmost PID SYNCHRONOUSLY before app.focus({ steal: true }) steals focus
-    clipboardPrevExternalPid =
-      openedFromBackground && process.platform === 'darwin'
-        ? captureFrontmostExternalPidMacSync() ?? lastExternalPidMac
-        : null
+    // Capture the external frontmost PID before app.focus({ steal: true }) steals focus:
+    // prefer the 0ms PID already captured by the resident CGEventTap helper, falling back to fast lsappinfo/osascript.
+    if (openedFromBackground && process.platform === 'darwin') {
+      const tapFrontPid = macEventTapBridge?.consumeLastTriggeredFrontPid(process.pid) ?? null
+      if (tapFrontPid) {
+        lastExternalPidMac = tapFrontPid
+        clipboardPrevExternalPid = tapFrontPid
+      } else {
+        clipboardPrevExternalPid = captureFrontmostExternalPidMacSync() ?? lastExternalPidMac
+      }
+    } else {
+      clipboardPrevExternalPid = null
+    }
   }
 
   const existing = standalonePluginWindows.get(pluginId)
@@ -5068,12 +5103,17 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
         // Pause global shortcuts while synthesizing Cmd+V / Ctrl+V so our own paste keystroke can NEVER re-open the panel
         globalShortcutManager?.setPaused(true)
         try {
+          if (process.platform === 'darwin' && macEventTapBridge) {
+            const nativePasted = await macEventTapBridge.synthesizePaste(targetExternalPid, 40)
+            if (nativePasted) {
+              return { ok: true, pasted: true }
+            }
+          }
           if (process.platform === 'darwin' && targetExternalPid) {
             await activatePidMac(targetExternalPid)
           }
-          await new Promise((resolve) => setTimeout(resolve, 120))
+          await new Promise((resolve) => setTimeout(resolve, 50))
           const pasted = await simulateSystemPasteShortcut()
-          await new Promise((resolve) => setTimeout(resolve, 140))
           return { ok: true, pasted }
         } finally {
           suppressClipboardReopenUntil = Date.now() + 350
@@ -5532,6 +5572,7 @@ app.whenReady().then(async () => {
           }
         })
       : undefined
+  macEventTapBridge = macEventTap ?? null
 
   globalShortcutManager = new GlobalShortcutManager({
     userDataDir: app.getPath('userData'),
@@ -5558,6 +5599,11 @@ app.whenReady().then(async () => {
       Math.max(10_000, Math.round(profile.workerIdleTerminateMs * 0.67))
     )
     screenshotService?.setHistoryBudget(profile.screenshotMaxItems, profile.screenshotMaxBytes)
+    clipboardHistoryService?.setMemoryBudget(
+      profile.clipboardMaxItems,
+      profile.clipboardMaxTotalChars,
+      profile.clipboardSoftKeepImages
+    )
   }
 
   const resolveProcessRoles = (): Map<number, string> => {
@@ -5714,8 +5760,14 @@ app.whenReady().then(async () => {
     },
     trimScreenshotHistory: (maxItems) =>
       screenshotService?.trimHistoryForMemoryPressure(maxItems) ?? 0,
+    trimClipboardHistory: (mode) =>
+      clipboardHistoryService?.trimForMemoryPressure(mode) ?? 0,
     notifyRendererTrim: (mode) => {
-      sendToAllWindows('app:memory-trim', mode)
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed()) {
+          win.webContents.send('app:memory-trim', mode)
+        }
+      }
     },
     onPolicyChanged: (_policy, profile) => {
       applyMemoryPolicyProfile(profile)
@@ -5814,6 +5866,14 @@ app.whenReady().then(async () => {
   clipboardHistoryService = new ClipboardHistoryService(app.getPath('userData'), (state) => {
     sendToAllWindows('clipboard-history:changed', state)
   })
+  if (memoryManager) {
+    const profile = memoryManager.getPolicyProfile()
+    clipboardHistoryService.setMemoryBudget(
+      profile.clipboardMaxItems,
+      profile.clipboardMaxTotalChars,
+      profile.clipboardSoftKeepImages
+    )
+  }
   clipboardHistoryService.start()
 
   registerIpcHandlers()

@@ -39,6 +39,8 @@ execFileSync(
   [
     '-O',
     '-framework',
+    'AppKit',
+    '-framework',
     'CoreGraphics',
     '-framework',
     'ApplicationServices',

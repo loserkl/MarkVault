@@ -313,6 +313,22 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(findCaptureDisplaySource([], 2, 1)).toBeUndefined()
   })
 
+  it('hides the opaque capture panel before deferring capture:reset and 16x16 shrink to prevent completion screen flash', () => {
+    const serviceSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/main/plugins/screenshotService.ts'),
+      'utf8'
+    )
+    const parkMatch = serviceSrc.match(/private parkCaptureWindow\(win: BrowserWindow\): void \{[\s\S]*?\n  \}/)
+    expect(parkMatch).toBeTruthy()
+    const body = parkMatch![0]
+    const hideIdx = body.indexOf('win.hide()')
+    const resetIdx = body.indexOf("win.webContents.send('capture:reset')")
+    const timerIdx = body.indexOf('this.parkCleanupTimer = setTimeout')
+    expect(hideIdx).toBeGreaterThan(-1)
+    expect(timerIdx).toBeGreaterThan(hideIdx)
+    expect(resetIdx).toBeGreaterThan(timerIdx)
+  })
+
   it('registers builtin.screenshot-pin in PluginStore with camera icon and Mod+Shift+A shortcut', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mv-shot-plugin-'))
     tempDirs.push(dir)

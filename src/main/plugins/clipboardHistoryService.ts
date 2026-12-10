@@ -7,13 +7,13 @@ import { hasSystemClipboardImage, hashImageBuffer, readSystemClipboardImage } fr
 
 export type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 
-const MAX_ITEMS = 80
-const MAX_TOTAL_CHARS = 6_000_000
-const MAX_PERSIST_CHARS = 4_000_000
-const MAX_PERSIST_UNPINNED_IMAGES = 12
+const DEFAULT_MAX_ITEMS = 80
+const DEFAULT_MAX_TOTAL_CHARS = 4_800_000
+const MAX_PERSIST_CHARS = 3_600_000
+const MAX_PERSIST_UNPINNED_IMAGES = 10
 const MAX_TEXT_CHARS = 250_000
 const MAX_IMAGE_BYTES = 2_500_000
-const POLL_INTERVAL_MS = 800
+const POLL_INTERVAL_MS = 300
 
 const IMAGE_FILENAME_OR_URL_RE =
   /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
@@ -29,6 +29,9 @@ export class ClipboardHistoryService {
   private readonly onChanged: (state: BackgroundClipboardState) => void
   private monitoring = true
   private items: BackgroundClipboardEntry[] = []
+  private maxItems = DEFAULT_MAX_ITEMS
+  private maxTotalChars = DEFAULT_MAX_TOTAL_CHARS
+  private softKeepUnpinnedImages = 3
   private timer: NodeJS.Timeout | null = null
   private lastTextSnapshot = ''
   private lastFingerprint = ''
@@ -66,6 +69,52 @@ export class ClipboardHistoryService {
       monitoring: this.monitoring,
       items: this.items
     }
+  }
+
+  /** Dynamically adjust memory budget according to active MemoryPolicy (eco / balanced / performance). */
+  setMemoryBudget(maxItems: number, maxTotalChars: number, softKeepImages: number): void {
+    this.maxItems = Math.max(16, Math.min(200, Math.round(maxItems)))
+    this.maxTotalChars = Math.max(800_000, Math.round(maxTotalChars))
+    this.softKeepUnpinnedImages = Math.max(0, Math.min(20, Math.round(softKeepImages)))
+    const trimmed = this.sortAndTrim(this.items)
+    if (trimmed.length !== this.items.length) {
+      this.items = trimmed
+      this.scheduleSave()
+      this.onChanged(this.getState())
+    }
+  }
+
+  /**
+   * Reclaim in-memory unpinned base64 image buffers under memory pressure while keeping
+   * all pinned items and text entries intact. Returns approximate freed bytes.
+   */
+  trimForMemoryPressure(mode: 'gentle' | 'deep'): number {
+    const keepUnpinnedImages = mode === 'deep' ? 0 : this.softKeepUnpinnedImages
+    let seenUnpinnedImages = 0
+    let freedChars = 0
+    const next: BackgroundClipboardEntry[] = []
+    for (const item of this.items) {
+      if (item.kind === 'image' && !item.pinned) {
+        if (seenUnpinnedImages >= keepUnpinnedImages) {
+          freedChars += item.value.length
+          continue
+        }
+        seenUnpinnedImages += 1
+      }
+      next.push(item)
+    }
+    if (
+      this.lastTextSnapshot.length > 4096 &&
+      !next.some((item) => item.kind === 'text' && item.value === this.lastTextSnapshot)
+    ) {
+      this.lastTextSnapshot = ''
+    }
+    if (freedChars > 0) {
+      this.items = next
+      this.scheduleSave()
+      this.onChanged(this.getState())
+    }
+    return freedChars
   }
 
   setMonitoring(enabled: boolean): BackgroundClipboardState {
@@ -134,9 +183,17 @@ export class ClipboardHistoryService {
     const target = this.items.find((i) => i.id === id)
     if (!target) return false
     if (target.kind === 'image') {
-      const img = nativeImage.createFromDataURL(target.value)
-      if (img.isEmpty()) return false
-      const pngBuf = img.toPNG()
+      let pngBuf: Buffer
+      const pngPrefix = 'data:image/png;base64,'
+      if (target.value.startsWith(pngPrefix)) {
+        // Fast path: already stored as PNG — avoid redundant decode + PNG re-encode (~80-150ms savings)
+        pngBuf = Buffer.from(target.value.slice(pngPrefix.length), 'base64')
+        if (pngBuf.length === 0) return false
+      } else {
+        const img = nativeImage.createFromDataURL(target.value)
+        if (img.isEmpty()) return false
+        pngBuf = img.toPNG()
+      }
       const pngFp = hashImageBuffer(pngBuf)
       this.suppressFingerprints = new Set([pngFp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
@@ -314,8 +371,12 @@ export class ClipboardHistoryService {
 
   private async pollOnce(force: boolean): Promise<BackgroundClipboardEntry | null> {
     try {
-      const hasImage = await this.hasClipboardImage()
       const text = await clipboard.readText()
+      // Zero-cost fast path: unchanged non-image plain text avoids 10+ native pasteboard MIME probes every 300ms
+      if (!force && text && text === this.lastTextSnapshot && !IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
+        return null
+      }
+      const hasImage = await this.hasClipboardImage()
 
       // Check image FIRST whenever clipboard carries an image (and isn't an Excel/Word rich-text copy),
       // because macOS/Chrome/WeChat/Finder frequently put a filename or URL in text/plain alongside the image!
@@ -359,9 +420,14 @@ export class ClipboardHistoryService {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
           return null
         }
-        if (!force && text === this.lastTextSnapshot) return null
+        if (!force && text === this.lastTextSnapshot) {
+          return null
+        }
         const fp = this.hashText(text)
-        if (!force && fp === this.lastFingerprint) return null
+        if (!force && fp === this.lastFingerprint) {
+          this.lastTextSnapshot = text
+          return null
+        }
         this.lastTextSnapshot = text
         this.lastFingerprint = fp
         if (!force && this.isSuppressed(fp)) {
@@ -402,8 +468,12 @@ export class ClipboardHistoryService {
     const kept: BackgroundClipboardEntry[] = []
     let chars = 0
     for (const item of ordered) {
-      if (kept.length >= MAX_ITEMS) break
-      if (chars + item.value.length > MAX_TOTAL_CHARS && !item.pinned) continue
+      if (kept.length >= this.maxItems) {
+        break
+      }
+      if (chars + item.value.length > this.maxTotalChars && !item.pinned) {
+        continue
+      }
       chars += item.value.length
       kept.push(item)
     }

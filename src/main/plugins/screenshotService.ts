@@ -510,6 +510,7 @@ export class ScreenshotService {
   private warmCaptureWin: BrowserWindow | null = null
   private warmCaptureReady = false
   private warmIdleTimer: ReturnType<typeof setTimeout> | null = null
+  private parkCleanupTimer: ReturnType<typeof setTimeout> | null = null
   private keepCaptureWarm = false
   private maxHistoryItems = MAX_HISTORY_ITEMS
   private maxHistoryTotalBytes = MAX_HISTORY_TOTAL_BYTES
@@ -1022,6 +1023,13 @@ export class ScreenshotService {
     }
   }
 
+  private clearParkCleanupTimer(): void {
+    if (this.parkCleanupTimer) {
+      clearTimeout(this.parkCleanupTimer)
+      this.parkCleanupTimer = null
+    }
+  }
+
   private scheduleWarmCaptureIdleDestroy(): void {
     this.clearWarmIdleTimer()
     if (this.destroyed || !this.warmCaptureWin || this.warmCaptureWin.isDestroyed()) return
@@ -1104,6 +1112,7 @@ export class ScreenshotService {
     const handleFatalLoadError = () => {
       if (this.warmCaptureWin === win) {
         this.clearWarmIdleTimer()
+        this.clearParkCleanupTimer()
         this.warmCaptureWin = null
         this.warmCaptureReady = false
       }
@@ -1120,6 +1129,7 @@ export class ScreenshotService {
     win.on('closed', () => {
       if (this.warmCaptureWin === win) {
         this.clearWarmIdleTimer()
+        this.clearParkCleanupTimer()
         this.warmCaptureWin = null
         this.warmCaptureReady = false
       }
@@ -1166,6 +1176,7 @@ export class ScreenshotService {
       throw new Error('ScreenshotService is destroyed')
     }
     this.clearWarmIdleTimer()
+    this.clearParkCleanupTimer()
     if (this.warmCaptureWin && !this.warmCaptureWin.isDestroyed()) {
       if (!isPrewarm && !this.warmCaptureWin.webContents.isDestroyed()) {
         this.warmCaptureWin.webContents.setBackgroundThrottling(false)
@@ -1215,6 +1226,7 @@ export class ScreenshotService {
   /** Destroy the idle capture overlay on timeout or memory pressure. */
   destroyWarmCaptureWindow(): boolean {
     this.clearWarmIdleTimer()
+    this.clearParkCleanupTimer()
     if (this.activeCapture) return false
     const win = this.warmCaptureWin
     this.warmCaptureWin = null
@@ -1227,6 +1239,7 @@ export class ScreenshotService {
   }
 
   private parkCaptureWindow(win: BrowserWindow): void {
+    this.clearParkCleanupTimer()
     if (this.destroyed || win.isDestroyed()) {
       if (!win.isDestroyed()) win.destroy()
       return
@@ -1236,23 +1249,39 @@ export class ScreenshotService {
       return
     }
     try {
-      win.setOpacity(0)
+      // Hide IMMEDIATELY while the frozen desktop canvas is still painted so macOS WindowServer
+      // removes the opaque panel in a single atomic transaction (no black #000000 flash frame).
       win.setIgnoreMouseEvents(true)
-      // Notify renderer to reset session BEFORE shrinking bounds so no spurious 16x16 resize hits active session
-      if (!win.webContents.isDestroyed()) {
-        win.webContents.send('capture:reset')
-        win.webContents.setBackgroundThrottling(true)
-      }
-      if (win.isFocused()) {
-        win.blur()
-      }
       win.hide()
-      // Shrink parked standby window to 16x16 to immediately drop the full-screen Retina GPU backing store
-      const b = win.getBounds()
-      win.setResizable(true)
-      win.setBounds({ x: b.x, y: b.y, width: 16, height: 16 }, false)
-      win.setResizable(false)
-      this.scheduleWarmCaptureIdleDestroy()
+      // Defer invisible standby reset + 16x16 VRAM shrink until after the panel is completely off-screen.
+      this.parkCleanupTimer = setTimeout(() => {
+        this.parkCleanupTimer = null
+        if (
+          this.destroyed ||
+          win.isDestroyed() ||
+          this.warmCaptureWin !== win ||
+          this.activeCapture?.win === win
+        ) {
+          return
+        }
+        try {
+          win.setOpacity(0)
+          if (!win.webContents.isDestroyed()) {
+            win.webContents.send('capture:reset')
+            win.webContents.setBackgroundThrottling(true)
+          }
+          // Shrink parked standby window to 16x16 to drop the full-screen Retina GPU backing store
+          const b = win.getBounds()
+          win.setResizable(true)
+          win.setBounds({ x: b.x, y: b.y, width: 16, height: 16 }, false)
+          win.setResizable(false)
+          this.scheduleWarmCaptureIdleDestroy()
+        } catch {
+          this.warmCaptureWin = null
+          this.warmCaptureReady = false
+          if (!win.isDestroyed()) win.destroy()
+        }
+      }, 80)
     } catch {
       this.warmCaptureWin = null
       this.warmCaptureReady = false

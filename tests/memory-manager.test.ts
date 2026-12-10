@@ -278,6 +278,28 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(sleepRes?.mode).toBe('gentle')
     expect(notifyRendererTrim).toHaveBeenCalledWith('gentle')
 
+    // Targeted screenshot/clipboard subsystem release invokes trimClipboardHistory
+    const trimClipboardHistory = vi.fn(() => 2048)
+    const clipManager = new MemoryManager({
+      initialPolicy: 'eco',
+      getAppMetrics: () => [{ pid: 101, type: 'Browser', workingSetSizeKb: 100_000 }],
+      getProcessMemoryUsage: () => process.memoryUsage(),
+      getWindowCount: () => 1,
+      getScreenshotMemoryStats: () => ({ historyCount: 0, historyBytes: 0, activePinCount: 0 }),
+      reclaimDatabaseMemory: () => 0,
+      clearSessionCaches: async () => undefined,
+      destroyIdleAuxWindows: () => false,
+      trimScreenshotHistory: () => 0,
+      trimClipboardHistory,
+      notifyRendererTrim: () => undefined
+    })
+    const clipRes = await clipManager.release('deep', 'manual', 'screenshots')
+    expect(trimClipboardHistory).toHaveBeenCalledWith('deep')
+    expect(clipRes.actions).toContain('释放剪贴板历史未固定大图缓存')
+    expect(MEMORY_POLICY_PROFILES.eco.clipboardMaxItems).toBeLessThan(
+      MEMORY_POLICY_PROFILES.balanced.clipboardMaxItems
+    )
+
     // Concurrent incompatible targeted releases serialize instead of dropping the second target
     reclaimDatabaseMemory.mockClear()
     trimScreenshotHistory.mockClear()

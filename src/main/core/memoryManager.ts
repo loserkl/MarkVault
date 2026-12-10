@@ -32,6 +32,9 @@ export interface MemoryPolicyProfile {
   screenshotMaxItems: number
   screenshotMaxBytes: number
   screenshotSoftKeep: number
+  clipboardMaxItems: number
+  clipboardMaxTotalChars: number
+  clipboardSoftKeepImages: number
 }
 
 export const MEMORY_ELEVATED_BYTES = 450 * 1024 * 1024
@@ -50,7 +53,10 @@ export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> =
     workerIdleTerminateMs: 15_000,
     screenshotMaxItems: 4,
     screenshotMaxBytes: 6 * 1024 * 1024,
-    screenshotSoftKeep: 1
+    screenshotSoftKeep: 1,
+    clipboardMaxItems: 40,
+    clipboardMaxTotalChars: 2_200_000,
+    clipboardSoftKeepImages: 1
   },
   balanced: {
     policy: 'balanced',
@@ -63,7 +69,10 @@ export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> =
     workerIdleTerminateMs: 45_000,
     screenshotMaxItems: 8,
     screenshotMaxBytes: 14 * 1024 * 1024,
-    screenshotSoftKeep: 2
+    screenshotSoftKeep: 2,
+    clipboardMaxItems: 80,
+    clipboardMaxTotalChars: 4_800_000,
+    clipboardSoftKeepImages: 3
   },
   performance: {
     policy: 'performance',
@@ -76,7 +85,10 @@ export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> =
     workerIdleTerminateMs: 90_000,
     screenshotMaxItems: 10,
     screenshotMaxBytes: 24 * 1024 * 1024,
-    screenshotSoftKeep: 4
+    screenshotSoftKeep: 4,
+    clipboardMaxItems: 100,
+    clipboardMaxTotalChars: 6_500_000,
+    clipboardSoftKeepImages: 6
   }
 }
 
@@ -116,6 +128,7 @@ export interface MemoryManagerDeps {
   disposeIdleSyncWorker?: () => Promise<boolean> | boolean
   triggerMainGc?: () => boolean
   trimScreenshotHistory: (maxItems: number) => number
+  trimClipboardHistory?: (mode: MemoryReleaseMode) => number
   notifyRendererTrim: (mode: MemoryReleaseMode) => void
   onPolicyChanged?: (policy: MemoryPolicy, profile: MemoryPolicyProfile) => void
   onAutoTrimmed?: (result: MemoryReleaseResult) => void
@@ -456,12 +469,14 @@ export class MemoryManager {
         }
       }
 
-      // 4. Trim screenshot history image buffers (never closes active user pins)
+      // 4. Trim screenshot history & unpinned clipboard image buffers (never closes active pins or pinned clipboard items)
       if (runAll || target === 'screenshots') {
         try {
           if (mode === 'deep' || target === 'screenshots') {
             const freedHist = this.deps.trimScreenshotHistory(0)
-            if (freedHist > 0) actions.push('清空截图历史图像缓存')
+            if (freedHist > 0) {
+              actions.push('清空截图历史图像缓存')
+            }
           } else if (
             before.totalWorkingSetBytes >= before.highThresholdBytes ||
             before.subsystems.screenshots.historyBytes > profile.screenshotMaxBytes / 2
@@ -470,6 +485,16 @@ export class MemoryManager {
             if (freedHist > 0) {
               actions.push(`精简截图历史缓存至最近 ${profile.screenshotSoftKeep} 张`)
             }
+          }
+        } catch {
+          // ignore
+        }
+        try {
+          const freedClip = this.deps.trimClipboardHistory?.(mode) ?? 0
+          if (freedClip > 0) {
+            actions.push(
+              mode === 'deep' ? '释放剪贴板历史未固定大图缓存' : '精简剪贴板历史冷图像缓存'
+            )
           }
         } catch {
           // ignore

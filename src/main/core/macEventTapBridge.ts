@@ -187,6 +187,12 @@ export class MacEventTapBridge {
   private nextAllowedSpawnAt = 0
   private crashLoopHalted = false
   private status: MacEventTapStatus
+  private lastTriggeredFrontPid: { pid: number; at: number } | null = null
+  private pasteReqSeq = 0
+  private pendingPasteResolvers = new Map<
+    string,
+    { resolve: (ok: boolean) => void; timer: ReturnType<typeof setTimeout> }
+  >()
 
   constructor(private readonly deps: MacEventTapBridgeDeps) {
     this.status = {
@@ -271,6 +277,7 @@ export class MacEventTapBridge {
       child.on('exit', () => {
         if (this.proc !== child) return
         this.proc = null
+        this.settleAllPendingPastes(false)
         recordUnexpectedExit()
         this.updateStatus({ active: false, count: 0 })
       })
@@ -278,6 +285,7 @@ export class MacEventTapBridge {
       child.on('error', () => {
         if (this.proc !== child) return
         this.proc = null
+        this.settleAllPendingPastes(false)
         recordUnexpectedExit()
         this.updateStatus({ active: false, count: 0 })
       })
@@ -289,18 +297,39 @@ export class MacEventTapBridge {
     }
   }
 
+  private settleAllPendingPastes(ok: boolean): void {
+    for (const [, entry] of this.pendingPasteResolvers) {
+      clearTimeout(entry.timer)
+      entry.resolve(ok)
+    }
+    this.pendingPasteResolvers.clear()
+  }
+
   private handleLine(line: string): void {
     try {
       const msg = JSON.parse(line) as {
         type?: string
         id?: GlobalShortcutId
+        frontPid?: number
+        reqId?: string
+        ok?: boolean
         trusted?: boolean
         active?: boolean
         paused?: boolean
         count?: number
       }
       if (msg.type === 'triggered' && msg.id) {
+        if (typeof msg.frontPid === 'number' && Number.isInteger(msg.frontPid) && msg.frontPid > 0) {
+          this.lastTriggeredFrontPid = { pid: msg.frontPid, at: Date.now() }
+        }
         this.deps.onTriggered(msg.id)
+      } else if (msg.type === 'paste-done' && typeof msg.reqId === 'string') {
+        const pending = this.pendingPasteResolvers.get(msg.reqId)
+        if (pending) {
+          this.pendingPasteResolvers.delete(msg.reqId)
+          clearTimeout(pending.timer)
+          pending.resolve(Boolean(msg.ok))
+        }
       } else if (msg.type === 'ready' || msg.type === 'status') {
         this.updateStatus({
           available: true,
@@ -313,6 +342,58 @@ export class MacEventTapBridge {
     } catch {
       // ignore malformed output lines
     }
+  }
+
+  /**
+   * Consume the frontmost external PID captured in-process by the native Swift helper
+   * at the exact moment a global hotkey fired (<0.05ms, zero subprocess spawn).
+   */
+  consumeLastTriggeredFrontPid(ownPid: number, maxAgeMs = 1500): number | null {
+    const snap = this.lastTriggeredFrontPid
+    this.lastTriggeredFrontPid = null
+    if (!snap) return null
+    if (Date.now() - snap.at > maxAgeMs) return null
+    return snap.pid > 0 && snap.pid !== ownPid ? snap.pid : null
+  }
+
+  /**
+   * Activate targetPid (when provided) and synthesize a native CoreGraphics Cmd+V
+   * directly inside the resident Swift helper (~35-40ms total, zero osascript spawn).
+   */
+  synthesizePaste(targetPid: number | null, delayMs = 40): Promise<boolean> {
+    if (
+      this.stopped ||
+      !this.proc ||
+      this.proc.killed ||
+      this.proc.exitCode !== null ||
+      !this.proc.stdin.writable ||
+      !this.status.trusted
+    ) {
+      return Promise.resolve(false)
+    }
+    const reqId = `p-${++this.pasteReqSeq}`
+    const clampedDelay = Math.max(0, Math.min(500, Math.round(delayMs)))
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.pendingPasteResolvers.delete(reqId)
+        resolve(false)
+      }, Math.max(450, clampedDelay + 400))
+      this.pendingPasteResolvers.set(reqId, { resolve, timer })
+      try {
+        this.proc!.stdin.write(
+          `${JSON.stringify({
+            cmd: 'paste',
+            reqId,
+            pid: targetPid && Number.isInteger(targetPid) && targetPid > 0 ? targetPid : 0,
+            delayMs: clampedDelay
+          })}\n`
+        )
+      } catch {
+        this.pendingPasteResolvers.delete(reqId)
+        clearTimeout(timer)
+        resolve(false)
+      }
+    })
   }
 
   private sendCommand(payload: Record<string, unknown>): void {
@@ -363,6 +444,7 @@ export class MacEventTapBridge {
    */
   suspend(): void {
     this.lastBindings = []
+    this.settleAllPendingPastes(false)
     if (!this.proc) {
       this.updateStatus({ active: false, count: 0 })
       return

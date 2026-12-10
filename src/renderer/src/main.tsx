@@ -3,7 +3,7 @@ import ReactDOM from 'react-dom/client'
 import './index.css'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { ConfirmProvider, ToastProvider } from './ui'
-
+import { runMemoryTrimHandlers } from './utils/cacheRegistry'
 import { bindAppearancePreferences } from './utils/prefs'
 import { normalizeThemeMode, usesDarkPalette } from '@shared/theme'
 
@@ -31,6 +31,16 @@ const unsubscribeTheme = window.api.onThemeChanged((next) => {
   theme = next
   applyTheme()
 })
+// Unified multi-window memory trim listener: every auxiliary renderer window (Standalone Plugin,
+// Desktop Widget, Alert, Screen Pin, Capture Overlay) reclaims registered JS LRU caches + Blink decoded images!
+const isAuxiliaryRenderer = isWidgetMode || isAlertMode || isPinMode || isCaptureMode || isPluginMode
+const unsubscribeAuxMemoryTrim =
+  isAuxiliaryRenderer && window.api.onMemoryTrim
+    ? window.api.onMemoryTrim((mode) => {
+        runMemoryTrimHandlers(mode)
+        window.api.clearRendererBlinkCache?.()
+      })
+    : null
 void window.api.getAppConfig().then((config) => {
   if (!configIsCurrent || config.theme === theme) return
   theme = config.theme
@@ -40,6 +50,7 @@ window.addEventListener('pagehide', () => {
   configIsCurrent = false
   colorScheme.removeEventListener('change', applyTheme)
   unsubscribeTheme()
+  unsubscribeAuxMemoryTrim?.()
 }, { once: true })
 
 if (isWidgetMode) {

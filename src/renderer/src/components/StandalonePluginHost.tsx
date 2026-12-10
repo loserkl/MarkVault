@@ -12,10 +12,14 @@ import {
   type StandalonePluginWindowContextValue
 } from '../ui'
 import { dismissBootSplash, scheduleBootSplashFailsafe } from '../utils/bootSplash'
+import { runMemoryTrimHandlers } from '../utils/cacheRegistry'
 import { lazyWithPreload } from '../utils/lazyWithPreload'
-import { ScreenshotPluginModal, type ScreenshotEditPayload } from './ScreenshotPluginModal'
-import OcrTool from './workbench/OcrTool'
+import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
 
+const ScreenshotPluginModal = lazyWithPreload(() =>
+  import('./ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
+)
+const OcrTool = lazyWithPreload(() => import('./workbench/OcrTool'))
 const JsonToolModal = lazyWithPreload(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
@@ -72,17 +76,26 @@ const WORKBENCH_COMPONENTS = {
   'builtin.jwt-inspector': lazyWithPreload(() => import('./workbench/JwtInspectorTool')),
   'builtin.uuid-mock': lazyWithPreload(() => import('./workbench/UuidMockTool'))
 }
-const DataWorkbenchTools = lazyWithPreload(() => import('./workbench/DataWorkbenchTools'))
 
 function preloadStandalonePlugin(id: string) {
-  if (id === 'builtin.json-workbench') return JsonToolModal.preload()
-  if (id === 'builtin.sql-escape') return SqlEscapePluginModal.preload()
-  if (id === 'builtin.dev-toolbox') return DevToolboxPluginModal.preload()
-  if (id === 'builtin.screenshot-pin:manager' || id === 'builtin.ocr-tool') return
+  if (id === 'builtin.json-workbench') {
+    return JsonToolModal.preload()
+  }
+  if (id === 'builtin.sql-escape') {
+    return SqlEscapePluginModal.preload()
+  }
+  if (id === 'builtin.dev-toolbox') {
+    return DevToolboxPluginModal.preload()
+  }
+  if (id === 'builtin.screenshot-pin:manager' || id === 'builtin.screenshot-pin') {
+    return ScreenshotPluginModal.preload()
+  }
   if (isWorkbenchPlugin(id)) {
     const component = WORKBENCH_COMPONENTS[id as keyof typeof WORKBENCH_COMPONENTS]
-    if (component && 'preload' in component) return component.preload()
-    return DataWorkbenchTools.preload()
+    if (component && 'preload' in component) {
+      return component.preload()
+    }
+    return undefined
   }
   return TransformPluginRunnerModal.preload()
 }
@@ -325,6 +338,7 @@ export const StandalonePluginHost: React.FC = () => {
       if (normalized !== 'builtin.screenshot-pin:manager') {
         setEditPayload(null)
       }
+      runMemoryTrimHandlers('gentle')
       window.dispatchEvent(new Event('blur'))
       setSwitchCount((n) => n + 1)
       startTransition(() => {
@@ -344,6 +358,8 @@ export const StandalonePluginHost: React.FC = () => {
       if (!visible) {
         setEditPayload(null)
         setWindowRevealed(false)
+        runMemoryTrimHandlers('gentle')
+        window.api.clearRendererBlinkCache?.()
         window.dispatchEvent(new Event('blur'))
       } else {
         setHasOpened(true)
@@ -665,12 +681,24 @@ export const StandalonePluginHost: React.FC = () => {
 
     const workbenchEnabled = !activeCustomRecord || activeCustomRecord.enabled
     if (isWorkbenchPlugin(activeId) && workbenchEnabled) {
-      const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS] ?? DataWorkbenchTools
-      return <Tool key={activeId} pluginId={activeId} plugins={plugins} hasActiveNote={noteAvailability.canInsert}
-        canCreateNote={noteAvailability.canCreate}
-        onClose={handleCloseWindow} onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
-        onOpenPluginCenter={handleOpenPluginCenter} onInsertToNote={handleInsertToNote}
-        onCreateNoteWithText={handleCreateNoteWithText} onToast={showToast} />
+      const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS]
+      if (Tool) {
+        return (
+          <Tool
+            key={activeId}
+            pluginId={activeId}
+            plugins={plugins}
+            hasActiveNote={noteAvailability.canInsert}
+            canCreateNote={noteAvailability.canCreate}
+            onClose={handleCloseWindow}
+            onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
+            onOpenPluginCenter={handleOpenPluginCenter}
+            onInsertToNote={handleInsertToNote}
+            onCreateNoteWithText={handleCreateNoteWithText}
+            onToast={showToast}
+          />
+        )
+      }
     }
 
     if (loading) {

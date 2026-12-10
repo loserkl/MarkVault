@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import type { OcrRegion } from '@shared/workbenchTypes'
 import { Button, IconButton, SegmentedControl, Select, Switch } from '../../ui'
+import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { cropImageDataUrl, imageFileToPng, rotateImageDataUrl } from './imageUtils'
 import { SplitPane } from './SplitPane'
 import {
@@ -27,6 +28,9 @@ import {
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
+const MAX_OCR_HISTORY_ITEMS = 4
+const MAX_OCR_HISTORY_TOTAL_CHARS = 12_000_000
+
 interface OcrHistoryItem {
   id: string
   image: string
@@ -36,6 +40,28 @@ interface OcrHistoryItem {
   regions: OcrRegion[]
   elapsedMs: number
   createdAt: number
+}
+
+function estimateOcrHistoryItemChars(item: OcrHistoryItem): number {
+  const origExtra = item.originalImage && item.originalImage !== item.image ? item.originalImage.length : 0
+  return item.image.length + origExtra + item.text.length + item.table.length
+}
+
+function trimOcrHistory(items: readonly OcrHistoryItem[]): OcrHistoryItem[] {
+  const kept: OcrHistoryItem[] = []
+  let totalChars = 0
+  for (const item of items) {
+    if (kept.length >= MAX_OCR_HISTORY_ITEMS) {
+      break
+    }
+    const itemChars = estimateOcrHistoryItemChars(item)
+    if (kept.length > 0 && totalChars + itemChars > MAX_OCR_HISTORY_TOTAL_CHARS) {
+      continue
+    }
+    totalChars += itemChars
+    kept.push(item)
+  }
+  return kept
 }
 
 function tsvToMatrix(tsv: string): string[][] {
@@ -111,23 +137,55 @@ export default function OcrTool(tool: WorkbenchToolProps) {
   autoRecognizeRef.current = autoRecognize
   const languageRef = useRef(language)
   languageRef.current = language
+  const historyRef = useRef(history)
+  historyRef.current = history
+  const activeImageRef = useRef(image)
+  activeImageRef.current = image
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const unregister = registerMemoryCache({
+      id: 'workbench-ocr-history',
+      label: 'OCR 识别历史图片',
+      getStats: () => {
+        const items = historyRef.current
+        const approxBytes = items.reduce((sum, item) => sum + estimateOcrHistoryItemChars(item), 0)
+        return { entries: items.length, approxBytes }
+      },
+      trim: (trimMode) => {
+        if (trimMode === 'deep') {
+          setHistory([])
+          return
+        }
+        setHistory((prev) => {
+          if (prev.length <= 1) {
+            return prev
+          }
+          const active = prev.find((h) => h.image === activeImageRef.current)
+          return active ? [active] : prev.slice(0, 1)
+        })
+      }
+    })
+    return () => {
+      unregister()
       sequence.current++
-      if (running.current) void window.api.cancelWorkbenchJob().catch(() => undefined)
-    },
-    []
-  )
+      if (running.current) {
+        void window.api.cancelWorkbenchJob().catch(() => undefined)
+      }
+    }
+  }, [])
 
   const runRecognize = useCallback(
     async (targetImg: string, targetOrigImg: string, lang: 'auto' | 'zh' | 'en') => {
-      if (!targetImg) return
+      if (!targetImg) {
+        return
+      }
       const request = ++sequence.current
       if (running.current) {
         running.current = false
         await window.api.cancelWorkbenchJob().catch(() => undefined)
-        if (sequence.current !== request) return
+        if (sequence.current !== request) {
+          return
+        }
       }
       setError('')
       setBusy(true)
@@ -135,7 +193,9 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       const started = performance.now()
       try {
         const res = await window.api.workbenchOcr(targetImg, lang)
-        if (sequence.current !== request) return
+        if (sequence.current !== request) {
+          return
+        }
         const ms = Math.round(performance.now() - started)
         setElapsedMs(ms)
         setRawText(res.text)
@@ -155,10 +215,12 @@ export default function OcrTool(tool: WorkbenchToolProps) {
             elapsedMs: ms,
             createdAt: Date.now()
           }
-          setHistory((prev) => [item, ...prev.filter((h) => h.image !== targetImg)].slice(0, 8))
+          setHistory((prev) => trimOcrHistory([item, ...prev.filter((h) => h.image !== targetImg)]))
         }
       } catch (err) {
-        if (sequence.current === request) setError(formatWorkbenchError(err, 'OCR 识别失败'))
+        if (sequence.current === request) {
+          setError(formatWorkbenchError(err, 'OCR 识别失败'))
+        }
       } finally {
         if (sequence.current === request) {
           setBusy(false)

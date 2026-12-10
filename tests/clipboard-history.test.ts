@@ -208,6 +208,47 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     expect(svc.getState().items.length).toBe(2)
     svc.stop()
   })
+
+  it('dynamically enforces setMemoryBudget and trims cold unpinned images under gentle/deep pressure while preserving pinned items and text', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+
+    // Capture a large text entry (> 4096 chars) so lastTextSnapshot is populated
+    mockClipboardState.text = 'T'.repeat(6000)
+    const bigText = await svc.captureNow()
+    expect(bigText?.kind).toBe('text')
+
+    // Record 4 images and pin the oldest one
+    const imgs = ['img-a', 'img-b', 'img-c', 'img-d'].map((seed, idx) =>
+      svc.recordImageDataUrl(
+        `data:image/png;base64,${Buffer.from(`${seed}-${idx}`).toString('base64')}`,
+        320,
+        240
+      )
+    )
+    expect(imgs.every(Boolean)).toBe(true)
+    svc.togglePin(imgs[0]!.id)
+
+    // Configure eco-like budget keeping 1 unpinned image on gentle trim
+    svc.setMemoryBudget(40, 2_200_000, 1)
+
+    const freedGentle = svc.trimForMemoryPressure('gentle')
+    expect(freedGentle).toBeGreaterThan(0)
+    const afterGentle = svc.getState().items
+    // Pinned img-a + 1 newest unpinned img-d + text entry = 3 items
+    expect(afterGentle.filter((i) => i.kind === 'image' && i.pinned)).toHaveLength(1)
+    expect(afterGentle.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(1)
+    expect(afterGentle.filter((i) => i.kind === 'text')).toHaveLength(1)
+
+    // Deep trim drops remaining unpinned images while keeping pinned images and text intact
+    const freedDeep = svc.trimForMemoryPressure('deep')
+    expect(freedDeep).toBeGreaterThan(0)
+    const afterDeep = svc.getState().items
+    expect(afterDeep.filter((i) => i.kind === 'image' && i.pinned)).toHaveLength(1)
+    expect(afterDeep.filter((i) => i.kind === 'image' && !i.pinned)).toHaveLength(0)
+    expect(afterDeep.filter((i) => i.kind === 'text')).toHaveLength(1)
+    svc.stop()
+  })
 })
 
 describe('Standalone plugin independence invariants', () => {
@@ -227,5 +268,11 @@ describe('Standalone plugin independence invariants', () => {
     const openMatch = mainSrc.match(/function openStandalonePluginWindow\([\s\S]*?\n\}/)
     expect(openMatch).toBeTruthy()
     expect(openMatch![0]).toContain('captureFrontmostExternalPidMacSync()')
+    expect(openMatch![0]).toContain('consumeLastTriggeredFrontPid(')
+
+    const pasteHandlerIdx = mainSrc.indexOf("'clipboard-history:paste-item'")
+    expect(pasteHandlerIdx).toBeGreaterThan(-1)
+    const pasteHandlerSlice = mainSrc.slice(pasteHandlerIdx, pasteHandlerIdx + 3200)
+    expect(pasteHandlerSlice).toContain('macEventTapBridge.synthesizePaste(')
   })
 })

@@ -21,7 +21,9 @@ mac:
     - '!node_modules/better-sqlite3/prebuilds/!(darwin-${arch}).node'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
-    - '!node_modules/**/*.{map,d.cts,d.mts,ts,md,markdown}'
+    - '!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks}/**'
+    - '!node_modules/**/*.{map,d.ts,d.cts,d.mts,ts,md,markdown,flow}'
+    - '!node_modules/**/{CHANGELOG*,HISTORY*,CONTRIBUTING*,AUTHORS*,OWNERS*,tsconfig*.json,.eslintrc*,.prettierrc*}'
     - '!node_modules/**/.yarn/**'
   extraResources:
     - from: build/mac/markvault-hotkey-tap
@@ -56,7 +58,9 @@ win:
     - '!node_modules/better-sqlite3/prebuilds/!(win32-${arch}).node'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
-    - '!node_modules/**/*.{map,d.cts,d.mts,ts,md,markdown}'
+    - '!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks}/**'
+    - '!node_modules/**/*.{map,d.ts,d.cts,d.mts,ts,md,markdown,flow}'
+    - '!node_modules/**/{CHANGELOG*,HISTORY*,CONTRIBUTING*,AUTHORS*,OWNERS*,tsconfig*.json,.eslintrc*,.prettierrc*}'
     - '!node_modules/**/.yarn/**'
   target:
     - target: nsis
