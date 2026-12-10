@@ -1,5 +1,5 @@
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import React, { Suspense, startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginNoteAvailability } from '@shared/workbenchTypes'
@@ -166,13 +166,13 @@ export const StandalonePluginHost: React.FC = () => {
   const [hasOpened, setHasOpened] = useState(windowVisible)
   const [preloadedId, setPreloadedId] = useState<string | null>(null)
   const [revealSeq, setRevealSeq] = useState(0)
-  const [switchCount, setSwitchCount] = useState(0)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
   const [noteAvailability, setNoteAvailability] = useState<PluginNoteAvailability>({ canCreate: false, canInsert: false })
   const hasActiveVault = noteAvailability.canCreate
   const [isMac, setIsMac] = useState(true)
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
+  const [initialText, setInitialText] = useState<string | null>(null)
   const activeIdRef = useRef(activeId)
   activeIdRef.current = activeId
   const pluginsRef = useRef(plugins)
@@ -238,6 +238,7 @@ export const StandalonePluginHost: React.FC = () => {
           setHasOpened(true)
         }
         if (init.editPayload) setEditPayload(init.editPayload)
+        if (typeof init.initialText === 'string') setInitialText(init.initialText)
         if (
           init.pluginId &&
           init.pluginId !== '__warm-standby__' &&
@@ -317,32 +318,23 @@ export const StandalonePluginHost: React.FC = () => {
         if (normalized !== 'builtin.screenshot-pin:manager') {
           setEditPayload(null)
         }
+        setHasOpened(true)
         setWindowVisible(true)
         setRevealSeq((n) => n + 1)
         setActiveId(normalized)
         return
       }
+      // Every plugin runs in its own independent window: launching another plugin never closes,
+      // hides, or replaces the current plugin window.
       try {
-        const res = await window.api.updatePluginWindowActive(normalized)
+        const opened = await window.api.openPluginWindow(normalized)
         if (seq !== switchSeqRef.current) return
-        if (!res?.ok) {
-          showToast('切换插件失败，请重试', 'error')
-          return
+        if (!opened) {
+          showToast('打开插件窗口失败，请重试', 'error')
         }
-        if (res?.redirected) return
       } catch {
-        if (seq === switchSeqRef.current) showToast('切换插件失败，请重试', 'error')
-        return
+        if (seq === switchSeqRef.current) showToast('打开插件窗口失败，请重试', 'error')
       }
-      if (normalized !== 'builtin.screenshot-pin:manager') {
-        setEditPayload(null)
-      }
-      runMemoryTrimHandlers('gentle')
-      window.dispatchEvent(new Event('blur'))
-      setSwitchCount((n) => n + 1)
-      startTransition(() => {
-        setActiveId(normalized)
-      })
     },
     [showToast]
   )
@@ -356,6 +348,7 @@ export const StandalonePluginHost: React.FC = () => {
       setWindowVisible(visible)
       if (!visible) {
         setEditPayload(null)
+        setInitialText(null)
         setWindowRevealed(false)
         runMemoryTrimHandlers('gentle')
         window.api.clearRendererBlinkCache?.()
@@ -364,6 +357,9 @@ export const StandalonePluginHost: React.FC = () => {
         setHasOpened(true)
         setRevealSeq((n) => n + 1)
       }
+    })
+    const offInitialText = window.api.onPluginWindowInitialText?.((text) => {
+      setInitialText(text)
     })
     const offMax = window.api.onPluginWindowMaximizedChanged?.((nextMax) => {
       setMaximized(nextMax)
@@ -378,6 +374,7 @@ export const StandalonePluginHost: React.FC = () => {
     return () => {
       offSwitch()
       offVisibility?.()
+      offInitialText?.()
       offMax?.()
       offEdit()
     }
@@ -622,6 +619,7 @@ export const StandalonePluginHost: React.FC = () => {
       return (
         <JsonToolModal
           open
+          initialText={initialText}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           canCreateNote={noteAvailability.canCreate}
@@ -639,6 +637,7 @@ export const StandalonePluginHost: React.FC = () => {
       return (
         <SqlEscapePluginModal
           open
+          initialText={initialText}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           canCreateNote={noteAvailability.canCreate}
@@ -656,6 +655,7 @@ export const StandalonePluginHost: React.FC = () => {
       return (
         <DevToolboxPluginModal
           open
+          initialText={initialText}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           onClose={handleCloseWindow}
@@ -729,6 +729,7 @@ export const StandalonePluginHost: React.FC = () => {
           key={activeCustomRecord.manifest.id}
           open
           plugin={activeCustomRecord.manifest}
+          initialText={initialText}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           canCreateNote={noteAvailability.canCreate}
@@ -791,13 +792,13 @@ export const StandalonePluginHost: React.FC = () => {
             isInstantPlugin ? null : (
               <PluginFallback
                 title={activeLabel}
-                subtitle={switchCount > 0 ? '正在切换工作台…' : '正在启动独立工作台…'}
+                subtitle="正在启动独立工作台…"
               />
             )
           }
         >
           <div
-            key={switchCount > 0 ? activeId : 'initial'}
+            key={activeId}
             className="mv-plugin-stage fixed inset-0 flex flex-col"
           >
             {preloadOnly ? null : renderActivePlugin()}

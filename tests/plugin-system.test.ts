@@ -430,6 +430,51 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(mainSrc).toContain("workspaceParams.set('resume', '1')")
   })
 
+  it('keeps every plugin strictly isolated in its own independent window without evicting or replacing sibling plugins', () => {
+    const mainSrc = fs.readFileSync(path.resolve(__dirname, '../src/main/index.ts'), 'utf8')
+    const hostSrc = fs.readFileSync(
+      path.resolve(__dirname, '../src/renderer/src/components/StandalonePluginHost.tsx'),
+      'utf8'
+    )
+    const appSrc = fs.readFileSync(path.resolve(__dirname, '../src/renderer/src/App.tsx'), 'utf8')
+
+    // 1. Slot reservation ONLY recycles hidden non-frequent caches and never kills visibly open plugins
+    const reserveMatch = mainSrc.match(/function reserveStandalonePluginSlot\([\s\S]*?\n\}/)
+    expect(reserveMatch).toBeTruthy()
+    expect(reserveMatch![0]).toContain('entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId)')
+
+    // 2. Switching / opening another plugin from a plugin window never hides or mutates the caller window
+    const updateActiveMatch = mainSrc.match(
+      /handle\('plugin-window:update-active',[\s\S]*?\n  \}\)/
+    )
+    expect(updateActiveMatch).toBeTruthy()
+    expect(updateActiveMatch![0]).toContain('openStandalonePluginWindow(nextId,')
+    expect(updateActiveMatch![0]).not.toContain('hideStandalonePluginWindow(entry')
+    expect(updateActiveMatch![0]).not.toContain('entry.pluginId = nextId')
+
+    // 3. Screenshot capture only hides Screenshot Manager itself, never sibling open plugins
+    const hideAuxMatch = mainSrc.match(/hideAuxWindowsForCapture: \(\) => \{[\s\S]*?\n    \},/)
+    expect(hideAuxMatch).toBeTruthy()
+    expect(hideAuxMatch![0]).toContain("standalonePluginWindows.get('builtin.screenshot-pin:manager')")
+    expect(hideAuxMatch![0]).not.toContain('for (const entry of standalonePluginWindows.values())')
+
+    // 4. StandalonePluginHost opens sibling plugins in independent windows via openPluginWindow
+    const hostSwitchMatch = hostSrc.match(/const handleSwitchPlugin = useCallback\([\s\S]*?\[showToast\]\n  \)/)
+    expect(hostSwitchMatch).toBeTruthy()
+    expect(hostSwitchMatch![0]).toContain('window.api.openPluginWindow(normalized)')
+    expect(hostSwitchMatch![0]).not.toContain('updatePluginWindowActive')
+
+    // 5. Workspace plugin opens route to independent standalone windows instead of in-window modals
+    const openPreferMatch = mainSrc.match(/function openPluginPreferActiveContext\([\s\S]*?\n\}/)
+    expect(openPreferMatch).toBeTruthy()
+    expect(openPreferMatch![0]).toContain('openStandalonePluginWindow(pluginId')
+    expect(openPreferMatch![0]).not.toContain('sendMenuActionToMainWindow')
+
+    const appCenterMatch = appSrc.match(/const handleOpenPluginCenter = useCallback\([\s\S]*?\}, \[toast\]\)/)
+    expect(appCenterMatch).toBeTruthy()
+    expect(appCenterMatch![0]).toContain("openPluginWindow('__plugin-center__')")
+  })
+
   it('keeps builtin and official catalog plugin titles and descriptions concise and refreshes legacy installed copies', () => {
     for (const manifest of [...BUILTIN_PLUGIN_MANIFESTS, ...OFFICIAL_PLUGIN_CATALOG]) {
       expect(manifest.name.length, `verbose name on ${manifest.id}: ${manifest.name}`).toBeLessThanOrEqual(16)

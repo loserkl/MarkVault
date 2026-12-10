@@ -405,6 +405,7 @@ export default function App() {
 
   const {
     activeNote,
+    pendingNoteId,
     setActiveNote,
     backlinks,
     saving,
@@ -587,9 +588,16 @@ export default function App() {
   }, [vaultPath, activeNote, selection.type, notes, notesLoading, selectNote, setMainView])
 
   useEffect(() => {
-    if (activeNote?.id && !activeNote.isDeleted) {
-      const recent = getPref('recentNotes').filter((id) => id !== activeNote.id)
-      setPref('recentNotes', [activeNote.id, ...recent].slice(0, 8))
+    if (!activeNote?.id || activeNote.isDeleted) {
+      return
+    }
+    const currentId = activeNote.id
+    const timer = window.setTimeout(() => {
+      const recent = getPref('recentNotes').filter((id) => id !== currentId)
+      setPref('recentNotes', [currentId, ...recent].slice(0, 8))
+    }, 160)
+    return () => {
+      window.clearTimeout(timer)
     }
   }, [activeNote?.id, activeNote?.isDeleted])
 
@@ -1404,11 +1412,10 @@ export default function App() {
   }, [])
 
   const handleOpenPluginCenter = useCallback(() => {
-    startTransition(() => {
-      closeAllPluginModals(false)
-      setPluginCenterOpen(true)
-    })
-  }, [closeAllPluginModals])
+    void window.api
+      .openPluginWindow('__plugin-center__')
+      .catch((error) => toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
+  }, [toast])
 
   // Keep the initial workspace bundle independent of the plugins' implementation.
   useEffect(() => {
@@ -1563,44 +1570,6 @@ export default function App() {
           })
           return
         }
-        if (isWorkbenchPlugin(pluginId) || rec?.manifest.kind === 'web-tool') {
-          rememberTool(pluginId)
-          closeAllPluginModals(false)
-          void window.api.openPluginWindow(pluginId).catch((error) => toast({ kind: 'error', message: String(error) }))
-          return
-        }
-        const nextInput = resolveIncomingInput()
-        const openInWorkspace = (show: () => void) => {
-          startTransition(show)
-          window.api.recordWorkspacePluginOpen(pluginId)
-        }
-        if (pluginId === 'builtin.json-workbench') {
-          rememberTool(pluginId)
-          openInWorkspace(() => {
-            closeAllPluginModals(false)
-            setPluginInput(nextInput)
-            setJsonToolOpen(true)
-          })
-          return
-        }
-        if (pluginId === 'builtin.sql-escape') {
-          rememberTool(pluginId)
-          openInWorkspace(() => {
-            closeAllPluginModals(false)
-            setPluginInput(nextInput)
-            setSqlEscapeOpen(true)
-          })
-          return
-        }
-        if (pluginId === 'builtin.dev-toolbox') {
-          rememberTool(pluginId)
-          openInWorkspace(() => {
-            closeAllPluginModals(false)
-            setPluginInput(nextInput)
-            setDevToolboxOpen(true)
-          })
-          return
-        }
         if (pluginId === 'builtin.screenshot-pin') {
           const hadModal = anyPluginModalOpenRef.current
           closeAllPluginModals(false)
@@ -1617,20 +1586,18 @@ export default function App() {
             .catch(() => undefined)
           return
         }
-        if (pluginId === 'builtin.screenshot-pin:manager') {
-          openInWorkspace(() => {
-            closeAllPluginModals(false)
-            setScreenshotOpen(true)
-          })
-          return
+        // Launch EVERY plugin in its own independent standalone window so plugins stay isolated
+        // from the note editor and from each other (never closing or replacing sibling plugins).
+        const nextInput = resolveIncomingInput()
+        if (pluginId !== '__plugin-center__') {
+          rememberTool(pluginId)
         }
-        if (rec && (rec.manifest.kind === 'transform' || rec.manifest.kind === 'script')) {
-          openInWorkspace(() => {
-            closeAllPluginModals(false)
-            setPluginInput(nextInput)
-            setActiveTransformPluginId(pluginId)
+        void window.api
+          .openPluginWindow(pluginId, {
+            toggleIfOpen: opts?.toggleIfOpen,
+            initialText: nextInput?.text ?? null
           })
-        }
+          .catch((error) => toast({ kind: 'error', message: error instanceof Error ? error.message : String(error) }))
       }
 
       const existing = pluginsRef.current.find((p) => p.manifest.id === pluginId)
@@ -1849,7 +1816,16 @@ export default function App() {
   const handleOpenDailyNoteCb = useCallback(() => void handleOpenDailyNote(), [handleOpenDailyNote])
 
   useEffect(() => {
-    if (vaultPath && restoredTabVault === vaultPath) setPref('tabOrder', openTabs.map((tab) => tab.id))
+    if (!vaultPath || restoredTabVault !== vaultPath) {
+      return
+    }
+    const nextOrder = openTabs.map((tab) => tab.id)
+    const timer = window.setTimeout(() => {
+      setPref('tabOrder', nextOrder)
+    }, 160)
+    return () => {
+      window.clearTimeout(timer)
+    }
   }, [openTabs, restoredTabVault, vaultPath])
 
   const handleTogglePinnedTab = useCallback((id: string) => {
@@ -2550,11 +2526,7 @@ export default function App() {
       if (action === 'open-plugin-center') {
         if (canSwitchPlugin) {
           if (shortcutsOpenRef.current) setShortcutsOpen(false)
-          if (activePluginModalIdRef.current === '__plugin-center__') {
-            closeAllPluginModals(true)
-          } else {
-            handleOpenPluginCenter()
-          }
+          void window.api.openPluginWindow('__plugin-center__', { toggleIfOpen: true })
         }
         return
       }
@@ -2707,11 +2679,7 @@ export default function App() {
       run: () => {
         if (!claimGlobalAction('open-plugin-center')) return
         if (shortcutsOpenRef.current) setShortcutsOpen(false)
-        if (activePluginModalIdRef.current === '__plugin-center__') {
-          closeAllPluginModals(true)
-        } else {
-          handleOpenPluginCenter()
-        }
+        void window.api.openPluginWindow('__plugin-center__', { toggleIfOpen: true })
       }
     },
     {
@@ -3074,7 +3042,8 @@ export default function App() {
   const isMacPlatform = appConfig?.platform === 'darwin'
   const canGoBack = navHistory.index > 0
   const canGoForward = navHistory.index >= 0 && navHistory.index < navHistory.stack.length - 1
-  const activeTabNoteId = activeNote?.id ?? null
+  const optimisticSelectedNoteId = pendingNoteId ?? activeNote?.id ?? null
+  const activeTabNoteId = optimisticSelectedNoteId
   const tabsDirty = saving || saveFailed
 
   const noteTabsBar = useMemo(
@@ -3288,7 +3257,7 @@ export default function App() {
           onManageTags={openTagManager}
           stats={stats}
           selection={selection}
-          selectedNoteId={activeNote?.id ?? null}
+          selectedNoteId={optimisticSelectedNoteId}
           filterText={filterText}
           sortBy={sortBy}
           sortDir={sortDir}

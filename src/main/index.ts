@@ -358,6 +358,7 @@ interface StandalonePluginWindowEntry {
   openedFromBackground: boolean
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
+  pendingInitialText: string | null
   spaceRestoreTimer: ReturnType<typeof setTimeout> | null
   readyToShow: boolean
   contentPainted: boolean
@@ -551,7 +552,7 @@ function resolveStandalonePluginLabel(pluginId: string): string {
 
 const STANDALONE_PLUGIN_MIN_SIZE = { width: 620, height: 420 }
 const STANDALONE_WORKBENCH_DEFAULT_SIZE = { width: 1120, height: 740 }
-let preferredWorkbenchWindowSize: { width: number; height: number } | null = null
+const preferredPluginWindowSizes = new Map<string, { width: number; height: number }>()
 
 function computeStandalonePluginBounds(pluginId: string) {
   const cursor = screen.getCursorScreenPoint()
@@ -564,8 +565,33 @@ function computeStandalonePluginBounds(pluginId: string) {
     const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
     return { x, y, width, height, minWidth: 340, minHeight: 380 }
   }
-  const preferred = preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
-  return fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
+  const preferred = preferredPluginWindowSizes.get(pluginId) ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
+  const base = fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
+  // Gently cascade newly created independent plugin windows when other plugins are open on the same display
+  let openSiblings = 0
+  for (const entry of standalonePluginWindows.values()) {
+    if (
+      entry.pluginId === pluginId ||
+      entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
+      entry.pluginId === 'builtin.clipboard-history' ||
+      entry.hidden ||
+      entry.win.isDestroyed() ||
+      !entry.win.isVisible()
+    ) {
+      continue
+    }
+    const siblingDisplay = screen.getDisplayMatching(entry.win.getBounds())
+    if (siblingDisplay.id === display.id) openSiblings++
+  }
+  if (openSiblings === 0) return base
+  const step = (openSiblings % 6) * 28
+  const maxX = Math.max(wa.x + 16, wa.x + wa.width - base.width - 16)
+  const maxY = Math.max(wa.y + 16, wa.y + wa.height - base.height - 16)
+  return {
+    ...base,
+    x: Math.min(maxX, base.x + step),
+    y: Math.min(maxY, base.y + step)
+  }
 }
 
 function findStandalonePluginEntryBySender(
@@ -714,6 +740,7 @@ function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry,
     entry.revealFallbackTimer = null
   }
   deliverStandalonePluginEdit(entry)
+  deliverStandalonePluginInitialText(entry)
   showStandalonePluginWindowOnActiveSpace(entry, true)
 }
 
@@ -729,6 +756,20 @@ function deliverStandalonePluginEdit(entry: StandalonePluginWindowEntry): void {
   const payload = entry.pendingEditPayload
   entry.pendingEditPayload = null
   entry.win.webContents.send('screenshot:edit-in-workbench', payload)
+}
+
+function deliverStandalonePluginInitialText(entry: StandalonePluginWindowEntry): void {
+  if (
+    (!entry.contentPainted && !entry.standbyMounted) ||
+    entry.hidden ||
+    entry.win.isDestroyed() ||
+    typeof entry.pendingInitialText !== 'string'
+  ) {
+    return
+  }
+  const text = entry.pendingInitialText
+  entry.pendingInitialText = null
+  entry.win.webContents.send('plugin-window:initial-text', text)
 }
 
 function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): void {
@@ -765,6 +806,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   }
   if (entry.revealed) {
     deliverStandalonePluginEdit(entry)
+    deliverStandalonePluginInitialText(entry)
     showStandalonePluginWindowOnActiveSpace(entry, true)
   } else if (entry.readyToShow && entry.contentPainted) {
     revealStandalonePluginWindowIfReady(entry)
@@ -798,6 +840,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
     entry.contentPainted = false
   }
   entry.pendingEditPayload = null
+  entry.pendingInitialText = null
   win.webContents.send('plugin-window:visibility', false)
   win.webContents.setBackgroundThrottling(true)
   const policy = configStore.getMemoryPolicy()
@@ -878,6 +921,7 @@ function destroyStandalonePluginWindow(
 ): void {
   clearStandalonePluginIdleTimer(entry)
   entry.pendingEditPayload = null
+  entry.pendingInitialText = null
   if (entry.spaceRestoreTimer) {
     clearTimeout(entry.spaceRestoreTimer)
     entry.spaceRestoreTimer = null
@@ -982,8 +1026,9 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
           if (shouldHideStandalonePluginOnRepeatShortcut(entry)) {
             hideStandalonePluginWindow(entry)
           }
-        } else if (!entry.win.isDestroyed()) {
-          entry.win.webContents.send('plugin-window:switch', nextId)
+        } else {
+          // Open the target plugin in its own independent window without affecting the current plugin
+          toggleStandalonePluginWindow(nextId, { fromWorkspace: !entry.openedFromBackground })
         }
       }
     }
@@ -994,7 +1039,8 @@ function createStandalonePluginEntry(
   pluginId: string,
   openedFromBackground: boolean,
   editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null,
-  prewarming = false
+  prewarming = false,
+  initialText: string | null = null
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -1039,6 +1085,7 @@ function createStandalonePluginEntry(
     openedFromBackground,
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
+    pendingInitialText: initialText,
     spaceRestoreTimer: null,
     readyToShow: false,
     contentPainted: false,
@@ -1077,7 +1124,7 @@ function createStandalonePluginEntry(
     }
     const { width, height } = win.getBounds()
     if (width >= STANDALONE_PLUGIN_MIN_SIZE.width && height >= STANDALONE_PLUGIN_MIN_SIZE.height) {
-      preferredWorkbenchWindowSize = { width, height }
+      preferredPluginWindowSizes.set(entry.pluginId, { width, height })
     }
   })
   win.on('maximize', () => {
@@ -1290,17 +1337,13 @@ function recordPluginOpen(pluginId: string): void {
 }
 
 function reserveStandalonePluginSlot(except?: StandalonePluginWindowEntry): void {
-  // Hidden frequent plugins have a separate budget. Keep the existing cap for open
-  // windows and other plugin windows that may be waiting for idle recycling.
+  // Never evict actively open/visible plugin windows — each open plugin stays completely independent.
+  // Only bound hidden non-frequent standby caches when recycling idle slots.
   const candidates = [...standalonePluginWindows.values()].filter(
-    (entry) => entry !== except && (!entry.hidden || !frequentStandalonePluginIds.has(entry.pluginId))
+    (entry) => entry !== except && entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId)
   )
   if (candidates.length < MAX_STANDALONE_PLUGIN_WINDOWS) return
-  candidates.sort((a, b) => {
-    if (a.hidden !== b.hidden) return a.hidden ? -1 : 1
-    if (a.pinned !== b.pinned) return a.pinned ? 1 : -1
-    return a.lastFocusedAt - b.lastFocusedAt
-  })
+  candidates.sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
   destroyStandalonePluginWindow(candidates[0], { silent: true })
 }
 
@@ -1309,6 +1352,7 @@ function openStandalonePluginWindow(
   options?: {
     editPayload?: { pinId?: string; dataUrl: string; width: number; height: number }
     fromWorkspace?: boolean
+    initialText?: string | null
   }
 ): boolean {
   if (rawPluginId === 'builtin.screenshot-pin' && !options?.editPayload) {
@@ -1318,6 +1362,7 @@ function openStandalonePluginWindow(
 
   const pluginId = normalizeStandalonePluginId(rawPluginId)
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
+  const nextInitialText = typeof options?.initialText === 'string' ? options.initialText : null
   if (pluginId === 'builtin.clipboard-history') {
     if (Date.now() < suppressClipboardReopenUntil) {
       return false
@@ -1344,6 +1389,7 @@ function openStandalonePluginWindow(
     if (existing.hidden) reserveStandalonePluginSlot(existing)
     existing.openedFromBackground = openedFromBackground
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
+    if (nextInitialText !== null) existing.pendingInitialText = nextInitialText
     resumeStandalonePluginWindow(existing)
     recordPluginOpen(pluginId)
     return true
@@ -1366,6 +1412,7 @@ function openStandalonePluginWindow(
     standby.contentPainted = false
     standby.revealed = false
     standby.pendingEditPayload = options?.editPayload ?? null
+    standby.pendingInitialText = nextInitialText
     standalonePluginWindows.set(pluginId, standby)
 
     const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(pluginId)
@@ -1375,6 +1422,9 @@ function openStandalonePluginWindow(
     standby.win.webContents.setBackgroundThrottling(false)
     if (standby.pendingEditPayload) {
       deliverStandalonePluginEdit(standby)
+    }
+    if (standby.pendingInitialText !== null) {
+      deliverStandalonePluginInitialText(standby)
     }
     standby.win.webContents.send('plugin-window:switch', pluginId)
     if (isInstantNoSplashPlugin(pluginId)) {
@@ -1392,7 +1442,13 @@ function openStandalonePluginWindow(
   }
 
   reserveStandalonePluginSlot()
-  createStandalonePluginEntry(pluginId, openedFromBackground, options?.editPayload ?? null)
+  createStandalonePluginEntry(
+    pluginId,
+    openedFromBackground,
+    options?.editPayload ?? null,
+    false,
+    nextInitialText
+  )
   recordPluginOpen(pluginId)
   return true
 }
@@ -1424,7 +1480,10 @@ function shouldHideStandalonePluginOnRepeatShortcut(entry: StandalonePluginWindo
   )
 }
 
-function toggleStandalonePluginWindow(rawPluginId: string): boolean {
+function toggleStandalonePluginWindow(
+  rawPluginId: string,
+  options?: { fromWorkspace?: boolean; initialText?: string | null }
+): boolean {
   if (rawPluginId === 'builtin.screenshot-pin') {
     void screenshotService?.triggerGlobalCapture()
     return true
@@ -1440,18 +1499,13 @@ function toggleStandalonePluginWindow(rawPluginId: string): boolean {
     hideStandalonePluginWindow(existing)
     return true
   }
-  return openStandalonePluginWindow(pluginId)
+  return openStandalonePluginWindow(pluginId, options)
 }
 
 function openPluginPreferActiveContext(pluginId: string): void {
+  // Always open every plugin in its own independent standalone window so plugins never block notes or each other
   const mainFocused = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
-  if (mainFocused) {
-    sendMenuActionToMainWindow(
-      pluginId === '__plugin-center__' ? 'open-plugin-center' : `open-plugin:${pluginId}`
-    )
-    return
-  }
-  openStandalonePluginWindow(pluginId)
+  openStandalonePluginWindow(pluginId, { fromWorkspace: mainFocused })
 }
 
 function isWidgetFocused(): boolean {
@@ -5248,14 +5302,24 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       }
     }
   )
-  handle('plugin-window:open', (e, pluginId: string) => {
-    const workspace = mainWindow
-    const fromWorkspace = Boolean(
-      workspace && !workspace.isDestroyed() && workspace.webContents === e.sender &&
-      workspace.isVisible() && !workspace.isMinimized()
-    )
-    return openStandalonePluginWindow(pluginId, { fromWorkspace })
-  })
+  handle(
+    'plugin-window:open',
+    (e, pluginId: string, options?: { toggleIfOpen?: boolean; initialText?: string | null }) => {
+      const workspace = mainWindow
+      const fromWorkspace = Boolean(
+        workspace && !workspace.isDestroyed() && workspace.webContents === e.sender &&
+        workspace.isVisible() && !workspace.isMinimized()
+      )
+      const initialText =
+        typeof options?.initialText === 'string' && options.initialText.length <= 512 * 1024
+          ? options.initialText
+          : null
+      if (options?.toggleIfOpen) {
+        return toggleStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
+      }
+      return openStandalonePluginWindow(pluginId, { fromWorkspace, initialText })
+    }
+  )
   handle('plugin-window:set-pinned', (e, pinned: boolean) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.win.isDestroyed()) return false
@@ -5307,9 +5371,12 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.standbyMounted = true
     const editPayload = entry.pendingEditPayload
     entry.pendingEditPayload = null
+    const initialText = entry.pendingInitialText
+    entry.pendingInitialText = null
     return {
       pluginId: entry.pluginId,
       editPayload,
+      initialText,
       plugins: pluginStore.listPlugins(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
@@ -5337,6 +5404,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (entry.contentPainted) {
       revealStandalonePluginWindowIfReady(entry)
       deliverStandalonePluginEdit(entry)
+      deliverStandalonePluginInitialText(entry)
     }
   })
   ipcMain.on('widget:ready', (e) => {
@@ -5366,65 +5434,10 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry || entry.win.isDestroyed()) return { ok: false }
     const nextId = normalizeStandalonePluginId(nextRawId)
     if (nextId === entry.pluginId) return { ok: true }
-    const candidate = standalonePluginWindows.get(nextId)
-    const existing = candidate && !candidate.win.isDestroyed() ? candidate : null
-    if (existing && !existing.hidden && existing.win.isVisible()) {
-      existing.openedFromBackground = entry.openedFromBackground
-      resumeStandalonePluginWindow(existing)
-      recordPluginOpen(nextId)
-      return { ok: true, redirected: true }
-    }
-    const keepCurrent = frequentStandalonePluginIds.has(entry.pluginId)
-    if (keepCurrent || (existing && frequentStandalonePluginIds.has(nextId))) {
-      if (existing) {
-        if (!keepCurrent) reserveStandalonePluginSlot(existing)
-        existing.openedFromBackground = entry.openedFromBackground
-        resumeStandalonePluginWindow(existing)
-      } else {
-        reserveStandalonePluginSlot(entry)
-        createStandalonePluginEntry(nextId, entry.openedFromBackground, null)
-      }
-      hideStandalonePluginWindow(entry, true)
-      recordPluginOpen(nextId)
-      return { ok: true, redirected: true }
-    }
-    if (existing) destroyStandalonePluginWindow(existing, { silent: true })
-    const wasCompact = entry.pluginId === 'builtin.clipboard-history'
-    const nextCompact = nextId === 'builtin.clipboard-history'
-    cancelWorkbenchJob(e.sender.id)
-    standalonePluginWindows.delete(entry.pluginId)
-    entry.pluginId = nextId
-    entry.label = resolveStandalonePluginLabel(nextId)
-    standalonePluginWindows.set(nextId, entry)
-    entry.win.setTitle(`${entry.label} — MarkVault`)
-    if (wasCompact !== nextCompact && !entry.win.isMaximized()) {
-      const cur = entry.win.getBounds()
-      const display = screen.getDisplayMatching(cur) || screen.getPrimaryDisplay()
-      const wa = display.workArea
-      const target = nextCompact
-        ? { width: Math.min(540, wa.width - 48), height: Math.min(620, wa.height - 48), minWidth: 420, minHeight: 400 }
-        : fitWindowToWorkArea(
-            wa,
-            preferredWorkbenchWindowSize ?? STANDALONE_WORKBENCH_DEFAULT_SIZE,
-            STANDALONE_PLUGIN_MIN_SIZE,
-            48
-          )
-      const cx = cur.x + cur.width / 2
-      const cy = cur.y + cur.height / 2
-      const x = Math.max(wa.x + 16, Math.min(wa.x + wa.width - target.width - 16, Math.round(cx - target.width / 2)))
-      const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - target.height - 16, Math.round(cy - target.height / 2)))
-      entry.win.setMinimumSize(target.minWidth, target.minHeight)
-      entry.win.setBounds({ x, y, width: target.width, height: target.height }, true)
-    }
-    if (entry.hidden) {
-      showStandalonePluginWindowOnActiveSpace(entry, false)
-    }
-    if (nextId === '__plugin-center__') {
-      refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
-    } else {
-      recordPluginOpen(nextId)
-    }
-    return { ok: true }
+    // Keep every plugin strictly isolated in its own independent window:
+    // never hide, destroy, or replace the calling plugin window when opening another plugin.
+    openStandalonePluginWindow(nextId, { fromWorkspace: !entry.openedFromBackground })
+    return { ok: true, redirected: true }
   })
   ipcMain.on('plugin-window:note-target', (e, vaultPath: string | null, noteId: string | null) => {
     if (e.sender !== mainWindow?.webContents || !isAppRenderer(e)) return
@@ -5651,20 +5664,21 @@ app.whenReady().then(async () => {
     hideWidgetForCapture: () => hideWidgetForCapture(),
     restoreWidgetAfterCapture: () => restoreWidgetAfterCapture(),
     hideAuxWindowsForCapture: () => {
-      let hidAny = false
+      // Only hide Screenshot Manager itself if it is open; leave all other independent plugins untouched
+      // so taking a screenshot never kills or interferes with open JSON/SQL/OCR/Clipboard/etc. windows.
+      const manager = standalonePluginWindows.get('builtin.screenshot-pin:manager')
+      if (!manager || manager.hidden || manager.win.isDestroyed() || !manager.win.isVisible()) {
+        return false
+      }
       const policy = configStore.getMemoryPolicy()
       const recycleDelay = policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000
-      for (const entry of standalonePluginWindows.values()) {
-        if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
-        entry.hidden = true
-        entry.revealed = false
-        entry.win.webContents.send('plugin-window:visibility', false)
-        entry.win.webContents.setBackgroundThrottling(true)
-        entry.win.hide()
-        scheduleStandalonePluginRecycling(entry, recycleDelay)
-        hidAny = true
-      }
-      return hidAny
+      manager.hidden = true
+      manager.revealed = false
+      manager.win.webContents.send('plugin-window:visibility', false)
+      manager.win.webContents.setBackgroundThrottling(true)
+      manager.win.hide()
+      scheduleStandalonePluginRecycling(manager, recycleDelay)
+      return true
     },
     manageGlobalShortcuts: false,
     onShortcutConfigChanged: (patch) => {

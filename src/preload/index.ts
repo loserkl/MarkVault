@@ -593,8 +593,10 @@ export const api = {
   readJsonWorkbenchDraft: (): Promise<string | null> => ipcRenderer.invoke('plugins:read-json-draft'),
   writeJsonWorkbenchDraft: (contents: string | null): Promise<void> =>
     ipcRenderer.invoke('plugins:write-json-draft', contents),
-  openPluginWindow: (pluginId: string): Promise<boolean> =>
-    ipcRenderer.invoke('plugin-window:open', pluginId),
+  openPluginWindow: (
+    pluginId: string,
+    options?: { toggleIfOpen?: boolean; initialText?: string | null }
+  ): Promise<boolean> => ipcRenderer.invoke('plugin-window:open', pluginId, options),
   getPluginUsage: (): Promise<PluginUsageSnapshot> => ipcRenderer.invoke('plugins:get-usage'),
   recordWorkspacePluginOpen: (pluginId: string): void =>
     ipcRenderer.send('plugins:record-workspace-open', pluginId),
@@ -620,6 +622,7 @@ export const api = {
       width: number
       height: number
     } | null
+    initialText: string | null
     plugins: InstalledPluginRecord[]
     noteAvailability: PluginNoteAvailability
     isMac: boolean
@@ -665,6 +668,11 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, pluginId: string) => callback(pluginId)
     ipcRenderer.on('plugin-window:switch', handler)
     return () => ipcRenderer.removeListener('plugin-window:switch', handler)
+  },
+  onPluginWindowInitialText: (callback: (text: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, text: string) => callback(text)
+    ipcRenderer.on('plugin-window:initial-text', handler)
+    return () => ipcRenderer.removeListener('plugin-window:initial-text', handler)
   },
   onPluginWindowVisibility: (callback: (visible: boolean) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, visible: boolean) => callback(Boolean(visible))
