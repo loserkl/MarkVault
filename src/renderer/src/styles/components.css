@@ -237,6 +237,11 @@ body.mv-modal-resizing iframe { pointer-events: none !important; }
   opacity: 1;
 }
 
+[data-scrolling='true'] .mv-spotlight-card::after {
+  opacity: 0;
+  transition: none;
+}
+
 /* Sculpted physical keycap bevel */
 .mv-kbd:not([data-inverted='true']) {
   box-shadow: var(--mv-kbd-shadow);

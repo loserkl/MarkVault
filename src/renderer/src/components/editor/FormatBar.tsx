@@ -98,11 +98,42 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   // Non-passive horizontal wheel scroll + edge fade masks when format tools overflow horizontally
   useEffect(() => {
     const tools = toolsRef.current
-    if (!tools) return
+    if (!tools) {
+      return
+    }
+    let resizeRaf: number | null = null
+    let scrollRaf: number | null = null
     const updateFade = () => {
-      tools.dataset.fadeLeft = tools.scrollLeft > 2 ? 'true' : 'false'
-      tools.dataset.fadeRight =
+      if (tools.clientWidth === 0) {
+        return
+      }
+      const nextLeft = tools.scrollLeft > 2 ? 'true' : 'false'
+      const nextRight =
         tools.scrollLeft + tools.clientWidth < tools.scrollWidth - 2 ? 'true' : 'false'
+      if (tools.dataset.fadeLeft !== nextLeft) {
+        tools.dataset.fadeLeft = nextLeft
+      }
+      if (tools.dataset.fadeRight !== nextRight) {
+        tools.dataset.fadeRight = nextRight
+      }
+    }
+    const scheduleResizeFade = () => {
+      if (resizeRaf !== null) {
+        return
+      }
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null
+        updateFade()
+      })
+    }
+    const onScroll = () => {
+      if (scrollRaf !== null) {
+        return
+      }
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null
+        updateFade()
+      })
     }
     const onWheel = (event: WheelEvent) => {
       if (tools.scrollWidth > tools.clientWidth && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
@@ -110,14 +141,20 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
         tools.scrollLeft += event.deltaY
       }
     }
-    const ro = new ResizeObserver(updateFade)
+    const ro = new ResizeObserver(scheduleResizeFade)
     ro.observe(tools)
     updateFade()
-    tools.addEventListener('scroll', updateFade, { passive: true })
+    tools.addEventListener('scroll', onScroll, { passive: true })
     tools.addEventListener('wheel', onWheel, { passive: false })
     return () => {
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf)
+      }
+      if (scrollRaf !== null) {
+        window.cancelAnimationFrame(scrollRaf)
+      }
       ro.disconnect()
-      tools.removeEventListener('scroll', updateFade)
+      tools.removeEventListener('scroll', onScroll)
       tools.removeEventListener('wheel', onWheel)
     }
   }, [])

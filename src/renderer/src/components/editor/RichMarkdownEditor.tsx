@@ -458,6 +458,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     onPluginWithSelectionRef.current = onPluginWithSelection
     const showFormatBarRef = useRef(showFormatBar)
     const typewriterModeRef = useRef(typewriterMode)
+    const shouldTypewriterScrollRef = useRef(false)
     const trackActiveHeadingRef = useRef(trackActiveHeading)
     const lastActiveHeadingIdxRef = useRef<number>(-1)
     const lastEmittedHeadingsRef = useRef<{ noteId: string; items: TocHeading[] }>({
@@ -1063,8 +1064,17 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       }
       if (bubblePosRef.current !== null) setBubblePos(null)
 
-      // Typewriter scrolling: smoothly keep the active caret comfortably near 42% viewport height
-      if (typewriterModeRef.current && empty && editor.isEditable && !isPointerDraggingRef.current) {
+      // Typewriter scrolling: keep the active caret near 42% viewport height ONLY on keyboard edits
+      // without stacking overlapping smooth-scroll animations that rubber-band during fast typing.
+      const shouldCenterCaret = shouldTypewriterScrollRef.current
+      shouldTypewriterScrollRef.current = false
+      if (
+        shouldCenterCaret &&
+        typewriterModeRef.current &&
+        empty &&
+        editor.isEditable &&
+        !isPointerDraggingRef.current
+      ) {
         const wrap = editorWrapRef.current
         if (wrap) {
           try {
@@ -1072,14 +1082,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const wrapRect = wrap.getBoundingClientRect()
             const desiredY = wrapRect.top + wrapRect.height * 0.42
             const delta = coords.top - desiredY
-            if (Math.abs(delta) > 22) {
-              const reduceMotion =
-                typeof window !== 'undefined' &&
-                window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-              wrap.scrollTo({
-                top: Math.max(0, wrap.scrollTop + delta),
-                behavior: reduceMotion ? 'auto' : 'smooth'
-              })
+            if (Math.abs(delta) > 26) {
+              wrap.scrollTop = Math.max(0, Math.round(wrap.scrollTop + delta))
             }
           } catch {
             // ignore coords errors on unmounted/hidden nodes
@@ -1248,13 +1252,18 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         if (!transaction.docChanged && !transaction.selectionSet && !transaction.storedMarksSet) {
           return
         }
+        if (transaction.docChanged && editor.isFocused && !isPointerDraggingRef.current) {
+          shouldTypewriterScrollRef.current = true
+        }
         scheduleUpdate()
       }
       editor.on('transaction', onTransaction)
       editor.on('focus', scheduleUpdate)
       editor.on('blur', scheduleUpdate)
       return () => {
-        if (rafId !== null) cancelAnimationFrame(rafId)
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId)
+        }
         editor.off('transaction', onTransaction)
         editor.off('focus', scheduleUpdate)
         editor.off('blur', scheduleUpdate)
@@ -1263,9 +1272,14 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
 
     // Sync note switch or external content changes BEFORE paint (zero stale-body frame, single ProseMirror update!)
     useLayoutEffect(() => {
-      if (!editor || editor.isDestroyed) return
+      if (!editor || editor.isDestroyed) {
+        return
+      }
 
       const noteChanged = loadedNoteIdRef.current !== note.id
+      if (noteChanged) {
+        shouldTypewriterScrollRef.current = false
+      }
       // Detect external reverts (e.g. Version History restore / conflict resolution / remote pull)
       // where revision changed AND contentMd differs from our last emitted markdown — even if
       // the restored content matches an older fingerprint in recentEmittedMdRef!

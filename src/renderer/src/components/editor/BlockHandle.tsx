@@ -109,6 +109,8 @@ export const BlockHandle = memo(function BlockHandle({
   const hideTimer = useRef<number>(0)
   const moveRaf = useRef<number | null>(null)
   const typingUntil = useRef(0)
+  const scrollingUntil = useRef(0)
+  const lastPointerRef = useRef<{ x: number; y: number }>({ x: -1, y: -1 })
   const disabledRef = useRef(disabled)
   disabledRef.current = disabled
   const menuRef = useRef(menu)
@@ -163,6 +165,7 @@ export const BlockHandle = memo(function BlockHandle({
     if (!view) return
     const root = view.dom
     const scrollHost = root.closest('.mv-rich-scroll')
+    let hostResizeRaf: number | null = null
     const syncHostRect = () => {
       if (!scrollHost) {
         hostRectRef.current = null
@@ -171,10 +174,21 @@ export const BlockHandle = memo(function BlockHandle({
       const r = scrollHost.getBoundingClientRect()
       hostRectRef.current = { left: r.left, top: r.top, bottom: r.bottom, scrollHost }
     }
+    const scheduleSyncHostRect = () => {
+      if (hostResizeRaf !== null) {
+        return
+      }
+      hostResizeRaf = window.requestAnimationFrame(() => {
+        hostResizeRaf = null
+        syncHostRect()
+      })
+    }
     syncHostRect()
-    const hostObserver = scrollHost ? new ResizeObserver(syncHostRect) : null
-    if (scrollHost && hostObserver) hostObserver.observe(scrollHost)
-    window.addEventListener('resize', syncHostRect, { passive: true })
+    const hostObserver = scrollHost ? new ResizeObserver(scheduleSyncHostRect) : null
+    if (scrollHost && hostObserver) {
+      hostObserver.observe(scrollHost)
+    }
+    window.addEventListener('resize', scheduleSyncHostRect, { passive: true })
 
     const clear = () => {
       drag.current = null
@@ -182,13 +196,24 @@ export const BlockHandle = memo(function BlockHandle({
     }
     let pendingTarget: EventTarget | null = null
     const mouseMove = (event: MouseEvent) => {
+      const now = performance.now()
+      if (now < scrollingUntil.current) {
+        return
+      }
+      if (
+        event.clientX === lastPointerRef.current.x &&
+        event.clientY === lastPointerRef.current.y
+      ) {
+        return
+      }
+      lastPointerRef.current = { x: event.clientX, y: event.clientY }
       if (hideTimer.current) {
         window.clearTimeout(hideTimer.current)
         hideTimer.current = 0
       }
       if (
         disabledRef.current ||
-        performance.now() < typingUntil.current ||
+        now < typingUntil.current ||
         event.buttons !== 0 ||
         menuRef.current ||
         drag.current
@@ -202,14 +227,29 @@ export const BlockHandle = memo(function BlockHandle({
       // Fast pure-DOM block check before scheduling rAF — zero ProseMirror posAtDOM/resolve on mousemove!
       const blockEl = findBlockElement(root, event.target)
       // Keep handle visible across inter-block margin gaps; mouseleave's 160ms timer hides it cleanly
-      if (!blockEl || blockEl === hoverElRef.current) return
+      if (!blockEl || blockEl === hoverElRef.current) {
+        return
+      }
       pendingTarget = blockEl
-      if (moveRaf.current !== null) return
+      if (moveRaf.current !== null) {
+        return
+      }
       moveRaf.current = window.requestAnimationFrame(() => {
         moveRaf.current = null
-        if (disabledRef.current || performance.now() < typingUntil.current || menuRef.current || drag.current) return
+        const rafNow = performance.now()
+        if (
+          disabledRef.current ||
+          rafNow < typingUntil.current ||
+          rafNow < scrollingUntil.current ||
+          menuRef.current ||
+          drag.current
+        ) {
+          return
+        }
         const nextEl = pendingTarget as HTMLElement | null
-        if (nextEl === hoverElRef.current) return
+        if (nextEl === hoverElRef.current) {
+          return
+        }
         hoverElRef.current = nextEl
         applyHandleTransform(handleRef.current, nextEl, hostRectRef.current)
       })
@@ -224,14 +264,20 @@ export const BlockHandle = memo(function BlockHandle({
     }
     const keyDown = () => {
       typingUntil.current = performance.now() + 800
-      if (hoverElRef.current) hideHandle()
+      if (hoverElRef.current) {
+        hideHandle()
+      }
     }
     const dragOver = (event: DragEvent) => {
-      if (!drag.current || !event.dataTransfer?.types.includes(dragType)) return
+      if (!drag.current || !event.dataTransfer?.types.includes(dragType)) {
+        return
+      }
       event.preventDefault()
       event.stopImmediatePropagation()
       const dest = targetAt(editor, event.target)
-      if (!dest || !isCurrent(drag.current)) return
+      if (!dest || !isCurrent(drag.current)) {
+        return
+      }
       if (editor.state.doc.resolve(dest.pos).parent !== editor.state.doc.resolve(drag.current.pos).parent) {
         setIndicator(null)
         event.dataTransfer.dropEffect = 'none'
@@ -243,12 +289,16 @@ export const BlockHandle = memo(function BlockHandle({
     }
     const drop = (event: DragEvent) => {
       const source = drag.current
-      if (!source || !event.dataTransfer?.types.includes(dragType)) return
+      if (!source || !event.dataTransfer?.types.includes(dragType)) {
+        return
+      }
       event.preventDefault()
       event.stopImmediatePropagation()
       const dest = targetAt(editor, event.target)
       clear()
-      if (!dest) return
+      if (!dest) {
+        return
+      }
       const rect = dest.element.getBoundingClientRect()
       commitFocusedNodeViewDraft()
       move(source, dest, event.clientY >= rect.top + rect.height / 2)
@@ -260,17 +310,28 @@ export const BlockHandle = memo(function BlockHandle({
     root.addEventListener('drop', drop, true)
     window.addEventListener('dragend', clear)
     const onScroll = () => {
-      if (!menuRef.current && !drag.current && hoverElRef.current) hideHandle()
+      scrollingUntil.current = performance.now() + 180
+      if (moveRaf.current !== null) {
+        window.cancelAnimationFrame(moveRaf.current)
+        moveRaf.current = null
+      }
+      if (!menuRef.current && !drag.current && hoverElRef.current) {
+        hideHandle()
+      }
     }
     scrollHost?.addEventListener('scroll', onScroll, { passive: true })
     return () => {
       window.clearTimeout(hideTimer.current)
+      if (hostResizeRaf !== null) {
+        window.cancelAnimationFrame(hostResizeRaf)
+        hostResizeRaf = null
+      }
       if (moveRaf.current !== null) {
         window.cancelAnimationFrame(moveRaf.current)
         moveRaf.current = null
       }
       hostObserver?.disconnect()
-      window.removeEventListener('resize', syncHostRect)
+      window.removeEventListener('resize', scheduleSyncHostRect)
       root.removeEventListener('mousemove', mouseMove)
       root.removeEventListener('mouseleave', mouseLeave)
       root.removeEventListener('keydown', keyDown)

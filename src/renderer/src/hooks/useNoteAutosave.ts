@@ -23,6 +23,7 @@ export function useNoteAutosave({
 }: UseNoteAutosaveParams) {
   const toast = useToast()
   const [activeNote, setActiveNoteState] = useState<Note | null>(null)
+  const [pendingNoteId, setPendingNoteId] = useState<string | null>(null)
   const [backlinks, setBacklinks] = useState<NoteSummary[]>([])
   const [saving, setSaving] = useState(false)
   const [saveFailed, setSaveFailed] = useState(false)
@@ -67,12 +68,14 @@ export function useNoteAutosave({
 
   const cancelPendingSelect = useCallback(() => {
     selectSeqRef.current++
+    setPendingNoteId(null)
   }, [])
 
   // Safe setter that synchronously updates activeNoteRef and invalidates any stale in-flight selectNote()
   const setActiveNote = useCallback<React.Dispatch<React.SetStateAction<Note | null>>>(
     (action) => {
       selectSeqRef.current++
+      setPendingNoteId(null)
       if (typeof action === 'function') {
         setActiveNoteState((prev) => {
           const next = action(prev)
@@ -332,11 +335,22 @@ export function useNoteAutosave({
   const selectNote = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current
-      if (!(await flushPendingSave()) || selectSeqRef.current !== seq) return false
+      if (activeNoteRef.current?.id !== id) {
+        setPendingNoteId(id)
+      }
+      if (!(await flushPendingSave()) || selectSeqRef.current !== seq) {
+        if (selectSeqRef.current === seq) {
+          setPendingNoteId(null)
+        }
+        return false
+      }
       try {
         const loaded = await window.api.getNote(id)
-        if (selectSeqRef.current !== seq) return false
+        if (selectSeqRef.current !== seq) {
+          return false
+        }
         if (!loaded) {
+          setPendingNoteId(null)
           toast({ kind: 'info', message: '这篇笔记已不存在' })
           return false
         }
@@ -346,10 +360,12 @@ export function useNoteAutosave({
           void drainPendingSaves()
         }
         activeNoteRef.current = loaded
+        setPendingNoteId(null)
         setActiveNoteState(loaded)
         return true
       } catch (err) {
         if (selectSeqRef.current === seq) {
+          setPendingNoteId(null)
           toast({ kind: 'error', message: `打开笔记失败：${err instanceof Error ? err.message : String(err)}` })
         }
         return false
@@ -415,6 +431,7 @@ export function useNoteAutosave({
 
   return {
     activeNote,
+    pendingNoteId,
     setActiveNote,
     backlinks,
     saving,

@@ -1,7 +1,8 @@
 /**
- * Zero-allocation, rAF-throttled delegated cursor spotlight tracker for `.mv-spotlight-card` surfaces.
- * Moves a fixed-size static radial glow purely via GPU `translate3d` (`--mv-spot-x` / `--mv-spot-y`),
- * caches the hovered card rect to avoid per-frame layout reads, and pauses during wheel/scroll.
+ * Zero-allocation, rAF-throttled delegated cursor spotlight & global scroll-activity guard.
+ * - Moves `.mv-spotlight-card` radial glow purely via GPU `translate3d` (`--mv-spot-x` / `--mv-spot-y`).
+ * - Stamps `data-scrolling="true"` directly on active scroll containers (0 React state / 0 re-renders)
+ *   so CSS can suppress heavy hover shadow/opacity repaints while wheel/trackpad scrolling is in flight.
  */
 let pendingCard: HTMLElement | null = null
 let pendingX = 0
@@ -15,21 +16,68 @@ let cachedAt = 0
 let suppressUntil = 0
 let scrollGuardsAttached = false
 
-function attachScrollGuards(): void {
+const scrollIdleTimers = new WeakMap<HTMLElement, number>()
+
+function isManagedScrollHost(el: HTMLElement): boolean {
+  const cls = el.classList
+  return (
+    cls.contains('mv-rich-scroll') ||
+    cls.contains('mv-preview-scroll') ||
+    cls.contains('mv-library-list') ||
+    cls.contains('mv-home-scroll') ||
+    cls.contains('cm-scroller')
+  )
+}
+
+function markScrollContainerActive(target: EventTarget | null): void {
+  if (!(target instanceof HTMLElement) || !isManagedScrollHost(target)) {
+    return
+  }
+  if (target.dataset.scrolling !== 'true') {
+    target.dataset.scrolling = 'true'
+  }
+  const existingTimer = scrollIdleTimers.get(target)
+  if (existingTimer !== undefined) {
+    window.clearTimeout(existingTimer)
+  }
+  const nextTimer = window.setTimeout(() => {
+    scrollIdleTimers.delete(target)
+    delete target.dataset.scrolling
+  }, 150)
+  scrollIdleTimers.set(target, nextTimer)
+}
+
+function pauseInteractionEffects(): void {
+  suppressUntil = performance.now() + 160
+  cachedCard = null
+  if (spotRafId !== null) {
+    window.cancelAnimationFrame(spotRafId)
+    spotRafId = null
+  }
+}
+
+export function attachScrollGuards(): void {
   if (scrollGuardsAttached || typeof window === 'undefined') {
     return
   }
   scrollGuardsAttached = true
-  const pauseSpotlight = (): void => {
-    suppressUntil = performance.now() + 160
-    cachedCard = null
-    if (spotRafId !== null) {
-      window.cancelAnimationFrame(spotRafId)
-      spotRafId = null
-    }
+  const onWheel = (): void => {
+    pauseInteractionEffects()
   }
-  window.addEventListener('wheel', pauseSpotlight, { passive: true })
-  window.addEventListener('scroll', pauseSpotlight, { capture: true, passive: true })
+  const onScroll = (event: Event): void => {
+    pauseInteractionEffects()
+    markScrollContainerActive(event.target)
+  }
+  window.addEventListener('wheel', onWheel, { passive: true })
+  window.addEventListener('scroll', onScroll, { capture: true, passive: true })
+}
+
+export function isScrollingActive(): boolean {
+  return performance.now() < suppressUntil
+}
+
+if (typeof window !== 'undefined') {
+  attachScrollGuards()
 }
 
 function flushSpotlight(): void {

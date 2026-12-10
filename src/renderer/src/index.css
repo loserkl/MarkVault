@@ -47,11 +47,11 @@
   min-height: var(--mv-row-h);
 }
 
-/* Prevent horizontal layout jitter and isolate scrolling/paint inside editor panes */
+/* Prevent horizontal layout jitter, disable contenteditable scroll-anchor jumps, and isolate paint */
 .mv-rich-scroll,
 .mv-preview-scroll {
   scrollbar-gutter: stable;
-  overflow-anchor: auto;
+  overflow-anchor: none;
   overscroll-behavior: contain;
   contain: layout style paint;
   user-select: text;

@@ -1,6 +1,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Kbd } from './Kbd'
+import { isScrollingActive } from '../utils/spotlight'
 
 interface TooltipProps {
   label: string
@@ -25,6 +26,8 @@ export const Tooltip: React.FC<TooltipProps> = ({
   children
 }) => {
   const [coords, setCoords] = useState<TooltipCoords | null>(null)
+  const coordsRef = useRef<TooltipCoords | null>(null)
+  coordsRef.current = coords
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const triggerRef = useRef<HTMLElement | null>(null)
   const tooltipRef = useRef<HTMLDivElement | null>(null)
@@ -34,15 +37,23 @@ export const Tooltip: React.FC<TooltipProps> = ({
       clearTimeout(timerRef.current)
       timerRef.current = null
     }
-    setCoords(null)
+    if (coordsRef.current !== null) {
+      coordsRef.current = null
+      setCoords(null)
+    }
   }
 
   useEffect(() => clear, [])
 
   // Dismiss any visible tooltip immediately on scroll, wheel, keydown, or blur (zero listeners while hidden)
   useEffect(() => {
-    if (!coords) return
-    const dismiss = () => setCoords(null)
+    if (!coords) {
+      return
+    }
+    const dismiss = () => {
+      coordsRef.current = null
+      setCoords(null)
+    }
     window.addEventListener('scroll', dismiss, { capture: true, passive: true })
     window.addEventListener('wheel', dismiss, { capture: true, passive: true })
     window.addEventListener('keydown', dismiss, { capture: true, passive: true })
@@ -58,7 +69,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
   // Single-pass clamp directly on DOM ref (eliminates 2nd React commit & layout thrash)
   useLayoutEffect(() => {
     const el = tooltipRef.current
-    if (!coords || !el) return
+    if (!coords || !el) {
+      return
+    }
     const width = el.offsetWidth
     const pad = 8
     const left =
@@ -70,12 +83,22 @@ export const Tooltip: React.FC<TooltipProps> = ({
   }, [coords])
 
   const show = (el: HTMLElement) => {
+    if (isScrollingActive()) {
+      return
+    }
     triggerRef.current = el
-    if (timerRef.current) clearTimeout(timerRef.current)
+    if (timerRef.current) {
+      clearTimeout(timerRef.current)
+    }
     timerRef.current = setTimeout(() => {
-      if (!triggerRef.current) return
+      timerRef.current = null
+      if (isScrollingActive() || !triggerRef.current || !triggerRef.current.isConnected) {
+        return
+      }
       // Ultra-short windows (e.g. 44px compact mini-bar) cannot fit floating tooltips cleanly
-      if (window.innerHeight < 64) return
+      if (window.innerHeight < 64) {
+        return
+      }
       const rect = triggerRef.current.getBoundingClientRect()
       if (side === 'right') {
         setCoords({
@@ -110,7 +133,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
   const childProps = children.props as React.HTMLAttributes<HTMLElement>
   const child = React.cloneElement(children as React.ReactElement<Record<string, unknown>>, {
     onFocus: (e: React.FocusEvent<HTMLElement>) => {
-      if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget)
+      if (e.currentTarget.matches(':focus-visible')) {
+        show(e.currentTarget)
+      }
       childProps.onFocus?.(e)
     },
     onBlur: (e: React.FocusEvent<HTMLElement>) => {

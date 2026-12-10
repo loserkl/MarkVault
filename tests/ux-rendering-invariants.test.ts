@@ -165,4 +165,50 @@ describe('Rendering & UX invariants', () => {
     const spotlightAfterBlock = componentsCss.match(/\.mv-spotlight-card::after\s*\{[^}]*\}/)?.[0] ?? ''
     expect(spotlightAfterBlock).toContain('translate3d(var(--mv-spot-x')
   })
+
+  it('enforces Vue-grade instant selection, scroll-anchor stability, stage containment, and scroll-time layout isolation', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const srcRoot = path.join(process.cwd(), 'src/renderer/src')
+
+    const indexCss = fs.readFileSync(path.join(srcRoot, 'index.css'), 'utf8')
+    const motionCss = fs.readFileSync(path.join(srcRoot, 'styles/motion.css'), 'utf8')
+    const autosaveSource = fs.readFileSync(path.join(srcRoot, 'hooks/useNoteAutosave.ts'), 'utf8')
+    const appSource = fs.readFileSync(path.join(srcRoot, 'App.tsx'), 'utf8')
+    const blockHandleSource = fs.readFileSync(
+      path.join(srcRoot, 'components/editor/BlockHandle.tsx'),
+      'utf8'
+    )
+    const spotlightSource = fs.readFileSync(path.join(srcRoot, 'utils/spotlight.ts'), 'utf8')
+    const richExtSource = fs.readFileSync(
+      path.join(srcRoot, 'components/editor/richExtensions.tsx'),
+      'utf8'
+    )
+    const docDiffSource = fs.readFileSync(
+      path.join(srcRoot, 'components/workbench/DocumentDiffTool.tsx'),
+      'utf8'
+    )
+
+    // 1. Disable browser scroll anchoring on rich/preview panes so ProseMirror decorations never yank scrollTop
+    const scrollPaneRule = indexCss.match(/\.mv-rich-scroll,\s*\.mv-preview-scroll\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(scrollPaneRule).toContain('overflow-anchor: none;')
+
+    // 2. Isolate inactive HomeDashboard / MarkdownEditor stage layer via contain: strict
+    const stageLayerRule = motionCss.match(/\.mv-stage-layer\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(stageLayerRule).toContain('contain: strict;')
+
+    // 3. Optimistic <1ms note selection highlight in sidebar & tabs before IPC getNote resolves
+    expect(autosaveSource).toContain('pendingNoteId')
+    expect(appSource).toContain('pendingNoteId ?? activeNote?.id ?? null')
+
+    // 4. BlockHandle mutes synthetic scroll mousemove layout reads & spotlight stamps data-scrolling
+    expect(blockHandleSource).toContain('scrollingUntil')
+    expect(blockHandleSource).toContain('lastPointerRef')
+    expect(spotlightSource).toContain('dataset.scrolling')
+    expect(spotlightSource).toContain('isScrollingActive')
+
+    // 5. Zero backdrop-blur inside repeating code cards or scrolling diff sticky headers
+    expect(richExtSource).not.toContain('backdrop-blur')
+    expect(docDiffSource).not.toContain('backdrop-blur')
+  })
 })

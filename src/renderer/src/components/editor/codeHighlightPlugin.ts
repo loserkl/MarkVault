@@ -1,5 +1,5 @@
 import { Plugin, PluginKey } from '@tiptap/pm/state'
-import { Decoration, DecorationSet } from '@tiptap/pm/view'
+import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
 import type { Node as PMNode } from '@tiptap/pm/model'
 import {
   clearCodeDetectCache,
@@ -32,6 +32,11 @@ interface CodeBlockEntry {
 const spanCache = new BoundedCache<string, HighlightSpan[]>(180, 4 * 1024 * 1024)
 const MAX_CACHED_CODE_LEN = 32_000
 const MAX_HIGHLIGHT_CODE_LEN = 48_000
+
+// Frame-0 synchronous budget for uncached code blocks on note open/switch:
+// highlights visible above-the-fold blocks immediately while deferring offscreen blocks 32ms post-paint.
+const SYNC_UNCACHED_BLOCK_BUDGET = 8
+const SYNC_UNCACHED_CHAR_BUDGET = 12_000
 
 // WeakMap keyed by immutable PMNode doc for O(changed code blocks) incremental decoration updates
 const docBlocksCache = new WeakMap<PMNode, CodeBlockEntry[]>()
@@ -71,6 +76,21 @@ function hashCodeKey(lang: string, code: string): string {
   return `${lang}:${code.length}:${(h1 >>> 0).toString(36)}:${(h2 >>> 0).toString(36)}`
 }
 
+function isBlockHighlightCached(entry: CodeBlockEntry): boolean {
+  const code = entry.node.textContent
+  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) {
+    return true
+  }
+  const lang = String(entry.node.attrs.language || '').trim().toLowerCase()
+  if (lang === 'text' || lang === 'plaintext') {
+    return true
+  }
+  if (code.length > MAX_CACHED_CODE_LEN) {
+    return false
+  }
+  return spanCache.get(hashCodeKey(lang || 'auto', code)) !== undefined
+}
+
 function collectSpans(
   nodes: HastNode[],
   inheritedClasses: string[],
@@ -98,14 +118,20 @@ function collectSpans(
 }
 
 export function computeCodeHighlightSpans(code: string, rawLang: string): HighlightSpan[] {
-  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) return []
+  if (!code || code.length > MAX_HIGHLIGHT_CODE_LEN) {
+    return []
+  }
   const lang = rawLang.trim().toLowerCase()
-  if (lang === 'text' || lang === 'plaintext') return []
+  if (lang === 'text' || lang === 'plaintext') {
+    return []
+  }
 
   const cacheKey = code.length <= MAX_CACHED_CODE_LEN ? hashCodeKey(lang || 'auto', code) : null
   if (cacheKey) {
     const cached = spanCache.get(cacheKey)
-    if (cached) return cached
+    if (cached) {
+      return cached
+    }
   }
 
   let effectiveLang = lang
@@ -116,7 +142,12 @@ export function computeCodeHighlightSpans(code: string, rawLang: string): Highli
 
   let tree: { children?: HastNode[] } | null = null
   try {
-    if (effectiveLang && effectiveLang !== 'text' && effectiveLang !== 'plaintext' && lowlight.registered(effectiveLang)) {
+    if (
+      effectiveLang &&
+      effectiveLang !== 'text' &&
+      effectiveLang !== 'plaintext' &&
+      lowlight.registered(effectiveLang)
+    ) {
       tree = lowlight.highlight(effectiveLang, code) as unknown as { children?: HastNode[] }
     }
   } catch {
@@ -143,7 +174,9 @@ function collectCodeBlocks(doc: PMNode, nodeTypeName: string): CodeBlockEntry[] 
       return false
     }
     // Skip leaf textblocks (paragraphs, headings) immediately without visiting inline children
-    if (node.isTextblock) return false
+    if (node.isTextblock) {
+      return false
+    }
     return true
   })
   return blocks
@@ -151,7 +184,9 @@ function collectCodeBlocks(doc: PMNode, nodeTypeName: string): CodeBlockEntry[] 
 
 function buildDecorationsForBlock(entry: CodeBlockEntry, out: Decoration[]): void {
   const code = entry.node.textContent
-  if (!code) return
+  if (!code) {
+    return
+  }
   const lang = String(entry.node.attrs.language || '')
   const spans = computeCodeHighlightSpans(code, lang)
   const contentStart = entry.pos + 1
@@ -180,6 +215,39 @@ export function buildCodeBlockDecorations(doc: PMNode, nodeTypeName = 'codeBlock
 
 const DEFER_HIGHLIGHT_LEN = 2400
 const deferredHighlightDocs = new WeakSet<PMNode>()
+const urgentDeferredDocs = new WeakSet<PMNode>()
+
+function buildBudgetedInitialDecorations(doc: PMNode, nodeTypeName: string): DecorationSet {
+  const blocks = collectCodeBlocks(doc, nodeTypeName)
+  docBlocksCache.set(doc, blocks)
+  const decorations: Decoration[] = []
+  let uncachedBlocks = 0
+  let uncachedChars = 0
+  let hasDeferred = false
+
+  for (const entry of blocks) {
+    if (isBlockHighlightCached(entry)) {
+      buildDecorationsForBlock(entry, decorations)
+      continue
+    }
+    if (
+      uncachedBlocks < SYNC_UNCACHED_BLOCK_BUDGET &&
+      uncachedChars < SYNC_UNCACHED_CHAR_BUDGET
+    ) {
+      uncachedBlocks++
+      uncachedChars += entry.node.textContent.length
+      buildDecorationsForBlock(entry, decorations)
+    } else {
+      hasDeferred = true
+    }
+  }
+
+  if (hasDeferred) {
+    deferredHighlightDocs.add(doc)
+    urgentDeferredDocs.add(doc)
+  }
+  return DecorationSet.create(doc, decorations)
+}
 
 export const codeHighlightPluginKey = new PluginKey<DecorationSet>('mvCodeHighlight')
 
@@ -187,6 +255,8 @@ export const codeHighlightPluginKey = new PluginKey<DecorationSet>('mvCodeHighli
  * Incremental ProseMirror Syntax Highlighting Plugin:
  * - Leverages ProseMirror's immutable PMNode structural sharing: untouched code blocks
  *   reuse mapped decorations in O(1) without touching lowlight or allocating Decorations.
+ * - Budgets Frame-0 uncached highlighting to above-the-fold blocks so switching into notes
+ *   with 20+ code blocks never stalls the UI thread, completing remaining blocks 32ms post-paint.
  * - During active typing inside large or unresolved 'auto'-language blocks, maps existing spans
  *   in 0ms and schedules a 150ms debounced refresh so 29-grammar highlightAuto never blocks keystrokes.
  */
@@ -194,18 +264,21 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
   return new Plugin<DecorationSet>({
     key: codeHighlightPluginKey,
     state: {
-      init: (_, { doc }) => buildCodeBlockDecorations(doc, nodeTypeName),
+      init: (_, { doc }) => buildBudgetedInitialDecorations(doc, nodeTypeName),
       apply: (tr, oldSet, oldState, newState) => {
         const meta = tr.getMeta(codeHighlightPluginKey) as { refresh?: boolean } | undefined
         if (meta?.refresh) {
           deferredHighlightDocs.delete(newState.doc)
+          urgentDeferredDocs.delete(newState.doc)
           return buildCodeBlockDecorations(newState.doc, nodeTypeName)
         }
-        if (!tr.docChanged) return oldSet
+        if (!tr.docChanged) {
+          return oldSet
+        }
 
         const prevBlocks = docBlocksCache.get(oldState.doc)
         if (!prevBlocks) {
-          return buildCodeBlockDecorations(newState.doc, nodeTypeName)
+          return buildBudgetedInitialDecorations(newState.doc, nodeTypeName)
         }
 
         const nextBlocks = collectCodeBlocks(newState.doc, nodeTypeName)
@@ -220,7 +293,11 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
           if (!startRes.deleted) {
             mappedPrevByPos.set(startRes.pos, old)
           }
-          mappedPrevRanges.push({ start: startRes.pos, end: Math.max(startRes.pos, endPos), pos: startRes.pos })
+          mappedPrevRanges.push({
+            start: startRes.pos,
+            end: Math.max(startRes.pos, endPos),
+            pos: startRes.pos
+          })
         }
 
         const unchangedPositions = new Set<number>()
@@ -237,8 +314,12 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
 
         let nextSet = oldSet.map(tr.mapping, newState.doc)
         let deferred = false
+        let budgetDeferred = false
+        let syncUncachedBlocks = 0
+        let syncUncachedChars = 0
 
-        // Synchronously highlight small explicit/heuristic-detected blocks; defer large or unresolved 'auto' blocks
+        // Synchronously highlight small explicit/heuristic-detected blocks within Frame-0 budget;
+        // defer large, unresolved 'auto', or offscreen excess blocks cleanly.
         const syncBlocks: CodeBlockEntry[] = []
         const deferredPositions = new Set<number>()
         for (const block of changedBlocks) {
@@ -248,9 +329,24 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
           if (code.length > DEFER_HIGHLIGHT_LEN || (rawLang === 'auto' && fastLang === 'auto')) {
             deferred = true
             deferredPositions.add(block.pos)
-          } else {
-            syncBlocks.push(block)
+            continue
           }
+          const cached = isBlockHighlightCached(block)
+          if (
+            !cached &&
+            (syncUncachedBlocks >= SYNC_UNCACHED_BLOCK_BUDGET ||
+              syncUncachedChars >= SYNC_UNCACHED_CHAR_BUDGET)
+          ) {
+            deferred = true
+            budgetDeferred = true
+            deferredPositions.add(block.pos)
+            continue
+          }
+          if (!cached) {
+            syncUncachedBlocks++
+            syncUncachedChars += code.length
+          }
+          syncBlocks.push(block)
         }
 
         // Remove stale decorations from deleted or synchronously re-highlighted blocks
@@ -280,27 +376,43 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
         if (deferred || deferredHighlightDocs.has(oldState.doc)) {
           deferredHighlightDocs.add(newState.doc)
         }
+        if (budgetDeferred || urgentDeferredDocs.has(oldState.doc)) {
+          urgentDeferredDocs.add(newState.doc)
+        }
         return nextSet
       }
     },
-    view() {
+    view(editorView) {
       let timer: number | null = null
+      const scheduleFlush = (targetView: EditorView) => {
+        if (!deferredHighlightDocs.has(targetView.state.doc)) {
+          return
+        }
+        if (timer !== null) {
+          window.clearTimeout(timer)
+        }
+        const delayMs = urgentDeferredDocs.has(targetView.state.doc) ? 32 : 150
+        timer = window.setTimeout(() => {
+          timer = null
+          if (targetView.isDestroyed || !deferredHighlightDocs.has(targetView.state.doc)) {
+            return
+          }
+          targetView.dispatch(
+            targetView.state.tr
+              .setMeta(codeHighlightPluginKey, { refresh: true })
+              .setMeta('addToHistory', false)
+          )
+        }, delayMs)
+      }
+      scheduleFlush(editorView)
       return {
         update(view) {
-          if (!deferredHighlightDocs.has(view.state.doc)) return
-          if (timer !== null) window.clearTimeout(timer)
-          timer = window.setTimeout(() => {
-            timer = null
-            if (view.isDestroyed || !deferredHighlightDocs.has(view.state.doc)) return
-            view.dispatch(
-              view.state.tr
-                .setMeta(codeHighlightPluginKey, { refresh: true })
-                .setMeta('addToHistory', false)
-            )
-          }, 150)
+          scheduleFlush(view)
         },
         destroy() {
-          if (timer !== null) window.clearTimeout(timer)
+          if (timer !== null) {
+            window.clearTimeout(timer)
+          }
         }
       }
     },

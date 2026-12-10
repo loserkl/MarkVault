@@ -118,12 +118,27 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       })
     }
     measure(switched)
-    const observer = new ResizeObserver(() => measure(false))
+    let resizeRaf: number | null = null
+    const scheduleMeasure = () => {
+      if (resizeRaf !== null) {
+        return
+      }
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null
+        measure(false)
+      })
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(el)
     if (catTrackRef.current) {
       observer.observe(catTrackRef.current)
     }
-    return () => observer.disconnect()
+    return () => {
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf)
+      }
+      observer.disconnect()
+    }
   }, [activeCategoryIdx, plugins.length])
 
   const enabled = useMemo(() => plugins

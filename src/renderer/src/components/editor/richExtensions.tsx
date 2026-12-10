@@ -277,6 +277,17 @@ function countLinesFast(text: string): number {
   return count
 }
 
+function looksLikeJsonCode(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text.charCodeAt(i)
+    if (ch <= 32) {
+      continue
+    }
+    return ch === 123 || ch === 91
+  }
+  return false
+}
+
 const createCodeBlockCardView = (
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
 ): React.FC<NodeViewProps> => {
@@ -444,8 +455,7 @@ const createCodeBlockCardView = (
             {(normalizedLang === 'json' ||
               normalizedLang === 'jsonc' ||
               normalizedLang === 'json5' ||
-              (normalizedLang === 'auto' &&
-                /^[\s]*[{[]/.test(node.textContent))) && (
+              (normalizedLang === 'auto' && looksLikeJsonCode(codeText))) && (
               <Button variant="secondary" size="xs"
                 type="button"
                 title="在 JSON 工具中打开交互式节点树"
@@ -454,7 +464,7 @@ const createCodeBlockCardView = (
                   e.stopPropagation()
                   window.dispatchEvent(
                     new CustomEvent('mv:open-json-tool', {
-                      detail: { text: node.textContent }
+                      detail: { text: codeText }
                     })
                   )
                 }}
@@ -574,7 +584,7 @@ const createCodeBlockCardView = (
             contentEditable={false}
             onMouseDown={(e) => e.preventDefault()}
             onClick={handleExitBelow}
-            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5 bg-elevated/95 hover:bg-elevated hover:border-accent/50 shadow-card backdrop-blur-sm"
+            className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 absolute bottom-2 right-2.5 bg-elevated hover:bg-elevated hover:border-accent/50 shadow-card"
           >
             <CornerDownLeft className="w-3 h-3" strokeWidth={1.75} />
             <span>{formatShortcut('Mod+↵')} 跳出</span>
@@ -669,7 +679,7 @@ const CALLOUT_OPTIONS: DropdownOption[] = (Object.keys(CALLOUT_CONFIG) as Callou
   })
 )
 
-const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
+const CalloutView: React.FC<NodeViewProps> = React.memo(({ node, updateAttributes, deleteNode, editor, getPos }) => {
   const kind = (CALLOUT_CONFIG[node.attrs.kind as CalloutKind]
     ? node.attrs.kind
     : 'note') as CalloutKind
@@ -725,7 +735,7 @@ const CalloutView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNo
       <NodeViewContent className="mv-rich-callout-body" />
     </NodeViewWrapper>
   )
-}
+})
 
 export const CalloutExtension = Node.create({
   name: 'callout',
@@ -783,7 +793,7 @@ function escapeMathFallback(str: string): string {
     .replace(/>/g, '&gt;')
 }
 
-const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, deleteNode, editor, getPos }) => {
+const MathBlockView: React.FC<NodeViewProps> = React.memo(({ node, updateAttributes, deleteNode, editor, getPos }) => {
   const noteId = useContext(EditorNoteIdContext)
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(!latex.trim())
@@ -928,7 +938,7 @@ const MathBlockView: React.FC<NodeViewProps> = ({ node, updateAttributes, delete
       </SatinCollapse>
     </NodeViewWrapper>
   )
-}
+})
 
 export const MathBlockExtension = Node.create({
   name: 'mathBlock',
@@ -961,7 +971,7 @@ export const MathBlockExtension = Node.create({
   }
 })
 
-const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, editor, getPos }) => {
+const MathInlineView: React.FC<NodeViewProps> = React.memo(({ node, updateAttributes, editor, getPos }) => {
   const noteId = useContext(EditorNoteIdContext)
   const latex = String(node.attrs.latex || '')
   const [editing, setEditing] = useState(false)
@@ -1054,7 +1064,7 @@ const MathInlineView: React.FC<NodeViewProps> = ({ node, updateAttributes, edito
       )}
     </NodeViewWrapper>
   )
-}
+})
 
 export const MathInlineExtension = Node.create({
   name: 'mathInline',
@@ -1089,7 +1099,7 @@ export const MathInlineExtension = Node.create({
 
 // ==================== 4. Interactive Mermaid Flowchart Card (Reactive Theme + Zero Leak) ====================
 
-const MermaidBlockView: React.FC<NodeViewProps> = ({
+const MermaidBlockView: React.FC<NodeViewProps> = React.memo(({
   node,
   updateAttributes,
   deleteNode,
@@ -1357,7 +1367,7 @@ const MermaidBlockView: React.FC<NodeViewProps> = ({
       </SatinCollapse>
     </NodeViewWrapper>
   )
-}
+})
 
 export const MermaidBlockExtension = Node.create({
   name: 'mermaidBlock',
@@ -1392,7 +1402,7 @@ export const MermaidBlockExtension = Node.create({
 
 // ==================== 5. Collapsible Details Block ====================
 
-const DetailsBlockView: React.FC<NodeViewProps> = ({
+const DetailsBlockView: React.FC<NodeViewProps> = React.memo(({
   node,
   updateAttributes,
   editor,
@@ -1524,7 +1534,7 @@ const DetailsBlockView: React.FC<NodeViewProps> = ({
       </div>
     </NodeViewWrapper>
   )
-}
+})
 
 export const DetailsBlockExtension = Node.create({
   name: 'detailsBlock',
@@ -1561,7 +1571,7 @@ export const DetailsBlockExtension = Node.create({
 // ==================== 6. WikiLink Chip + Hover Preview Card ====================
 
 const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<NodeViewProps> => {
-  const WikiLinkView: React.FC<NodeViewProps> = ({ node }) => {
+  const WikiLinkView: React.FC<NodeViewProps> = React.memo(({ node }) => {
     const rawTitle = String(node.attrs.title || '')
     const [targetTitle, ...aliasParts] = rawTitle.split('|')
     const title = targetTitle.trim()
@@ -1718,7 +1728,7 @@ const createWikiLinkView = (onOpenWikiLink: (title: string) => void): React.FC<N
           )}
       </NodeViewWrapper>
     )
-  }
+  })
   return WikiLinkView
 }
 
@@ -1789,7 +1799,7 @@ function sanitizeImageWidthAttr(raw: string | null): string | null {
 const createVaultImageView = (
   onOpenImageLightbox: (src: string) => void
 ): React.FC<NodeViewProps> => {
-  const VaultImageView: React.FC<NodeViewProps> = ({
+  const VaultImageView: React.FC<NodeViewProps> = React.memo(({
     node,
     updateAttributes,
     deleteNode,
@@ -2006,7 +2016,7 @@ const createVaultImageView = (
         )}
       </NodeViewWrapper>
     )
-  }
+  })
   return VaultImageView
 }
 

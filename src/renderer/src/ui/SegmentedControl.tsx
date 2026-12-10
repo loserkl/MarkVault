@@ -56,10 +56,27 @@ export function SegmentedControl<T extends string>({
       })
     }
     measure(switchedTab)
-    const observer = new ResizeObserver(() => measure(false))
+    let resizeRaf: number | null = null
+    const scheduleMeasure = () => {
+      if (resizeRaf !== null) {
+        return
+      }
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = null
+        measure(false)
+      })
+    }
+    const observer = new ResizeObserver(scheduleMeasure)
     observer.observe(el)
-    if (containerRef.current) observer.observe(containerRef.current)
-    return () => observer.disconnect()
+    if (containerRef.current) {
+      observer.observe(containerRef.current)
+    }
+    return () => {
+      if (resizeRaf !== null) {
+        window.cancelAnimationFrame(resizeRaf)
+      }
+      observer.disconnect()
+    }
   }, [activeIdx, options.length, fullWidth])
 
   return (

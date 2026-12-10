@@ -211,6 +211,10 @@
   background: var(--mv-bg-subtle);
 }
 
+.mv-home-scroll[data-scrolling='true'] :is(.mv-home-plugin-card, .mv-home-plugin-icon, .mv-home-plugin-launch) {
+  transition: none;
+}
+
 .mv-home-plugin-icon {
   display: inline-flex;
   flex: none;

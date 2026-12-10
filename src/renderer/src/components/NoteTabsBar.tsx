@@ -98,45 +98,90 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     }, [activeNoteId])
     useEffect(() => {
       const strip = stripRef.current
-      if (!strip) return
+      if (!strip) {
+        return
+      }
       let scrollRaf: number | null = null
+      let resizeRaf: number | null = null
       const updateFade = () => {
         const leftFade = strip.scrollLeft > 2
         const rightFade = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2
         strip.dataset.fadeLeft = leftFade ? 'true' : 'false'
         strip.dataset.fadeRight = rightFade ? 'true' : 'false'
       }
-      const updateResize = () => {
-        setOverflow(strip.scrollWidth > strip.clientWidth + 1)
+      const measureOverflow = () => {
+        if (strip.clientWidth === 0) {
+          return
+        }
+        const nextOverflow = strip.scrollWidth > strip.clientWidth + 1
+        setOverflow((prev) => (prev === nextOverflow ? prev : nextOverflow))
         updateFade()
       }
+      const scheduleMeasure = () => {
+        if (resizeRaf !== null) {
+          return
+        }
+        resizeRaf = window.requestAnimationFrame(() => {
+          resizeRaf = null
+          measureOverflow()
+        })
+      }
       const onScroll = () => {
-        if (scrollRaf !== null) return
+        if (scrollRaf !== null) {
+          return
+        }
         scrollRaf = window.requestAnimationFrame(() => {
           scrollRaf = null
           updateFade()
         })
       }
       const onWheel = (e: WheelEvent) => {
-        if (strip.scrollWidth <= strip.clientWidth) return
+        if (strip.scrollWidth <= strip.clientWidth) {
+          return
+        }
         if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
           e.preventDefault()
           strip.scrollLeft += e.deltaY
         }
       }
-      const observer = new ResizeObserver(updateResize)
+      const observer = new ResizeObserver(scheduleMeasure)
       observer.observe(strip)
-      for (const child of Array.from(strip.children)) observer.observe(child)
       strip.addEventListener('scroll', onScroll, { passive: true })
       strip.addEventListener('wheel', onWheel, { passive: false })
-      updateResize()
+      measureOverflow()
       return () => {
-        if (scrollRaf !== null) window.cancelAnimationFrame(scrollRaf)
+        if (scrollRaf !== null) {
+          window.cancelAnimationFrame(scrollRaf)
+        }
+        if (resizeRaf !== null) {
+          window.cancelAnimationFrame(resizeRaf)
+        }
         observer.disconnect()
         strip.removeEventListener('scroll', onScroll)
         strip.removeEventListener('wheel', onWheel)
       }
-    }, [tabs, pinnedTabs])
+    }, [])
+
+    useEffect(() => {
+      const strip = stripRef.current
+      if (!strip) {
+        return
+      }
+      const rafId = window.requestAnimationFrame(() => {
+        if (strip.clientWidth === 0) {
+          return
+        }
+        const nextOverflow = strip.scrollWidth > strip.clientWidth + 1
+        setOverflow((prev) => (prev === nextOverflow ? prev : nextOverflow))
+        const leftFade = strip.scrollLeft > 2
+        const rightFade = strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 2
+        strip.dataset.fadeLeft = leftFade ? 'true' : 'false'
+        strip.dataset.fadeRight = rightFade ? 'true' : 'false'
+      })
+      return () => {
+        window.cancelAnimationFrame(rafId)
+      }
+    }, [tabs.length, pinnedTabs.length])
 
     const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
 

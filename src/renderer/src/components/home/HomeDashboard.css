@@ -17,6 +17,12 @@
   background-image: var(--mv-ambient-hero);
   background-repeat: no-repeat;
   scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  contain: layout style paint;
+}
+
+.mv-home-scroll[data-scrolling='true'] :is(.mv-home-note-card, .mv-home-bento-card, .mv-home-metric-tile, .mv-home-heatmap-wrap, .mv-home-index-chip) {
+  transition: none;
 }
 
 .mv-home-content {

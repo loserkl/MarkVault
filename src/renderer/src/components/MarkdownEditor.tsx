@@ -1254,16 +1254,25 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
 
   const mainShellRef = useRef<HTMLElement | null>(null)
+  const toolbarElRef = useRef<HTMLElement | null>(null)
   const progressBarRef = useRef<HTMLSpanElement | null>(null)
   const scrollProgressRafRef = useRef<number | null>(null)
+  const scrollMaxCacheRef = useRef(
+    new WeakMap<HTMLElement, { maxScroll: number; measuredAt: number }>()
+  )
 
   useEffect(() => {
     if (scrollProgressRafRef.current !== null) {
       window.cancelAnimationFrame(scrollProgressRafRef.current)
       scrollProgressRafRef.current = null
     }
-    if (mainShellRef.current) {
-      mainShellRef.current.dataset.scrolled = 'false'
+    const toolbarEl =
+      toolbarElRef.current && toolbarElRef.current.isConnected
+        ? toolbarElRef.current
+        : mainShellRef.current?.querySelector<HTMLElement>('.mv-toolbar') ?? null
+    toolbarElRef.current = toolbarEl
+    if (toolbarEl && toolbarEl.dataset.scrolled !== 'false') {
+      toolbarEl.dataset.scrolled = 'false'
     }
     if (progressBarRef.current) {
       progressBarRef.current.dataset.visible = 'false'
@@ -1304,17 +1313,33 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       if (!target.isConnected) {
         return
       }
+      const now = performance.now()
       const scrollTop = target.scrollTop
-      const maxScroll = target.scrollHeight - target.clientHeight
+      let cached = scrollMaxCacheRef.current.get(target)
+      if (!cached || now - cached.measuredAt > 180) {
+        cached = {
+          maxScroll: Math.max(0, target.scrollHeight - target.clientHeight),
+          measuredAt: now
+        }
+        scrollMaxCacheRef.current.set(target, cached)
+      }
+      const maxScroll = cached.maxScroll
       const scrolled = scrollTop > 8 ? 'true' : 'false'
-      if (mainShellRef.current && mainShellRef.current.dataset.scrolled !== scrolled) {
-        mainShellRef.current.dataset.scrolled = scrolled
+      let toolbarEl = toolbarElRef.current
+      if (!toolbarEl || !toolbarEl.isConnected) {
+        toolbarEl = mainShellRef.current?.querySelector<HTMLElement>('.mv-toolbar') ?? null
+        toolbarElRef.current = toolbarEl
+      }
+      if (toolbarEl && toolbarEl.dataset.scrolled !== scrolled) {
+        toolbarEl.dataset.scrolled = scrolled
       }
       const bar = progressBarRef.current
       if (bar) {
         if (maxScroll > 160 && scrollTop > 4) {
           const ratio = Math.max(0, Math.min(1, scrollTop / maxScroll))
-          bar.dataset.visible = 'true'
+          if (bar.dataset.visible !== 'true') {
+            bar.dataset.visible = 'true'
+          }
           bar.style.transform = `scaleX(${ratio.toFixed(4)})`
         } else if (bar.dataset.visible !== 'false') {
           bar.dataset.visible = 'false'

@@ -73,10 +73,14 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     // Continuously record scrollTop for current note in Reading mode (never read clamped scrollTop in cleanup!)
     useEffect(() => {
       const container = previewRef.current
-      if (!container || !active || isSplit) return
+      if (!container || !active || isSplit) {
+        return
+      }
       let rafId: number | null = null
       const onScroll = () => {
-        if (rafId !== null) return
+        if (rafId !== null) {
+          return
+        }
         rafId = requestAnimationFrame(() => {
           rafId = null
           if (!isSplitRef.current && previewRef.current) {
@@ -86,7 +90,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       }
       container.addEventListener('scroll', onScroll, { passive: true })
       return () => {
-        if (rafId !== null) cancelAnimationFrame(rafId)
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId)
+        }
         container.removeEventListener('scroll', onScroll)
       }
     }, [active, isSplit, previewRef])
@@ -94,13 +100,16 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     // Synchronously restore/reset scrollTop BEFORE paint on note/mode switch
     useLayoutEffect(() => {
       const container = previewRef.current
-      if (!container) return
+      if (!container) {
+        return
+      }
       if (explicitModeScrollRef.current) {
         explicitModeScrollRef.current = false
         return
       }
       container.scrollTop = isSplit ? 0 : (viewStates.current.get(note.id) ?? 0)
     }, [note.id, isSplit, previewRef])
+
     const scrollSpyLockUntilRef = useRef(0)
     const lastActiveIdxRef = useRef(-1)
     const cancelHeadingFlash = useRef<(() => void) | null>(null)
@@ -110,7 +119,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     }, [note.id])
 
     useEffect(() => {
-      if (!active || (rendered.noteId === note.id && rendered.markdown === note.contentMd)) return
+      if (!active || (rendered.noteId === note.id && rendered.markdown === note.contentMd)) {
+        return
+      }
       const next = { noteId: note.id, markdown: note.contentMd }
       if (rendered.noteId !== note.id || !isSplit) {
         setRendered(next)
@@ -119,7 +130,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       const timer = setTimeout(() => {
         setRendered(next)
       }, 140)
-      return () => clearTimeout(timer)
+      return () => {
+        clearTimeout(timer)
+      }
     }, [active, note.id, note.contentMd, isSplit, rendered])
 
     const effectiveMd = active && (!isSplit || rendered.noteId !== note.id) ? note.contentMd : rendered.markdown
@@ -132,7 +145,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     )
 
     useEffect(() => {
-      if (!active || !previewResult.hasMath || katexVersion) return
+      if (!active || !previewResult.hasMath || katexVersion) {
+        return
+      }
       if (getLoadedKatex()) {
         setKatexVersion(1)
         return
@@ -140,7 +155,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       let alive = true
       void loadKatex()
         .then(() => {
-          if (alive) setKatexVersion((v) => v + 1)
+          if (alive) {
+            setKatexVersion((v) => v + 1)
+          }
         })
         .catch(() => undefined)
       return () => {
@@ -149,7 +166,9 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     }, [active, previewResult.hasMath, katexVersion])
 
     useEffect(() => {
-      if (active && trackActiveHeading) onHeadingsChange(note.id, previewResult.headings)
+      if (active && trackActiveHeading) {
+        onHeadingsChange(note.id, previewResult.headings)
+      }
     }, [active, trackActiveHeading, note.id, previewResult.headings, onHeadingsChange])
 
     const onActiveHeadingChangeRef = useRef(onActiveHeadingChange)
@@ -160,14 +179,18 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       () => ({
         jumpToHeadingIndex: (index: number) => {
           const container = previewRef.current
-          if (!container) return
+          if (!container) {
+            return
+          }
           const headingEls = Array.from(
             container.querySelectorAll<HTMLElement>(
               'article h1, article h2, article h3, article h4, article h5, article h6'
             )
           ).filter((el) => Boolean(el.textContent?.trim()))
           const target = headingEls[index]
-          if (!target) return
+          if (!target) {
+            return
+          }
           // Lock scroll-spy briefly so smooth scroll frames (and bottom-of-doc clamping) never snap highlight back!
           scrollSpyLockUntilRef.current = performance.now() + 1150
           lastActiveIdxRef.current = index
@@ -178,16 +201,23 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
               (target.getBoundingClientRect().top - container.getBoundingClientRect().top) -
               24
           )
-          container.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+          container.scrollTo({
+            top: targetTop,
+            behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'
+          })
           cancelHeadingFlash.current?.()
           const cleanup = flashPreviewHeading(target, () => {
-            if (cancelHeadingFlash.current === cleanup) cancelHeadingFlash.current = null
+            if (cancelHeadingFlash.current === cleanup) {
+              cancelHeadingFlash.current = null
+            }
           })
           cancelHeadingFlash.current = cleanup
         },
         setScrollRatio: (ratio: number) => {
           const container = previewRef.current
-          if (!container) return
+          if (!container) {
+            return
+          }
           const clamped = Math.max(0, Math.min(1, ratio))
           explicitModeScrollRef.current = true
           const max = container.scrollHeight - container.clientHeight
@@ -204,11 +234,15 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     // and only observe uncached blocks for lazy async rendering.
     useLayoutEffect(() => {
       const container = previewRef.current
-      if (!active || !previewResult.hasMermaid || !container) return
+      if (!active || !previewResult.hasMermaid || !container) {
+        return
+      }
       const uncachedBlocks: HTMLElement[] = []
       for (const block of container.querySelectorAll<HTMLElement>('.mermaid-block[data-mermaid]')) {
         const encoded = block.getAttribute('data-mermaid')
-        if (!encoded) continue
+        if (!encoded) {
+          continue
+        }
         let code = ''
         try {
           code = decodeURIComponent(encoded)
@@ -223,78 +257,105 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           uncachedBlocks.push(block)
         }
       }
-      if (uncachedBlocks.length === 0) return
+      if (uncachedBlocks.length === 0) {
+        return
+      }
       const controller = new AbortController()
       if (typeof IntersectionObserver === 'undefined') {
         for (const block of uncachedBlocks) {
           void renderMermaidBlocksInContainer(block, isDark, controller.signal)
         }
-        return () => controller.abort()
+        return () => {
+          controller.abort()
+        }
       }
       const observer = new IntersectionObserver((entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting || controller.signal.aborted) continue
+          if (!entry.isIntersecting || controller.signal.aborted) {
+            continue
+          }
           observer.unobserve(entry.target)
           void renderMermaidBlocksInContainer(entry.target as HTMLElement, isDark, controller.signal)
         }
       }, { root: container, rootMargin: '240px 0px' })
-      for (const block of uncachedBlocks) observer.observe(block)
+      for (const block of uncachedBlocks) {
+        observer.observe(block)
+      }
       return () => {
         controller.abort()
         observer.disconnect()
       }
     }, [active, note.id, previewResult.html, previewResult.hasMermaid, isDark, previewRef])
 
-    // Track active heading in Preview / Split mode while scrolling (caches heading elements per render)
+    // Track active heading in Preview / Split mode with cached vertical offsets + ResizeObserver
+    // so scroll frames run in pure O(log H) numeric binary search with ZERO getBoundingClientRect() calls!
     useEffect(() => {
-      if (!active || !trackActiveHeading) return
-      const container = previewRef.current
-      if (!container) return
-      let rafId: number | null = null
-      lastActiveIdxRef.current = -1
-      let cachedHeadingEls: HTMLElement[] | null = null
-
-      const getHeadingEls = (): HTMLElement[] => {
-        if (!cachedHeadingEls) {
-          cachedHeadingEls = Array.from(
-            container.querySelectorAll<HTMLElement>(
-              'article h1, article h2, article h3, article h4, article h5, article h6'
-            )
-          ).filter((el) => Boolean(el.textContent?.trim()))
-        }
-        return cachedHeadingEls
+      if (!active || !trackActiveHeading) {
+        return
       }
+      const container = previewRef.current
+      if (!container) {
+        return
+      }
+      let scrollRaf: number | null = null
+      let resizeRaf: number | null = null
+      lastActiveIdxRef.current = -1
+      let headingEls: HTMLElement[] = []
+      let headingOffsets: number[] = []
+      let maxScroll = 0
+      let metricsDirty = true
 
-      const unlockScrollSpy = () => {
-        scrollSpyLockUntilRef.current = 0
+      const refreshMetrics = () => {
+        metricsDirty = false
+        if (!container.isConnected || container.clientHeight === 0) {
+          return
+        }
+        headingEls = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            'article h1, article h2, article h3, article h4, article h5, article h6'
+          )
+        ).filter((el) => Boolean(el.textContent?.trim()))
+        const containerTop = container.getBoundingClientRect().top
+        const currentScrollTop = container.scrollTop
+        headingOffsets = new Array<number>(headingEls.length)
+        for (let i = 0; i < headingEls.length; i++) {
+          headingOffsets[i] = headingEls[i].getBoundingClientRect().top - containerTop + currentScrollTop
+        }
+        maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
       }
 
       const computeActive = (force = false) => {
-        rafId = null
-        if (!force && performance.now() < scrollSpyLockUntilRef.current) return
-        const headingEls = getHeadingEls()
-        if (headingEls.length === 0) {
+        scrollRaf = null
+        if (!force && performance.now() < scrollSpyLockUntilRef.current) {
+          return
+        }
+        if (metricsDirty) {
+          refreshMetrics()
+        }
+        if (headingOffsets.length === 0) {
           if (force || lastActiveIdxRef.current !== -1) {
             lastActiveIdxRef.current = -1
             onActiveHeadingChangeRef.current?.(-1)
           }
           return
         }
-        const threshold = container.getBoundingClientRect().top + 92
-        const atBottom = container.scrollTop + container.clientHeight >= container.scrollHeight - 4
+        const currentScrollTop = container.scrollTop
+        const thresholdOffset = currentScrollTop + 92
+        const atBottom = maxScroll > 0 && currentScrollTop >= maxScroll - 4
         let current = 0
-        if (atBottom && container.scrollTop > 0) {
-          current = headingEls.length - 1
+        if (atBottom && currentScrollTop > 0) {
+          current = headingOffsets.length - 1
         } else {
-          // Reading DOM rectangles only for the binary-search path keeps long documents responsive.
           let low = 0
-          let high = headingEls.length - 1
+          let high = headingOffsets.length - 1
           while (low <= high) {
             const mid = (low + high) >>> 1
-            if (headingEls[mid].getBoundingClientRect().top <= threshold) {
+            if (headingOffsets[mid] <= thresholdOffset) {
               current = mid
               low = mid + 1
-            } else high = mid - 1
+            } else {
+              high = mid - 1
+            }
           }
         }
         if (force || current !== lastActiveIdxRef.current) {
@@ -303,23 +364,60 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         }
       }
 
-      const onScroll = () => {
-        if (rafId !== null) return
-        rafId = requestAnimationFrame(() => computeActive(false))
+      const scheduleMetricsRefresh = () => {
+        metricsDirty = true
+        if (resizeRaf !== null) {
+          return
+        }
+        resizeRaf = requestAnimationFrame(() => {
+          resizeRaf = null
+          refreshMetrics()
+          computeActive(false)
+        })
       }
 
-      const initRaf = requestAnimationFrame(() => computeActive(true))
+      const unlockScrollSpy = () => {
+        scrollSpyLockUntilRef.current = 0
+      }
+
+      const onScroll = () => {
+        if (scrollRaf !== null) {
+          return
+        }
+        scrollRaf = requestAnimationFrame(() => computeActive(false))
+      }
+
+      const articleEl = container.querySelector<HTMLElement>('article')
+      const observer =
+        typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleMetricsRefresh) : null
+      if (observer) {
+        observer.observe(container)
+        if (articleEl) {
+          observer.observe(articleEl)
+        }
+      }
+
+      const initRaf = requestAnimationFrame(() => {
+        refreshMetrics()
+        computeActive(true)
+      })
       container.addEventListener('scroll', onScroll, { passive: true })
       container.addEventListener('wheel', unlockScrollSpy, { passive: true })
       container.addEventListener('touchstart', unlockScrollSpy, { passive: true })
       container.addEventListener('pointerdown', unlockScrollSpy, { passive: true })
       return () => {
         cancelAnimationFrame(initRaf)
+        if (scrollRaf !== null) {
+          cancelAnimationFrame(scrollRaf)
+        }
+        if (resizeRaf !== null) {
+          cancelAnimationFrame(resizeRaf)
+        }
+        observer?.disconnect()
         container.removeEventListener('scroll', onScroll)
         container.removeEventListener('wheel', unlockScrollSpy)
         container.removeEventListener('touchstart', unlockScrollSpy)
         container.removeEventListener('pointerdown', unlockScrollSpy)
-        if (rafId !== null) cancelAnimationFrame(rafId)
       }
     }, [active, trackActiveHeading, note.id, previewResult.html, previewRef])
 

@@ -421,6 +421,16 @@
   contain: layout style paint;
 }
 
+.mv-library-list[data-scrolling='true'] :is(.mv-sidebar-note, .mv-note-card) {
+  transition: none;
+}
+
+.mv-library-list[data-scrolling='true'] .mv-note-row-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
 .mv-document {
   --mv-document-width: var(--mv-doc-max-width);
   --mv-document-gutter: 36px;
@@ -454,6 +464,7 @@
   transition: box-shadow 180ms var(--mv-ease-out), border-color 180ms var(--mv-ease-out);
 }
 
+.mv-toolbar[data-scrolled='true'],
 .mv-document[data-scrolled='true'] .mv-toolbar {
   box-shadow: var(--mv-toolbar-scroll-shadow);
   border-bottom-color: var(--mv-separator-strong);

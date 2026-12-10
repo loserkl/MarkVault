@@ -199,10 +199,15 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [locateRequest, setLocateRequest] = useState(0)
 
     useEffect(() => {
-      try {
-        localStorage.setItem('mv:expandedFolders', JSON.stringify(expandedFolders))
-      } catch {
-        // ignore storage quota errors
+      const timer = window.setTimeout(() => {
+        try {
+          localStorage.setItem('mv:expandedFolders', JSON.stringify(expandedFolders))
+        } catch {
+          // ignore storage quota errors
+        }
+      }, 180)
+      return () => {
+        window.clearTimeout(timer)
       }
     }, [expandedFolders])
 
