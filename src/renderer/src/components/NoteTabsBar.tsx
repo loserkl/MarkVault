@@ -183,7 +183,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
       return () => {
         window.cancelAnimationFrame(rafId)
       }
-    }, [tabs.length, pinnedTabs.length])
+    }, [tabs, pinnedTabs])
 
     const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
 

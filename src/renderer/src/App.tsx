@@ -283,6 +283,8 @@ export default function App() {
   const [expandSyncLogs, setExpandSyncLogs] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [welcomeGuide, setWelcomeGuide] = useState(false)
+  const [welcomeGuideSeen, setWelcomeGuideSeen] = usePref('welcomeGuideSeen')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   shortcutsOpenRef.current = shortcutsOpen
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
@@ -365,10 +367,28 @@ export default function App() {
   )
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])
-  const handleOpenHelp = useCallback(() => {
-    setHelpTab('operations')
+  const openGuide = useCallback((tab: HelpTab) => {
+    setWelcomeGuide(false)
+    setHelpTab(tab)
     setHelpOpen(true)
   }, [])
+  const handleOpenHelp = useCallback(() => openGuide('operations'), [openGuide])
+  const handleOpenPluginGuide = useCallback(() => openGuide('plugins'), [openGuide])
+  const handleOpenShortcutGuide = useCallback(() => openGuide('shortcuts'), [openGuide])
+  const handleCloseHelp = useCallback(() => {
+    if (welcomeGuide) setWelcomeGuideSeen(true)
+    setHelpOpen(false)
+  }, [welcomeGuide, setWelcomeGuideSeen])
+
+  const shouldShowWelcomeGuide = Boolean(
+    appConfig && !appConfig.currentVaultPath && appConfig.recentVaults.length === 0 && !welcomeGuideSeen
+  )
+  useEffect(() => {
+    if (!shouldShowWelcomeGuide) return
+    setHelpTab('quickstart')
+    setWelcomeGuide(true)
+    setHelpOpen(true)
+  }, [shouldShowWelcomeGuide])
 
   const moveFolderOptions = useMemo(() => buildFolderHierarchy(folders), [folders])
   const folderNameById = useMemo(() => {
@@ -592,12 +612,20 @@ export default function App() {
       return
     }
     const currentId = activeNote.id
-    const timer = window.setTimeout(() => {
+    let flushed = false
+    const flush = () => {
+      if (flushed) {
+        return
+      }
+      flushed = true
       const recent = getPref('recentNotes').filter((id) => id !== currentId)
       setPref('recentNotes', [currentId, ...recent].slice(0, 8))
-    }, 160)
+    }
+    const timer = window.setTimeout(flush, 160)
+    window.addEventListener('beforeunload', flush)
     return () => {
       window.clearTimeout(timer)
+      window.removeEventListener('beforeunload', flush)
     }
   }, [activeNote?.id, activeNote?.isDeleted])
 
@@ -1831,11 +1859,19 @@ export default function App() {
       return
     }
     const nextOrder = openTabs.map((tab) => tab.id)
-    const timer = window.setTimeout(() => {
+    let flushed = false
+    const flush = () => {
+      if (flushed) {
+        return
+      }
+      flushed = true
       setPref('tabOrder', nextOrder)
-    }, 160)
+    }
+    const timer = window.setTimeout(flush, 160)
+    window.addEventListener('beforeunload', flush)
     return () => {
       window.clearTimeout(timer)
+      window.removeEventListener('beforeunload', flush)
     }
   }, [openTabs, restoredTabVault, vaultPath])
 
@@ -2478,7 +2514,7 @@ export default function App() {
       closeAllPluginModals(false)
       setSettingsOpen(false)
       setShortcutsOpen(false)
-      setHelpOpen(false)
+      handleCloseHelp()
       setDailyHubOpen(false)
       setTemplatesOpen(false)
       setTagManagerOpen(false)
@@ -2517,7 +2553,10 @@ export default function App() {
           setShortcutsOpen(false)
           return
         }
-        if (!overlayOpen) setShortcutsOpen(true)
+        if (!overlayOpen) {
+          if (vaultPath) setShortcutsOpen(true)
+          else handleOpenShortcutGuide()
+        }
         return
       }
       if (action === 'open-settings') {
@@ -2621,6 +2660,8 @@ export default function App() {
     handleImportMdFolder,
     handleImportZipFolder,
     handleOpenHelp,
+    handleOpenShortcutGuide,
+    handleCloseHelp,
     handleExportNote,
     setViewMode,
     toggleSidebar,
@@ -3129,14 +3170,17 @@ export default function App() {
         <HelpGuideModal
           open={helpOpen}
           initialTab={helpTab}
+          welcome={welcomeGuide}
           isMac={isMac}
+          plugins={plugins}
           hasActiveNote={Boolean(
             activeNote &&
               !activeNote.isDeleted &&
               !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
           )}
-          onClose={() => setHelpOpen(false)}
+          onClose={handleCloseHelp}
           onOpenPlugin={handleLaunchPluginFromHome}
+          onOpenPluginCenter={handleOpenStandalonePluginCenter}
           onInsertExample={(snippet) => {
             commitFocusedNodeViewDraft()
             const curr = activeNoteRef.current
@@ -3163,7 +3207,8 @@ export default function App() {
           pluginsLoading={!pluginsLoaded}
           onOpenPlugin={handleLaunchPluginFromHome}
           onOpenPluginCenter={handleOpenStandalonePluginCenter}
-          onOpenGuide={handleOpenHelp}
+          onOpenGuide={handleOpenPluginGuide}
+          onOpenShortcuts={handleOpenShortcutGuide}
           isMac={isMac}
           onVaultOpened={async () => {
             runMemoryTrimHandlers()
@@ -3302,6 +3347,7 @@ export default function App() {
           onToggleFavorite={handleToggleFavorite}
           onToggleLock={handleToggleLockCb}
           onDuplicateNote={handleDuplicateNote}
+          onCopyNoteFile={handleCopyNoteFile}
           onCopyWikiLink={handleCopyWikiLinkFromSidebar}
           onSaveAsTemplate={handleSaveAsTemplate}
           onMoveNoteToFolder={handleMoveNoteToFolder}
@@ -3366,7 +3412,8 @@ export default function App() {
               pluginsLoading={!pluginsLoaded}
               onOpenPlugin={handleLaunchPluginFromHome}
               onOpenPluginCenter={handleOpenStandalonePluginCenter}
-              onOpenGuide={handleOpenHelp}
+              onOpenGuide={handleOpenPluginGuide}
+              onOpenShortcuts={handleOpenShortcutGuide}
               statusControls={statusControls}
             />
           </div>

@@ -12,7 +12,7 @@ import {
   usesDarkPalette
 } from '../src/shared/theme'
 
-const customThemes = ['paper', 'mist', 'midnight', 'pine'] as const
+const customThemes = ['paper', 'mist', 'midnight', 'pine', 'lavender', 'ember', 'celadon', 'inkGold'] as const
 const reviewedThemes = ['light', 'dark', 'monochrome', ...customThemes] as const
 const stylesheet = postcss.parse(fs.readFileSync(
   new URL('../src/renderer/src/styles/tokens.css', import.meta.url), 'utf8'
@@ -72,6 +72,10 @@ describe('workspace themes', () => {
     expect(getNativeThemeSource('mist')).toBe('light')
     expect(getNativeThemeSource('midnight')).toBe('dark')
     expect(getNativeThemeSource('pine')).toBe('dark')
+    expect(getNativeThemeSource('lavender')).toBe('light')
+    expect(getNativeThemeSource('ember')).toBe('dark')
+    expect(getNativeThemeSource('celadon')).toBe('light')
+    expect(getNativeThemeSource('inkGold')).toBe('dark')
   })
 
   it('persists new presets through the existing configuration store', () => {
@@ -97,6 +101,8 @@ describe('workspace themes', () => {
     expect(hexColor(color('fill-accent'))).toEqual(hexColor(palette.accent))
 
     const pairs = [
+      ['text-primary', 'bg-window'],
+      ['text-primary', 'bg-sidebar'],
       ['text-secondary', 'bg-elevated'],
       ['text-tertiary', 'bg-window'],
       ['text-tertiary', 'bg-sidebar'],
@@ -104,6 +110,7 @@ describe('workspace themes', () => {
       ['text-tertiary', 'bg-elevated'],
       ['code-card-gutter-text', 'code-card-gutter-bg'],
       ['cm-punct', 'bg-window'],
+      ['code-card-text', 'code-card-bg'],
       ['hljs-comment', 'code-card-bg'],
       ['text-on-accent', 'fill-accent'],
       ['text-on-ink', 'btn-ink']

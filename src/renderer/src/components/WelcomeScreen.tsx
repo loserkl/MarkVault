@@ -20,6 +20,7 @@ interface WelcomeScreenProps {
   onOpenPlugin: (id: string) => void
   onOpenPluginCenter: () => void
   onOpenGuide: () => void
+  onOpenShortcuts: () => void
   isMac: boolean
   onVaultOpened: (vaultPath: string) => void
 }
@@ -31,6 +32,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   onOpenPlugin,
   onOpenPluginCenter,
   onOpenGuide,
+  onOpenShortcuts,
   isMac,
   onVaultOpened
 }) => {
@@ -141,7 +143,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
           {mode === 'choice' && (
             <div className="mb-6">
-              <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} />
+              <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
               <h2 className="mt-5 text-headline font-semibold text-primary">笔记仓库</h2>
             </div>
           )}

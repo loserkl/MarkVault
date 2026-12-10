@@ -313,21 +313,25 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
         }
 
         let nextSet = oldSet.map(tr.mapping, newState.doc)
-        let deferred = false
+        let typingDeferred = false
         let budgetDeferred = false
         let syncUncachedBlocks = 0
         let syncUncachedChars = 0
 
-        // Synchronously highlight small explicit/heuristic-detected blocks within Frame-0 budget;
-        // defer large, unresolved 'auto', or offscreen excess blocks cleanly.
+        // Synchronously highlight plaintext clears and small explicit/heuristic-detected blocks
+        // within Frame-0 budget; defer large typing blocks (150ms) or offscreen excess blocks (32ms).
         const syncBlocks: CodeBlockEntry[] = []
         const deferredPositions = new Set<number>()
         for (const block of changedBlocks) {
           const code = block.node.textContent
           const rawLang = normalizeCodeLanguage(String(block.node.attrs.language || ''))
+          if (rawLang === 'text' || rawLang === 'plaintext') {
+            syncBlocks.push(block)
+            continue
+          }
           const fastLang = rawLang === 'auto' ? detectCodeLanguageFast(code) : rawLang
           if (code.length > DEFER_HIGHLIGHT_LEN || (rawLang === 'auto' && fastLang === 'auto')) {
-            deferred = true
+            typingDeferred = true
             deferredPositions.add(block.pos)
             continue
           }
@@ -337,7 +341,6 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
             (syncUncachedBlocks >= SYNC_UNCACHED_BLOCK_BUDGET ||
               syncUncachedChars >= SYNC_UNCACHED_CHAR_BUDGET)
           ) {
-            deferred = true
             budgetDeferred = true
             deferredPositions.add(block.pos)
             continue
@@ -373,10 +376,10 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
           }
         }
 
-        if (deferred || deferredHighlightDocs.has(oldState.doc)) {
+        if (typingDeferred || budgetDeferred || deferredHighlightDocs.has(oldState.doc)) {
           deferredHighlightDocs.add(newState.doc)
         }
-        if (budgetDeferred || urgentDeferredDocs.has(oldState.doc)) {
+        if (budgetDeferred || (!typingDeferred && urgentDeferredDocs.has(oldState.doc))) {
           urgentDeferredDocs.add(newState.doc)
         }
         return nextSet
@@ -384,16 +387,30 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
     },
     view(editorView) {
       let timer: number | null = null
+      let scheduledDoc: PMNode | null = null
+      let scheduledDelay = 0
       const scheduleFlush = (targetView: EditorView) => {
-        if (!deferredHighlightDocs.has(targetView.state.doc)) {
+        const currentDoc = targetView.state.doc
+        if (!deferredHighlightDocs.has(currentDoc)) {
+          if (timer !== null) {
+            window.clearTimeout(timer)
+            timer = null
+          }
+          scheduledDoc = null
+          return
+        }
+        const delayMs = urgentDeferredDocs.has(currentDoc) ? 32 : 150
+        if (timer !== null && scheduledDoc === currentDoc && scheduledDelay <= delayMs) {
           return
         }
         if (timer !== null) {
           window.clearTimeout(timer)
         }
-        const delayMs = urgentDeferredDocs.has(targetView.state.doc) ? 32 : 150
+        scheduledDoc = currentDoc
+        scheduledDelay = delayMs
         timer = window.setTimeout(() => {
           timer = null
+          scheduledDoc = null
           if (targetView.isDestroyed || !deferredHighlightDocs.has(targetView.state.doc)) {
             return
           }
@@ -412,7 +429,9 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
         destroy() {
           if (timer !== null) {
             window.clearTimeout(timer)
+            timer = null
           }
+          scheduledDoc = null
         }
       }
     },

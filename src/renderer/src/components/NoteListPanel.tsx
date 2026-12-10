@@ -108,6 +108,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onToggleFavorite,
     onToggleLock,
     onDuplicateNote,
+    onCopyNoteFile,
     onCopyWikiLink,
     onSaveAsTemplate,
     onMoveNoteToFolder,
@@ -199,15 +200,23 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [locateRequest, setLocateRequest] = useState(0)
 
     useEffect(() => {
-      const timer = window.setTimeout(() => {
+      let flushed = false
+      const flush = () => {
+        if (flushed) {
+          return
+        }
+        flushed = true
         try {
           localStorage.setItem('mv:expandedFolders', JSON.stringify(expandedFolders))
         } catch {
           // ignore storage quota errors
         }
-      }, 180)
+      }
+      const timer = window.setTimeout(flush, 180)
+      window.addEventListener('beforeunload', flush)
       return () => {
         window.clearTimeout(timer)
+        window.removeEventListener('beforeunload', flush)
       }
     }, [expandedFolders])
 
@@ -460,6 +469,10 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const [keyboardNoteId, setKeyboardNoteId] = useState<string | null>(null)
     const [keyboardFolderId, setKeyboardFolderId] = useState<string | null>(null)
     const [kbNav, setKbNav] = useState(false)
+    const setFolderCursor = (id: string) => {
+      setKeyboardFolderId(id)
+      setKeyboardNoteId(null)
+    }
     useEffect(() => {
       setKeyboardNoteId(null)
       setKeyboardFolderId(null)
@@ -568,8 +581,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             } else if (action.type === 'collapse') {
               collapseFolder(action.folderId)
             } else if (action.target.kind === 'folder') {
-              setKeyboardFolderId(action.target.id)
-              setKeyboardNoteId(null)
+              setFolderCursor(action.target.id)
               revealRowInScrollArea(`[data-folder-id="${CSS.escape(action.target.id)}"]`)
             } else {
               setKeyboardFolderId(null)
@@ -789,7 +801,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     }}
                     onDrop={(e) => void handleFolderDrop(e, folder.id)}
-                    className={`group relative min-h-[var(--mv-row-h)] py-0.5 px-2 rounded-md flex items-center gap-1.5 cursor-pointer text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
+                    className={`group grid min-h-[var(--mv-row-h)] grid-cols-[minmax(0,1fr)_auto_auto] rounded-md text-footnote select-none transition-colors duration-[var(--mv-dur-fast)] ${
                       isDragTarget
                         ? 'bg-accent-soft outline outline-1 outline-dashed outline-accent text-primary'
                         : 'text-primary/90 hover:bg-subtle'
@@ -800,6 +812,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       title={folder.name}
                       aria-label={folder.name}
                       aria-expanded={isExp}
+                      onFocus={() => setFolderCursor(folder.id)}
                       onKeyDown={(event) => {
                         if (!(event.shiftKey && event.key === 'F10') && event.key !== 'ContextMenu') return
                         event.preventDefault(); event.stopPropagation()
@@ -809,22 +822,26 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       onClick={() => {
                         setKbNav(false)
                         scrollAreaRef.current?.focus({ preventScroll: true })
-                        setKeyboardFolderId(folder.id)
-                        setKeyboardNoteId(null)
+                        setFolderCursor(folder.id)
                         toggleFolderExpand(folder.id)
                       }}
-                      className="mv-keyboard-focus flex items-center flex-1 min-w-0 gap-1.5 h-full rounded-md text-left"
+                      className="mv-keyboard-focus col-span-full row-start-1 grid grid-cols-subgrid min-w-0 items-center rounded-md text-left cursor-pointer"
                     >
-                      <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.75} />
-                      {isExp ? (
-                        <FolderOpen className="w-4 h-4 shrink-0 text-accent" strokeWidth={1.75} />
-                      ) : (
-                        <FolderIcon className="w-4 h-4 shrink-0 text-secondary" strokeWidth={1.75} />
-                      )}
-                      <span className="truncate flex-1 font-medium">{folder.name}</span>
+                      <span className="flex min-w-0 items-center gap-1.5 px-2">
+                        <ChevronRight className="w-3.5 h-3.5 mv-chevron text-tertiary shrink-0" data-open={isExp} strokeWidth={1.75} />
+                        {isExp ? (
+                          <FolderOpen className="w-4 h-4 shrink-0 text-accent" strokeWidth={1.75} />
+                        ) : (
+                          <FolderIcon className="w-4 h-4 shrink-0 text-secondary" strokeWidth={1.75} />
+                        )}
+                        <span className="truncate font-medium">{folder.name}</span>
+                      </span>
+                      <span className="col-start-3 px-2 text-caption tabular-nums text-tertiary">
+                        {totalCount}
+                      </span>
                     </button>
 
-                    <div className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto flex items-center gap-0.5 rounded-md bg-elevated border border-separator shadow-xs p-0.5 shrink-0">
+                    <div className="relative col-start-2 row-start-1 self-center flex items-center gap-0.5 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto rounded-md bg-elevated border border-separator shadow-xs p-0.5">
                       <IconButton
                         size="xs"
                         type="button"
@@ -852,10 +869,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
                       </IconButton>
                     </div>
-
-                    <span className="group-hover:opacity-0 group-focus-within:opacity-0 text-caption tabular-nums text-tertiary pr-1 shrink-0">
-                      {totalCount}
-                    </span>
                   </div>
                 )}
 
@@ -1410,6 +1423,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 favorite: () => onToggleFavorite(ctxMenu.note),
                 toggleLock: onToggleLock ? () => onToggleLock(ctxMenu.note) : undefined,
                 copyLink: onCopyWikiLink ? () => onCopyWikiLink(ctxMenu.note) : undefined,
+                copyFile: () => void onCopyNoteFile(ctxMenu.note.id),
                 duplicate: () => onDuplicateNote(ctxMenu.note.id),
                 saveTemplate: onSaveAsTemplate ? () => onSaveAsTemplate(ctxMenu.note.id) : undefined,
                 move: onMoveNotePicker ? () => {

@@ -28,6 +28,18 @@ export const THEME_PALETTES = {
   },
   pine: {
     label: '松林绿', scheme: 'dark', window: '#1a2923', sidebar: '#14221c', text: '#eef5f0', accent: '#94d1ad'
+  },
+  lavender: {
+    label: '藤紫', scheme: 'light', window: '#fcf9ff', sidebar: '#efe8f7', text: '#34263f', accent: '#6e488a'
+  },
+  ember: {
+    label: '赤陶', scheme: 'dark', window: '#2c221f', sidebar: '#211916', text: '#f7eee8', accent: '#f2b78f'
+  },
+  celadon: {
+    label: '青瓷', scheme: 'light', window: '#f7faf6', sidebar: '#e7eee7', text: '#22392f', accent: '#286351'
+  },
+  inkGold: {
+    label: '墨金', scheme: 'dark', window: '#201f1d', sidebar: '#181816', text: '#f3eee4', accent: '#e0c38b'
   }
 } as const satisfies Record<string, ThemePalette>
 

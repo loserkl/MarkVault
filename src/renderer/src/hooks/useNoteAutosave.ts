@@ -335,9 +335,7 @@ export function useNoteAutosave({
   const selectNote = useCallback(
     async (id: string) => {
       const seq = ++selectSeqRef.current
-      if (activeNoteRef.current?.id !== id) {
-        setPendingNoteId(id)
-      }
+      setPendingNoteId(activeNoteRef.current?.id === id ? null : id)
       if (!(await flushPendingSave()) || selectSeqRef.current !== seq) {
         if (selectSeqRef.current === seq) {
           setPendingNoteId(null)

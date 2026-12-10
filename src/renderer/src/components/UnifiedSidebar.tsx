@@ -59,6 +59,7 @@ export interface UnifiedSidebarProps {
   onToggleFavorite: (note: NoteSummary) => void
   onToggleLock?: (note: NoteSummary) => void
   onDuplicateNote: (id: string) => void
+  onCopyNoteFile: (id: string) => Promise<void>
   onCopyWikiLink?: (note: NoteSummary) => void
   onSaveAsTemplate?: (noteId: string) => void
   onMoveNoteToFolder: (noteId: string, folderId: string | null) => Promise<void>

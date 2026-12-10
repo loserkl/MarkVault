@@ -102,6 +102,7 @@ interface HomeDashboardProps {
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onOpenGuide: () => void
+  onOpenShortcuts: () => void
   statusControls: ReactNode
 }
 
@@ -227,6 +228,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   onOpenPlugin,
   onOpenPluginCenter,
   onOpenGuide,
+  onOpenShortcuts,
   statusControls
 }: HomeDashboardProps) {
   const toast = useToast()
@@ -638,7 +640,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           </header>
 
           {onOpenPlugin && onOpenPluginCenter && (
-            <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} />
+            <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
           )}
 
           <section className="mv-home-secondary" aria-label="笔记与今日工作">

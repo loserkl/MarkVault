@@ -32,6 +32,7 @@ const readers = {
   nickname: text,
   mainView: choices(['editor', 'home'] as const, 'home'),
   startupView: choices(['editor', 'home'] as const, 'home'),
+  welcomeGuideSeen: enabled,
   inspectorWidth: number(220, 420, 260),
   inspectorTab: choices(INSPECTOR_TABS, 'outline'),
   showInspector: enabled,

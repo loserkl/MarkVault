@@ -173,6 +173,9 @@ export const BlockHandle = memo(function BlockHandle({
       }
       const r = scrollHost.getBoundingClientRect()
       hostRectRef.current = { left: r.left, top: r.top, bottom: r.bottom, scrollHost }
+      if (hoverElRef.current && !menuRef.current && !drag.current) {
+        applyHandleTransform(handleRef.current, hoverElRef.current, hostRectRef.current)
+      }
     }
     const scheduleSyncHostRect = () => {
       if (hostResizeRaf !== null) {

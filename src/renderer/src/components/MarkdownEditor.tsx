@@ -1258,7 +1258,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const progressBarRef = useRef<HTMLSpanElement | null>(null)
   const scrollProgressRafRef = useRef<number | null>(null)
   const scrollMaxCacheRef = useRef(
-    new WeakMap<HTMLElement, { maxScroll: number; measuredAt: number }>()
+    new WeakMap<HTMLElement, { maxScroll: number; clientHeight: number; measuredAt: number }>()
   )
 
   useEffect(() => {
@@ -1266,6 +1266,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       window.cancelAnimationFrame(scrollProgressRafRef.current)
       scrollProgressRafRef.current = null
     }
+    scrollMaxCacheRef.current = new WeakMap()
     const toolbarEl =
       toolbarElRef.current && toolbarElRef.current.isConnected
         ? toolbarElRef.current
@@ -1315,10 +1316,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       }
       const now = performance.now()
       const scrollTop = target.scrollTop
+      const clientHeight = target.clientHeight
       let cached = scrollMaxCacheRef.current.get(target)
-      if (!cached || now - cached.measuredAt > 180) {
+      if (!cached || cached.clientHeight !== clientHeight || now - cached.measuredAt > 180) {
         cached = {
-          maxScroll: Math.max(0, target.scrollHeight - target.clientHeight),
+          maxScroll: Math.max(0, target.scrollHeight - clientHeight),
+          clientHeight,
           measuredAt: now
         }
         scrollMaxCacheRef.current.set(target, cached)

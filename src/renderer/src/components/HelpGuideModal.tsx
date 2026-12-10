@@ -1,35 +1,91 @@
 import React, { useId, useLayoutEffect, useState } from 'react'
 import {
   BookOpen,
+  Braces,
+  Camera,
   Code2,
+  Database,
+  Keyboard,
   ShieldCheck,
-  Sparkles,
   PlusCircle,
-  FolderOpen,
-  Upload,
-  GitBranch,
   Puzzle,
   Clipboard,
   NotebookPen,
+  Terminal,
   Timer,
   Activity,
   Palette
 } from 'lucide-react'
-import { shortcut } from '../data/shortcuts'
+import type { InstalledPluginRecord } from '@shared/types'
+import { shortcut, type ShortcutId } from '../data/shortcuts'
 import { ShortcutList } from './ShortcutSheet'
-import { Button, formatShortcut, Kbd, SegmentedControl, Sheet } from '../ui'
+import { Button, Kbd, SegmentedControl, Sheet } from '../ui'
 
-export type HelpTab = 'operations' | 'quickstart' | 'syntax' | 'shortcuts' | 'safety'
+export type HelpTab = 'operations' | 'quickstart' | 'plugins' | 'syntax' | 'shortcuts' | 'safety'
 
 interface HelpGuideModalProps {
   open: boolean
   initialTab?: HelpTab
+  welcome?: boolean
   isMac: boolean
+  plugins: readonly InstalledPluginRecord[]
   hasActiveNote: boolean
   onClose: () => void
   onInsertExample: (snippet: string) => void
-  onOpenPlugin?: (id: string) => void
+  onOpenPlugin: (id: string) => void
+  onOpenPluginCenter: () => void
 }
+
+const STARTER_SHORTCUTS: readonly { id: ShortcutId; label: string }[] = [
+  { id: 'newNote', label: '新建笔记' },
+  { id: 'search', label: '搜索笔记或命令' },
+  { id: 'plugins', label: '插件中心' },
+  { id: 'shortcuts', label: '快捷键速查' }
+]
+
+const PLUGIN_GUIDES = [
+  {
+    id: 'builtin.json-workbench',
+    title: 'JSON 工具',
+    icon: Braces,
+    shortcutId: 'json',
+    description: '粘贴 JSON 后可格式化、压缩，或在节点树中用 $.路径查找字段。'
+  },
+  {
+    id: 'builtin.sql-escape',
+    title: 'SQL IN 转义',
+    icon: Database,
+    shortcutId: 'sql',
+    description: '粘贴表格中的一列数据，生成 SQL IN 列表。数据量大时可以分批输出。'
+  },
+  {
+    id: 'builtin.clipboard-history',
+    title: '剪贴板历史',
+    icon: Clipboard,
+    description: '开启监听后可搜索复制过的文字和图片，固定常用内容并再次粘贴。'
+  },
+  {
+    id: 'builtin.screenshot-pin',
+    title: '截图与贴图',
+    icon: Camera,
+    description: '框选一个区域，标注后复制，或把截图贴到桌面方便对照。',
+    action: '开始截图'
+  },
+  {
+    id: 'builtin.dev-toolbox',
+    title: '开发工具箱',
+    icon: Terminal,
+    shortcutId: 'toolbox',
+    description: '查询时间戳，做 URL 或 Base64 编解码，测试正则表达式与对比文本。'
+  }
+] satisfies readonly {
+  id: string
+  title: string
+  icon: typeof Braces
+  description: string
+  shortcutId?: ShortcutId
+  action?: string
+}[]
 
 const SYNTAX_EXAMPLES = [
   {
@@ -91,11 +147,14 @@ const SYNTAX_EXAMPLES = [
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   open,
   initialTab = 'quickstart',
+  welcome = false,
   isMac,
+  plugins,
   hasActiveNote,
   onClose,
   onInsertExample,
-  onOpenPlugin
+  onOpenPlugin,
+  onOpenPluginCenter
 }) => {
   const [tab, setTab] = useState<HelpTab>(initialTab)
   const panelId = useId()
@@ -112,11 +171,12 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   return (
     <Sheet
       open={open}
-      title="使用指南与快捷键"
+      title={welcome ? '欢迎使用 MarkVault' : '使用指南与快捷键'}
       icon={<BookOpen className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
-      heightClass="h-[min(660px,84vh)]"
+      heightClass={welcome ? 'h-[min(570px,84vh)]' : 'h-[min(660px,84vh)]'}
       onClose={onClose}
+      footer={welcome ? <Button variant="primary" data-initial-focus onClick={onClose}>开始使用</Button> : undefined}
     >
       <div className="px-5 py-3 bg-sidebar border-b border-separator flex items-center overflow-x-auto mv-thin-scroll">
         <SegmentedControl<HelpTab>
@@ -127,6 +187,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
           options={[
             { value: 'operations', label: '操作指引' },
             { value: 'quickstart', label: '快速上手' },
+            { value: 'plugins', label: '插件指南' },
             { value: 'syntax', label: 'Markdown 语法' },
             { value: 'shortcuts', label: '快捷键' },
             { value: 'safety', label: '同步与数据安全' }
@@ -135,52 +196,19 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
       </div>
 
       <div key={tab} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} tabIndex={0}
-        className="mv-keyboard-focus flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 text-footnote leading-relaxed bg-window mv-thin-scroll">
+        className="mv-keyboard-focus flex-1 min-h-0 overflow-y-auto overscroll-y-contain p-4 sm:p-5 text-footnote leading-relaxed bg-window mv-thin-scroll">
         {tab === 'operations' && (
-          <OperationGuide isMac={isMac} onSelectTab={selectTabFromPanel} onOpenExample={onOpenPlugin ? () => {
-            onClose()
-            onOpenPlugin('builtin.json-workbench')
-          } : undefined} />
+          <OperationGuide isMac={isMac} onSelectTab={selectTabFromPanel} />
         )}
-        {tab === 'quickstart' && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-body font-semibold text-primary">快速上手</h2>
-              <Button size="sm" onClick={() => selectTabFromPanel('operations')}>查看操作指引</Button>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <GuideCard
-                icon={<FolderOpen className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="本地优先存储"
-                desc="笔记与图片存于本地文件夹，无需账号，随时备份"
-              />
-              <GuideCard
-                icon={<Sparkles className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="富文本写作与 AI"
-                desc="选中弹出排版与 AI 气泡，输入 / 快捷插块"
-              />
-              <GuideCard
-                icon={<Upload className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="多格式导入导出"
-                desc="拖入 Word、PDF、Markdown 即可导入，支持导出多种格式"
-              />
-              <GuideCard
-                icon={<GitBranch className="w-4 h-4 text-secondary" strokeWidth={1.75} />}
-                title="Git 同步与日常工具"
-                desc="支持 Git 自动同步，内置日记、待办与桌面小工具"
-              />
-            </div>
-
-            <div className="p-4 rounded-lg bg-sidebar border border-separator space-y-2 text-primary">
-              <div className="text-body font-semibold">实用技巧</div>
-              <ul className="list-disc pl-5 space-y-1 text-secondary">
-                <li>按 {formatShortcut('Mod+K', isMac)} 快速搜索笔记、标签或命令</li>
-                <li>侧栏支持目录定位、拖拽整理与标签管理</li>
-                <li>支持文内查找替换、收藏与密码加锁保护私密笔记</li>
-                <li>右上角「历史版本」可恢复近 50 份本地快照</li>
-              </ul>
-            </div>
-          </div>
+        {tab === 'quickstart' && <QuickStartGuide isMac={isMac} onSelectTab={selectTabFromPanel} />}
+        {tab === 'plugins' && (
+          <PluginGuide plugins={plugins} isMac={isMac} onSelectTab={selectTabFromPanel} onOpenPlugin={(id) => {
+            onClose()
+            onOpenPlugin(id)
+          }} onOpenPluginCenter={() => {
+            onClose()
+            onOpenPluginCenter()
+          }} />
         )}
 
         {tab === 'syntax' && (
@@ -226,10 +254,10 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
               <span>本地优先与多端同步保护</span>
             </div>
             <ol className="list-decimal pl-5 space-y-2 text-secondary">
-              <li>本地实时保存，后台同步不阻塞写作</li>
-              <li>同步期间可继续编辑，自动合并防丢失</li>
-              <li>替换前校验完整性，保留近 12 份自动备份</li>
-              <li>多端并发编辑时保留冲突副本，可随时对比合并</li>
+              <li>笔记和附件保存在本地仓库，写作时自动保存。</li>
+              <li>需要多端同步时，在「偏好设置 → 同步」填写远程仓库信息，测试连接并保存，再执行一次「立即同步」。</li>
+              <li>同步产生冲突时，在侧栏查看冲突副本并对比合并。换设备可在欢迎页从 Git 仓库恢复。</li>
+              <li>在「偏好设置 → 数据与备份」创建备份或恢复已有快照。备份整个笔记库时，也要保留仓库里的附件。</li>
             </ol>
           </div>
         )}
@@ -238,47 +266,90 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   )
 }
 
-const GuideCard: React.FC<{ icon: React.ReactNode; title: string; desc: string }> = ({
-  icon,
-  title,
-  desc
-}) => (
-  <div className="p-4 rounded-lg bg-list border border-separator space-y-1.5">
-    <div className="flex items-center gap-2">
-      {icon}
-      <div className="text-body font-semibold text-primary">{title}</div>
-    </div>
-    <p className="text-footnote text-secondary leading-relaxed">{desc}</p>
-  </div>
-)
-
-function OperationGuide({ isMac, onSelectTab, onOpenExample }: {
+function QuickStartGuide({ isMac, onSelectTab }: {
   isMac: boolean
   onSelectTab: (tab: HelpTab) => void
-  onOpenExample?: () => void
+}) {
+  return (
+    <div className="space-y-3">
+      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="从首页打开插件"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>浏览插件指南</Button>}>
+        <p>在「插件工作台」点击卡片即可打开工具。也可搜索名称，按 <Kbd keys="Enter" isMac={isMac} /> 打开第一个结果。JSON、截图和剪贴板等工具无需先创建仓库。</p>
+      </GuideSection>
+      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="打开仓库并写下第一篇笔记"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('operations')}>查看操作指引</Button>}>
+        <p>选择一个本地文件夹创建或打开仓库。笔记与附件自动保存到这里，之后可从首页的「最近编辑」继续写。</p>
+      </GuideSection>
+      <GuideSection icon={<Keyboard size={16} strokeWidth={1.75} />} title="打开仓库后常用的快捷键"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看完整快捷键</Button>}>
+        <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-2">
+          {STARTER_SHORTCUTS.map(({ id, label }) => (
+            <div key={id} className="flex min-h-7 items-center justify-between gap-3">
+              <dt>{label}</dt>
+              <dd className="shrink-0"><Kbd keys={shortcut(id)} isMac={isMac} /></dd>
+            </div>
+          ))}
+        </dl>
+      </GuideSection>
+    </div>
+  )
+}
+
+function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCenter }: {
+  plugins: readonly InstalledPluginRecord[]
+  isMac: boolean
+  onSelectTab: (tab: HelpTab) => void
+  onOpenPlugin: (id: string) => void
+  onOpenPluginCenter: () => void
+}) {
+  return (
+    <div className="space-y-3">
+      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="用好首页插件工作台"
+        action={<Button size="xs" variant="secondary" onClick={onOpenPluginCenter}>打开插件中心</Button>}>
+        <ol className="list-decimal space-y-1.5 pl-5">
+          <li>按名称或关键词搜索，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 浏览结果，<Kbd keys="Escape" isMac={isMac} /> 清空搜索。</li>
+          <li>在「插件中心」启用、安装或固定插件，固定后可从首页「已固定」分类快速找到。</li>
+          <li>工具在独立窗口打开。支持复制或下载的结果可直接带走，在已有仓库时还可用支持的工具另存或插入笔记。</li>
+        </ol>
+      </GuideSection>
+      {PLUGIN_GUIDES.map((item) => (
+        <GuideSection key={item.id} icon={<item.icon size={16} strokeWidth={1.75} />} title={item.title}
+          action={plugins.some(({ manifest, enabled }) => manifest.id === item.id && enabled)
+            ? <Button size="xs" variant="plain" onClick={() => onOpenPlugin(item.id)}>{item.action ?? '打开工具'}</Button>
+            : undefined}>
+          <p>{item.description}</p>
+          {item.shortcutId && <p className="mt-1">应用内 <Kbd keys={shortcut(item.shortcutId)} isMac={isMac} /></p>}
+        </GuideSection>
+      ))}
+      <GuideSection icon={<Keyboard size={16} strokeWidth={1.75} />} title="在其他应用中呼出工具"
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看全局快捷键</Button>}>
+        <p>截图、剪贴板历史和部分工具支持全局快捷键。可以查看当前绑定、修改按键或检查是否注册成功。</p>
+      </GuideSection>
+    </div>
+  )
+}
+
+function OperationGuide({ isMac, onSelectTab }: {
+  isMac: boolean
+  onSelectTab: (tab: HelpTab) => void
 }) {
   return (
     <div className="space-y-4">
       <div className="space-y-1">
         <h2 className="text-title font-semibold text-primary">从首页开始</h2>
         <p className="text-secondary">插件无需建库即可使用；需要沉淀与同步笔记时，再打开本地仓库。</p>
-        {onOpenExample && <Button variant="primary" size="sm" className="mt-2" onClick={onOpenExample}>打开 JSON 工具</Button>}
       </div>
 
       <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="查找并打开插件"
-        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看快捷键</Button>}>
-        <ol className="list-decimal space-y-1.5 pl-5">
-          <li>首页「插件工作台」支持直接启动 JSON、SQL、数据转换等工具，未建库也可独立运行。</li>
-          <li>输入名称、简称或关键词筛选，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 切换结果，<Kbd keys="Esc" isMac={isMac} /> 清空。</li>
-          <li>在「插件中心」启用、安装扩展，或将高频工具加入「已固定」分组。</li>
-          <li>JSON 工具支持 <Kbd keys="Mod+F" isMac={isMac} /> 源码查找与 <code>$.路径</code> 节点检索，<Kbd keys="Enter" isMac={isMac} /> / <Kbd keys="Shift+Enter" isMac={isMac} /> 前后跳转。</li>
-        </ol>
+        action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>查看插件用法</Button>}>
+        <p>常用工具都可以从首页的「插件工作台」搜索和打开。更多工具可在「插件中心」启用。</p>
       </GuideSection>
 
-      <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="处理与保存插件结果">
+      <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="整理、分享和恢复笔记">
         <ol className="list-decimal space-y-1.5 pl-5">
-          <li>粘贴内容执行处理后，可直接微调输出，一键复制或下载为本地文件。</li>
-          <li>已打开仓库时，支持「另存笔记」或「插入当前笔记」；标题栏右侧可快速切换其他插件。</li>
+          <li>在侧栏用文件夹和标签整理笔记，正文输入 <code>[[</code> 可链接到其他笔记。</li>
+          <li>右键顶部标签页或首页最近编辑卡片，选择「复制文件」，即可把 Markdown 文件粘贴到支持文件粘贴的位置。</li>
+          <li>误删的笔记可到废纸篓恢复，改错的正文可通过「历史版本」对比并恢复。</li>
         </ol>
       </GuideSection>
 
@@ -287,6 +358,7 @@ function OperationGuide({ isMac, onSelectTab, onOpenExample }: {
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>选择本地目录创建仓库，或通过「从 Git 仓库恢复」拉取已有笔记库。</li>
           <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记，顶部切换写作、源码与阅读视图；按 <Kbd keys={shortcut('search')} isMac={isMac} /> 全局检索或调出命令。</li>
+          <li>选中文字可快速排版，输入 <Kbd keys="/" isMac={isMac} /> 可插入标题、表格和待办等内容。</li>
           <li>支持拖拽导入 Markdown、Word（.docx）、PDF、Excel、HTML、TXT 与文件夹，自动保留目录层级。</li>
         </ol>
       </GuideSection>
@@ -302,7 +374,7 @@ function OperationGuide({ isMac, onSelectTab, onOpenExample }: {
 
       <GuideSection icon={<Palette size={16} strokeWidth={1.75} />} title="设置工作区外观"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('safety')}>查看同步与备份</Button>}>
-        <p>在「设置 → 外观」切换浅色、深色、纯黑白或跟随系统，并可指定启动时默认进入首页或最近笔记。</p>
+        <p>在「偏好设置 → 外观」切换主题并调整配色，在「通用」选择启动时进入首页或编辑器。</p>
       </GuideSection>
       {!isMac && <p className="border-t border-separator px-1 pt-3 text-caption text-secondary">Windows 提示：导入旧版 .doc 需安装 Word 或 LibreOffice；若离线 OCR 缺少语种，可在系统「时间和语言」中添加对应语言包。</p>}
     </div>

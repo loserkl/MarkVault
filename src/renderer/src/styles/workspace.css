@@ -1216,7 +1216,7 @@ textarea.mv-document-title {
 }
 
 .mv-theme-options {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 132px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
 }
 
 .mv-appearance-controls {

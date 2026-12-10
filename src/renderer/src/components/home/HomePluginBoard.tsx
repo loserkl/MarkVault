@@ -2,7 +2,7 @@ import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardE
 import {
   ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
   Code2, Database, FileCheck2, FileCode2, FileDiff, FileSearch, FileText, GitCompare, Globe2, Hash,
-  Image as ImageIcon, Layers, Network, Palette, Pin, Puzzle, QrCode,
+  Image as ImageIcon, Keyboard, Layers, Network, Palette, Pin, Puzzle, QrCode,
   ScanText, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Table2, Terminal, Wand2, Workflow, type LucideIcon
 } from 'lucide-react'
 import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
@@ -67,10 +67,11 @@ interface HomePluginBoardProps {
   onOpenPlugin: (pluginId: string) => void
   onOpenPluginCenter: () => void
   onOpenGuide: () => void
+  onOpenShortcuts: () => void
 }
 
 export const HomePluginBoard = memo(function HomePluginBoard({
-  plugins, loading = false, onOpenPlugin, onOpenPluginCenter, onOpenGuide
+  plugins, loading = false, onOpenPlugin, onOpenPluginCenter, onOpenGuide, onOpenShortcuts
 }: HomePluginBoardProps) {
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
@@ -217,6 +218,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </span>
         <div className="min-w-0">
           <h2 className="mv-home-plugins-title">插件工作台</h2>
+          <p className="mt-0.5 text-caption text-secondary">插件独立运行，可在插件中心启用和固定。</p>
         </div>
       </div>
       <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
@@ -231,7 +233,10 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       </div>
       <div className="mv-home-plugin-actions">
         <Button variant="plain" size="sm" icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
-          指引
+          插件指南
+        </Button>
+        <Button variant="plain" size="sm" icon={<Keyboard size={14} strokeWidth={1.75} />} onClick={onOpenShortcuts}>
+          快捷键
         </Button>
         <Button variant="secondary" size="sm" onClick={onOpenPluginCenter}>
           插件中心 <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />

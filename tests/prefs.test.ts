@@ -51,6 +51,14 @@ it('opens the plugin-first homepage by default while preserving an explicit edit
   expect(getPref('startupView')).toBe('editor')
 })
 
+it('remembers that the welcome guide has been dismissed across launches', () => {
+  const storage = installStorage()
+  expect(getPref('welcomeGuideSeen')).toBe(false)
+  setPref('welcomeGuideSeen', true)
+  installStorage(Object.fromEntries(storage))
+  expect(getPref('welcomeGuideSeen')).toBe(true)
+})
+
 it('opens homepage on cold launch and preserves last view when resuming with background process alive', () => {
   installStorage({ 'mv:mainView': 'editor' })
   expect(resolveInitialWorkspaceView('#workspace?theme=light')).toBe('home')
