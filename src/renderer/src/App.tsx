@@ -390,6 +390,7 @@ export default function App() {
 
   const refreshVaultLists = useCallback(async () => {
     await Promise.all([refreshMetadata(), refreshNotesList()])
+    window.dispatchEvent(new Event('mv:notes-changed'))
   }, [refreshMetadata, refreshNotesList])
 
   const refreshListsRef = useRef(refreshVaultLists)
@@ -423,7 +424,6 @@ export default function App() {
     onAfterSave: refreshVaultLists,
     onNoteSaved: (saved) => {
       patchNoteTitle(saved)
-      window.dispatchEvent(new Event('mv:note-saved'))
     },
     onOpenConflictCopy: handleOpenConflictCopy
   })
@@ -1092,6 +1092,17 @@ export default function App() {
     (note: NoteSummary) => void handleCopyWikiLink(note.title),
     [handleCopyWikiLink]
   )
+  const handleCopyNoteFile = useCallback(async (id: string) => {
+    if (!(await flushPendingSave())) return
+    try {
+      await window.api.copyNoteFile(id)
+      toast({ kind: 'success', message: 'Markdown 文件已复制到剪贴板' })
+    } catch (error) {
+      const detail = (error instanceof Error ? error.message : String(error))
+        .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '')
+      toast({ kind: 'error', message: `复制文件失败：${detail}` })
+    }
+  }, [flushPendingSave, toast])
   const handleSelectTagFromEditor = useCallback(
     (tagId: string) => handleSelectNav({ type: 'tag', tagId }),
     [handleSelectNav]
@@ -2849,10 +2860,9 @@ export default function App() {
   const handleOpenMemoryCenterCb = useCallback(() => handleOpenVisualCenter('memory'), [handleOpenVisualCenter])
   const handleOpenSyncSettingsCb = useCallback((issue?: boolean) => openSettings('sync', Boolean(issue)), [openSettings])
   const handleOpenConflictsCb = useCallback(() => handleSelectNav({ type: 'conflicts' }), [handleSelectNav])
-  const getTabNoteMenuCb = useCallback(
-    (id: string, anchor?: HTMLElement) => {
-      const note = activeNoteRef.current?.id === id ? activeNoteRef.current : notesRef.current.find((item) => item.id === id)
-      if (!note || note.isDeleted) return null
+  const getNoteMenu = useCallback(
+    (note: NoteSummary, anchor?: HTMLElement) => {
+      const { id } = note
       return {
         note,
         context: {
@@ -2862,6 +2872,7 @@ export default function App() {
           toggleLock: () => handleToggleLockCb(note),
           relock: note.isLocked && lockStatusRef.current.sessionUnlocked ? handleRelockSessionCb : undefined,
           copyLink: () => void handleCopyWikiLink(note.title),
+          copyFile: () => void handleCopyNoteFile(id),
           duplicate: () => void handleDuplicateNote(id),
           saveTemplate: () => void handleSaveAsTemplate(id),
           move: anchor ? () => openMovePicker(note, anchor) : undefined,
@@ -2877,12 +2888,20 @@ export default function App() {
       handleToggleLockCb,
       handleRelockSessionCb,
       handleCopyWikiLink,
+      handleCopyNoteFile,
       handleDuplicateNote,
       handleSaveAsTemplate,
       openMovePicker,
       handleSetNoteReminder,
       handleDeleteNoteWithUndo
     ]
+  )
+  const getTabNoteMenuCb = useCallback(
+    (id: string, anchor?: HTMLElement) => {
+      const note = activeNoteRef.current?.id === id ? activeNoteRef.current : notesRef.current.find((item) => item.id === id)
+      return note && !note.isDeleted ? getNoteMenu(note, anchor) : null
+    },
+    [getNoteMenu]
   )
 
   const statusControls = useMemo(
@@ -3067,6 +3086,7 @@ export default function App() {
         onCloseAllTabs={handleCloseAllTabs}
         onCreateNote={handleCreateNoteCb}
         getNoteMenu={getTabNoteMenuCb}
+        onCopyNoteFile={handleCopyNoteFile}
         onGoBack={handleNavBack}
         onGoForward={handleNavForward}
       />
@@ -3090,6 +3110,7 @@ export default function App() {
       handleCloseAllTabs,
       handleCreateNoteCb,
       getTabNoteMenuCb,
+      handleCopyNoteFile,
       handleNavBack,
       handleNavForward
     ]
@@ -3329,6 +3350,7 @@ export default function App() {
               onCreateNote={handleCreateNoteCb}
               onOpenDaily={handleOpenDailyNoteCb}
               onOpenNote={handleSelectNoteCb}
+              getNoteMenu={getNoteMenu}
               onNavigate={handleSelectNav}
               onManageTags={openTagManager}
               onOpenTemplates={handleOpenTemplates}

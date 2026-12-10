@@ -1,4 +1,4 @@
-import { BellPlus, BookmarkPlus, Copy, FileText, Folder, Link2, Lock, LockOpen, Pin, Star, Trash2 } from 'lucide-react'
+import { BellPlus, BookmarkPlus, ClipboardCopy, Copy, FileText, Folder, Link2, Lock, LockOpen, Pin, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
@@ -12,6 +12,7 @@ export interface NoteMenuContext {
   toggleLock?: () => void
   relock?: () => void
   copyLink?: () => void
+  copyFile?: () => void
   duplicate: () => void
   saveTemplate?: () => void
   move?: () => void
@@ -36,6 +37,7 @@ export function buildNoteMenu(
     ],
     [
       { label: '复制双链', glyph: Link2, run: context.copyLink },
+      { label: '复制文件', glyph: ClipboardCopy, run: context.copyFile },
       { label: '创建副本', glyph: Copy, run: context.duplicate },
       { label: '存为模板', glyph: BookmarkPlus, run: context.saveTemplate }
     ],

@@ -37,6 +37,7 @@ import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
 import { resolveTagColor } from '../../utils/tagColor'
 import { handleSpotlightPointerMove } from '../../utils/spotlight'
+import { NoteMenuItems, type NoteMenuContext } from '../NoteMenu'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { Heatmap } from './Heatmap'
 import { HomeFocusCard } from './HomeFocusCard'
@@ -84,6 +85,7 @@ interface HomeDashboardProps {
   onCreateNote: () => void
   onOpenDaily: () => void
   onOpenNote: (id: string) => void
+  getNoteMenu: (note: NoteSummary, anchor: HTMLElement) => { note: NoteSummary; context: NoteMenuContext }
   onNavigate: (selection: NavSelection) => void
   onManageTags: () => void
   onOpenTemplates: () => void
@@ -208,6 +210,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   onCreateNote,
   onOpenDaily,
   onOpenNote,
+  getNoteMenu,
   onNavigate,
   onManageTags,
   onOpenTemplates,
@@ -252,6 +255,11 @@ export const HomeDashboard = memo(function HomeDashboard({
   const savingReminder = useRef(false)
   const [editing, setEditing] = useState<ReminderItem | 'create' | null>(null)
   const [snooze, setSnooze] = useState<{ reminder: ReminderItem; anchor: HTMLButtonElement } | null>(null)
+  const [recentNoteMenu, setRecentNoteMenu] = useState<{
+    noteId: string
+    anchor: HTMLButtonElement
+    point?: { x: number; y: number }
+  } | null>(null)
   const pendingReminders = useRef(new Set<string>())
   const [busyReminders, setBusyReminders] = useState<Set<string>>(new Set())
   const [pendingTasks, setPendingTasks] = useState<Set<string>>(new Set())
@@ -342,7 +350,7 @@ export const HomeDashboard = memo(function HomeDashboard({
     const onChanged = () => schedule(false, false)
     const stopReminders = overviewOpen ? window.api.onRemindersChanged(onChanged) : undefined
     const stopVault = window.api.onVaultReloaded(onChanged)
-    window.addEventListener('mv:note-saved', onChanged)
+    window.addEventListener('mv:notes-changed', onChanged)
     let day = new Date().toDateString()
     let clock: number | undefined
     const tick = () => {
@@ -384,7 +392,7 @@ export const HomeDashboard = memo(function HomeDashboard({
       sequence.current++
       stopReminders?.()
       stopVault()
-      window.removeEventListener('mv:note-saved', onChanged)
+      window.removeEventListener('mv:notes-changed', onChanged)
       document.removeEventListener('visibilitychange', syncVisibility)
       window.clearTimeout(clock)
       if (scheduledReloadRef.current !== undefined) {
@@ -498,6 +506,10 @@ export const HomeDashboard = memo(function HomeDashboard({
     [data?.tasks]
   )
   const recent = data?.recent ?? []
+  const contextNote = recentNoteMenu ? recent.find((note) => note.id === recentNoteMenu.noteId) : undefined
+  useEffect(() => {
+    if (recentNoteMenu && (!active || !contextNote)) setRecentNoteMenu(null)
+  }, [active, contextNote, recentNoteMenu])
   const pinned = useMemo(() => (data?.pinned ?? []).filter(note => note.id !== currentNote?.id), [data?.pinned, currentNote?.id])
   const insights = data?.insights
   const folderNameById = useMemo(() => new Map(folders.map((f) => [f.id, f.name])), [folders])
@@ -736,7 +748,22 @@ export const HomeDashboard = memo(function HomeDashboard({
                           type="button"
                           data-composite-row
                           className="mv-home-note-card mv-spotlight-card mv-keyboard-focus group"
+                          aria-haspopup="menu"
                           onClick={() => onOpenNote(note.id)}
+                          onContextMenu={(event) => {
+                            event.preventDefault()
+                            setRecentNoteMenu({
+                              noteId: note.id,
+                              anchor: event.currentTarget,
+                              point: { x: event.clientX, y: event.clientY }
+                            })
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+                              event.preventDefault()
+                              setRecentNoteMenu({ noteId: note.id, anchor: event.currentTarget })
+                            }
+                          }}
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-1.5 min-w-0">
@@ -1059,6 +1086,15 @@ export const HomeDashboard = memo(function HomeDashboard({
           </div>
         </div>
       </div>
+
+      <PortalMenu
+        open={Boolean(active && contextNote)}
+        anchorEl={recentNoteMenu?.anchor}
+        point={recentNoteMenu?.point}
+        onClose={() => setRecentNoteMenu(null)}
+      >
+        {contextNote && recentNoteMenu && <NoteMenuItems {...getNoteMenu(contextNote, recentNoteMenu.anchor)} />}
+      </PortalMenu>
 
       <PortalMenu open={!!snooze} anchorEl={snooze?.anchor} onClose={() => setSnooze(null)}>
         {[

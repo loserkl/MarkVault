@@ -86,6 +86,7 @@ import { ScreenshotService } from './plugins/screenshotService'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
 import { VaultDatabase } from './core/database'
+import { copyFileToClipboard } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
 import {
@@ -4003,6 +4004,21 @@ function registerIpcHandlers(): void {
   handle('notes:list', (_e, filter: NoteQueryFilter) => requireDb().listNotes(filter))
 
   handle('notes:get', (_e, id: string) => redactNoteIfLocked(requireDb().getNote(id)))
+
+  handle('notes:copy-file', async (_e, noteId: string) => {
+    const initialDb = requireDb()
+    const { exportNoteToMarkdownFile } = await loadConverter()
+    const db = requireSameDb(initialDb)
+    assertNoteUnlocked(db, noteId)
+    const note = db.getNote(noteId)
+    if (!note || note.isDeleted) throw new Error('笔记不存在')
+
+    const title = sanitizeFileName(note.title, '无标题笔记')
+    const baseName = Buffer.byteLength(title) > 250 ? [...title].slice(0, 60).join('') : title
+    await copyFileToClipboard(`${baseName}.md`, (filePath) =>
+      exportNoteToMarkdownFile(db, noteId, filePath, false)
+    )
+  })
 
   handle(
     'notes:create',

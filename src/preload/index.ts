@@ -235,6 +235,7 @@ export const api = {
     ipcRenderer.invoke('shell:show-item-in-folder', filePath),
   searchNotes: (query: string): Promise<SearchResult[]> =>
     ipcRenderer.invoke('notes:search', query),
+  copyNoteFile: (noteId: string): Promise<void> => ipcRenderer.invoke('notes:copy-file', noteId),
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
   getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
     ipcRenderer.invoke('notes:backlinks', noteId),

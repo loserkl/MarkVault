@@ -2,7 +2,7 @@ import { TabCloseButton } from '../ui'
 import type { NoteSummary } from '@shared/types'
 import { NoteMenuItems, type NoteMenuContext } from './NoteMenu'
 import React, { useEffect, useRef, useState } from 'react'
-import { ChevronDown, ChevronLeft, ChevronRight, Pin, FileText, Lock, PanelLeft, Plus, Search, X } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight, ClipboardCopy, Pin, FileText, Lock, PanelLeft, Plus, Search, X } from 'lucide-react'
 import { shortcut } from '../data/shortcuts'
 import { usePref } from '../utils/prefs'
 import { IconButton, MenuItem, MenuSeparator, Popover, PortalMenu } from '../ui'
@@ -32,6 +32,7 @@ interface NoteTabsBarProps {
   onCloseAllTabs?: () => void
   onCreateNote?: () => void
   getNoteMenu?: (id: string, anchor?: HTMLElement) => { note: NoteSummary; context: NoteMenuContext } | null
+  onCopyNoteFile: (id: string) => Promise<void>
   onGoBack: () => void
   onGoForward: () => void
 }
@@ -61,6 +62,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     onCloseAllTabs,
     onCreateNote,
     getNoteMenu,
+    onCopyNoteFile,
     onGoBack,
     onGoForward
   }) => {
@@ -438,7 +440,10 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
                   onSelect={() => onCloseAllTabs()}
                 />
               )}
-              {noteMenu && <><MenuSeparator /><NoteMenuItems {...noteMenu} /></>}
+              <MenuSeparator />
+              {noteMenu ? <NoteMenuItems {...noteMenu} /> : (
+                <MenuItem label="复制文件" icon={<ClipboardCopy size={14} />} onSelect={() => void onCopyNoteFile(ctxMenu.tab.id)} />
+              )}
             </>
           )}
         </PortalMenu>
