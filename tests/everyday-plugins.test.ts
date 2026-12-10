@@ -128,10 +128,15 @@ describe('Everyday High-Frequency Plugins', () => {
     expect(single.gross).toBe('11,300.00')
     expect(single.uppercaseGross).toBe('壹万壹仟叁佰元整')
 
-    const batch = calculateBatchTaxAmounts('服务费 1000\n托管费 2000', '6', false)
-    expect(batch.summary.net).toBe('3,000.00')
-    expect(batch.summary.tax).toBe('180.00')
-    expect(batch.summary.gross).toBe('3,180.00')
+    const batch = calculateBatchTaxAmounts('服务费 1000\n托管费: ¥2000\n包装费¥500', '6', false)
+    expect(batch.summary.net).toBe('3,500.00')
+    expect(batch.summary.tax).toBe('210.00')
+    expect(batch.summary.gross).toBe('3,710.00')
+
+    // Reject >2 decimal places or >12 integer digits instead of silently chopping prefix digits into label
+    expect(() => calculateBatchTaxAmounts('100.555', '6', false)).toThrow(/第 1 行金额格式无效/)
+    expect(() => calculateBatchTaxAmounts('订单A 100.555', '6', false)).toThrow(/第 1 行金额格式无效/)
+    expect(() => calculateBatchTaxAmounts('123456789012345', '6', false)).toThrow(/第 1 行金额格式无效/)
 
     const rich = htmlToCleanMarkdown('<h2>标题</h2><p>包含 <strong>加粗</strong> 与 <a href="https://a.com">链接</a></p><script>alert(1)</script>')
     expect(rich.markdown).toContain('## 标题')

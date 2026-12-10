@@ -319,22 +319,31 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
           <FocusTimerPill />
           {!focusMode && syncControl}
           {!focusMode && <>
-          <span className="w-px h-3.5 bg-separator mx-0.5" />
+          <span className="w-px h-3.5 bg-separator mx-0.5 shrink-0" />
 
-          <div className="inline-flex items-center gap-1.5 pl-0.5">
+          <div
+            className="inline-flex h-5 w-[72px] shrink-0 items-center justify-start gap-1.5 pl-0.5 whitespace-nowrap"
+            aria-live="polite"
+          >
             {saving ? (
-              <Loader2 size={12} className="animate-spin text-warning shrink-0" aria-hidden="true" />
+              <Loader2 className="w-3 h-3 animate-spin text-warning shrink-0" aria-hidden="true" />
             ) : saveFailed ? (
-              <AlertTriangle className="w-3 h-3 text-danger" aria-hidden="true" />
+              <AlertTriangle className="w-3 h-3 text-danger shrink-0" aria-hidden="true" />
             ) : (
-              <Check className="w-3 h-3 text-success" aria-hidden="true" />
+              <Check className="w-3 h-3 text-success shrink-0" aria-hidden="true" />
             )}
             {saveFailed && !saving ? (
-              <Button variant="link" size="xs" type="button" onClick={onRetrySave}>
-                保存失败，重试
+              <Button
+                variant="link"
+                size="xs"
+                type="button"
+                className="h-5 px-0 text-caption leading-none whitespace-nowrap"
+                onClick={onRetrySave}
+              >
+                重试保存
               </Button>
             ) : (
-              <span className={saving ? 'text-secondary font-medium' : ''}>
+              <span className={`truncate leading-none ${saving ? 'text-secondary' : ''}`}>
                 {saving ? '保存中…' : '已保存'}
               </span>
             )}

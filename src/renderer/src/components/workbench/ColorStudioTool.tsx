@@ -76,7 +76,7 @@ export default function ColorStudioTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="配色与取色板"
-      subtitle="HEX / RGB / HSL / HSB 互转 · 屏幕滴管 · WCAG 对比度 · 50–950 色阶与渐变"
+      subtitle="色值互转、屏幕取色、对比度检测与色阶生成"
       icon={<Palette className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onCopyResult={() => void copyText(formats.hex, 'hex', `已复制色值 ${formats.hex}`)}
       headerActions={

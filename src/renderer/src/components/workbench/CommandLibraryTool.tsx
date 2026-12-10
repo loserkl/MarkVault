@@ -826,7 +826,7 @@ export default function CommandLibraryTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="命令收藏夹"
-      subtitle="参数化 CLI 工作流、常用运维模板与一键速查"
+      subtitle="分类管理参数化命令模板，填充参数一键复制"
       icon={<Terminal className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => {
         if (paneMode === 'edit') saveDraft()

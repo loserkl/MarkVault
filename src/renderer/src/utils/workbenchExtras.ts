@@ -1099,8 +1099,13 @@ export function computeDateDifference(startIso: string, endIso: string): {
 }
 
 export function addDaysToIsoDate(baseIso: string, deltaDays: number): string | null {
+  if (!Number.isFinite(deltaDays)) {
+    return null
+  }
   const d = new Date(`${baseIso}T00:00:00`)
-  if (Number.isNaN(d.getTime())) return null
+  if (Number.isNaN(d.getTime())) {
+    return null
+  }
   d.setDate(d.getDate() + Math.round(deltaDays))
   const yyyy = d.getFullYear()
   const mm = String(d.getMonth() + 1).padStart(2, '0')

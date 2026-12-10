@@ -77,7 +77,7 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="金额与税率"
-      subtitle="财务级 BigInt 精确到分计算，支持含税⇄未税互算、多行汇总与规范人民币大写"
+      subtitle="含税未税精确互算、多行汇总与人民币大写"
       icon={<Calculator className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => {
         if (outputText) void copyText(outputText, 'all', '已复制计算结果')

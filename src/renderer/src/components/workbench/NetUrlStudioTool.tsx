@@ -59,6 +59,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
   const handleRawUrlChange = (next: string) => {
     setRawUrl(next)
     if (!next.trim()) {
+      setParts({ protocol: 'https:', host: '', pathname: '/', hash: '', params: [] })
       setUrlError(false)
       return
     }
@@ -123,10 +124,12 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="网络与链接"
-      subtitle="URL 参数可视化编辑 · IPv4 / CIDR 子网计算 · HTTP 状态码与常用开发端口速查"
+      subtitle="URL 参数编辑、CIDR 子网计算与状态码速查"
       icon={<Network className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onFind={() => {
-        if (tab !== 'http') setTab('http')
+        if (tab !== 'http') {
+          setTab('http')
+        }
         requestAnimationFrame(() => searchInputRef.current?.focus())
       }}
       headerActions={
@@ -142,11 +145,11 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
       }
       statusBar={
         tab === 'url' ? (
-          <span>共 {parts.params.filter((p) => p.enabled && p.key.trim()).length} 个生效 Query 参数</span>
+          <span>生效参数 {parts.params.filter((p) => p.enabled && p.key.trim()).length} 个</span>
         ) : tab === 'cidr' ? (
-          <span>{cidrRes ? `${cidrRes.cidr} · 可用主机 ${cidrRes.usableHosts.toLocaleString()} 台` : '请输入合法 IPv4/CIDR'}</span>
+          <span>{cidrRes ? `${cidrRes.cidr} · 可用主机 ${cidrRes.usableHosts.toLocaleString()} 台` : '请输入有效 IPv4/CIDR'}</span>
         ) : (
-          <span>离线内置 {HTTP_STATUS_CATALOG.length} 个常见状态码与 {COMMON_DEV_PORTS.length} 个常用服务端口</span>
+          <span>内置 {HTTP_STATUS_CATALOG.length} 个状态码 · {COMMON_DEV_PORTS.length} 个常用端口</span>
         )
       }
       actions={
@@ -164,15 +167,23 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
         <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll p-4 space-y-4">
           <div className="rounded-xl border border-separator/80 bg-elevated/60 p-3.5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，修改下方表格实时重组）</span>
-              <Button
-                size="xs"
-                variant="secondary"
-                icon={<ClipboardPaste className="w-3 h-3" strokeWidth={1.75} />}
-                onClick={() => void pasteUrl()}
-              >
-                粘贴 URL
-              </Button>
+              <span className="text-caption font-semibold text-secondary">完整 URL（粘贴自动拆解，编辑参数实时重组）</span>
+              <div className="flex items-center gap-1.5">
+                <Button size="xs" variant="plain" onClick={() => handleRawUrlChange(SAMPLE_URL)}>
+                  示例
+                </Button>
+                <Button
+                  size="xs"
+                  variant="secondary"
+                  icon={<ClipboardPaste className="w-3 h-3" strokeWidth={1.75} />}
+                  onClick={() => void pasteUrl()}
+                >
+                  粘贴
+                </Button>
+                <Button size="xs" variant="plain" disabled={!rawUrl && parts.params.length === 0} onClick={() => handleRawUrlChange('')}>
+                  清空
+                </Button>
+              </div>
             </div>
             <TextField
               value={rawUrl}

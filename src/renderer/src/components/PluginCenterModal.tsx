@@ -838,7 +838,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
                   <Globe className="w-3.5 h-3.5 text-accent" strokeWidth={2} />
-                  <span>从在线链接直接安装（支持 .mvplugin.json 与 GitHub/Boop 社区 .js 脚本）</span>
+                  <span>链接安装（支持 .mvplugin.json 与 Boop .js 脚本）</span>
                 </div>
                 <Button variant="link" size="xs"
                   type="button"

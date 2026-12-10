@@ -69,7 +69,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="字数统计"
-      subtitle="实时统计汉字、英文词、非空字符、段落、UTF-8 字节大小、阅读时长与高频词分布"
+      subtitle="统计字数、词数、字节大小、阅读时长与词频"
       icon={<Hash className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2">

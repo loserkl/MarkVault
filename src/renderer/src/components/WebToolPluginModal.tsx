@@ -87,7 +87,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       pluginId={displayPlugin.id}
       open={open}
       title={displayPlugin.name}
-      subtitle="网页工具扩展"
+      subtitle={displayPlugin.description || '在线工具'}
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -134,11 +134,11 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
         {timedOut && !bannerDismissed && (
           <div className="shrink-0 px-3.5 py-1.5 border-b border-warning/25 bg-warning-soft/60 flex items-center justify-between gap-2 text-caption">
             <span className="text-secondary">
-              如页面空白，可能该站点禁止内嵌（X-Frame-Options），可点击右侧在系统浏览器打开。
+              若页面持续空白，该站点可能限制内嵌显示，可切换至系统浏览器打开。
             </span>
             <div className="flex items-center gap-1 shrink-0">
               <Button size="xs" variant="secondary" onClick={openExternal}>
-                立即在浏览器打开
+                浏览器打开
               </Button>
               <IconButton size="xs" label="关闭提示" onClick={() => setBannerDismissed(true)}>
                 <X className="w-3.5 h-3.5" strokeWidth={1.75} />

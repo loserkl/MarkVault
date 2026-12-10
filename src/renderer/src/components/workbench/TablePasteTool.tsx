@@ -76,7 +76,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="表格快贴"
-      subtitle="从 Excel / WPS / 飞书直接复制单元格粘贴，一键生成 Markdown、HTML 或 CSV 表格"
+      subtitle="粘贴表格单元格，转为 Markdown、HTML 或 CSV"
       icon={<Table2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<TablePasteFormat>

@@ -101,7 +101,7 @@ export default function TextStudioTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="文本批处理"
-      subtitle="行去重、自然排序、命名风格转换、正则提取、前后缀包裹与字数词频分析"
+      subtitle="多行去重、排序、命名转换、提取与批量替换"
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<OpGroup>

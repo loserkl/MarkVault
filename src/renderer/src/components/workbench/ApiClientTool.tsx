@@ -1361,7 +1361,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="API 接口调试"
-      subtitle="多标签联调、环境变量提取、GraphQL / cURL 互转与集合管理"
+      subtitle="多标签请求联调、环境变量提取与 cURL 互转"
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => {
         if (!busy && activeTab.url.trim()) void send()

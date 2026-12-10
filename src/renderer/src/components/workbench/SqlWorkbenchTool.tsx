@@ -85,19 +85,49 @@ const SQL_SAMPLES = {
 } as const
 
 function coerceParamValue(raw: string, type: ParamType): DataValue {
-  if (type === 'null') return null
-  if (type === 'string') return raw
+  if (type === 'null') {
+    return null
+  }
+  if (type === 'string') {
+    return raw
+  }
   if (type === 'number') {
-    const n = Number(raw)
-    if (!Number.isFinite(n)) throw new Error(`参数「${raw}」不是有效数字`)
+    const trimmedNum = raw.trim()
+    if (!/^-?\d+(?:\.\d+)?$/.test(trimmedNum)) {
+      throw new Error(`参数「${raw}」不是有效数字`)
+    }
+    if (/^-?\d+$/.test(trimmedNum)) {
+      const intVal = Number(trimmedNum)
+      return Number.isSafeInteger(intVal) ? intVal : trimmedNum
+    }
+    const n = Number(trimmedNum)
+    if (!Number.isFinite(n)) {
+      throw new Error(`参数「${raw}」不是有效数字`)
+    }
     return n
   }
-  if (type === 'boolean') return raw.trim().toLowerCase() === 'true' || raw.trim() === '1'
+  if (type === 'boolean') {
+    return raw.trim().toLowerCase() === 'true' || raw.trim() === '1'
+  }
   const trimmed = raw.trim()
-  if (trimmed === '' || trimmed.toLowerCase() === 'null') return null
-  if (trimmed.toLowerCase() === 'true') return true
-  if (trimmed.toLowerCase() === 'false') return false
-  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed)
+  if (trimmed === '' || trimmed.toLowerCase() === 'null') {
+    return null
+  }
+  if (trimmed.toLowerCase() === 'true') {
+    return true
+  }
+  if (trimmed.toLowerCase() === 'false') {
+    return false
+  }
+  if (/^-?(?:0|[1-9]\d*)$/.test(trimmed)) {
+    const intVal = Number(trimmed)
+    return Number.isSafeInteger(intVal) ? intVal : trimmed
+  }
+  if (/^-?(?:0|[1-9]\d*)\.\d+$/.test(trimmed)) {
+    const sigDigits = trimmed.replace(/^-/, '').replace('.', '').length
+    const n = Number(trimmed)
+    return sigDigits <= 15 && Number.isFinite(n) ? n : trimmed
+  }
   return raw
 }
 

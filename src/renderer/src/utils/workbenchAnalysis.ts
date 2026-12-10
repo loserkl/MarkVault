@@ -71,38 +71,71 @@ export function extractSqlPlaceholders(sql: string, dialect: SqlDialect): Detect
   return found
 }
 
+function parseSafeNumericToken(raw: string, preserveLeadingZero: boolean): number | string {
+  const trimmed = raw.trim()
+  if (preserveLeadingZero && /^-?0\d+$/.test(trimmed)) {
+    return trimmed
+  }
+  if (/^-?\d+$/.test(trimmed)) {
+    const n = Number(trimmed)
+    return Number.isSafeInteger(n) ? n : trimmed
+  }
+  if (/^-?\d+\.\d+$/.test(trimmed)) {
+    const sigDigits = trimmed.replace(/^-/, '').replace('.', '').length
+    const n = Number(trimmed)
+    return sigDigits <= 15 && Number.isFinite(n) ? n : trimmed
+  }
+  return trimmed
+}
+
 /** Parse MyBatis / JDBC log lines like: `Parameters: 1001(Long), paid(String), null, true(Boolean)` */
 export function parseMyBatisParameters(raw: string): DataValue[] {
   const cleaned = raw.trim().replace(/^.*?Parameters:\s*/i, '').trim()
-  if (!cleaned) return []
+  if (!cleaned) {
+    return []
+  }
   const items: string[] = []
   let cur = ''
   let depth = 0
   for (let i = 0; i < cleaned.length; i++) {
     const ch = cleaned[i]
-    if (ch === '(') depth++
-    else if (ch === ')' && depth > 0) depth--
+    if (ch === '(') {
+      depth++
+    } else if (ch === ')' && depth > 0) {
+      depth--
+    }
     if (ch === ',' && depth === 0) {
       items.push(cur.trim())
       cur = ''
-    } else cur += ch
+    } else {
+      cur += ch
+    }
   }
-  if (cur.trim()) items.push(cur.trim())
+  if (cur.trim()) {
+    items.push(cur.trim())
+  }
   return items.map((item): DataValue => {
-    if (/^null$/i.test(item)) return null
+    if (/^null$/i.test(item)) {
+      return null
+    }
     const typed = /^(.*)\((Integer|Long|Short|Byte|Double|Float|BigDecimal|Number|Boolean|String|Timestamp|Date|LocalDate|LocalDateTime)\)$/i.exec(item)
     if (!typed) {
-      if (/^-?\d+(?:\.\d+)?$/.test(item)) return Number(item)
-      if (/^(?:true|false)$/i.test(item)) return item.toLowerCase() === 'true'
+      if (/^-?\d+(?:\.\d+)?$/.test(item)) {
+        return parseSafeNumericToken(item, true)
+      }
+      if (/^(?:true|false)$/i.test(item)) {
+        return item.toLowerCase() === 'true'
+      }
       return item
     }
     const val = typed[1]
     const type = typed[2].toLowerCase()
     if (['integer', 'long', 'short', 'byte', 'double', 'float', 'bigdecimal', 'number'].includes(type)) {
-      const n = Number(val)
-      return Number.isFinite(n) ? n : val
+      return parseSafeNumericToken(val, false)
     }
-    if (type === 'boolean') return val.toLowerCase() === 'true'
+    if (type === 'boolean') {
+      return val.toLowerCase() === 'true'
+    }
     return val
   })
 }

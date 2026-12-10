@@ -234,6 +234,14 @@ describe('Cron workbench', () => {
       null,
       true
     ])
+    // 64-bit Snowflake IDs (> 2^53 - 1) and leading-zero codes must never lose precision
+    const snowflakeParams = parseMyBatisParameters(
+      'Parameters: 1866391029384756224(Long), 00128'
+    )
+    expect(snowflakeParams).toEqual(['1866391029384756224', '00128'])
+    expect(
+      substituteSqlParameters('SELECT * FROM ord_bill WHERE id = ? AND code = ?', snowflakeParams, 'mysql')
+    ).toBe("SELECT * FROM ord_bill WHERE id = '1866391029384756224' AND code = '00128'")
     expect(minifySql('SELECT  id,\n  name\n-- comment\nFROM users\nWHERE id = 1', 'mysql')).toBe('SELECT id, name FROM users WHERE id = 1')
     const upsertSql = generateSql(
       [{ id: 1, status: 'paid' }],

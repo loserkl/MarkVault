@@ -351,7 +351,7 @@ export default function ImageStitchTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="截图拼接"
-      subtitle="连续按 Cmd/Ctrl+V 粘贴多张截图或拖入图片，一键拼长图、横向并排或双列网格"
+      subtitle="多图粘贴或拖入，拼接纵向长图、横排或网格"
       icon={<Camera className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<StitchLayout>

@@ -127,7 +127,7 @@ export default function RichPasteTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="富文本转 MD"
-      subtitle="复制网页文章、Word、飞书或微信公众号内容，直接粘贴自动清洗为干净 Markdown"
+      subtitle="粘贴网页或文档内容，自动清洗为 Markdown"
       icon={<FileText className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-3">

@@ -488,7 +488,7 @@ export default function DiagramTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="流程图工具"
-      subtitle="10 种 Mermaid 图表模板、手绘风格、拖拽缩放画布与高清导出"
+      subtitle="Mermaid 图表模板、实时预览缩放与高清导出"
       icon={<Workflow className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => setManualTick((n) => n + 1)}
       headerActions={

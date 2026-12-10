@@ -112,6 +112,46 @@ export const OFFICIAL_PLUGIN_COPY: Readonly<Record<string, OfficialPluginCopy>> 
     name: '文本统计清洗',
     description: '字数统计与链接、邮箱提取'
   },
+  'ext.mybatis-sql-stitcher': {
+    name: 'MyBatis 日志拼参',
+    description: '将 Preparing 与参数拼成 SQL'
+  },
+  'ext.ddl-dict-table': {
+    name: 'DDL 转数据字典',
+    description: '建表 SQL 生成 Markdown 字典'
+  },
+  'ext.json-api-doc': {
+    name: 'JSON 转接口文档',
+    description: '递归提取字段路径与示例表'
+  },
+  'ext.query-json-bridge': {
+    name: 'URL 参数转 JSON',
+    description: 'Query 参数与 JSON 双向互转'
+  },
+  'ext.props-yaml-bridge': {
+    name: 'YAML 配置互转',
+    description: 'Properties 与 YAML 双向转换'
+  },
+  'ext.number-batch-stats': {
+    name: '多行数值统计求和',
+    description: '汇总计数、求和、均值与极值'
+  },
+  'ext.batch-tpl-generator': {
+    name: '批量模板套打',
+    description: '按模板与多列数据批量生成'
+  },
+  'ext.log-timestamp-human': {
+    name: '日志时间戳转换',
+    description: '批量识别秒与毫秒时间戳'
+  },
+  'ext.stacktrace-cleaner': {
+    name: 'Java 堆栈精简',
+    description: '过滤框架反射栈保留业务行'
+  },
+  'ext.rmb-invoice-convert': {
+    name: '财务大写金额互转',
+    description: '阿拉伯数字与人民币大写互转'
+  },
   'web.crontab-guru': {
     name: 'Crontab 在线',
     description: '在线 Cron 表达式解析'
@@ -123,13 +163,99 @@ export const OFFICIAL_PLUGIN_COPY: Readonly<Record<string, OfficialPluginCopy>> 
   'web.it-tools': {
     name: 'IT-Tools 工具箱',
     description: '在线开发者工具集合'
+  },
+  'web.youdao-translate': {
+    name: '有道翻译',
+    description: '多语种文本与段落在线互译'
+  },
+  'web.simplepdf': {
+    name: 'SimplePDF 编辑',
+    description: '在线填写表单、签名与合并页面'
+  },
+  'web.squoosh': {
+    name: 'Squoosh 图片压缩',
+    description: '无损压缩图片并转换 WebP/AVIF'
+  },
+  'web.photopea': {
+    name: 'Photopea 图像编辑',
+    description: '在线编辑 PSD 图层与位图素材'
+  },
+  'web.world-time-buddy': {
+    name: '世界时区对照',
+    description: '多城市时间对照与跨区排期'
+  },
+  'web.desmos': {
+    name: 'Desmos 函数绘图',
+    description: '绘制函数曲线与数据散点图'
+  },
+  'web.quickref': {
+    name: 'QuickRef 速查表',
+    description: '查阅 Git、Linux 与语言速查表'
+  },
+  'web.caniuse': {
+    name: 'Can I Use 兼容性',
+    description: '查询 CSS 与 Web API 兼容性'
+  },
+  'web.unicode-lookup': {
+    name: 'Unicode 字符查询',
+    description: '查询字符码位、名称与编码'
+  },
+  'web.lucide': {
+    name: 'Lucide 图标库',
+    description: '检索线性图标并复制 SVG'
+  },
+  'web.cyberchef': {
+    name: 'CyberChef 编码箱',
+    description: '编码转换、哈希与数据解析'
+  },
+  'web.transform-tools': {
+    name: 'Transform 类型转换',
+    description: 'JSON 与多语言代码类型互转'
+  },
+  'web.mermaid-live': {
+    name: 'Mermaid 在线绘图',
+    description: '在线编辑预览时序与流程图'
+  },
+  'web.json-crack': {
+    name: 'JSON Crack 拓扑图',
+    description: '将复杂 JSON 渲染为节点图'
+  },
+  'web.svgomg': {
+    name: 'SVGOMG 矢量压缩',
+    description: '清理冗余节点压缩 SVG 体积'
+  },
+  'web.sqlime': {
+    name: 'SQLime 数据库沙盒',
+    description: '浏览器内运行调试 SQLite'
+  },
+  'web.table-convert': {
+    name: 'TableConvert 表格',
+    description: 'Excel、MD 与 LaTeX 表格互转'
+  },
+  'web.regex101': {
+    name: 'Regex101 正则调试',
+    description: '正则步进调试与分组解释'
+  },
+  'web.devdocs': {
+    name: 'DevDocs 开发手册',
+    description: '聚合主流语言与框架 API'
+  },
+  'web.tailwind-play': {
+    name: 'Tailwind 演练场',
+    description: '实时编写与预览界面布局'
   }
 }
 
 export function normalizeOfficialPluginCopy(manifest: PluginManifest): PluginManifest {
   const copy = OFFICIAL_PLUGIN_COPY[manifest.id]
-  if (!copy) return manifest
-  if (manifest.author && !OFFICIAL_PLUGIN_AUTHORS.has(manifest.author)) return manifest
-  if (manifest.name === copy.name && manifest.description === copy.description) return manifest
+  if (!copy) {
+    return manifest
+  }
+  if (manifest.author && !OFFICIAL_PLUGIN_AUTHORS.has(manifest.author)) {
+    return manifest
+  }
+  if (manifest.name === copy.name && manifest.description === copy.description) {
+    return manifest
+  }
   return { ...manifest, name: copy.name, description: copy.description }
 }

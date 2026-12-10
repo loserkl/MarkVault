@@ -671,7 +671,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="二维码工具"
-      subtitle="Wi-Fi/名片构建、品牌 Logo 定制、SVG 导出与智能扫码解析"
+      subtitle="生成定制二维码、导出 SVG/PNG 与图片扫码识别"
       icon={<QrCode className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={mode === 'generate' ? copyQrPng : pasteToDecode}
       headerActions={

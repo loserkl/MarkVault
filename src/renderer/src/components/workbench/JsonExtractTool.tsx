@@ -123,7 +123,7 @@ export default function JsonExtractTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="JSON 批量取值"
-      subtitle="粘贴 JSON 自动识别字段路径，支持数组通配 [*] 与保留原始数值精度"
+      subtitle="自动识别字段路径，批量提取值并保留数值精度"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<JsonExtractOutputMode>

@@ -273,7 +273,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
     <WorkbenchLayout
       pluginId={props.pluginId}
       title="番茄专注与计时"
-      subtitle="番茄钟、快捷倒计时与秒表计次，专注完成后一键生成今日复盘发到笔记"
+      subtitle="番茄钟、倒计时与秒表，支持生成专注复盘"
       icon={<Timer className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       plugins={props.plugins}
       onClose={props.onClose}

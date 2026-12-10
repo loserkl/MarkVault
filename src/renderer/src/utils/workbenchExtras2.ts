@@ -210,6 +210,34 @@ export function generateCodeFromJson(
   }
   collect(rootName, rootObj)
 
+  const JAVA_KEYWORDS = new Set([
+    'abstract', 'assert', 'boolean', 'break', 'byte', 'case', 'catch', 'char', 'class', 'const',
+    'continue', 'default', 'do', 'double', 'else', 'enum', 'extends', 'final', 'finally', 'float',
+    'for', 'goto', 'if', 'implements', 'import', 'instanceof', 'int', 'interface', 'long', 'native',
+    'new', 'null', 'package', 'private', 'protected', 'public', 'return', 'short', 'static',
+    'strictfp', 'super', 'switch', 'synchronized', 'this', 'throw', 'throws', 'transient', 'true',
+    'false', 'try', 'void', 'volatile', 'while'
+  ])
+  const PYTHON_KEYWORDS = new Set([
+    'False', 'None', 'True', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue',
+    'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import',
+    'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while',
+    'with', 'yield'
+  ])
+  const claimUniqueField = (candidate: string, used: Set<string>): string => {
+    if (!used.has(candidate)) {
+      used.add(candidate)
+      return candidate
+    }
+    let idx = 2
+    while (used.has(`${candidate}${idx}`)) {
+      idx++
+    }
+    const next = `${candidate}${idx}`
+    used.add(next)
+    return next
+  }
+
   if (target === 'java') {
     const lines: string[] = [
       'import com.fasterxml.jackson.annotation.JsonProperty;',
@@ -221,10 +249,13 @@ export function generateCodeFromJson(
     const emitJavaClass = (name: string, obj: Record<string, unknown>, isInner: boolean) => {
       const pad = isInner ? '  ' : ''
       const fMap = childTypeMap.get(obj)
+      const usedFields = new Set<string>()
       lines.push(`${pad}@Data`)
       lines.push(`${pad}${isInner ? 'public static class' : 'public class'} ${name} {`)
       for (const [key, val] of Object.entries(obj)) {
-        const fieldName = toCamelCase(key)
+        const rawCamel = toCamelCase(key)
+        const safeBase = JAVA_KEYWORDS.has(rawCamel) ? `${rawCamel}Val` : rawCamel
+        const fieldName = claimUniqueField(safeBase, usedFields)
         const child = fMap?.get(key)
         let jType = 'String'
         if (child?.startsWith('ARRAY:')) {
@@ -248,7 +279,9 @@ export function generateCodeFromJson(
         lines.push('')
         for (let i = 1; i < schemas.length; i++) {
           emitJavaClass(schemas[i].name, schemas[i].obj, true)
-          if (i < schemas.length - 1) lines.push('')
+          if (i < schemas.length - 1) {
+            lines.push('')
+          }
         }
       }
       lines.push(`${pad}}`)
@@ -266,9 +299,11 @@ export function generateCodeFromJson(
       const fields = Object.entries(obj).map(([key, val]) => {
         const child = fMap?.get(key)
         let tsType = 'string'
-        if (child?.startsWith('ARRAY:')) tsType = `${child.slice(6)}[]`
-        else if (child) tsType = child
-        else if (Array.isArray(val)) {
+        if (child?.startsWith('ARRAY:')) {
+          tsType = `${child.slice(6)}[]`
+        } else if (child) {
+          tsType = child
+        } else if (Array.isArray(val)) {
           const first = val.find((x) => x !== null && x !== undefined)
           tsType = first === undefined ? 'unknown[]' : `${typeof first}[]`
         } else if (val === null || val === undefined) {
@@ -278,7 +313,7 @@ export function generateCodeFromJson(
         } else if (typeof val === 'boolean') {
           tsType = 'boolean'
         }
-        const safeKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : `'${key}'`
+        const safeKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key)
         return `  ${safeKey}: ${tsType}`
       })
       blocks.push(`export interface ${name} {\n${fields.join('\n')}\n}`)
@@ -290,13 +325,16 @@ export function generateCodeFromJson(
     const blocks: string[] = []
     for (const { name, obj } of schemas) {
       const fMap = childTypeMap.get(obj)
+      const usedGoFields = new Set<string>()
       const fields = Object.entries(obj).map(([key, val]) => {
-        const goName = toPascalCase(key)
+        const goName = claimUniqueField(toPascalCase(key), usedGoFields)
         const child = fMap?.get(key)
         let goType = 'string'
-        if (child?.startsWith('ARRAY:')) goType = `[]${child.slice(6)}`
-        else if (child) goType = child
-        else if (Array.isArray(val)) {
+        if (child?.startsWith('ARRAY:')) {
+          goType = `[]${child.slice(6)}`
+        } else if (child) {
+          goType = child
+        } else if (Array.isArray(val)) {
           const first = val.find((x) => x !== null && x !== undefined)
           const pk = inferPrimitiveKind(first)
           goType = pk === 'int' ? '[]int64' : pk === 'decimal' ? '[]float64' : pk === 'boolean' ? '[]bool' : '[]string'
@@ -304,7 +342,8 @@ export function generateCodeFromJson(
           const pk = inferPrimitiveKind(val)
           goType = pk === 'int' ? 'int64' : pk === 'decimal' ? 'float64' : pk === 'boolean' ? 'bool' : 'string'
         }
-        return `\t${goName} ${goType} \`json:"${key}"\``
+        const safeTagKey = key.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/`/g, '')
+        return `\t${goName} ${goType} \`json:"${safeTagKey}"\``
       })
       blocks.push(`type ${name} struct {\n${fields.join('\n')}\n}`)
     }
@@ -315,6 +354,7 @@ export function generateCodeFromJson(
   const pyLines: string[] = ['from __future__ import annotations', 'from dataclasses import dataclass', 'from typing import List, Optional', '']
   for (const { name, obj } of [...schemas].reverse()) {
     const fMap = childTypeMap.get(obj)
+    const usedPyFields = new Set<string>()
     pyLines.push('@dataclass')
     pyLines.push(`class ${name}:`)
     const entries = Object.entries(obj)
@@ -324,13 +364,18 @@ export function generateCodeFromJson(
       const requiredLines: string[] = []
       const optionalLines: string[] = []
       for (const [key, val] of entries) {
-        const pyField = toSnakeCase(key)
+        const rawSnake = toSnakeCase(key)
+        const nonDigit = /^[0-9]/.test(rawSnake) ? `f_${rawSnake}` : rawSnake
+        const safeBase = PYTHON_KEYWORDS.has(nonDigit) ? `${nonDigit}_` : nonDigit
+        const pyField = claimUniqueField(safeBase, usedPyFields)
         const child = fMap?.get(key)
         let pyType = 'str'
         let hasDefault = false
-        if (child?.startsWith('ARRAY:')) pyType = `List[${child.slice(6)}]`
-        else if (child) pyType = child
-        else if (Array.isArray(val)) {
+        if (child?.startsWith('ARRAY:')) {
+          pyType = `List[${child.slice(6)}]`
+        } else if (child) {
+          pyType = child
+        } else if (Array.isArray(val)) {
           const first = val.find((x) => x !== null && x !== undefined)
           const pk = inferPrimitiveKind(first)
           pyType = pk === 'int' ? 'List[int]' : pk === 'decimal' ? 'List[float]' : pk === 'boolean' ? 'List[bool]' : 'List[str]'
@@ -344,8 +389,11 @@ export function generateCodeFromJson(
           }
         }
         const line = `    ${pyField}: ${pyType}`
-        if (hasDefault) optionalLines.push(line)
-        else requiredLines.push(line)
+        if (hasDefault) {
+          optionalLines.push(line)
+        } else {
+          requiredLines.push(line)
+        }
       }
       pyLines.push(...requiredLines, ...optionalLines)
     }

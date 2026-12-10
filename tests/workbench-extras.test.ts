@@ -169,5 +169,35 @@ describe('Workbench Extra Plugins (Password/Crypto, Color, Text, Calc) & Clipboa
     expect(cidr?.subnetMask).toBe('255.255.255.0')
     expect(cidr?.usableHosts).toBe(254)
     expect(cidr?.isPrivate).toBe(true)
+
+    // Reserved keywords & colliding field identifiers in Java / Go / Python codegen, plus addDaysToIsoDate NaN guard
+    expect(addDaysToIsoDate('2026-12-01', Number.NaN)).toBeNull()
+    expect(addDaysToIsoDate('2026-12-01', Number.POSITIVE_INFINITY)).toBeNull()
+
+    const trickyJson = JSON.stringify({
+      class: 'VIP',
+      default: true,
+      from: 'web',
+      '2fa': 1,
+      user_id: 10,
+      userId: 20
+    })
+    const trickyJava = generateCodeFromJson(trickyJson, 'java', 'Tricky')
+    expect(trickyJava).toContain('@JsonProperty("class")')
+    expect(trickyJava).toContain('private String classVal;')
+    expect(trickyJava).toContain('private Boolean defaultVal;')
+    expect(trickyJava).toContain('private Long userId;')
+    expect(trickyJava).toContain('private Long userId2;')
+
+    const trickyGo = generateCodeFromJson(trickyJson, 'go', 'Tricky')
+    expect(trickyGo).toContain('\tUserId int64 `json:"user_id"`')
+    expect(trickyGo).toContain('\tUserId2 int64 `json:"userId"`')
+
+    const trickyPy = generateCodeFromJson(trickyJson, 'python', 'Tricky')
+    expect(trickyPy).toContain('    class_: str')
+    expect(trickyPy).toContain('    from_: str')
+    expect(trickyPy).toContain('    f_2fa: int')
+    expect(trickyPy).toContain('    user_id: int')
+    expect(trickyPy).toContain('    user_id2: int')
   })
 })

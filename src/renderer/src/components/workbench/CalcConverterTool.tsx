@@ -121,7 +121,7 @@ export default function CalcConverterTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="计算与换算"
-      subtitle="多行草稿计算器 · 程序员进制 & 存储速率换算 · 日期间隔 & 全球时区"
+      subtitle="多行草稿计算、进制存储换算与日期时区对照"
       icon={<Calculator className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<CalcTab>

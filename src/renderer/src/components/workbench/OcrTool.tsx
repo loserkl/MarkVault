@@ -650,7 +650,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="OCR 文字识别"
-      subtitle="离线系统视觉引擎、Live Text 点击取词、裁剪旋转与 Markdown 表格"
+      subtitle="本地离线图文与表格识别，支持裁剪旋转取词"
       icon={<ScanText className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => image && void runRecognize(image, originalImage || image, language)}
       toolbar={

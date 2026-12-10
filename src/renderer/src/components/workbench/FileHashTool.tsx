@@ -136,7 +136,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="文件校验"
-      subtitle="拖入安装包、文档或压缩包，离线计算 SHA-256 / SHA-512 / SHA-1 / MD5 并核对真伪"
+      subtitle="离线计算文件 SHA-256 / MD5 并核对校验值"
       icon={<FileCheck2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2.5">

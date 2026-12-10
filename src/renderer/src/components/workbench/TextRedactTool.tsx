@@ -93,7 +93,7 @@ export default function TextRedactTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="文本脱敏"
-      subtitle="发群、提工单或问 AI 前一键遮盖手机号、邮箱、身份证、银行卡、IP 与密钥"
+      subtitle="自动遮盖手机号、邮箱、证件号、卡号与密钥"
       icon={<ShieldAlert className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<'partial' | 'full'>

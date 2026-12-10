@@ -101,7 +101,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="正则实验室"
-      subtitle="后台独立线程防卡死、实时高亮匹配、捕获组拆解与常用开发正则速查"
+      subtitle="后台安全匹配、分组拆解、替换预览与常用正则"
       icon={<Sparkles className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full space-y-2">

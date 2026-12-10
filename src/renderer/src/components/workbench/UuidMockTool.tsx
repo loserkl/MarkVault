@@ -62,7 +62,7 @@ export default function UuidMockTool(props: WorkbenchToolProps) {
     <WorkbenchLayout
       pluginId={props.pluginId}
       title="编号与测试数据生成"
-      subtitle="批量生成 UUID、NanoID、业务单号与模拟用户/订单数据，支持 JSON / CSV / Markdown / SQL 一键导出"
+      subtitle="批量生成 UUID、业务单号与模拟测试数据"
       icon={<Dices className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       plugins={props.plugins}
       onClose={props.onClose}

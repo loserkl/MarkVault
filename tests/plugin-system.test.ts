@@ -480,6 +480,190 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
       'hello'
     )
     expect(badStep.ok).toBe(false)
-    if (!badStep.ok) expect(badStep.error).toContain('不支持的处理步骤')
+    if (!badStep.ok) {
+      expect(badStep.error).toContain('不支持的处理步骤')
+    }
+  })
+
+  it('registers all 58 official catalog plugins (35 local + 23 web) and verifies all 10 new local plugins and 4 script bug fixes', async () => {
+    expect(OFFICIAL_PLUGIN_CATALOG).toHaveLength(58)
+    const webPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'web-tool')
+    const localPlugins = OFFICIAL_PLUGIN_CATALOG.filter((m) => m.kind === 'script' || m.kind === 'transform')
+    expect(webPlugins).toHaveLength(23)
+    expect(localPlugins).toHaveLength(35)
+
+    const byId = new Map(OFFICIAL_PLUGIN_CATALOG.map((m) => [m.id, m]))
+    for (const expectedId of [
+      'web.cyberchef',
+      'web.transform-tools',
+      'web.mermaid-live',
+      'web.json-crack',
+      'web.svgomg',
+      'web.sqlime',
+      'web.table-convert',
+      'web.regex101',
+      'web.devdocs',
+      'web.tailwind-play',
+      'ext.mybatis-sql-stitcher',
+      'ext.ddl-dict-table',
+      'ext.json-api-doc',
+      'ext.query-json-bridge',
+      'ext.props-yaml-bridge',
+      'ext.number-batch-stats',
+      'ext.batch-tpl-generator',
+      'ext.log-timestamp-human',
+      'ext.stacktrace-cleaner',
+      'ext.rmb-invoice-convert'
+    ]) {
+      expect(byId.has(expectedId), `missing plugin ${expectedId}`).toBe(true)
+    }
+
+    // Bug fix 1: ext.excel-to-sql-insert preserves column alignment across empty headers & protects 19-digit Snowflake IDs
+    const sqlInsert = await executeSandboxedScriptPlugin(
+      byId.get('ext.excel-to-sql-insert')!.scriptCode!,
+      'id\t\tbill_no\n1866391029384756224\tignored\tSO01'
+    )
+    expect(sqlInsert.ok).toBe(true)
+    if (sqlInsert.ok) {
+      expect(sqlInsert.output).toContain('(`id`, `bill_no`)')
+      expect(sqlInsert.output).toContain("('1866391029384756224', 'SO01')")
+    }
+
+    // Bug fix 2: ext.json-to-java-ts handles malformed JSON gracefully and escapes Java keywords & leading digits
+    const badJsonEntity = await executeSandboxedScriptPlugin(
+      byId.get('ext.json-to-java-ts')!.scriptCode!,
+      '{invalid'
+    )
+    expect(badJsonEntity.ok).toBe(false)
+
+    const safeJavaEntity = await executeSandboxedScriptPlugin(
+      byId.get('ext.json-to-java-ts')!.scriptCode!,
+      JSON.stringify({ class: 'A', '2fa_enabled': true, user_id: 1, userId: 2 })
+    )
+    expect(safeJavaEntity.ok).toBe(true)
+    if (safeJavaEntity.ok) {
+      expect(safeJavaEntity.output).toContain('private String classVal;')
+      expect(safeJavaEntity.output).toContain('private Boolean n2faEnabled;')
+      expect(safeJavaEntity.output).toContain('private Integer userId;')
+      expect(safeJavaEntity.output).toContain('private Integer userId2;')
+    }
+
+    // Bug fix 3: ext.jwt-decoder fails gracefully via postError on corrupted JWT segments
+    const badJwt = await executeSandboxedScriptPlugin(
+      byId.get('ext.jwt-decoder')!.scriptCode!,
+      'not_base64$$$.payload$$$.sig'
+    )
+    expect(badJwt.ok).toBe(false)
+    if (!badJwt.ok) {
+      expect(badJwt.error).toContain('JWT 解码失败')
+    }
+
+    // Bug fix 4: ext.env-json-convert preserves 19-digit Snowflake IDs and leading-zero codes
+    const envSnowflake = await executeSandboxedScriptPlugin(
+      byId.get('ext.env-json-convert')!.scriptCode!,
+      'SNOWFLAKE=1866391029384756224\nORG_CODE=0012\nPORT=8080'
+    )
+    expect(envSnowflake.ok).toBe(true)
+    if (envSnowflake.ok) {
+      expect(JSON.parse(envSnowflake.output)).toEqual({
+        SNOWFLAKE: '1866391029384756224',
+        ORG_CODE: '0012',
+        PORT: 8080
+      })
+    }
+
+    // Verify new local plugins end-to-end (including bidirectional & precision checks)
+    const mybatis = await executeSandboxedScriptPlugin(
+      byId.get('ext.mybatis-sql-stitcher')!.scriptCode!,
+      "Preparing: SELECT '?' AS lit FROM t WHERE id = ? AND name = ? AND deleted = ?\nParameters: 1866391029384756224(Long), O'Brien(String), null"
+    )
+    expect(mybatis.ok).toBe(true)
+    if (mybatis.ok) {
+      expect(mybatis.output).toBe(
+        "SELECT '?' AS lit FROM t WHERE id = 1866391029384756224 AND name = 'O''Brien' AND deleted = NULL;"
+      )
+    }
+
+    const ddlDict = await executeSandboxedScriptPlugin(
+      byId.get('ext.ddl-dict-table')!.scriptCode!,
+      byId.get('ext.ddl-dict-table')!.sampleInput!
+    )
+    expect(ddlDict.ok).toBe(true)
+    if (ddlDict.ok) {
+      expect(ddlDict.output).toContain('### ord_bill（订单主表）')
+      expect(ddlDict.output).toContain('| `bill_no` | `varchar(64)` | 是 | - | - | 单据编号 |')
+    }
+
+    const queryToJson = await executeSandboxedScriptPlugin(
+      byId.get('ext.query-json-bridge')!.scriptCode!,
+      'id=1866391029384756224&code=0012&ok=true&tag=a&tag=b'
+    )
+    expect(queryToJson.ok).toBe(true)
+    if (queryToJson.ok) {
+      expect(JSON.parse(queryToJson.output)).toEqual({
+        id: '1866391029384756224',
+        code: '0012',
+        ok: true,
+        tag: ['a', 'b']
+      })
+      const jsonBackToQuery = await executeSandboxedScriptPlugin(
+        byId.get('ext.query-json-bridge')!.scriptCode!,
+        queryToJson.output
+      )
+      expect(jsonBackToQuery.ok).toBe(true)
+      if (jsonBackToQuery.ok) {
+        expect(jsonBackToQuery.output).toBe('id=1866391029384756224&code=0012&ok=true&tag=a&tag=b')
+      }
+    }
+
+    const propsToYaml = await executeSandboxedScriptPlugin(
+      byId.get('ext.props-yaml-bridge')!.scriptCode!,
+      'server.port=8080\nspring.app.name=scm'
+    )
+    expect(propsToYaml.ok).toBe(true)
+    if (propsToYaml.ok) {
+      expect(propsToYaml.output).toContain('server:\n  port: 8080')
+      const yamlToProps = await executeSandboxedScriptPlugin(
+        byId.get('ext.props-yaml-bridge')!.scriptCode!,
+        propsToYaml.output
+      )
+      expect(yamlToProps.ok).toBe(true)
+      if (yamlToProps.ok) {
+        expect(yamlToProps.output).toBe('server.port=8080\nspring.app.name=scm')
+      }
+    }
+
+    const stats = await executeSandboxedScriptPlugin(
+      byId.get('ext.number-batch-stats')!.scriptCode!,
+      'A 0.1\nB 0.2\nC 0.3'
+    )
+    expect(stats.ok).toBe(true)
+    if (stats.ok) {
+      expect(stats.output).toContain('精确合计：0.60')
+      expect(stats.output).toContain('算术均值：0.20')
+    }
+
+    const rmb = await executeSandboxedScriptPlugin(
+      byId.get('ext.rmb-invoice-convert')!.scriptCode!,
+      '12345.67\n壹万贰仟叁佰肆拾伍元陆角柒分'
+    )
+    expect(rmb.ok).toBe(true)
+    if (rmb.ok) {
+      expect(rmb.output).toContain('壹万贰仟叁佰肆拾伍元陆角柒分')
+      expect(rmb.output).toContain('¥12,345.67')
+    }
+
+    const stackClean = executeTransformPlugin(
+      byId.get('ext.stacktrace-cleaner')!,
+      byId.get('ext.stacktrace-cleaner')!.sampleInput!
+    )
+    expect(stackClean.ok).toBe(true)
+    if (stackClean.ok) {
+      expect(stackClean.output).toContain('InventoryService.deduct')
+      expect(stackClean.output).toContain('OrderAuditFacade.approve')
+      expect(stackClean.output).not.toContain('SpringCGLIB')
+      expect(stackClean.output).not.toContain('NativeMethodAccessorImpl')
+      expect(stackClean.output).not.toContain('ApplicationFilterChain')
+    }
   })
 })

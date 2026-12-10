@@ -2053,8 +2053,8 @@ export default function App() {
       {
         id: 'visual-management-center',
         category: '日程与统计',
-        label: '可视化管理中心（内存 / 存储 / 看板 / 同步）',
-        description: '一站式查看进程内存、仓库存储分布、健康巡检、热力图与插件同步状态',
+        label: '可视化管理中心',
+        description: '查看内存、存储分布、健康巡检与同步概况',
         keywords: 'visual dashboard monitor memory storage health plugins sync 可视化 管理 监控 内存 存储 同步',
         icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => handleOpenVisualCenter('memory')
@@ -2063,7 +2063,7 @@ export default function App() {
         id: 'insights-heatmap',
         category: '日程与统计',
         label: '知识库看板 · 写作热力图',
-        description: '查看连续写作天数、字数统计与近 16 周热力图',
+        description: '查看连续写作天数、字数与近 16 周热力图',
         keywords: 'heatmap stats insights 统计 热力图 看板 数据',
         icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => handleOpenInsights('heatmap')
@@ -2071,8 +2071,8 @@ export default function App() {
       {
         id: 'insights-tasks',
         category: '日程与统计',
-        label: '跨笔记待办汇总中心',
-        description: '集中查看并一键勾选全库 Markdown 中的所有未完成任务',
+        label: '跨笔记待办汇总',
+        description: '集中查看并勾选全库未完成待办',
         keywords: 'todo tasks checklist 任务 待办 汇总 清单',
         icon: <CheckSquare className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => handleOpenInsights('tasks')
@@ -2080,8 +2080,8 @@ export default function App() {
       {
         id: 'plugin-center',
         category: '工具与插件',
-        label: '插件中心 · 安装与管理插件',
-        description: '管理自带插件、从本地安装 .mvplugin.json 插件包或新建自定义转换插件',
+        label: '插件中心',
+        description: '管理已装工具、安装扩展或新建转换插件',
         keywords: 'plugin extension marketplace install 插件 扩展 安装 管理 工具',
         shortcut: formatShortcut(shortcut('plugins'), mac),
         icon: <Puzzle className="w-3.5 h-3.5" strokeWidth={1.75} />,
@@ -2129,8 +2129,8 @@ export default function App() {
       {
         id: 'screenshot-capture-pin',
         category: '工具与插件',
-        label: '开始区域截图（可标注 / 复制 / 贴屏）',
-        description: '框选屏幕区域，自由选择标注、复制、插入笔记或原地固定到屏幕',
+        label: '区域截图与贴图',
+        description: '框选截屏，支持标注、复制、插入笔记与屏幕贴图',
         keywords: 'screenshot snipaste pin capture 截图 贴图 固定 置顶 悬浮',
         shortcut: formatShortcut(shortcut('screenshotPin'), mac),
         icon: <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />,
@@ -2139,14 +2139,16 @@ export default function App() {
       {
         id: 'screenshot-pin-clipboard',
         category: '工具与插件',
-        label: '将剪贴板图片固定到屏幕',
-        description: '把当前剪贴板中的图片立即贴到屏幕置顶显示',
+        label: '剪贴板图片贴屏',
+        description: '将剪贴板图片置顶固定到屏幕',
         keywords: 'clipboard pin image screenshot 剪贴板 贴图 固定 图片',
         shortcut: formatShortcut(shortcut('screenshotPinClip'), mac),
         icon: <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: async () => {
           const res = await window.api.pinClipboardImage()
-          if (res.error) toast({ kind: 'info', message: res.error })
+          if (res.error) {
+            toast({ kind: 'info', message: res.error })
+          }
         }
       },
       {

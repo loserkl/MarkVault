@@ -150,7 +150,7 @@ export default function ScratchNoteTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="随手记"
-      subtitle="轻量多页临时便签，实时保存在本机，随时一键转存为正式笔记"
+      subtitle="多页临时便签，本地自动保存，可转正式笔记"
       icon={<StickyNote className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onCopyResult={() => {
         if (activePad?.content) void copyText(activePad.content, 'pad', '已复制当前便签')

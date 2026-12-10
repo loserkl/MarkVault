@@ -54,7 +54,7 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
     <WorkbenchLayout
       pluginId={props.pluginId}
       title="中文排版与简繁"
-      subtitle="中英文自动加空格（盘古之白）、标点规范化与离线简繁互转，自动跳过代码块与链接"
+      subtitle="中英空格、标点规范与简繁转换，跳过代码与链接"
       icon={<Type className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       plugins={props.plugins}
       onClose={props.onClose}

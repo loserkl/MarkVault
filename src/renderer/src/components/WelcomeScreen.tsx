@@ -135,7 +135,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             </div>
             <div className="min-w-0">
               <h1 className="text-title font-semibold tracking-tight text-primary">欢迎使用 MarkVault</h1>
-              <p className="text-footnote text-secondary">插件可直接使用。打开仓库后可保存和整理笔记。</p>
+              <p className="text-footnote text-secondary">插件即开即用，打开本地仓库即可沉淀与同步笔记。</p>
             </div>
           </header>
 

@@ -191,7 +191,7 @@ export default function PasswordCryptoTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="密码与加解密"
-      subtitle="纯离线 CSPRNG 强密码 · AES-256-GCM 加解密 · 哈希/HMAC · UUID/NanoID/ULID"
+      subtitle="离线强密码、AES-256 加解密、哈希与 ID 生成"
       icon={<ShieldCheck className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<TabMode>

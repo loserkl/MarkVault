@@ -100,7 +100,7 @@ export default function CodeGenTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="JSON 转代码"
-      subtitle="粘贴 JSON 自动生成 Java Lombok DTO、TypeScript、Go Struct、MySQL DDL、Python 与接口字段表"
+      subtitle="由 JSON 生成 Java、TS、Go、DDL 与字段表"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       headerActions={
         <SegmentedControl<CodeGenTarget>

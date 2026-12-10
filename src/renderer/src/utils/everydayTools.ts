@@ -720,11 +720,21 @@ export function calculateBatchTaxAmounts(source: string, rate: string, grossInpu
   let totalGross = 0n
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    const match = /^(.*?)([-]?[¥￥]?\s*(?:\d{1,3}(?:,\d{3})+|\d{1,12})(?:\.\d{1,2})?)$/.exec(line)
-    const rawNum = match ? match[2] : line
-    const label = match && match[1].trim() ? match[1].trim().replace(/[:：\t]+$/, '') : `第 ${i + 1} 项`
-    const amount = toMinorUnits(rawNum, true)
-    if (amount === null) throw new Error(`第 ${i + 1} 行金额格式无效：${line}`)
+    let label = `第 ${i + 1} 项`
+    let amount = toMinorUnits(line, true)
+    if (amount === null) {
+      const match = /^(.+?)(?:(?:[\s:：,\t]+)([-]?[¥￥]?\s*\S+)|([¥￥]\s*\S+))$/.exec(line)
+      if (match) {
+        const rawLabel = match[1].trim().replace(/[:：,\t]+$/, '').trim()
+        if (rawLabel) {
+          label = rawLabel
+        }
+        amount = toMinorUnits(match[2] ?? match[3], true)
+      }
+    }
+    if (amount === null) {
+      throw new Error(`第 ${i + 1} 行金额格式无效：${line}`)
+    }
     const netCents = grossInput ? roundMinor(amount * 10_000n, 10_000n + bps) : amount
     const grossCents = grossInput ? amount : amount + roundMinor(amount * bps, 10_000n)
     totalNet += netCents

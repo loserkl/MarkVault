@@ -151,7 +151,7 @@ export default function JwtInspectorTool(props: WorkbenchToolProps) {
     <WorkbenchLayout
       pluginId={props.pluginId}
       title="JWT 与令牌解析"
-      subtitle="自动剥离 Bearer 前缀、中文解读标准字段与过期倒计时，支持本地离线 HS256 验签"
+      subtitle="离线解析 JWT 字段、过期时间与 HS256 签名"
       icon={<KeyRound className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       plugins={props.plugins}
       onClose={props.onClose}

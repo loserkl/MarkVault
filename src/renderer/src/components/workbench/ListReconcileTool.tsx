@@ -77,7 +77,7 @@ export default function ListReconcileTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="清单核对"
-      subtitle="粘贴两份单号、SKU 或人员名单，毫秒级找出漏项、多余项、交集与各自重复项"
+      subtitle="两份清单快速找出漏项、交集与重复项"
       icon={<GitCompare className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2.5">
