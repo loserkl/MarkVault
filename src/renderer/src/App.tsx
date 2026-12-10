@@ -244,6 +244,18 @@ export default function App() {
     devToolboxOpen ||
     screenshotOpen ||
     Boolean(activeTransformPluginId)
+  const activePluginModalIdRef = useRef<string | null>(null)
+  activePluginModalIdRef.current = pluginCenterOpen
+    ? '__plugin-center__'
+    : jsonToolOpen
+      ? 'builtin.json-workbench'
+      : sqlEscapeOpen
+        ? 'builtin.sql-escape'
+        : devToolboxOpen
+          ? 'builtin.dev-toolbox'
+          : screenshotOpen
+            ? 'builtin.screenshot-pin:manager'
+            : activeTransformPluginId
   const [openTabs, setOpenTabs] = useState<OpenNoteTab[]>([])
   const [, setPinnedTabs] = usePref('pinnedTabs')
   const [restoredTabVault, setRestoredTabVault] = useState<string | null>(null)
@@ -1488,7 +1500,11 @@ export default function App() {
   const handleOpenPlugin = useCallback(
     (
       rawPluginId: string,
-      opts?: { initialText?: string | null; selectionTarget?: EditorSelectionTarget | null }
+      opts?: {
+        initialText?: string | null
+        selectionTarget?: EditorSelectionTarget | null
+        toggleIfOpen?: boolean
+      }
     ) => {
       const pluginId =
         rawPluginId === '__last__'
@@ -1502,6 +1518,11 @@ export default function App() {
               return 'builtin.json-workbench'
             })()
           : rawPluginId
+
+      if (opts?.toggleIfOpen && activePluginModalIdRef.current === pluginId) {
+        closeAllPluginModals(true)
+        return
+      }
 
       const rememberTool = (id: string) => {
         try {
@@ -2519,14 +2540,18 @@ export default function App() {
       if (action === 'open-plugin-center') {
         if (canSwitchPlugin) {
           if (shortcutsOpenRef.current) setShortcutsOpen(false)
-          handleOpenPluginCenter()
+          if (activePluginModalIdRef.current === '__plugin-center__') {
+            closeAllPluginModals(true)
+          } else {
+            handleOpenPluginCenter()
+          }
         }
         return
       }
       if (action.startsWith('open-plugin:')) {
         if (canSwitchPlugin) {
           if (shortcutsOpenRef.current) setShortcutsOpen(false)
-          handleOpenPlugin(action.slice('open-plugin:'.length))
+          handleOpenPlugin(action.slice('open-plugin:'.length), { toggleIfOpen: true })
         }
         return
       }
@@ -2672,7 +2697,11 @@ export default function App() {
       run: () => {
         if (!claimGlobalAction('open-plugin-center')) return
         if (shortcutsOpenRef.current) setShortcutsOpen(false)
-        handleOpenPluginCenter()
+        if (activePluginModalIdRef.current === '__plugin-center__') {
+          closeAllPluginModals(true)
+        } else {
+          handleOpenPluginCenter()
+        }
       }
     },
     {
@@ -2683,7 +2712,7 @@ export default function App() {
       run: () => {
         if (!claimGlobalAction('open-plugin:builtin.json-workbench')) return
         if (shortcutsOpenRef.current) setShortcutsOpen(false)
-        handleOpenPlugin('builtin.json-workbench')
+        handleOpenPlugin('builtin.json-workbench', { toggleIfOpen: true })
       }
     },
     {
@@ -2694,7 +2723,7 @@ export default function App() {
       run: () => {
         if (!claimGlobalAction('open-plugin:builtin.sql-escape')) return
         if (shortcutsOpenRef.current) setShortcutsOpen(false)
-        handleOpenPlugin('builtin.sql-escape')
+        handleOpenPlugin('builtin.sql-escape', { toggleIfOpen: true })
       }
     },
     {
@@ -2705,7 +2734,7 @@ export default function App() {
       run: () => {
         if (!claimGlobalAction('open-plugin:builtin.dev-toolbox')) return
         if (shortcutsOpenRef.current) setShortcutsOpen(false)
-        handleOpenPlugin('builtin.dev-toolbox')
+        handleOpenPlugin('builtin.dev-toolbox', { toggleIfOpen: true })
       }
     },
     {

@@ -392,13 +392,14 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     )
     expect(triggerMatch).toBeTruthy()
     const triggerBody = triggerMatch![0]
-    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.json-workbench')")
-    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.sql-escape')")
-    expect(triggerBody).toContain("openStandalonePluginWindow('builtin.dev-toolbox')")
+    expect(triggerBody).toContain("toggleStandalonePluginWindow('builtin.json-workbench')")
+    expect(triggerBody).toContain("toggleStandalonePluginWindow('builtin.sql-escape')")
+    expect(triggerBody).toContain("toggleStandalonePluginWindow('builtin.dev-toolbox')")
     expect(triggerBody).not.toContain('global:open-plugin:')
 
     // Memory bounds & independent warm hide-on-close lifecycle
     expect(mainSrc).toContain('MAX_STANDALONE_PLUGIN_WINDOWS = 3')
+    expect(mainSrc).toContain('function toggleStandalonePluginWindow(')
     expect(mainSrc).toContain('function hideStandalonePluginWindow(')
     expect(mainSrc).toContain('function destroyStandalonePluginWindow(')
     expect(mainSrc).toContain('function prewarmStandalonePluginStandby(')

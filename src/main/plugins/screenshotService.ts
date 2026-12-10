@@ -570,7 +570,15 @@ export class ScreenshotService {
     }
   }
 
+  isInteractiveCaptureActive(): boolean {
+    return Boolean(this.activeCapture && !this.activeCapture.win.isDestroyed())
+  }
+
   async triggerGlobalCapture(): Promise<void> {
+    if (this.isInteractiveCaptureActive()) {
+      this.cancelInteractiveCapture()
+      return
+    }
     const res = await this.startInteractiveCapture({ restoreMainAfter: false })
     if (!res.started && res.error) {
       this.deps.onNotify?.('MarkVault 截图提示', res.error)

@@ -964,7 +964,11 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
       else if (input.code === 'KeyA') nextId = 'builtin.screenshot-pin'
       if (nextId) {
         event.preventDefault()
-        if (!entry.win.isDestroyed()) {
+        if (nextId === 'builtin.screenshot-pin') {
+          void screenshotService?.triggerGlobalCapture()
+        } else if (nextId === entry.pluginId) {
+          hideStandalonePluginWindow(entry)
+        } else if (!entry.win.isDestroyed()) {
           entry.win.webContents.send('plugin-window:switch', nextId)
         }
       }
@@ -1353,6 +1357,31 @@ function openStandalonePluginWindow(
   createStandalonePluginEntry(pluginId, openedFromBackground, options?.editPayload ?? null)
   recordPluginOpen(pluginId)
   return true
+}
+
+function toggleStandalonePluginWindow(rawPluginId: string): boolean {
+  if (rawPluginId === 'builtin.screenshot-pin') {
+    void screenshotService?.triggerGlobalCapture()
+    return true
+  }
+  const pluginId = normalizeStandalonePluginId(rawPluginId)
+  if (pluginId === 'builtin.clipboard-history') {
+    if (Date.now() < suppressClipboardReopenUntil || clipboardPasteInFlight) {
+      return false
+    }
+  }
+  const existing = standalonePluginWindows.get(pluginId)
+  if (
+    existing &&
+    !existing.hidden &&
+    !existing.win.isDestroyed() &&
+    existing.win.isVisible() &&
+    !existing.win.isMinimized()
+  ) {
+    hideStandalonePluginWindow(existing)
+    return true
+  }
+  return openStandalonePluginWindow(pluginId)
 }
 
 function openPluginPreferActiveContext(pluginId: string): void {
@@ -2170,21 +2199,13 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
   } else if (id === 'newNote') {
     sendMenuActionToMainWindow('global:new-note')
   } else if (id === 'openJsonTool') {
-    openStandalonePluginWindow('builtin.json-workbench')
+    toggleStandalonePluginWindow('builtin.json-workbench')
   } else if (id === 'openSqlTool') {
-    openStandalonePluginWindow('builtin.sql-escape')
+    toggleStandalonePluginWindow('builtin.sql-escape')
   } else if (id === 'openDevToolbox') {
-    openStandalonePluginWindow('builtin.dev-toolbox')
+    toggleStandalonePluginWindow('builtin.dev-toolbox')
   } else if (id === 'openClipboardHistory') {
-    if (Date.now() < suppressClipboardReopenUntil || clipboardPasteInFlight) {
-      return
-    }
-    const existing = standalonePluginWindows.get('builtin.clipboard-history')
-    if (existing && !existing.hidden && !existing.win.isDestroyed() && existing.win.isVisible() && existing.win.isFocused()) {
-      hideStandalonePluginWindow(existing)
-    } else {
-      openStandalonePluginWindow('builtin.clipboard-history')
-    }
+    toggleStandalonePluginWindow('builtin.clipboard-history')
   }
 }
 

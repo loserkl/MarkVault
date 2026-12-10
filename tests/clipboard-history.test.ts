@@ -274,5 +274,12 @@ describe('Standalone plugin independence invariants', () => {
     expect(pasteHandlerIdx).toBeGreaterThan(-1)
     const pasteHandlerSlice = mainSrc.slice(pasteHandlerIdx, pasteHandlerIdx + 3200)
     expect(pasteHandlerSlice).toContain('macEventTapBridge.synthesizePaste(')
+
+    const triggerMatch = mainSrc.match(/function triggerGlobalShortcutAction\([\s\S]*?\n\}/)
+    expect(triggerMatch).toBeTruthy()
+    expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.json-workbench')")
+    expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.sql-escape')")
+    expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.dev-toolbox')")
+    expect(triggerMatch![0]).toContain("toggleStandalonePluginWindow('builtin.clipboard-history')")
   })
 })
