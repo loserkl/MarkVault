@@ -1,6 +1,6 @@
 import { TabCloseButton } from '../ui'
 import { Checkbox } from '../ui'
-import React, { useCallback, useContext, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useContext, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowDownAZ,
@@ -84,6 +84,7 @@ type WorkbenchLayout = 'split' | 'tree' | 'code'
 interface JsonToolModalProps {
   open: boolean
   initialText?: string | null
+  onReadyChange?: (ready: boolean) => void
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   canCreateNote?: boolean
@@ -203,6 +204,7 @@ export const JsonToolModal: React.FC<JsonToolModalProps> = (props) => {
 const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; needsDiskDraft: boolean }> = ({
   open,
   initialText,
+  onReadyChange,
   plugins,
   hasActiveNote = false,
   canCreateNote,
@@ -428,7 +430,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   // reuse an existing matching tab, fill an empty active tab, or open a new tab without overwriting user work!
   useEffect(() => {
     if (!open || diskLoading) return
-    if (typeof initialText === 'string' && initialText !== lastInitialTextRef.current) {
+    if (initialText == null) {
+      lastInitialTextRef.current = undefined
+      return
+    }
+    if (initialText !== lastInitialTextRef.current) {
       lastInitialTextRef.current = initialText
       const formatted = formatJson(initialText, indent)
       const next = formatted.ok ? formatted.text : initialText
@@ -579,6 +585,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   // Parse normal-size JSON synchronously so paste/delete/open NEVER lag behind rawText or flash stale errors;
   // only defer huge payloads (>128 KB) so typing remains fluid.
   const parseInput = rawText.length <= 128_000 ? rawText : deferredRawText
+  const readyForFirstPaint = !diskLoading && parseInput === rawText &&
+    (initialText == null || lastInitialTextRef.current === initialText)
+  useLayoutEffect(() => {
+    onReadyChange?.(readyForFirstPaint)
+  }, [onReadyChange, readyForFirstPaint])
   const isParseCurrent = parseInput === rawText
   const parsed = useMemo(() => parseJsonWithDiagnostics(parseInput), [parseInput])
 

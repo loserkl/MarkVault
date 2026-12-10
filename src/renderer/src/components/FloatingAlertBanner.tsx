@@ -23,14 +23,15 @@ export const FloatingAlertBanner: React.FC = () => {
   }, [])
 
   const current = alerts[0] ?? null
+  const hasAlert = current !== null
   const notifiedReadyRef = useRef(false)
 
   useEffect(() => {
-    if (!current || notifiedReadyRef.current) return
-    notifiedReadyRef.current = true
+    if (!hasAlert || notifiedReadyRef.current) return
     let raf2 = 0
     const raf1 = requestAnimationFrame(() => {
       raf2 = requestAnimationFrame(() => {
+        notifiedReadyRef.current = true
         window.api.notifyAlertReady?.()
       })
     })
@@ -38,7 +39,7 @@ export const FloatingAlertBanner: React.FC = () => {
       cancelAnimationFrame(raf1)
       if (raf2) cancelAnimationFrame(raf2)
     }
-  }, [current])
+  }, [hasAlert])
 
   useEffect(() => {
     if (!current || hovered) return

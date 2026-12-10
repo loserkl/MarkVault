@@ -7,6 +7,7 @@ import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 interface WebToolPluginModalProps {
   open: boolean
   plugin: PluginManifest | null
+  loadPage?: boolean
   plugins?: InstalledPluginRecord[]
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
@@ -16,6 +17,7 @@ interface WebToolPluginModalProps {
 export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   open,
   plugin,
+  loadPage = true,
   plugins,
   onClose,
   onSwitchPlugin,
@@ -51,13 +53,13 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }, [open, plugin?.id])
 
   useEffect(() => {
-    if (!open || iframeLoaded) return
+    if (!open || !loadPage || iframeLoaded) return
     const timer = window.setTimeout(() => {
       setIframeLoaded(true)
       setTimedOut(true)
     }, 6000)
     return () => window.clearTimeout(timer)
-  }, [open, iframeLoaded, reloadKey, displayPlugin?.id])
+  }, [open, loadPage, iframeLoaded, reloadKey, displayPlugin?.id])
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
 
@@ -154,7 +156,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               <span>正在加载 {displayPlugin.name}…</span>
             </div>
           )}
-          <iframe
+          {loadPage && <iframe
             key={`${displayPlugin.id}-${reloadKey}`}
             src={displayPlugin.webUrl}
             title={displayPlugin.name}
@@ -164,10 +166,10 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
               setTimedOut(false)
             }}
             sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
-            className={`flex-1 w-full h-full border-0 bg-window transition-opacity duration-150 ${
-              iframeLoaded ? 'opacity-100' : 'opacity-0'
+            className={`flex-1 w-full h-full border-0 bg-window ${
+              iframeLoaded ? '' : 'invisible'
             }`}
-          />
+          />}
         </div>
       </div>
     </PluginSheet>

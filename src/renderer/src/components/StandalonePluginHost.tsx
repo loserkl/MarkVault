@@ -1,105 +1,79 @@
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
 import type { PluginNoteAvailability } from '@shared/workbenchTypes'
 import {
   Button,
-  LaunchLoadingOverlay,
   StandalonePluginContext,
   useConfirm,
   useToast,
   type StandalonePluginWindowContextValue
 } from '../ui'
 import { dismissBootSplash } from '../utils/bootSplash'
-import { runMemoryTrimHandlers } from '../utils/cacheRegistry'
-import { lazyWithPreload } from '../utils/lazyWithPreload'
 import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
 
-const ScreenshotPluginModal = lazyWithPreload(() =>
+const ScreenshotPluginModal = lazy(() =>
   import('./ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
-const OcrTool = lazyWithPreload(() => import('./workbench/OcrTool'))
-const JsonToolModal = lazyWithPreload(() =>
+const OcrTool = lazy(() => import('./workbench/OcrTool'))
+const JsonToolModal = lazy(() =>
   import('./JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
-const SqlEscapePluginModal = lazyWithPreload(() =>
+const SqlEscapePluginModal = lazy(() =>
   import('./SqlEscapePluginModal').then((m) => ({ default: m.SqlEscapePluginModal }))
 )
-const DevToolboxPluginModal = lazyWithPreload(() =>
+const DevToolboxPluginModal = lazy(() =>
   import('./DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
 )
-const TransformPluginRunnerModal = lazyWithPreload(() =>
+const TransformPluginRunnerModal = lazy(() =>
   import('./TransformPluginRunnerModal').then((m) => ({ default: m.TransformPluginRunnerModal }))
 )
-const WebToolPluginModal = lazyWithPreload(() =>
+const WebToolPluginModal = lazy(() =>
   import('./WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
-const PluginCenterModal = lazyWithPreload(() =>
+const PluginCenterModal = lazy(() =>
   import('./PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
 )
 
 const WORKBENCH_COMPONENTS = {
-  'builtin.api-client': lazyWithPreload(() => import('./workbench/ApiClientTool')),
-  'builtin.clipboard-history': lazyWithPreload(() => import('./workbench/ClipboardHistoryTool')),
+  'builtin.api-client': lazy(() => import('./workbench/ApiClientTool')),
+  'builtin.clipboard-history': lazy(() => import('./workbench/ClipboardHistoryTool')),
   'builtin.ocr-tool': OcrTool,
-  'builtin.qr-tool': lazyWithPreload(() => import('./workbench/QrTool')),
-  'builtin.diagram-tool': lazyWithPreload(() => import('./workbench/DiagramTool')),
-  'builtin.command-library': lazyWithPreload(() => import('./workbench/CommandLibraryTool')),
+  'builtin.qr-tool': lazy(() => import('./workbench/QrTool')),
+  'builtin.diagram-tool': lazy(() => import('./workbench/DiagramTool')),
+  'builtin.command-library': lazy(() => import('./workbench/CommandLibraryTool')),
   // Flattened directly (no nested Suspense) so PluginPaintedSignal fires ONLY after the real tool chunk paints
-  'builtin.sql-workbench': lazyWithPreload(() => import('./workbench/SqlWorkbenchTool')),
-  'builtin.log-analyzer': lazyWithPreload(() => import('./workbench/LogAnalyzerTool')),
-  'builtin.data-converter': lazyWithPreload(() => import('./workbench/DataConverterTool')),
-  'builtin.data-compare': lazyWithPreload(() => import('./workbench/DataCompareTool')),
-  'builtin.cron-tool': lazyWithPreload(() => import('./workbench/CronTool')),
-  'builtin.document-diff': lazyWithPreload(() => import('./workbench/DocumentDiffTool')),
-  'builtin.password-crypto': lazyWithPreload(() => import('./workbench/PasswordCryptoTool')),
-  'builtin.color-studio': lazyWithPreload(() => import('./workbench/ColorStudioTool')),
-  'builtin.text-studio': lazyWithPreload(() => import('./workbench/TextStudioTool')),
-  'builtin.calc-converter': lazyWithPreload(() => import('./workbench/CalcConverterTool')),
-  'builtin.code-gen': lazyWithPreload(() => import('./workbench/CodeGenTool')),
-  'builtin.image-studio': lazyWithPreload(() => import('./workbench/ImageStudioTool')),
-  'builtin.regex-lab': lazyWithPreload(() => import('./workbench/RegexLabTool')),
-  'builtin.net-url-studio': lazyWithPreload(() => import('./workbench/NetUrlStudioTool')),
-  'builtin.json-extract': lazyWithPreload(() => import('./workbench/JsonExtractTool')),
-  'builtin.table-paste': lazyWithPreload(() => import('./workbench/TablePasteTool')),
-  'builtin.image-stitch': lazyWithPreload(() => import('./workbench/ImageStitchTool')),
-  'builtin.rich-paste': lazyWithPreload(() => import('./workbench/RichPasteTool')),
-  'builtin.text-redact': lazyWithPreload(() => import('./workbench/TextRedactTool')),
-  'builtin.scratch-note': lazyWithPreload(() => import('./workbench/ScratchNoteTool')),
-  'builtin.text-count': lazyWithPreload(() => import('./workbench/TextCountTool')),
-  'builtin.list-reconcile': lazyWithPreload(() => import('./workbench/ListReconcileTool')),
-  'builtin.amount-tax': lazyWithPreload(() => import('./workbench/AmountTaxTool')),
-  'builtin.file-hash': lazyWithPreload(() => import('./workbench/FileHashTool')),
-  'builtin.pomodoro-focus': lazyWithPreload(() => import('./workbench/PomodoroFocusTool')),
-  'builtin.chinese-typography': lazyWithPreload(() => import('./workbench/ChineseTypographyTool')),
-  'builtin.link-extract': lazyWithPreload(() => import('./workbench/MarkdownExtractTool')),
-  'builtin.task-filter': lazyWithPreload(() => import('./workbench/MarkdownExtractTool')),
-  'builtin.jwt-inspector': lazyWithPreload(() => import('./workbench/JwtInspectorTool')),
-  'builtin.uuid-mock': lazyWithPreload(() => import('./workbench/UuidMockTool'))
-}
-
-function preloadStandalonePlugin(id: string) {
-  if (id === 'builtin.json-workbench') {
-    return JsonToolModal.preload()
-  }
-  if (id === 'builtin.sql-escape') {
-    return SqlEscapePluginModal.preload()
-  }
-  if (id === 'builtin.dev-toolbox') {
-    return DevToolboxPluginModal.preload()
-  }
-  if (id === 'builtin.screenshot-pin:manager' || id === 'builtin.screenshot-pin') {
-    return ScreenshotPluginModal.preload()
-  }
-  if (isWorkbenchPlugin(id)) {
-    const component = WORKBENCH_COMPONENTS[id as keyof typeof WORKBENCH_COMPONENTS]
-    if (component && 'preload' in component) {
-      return component.preload()
-    }
-    return undefined
-  }
-  return TransformPluginRunnerModal.preload()
+  'builtin.sql-workbench': lazy(() => import('./workbench/SqlWorkbenchTool')),
+  'builtin.log-analyzer': lazy(() => import('./workbench/LogAnalyzerTool')),
+  'builtin.data-converter': lazy(() => import('./workbench/DataConverterTool')),
+  'builtin.data-compare': lazy(() => import('./workbench/DataCompareTool')),
+  'builtin.cron-tool': lazy(() => import('./workbench/CronTool')),
+  'builtin.document-diff': lazy(() => import('./workbench/DocumentDiffTool')),
+  'builtin.password-crypto': lazy(() => import('./workbench/PasswordCryptoTool')),
+  'builtin.color-studio': lazy(() => import('./workbench/ColorStudioTool')),
+  'builtin.text-studio': lazy(() => import('./workbench/TextStudioTool')),
+  'builtin.calc-converter': lazy(() => import('./workbench/CalcConverterTool')),
+  'builtin.code-gen': lazy(() => import('./workbench/CodeGenTool')),
+  'builtin.image-studio': lazy(() => import('./workbench/ImageStudioTool')),
+  'builtin.regex-lab': lazy(() => import('./workbench/RegexLabTool')),
+  'builtin.net-url-studio': lazy(() => import('./workbench/NetUrlStudioTool')),
+  'builtin.json-extract': lazy(() => import('./workbench/JsonExtractTool')),
+  'builtin.table-paste': lazy(() => import('./workbench/TablePasteTool')),
+  'builtin.image-stitch': lazy(() => import('./workbench/ImageStitchTool')),
+  'builtin.rich-paste': lazy(() => import('./workbench/RichPasteTool')),
+  'builtin.text-redact': lazy(() => import('./workbench/TextRedactTool')),
+  'builtin.scratch-note': lazy(() => import('./workbench/ScratchNoteTool')),
+  'builtin.text-count': lazy(() => import('./workbench/TextCountTool')),
+  'builtin.list-reconcile': lazy(() => import('./workbench/ListReconcileTool')),
+  'builtin.amount-tax': lazy(() => import('./workbench/AmountTaxTool')),
+  'builtin.file-hash': lazy(() => import('./workbench/FileHashTool')),
+  'builtin.pomodoro-focus': lazy(() => import('./workbench/PomodoroFocusTool')),
+  'builtin.chinese-typography': lazy(() => import('./workbench/ChineseTypographyTool')),
+  'builtin.link-extract': lazy(() => import('./workbench/MarkdownExtractTool')),
+  'builtin.task-filter': lazy(() => import('./workbench/MarkdownExtractTool')),
+  'builtin.jwt-inspector': lazy(() => import('./workbench/JwtInspectorTool')),
+  'builtin.uuid-mock': lazy(() => import('./workbench/UuidMockTool'))
 }
 
 function readInitialPluginId(): string {
@@ -110,45 +84,26 @@ function readInitialPluginId(): string {
   return raw
 }
 
-function readInitialPluginTitle(): string {
-  const [, query = ''] = window.location.hash.split('?', 2)
-  return new URLSearchParams(query).get('title')?.trim() || ''
-}
-
-const PluginFallback: React.FC<{ title?: string; subtitle?: string }> = ({ title, subtitle }) => (
-  <div className="fixed inset-0 flex flex-col bg-window titlebar-drag">
-    <LaunchLoadingOverlay title={title || '独立插件工作台'} subtitle={subtitle || '正在启动插件…'} />
-  </div>
-)
-
 const PluginPaintedSignal: React.FC<{
   ready: boolean
-  signalKey: string
-  immediate?: boolean
   onReady: () => void
-}> = ({ ready, signalKey, immediate = false, onReady }) => {
-  const notifiedKeyRef = useRef<string | null>(null)
+}> = ({ ready, onReady }) => {
+  const notified = useRef<typeof onReady | null>(null)
   useEffect(() => {
-    if (!ready || notifiedKeyRef.current === signalKey) return
-    let raf2 = 0
-    const raf1 = requestAnimationFrame(() => {
-      if (immediate) {
-        if (notifiedKeyRef.current === signalKey) return
-        notifiedKeyRef.current = signalKey
-        onReady()
-        return
-      }
-      raf2 = requestAnimationFrame(() => {
-        if (notifiedKeyRef.current === signalKey) return
-        notifiedKeyRef.current = signalKey
+    if (!ready || notified.current === onReady) return
+    let paintedFrame = 0
+    const frame = requestAnimationFrame(() => {
+      dismissBootSplash(0)
+      paintedFrame = requestAnimationFrame(() => {
+        notified.current = onReady
         onReady()
       })
     })
     return () => {
-      cancelAnimationFrame(raf1)
-      if (raf2) cancelAnimationFrame(raf2)
+      cancelAnimationFrame(frame)
+      cancelAnimationFrame(paintedFrame)
     }
-  }, [ready, signalKey, immediate, onReady])
+  }, [ready, onReady])
   return null
 }
 
@@ -158,13 +113,16 @@ export const StandalonePluginHost: React.FC = () => {
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
-  const [windowRevealed, setWindowRevealed] = useState(false)
   const [windowVisible, setWindowVisible] = useState(() => {
     const [, query = ''] = window.location.hash.split('?', 2)
-    return new URLSearchParams(query).get('prewarm') !== '1'
+    return activeId !== '__warm-standby__' && new URLSearchParams(query).get('prewarm') !== '1'
   })
   const [hasOpened, setHasOpened] = useState(windowVisible)
-  const [preloadedId, setPreloadedId] = useState<string | null>(null)
+  const [revealRevision, setRevealRevision] = useState(0)
+  const [jsonReady, setJsonReady] = useState(false)
+  const [screenshotReady, setScreenshotReady] = useState(false)
+  const [clipboardReady, setClipboardReady] = useState(false)
+  const markClipboardReady = useCallback(() => setClipboardReady(true), [])
   const [revealSeq, setRevealSeq] = useState(0)
   const [pinned, setPinned] = useState(false)
   const [maximized, setMaximized] = useState(false)
@@ -180,31 +138,9 @@ export const StandalonePluginHost: React.FC = () => {
   const switchSeqRef = useRef(0)
   const initRequest = useRef<ReturnType<typeof window.api.getPluginWindowInitState> | null>(null)
   const receivedVisibility = useRef(false)
-  const preloadOnly = !hasOpened && !plugins.some(
-    ({ manifest }) => manifest.id === activeId && manifest.kind === 'web-tool'
-  )
-
-  useEffect(() => {
-    if (!preloadOnly || loading) return
-    let live = true
-    void Promise.resolve(preloadStandalonePlugin(activeId))
-      .catch(() => undefined)
-      .then(() => {
-        if (live) setPreloadedId(activeId)
-      })
-    return () => { live = false }
-  }, [activeId, loading, preloadOnly])
-
   const handleWindowReady = useCallback(() => {
-    if (!preloadOnly) setWindowRevealed(true)
-    const isInstantNoSplash =
-      activeId === 'builtin.screenshot-pin' ||
-      activeId === 'builtin.screenshot-pin:manager' ||
-      activeId === 'builtin.ocr-tool' ||
-      activeId === 'builtin.clipboard-history'
-    dismissBootSplash(isInstantNoSplash ? 0 : 160)
-    window.api.notifyPluginWindowReady(activeId, !preloadOnly)
-  }, [activeId, preloadOnly])
+    window.api.notifyPluginWindowReady(activeId, revealRevision)
+  }, [activeId, revealRevision])
 
   const showToast = useCallback(
     (message: string, kind: 'info' | 'success' | 'error' = 'info') => {
@@ -233,12 +169,13 @@ export const StandalonePluginHost: React.FC = () => {
         setIsMac(Boolean(init.isMac))
         setMaximized(Boolean(init.maximized))
         setPinned(Boolean(init.pinned))
-        if (!receivedVisibility.current && init.visible) {
-          setWindowVisible(true)
-          setHasOpened(true)
+        if (!receivedVisibility.current) {
+          setWindowVisible(init.visible)
+          setHasOpened(init.visible)
+          setRevealRevision(init.revealRevision)
+          if (init.editPayload) setEditPayload(init.editPayload)
+          if (typeof init.initialText === 'string') setInitialText(init.initialText)
         }
-        if (init.editPayload) setEditPayload(init.editPayload)
-        if (typeof init.initialText === 'string') setInitialText(init.initialText)
         if (
           init.pluginId &&
           init.pluginId !== '__warm-standby__' &&
@@ -343,18 +280,16 @@ export const StandalonePluginHost: React.FC = () => {
     const offSwitch = window.api.onPluginWindowSwitch((nextId) => {
       void handleSwitchPlugin(nextId)
     })
-    const offVisibility = window.api.onPluginWindowVisibility?.((visible) => {
+    const offVisibility = window.api.onPluginWindowVisibility((visible, revision) => {
       receivedVisibility.current = true
       setWindowVisible(visible)
       if (!visible) {
         setEditPayload(null)
         setInitialText(null)
-        setWindowRevealed(false)
-        runMemoryTrimHandlers('gentle')
-        window.api.clearRendererBlinkCache?.()
         window.dispatchEvent(new Event('blur'))
       } else {
         setHasOpened(true)
+        setRevealRevision(revision)
         setRevealSeq((n) => n + 1)
       }
     })
@@ -373,7 +308,7 @@ export const StandalonePluginHost: React.FC = () => {
     })
     return () => {
       offSwitch()
-      offVisibility?.()
+      offVisibility()
       offInitialText?.()
       offMax?.()
       offEdit()
@@ -569,26 +504,11 @@ export const StandalonePluginHost: React.FC = () => {
     [pinned, maximized, windowVisible, revealSeq, handleTogglePin, handleMinimizeWindow, handleToggleMaximize, handleCloseWindow]
   )
 
-  const activeCustomRecord = useMemo(
-    () => plugins.find((p) => p.manifest.id === activeId) ?? null,
-    [plugins, activeId]
-  )
-  const activeLabel = useMemo(() => {
-    if (activeId === '__plugin-center__') return '插件中心'
-    const rec = plugins.find((p) => p.manifest.id === activeId)
-    return rec?.manifest.name || readInitialPluginTitle() || '插件工作台'
-  }, [activeId, plugins])
-
-  const isInstantPlugin =
-    activeId === 'builtin.screenshot-pin' ||
-    activeId === 'builtin.screenshot-pin:manager' ||
-    activeId === 'builtin.ocr-tool' ||
-    activeId === 'builtin.clipboard-history'
-
+  const isScreenshotManager = activeId === 'builtin.screenshot-pin:manager' || activeId === 'builtin.screenshot-pin'
+  const manifestId = isScreenshotManager ? 'builtin.screenshot-pin' : activeId
+  const activeRecord = plugins.find(({ manifest }) => manifest.id === manifestId)
+  const enabled = activeRecord?.enabled !== false
   const renderActivePlugin = (): React.ReactNode => {
-    if (activeId === '__warm-standby__') {
-      return <div className="fixed inset-0 bg-window" />
-    }
     if (activeId === '__plugin-center__') {
       return (
         <PluginCenterModal
@@ -610,16 +530,12 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    const builtinRecord = plugins.find(
-      (p) => p.manifest.id === (activeId === 'builtin.screenshot-pin:manager' ? 'builtin.screenshot-pin' : activeId)
-    )
-    const builtinEnabled = !builtinRecord || builtinRecord.enabled
-
-    if (activeId === 'builtin.json-workbench' && builtinEnabled) {
+    if (activeId === 'builtin.json-workbench' && enabled) {
       return (
         <JsonToolModal
           open
           initialText={initialText}
+          onReadyChange={setJsonReady}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           canCreateNote={noteAvailability.canCreate}
@@ -633,7 +549,7 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.sql-escape' && builtinEnabled) {
+    if (activeId === 'builtin.sql-escape' && enabled) {
       return (
         <SqlEscapePluginModal
           open
@@ -651,7 +567,7 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if (activeId === 'builtin.dev-toolbox' && builtinEnabled) {
+    if (activeId === 'builtin.dev-toolbox' && enabled) {
       return (
         <DevToolboxPluginModal
           open
@@ -667,11 +583,12 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    if ((activeId === 'builtin.screenshot-pin:manager' || activeId === 'builtin.screenshot-pin') && builtinEnabled) {
+    if (isScreenshotManager && enabled) {
       return (
         <ScreenshotPluginModal
-          open={windowVisible}
+          open={windowVisible || !hasOpened}
           editPayload={editPayload}
+          onReadyChange={setScreenshotReady}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
           onClose={handleCloseWindow}
@@ -684,14 +601,14 @@ export const StandalonePluginHost: React.FC = () => {
       )
     }
 
-    const workbenchEnabled = !activeCustomRecord || activeCustomRecord.enabled
-    if (isWorkbenchPlugin(activeId) && workbenchEnabled) {
+    if (isWorkbenchPlugin(activeId) && enabled) {
       const Tool = WORKBENCH_COMPONENTS[activeId as keyof typeof WORKBENCH_COMPONENTS]
       if (Tool) {
         return (
           <Tool
             key={activeId}
             pluginId={activeId}
+            onContentReady={activeId === 'builtin.clipboard-history' ? markClipboardReady : undefined}
             plugins={plugins}
             hasActiveNote={noteAvailability.canInsert}
             canCreateNote={noteAvailability.canCreate}
@@ -706,17 +623,14 @@ export const StandalonePluginHost: React.FC = () => {
       }
     }
 
-    if (loading) {
-      return windowRevealed && !isInstantPlugin ? <PluginFallback title={activeLabel} /> : null
-    }
-
-    if (activeCustomRecord && activeCustomRecord.enabled) {
-      if (activeCustomRecord.manifest.kind === 'web-tool') {
+    if (activeRecord?.enabled) {
+      if (activeRecord.manifest.kind === 'web-tool') {
         return (
           <WebToolPluginModal
-            key={activeCustomRecord.manifest.id}
+            key={activeRecord.manifest.id}
             open
-            plugin={activeCustomRecord.manifest}
+            plugin={activeRecord.manifest}
+            loadPage={hasOpened}
             plugins={plugins}
             onClose={handleCloseWindow}
             onSwitchPlugin={(id) => void handleSwitchPlugin(id)}
@@ -726,9 +640,9 @@ export const StandalonePluginHost: React.FC = () => {
       }
       return (
         <TransformPluginRunnerModal
-          key={activeCustomRecord.manifest.id}
+          key={activeRecord.manifest.id}
           open
-          plugin={activeCustomRecord.manifest}
+          plugin={activeRecord.manifest}
           initialText={initialText}
           plugins={plugins}
           hasActiveNote={noteAvailability.canInsert}
@@ -778,40 +692,21 @@ export const StandalonePluginHost: React.FC = () => {
     )
   }
 
-  const readyToReveal = pluginMounted && (
-    (windowVisible && (isInstantPlugin || !loading)) ||
-    (!hasOpened && !loading && (!preloadOnly || preloadedId === activeId))
-  )
-  const signalKey = `${revealSeq}:${activeId}:${preloadOnly ? 'preload' : 'content'}`
+  const readyToReveal = (windowVisible || !hasOpened) && (!enabled || (
+    (activeId !== 'builtin.json-workbench' || jsonReady) &&
+    (activeId !== 'builtin.clipboard-history' || clipboardReady) &&
+    (!isScreenshotManager || screenshotReady)
+  ))
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
-      {pluginMounted ? (
-        <Suspense
-          fallback={
-            isInstantPlugin ? null : (
-              <PluginFallback
-                title={activeLabel}
-                subtitle="正在启动独立工作台…"
-              />
-            )
-          }
-        >
-          <div
-            key={activeId}
-            className="mv-plugin-stage fixed inset-0 flex flex-col"
-          >
-            {preloadOnly ? null : renderActivePlugin()}
+      {pluginMounted && !loading && (
+        <Suspense fallback={null}>
+          <div key={activeId} className="mv-plugin-stage fixed inset-0 flex flex-col bg-window">
+            {renderActivePlugin()}
           </div>
-          <PluginPaintedSignal
-            ready={readyToReveal}
-            signalKey={signalKey}
-            immediate={isInstantPlugin}
-            onReady={handleWindowReady}
-          />
+          <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />
         </Suspense>
-      ) : (
-        <div className="fixed inset-0 bg-window" />
       )}
     </StandalonePluginContext.Provider>
   )

@@ -223,6 +223,11 @@ describe('Rendering & UX invariants', () => {
     // 2. Isolate inactive HomeDashboard / MarkdownEditor stage layer via contain: strict
     const stageLayerRule = motionCss.match(/\.mv-stage-layer\s*\{[^}]*\}/)?.[0] ?? ''
     expect(stageLayerRule).toContain('contain: strict;')
+    const stageStates = motionCss.match(/\.mv-stage-layer\[data-active='(?:true|false)'\]\s*\{[^}]*\}/g) ?? []
+    expect(stageStates).toHaveLength(2)
+    for (const state of stageStates) {
+      expect(state).not.toMatch(/\b(?:animation|transition):/)
+    }
 
     // 3. Optimistic <1ms note selection highlight in sidebar & tabs before IPC getNote resolves
     expect(autosaveSource).toContain('pendingNoteId')

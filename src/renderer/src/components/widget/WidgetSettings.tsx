@@ -50,7 +50,7 @@ export function WidgetSettings({
       { key: 'soundEnabled', label: '提醒声音', description: '播放通知提示音' }
     ]
   return (
-    <div className="flex-1 min-h-0 flex flex-col mv-view-enter">
+    <div className="flex-1 min-h-0 flex flex-col">
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-separator px-3 py-2">
         <Button variant="plain" size="sm" icon={<Icon as={ArrowLeft} size="sm" />} onClick={onClose}>
           返回

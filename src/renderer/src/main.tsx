@@ -75,9 +75,18 @@ const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScree
 const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
 const StandalonePluginHost = React.lazy(() => import('./components/StandalonePluginHost'))
 
+function reportWindowRenderError(detail: string): void {
+  if (isPluginMode) {
+    window.api.notifyPluginWindowLoadError(detail)
+  } else if (isWidgetMode || isAlertMode) {
+    const notify = isWidgetMode ? window.api.notifyWidgetReady : window.api.notifyAlertReady
+    requestAnimationFrame(() => requestAnimationFrame(notify))
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <ErrorBoundary>
+    <ErrorBoundary onError={reportWindowRenderError}>
       {isAlertMode ? (
         <Suspense fallback={<div className="h-full w-full" />}>
           <FloatingAlertBanner />

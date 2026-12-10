@@ -264,8 +264,9 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     const mainProcessSrc = fs.readFileSync(path.join(rootDir, 'src/main/index.ts'), 'utf8')
     expect(mainProcessSrc).toContain("if (configStore.getMemoryPolicy() === 'eco') usage.frequentPluginIds = []")
     const prewarm = mainProcessSrc.match(/function refreshFrequentPluginWindows\([\s\S]*?\n\}/)?.[0]
-    expect(prewarm).toMatch(/policy === 'performance'\s*\? new Set\(pluginIds\.map\(/)
+    expect(prewarm).toMatch(/policy !== 'eco'\s*\? new Set\(pluginIds\.map\(/)
     expect(prewarm).toContain("'builtin.screenshot-pin:manager'")
+    expect(prewarm).toContain('startupPluginPrewarmPending')
     expect(mainProcessSrc).toContain(
       "if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {\n      screenshotService?.prewarmCaptureOverlay()"
     )

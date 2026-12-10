@@ -8,12 +8,17 @@ interface State {
   errorMessage: string
 }
 
+interface ErrorBoundaryProps {
+  children: React.ReactNode
+  onError?: (detail: string) => void
+}
+
 /**
  * 渲染进程顶层 React 错误边界保护组件。
  * 作者：Xuesong Tang
  */
-export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
-  constructor(props: { children: React.ReactNode }) {
+export class ErrorBoundary extends React.Component<ErrorBoundaryProps, State> {
+  constructor(props: ErrorBoundaryProps) {
     super(props)
     this.state = { hasError: false, errorMessage: '' }
   }
@@ -27,6 +32,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     console.error('[MarkVault ErrorBoundary]', error, info)
+    this.props.onError?.(error.message)
     dismissBootSplash()
   }
 

@@ -613,8 +613,10 @@ export const api = {
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
-  notifyPluginWindowReady: (pluginId: string, contentPainted: boolean): void =>
-    ipcRenderer.send('plugin-window:ready', pluginId, contentPainted),
+  notifyPluginWindowReady: (pluginId: string, revealRevision: number): void =>
+    ipcRenderer.send('plugin-window:ready', pluginId, revealRevision),
+  notifyPluginWindowLoadError: (detail: string): void =>
+    ipcRenderer.send('plugin-window:load-error', detail),
   getPluginWindowInitState: (): Promise<{
     pluginId: string
     editPayload: {
@@ -630,6 +632,7 @@ export const api = {
     visible: boolean
     maximized: boolean
     pinned: boolean
+    revealRevision: number
   } | null> => ipcRenderer.invoke('plugin-window:get-init-state'),
   consumePluginWindowEditPayload: (): Promise<{
     pinId?: string
@@ -675,8 +678,9 @@ export const api = {
     ipcRenderer.on('plugin-window:initial-text', handler)
     return () => ipcRenderer.removeListener('plugin-window:initial-text', handler)
   },
-  onPluginWindowVisibility: (callback: (visible: boolean) => void): (() => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, visible: boolean) => callback(Boolean(visible))
+  onPluginWindowVisibility: (callback: (visible: boolean, revealRevision: number) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, visible: boolean, revealRevision: number) =>
+      callback(Boolean(visible), revealRevision)
     ipcRenderer.on('plugin-window:visibility', handler)
     return () => ipcRenderer.removeListener('plugin-window:visibility', handler)
   },

@@ -111,7 +111,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
   }
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col mv-view-enter">
+    <div className="flex-1 min-h-0 flex flex-col">
       <div className="px-3 py-2 border-b border-separator flex items-center justify-between gap-2 shrink-0">
         <Button
           variant="plain"

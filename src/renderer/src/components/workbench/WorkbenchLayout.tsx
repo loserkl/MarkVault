@@ -10,6 +10,7 @@ export interface WorkbenchToolProps {
   plugins: InstalledPluginRecord[]
   hasActiveNote: boolean
   canCreateNote?: boolean
+  onContentReady?: () => void
   onClose: () => void
   onSwitchPlugin: (id: string) => void
   onOpenPluginCenter: () => void

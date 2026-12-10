@@ -1,6 +1,5 @@
 import { BootSplashReady } from './utils/bootSplash'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
-import { lazyWithPreload } from './utils/lazyWithPreload'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
  * 作者：Xuesong Tang
@@ -47,8 +46,7 @@ import type {
   Note,
   NoteLockStatus,
   NoteSummary,
-  PluginManifest,
-  PluginUsageSnapshot
+  PluginManifest
 } from '@shared/types'
 import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
@@ -122,19 +120,19 @@ const VaultInsightsModal = lazy(() =>
 const VisualManagementModal = lazy(() =>
   import('./components/VisualManagementModal').then((m) => ({ default: m.VisualManagementModal }))
 )
-const JsonToolModal = lazyWithPreload(() =>
+const JsonToolModal = lazy(() =>
   import('./components/JsonToolModal').then((m) => ({ default: m.JsonToolModal }))
 )
-const SqlEscapePluginModal = lazyWithPreload(() =>
+const SqlEscapePluginModal = lazy(() =>
   import('./components/SqlEscapePluginModal').then((m) => ({ default: m.SqlEscapePluginModal }))
 )
-const DevToolboxPluginModal = lazyWithPreload(() =>
+const DevToolboxPluginModal = lazy(() =>
   import('./components/DevToolboxPluginModal').then((m) => ({ default: m.DevToolboxPluginModal }))
 )
-const ScreenshotPluginModal = lazyWithPreload(() =>
+const ScreenshotPluginModal = lazy(() =>
   import('./components/ScreenshotPluginModal').then((m) => ({ default: m.ScreenshotPluginModal }))
 )
-const TransformPluginRunnerModal = lazyWithPreload(() =>
+const TransformPluginRunnerModal = lazy(() =>
   import('./components/TransformPluginRunnerModal').then((m) => ({
     default: m.TransformPluginRunnerModal
   }))
@@ -161,6 +159,7 @@ export default function App() {
   const [focusMode, setFocusMode] = useState(false)
   const [mainView, setMainView] = usePref('mainView')
   const startupView = useRef<'home' | 'editor'>(resolveInitialWorkspaceView(window.location.hash))
+  const userNavigatedWorkspace = useRef(false)
   useLayoutEffect(() => setMainView(startupView.current), [setMainView])
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth >= 860)
   const [homeSidebarOpen, setHomeSidebarOpen] = useState(false)
@@ -479,6 +478,7 @@ export default function App() {
   }, [selectNote])
 
   const handleOpenHome = useCallback(() => {
+    userNavigatedWorkspace.current = true
     cancelPendingSelect()
     void flushPendingSave().then((saved) => {
       if (saved) {
@@ -491,6 +491,7 @@ export default function App() {
   // Stable sidebar navigation callback (defined early so sync/toast/create handlers can route cleanly)
   const handleSelectNav = useCallback(
     (sel: NavSelection) => {
+      userNavigatedWorkspace.current = true
       setSelection(sel)
       setFilterText('')
       setSidebarOpen(true)
@@ -574,6 +575,7 @@ export default function App() {
         startupView.current = getPref('startupView')
       }
       autoSelectedVault.current = null
+      userNavigatedWorkspace.current = false
       setStartupHydratedVault(null)
       return
     }
@@ -596,6 +598,10 @@ export default function App() {
       .sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)))
     setOpenTabs(restored)
     setRestoredTabVault(vaultPath)
+    if (userNavigatedWorkspace.current) {
+      setStartupHydratedVault(vaultPath)
+      return
+    }
     if (startupView.current === 'home' || !notes.length) {
       setMainView('home')
       setStartupHydratedVault(vaultPath)
@@ -1474,44 +1480,6 @@ export default function App() {
       offPluginsChanged()
     }
   }, [])
-
-  useEffect(() => {
-    if (!pluginsLoaded) return
-    let live = true
-    let receivedUpdate = false
-    let idle: number | null = null
-    let frequentIds: string[] = []
-    const schedule = (usage: PluginUsageSnapshot) => {
-      frequentIds = usage.frequentPluginIds
-      if (idle !== null) return
-      idle = window.requestIdleCallback(() => {
-        idle = null
-        for (const id of frequentIds) {
-          const manifest = pluginsRef.current.find((record) => record.manifest.id === id)?.manifest
-          const component =
-            id === 'builtin.json-workbench' ? JsonToolModal :
-            id === 'builtin.sql-escape' ? SqlEscapePluginModal :
-            id === 'builtin.dev-toolbox' ? DevToolboxPluginModal :
-            id === 'builtin.screenshot-pin' ? ScreenshotPluginModal :
-            manifest?.kind === 'script' || manifest?.kind === 'transform' ? TransformPluginRunnerModal :
-            null
-          void component?.preload().catch(() => undefined)
-        }
-      }, { timeout: 1500 })
-    }
-    const unsubscribe = window.api.onPluginUsageChanged((usage) => {
-      receivedUpdate = true
-      schedule(usage)
-    })
-    void window.api.getPluginUsage().then((usage) => {
-      if (live && !receivedUpdate) schedule(usage)
-    }).catch(() => undefined)
-    return () => {
-      live = false
-      unsubscribe()
-      if (idle !== null) window.cancelIdleCallback(idle)
-    }
-  }, [pluginsLoaded])
 
   const handleLaunchPluginFromHome = useCallback((pluginId: string) => {
     const plugin = pluginsRef.current.find(item => item.manifest.id === pluginId)
@@ -3244,6 +3212,7 @@ export default function App() {
   const isHydratingStartup = Boolean(
     vaultPath &&
       startupHydratedVault !== vaultPath &&
+      !userNavigatedWorkspace.current &&
       !activeNote &&
       startupView.current !== 'home'
   )

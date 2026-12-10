@@ -165,7 +165,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       }
     >
       <div className="flex-1 min-h-0 p-5 overflow-y-auto mv-thin-scroll bg-list/40">
-        <div key={tab} className="space-y-5 mv-view-enter">
+        <div key={tab} className="space-y-5">
         {tab === 'heatmap' ? (
           !insights ? (
             <div className="py-12 text-center text-footnote text-tertiary">

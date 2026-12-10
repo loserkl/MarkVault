@@ -634,7 +634,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
 
           <div ref={contentScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-4 py-5 md:px-8 bg-window">
-            <div key={tab} className="space-y-5 mv-view-enter">
+            <div key={tab} className="space-y-5">
             {/* 1. General */}
             {tab === 'general' && (
               <>

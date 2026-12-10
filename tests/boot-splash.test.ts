@@ -54,13 +54,27 @@ describe('first-frame startup splash', () => {
   it.each([
     '#capture',
     '#widget?compact=true',
-    '#plugin?id=builtin.clipboard-history',
-    '#plugin?id=builtin.markdown-links&prewarm=1'
+    '#alert',
+    '#pin'
   ])('leaves the splash off for %s', (hash) => {
     const { root, splash, window } = boot(hash)
     expect(root.dataset).toMatchObject({ bootSplash: 'off' })
     expect(splash.remove).toHaveBeenCalledOnce()
     expect(window.setTimeout).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    '#plugin?id=builtin.json-workbench',
+    '#plugin?id=builtin.clipboard-history',
+    '#plugin?id=builtin.json-workbench&prewarm=1',
+    '#plugin?id=__warm-standby__'
+  ])('provides one launch surface and removes it before revealing %s', (hash) => {
+    const { root, splash, window } = boot(hash)
+    expect(root.dataset).toMatchObject({ bootSplash: 'on', plugin: 'true' })
+    expect(splash.remove).not.toHaveBeenCalled()
+    window.__mvDismissBootSplash!()
+    expect(splash.remove).toHaveBeenCalledOnce()
+    expect(splash.classList.add).not.toHaveBeenCalled()
   })
 
   it('removes the splash immediately when reduced motion is enabled', () => {

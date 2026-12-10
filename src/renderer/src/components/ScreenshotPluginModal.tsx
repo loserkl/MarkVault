@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -62,6 +62,7 @@ export interface ScreenshotEditPayload {
 interface ScreenshotPluginModalProps {
   open: boolean
   editPayload?: ScreenshotEditPayload | null
+  onReadyChange?: (ready: boolean) => void
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   onClose: () => void
@@ -110,6 +111,7 @@ const TOOL_BUTTONS: ReadonlyArray<{
 export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   open,
   editPayload,
+  onReadyChange,
   plugins = [],
   hasActiveNote = false,
   onClose,
@@ -120,6 +122,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   onToast
 }) => {
   const [shotState, setShotState] = useState<ScreenshotState | null>(null)
+  const [stateLoaded, setStateLoaded] = useState(false)
   const [activeImage, setActiveImage] = useState<ActiveCanvasImage | null>(() =>
     editPayload?.dataUrl
       ? {
@@ -131,6 +134,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       : null
   )
   const [loadedImgEl, setLoadedImgEl] = useState<HTMLImageElement | null>(null)
+  const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null)
   const [capturing, setCapturing] = useState(false)
 
   // Annotation state (only shown when user opens an image to edit)
@@ -171,6 +175,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     setShotState(next)
     setCaptureShortcutInput(next.config.capturePinShortcut)
     setClipboardShortcutInput(next.config.clipboardPinShortcut)
+    setStateLoaded(true)
   }, [])
 
   useEffect(() => {
@@ -180,6 +185,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       .getScreenshotState()
       .then((state) => {
         if (active && state) syncState(state)
+      })
+      .finally(() => {
+        if (active) setStateLoaded(true)
       })
       .catch(() => undefined)
     const off = window.api.onScreenshotStateChanged((next) => {
@@ -287,6 +295,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   }, [])
 
   useEffect(() => {
+    setFailedImageSrc(null)
     if (!activeImage?.dataUrl) {
       setLoadedImgEl(null)
       return
@@ -299,6 +308,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     img.onerror = () => {
       if (!cancelled) {
         setLoadedImgEl(null)
+        setFailedImageSrc(img.src)
         onToast?.('图片加载失败，请重试', 'error')
       }
     }
@@ -310,6 +320,12 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       img.src = ''
     }
   }, [activeImage?.dataUrl, onToast])
+
+  const ready = open && stateLoaded && !editPayload?.dataUrl &&
+    (!activeImage || loadedImgEl?.src === activeImage.dataUrl || failedImageSrc === activeImage.dataUrl)
+  useLayoutEffect(() => {
+    onReadyChange?.(ready)
+  }, [onReadyChange, ready])
 
   useEffect(() => {
     const canvas = canvasRef.current

@@ -192,15 +192,11 @@ protocol.registerSchemesAsPrivileged([
 let mainWindow: BrowserWindow | null = null
 let hasCreatedMainWindowOnce = false
 let widgetWindow: BrowserWindow | null = null
-let widgetReadyToShow = false
 let widgetContentPainted = false
 let widgetRevealed = false
-let widgetRevealFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let alertWindow: BrowserWindow | null = null
-let alertReadyToShow = false
 let alertContentPainted = false
 let alertRevealed = false
-let alertRevealFallbackTimer: ReturnType<typeof setTimeout> | null = null
 let appTray: Tray | null = null
 let rendererEntryUrl = ''
 let configStore: ConfigStore
@@ -377,8 +373,10 @@ interface StandalonePluginWindowEntry {
   pendingInitialText: string | null
   spaceRestoreTimer: ReturnType<typeof setTimeout> | null
   blurHideTimer: ReturnType<typeof setTimeout> | null
-  readyToShow: boolean
+  launchPageReady: boolean
+  revealRevision: number
   contentPainted: boolean
+  hasPaintedContent: boolean
   revealed: boolean
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
   idleDestroyTimer: ReturnType<typeof setTimeout> | null
@@ -391,6 +389,7 @@ let frequentStandalonePluginIds = new Set<string>()
 let standalonePluginTransitioning = false
 let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
+let startupPluginPrewarmPending = true
 const workbenchJobs = new Map<number, AbortController>()
 
 function cancelWorkbenchJob(senderId: number): void {
@@ -550,15 +549,6 @@ function normalizeStandalonePluginId(rawId: string): string {
   return trimmed
 }
 
-function isInstantNoSplashPlugin(pluginId: string): boolean {
-  return (
-    pluginId === 'builtin.screenshot-pin' ||
-    pluginId === 'builtin.screenshot-pin:manager' ||
-    pluginId === 'builtin.ocr-tool' ||
-    pluginId === 'builtin.clipboard-history'
-  )
-}
-
 function resolveStandalonePluginLabel(pluginId: string): string {
   if (pluginId === WARM_STANDBY_PLUGIN_ID) return '独立插件'
   if (pluginId === '__plugin-center__') return '插件中心'
@@ -673,7 +663,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   if (!entry.win.webContents.isDestroyed()) {
-    entry.win.webContents.send('plugin-window:visibility', false)
+    entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
     entry.win.webContents.setBackgroundThrottling(true)
   }
   if (process.platform === 'darwin' && !entry.pinned) {
@@ -722,6 +712,11 @@ function showStandalonePluginWindowOnActiveSpace(
     }
   }
 
+  const needsSpacePlacement = process.platform === 'darwin' && (
+    entry.openedFromBackground ||
+    app.isHidden() ||
+    Boolean(BrowserWindow.getFocusedWindow()?.isFullScreen())
+  )
   if (process.platform === 'darwin') {
     const externalAppWasForeground = !BrowserWindow.getFocusedWindow()
     // Whenever a standalone plugin is opened while mainWindow is in the background
@@ -750,24 +745,26 @@ function showStandalonePluginWindowOnActiveSpace(
     if (app.isHidden()) {
       app.show()
     }
-    entry.win.setVisibleOnAllWorkspaces(true, {
-      visibleOnFullScreen: true,
-      skipTransformProcessType: true
-    })
-    entry.win.setAlwaysOnTop(true, 'floating')
+    if (needsSpacePlacement && !entry.pinned) {
+      entry.win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true
+      })
+      entry.win.setAlwaysOnTop(true, 'floating')
+    }
   }
 
   if (entry.win.isMinimized()) {
     entry.win.restore()
   }
-  if (process.platform === 'darwin') {
+  if (needsSpacePlacement) {
     app.focus({ steal: true })
   }
   entry.win.show()
   entry.win.moveTop()
   entry.win.focus()
 
-  if (process.platform === 'darwin') {
+  if (needsSpacePlacement) {
     if (entry.spaceRestoreTimer) {
       clearTimeout(entry.spaceRestoreTimer)
       entry.spaceRestoreTimer = null
@@ -789,7 +786,7 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.lastFocusedAt = Date.now()
 }
 
-function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry, force = false): void {
+function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry): void {
   if (
     entry.pluginId === WARM_STANDBY_PLUGIN_ID ||
     entry.hidden ||
@@ -798,7 +795,18 @@ function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry,
   ) {
     return
   }
-  if (!force && (!entry.readyToShow || !entry.contentPainted)) return
+  if (!entry.contentPainted) {
+    if (entry.launchPageReady && !entry.hasPaintedContent && !entry.revealFallbackTimer) {
+      // Give the tool time to paint before showing the HTML launch screen.
+      entry.revealFallbackTimer = setTimeout(() => {
+        entry.revealFallbackTimer = null
+        if (entry.hidden || entry.revealed || entry.win.isDestroyed()) return
+        entry.revealed = true
+        showStandalonePluginWindowOnActiveSpace(entry, true)
+      }, 1_200)
+    }
+    return
+  }
   entry.revealed = true
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
@@ -867,29 +875,25 @@ function scheduleClosedStandalonePluginRecycling(entry: StandalonePluginWindowEn
 
 function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   clearStandalonePluginIdleTimer(entry)
-  const wasHidden = entry.hidden
-  if (wasHidden) {
+  const updatedInputBeforeReveal = !entry.revealed && entry.standbyMounted &&
+    (entry.pendingEditPayload !== null || entry.pendingInitialText !== null)
+  if (entry.hidden || updatedInputBeforeReveal) {
     entry.hidden = false
+    entry.revealRevision++
+    entry.contentPainted = false
     entry.win.webContents.setBackgroundThrottling(false)
-    // When reopening a hidden window with a fresh screenshot edit payload, wait for the canvas
-    // frame to paint before showing so the user never sees Manager flash into Canvas.
-    if (entry.pendingEditPayload) {
-      entry.contentPainted = false
+    if (entry.standbyMounted) {
       deliverStandalonePluginEdit(entry)
+      deliverStandalonePluginInitialText(entry)
+      entry.win.webContents.send('plugin-window:visibility', true, entry.revealRevision)
     }
-    entry.win.webContents.send('plugin-window:visibility', true)
   }
   if (entry.revealed) {
     deliverStandalonePluginEdit(entry)
     deliverStandalonePluginInitialText(entry)
     showStandalonePluginWindowOnActiveSpace(entry, true)
-  } else if (entry.readyToShow && entry.contentPainted) {
+  } else {
     revealStandalonePluginWindowIfReady(entry)
-  } else if (entry.readyToShow && !entry.revealFallbackTimer) {
-    entry.revealFallbackTimer = setTimeout(() => {
-      entry.revealFallbackTimer = null
-      revealStandalonePluginWindowIfReady(entry, true)
-    }, 650)
   }
 }
 
@@ -913,15 +917,9 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.hidden = true
   entry.revealed = false
   entry.buriedBehindExternalApp = false
-  // Keep contentPainted intact for standard plugins that stay mounted in the reuse pool so
-  // reopening within 30–90s is 0ms instant with state preserved; Screenshot Manager unmounts its
-  // canvas on hide so it re-paints cleanly before reveal.
-  if (entry.pluginId === 'builtin.screenshot-pin:manager') {
-    entry.contentPainted = false
-  }
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
-  win.webContents.send('plugin-window:visibility', false)
+  win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
   win.webContents.setBackgroundThrottling(true)
   scheduleClosedStandalonePluginRecycling(entry)
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
@@ -1070,6 +1068,20 @@ function destroyStandalonePluginWindow(
   win.destroy()
 }
 
+function failStandalonePluginWindow(entry: StandalonePluginWindowEntry, detail: string): void {
+  if (entry.win.isDestroyed() || isQuitting) return
+  const shouldNotify = !entry.hidden
+  destroyStandalonePluginWindow(entry, { silent: true })
+  if (shouldNotify) {
+    void dialog.showMessageBox({
+      type: 'error',
+      message: `无法打开「${entry.label}」`,
+      detail,
+      buttons: ['关闭']
+    }).catch(() => undefined)
+  }
+}
+
 function closeAllStandalonePluginWindows(): void {
   if (standalonePrewarmTimer) {
     clearTimeout(standalonePrewarmTimer)
@@ -1199,8 +1211,10 @@ function createStandalonePluginEntry(
     pendingInitialText: initialText,
     spaceRestoreTimer: null,
     blurHideTimer: null,
-    readyToShow: false,
+    launchPageReady: false,
+    revealRevision: 0,
     contentPainted: false,
+    hasPaintedContent: false,
     revealed: false,
     revealFallbackTimer: null,
     idleDestroyTimer: null
@@ -1295,39 +1309,27 @@ function createStandalonePluginEntry(
     }
     screenshotService?.clearSubscribersForWebContents(wcId)
   })
-  win.webContents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(wcId)
+      if (!isInPlace) {
+        entry.standbyMounted = false
+        entry.launchPageReady = false
+        entry.contentPainted = false
+        entry.hasPaintedContent = false
+      }
     }
   })
   win.webContents.on('did-fail-load', (_event, errorCode, errorDesc, _url, isMainFrame) => {
-    if (!isMainFrame || win.isDestroyed()) return
-    console.error('[StandalonePluginWindow] failed to load:', errorCode, errorDesc)
-    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
-    else revealStandalonePluginWindowIfReady(entry, true)
+    if (isMainFrame && errorCode !== -3) failStandalonePluginWindow(entry, errorDesc)
   })
-  win.webContents.on('render-process-gone', () => {
-    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+  win.webContents.on('render-process-gone', (_event, details) => {
+    failStandalonePluginWindow(entry, details.reason)
   })
-  win.once('ready-to-show', () => {
+  win.webContents.on('dom-ready', () => {
     if (win.isDestroyed()) return
-    entry.readyToShow = true
-    if (entry.pluginId === WARM_STANDBY_PLUGIN_ID || entry.hidden) return
-    // Prewarmed windows skip the launch splash, so wait for content if opened during prewarm.
-    if (prewarming || isInstantNoSplashPlugin(entry.pluginId)) {
-      if (entry.contentPainted) {
-        revealStandalonePluginWindowIfReady(entry)
-      } else if (!entry.revealFallbackTimer) {
-        entry.revealFallbackTimer = setTimeout(() => {
-          entry.revealFallbackTimer = null
-          revealStandalonePluginWindowIfReady(entry, true)
-        }, 280)
-      }
-      return
-    }
-    // Reveal immediately with the Frame-0 native launch animation painted in index.html,
-    // so cold-opening any plugin feels instantaneous and silky instead of dead-stalling 700ms.
-    revealStandalonePluginWindowIfReady(entry, true)
+    entry.launchPageReady = true
+    revealStandalonePluginWindowIfReady(entry)
   })
 
   attachStandalonePluginInputShortcuts(entry)
@@ -1394,8 +1396,7 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
     return
   }
   const policy = configStore.getMemoryPolicy()
-  // Only performance mode starts plugin renderers speculatively. The other modes reuse recently closed windows.
-  const next = policy === 'performance'
+  const next = policy !== 'eco'
     ? new Set(pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id)))
     : new Set<string>()
   const changed =
@@ -1422,7 +1423,7 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
     }
   }
 
-  if (standalonePrewarmTimer && !changed) {
+  if (startupPluginPrewarmPending || (standalonePrewarmTimer && !changed)) {
     return
   }
   if (standalonePrewarmTimer) {
@@ -1435,7 +1436,11 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
     if (isQuitting || (memoryManager && memoryManager.getOsMemoryPressure() !== 'normal')) {
       return
     }
-    const id = missing.shift()
+    // Keep startup imports staggered so a heavy plugin cannot contend with four others.
+    const pending = [...standalonePluginWindows.values()].some(
+      (entry) => entry.prewarming && Date.now() - entry.lastFocusedAt < 2_000
+    )
+    const id = pending ? undefined : missing.shift()
     if (id && frequentStandalonePluginIds.has(id) && !standalonePluginWindows.has(id)) {
       try {
         createStandalonePluginEntry(id, false, null, true)
@@ -1548,7 +1553,6 @@ function openStandalonePluginWindow(
     standby.pluginId = pluginId
     standby.label = resolveStandalonePluginLabel(pluginId)
     standby.openedFromBackground = openedFromBackground
-    standby.hidden = false
     standby.contentPainted = false
     standby.revealed = false
     standby.pendingEditPayload = options?.editPayload ?? null
@@ -1559,24 +1563,8 @@ function openStandalonePluginWindow(
     standby.win.setMinimumSize(minWidth, minHeight)
     standby.win.setBounds(bounds, false)
     standby.win.setTitle(`${standby.label} — MarkVault`)
-    standby.win.webContents.setBackgroundThrottling(false)
-    if (standby.pendingEditPayload) {
-      deliverStandalonePluginEdit(standby)
-    }
-    if (standby.pendingInitialText !== null) {
-      deliverStandalonePluginInitialText(standby)
-    }
     standby.win.webContents.send('plugin-window:switch', pluginId)
-    if (isInstantNoSplashPlugin(pluginId)) {
-      if (!standby.revealFallbackTimer) {
-        standby.revealFallbackTimer = setTimeout(() => {
-          standby.revealFallbackTimer = null
-          revealStandalonePluginWindowIfReady(standby, true)
-        }, 180)
-      }
-    } else {
-      revealStandalonePluginWindowIfReady(standby, true)
-    }
+    resumeStandalonePluginWindow(standby)
     recordPluginOpen(pluginId)
     return true
   }
@@ -1783,7 +1771,7 @@ function openOrUpdateFloatingAlertWindow(): void {
 
   if (alertWindow && !alertWindow.isDestroyed()) {
     alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
-    if (!alertWindow.isVisible()) {
+    if (alertRevealed && !alertWindow.isVisible()) {
       alertWindow.showInactive()
     }
     return
@@ -1799,13 +1787,8 @@ function openOrUpdateFloatingAlertWindow(): void {
   const y = Math.round(wa.y + 14)
 
   const configuredAlertTheme = configStore.getAppConfig().theme
-  alertReadyToShow = false
   alertContentPainted = false
   alertRevealed = false
-  if (alertRevealFallbackTimer) {
-    clearTimeout(alertRevealFallbackTimer)
-    alertRevealFallbackTimer = null
-  }
 
   alertWindow = new BrowserWindow({
     x,
@@ -1849,36 +1832,7 @@ function openOrUpdateFloatingAlertWindow(): void {
     alertWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
   }
 
-  const revealAlertIfReady = (force = false) => {
-    if (alertRevealed || !alertWindow || alertWindow.isDestroyed()) return
-    if (!force && (!alertReadyToShow || !alertContentPainted)) return
-    alertRevealed = true
-    if (alertRevealFallbackTimer) {
-      clearTimeout(alertRevealFallbackTimer)
-      alertRevealFallbackTimer = null
-    }
-    alertWindow.showInactive()
-  }
-
-  alertWindow.once('ready-to-show', () => {
-    if (!alertWindow || alertWindow.isDestroyed()) return
-    alertReadyToShow = true
-    alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
-    if (alertContentPainted) {
-      revealAlertIfReady()
-    } else if (!alertRevealFallbackTimer) {
-      alertRevealFallbackTimer = setTimeout(() => {
-        alertRevealFallbackTimer = null
-        revealAlertIfReady(true)
-      }, 500)
-    }
-  })
   alertWindow.on('closed', () => {
-    if (alertRevealFallbackTimer) {
-      clearTimeout(alertRevealFallbackTimer)
-      alertRevealFallbackTimer = null
-    }
-    alertReadyToShow = false
     alertContentPainted = false
     alertRevealed = false
     alertWindow = null
@@ -1891,7 +1845,16 @@ function openOrUpdateFloatingAlertWindow(): void {
   alertWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
 
   const baseEntry = rendererEntryUrl.split('#', 1)[0]
-  void alertWindow.loadURL(`${baseEntry}#alert?theme=${configuredAlertTheme}`)
+  const win = alertWindow
+  void win.loadURL(`${baseEntry}#alert?theme=${configuredAlertTheme}`).catch(() => {
+    if (!win.isDestroyed()) win.destroy()
+  })
+}
+
+function revealAlertWindowIfReady(): void {
+  if (!alertContentPainted || alertRevealed || !alertWindow || alertWindow.isDestroyed()) return
+  alertRevealed = true
+  alertWindow.showInactive()
 }
 
 function dismissFloatingAlert(alertId?: string): FloatingAlertPayload[] {
@@ -2592,13 +2555,6 @@ function clampWidgetPosition(
   }
 }
 
-function clearWidgetRevealFallback(): void {
-  if (widgetRevealFallbackTimer) {
-    clearTimeout(widgetRevealFallbackTimer)
-    widgetRevealFallbackTimer = null
-  }
-}
-
 function applyWidgetWindowPolicy(win: BrowserWindow): boolean {
   const pinned = configStore.getWidgetBounds().alwaysOnTop
   if (process.platform === 'darwin') {
@@ -2620,23 +2576,11 @@ function showAppForWidget(): void {
   app.show()
 }
 
-function revealWidgetWindowIfReady(allowMissingPaint = false): void {
+function revealWidgetWindowIfReady(): void {
   const win = widgetWindow
   if (!widgetRequestedVisible || !win || win.isDestroyed()) return
-  if (!widgetRevealed) {
-    if (!widgetReadyToShow) return
-    if (!widgetContentPainted && !allowMissingPaint) {
-      if (!widgetRevealFallbackTimer) {
-        widgetRevealFallbackTimer = setTimeout(() => {
-          widgetRevealFallbackTimer = null
-          if (widgetWindow === win) revealWidgetWindowIfReady(true)
-        }, 600)
-      }
-      return
-    }
-    widgetRevealed = true
-    clearWidgetRevealFallback()
-  }
+  if (!widgetContentPainted) return
+  widgetRevealed = true
   beginWidgetTransitionGuard()
   showAppForWidget()
   applyWidgetWindowPolicy(win)
@@ -2782,18 +2726,11 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     }, 250)
   }
 
-  widgetReadyToShow = false
   widgetContentPainted = false
   widgetRevealed = false
-  clearWidgetRevealFallback()
 
   widgetWindow.on('moved', () => persistBoundsDebounced(true))
   widgetWindow.on('resized', () => persistBoundsDebounced(false))
-  widgetWindow.once('ready-to-show', () => {
-    if (widgetWindow !== win || win.isDestroyed()) return
-    widgetReadyToShow = true
-    revealWidgetWindowIfReady()
-  })
   widgetWindow.on('focus', () => { widgetBlurPending = false })
   widgetWindow.on('blur', () => {
     if (!widgetRequestedVisible || !isTransientTrayWidget()) return
@@ -2807,10 +2744,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   })
   widgetWindow.on('closed', () => {
     widgetRequestedVisible = false
-    widgetReadyToShow = false
     widgetContentPainted = false
     widgetRevealed = false
-    clearWidgetRevealFallback()
     if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
     if (widgetSaveBoundsTimer) {
       clearTimeout(widgetSaveBoundsTimer)
@@ -2856,7 +2791,6 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
 function parkWidgetWindow(win: BrowserWindow): void {
   beginWidgetTransitionGuard()
   widgetBlurPending = false
-  clearWidgetRevealFallback()
   if (widgetSaveBoundsTimer) {
     clearTimeout(widgetSaveBoundsTimer)
     widgetSaveBoundsTimer = null
@@ -5554,7 +5488,8 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       isMac: process.platform === 'darwin',
       visible: !entry.hidden,
       maximized: !entry.win.isDestroyed() && entry.win.isMaximized(),
-      pinned: entry.pinned
+      pinned: entry.pinned,
+      revealRevision: entry.revealRevision
     }
   })
   handle('plugin-window:consume-edit-payload', (e) => {
@@ -5564,19 +5499,27 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.pendingEditPayload = null
     return payload
   })
-  ipcMain.on('plugin-window:ready', (e, pluginId: string, contentPainted: boolean) => {
+  ipcMain.on('plugin-window:ready', (e, pluginId: string, revealRevision: number) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry || entry.pluginId !== pluginId || !isAppRenderer(e) || (entry.hidden && !entry.prewarming)) return
-    entry.contentPainted = contentPainted === true
+    if (
+      !entry || entry.pluginId !== pluginId || entry.revealRevision !== revealRevision ||
+      !isAppRenderer(e) || (entry.hidden && !entry.prewarming)
+    ) return
+    entry.contentPainted = true
+    entry.hasPaintedContent = true
     entry.prewarming = false
     if (entry.hidden) {
       entry.win.webContents.setBackgroundThrottling(true)
       return
     }
-    if (entry.contentPainted) {
-      revealStandalonePluginWindowIfReady(entry)
-      deliverStandalonePluginEdit(entry)
-      deliverStandalonePluginInitialText(entry)
+    revealStandalonePluginWindowIfReady(entry)
+    deliverStandalonePluginEdit(entry)
+    deliverStandalonePluginInitialText(entry)
+  })
+  ipcMain.on('plugin-window:load-error', (e, detail: string) => {
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (entry && isAppRenderer(e) && typeof detail === 'string') {
+      failStandalonePluginWindow(entry, detail.slice(0, 500))
     }
   })
   ipcMain.on('widget:ready', (e) => {
@@ -5587,14 +5530,7 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   ipcMain.on('alert:ready', (e) => {
     if (!alertWindow || alertWindow.isDestroyed() || alertWindow.webContents.id !== e.sender.id) return
     alertContentPainted = true
-    if (alertReadyToShow && !alertRevealed) {
-      alertRevealed = true
-      if (alertRevealFallbackTimer) {
-        clearTimeout(alertRevealFallbackTimer)
-        alertRevealFallbackTimer = null
-      }
-      alertWindow.showInactive()
-    }
+    revealAlertWindowIfReady()
   })
   ipcMain.on('pin:ready', (_e, pinId: string) => {
     if (typeof pinId === 'string' && pinId) {
@@ -5845,7 +5781,7 @@ app.whenReady().then(async () => {
       }
       manager.hidden = true
       manager.revealed = false
-      manager.win.webContents.send('plugin-window:visibility', false)
+      manager.win.webContents.send('plugin-window:visibility', false, manager.revealRevision)
       manager.win.webContents.setBackgroundThrottling(true)
       manager.win.hide()
       scheduleClosedStandalonePluginRecycling(manager, 30_000)
@@ -6219,6 +6155,7 @@ app.whenReady().then(async () => {
     if (isQuitting) {
       return
     }
+    startupPluginPrewarmPending = false
     // Performance mode also prewarms the capture overlay and a general-purpose plugin shell.
     if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
       screenshotService?.prewarmCaptureOverlay()

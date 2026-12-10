@@ -125,6 +125,7 @@ function formatRelativeTime(ts: number, now: number): string {
 }
 
 export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
+  const { onContentReady } = tool
   const standaloneCtx = useContext(StandalonePluginContext)
   const isStandalone = Boolean(standaloneCtx?.standalone)
   const revealSeq = standaloneCtx?.revealSeq ?? 0
@@ -233,6 +234,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   // Sync live with always-on main-process ClipboardHistoryService
   useEffect(() => {
     let live = true
+    let receivedUpdate = false
     const applyState = (state: { monitoring: boolean; items: BackgroundClipboardEntry[] }) => {
       if (!live) return
       setMonitoring(state.monitoring)
@@ -243,19 +245,25 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
         if (first?.kind === 'text') setDraft(first.value)
         return first?.id ?? null
       })
+      onContentReady?.()
     }
+    const off = window.api.onClipboardHistoryChanged((state) => {
+      receivedUpdate = true
+      applyState(state)
+    })
     void window.api
       .getClipboardHistoryState()
-      .then(applyState)
+      .then((state) => { if (!receivedUpdate) applyState(state) })
       .catch((err) => {
-        if (live) setError(formatWorkbenchError(err, '加载剪贴板历史失败'))
+        if (!live || receivedUpdate) return
+        setError(formatWorkbenchError(err, '加载剪贴板历史失败'))
+        onContentReady?.()
       })
-    const off = window.api.onClipboardHistoryChanged(applyState)
     return () => {
       live = false
       off()
     }
-  }, [])
+  }, [onContentReady])
 
   const classified = useMemo(
     () => items.map((item) => ({ item, smartKind: classifyItem(item) })),
