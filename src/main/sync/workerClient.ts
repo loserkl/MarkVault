@@ -24,7 +24,7 @@ export function resolveSyncWorkerPath(): string | null {
  * VACUUM INTO snapshots, integrity checks, and 3-way row-level merges off the
  * Electron main thread so typing & IPC stay completely responsive.
  *
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 const DEFAULT_WORKER_IDLE_TERMINATE_MS = 45_000
 const DEFAULT_WORKER_CALL_TIMEOUT_MS = 60_000

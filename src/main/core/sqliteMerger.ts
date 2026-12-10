@@ -1,6 +1,6 @@
 /**
  * SQLite 数据库行级三方合并（3-Way Merge）与冲突检测核心引擎。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import fs from 'fs'
 import path from 'path'

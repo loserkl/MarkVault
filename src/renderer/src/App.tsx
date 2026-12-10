@@ -3,7 +3,7 @@ import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import { lazyWithPreload } from './utils/lazyWithPreload'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import React, { Suspense, lazy, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -823,7 +823,7 @@ export default function App() {
 
   const handleImportResult = useCallback(
     async (res: ImportResult | null) => {
-      if (!res) return
+      if (!res || (res.importedNotes.length === 0 && res.importedFolders === 0)) return
       if (
         res.importedNotes.length > 0 &&
         (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts')

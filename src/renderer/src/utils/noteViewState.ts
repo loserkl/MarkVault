@@ -1,6 +1,6 @@
 /**
  * 笔记滚动位置与编辑器视口状态 LRU 缓存类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class ViewStateCache<T> {
   private entries = new Map<string, T>()

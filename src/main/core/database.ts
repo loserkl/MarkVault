@@ -191,7 +191,7 @@ interface TagRow {
 
 /**
  * MarkVault 核心 SQLite 数据库与全文检索（FTS5）存储引擎。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class VaultDatabase {
   public readonly paths: VaultPaths
@@ -909,7 +909,11 @@ flowchart LR
     }
   }
 
-  public findOrCreateFolderPath(segments: string[], rootParentId: string | null = null): string | null {
+  public findOrCreateFolderPath(
+    segments: string[],
+    rootParentId: string | null = null,
+    onCreated?: () => void
+  ): string | null {
     let parentId = rootParentId
     for (const rawSeg of segments) {
       const name = rawSeg.trim()
@@ -924,6 +928,7 @@ flowchart LR
       } else {
         const created = this.createFolder(name, parentId)
         parentId = created.id
+        onCreated?.()
       }
     }
     return parentId
@@ -1192,6 +1197,18 @@ flowchart LR
     const row = this.prep(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
     if (!row || isPurgedNote(row)) return null
     return this.mapNote(row, this.getTagsForNote(id))
+  }
+
+  public createImportedNote(input: Parameters<VaultDatabase['createNote']>[0]): Note | null {
+    const title = input.title?.trim() || '无标题笔记'
+    const contentMd = input.contentMd ?? ''
+    const existing = this.prep(
+      `SELECT 1 FROM notes
+       WHERE is_deleted = 0 AND title = ? COLLATE NOCASE AND folder_id IS ?
+         AND content_hash = ? AND content_md = ?
+       LIMIT 1`
+    ).get(title, input.folderId ?? null, sha256String(`${title}\n${contentMd}`), contentMd)
+    return existing ? null : this.createNote(input)
   }
 
   public createNote(input: {

@@ -1,6 +1,6 @@
 /**
  * 笔记密码锁解锁视图与密码管理弹窗组件。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react'

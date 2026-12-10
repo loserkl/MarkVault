@@ -1,6 +1,6 @@
 /**
  * 多格式文档导入/导出（Markdown / DOCX / HTML / PDF / XLSX / ZIP）核心转换引擎。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import fs from 'fs'
 import path from 'path'
@@ -724,6 +724,7 @@ export async function importWordFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   let extractedImages = 0
 
   const turndown = createTurndown()
@@ -762,6 +763,7 @@ export async function importWordFiles(
 
       const fileBuffer = fs.readFileSync(docxPath)
       let imageIndex = 0
+      let fileImages = 0
       const result = await mammoth.convertToHtml(
         { buffer: fileBuffer },
         {
@@ -780,7 +782,7 @@ export async function importWordFiles(
               `${sanitizeFileName(rawTitle)}-img-${imageIndex}.${imgExt}`,
               mime
             )
-            extractedImages++
+            fileImages++
             return { src: att.relPath }
           })
         }
@@ -798,12 +800,17 @@ export async function importWordFiles(
       let markdown = turndown.turndown(result.value || '')
       markdown = markdown.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
-      const note = db.createNote({
+      const note = db.createImportedNote({
         folderId: targetFolderId,
         title: rawTitle || '导入的 Word 文档',
         contentMd: markdown
       })
-      importedNotes.push(note)
+      if (note) {
+        importedNotes.push(note)
+        extractedImages += fileImages
+      } else {
+        skippedDuplicates++
+      }
     } catch (err) {
       warnings.push(
         `导入 ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
@@ -831,6 +838,7 @@ export async function importWordFiles(
     importedNotes,
     importedFolders: 0,
     extractedImages,
+    skippedDuplicates,
     warnings
   }
 }
@@ -1001,7 +1009,7 @@ async function importSingleMarkdownFile(
   warnings: string[],
   sourceRoot = path.dirname(filePath),
   isFolderOrZipScope = path.resolve(sourceRoot) !== path.resolve(path.dirname(filePath))
-): Promise<{ note: Note; extractedImages: number }> {
+): Promise<{ note: Note | null; extractedImages: number }> {
   const raw = readTextFileSmart(filePath)
   const parsed = parseYamlFrontmatter(raw)
   const fileBaseName = path.basename(filePath, path.extname(filePath))
@@ -1074,7 +1082,7 @@ async function importSingleMarkdownFile(
     }
   }
 
-  const note = db.createNote({
+  const note = db.createImportedNote({
     folderId: targetFolderId,
     title,
     contentMd: content.trim(),
@@ -1082,6 +1090,8 @@ async function importSingleMarkdownFile(
     isFavorite: parsed.favorite,
     createdAt: parsed.createdAt
   })
+
+  if (!note) return { note: null, extractedImages: 0 }
 
   for (const tagName of parsed.tags) {
     try {
@@ -1212,6 +1222,7 @@ export async function importMarkdownFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   let extractedImages = 0
   const total = filePaths.length
   const maybeYield = createYieldClock()
@@ -1233,7 +1244,8 @@ export async function importMarkdownFiles(
     })
     try {
       const res = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings)
-      importedNotes.push(res.note)
+      if (res.note) importedNotes.push(res.note)
+      else skippedDuplicates++
       extractedImages += res.extractedImages
     } catch (err) {
       warnings.push(
@@ -1255,7 +1267,7 @@ export async function importMarkdownFiles(
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: 0, extractedImages, warnings }
+  return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
 }
 
 /**
@@ -1270,9 +1282,11 @@ export async function importMarkdownFolder(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   let extractedImages = 0
   const folderIds = new Map<string, string | null>()
-  const createdFolderIds = new Set<string>()
+  let importedFolders = 0
+  const countCreatedFolder = () => { importedFolders++ }
   const maybeYield = createYieldClock()
 
   const sourceRoot = path.resolve(dirPath)
@@ -1311,15 +1325,14 @@ export async function importMarkdownFolder(
 
   await scan(sourceRoot)
   const totalFiles = files.length
-  if (!totalFiles) return { importedNotes, importedFolders: 0, extractedImages, warnings }
+  if (!totalFiles) return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
 
   const resolveFolderId = (directory: string): string | null => {
     if (folderIds.has(directory)) return folderIds.get(directory)!
     const isRoot = directory === sourceRoot
     const parentId = isRoot ? targetFolderId : resolveFolderId(path.dirname(directory))
-    const id = db.findOrCreateFolderPath([isRoot ? rootName : path.basename(directory)], parentId)
+    const id = db.findOrCreateFolderPath([isRoot ? rootName : path.basename(directory)], parentId, countCreatedFolder)
     folderIds.set(directory, id)
-    if (id) createdFolderIds.add(id)
     return id
   }
 
@@ -1332,7 +1345,7 @@ export async function importMarkdownFolder(
       completed,
       total: totalFiles,
       importedNotes: importedNotes.length,
-      importedFolders: createdFolderIds.size,
+      importedFolders,
       extractedImages,
       warningsCount: warnings.length
     })
@@ -1344,12 +1357,13 @@ export async function importMarkdownFolder(
     const result = await importFolderDocument(db, filePath, resolveFolderId(path.dirname(filePath)), sourceRoot, options)
     importedNotes.push(...result.importedNotes)
     extractedImages += result.extractedImages
+    skippedDuplicates += result.skippedDuplicates
     warnings.push(...result.warnings)
     reportProgress(filePath, i + 1)
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: createdFolderIds.size, extractedImages, warnings }
+  return { importedNotes, importedFolders, extractedImages, skippedDuplicates, warnings }
 }
 
 // ==================== Export Engine ====================
@@ -1956,6 +1970,7 @@ export async function importExcelOrCsvFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   const MAX_ROWS_PER_SHEET = 2000
   const total = filePaths.length
   const maybeYield = createYieldClock()
@@ -2032,12 +2047,13 @@ export async function importExcelOrCsvFiles(
       if (nonEmptySheets === 0) {
         warnings.push(`${fileName} 为空表格，已跳过`)
       } else {
-        const note = db.createNote({
+        const note = db.createImportedNote({
           folderId: targetFolderId,
           title,
           contentMd: sections.join('\n').trim()
         })
-        importedNotes.push(note)
+        if (note) importedNotes.push(note)
+        else skippedDuplicates++
       }
     } catch (err) {
       warnings.push(
@@ -2060,7 +2076,7 @@ export async function importExcelOrCsvFiles(
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+  return { importedNotes, importedFolders: 0, extractedImages: 0, skippedDuplicates, warnings }
 }
 
 /**
@@ -2074,6 +2090,7 @@ export async function importPdfFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   const total = filePaths.length
   const maybeYield = createYieldClock()
 
@@ -2144,12 +2161,13 @@ export async function importPdfFiles(
           })
         }
 
-        const note = db.createNote({
+        const note = db.createImportedNote({
           folderId: targetFolderId,
           title,
           contentMd: mdParts.join('\n').trim()
         })
-        importedNotes.push(note)
+        if (note) importedNotes.push(note)
+        else skippedDuplicates++
       }
     } catch (err) {
       warnings.push(
@@ -2172,7 +2190,7 @@ export async function importPdfFiles(
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+  return { importedNotes, importedFolders: 0, extractedImages: 0, skippedDuplicates, warnings }
 }
 
 /**
@@ -2187,6 +2205,7 @@ export async function importHtmlFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   let extractedImages = 0
   const turndown = createTurndown()
   const total = filePaths.length
@@ -2224,6 +2243,7 @@ export async function importHtmlFiles(
       const isFolderOrZipScope = path.resolve(effectiveRoot) !== path.resolve(sourceDir)
       const imgs = findMarkdownImages(markdown)
       const resolvedCache = new Map<string, string>()
+      let fileImages = 0
       for (const img of imgs) {
         const src = img.src.trim()
         if (!src || /^https?:\/\//i.test(src)) continue
@@ -2235,7 +2255,7 @@ export async function importHtmlFiles(
         if (/^data:image\//i.test(src)) {
           try {
             const att = importDataUriImage(db, src, fileBase)
-            extractedImages++
+            fileImages++
             resolvedCache.set(src, att.relPath)
             markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
           } catch {
@@ -2248,7 +2268,7 @@ export async function importHtmlFiles(
           const att = importLocalImage(db, src, sourceDir, effectiveRoot, {
             allowRootRelative: isFolderOrZipScope
           })
-          extractedImages++
+          fileImages++
           resolvedCache.set(src, att.relPath)
           markdown = markdown.split(img.fullMatch).join(`![${img.alt}](${att.relPath})`)
         } catch {
@@ -2256,12 +2276,17 @@ export async function importHtmlFiles(
         }
       }
 
-      const note = db.createNote({
+      const note = db.createImportedNote({
         folderId: targetFolderId,
         title,
         contentMd: markdown
       })
-      importedNotes.push(note)
+      if (note) {
+        importedNotes.push(note)
+        extractedImages += fileImages
+      } else {
+        skippedDuplicates++
+      }
     } catch (err) {
       warnings.push(
         `导入 HTML ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
@@ -2283,7 +2308,7 @@ export async function importHtmlFiles(
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: 0, extractedImages, warnings }
+  return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
 }
 
 /**
@@ -2298,6 +2323,7 @@ export async function importRtfFiles(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   const turndown = createTurndown()
   const total = filePaths.length
   const maybeYield = createYieldClock()
@@ -2350,12 +2376,13 @@ export async function importRtfFiles(
           .trim()
       }
 
-      const note = db.createNote({
+      const note = db.createImportedNote({
         folderId: targetFolderId,
         title,
         contentMd: markdown
       })
-      importedNotes.push(note)
+      if (note) importedNotes.push(note)
+      else skippedDuplicates++
     } catch (err) {
       warnings.push(
         `导入 RTF ${fileName} 失败: ${err instanceof Error ? err.message : String(err)}`
@@ -2377,7 +2404,7 @@ export async function importRtfFiles(
     await maybeYield()
   }
 
-  return { importedNotes, importedFolders: 0, extractedImages: 0, warnings }
+  return { importedNotes, importedFolders: 0, extractedImages: 0, skippedDuplicates, warnings }
 }
 
 const MAX_ZIP_FILE_BYTES = 200 * 1024 * 1024 // 200 MB compressed archive cap
@@ -2454,14 +2481,20 @@ async function importFolderDocument(
       const warnings: string[] = []
       try {
         const result = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings, sourceRoot, true)
-        return { importedNotes: [result.note], importedFolders: 0, extractedImages: result.extractedImages, warnings }
+        return {
+          importedNotes: result.note ? [result.note] : [],
+          importedFolders: 0,
+          extractedImages: result.extractedImages,
+          skippedDuplicates: result.note ? 0 : 1,
+          warnings
+        }
       } catch (err) {
         warnings.push(`导入 ${path.basename(filePath)} 失败: ${err instanceof Error ? err.message : String(err)}`)
-        return { importedNotes: [], importedFolders: 0, extractedImages: 0, warnings }
+        return { importedNotes: [], importedFolders: 0, extractedImages: 0, skippedDuplicates: 0, warnings }
       }
     }
     default:
-      return { importedNotes: [], importedFolders: 0, extractedImages: 0, warnings: [] }
+      return { importedNotes: [], importedFolders: 0, extractedImages: 0, skippedDuplicates: 0, warnings: [] }
   }
 }
 
@@ -2698,8 +2731,10 @@ export async function importZipFolder(
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
+  let skippedDuplicates = 0
   let extractedImages = 0
-  const createdFolderIds = new Set<string>()
+  let importedFolders = 0
+  const countCreatedFolder = () => { importedFolders++ }
   const maybeYield = createYieldClock()
 
   const zipFileName = path.basename(zipPath)
@@ -2727,13 +2762,13 @@ export async function importZipFolder(
     const stat = fs.statSync(zipPath)
     if (!stat.isFile()) {
       warnings.push(`跳过无效压缩包: ${zipFileName}`)
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+      return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
     }
     if (stat.size > MAX_ZIP_FILE_BYTES) {
       warnings.push(
         `压缩包 "${zipFileName}" 超过大小限制 (${Math.round(MAX_ZIP_FILE_BYTES / 1024 / 1024)} MB)`
       )
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+      return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
     }
 
     const zipBuffer = fs.readFileSync(zipPath)
@@ -2747,13 +2782,13 @@ export async function importZipFolder(
       } else {
         warnings.push(`无法解析压缩包 "${zipFileName}"（文件可能已损坏或不是有效的 ZIP 格式）`)
       }
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+      return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
     }
 
     const entries = Object.values(zip.files)
     if (entries.length > maxEntries) {
       warnings.push(`压缩包 "${zipFileName}" 包含条目过多（超过 ${maxEntries} 个），已中止导入`)
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+      return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
     }
 
     // Pre-plan extractable entries so extraction phase has an exact total
@@ -2863,7 +2898,7 @@ export async function importZipFolder(
 
     if (!containsImportableDocs(extractRoot)) {
       warnings.push(`压缩包 "${zipFileName}" 中未找到可导入的文档文件`)
-      return { importedNotes, importedFolders: 0, extractedImages, warnings }
+      return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
     }
 
     // Decide root folder cleanly:
@@ -2891,12 +2926,12 @@ export async function importZipFolder(
     const totalDocs = countImportableDocs(walkStartDir)
     let processedDocs = 0
 
-    const rootFolderId = db.findOrCreateFolderPath([rootFolderName], targetFolderId)
-    if (rootFolderId) createdFolderIds.add(rootFolderId)
+    const rootFolderId = db.findOrCreateFolderPath([rootFolderName], targetFolderId, countCreatedFolder)
 
     const absorbSubResult = (r: ImportResult) => {
       importedNotes.push(...r.importedNotes)
       extractedImages += r.extractedImages
+      skippedDuplicates += r.skippedDuplicates
       warnings.push(...r.warnings)
     }
 
@@ -2911,8 +2946,7 @@ export async function importZipFolder(
 
         if (entry.isDirectory()) {
           if (containsImportableDocs(fullPath)) {
-            const subId = db.findOrCreateFolderPath([entry.name], parentFolderId)
-            if (subId) createdFolderIds.add(subId)
+            const subId = db.findOrCreateFolderPath([entry.name], parentFolderId, countCreatedFolder)
             await walkExtracted(fullPath, subId)
           }
           continue
@@ -2931,7 +2965,7 @@ export async function importZipFolder(
           completed: processedDocs,
           total: totalDocs,
           importedNotes: importedNotes.length,
-          importedFolders: createdFolderIds.size,
+          importedFolders,
           extractedImages,
           warningsCount: warnings.length
         })
@@ -2947,7 +2981,7 @@ export async function importZipFolder(
           completed: processedDocs,
           total: totalDocs,
           importedNotes: importedNotes.length,
-          importedFolders: createdFolderIds.size,
+          importedFolders,
           extractedImages,
           warningsCount: warnings.length
         })
@@ -2972,8 +3006,9 @@ export async function importZipFolder(
 
   return {
     importedNotes,
-    importedFolders: createdFolderIds.size,
+    importedFolders,
     extractedImages,
+    skippedDuplicates,
     warnings
   }
 }
@@ -2995,10 +3030,11 @@ export async function importZipFolders(
   let importedFolders = 0
   let extractedImages = 0
   const warnings: string[] = []
-  const totalZips = zipPaths.length
+  const uniquePaths = [...new Set(zipPaths)]
+  const totalZips = uniquePaths.length
+  let skippedDuplicates = zipPaths.length - totalZips
 
-  for (let i = 0; i < zipPaths.length; i++) {
-    const zipPath = zipPaths[i]
+  for (const [i, zipPath] of uniquePaths.entries()) {
     const sliceStart = (i / totalZips) * 100
     const sliceEnd = ((i + 1) / totalZips) * 100
     const subProgress = mapProgressSlice(options.onProgress, sliceStart, sliceEnd, {
@@ -3014,10 +3050,11 @@ export async function importZipFolders(
     importedNotes.push(...res.importedNotes)
     importedFolders += res.importedFolders
     extractedImages += res.extractedImages
+    skippedDuplicates += res.skippedDuplicates
     warnings.push(...res.warnings)
   }
 
-  return { importedNotes, importedFolders, extractedImages, warnings }
+  return { importedNotes, importedFolders, extractedImages, skippedDuplicates, warnings }
 }
 
 /**
@@ -3051,7 +3088,9 @@ export async function importAnySupportedPaths(
   const dirs: string[] = []
   const warnings: string[] = []
 
-  for (const fp of filePaths) {
+  const uniquePaths = new Set(filePaths)
+  let skippedDuplicates = filePaths.length - uniquePaths.size
+  for (const fp of uniquePaths) {
     if (!fs.existsSync(fp)) continue
     const stat = fs.statSync(fp)
     if (stat.isDirectory()) {
@@ -3079,6 +3118,7 @@ export async function importAnySupportedPaths(
     importedNotes.push(...r.importedNotes)
     importedFolders += r.importedFolders
     extractedImages += r.extractedImages
+    skippedDuplicates += r.skippedDuplicates
     warnings.push(...r.warnings)
   }
 
@@ -3153,7 +3193,7 @@ export async function importAnySupportedPaths(
     absorb(await step.run(subProgress))
   }
 
-  return { importedNotes, importedFolders, extractedImages, warnings }
+  return { importedNotes, importedFolders, extractedImages, skippedDuplicates, warnings }
 }
 
 // ==================== Extended Exporters (Plain TXT & CSV Tables) ====================

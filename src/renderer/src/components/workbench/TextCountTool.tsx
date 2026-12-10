@@ -13,10 +13,10 @@ import {
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
-const SAMPLE_TEXT = `MarkVault 本地优先 Markdown 知识库与插件工作台，致力于提供顺滑、克制且高效的日常记录与数据处理体验。
+const SAMPLE_TEXT = `周会记录
 
-无论是整理接口文档、核对订单清单，还是快速脱敏与拼图分享，都能在毫秒级完成响应。
-Version 2.0 supports offline JSON extraction, table paste, image stitching, and instant word counting.`
+本周整理了 3 份接口文档。下周核对订单清单，补上缺少的截图。
+Next meeting is on Monday.`
 
 export default function TextCountTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_TEXT)

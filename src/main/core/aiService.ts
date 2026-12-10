@@ -1,6 +1,6 @@
 /**
  * AI 对话、流式补全与模型列表拉取核心服务。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import type { AiChatMessage, AiFetchModelsResult, AiModelOption } from '../../shared/types'
 export { parseAiPasteInput } from '../../shared/aiPresets'

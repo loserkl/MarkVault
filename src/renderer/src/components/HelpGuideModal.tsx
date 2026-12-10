@@ -121,7 +121,7 @@ const SYNTAX_EXAMPLES = [
   {
     name: '代码块',
     syntax: '```ts\nconst hello = "MarkVault"\n```',
-    desc: '支持语法高亮与一键复制',
+    desc: '支持语法高亮，可复制代码',
     snippet: '\n```ts\nfunction greet(name: string) {\n  return `Hello, ${name}`\n}\n```\n'
   },
   {
@@ -238,7 +238,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
                     onClose()
                   }}
                 >
-                  插入试用
+                  插入示例
                 </Button>
               </div>
             ))}
@@ -251,7 +251,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
           <div className="p-4 rounded-lg bg-list border border-separator space-y-3 text-primary">
             <div className="text-body font-semibold flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-success" strokeWidth={1.75} />
-              <span>本地优先与多端同步保护</span>
+              <span>保存、同步与备份</span>
             </div>
             <ol className="list-decimal pl-5 space-y-2 text-secondary">
               <li>笔记和附件保存在本地仓库，写作时自动保存。</li>
@@ -304,12 +304,12 @@ function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCe
 }) {
   return (
     <div className="space-y-3">
-      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="用好首页插件工作台"
+      <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="搜索和启用插件"
         action={<Button size="xs" variant="secondary" onClick={onOpenPluginCenter}>打开插件中心</Button>}>
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>按名称或关键词搜索，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 浏览结果，<Kbd keys="Escape" isMac={isMac} /> 清空搜索。</li>
           <li>在「插件中心」启用、安装或固定插件，固定后可从首页「已固定」分类快速找到。</li>
-          <li>工具在独立窗口打开。支持复制或下载的结果可直接带走，在已有仓库时还可用支持的工具另存或插入笔记。</li>
+          <li>插件在独立窗口运行。部分插件支持复制或下载结果，打开仓库后也可以把结果插入笔记或另存为新笔记。</li>
         </ol>
       </GuideSection>
       {PLUGIN_GUIDES.map((item) => (
@@ -337,7 +337,7 @@ function OperationGuide({ isMac, onSelectTab }: {
     <div className="space-y-4">
       <div className="space-y-1">
         <h2 className="text-title font-semibold text-primary">从首页开始</h2>
-        <p className="text-secondary">插件无需建库即可使用；需要沉淀与同步笔记时，再打开本地仓库。</p>
+        <p className="text-secondary">首页可以打开插件、查看最近的笔记和添加提醒。</p>
       </div>
 
       <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="查找并打开插件"
@@ -348,7 +348,7 @@ function OperationGuide({ isMac, onSelectTab }: {
       <GuideSection icon={<Clipboard size={16} strokeWidth={1.75} />} title="整理、分享和恢复笔记">
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>在侧栏用文件夹和标签整理笔记，正文输入 <code>[[</code> 可链接到其他笔记。</li>
-          <li>右键顶部标签页或首页最近编辑卡片，选择「复制文件」，即可把 Markdown 文件粘贴到支持文件粘贴的位置。</li>
+          <li>右键侧栏笔记、顶部标签页或首页的笔记卡片，选择「复制文件」。然后在访达或文件资源管理器里粘贴 Markdown 文件。</li>
           <li>误删的笔记可到废纸篓恢复，改错的正文可通过「历史版本」对比并恢复。</li>
         </ol>
       </GuideSection>
@@ -359,16 +359,16 @@ function OperationGuide({ isMac, onSelectTab }: {
           <li>选择本地目录创建仓库，或通过「从 Git 仓库恢复」拉取已有笔记库。</li>
           <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记，顶部切换写作、源码与阅读视图；按 <Kbd keys={shortcut('search')} isMac={isMac} /> 全局检索或调出命令。</li>
           <li>选中文字可快速排版，输入 <Kbd keys="/" isMac={isMac} /> 可插入标题、表格和待办等内容。</li>
-          <li>支持拖拽导入 Markdown、Word（.docx）、PDF、Excel、HTML、TXT 与文件夹，自动保留目录层级。</li>
+          <li>拖入文件或文件夹即可导入，文件夹会保留原有层级。目标文件夹里已有相同标题和正文的笔记时，导入会跳过该文件。</li>
         </ol>
       </GuideSection>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <GuideSection icon={<Timer size={16} strokeWidth={1.75} />} title="桌面小工具">
-          <p>从首页或系统托盘呼出，随手勾选待办、记录闪念或开启番茄计时；关闭窗口不影响后台计时。</p>
+          <p>从首页或托盘打开小工具，可勾选待办、记一条闪念或开始计时。关掉窗口后，计时仍会继续。</p>
         </GuideSection>
         <GuideSection icon={<Activity size={16} strokeWidth={1.75} />} title="查看与释放内存">
-          <p>在「设置 → 数据与备份」或可视化管理中心查看进程占用，也可从命令面板或托盘一键释放内存。</p>
+          <p>在「偏好设置 → 数据与备份」查看内存占用。命令面板和托盘也有释放内存的入口。</p>
         </GuideSection>
       </div>
 

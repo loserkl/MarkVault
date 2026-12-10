@@ -250,9 +250,90 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
         const result = route === 'folder chooser'
           ? await importMarkdownFolder(db, dir)
           : await importAnySupportedPaths(db, [dir])
-        expect(result).toEqual({ importedNotes: [], importedFolders: 0, extractedImages: 0, warnings: [] })
+        expect(result).toEqual({ importedNotes: [], importedFolders: 0, extractedImages: 0, skippedDuplicates: 0, warnings: [] })
       }
       expect(db.listFolders()).toHaveLength(before)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('skips an existing note and repeated input paths while preserving same-title updates and other folders', async () => {
+    const vault = makeTempDir('duplicate-notes-vault')
+    const source = makeTempDir('duplicate-notes-source')
+    const report = path.join(source, '报告.md')
+    const copy = path.join(source, '报告副本.md')
+    const original = '---\ntitle: 报告\n---\n初稿内容'
+    fs.writeFileSync(report, original)
+    fs.writeFileSync(copy, original)
+
+    const db = new VaultDatabase(vault, 'Test device')
+    try {
+      const existing = db.createNote({ title: '报告', contentMd: '初稿内容', isPinned: true })
+      const repeated = await importAnySupportedPaths(db, [report, copy, report])
+      expect(repeated).toMatchObject({ importedNotes: [], skippedDuplicates: 3, warnings: [] })
+      expect(db.getNote(existing.id)).toMatchObject({ revision: existing.revision, isPinned: true })
+
+      fs.writeFileSync(report, '---\ntitle: 报告\n---\n修订内容')
+      const revised = await importAnySupportedPaths(db, [report])
+      expect(revised.importedNotes).toHaveLength(1)
+      expect(db.getNote(revised.importedNotes[0].id)?.contentMd).toBe('修订内容')
+      expect(db.getNote(existing.id)?.contentMd).toBe('初稿内容')
+
+      const otherFolder = db.createFolder('归档')
+      const archived = await importAnySupportedPaths(db, [copy], otherFolder.id)
+      expect(archived.importedNotes).toHaveLength(1)
+      expect(archived.importedNotes[0].folderId).toBe(otherFolder.id)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('skips a repeated folder import without recounting reused folders, and keeps different image contents', async () => {
+    const db = new VaultDatabase(makeTempDir('duplicate-folder-vault'), 'Test device')
+    const source = makeTempDir('duplicate-folder-source')
+    const doc = path.join(source, '说明.md')
+    const image = path.join(source, 'picture.png')
+    fs.writeFileSync(doc, '正文\n\n![图片](picture.png)')
+    fs.writeFileSync(image, TINY_PNG_BUFFER)
+
+    try {
+      const first = await importMarkdownFolder(db, source)
+      expect(first).toMatchObject({ importedFolders: 1, extractedImages: 1, skippedDuplicates: 0 })
+      expect(first.importedNotes).toHaveLength(1)
+
+      const repeated = await importMarkdownFolder(db, source)
+      expect(repeated).toEqual({ importedNotes: [], importedFolders: 0, extractedImages: 0, skippedDuplicates: 1, warnings: [] })
+
+      const replacement = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF9sAAAAASUVORK5CYII=', 'base64')
+      fs.writeFileSync(image, replacement)
+      const changed = await importMarkdownFolder(db, source)
+      expect(changed.importedNotes).toHaveLength(1)
+      expect(changed.skippedDuplicates).toBe(0)
+      expect(changed.importedFolders).toBe(0)
+      expect(db.getNote(changed.importedNotes[0].id)?.contentMd).not.toBe(db.getNote(first.importedNotes[0].id)?.contentMd)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('counts duplicate ZIP selections and skips existing notes across document formats', async () => {
+    const db = new VaultDatabase(makeTempDir('duplicate-zip-vault'), 'Test device')
+    const source = makeTempDir('duplicate-zip-source')
+    const archive = path.join(source, '资料.zip')
+    const zip = new JSZip()
+    zip.file('清单.csv', '项目,数量\n书,1\n')
+    zip.file('报告.pdf', buildTextPdf())
+    zip.file('说明.html', '<html><head><title>说明</title></head><body><p>资料内容</p></body></html>')
+    fs.writeFileSync(archive, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    try {
+      const first = await importZipFolders(db, [archive, archive])
+      expect(first.importedNotes).toHaveLength(3)
+      expect(first).toMatchObject({ importedFolders: 1, skippedDuplicates: 1, warnings: [] })
+
+      const repeated = await importAnySupportedPaths(db, [archive])
+      expect(repeated).toMatchObject({ importedNotes: [], importedFolders: 0, skippedDuplicates: 3, warnings: [] })
     } finally {
       db.close()
     }
@@ -609,13 +690,14 @@ describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Sec
       const mixedRes = await importAnySupportedPaths(db, [standaloneMd, zipPath], null, (ev) =>
         mixedEvents.push(ev)
       )
-      expect(mixedRes.importedNotes.length).toBe(3)
+      expect(mixedRes.importedNotes).toHaveLength(1)
+      expect(mixedRes.skippedDuplicates).toBe(2)
       const mixedPercents = mixedEvents.map((e) => e.percent).filter((p): p is number => p !== null)
       for (let i = 1; i < mixedPercents.length; i++) {
         expect(mixedPercents[i]).toBeGreaterThanOrEqual(mixedPercents[i - 1])
       }
       expect(mixedPercents[mixedPercents.length - 1]).toBe(100)
-      expect(mixedEvents[mixedEvents.length - 1].importedNotes).toBe(3)
+      expect(mixedEvents[mixedEvents.length - 1].importedNotes).toBe(1)
     } finally {
       db.close()
     }

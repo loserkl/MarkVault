@@ -175,7 +175,7 @@ export interface MacEventTapBridgeDeps {
 
 /**
  * macOS CGEventTap 高优先级全局热键守护进程桥接类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class MacEventTapBridge {
   private proc: ChildProcessByStdio<Writable, Readable, null> | null = null

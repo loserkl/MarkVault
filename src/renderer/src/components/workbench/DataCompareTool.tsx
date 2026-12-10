@@ -287,7 +287,7 @@ export default function DataCompareTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="数据比对"
-      subtitle="按主键或行号精准比对字段变化，导出报告与 SQL 同步脚本"
+      subtitle="按主键或行号比较数据，可导出差异报告和 SQL"
       icon={<GitCompareArrows className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => void runCompare()}
       onFind={() => searchRef.current?.focus()}

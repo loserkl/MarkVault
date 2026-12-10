@@ -1,11 +1,13 @@
 import type { PluginManifest } from './types'
+import { MARKVAULT_AUTHOR } from './appInfo'
 
 export interface OfficialPluginCopy {
   name: string
   description: string
 }
 
-export const OFFICIAL_PLUGIN_AUTHORS = new Set(['MarkVault 官方扩展', '在线 Web 插件'])
+const LEGACY_EXTENSION_AUTHOR = 'MarkVault 官方扩展'
+export const OFFICIAL_PLUGIN_AUTHORS = new Set([MARKVAULT_AUTHOR, LEGACY_EXTENSION_AUTHOR, '在线 Web 插件'])
 
 /**
  * Concise single-line display names & descriptions shared by the official catalog
@@ -254,8 +256,9 @@ export function normalizeOfficialPluginCopy(manifest: PluginManifest): PluginMan
   if (manifest.author && !OFFICIAL_PLUGIN_AUTHORS.has(manifest.author)) {
     return manifest
   }
-  if (manifest.name === copy.name && manifest.description === copy.description) {
+  const author = manifest.author === LEGACY_EXTENSION_AUTHOR ? MARKVAULT_AUTHOR : manifest.author
+  if (manifest.name === copy.name && manifest.description === copy.description && manifest.author === author) {
     return manifest
   }
-  return { ...manifest, name: copy.name, description: copy.description }
+  return { ...manifest, author, name: copy.name, description: copy.description }
 }

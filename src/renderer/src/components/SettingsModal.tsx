@@ -46,6 +46,7 @@ import type {
   VaultStats
 } from '@shared/types'
 import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
+import { MARKVAULT_AUTHOR } from '@shared/appInfo'
 import { THEME_MODES, THEME_PALETTES } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { MemoryMonitorCard } from './MemoryMonitorCard'
@@ -1652,8 +1653,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingsGroup title="关于 MarkVault">
                   <SettingsRow
                     label="版本"
-                    description="本地优先的 Markdown 笔记应用"
+                    description="Markdown 笔记应用"
                     control={<span className="text-body font-medium text-primary tabular-nums">v0.2.0</span>}
+                  />
+                  <SettingsRow
+                    label="作者"
+                    control={<span className="text-body text-secondary">{MARKVAULT_AUTHOR}</span>}
                   />
                   <SettingsRow
                     label="运行平台"
@@ -1723,28 +1728,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   />
                 </SettingsGroup>
 
-                <SettingsGroup title="核心特性">
+                <SettingsGroup title="其他功能">
                   <div className="p-4 space-y-2.5">
                     {[
                       {
-                        title: '无阻塞三路同步',
-                        detail: '后台执行快照与行级合并，冲突自动保留副本，不打断写作。'
+                        title: '后台同步',
+                        detail: '在后台生成快照和合并笔记。两端同时修改一篇笔记时会保留冲突副本。'
                       },
                       {
-                        title: '原级截图与贴图',
-                        detail: '支持窗口识别、放大镜取色、打码标注与多图置顶贴屏。'
+                        title: '截图与贴图',
+                        detail: '可按窗口截图、放大取色、打码和标注。截图也可以置顶显示。'
                       },
                       {
-                        title: '智能内存回收',
-                        detail: '实时监控进程内存，支持空闲自动整理与一键深度释放。'
+                        title: '内存管理',
+                        detail: '可查看各进程的内存占用，也可以手动清理缓存。'
                       },
                       {
-                        title: '本地隐私与安全',
-                        detail: '凭证经系统钥匙串加密，支持笔记密码锁与插件沙箱隔离。'
+                        title: '凭据与笔记锁定',
+                        detail: '凭据由系统加密存储。可以锁定笔记，插件在沙箱中运行。'
                       },
                       {
-                        title: '双端原生体验',
-                        detail: 'macOS 与 Windows 统一快捷键体系与低占用托盘常驻。'
+                        title: '快捷键与托盘',
+                        detail: 'macOS 和 Windows 都支持全局快捷键和托盘菜单。'
                       }
                     ].map((item) => (
                       <div

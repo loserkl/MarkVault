@@ -160,7 +160,7 @@ interface ActiveJob {
  * - Immediately terminates the worker if a run is cancelled, superseded by a newer keystroke, or exceeds timeout
  * - Auto-terminates after 30s idle (or immediately on MemoryManager release) so idle RAM cost is 0 MB
  *
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class PluginScriptRunner {
   private worker: Worker | null = null

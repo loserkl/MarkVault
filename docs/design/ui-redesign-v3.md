@@ -1,12 +1,12 @@
-# MarkVault 界面与功能完善方案 v3（给实现者用）
+# MarkVault 界面与功能方案 v3
 
-> **给执行 AI 的说明（先读完这一节）**
+> **范围与参考资料**
 >
 > - 本方案在 **v2 已经落地** 的基础上继续做（图标栏 NavRail、NoteListPanel 分组列表、悬浮格式胶囊、居中文档区）。v2 文档：`docs/design/ui-redesign-v2.md`。
 > - 效果图在 `docs/design/v3/`：`main.jpg`（主界面 + 检查器 + 双链预览）、`home.jpg`（首页「今天」）、`palette.jpg`（命令面板）、`settings.jpg`（设置·外观）。**效果图看整体感觉，具体尺寸、颜色、行为以本文为准。**
 >   - 效果图里的「NEW」「ACTIVE」角标只是标注，**不要实现**。
 >   - `home.jpg` 左侧展示的是「图标栏显示文字标签」的模式（见 K 节外观设置），默认仍然是 56px 纯图标栏。
->   - 效果图里少数中文有 AI 生成的笔画错误，一律以本文的文案为准。
+>   - 界面文案以本文为准。
 > - 技术栈：Electron + React 18 + TS + Tailwind + Tiptap 3 + CodeMirror 6 + lucide-react。UI 组件优先复用 `src/renderer/src/ui/`（IconButton、PortalMenu、MenuItem、Kbd、DropdownSelect、Sheet、EmptyState、Button、useConfirm）。
 > - **本方案的绝大部分功能，现有 IPC 已经能支撑**（见第 4 节对照表）。**不改数据库结构，不改同步逻辑**。主进程只允许第 4.2 节列出的那一处小改动。
 > - 每完成一个阶段（第 7 节）都要：`npm run typecheck && npm test` 通过 → 单独提交 → 对照第 8 节对应的验收项自查。

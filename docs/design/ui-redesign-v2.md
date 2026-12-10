@@ -1,6 +1,6 @@
-# MarkVault 界面布局重设计方案 v2（给实现者用）
+# MarkVault 界面布局方案 v2
 
-> **给执行 AI 的说明**：你要在现有的 MarkVault（Electron + React 18 + TypeScript + Tailwind + Tiptap + CodeMirror + lucide-react）代码库里实现本方案。
+> 本方案记录界面布局调整。技术栈为 Electron、React、TypeScript、Tailwind、Tiptap 和 CodeMirror。
 > - 目标效果图：`docs/design/ui-redesign-v2-mockup.jpg`
 > - 当前界面：`docs/design/ui-current.jpg`
 > - **只改布局与视觉，不改业务逻辑**：所有现有功能、回调、快捷键、IPC 调用都要保留并且可以用。

@@ -1,4 +1,5 @@
 import type { PluginManifest } from './types'
+import { MARKVAULT_AUTHOR } from './appInfo'
 
 export const EVERYDAY_PLUGINS = [
   { id: 'builtin.json-extract', name: 'JSON 批量取值', shortName: 'JSON取值', description: '按路径批量提取字段与数组值', icon: 'braces', category: 'developer' },
@@ -9,7 +10,7 @@ export const EVERYDAY_PLUGINS = [
   { id: 'builtin.scratch-note', name: '随手记', shortName: '随手记', description: '多标签临时便签，自动保存可发笔记', icon: 'file-text', category: 'text' },
   { id: 'builtin.text-count', name: '字数统计', shortName: '字数统计', description: '统计汉字、词数、字节与高频词', icon: 'hash', category: 'text' },
   { id: 'builtin.list-reconcile', name: '清单核对', shortName: '清单核对', description: '双清单找缺项、交集与重复项', icon: 'table', category: 'data' },
-  { id: 'builtin.amount-tax', name: '金额与税率', shortName: '金额税率', description: '含税未税精准互算与大写人民币', icon: 'database', category: 'data' },
+  { id: 'builtin.amount-tax', name: '金额与税率', shortName: '金额税率', description: '含税金额、未税金额与人民币大写', icon: 'database', category: 'data' },
   { id: 'builtin.file-hash', name: '文件校验', shortName: '文件校验', description: '计算 SHA-256/MD5 并核对校验值', icon: 'hash', category: 'developer' },
   { id: 'builtin.pomodoro-focus', name: '番茄专注', shortName: '番茄专注', description: '番茄钟、倒计时、秒表与今日专注复盘', icon: 'clock', category: 'text' },
   { id: 'builtin.chinese-typography', name: '中文排版与简繁', shortName: '中文排版', description: '中英自动加空格、标点规范与简繁互转', icon: 'wand', category: 'text' },
@@ -44,7 +45,7 @@ export const WORKBENCH_PLUGIN_MANIFESTS = [
 ].map((item) => ({
   ...item,
   version: '1.0.0',
-  author: 'MarkVault',
+  author: MARKVAULT_AUTHOR,
   kind: 'builtin-ui',
   compatibility: 'markvault'
 })) as PluginManifest[]

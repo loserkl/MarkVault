@@ -1,6 +1,6 @@
 /**
  * Electron Preload 安全上下文桥接层（向渲染进程暴露受控 IPC API）。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult } from '../shared/workbenchTypes'

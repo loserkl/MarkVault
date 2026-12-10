@@ -20,7 +20,7 @@ export { cloneVaultFromGit, testRemoteGitConnection }
 
 /**
  * 基于 SQLite 行级三方合并与 Git 仓库的同步协调服务。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class GitSyncService {
   public readonly writeGate: WriteGate

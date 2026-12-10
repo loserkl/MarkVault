@@ -3,7 +3,7 @@
   "version": "0.2.0",
   "description": "Cross-platform (macOS & Windows) local-first Markdown note app with SQLite Git sync",
   "main": "./out/main/index.js",
-  "author": "MarkVault",
+  "author": "Xuesong Tang",
   "license": "MIT",
   "scripts": {
     "build:hotkey-helper": "node scripts/build-mac-hotkey-helper.mjs && node scripts/build-mac-ocr-helper.mjs",

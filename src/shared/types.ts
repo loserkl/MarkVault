@@ -229,6 +229,7 @@ export interface ImportResult {
   importedNotes: NoteSummary[]
   importedFolders: number
   extractedImages: number
+  skippedDuplicates: number
   warnings: string[]
 }
 
@@ -245,6 +246,7 @@ export interface ImportProgress {
   importedNotes: number
   importedFolders: number
   extractedImages: number
+  skippedDuplicates?: number
   warningsCount: number
   warnings?: string[]
   errorMessage?: string

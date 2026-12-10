@@ -353,6 +353,7 @@ describe('Shared utilities: aiPresets, hljsCore, officialPluginCopy, windowLayou
     const normalized = normalizeOfficialPluginCopy(officialOutdated)
     expect(normalized.name).toBe(expected.name)
     expect(normalized.description).toBe(expected.description)
+    expect(normalized.author).toBe('Xuesong Tang')
 
     // Already normalized returns same reference
     expect(normalizeOfficialPluginCopy(normalized)).toBe(normalized)

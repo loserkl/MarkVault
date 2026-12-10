@@ -1,6 +1,6 @@
 /**
  * Markdown 编辑器主容器：双模编辑（富文本/分屏源码）、标题元数据与右侧大纲/AI 检查器。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'

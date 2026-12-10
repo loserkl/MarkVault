@@ -258,7 +258,7 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
 
 /**
  * 多进程内存监控与分级主动回收管理器。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class MemoryManager {
   private readonly deps: MemoryManagerDeps

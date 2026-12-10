@@ -254,7 +254,7 @@ export interface GlobalShortcutManagerDeps {
 
 /**
  * 跨平台全局快捷键注册、冲突检测与持久化管理类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class GlobalShortcutManager {
   private readonly filePath: string

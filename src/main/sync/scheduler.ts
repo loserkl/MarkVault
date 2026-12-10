@@ -46,7 +46,7 @@ const RESUME_DELAY_MS = 10_000
  *   network/rejected/lock/unknown -> exponential Backoff (30s..30m, unknown blocks after 5 attempts)
  * - Manual sync skips backoff wait immediately
  *
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class SyncScheduler {
   private readonly deps: SyncSchedulerDeps

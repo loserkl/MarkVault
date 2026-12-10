@@ -514,7 +514,7 @@ function detectOnScreenWindowsMac(displayBounds: PinBounds, signal: AbortSignal)
 
 /**
  * 屏幕截图、框选捕获与桌面置顶贴图（Pin）服务类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class ScreenshotService {
   private readonly configPath: string

@@ -1,6 +1,6 @@
 /**
  * 基于 CodeMirror 6 的源码分屏 Markdown 编辑器组件。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react'
 import { EditorView } from '@codemirror/view'

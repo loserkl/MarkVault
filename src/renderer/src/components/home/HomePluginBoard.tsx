@@ -224,7 +224,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
         <SearchField id={searchId} value={query} aria-label="搜索插件"
           aria-controls={hasResults ? resultsId : undefined} aria-describedby={`${searchId}-hint`}
-          placeholder="搜索插件，回车直达…" autoComplete="off" spellCheck={false} maxLength={100}
+          placeholder="搜索插件…" autoComplete="off" spellCheck={false} maxLength={100}
           onValueChange={value => { setQuery(value); setPage(0) }} onKeyDown={searchKeys} />
         <p id={`${searchId}-hint`} className="sr-only">按向下键浏览，搜索后按回车打开第一项。</p>
         {hasResults && <span className="mv-home-plugin-search-keys" aria-hidden="true">

@@ -47,6 +47,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
       progress.phase === 'done' && progress.importedNotes === 0 && hasWarnings
     const isSuccess = progress.phase === 'done' && progress.importedNotes > 0
     const isActive = !isFinished
+    const skippedDuplicates = progress.skippedDuplicates ?? 0
 
     const summaryParts: string[] = []
     if (progress.importedFolders > 0) summaryParts.push(`${progress.importedFolders} 个文件夹`)
@@ -152,10 +153,11 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
               <p className="text-primary">
                 已导入 {summaryParts.join('、')}
               </p>
-            ) : warningsList.length > 0 ? (
+            ) : warningsList.length > 0 && skippedDuplicates === 0 ? (
               <p className="text-primary break-words">{warningsList[0]}</p>
-            ) : (
-              <p>未发现可导入的文档文件</p>
+            ) : skippedDuplicates === 0 ? <p>没有可导入的文档</p> : null}
+            {progress.phase === 'done' && skippedDuplicates > 0 && (
+              <p>已跳过 {skippedDuplicates} 个重复项</p>
             )}
           </div>
 
@@ -194,7 +196,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
           {/* Expandable Warnings Detail when finished with skipped items */}
           {progress.phase === 'done' &&
             warningsList.length > 0 &&
-            (progress.importedNotes > 0 || warningsList.length > 1) && (
+            (progress.importedNotes > 0 || skippedDuplicates > 0 || warningsList.length > 1) && (
               <div className="mt-2 pt-2 border-t border-separator">
                 <Button variant="plain" size="xs"
                   type="button"
@@ -203,7 +205,7 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                 >
                   <span className="inline-flex items-center gap-1 font-medium">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
-                    <span>{warningsList.length} 条跳过 / 提示信息</span>
+                    <span>{warningsList.length} 条导入提示</span>
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 transition-transform duration-[var(--mv-dur-fast)] ${

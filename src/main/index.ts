@@ -1,6 +1,6 @@
 /**
  * Electron 主进程入口：窗口生命周期、托盘、全局快捷键与 IPC 路由调度。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import fs from 'fs'
 import os from 'os'
@@ -4472,13 +4472,14 @@ function registerIpcHandlers(): void {
         {
           jobId,
           phase: 'done',
-          label: out.importedNotes.length > 0 ? '导入完成' : '导入已结束',
+          label: out.importedNotes.length > 0 || out.skippedDuplicates > 0 ? '导入完成' : '导入已结束',
           percent: 100,
           completed: out.importedNotes.length,
           total: out.importedNotes.length,
           importedNotes: out.importedNotes.length,
           importedFolders: out.importedFolders,
           extractedImages: out.extractedImages,
+          skippedDuplicates: out.skippedDuplicates,
           warningsCount: out.warnings.length,
           warnings: out.warnings
         },
@@ -4514,7 +4515,7 @@ function registerIpcHandlers(): void {
   handle('import:any-dialog', async (e, targetFolderId: string | null) => {
     const initialDb = requireDb()
     const res = await showOpenDialogSafe(e.sender, {
-      title: '万能导入：选择文档或 ZIP 文件夹压缩包',
+      title: '选择要导入的文档或 ZIP 文件',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {

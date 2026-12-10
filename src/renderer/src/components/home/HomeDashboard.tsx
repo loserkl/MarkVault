@@ -1,6 +1,6 @@
 /**
  * 首页知识库工作台与概览仪表盘组件。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
@@ -975,13 +975,13 @@ export const HomeDashboard = memo(function HomeDashboard({
               </section>
 
               {/* Writing Pulse + Embedded Focus Timer */}
-              <section className="mv-home-bento-card mv-spotlight-card" aria-label="写作脉搏与专注">
+              <section className="mv-home-bento-card mv-spotlight-card" aria-label="写作统计与专注">
                 <div className="mv-home-card-head">
                   <h2 className="mv-home-panel-title">
                     <span className="mv-home-card-icon" aria-hidden="true">
                       <Activity size={14} strokeWidth={1.75} />
                     </span>
-                    <span>写作脉搏与专注</span>
+                    <span>写作统计与专注</span>
                   </h2>
                   <Button variant="link" onClick={onInsights}>
                     详细统计 <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />

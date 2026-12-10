@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { MARKVAULT_AUTHOR } from '../../shared/appInfo'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
 import type {
@@ -57,7 +58,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     name: 'JSON 工具',
     shortName: 'JSON',
     version: '1.0.0',
-    author: 'MarkVault',
+    author: MARKVAULT_AUTHOR,
     description: '格式化、压缩与节点树',
     icon: 'braces',
     category: 'developer',
@@ -71,7 +72,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     name: 'SQL IN 转义',
     shortName: 'SQL IN',
     version: '1.0.0',
-    author: 'MarkVault',
+    author: MARKVAULT_AUTHOR,
     description: '表格列一键转 SQL IN',
     icon: 'database',
     category: 'data',
@@ -85,7 +86,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     name: '开发工具箱',
     shortName: '开发工具箱',
     version: '1.0.0',
-    author: 'MarkVault',
+    author: MARKVAULT_AUTHOR,
     description: '时间戳、编解码、正则与对比',
     icon: 'clock',
     category: 'developer',
@@ -99,7 +100,7 @@ export const BUILTIN_PLUGIN_MANIFESTS: readonly PluginManifest[] = [
     name: '截图与贴图',
     shortName: '截图贴图',
     version: '1.0.0',
-    author: 'MarkVault',
+    author: MARKVAULT_AUTHOR,
     description: '选区截图、标注与贴屏',
     icon: 'camera',
     category: 'format',
@@ -450,7 +451,7 @@ async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<stri
 
 /**
  * 插件安装、启用状态、清单校验与本地存储管理类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class PluginStore {
   readonly rootDir: string

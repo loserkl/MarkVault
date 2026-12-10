@@ -6,7 +6,7 @@ export interface UndoEntry {
 
 /**
  * 可过期异步操作撤销栈管理类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class UndoStack {
   private entries: UndoEntry[] = []

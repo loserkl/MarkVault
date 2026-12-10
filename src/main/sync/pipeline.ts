@@ -347,7 +347,7 @@ const MAX_PUSH_ATTEMPTS = 3
 
 /**
  * Git + SQLite 双向同步核心流水线（预检、快照、拉取合并、原子落盘与推送重试）。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class SyncPipeline {
   private readonly deps: SyncPipelineDeps

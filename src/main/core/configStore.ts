@@ -100,7 +100,7 @@ export function validateGitRemoteUrl(remote: string): string {
 
 /**
  * 应用配置与加密凭据持久化管理类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class ConfigStore {
   private readonly filePath: string

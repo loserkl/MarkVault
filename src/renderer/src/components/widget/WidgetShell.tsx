@@ -1,6 +1,6 @@
 /**
  * 桌面独立悬浮小组件外壳（快捷提醒、待办、专注计时与截图贴图入口）。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import { shortcut } from '../../data/shortcuts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'

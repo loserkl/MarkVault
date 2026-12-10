@@ -67,17 +67,17 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
     mode === 'single'
       ? singleResult?.ok
         ? singleResult.data.status
-        : activeError || '输入金额即刻精准算税并生成大写人民币'
+        : activeError || '输入金额和税率'
       : batchResult?.ok
         ? batchResult.data.status
-        : activeError || '每行一笔金额，实时汇总未税、税额、含税与大写人民币'
+        : activeError || '每行输入一笔金额'
 
   return (
     <WorkbenchLayout
       {...tool}
       flush
       title="金额与税率"
-      subtitle="含税未税精确互算、多行汇总与人民币大写"
+      subtitle="换算含税和未税金额，汇总多笔金额并转为人民币大写"
       icon={<Calculator className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => {
         if (outputText) void copyText(outputText, 'all', '已复制计算结果')
@@ -94,8 +94,8 @@ export default function AmountTaxTool(tool: WorkbenchToolProps) {
             setDismissedError('')
           }}
           options={[
-            { value: 'single', label: '单笔精准算税' },
-            { value: 'batch', label: '批量明细汇总' }
+            { value: 'single', label: '单笔计算' },
+            { value: 'batch', label: '批量汇总' }
           ]}
         />
       }

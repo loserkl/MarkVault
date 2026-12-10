@@ -6,7 +6,7 @@
  * - During sync database swap (`withExclusive(fn)`), new writes queue in FIFO order while in-flight
  *   writes drain, guaranteeing zero errors and zero lost writes during atomic working.sqlite swap.
  *
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class WriteGate {
   private activeWrites = 0

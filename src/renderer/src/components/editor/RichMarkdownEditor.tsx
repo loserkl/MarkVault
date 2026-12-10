@@ -1,6 +1,6 @@
 /**
  * 基于 Tiptap / ProseMirror 的所见即所得（WYSIWYG）富文本 Markdown 编辑器核心组件。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 import { IconButton } from '../../ui'
 import React, {

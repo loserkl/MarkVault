@@ -1,6 +1,6 @@
 /**
  * LRU cache with both entry and approximate retained-byte limits, plus tiered trim & stats.
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class BoundedCache<K, V> {
   private readonly entries = new Map<K, { value: V; bytes: number }>()

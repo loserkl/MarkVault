@@ -9,7 +9,7 @@ export interface ClassifiedSyncError {
 
 /**
  * 同步数据完整性校验异常类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class SyncIntegrityError extends Error {
   constructor(message: string) {

@@ -13,7 +13,7 @@ const MAX_TIMEOUT_MS = 2_147_483_647 // Max signed 32-bit Node timer (~24.8 days
  * - Uses ONE B-tree indexed MIN(remind_at) query and arms a single setTimeout to the exact due ms.
  * - Re-arms automatically on reminder mutations, Git sync reload, and OS wake from sleep.
  *
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class ReminderScheduler {
   private readonly db: ReminderSchedulerDb

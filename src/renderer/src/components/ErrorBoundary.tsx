@@ -10,7 +10,7 @@ interface State {
 
 /**
  * 渲染进程顶层 React 错误边界保护组件。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 export class ErrorBoundary extends React.Component<{ children: React.ReactNode }, State> {
   constructor(props: { children: React.ReactNode }) {

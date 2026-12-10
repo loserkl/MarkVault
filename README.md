@@ -1,24 +1,24 @@
 # MarkVault
 
-本地优先、跨平台（macOS & Windows）的 Markdown 笔记软件。  
-所有笔记数据与图片统一存放在你指定的**单一本地仓库文件夹**内，以 **SQLite (`data/notes.sqlite`)** 作为核心主库定时同步至 **Gitee / GitHub / GitLab**，换电脑只需拉取 Git 仓库即可无缝恢复。
+MarkVault 是一款 macOS 和 Windows 上的 Markdown 笔记应用。笔记和附件保存在你选择的本地文件夹里。配置 Git 远程仓库后，可以同步到 Gitee、GitHub 或 GitLab，并在另一台电脑恢复。
+
+作者为 Xuesong Tang。
 
 ## 核心特性
 
-- **单一文件夹自包含 + SQLite 同步至 Git**
-  - 日常编辑读写 `.local/working.sqlite`（WAL 模式，毫秒级响应，不入 Git）；
-  - 定时同步时通过 SQLite `VACUUM INTO` 生成事务级一致、无碎片、无 WAL 残留的快照 `data/notes.sqlite` 与 `assets/` 图片一起提交推送；
-  - 内置 **应用级 SQLite 三路行级自动合并引擎**：多台电脑离线修改不同笔记 100% 自动无损合并；同时修改同一篇笔记时保留最新版并自动创建 `[冲突副本]`，永不丢数据；
-  - 可选开启同步时额外镜像导出纯文本 `.md` 至 `exports/`，方便在 Gitee/GitHub 网页端直接浏览。
-- **Word & Markdown 导入导出**
-  - 导入 Word (`.docx` / `.doc`)：自动转换为 GFM Markdown，并提取嵌入图片存入 `assets/` 重写为跨平台 POSIX 相对路径（macOS 原生利用 `textutil` 兼容老旧 `.doc`；Windows 自动探测 LibreOffice / Word COM）；
-  - 导入文件夹：递归识别 Word、Markdown、PDF、Excel/CSV/TSV、HTML、RTF、TXT、JSON，保留文档的子目录结构及引用图片，自动跳过不支持的文件和仅包含此类文件的目录；Markdown 支持解析 YAML Frontmatter；
-  - 多格式导出：支持导出 Markdown（含图片 / `.zip` 打包）、Word (`.docx`)、PDF（Chromium 原生高清排版）、单文件 HTML（图片 Base64 内联）。
-- **高效编辑与检索体验**
-  - 源码 / 分屏实时预览 / 纯阅读三模式切换 + 点击式文档大纲（TOC）+ 预览区直接勾选任务清单；
-  - 截图 `Cmd/Ctrl + V` 自动去重存入 `assets/` 并插入链接；
-  - 独立本地 SQLite `FTS5` (`trigram`) 全文搜索引擎，支持 `Cmd/Ctrl + K` 中英文毫秒级模糊检索；
-  - 凭据加密走操作系统原生存储（macOS Keychain / Windows DPAPI），绝不将 Token 写入 `.git/config`。
+- **本地存储与 Git 同步**
+  - 编辑时读写 `.local/working.sqlite`，使用 SQLite WAL 模式。`.local/` 只保存在本机。
+  - 同步时用 SQLite `VACUUM INTO` 生成快照 `data/notes.sqlite`，与 `assets/` 中的附件一起提交。
+  - 多台电脑修改不同笔记时，按 SQLite 记录合并。两边修改同一篇笔记时，保留最新版，并为另一份内容创建 `[冲突副本]`。
+  - 可在同步时导出 `.md` 到 `exports/`，便于在 Git 网页端阅读。同步令牌使用 macOS Keychain 或 Windows DPAPI 加密存储。
+- **导入与导出**
+  - 支持导入 Word、Markdown、PDF、Excel、CSV、TSV、HTML、RTF、TXT 和 JSON。导入文件夹或 ZIP 时会保留目录结构和引用的图片。Markdown 支持 YAML Frontmatter。
+  - 导入时会跳过目标文件夹中标题和正文都相同的笔记。同名但正文不同的文件会导入为新笔记。
+  - 支持导出 Markdown、含附件的 ZIP、Word、PDF 和单文件 HTML。
+- **编辑与搜索**
+  - 提供写作、源码和阅读视图。可以用大纲跳转标题，在阅读视图勾选待办。
+  - 按 `Cmd/Ctrl + V` 粘贴截图，图片会存入 `assets/`，相同图片复用已有文件。
+  - 按 `Cmd/Ctrl + K` 搜索中英文笔记。全文索引使用 SQLite FTS5。
 
 ## 仓库目录结构（你本地的笔记文件夹）
 

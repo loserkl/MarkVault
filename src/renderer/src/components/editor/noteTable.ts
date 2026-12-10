@@ -4,7 +4,7 @@ import { TABLE_COLUMN_MIN, tableAlignment } from '@shared/tableLayout'
 
 /**
  * ProseMirror 自定义表格视图与列宽/对齐扩展类。
- * 作者：Mr. Tang
+ * 作者：Xuesong Tang
  */
 class NoteTableView extends TableView {
   constructor(...args: ConstructorParameters<typeof TableView>) {
