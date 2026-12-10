@@ -2928,6 +2928,194 @@ export default function App() {
     ]
   )
 
+  const homeCurrentNote = useMemo(
+    () =>
+      activeNote && !activeNote.isDeleted
+        ? { id: activeNote.id, title: activeNote.title }
+        : null,
+    [activeNote?.id, activeNote?.title, activeNote?.isDeleted]
+  )
+
+  const handleRetrySaveCb = useCallback(() => {
+    void flushPendingSave()
+  }, [flushPendingSave])
+
+  const handleChangeActiveNoteFolderCb = useCallback(
+    async (folderId: string | null) => {
+      const curr = activeNoteRef.current
+      if (curr) {
+        await handleMoveNoteToFolder(curr.id, folderId)
+      }
+    },
+    [handleMoveNoteToFolder]
+  )
+
+  const handleCopyWikiLinkCb = useCallback(
+    (title: string) => {
+      void handleCopyWikiLink(title)
+    },
+    [handleCopyWikiLink]
+  )
+
+  const handleAddTagFromEditorCb = useCallback(
+    async (noteId: string, tagName: string) => {
+      if (!(await flushPendingSave())) {
+        return
+      }
+      await window.api.createAndAttachTag(noteId, tagName)
+      const fresh = await window.api.getNote(noteId)
+      if (fresh && activeNoteRef.current?.id === noteId) {
+        setActiveNote(fresh)
+      }
+      await refreshVaultLists()
+    },
+    [flushPendingSave, setActiveNote, refreshVaultLists]
+  )
+
+  const handleRemoveTagFromEditorCb = useCallback(
+    async (noteId: string, tagId: string) => {
+      if (!(await flushPendingSave())) {
+        return
+      }
+      await window.api.detachTag(noteId, tagId)
+      const fresh = await window.api.getNote(noteId)
+      if (fresh && activeNoteRef.current?.id === noteId) {
+        setActiveNote(fresh)
+      }
+      await refreshVaultLists()
+    },
+    [flushPendingSave, setActiveNote, refreshVaultLists]
+  )
+
+  const handleOpenConflictCompareCb = useCallback((copyId: string) => {
+    setConflictCopyId(copyId)
+  }, [])
+
+  const handleResolveConflictFromEditorCb = useCallback(
+    async (noteId: string, action: 'keep_as_normal' | 'delete') => {
+      if (!(await flushPendingSave())) {
+        return
+      }
+      await window.api.resolveConflictCopy(noteId, action)
+      await refreshVaultLists()
+      if (action === 'delete') {
+        if (activeNoteRef.current?.id === noteId) {
+          setActiveNote(null)
+        }
+      } else {
+        const fresh = await window.api.getNote(noteId)
+        if (activeNoteRef.current?.id === noteId) {
+          setActiveNote(fresh)
+        }
+      }
+      toast({
+        kind: 'success',
+        message: action === 'delete' ? '已删除冲突副本' : '已保留为独立笔记'
+      })
+    },
+    [flushPendingSave, refreshVaultLists, setActiveNote, toast]
+  )
+
+  const handleOpenWikiLinkFromEditorCb = useCallback(
+    (title: string) =>
+      createAndOpen({
+        wikiTitle: title,
+        folderId: activeNoteRef.current?.folderId ?? getCurrentTargetFolderId()
+      }),
+    [createAndOpen, getCurrentTargetFolderId]
+  )
+
+  const handleOpenHistoryCb = useCallback(() => {
+    void flushPendingSave().then((saved) => {
+      if (saved) {
+        setHistoryOpen(true)
+      }
+    })
+  }, [flushPendingSave])
+
+  const handleExportNoteCb = useCallback(
+    (fmt: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => {
+      void handleExportNote(fmt)
+    },
+    [handleExportNote]
+  )
+
+  const handleExportVaultZipCb = useCallback(() => {
+    void handleExportVaultZip()
+  }, [handleExportVaultZip])
+
+  const handleExportSqliteBackupCb = useCallback(async () => {
+    if (!(await flushPendingSave())) {
+      return
+    }
+    const res = await window.api.exportSqliteBackup()
+    if (res) {
+      toast({
+        kind: 'success',
+        message: 'SQLite 备份已导出',
+        action: {
+          label: platformRef.current === 'darwin' ? '在访达中显示' : '打开所在文件夹',
+          onClick: () => void window.api.showItemInFolder(res.filePath)
+        }
+      })
+    }
+  }, [flushPendingSave, toast])
+
+  const isMacPlatform = appConfig?.platform === 'darwin'
+  const canGoBack = navHistory.index > 0
+  const canGoForward = navHistory.index >= 0 && navHistory.index < navHistory.stack.length - 1
+  const activeTabNoteId = activeNote?.id ?? null
+  const tabsDirty = saving || saveFailed
+
+  const noteTabsBar = useMemo(
+    () => (
+      <NoteTabsBar
+        tabs={openTabs}
+        dirty={tabsDirty}
+        onReorder={handleReorderTabs}
+        onTogglePinned={handleTogglePinnedTab}
+        activeNoteId={activeTabNoteId}
+        isMac={isMacPlatform}
+        listVisible={sidebarOpen}
+        onToggleList={toggleSidebar}
+        onOpenGlobalSearch={handleOpenGlobalSearch}
+        canGoBack={canGoBack}
+        canGoForward={canGoForward}
+        onSelectTab={handleSelectNoteCb}
+        onCloseTab={handleCloseTab}
+        onCloseOtherTabs={handleCloseOtherTabs}
+        onCloseRightTabs={handleCloseRightTabs}
+        onCloseAllTabs={handleCloseAllTabs}
+        onCreateNote={handleCreateNoteCb}
+        getNoteMenu={getTabNoteMenuCb}
+        onGoBack={handleNavBack}
+        onGoForward={handleNavForward}
+      />
+    ),
+    [
+      openTabs,
+      tabsDirty,
+      handleReorderTabs,
+      handleTogglePinnedTab,
+      activeTabNoteId,
+      isMacPlatform,
+      sidebarOpen,
+      toggleSidebar,
+      handleOpenGlobalSearch,
+      canGoBack,
+      canGoForward,
+      handleSelectNoteCb,
+      handleCloseTab,
+      handleCloseOtherTabs,
+      handleCloseRightTabs,
+      handleCloseAllTabs,
+      handleCreateNoteCb,
+      getTabNoteMenuCb,
+      handleNavBack,
+      handleNavForward
+    ]
+  )
+
   const bootSplashDismissedRef = useRef(false)
   useEffect(() => {
     scheduleBootSplashFailsafe(4000)
@@ -3180,7 +3368,7 @@ export default function App() {
               listVisible={listVisible}
               folders={folders}
               tags={tags}
-              currentNote={activeNote?.isDeleted ? null : activeNote}
+              currentNote={homeCurrentNote}
               isMac={isMac}
               onToggleList={toggleSidebar}
               onSearch={handleOpenGlobalSearch}
@@ -3224,7 +3412,7 @@ export default function App() {
           backlinks={backlinks}
           saving={saving}
           saveFailed={saveFailed}
-          onRetrySave={() => void flushPendingSave()}
+          onRetrySave={handleRetrySaveCb}
           isDark={isDark}
           sidebarCollapsed={!sidebarOpen}
           viewMode={viewMode}
@@ -3234,7 +3422,7 @@ export default function App() {
           onClean={markClean}
           onChangeTitle={handleChangeTitle}
           onChangeContent={handleChangeContent}
-          onChangeFolder={async (id) => { if (activeNote) await handleMoveNoteToFolder(activeNote.id, id) }}
+          onChangeFolder={handleChangeActiveNoteFolderCb}
           onMoveNotePicker={openMovePicker}
           onTogglePin={handleTogglePin}
           onToggleFavorite={handleToggleFavorite}
@@ -3247,81 +3435,20 @@ export default function App() {
           onOpenNoteReminder={handleOpenNoteReminder}
           onDeleteNote={handleDeleteNoteWithUndo}
           onSelectTag={handleSelectTagFromEditor}
-          onCopyWikiLink={(title) => void handleCopyWikiLink(title)}
-          tabsBar={
-            <NoteTabsBar
-              tabs={openTabs}
-              dirty={saving || saveFailed}
-              onReorder={handleReorderTabs}
-              onTogglePinned={handleTogglePinnedTab}
-              activeNoteId={activeNote?.id ?? null}
-              isMac={isMac}
-              listVisible={sidebarOpen}
-              onToggleList={toggleSidebar}
-              onOpenGlobalSearch={handleOpenGlobalSearch}
-              canGoBack={navHistory.index > 0}
-              canGoForward={navHistory.index >= 0 && navHistory.index < navHistory.stack.length - 1}
-              onSelectTab={handleSelectNoteCb}
-              onCloseTab={handleCloseTab}
-              onCloseOtherTabs={handleCloseOtherTabs}
-              onCloseRightTabs={handleCloseRightTabs}
-              onCloseAllTabs={handleCloseAllTabs}
-              onCreateNote={handleCreateNoteCb}
-              getNoteMenu={getTabNoteMenuCb}
-              onGoBack={handleNavBack}
-              onGoForward={handleNavForward}
-            />
-          }
-          onAddTag={async (noteId, tagName) => {
-            if (!(await flushPendingSave())) return
-            await window.api.createAndAttachTag(noteId, tagName)
-            const fresh = await window.api.getNote(noteId)
-            if (fresh && activeNoteRef.current?.id === noteId) setActiveNote(fresh)
-            await refreshVaultLists()
-          }}
-          onRemoveTag={async (noteId, tagId) => {
-            if (!(await flushPendingSave())) return
-            await window.api.detachTag(noteId, tagId)
-            const fresh = await window.api.getNote(noteId)
-            if (fresh && activeNoteRef.current?.id === noteId) setActiveNote(fresh)
-            await refreshVaultLists()
-          }}
-          onOpenConflictCompare={(copyId) => setConflictCopyId(copyId)}
-          onResolveConflict={async (noteId, action) => {
-            if (!(await flushPendingSave())) return
-            await window.api.resolveConflictCopy(noteId, action)
-            await refreshVaultLists()
-            if (action === 'delete') {
-              if (activeNoteRef.current?.id === noteId) setActiveNote(null)
-            } else {
-              const fresh = await window.api.getNote(noteId)
-              if (activeNoteRef.current?.id === noteId) setActiveNote(fresh)
-            }
-            toast({ kind: 'success', message: action === 'delete' ? '已删除冲突副本' : '已保留为独立笔记' })
-          }}
+          onCopyWikiLink={handleCopyWikiLinkCb}
+          tabsBar={noteTabsBar}
+          onAddTag={handleAddTagFromEditorCb}
+          onRemoveTag={handleRemoveTagFromEditorCb}
+          onOpenConflictCompare={handleOpenConflictCompareCb}
+          onResolveConflict={handleResolveConflictFromEditorCb}
           onRestoreNote={handleRestoreNote}
-          onOpenWikiLink={(title) => createAndOpen({ wikiTitle: title, folderId: activeNote?.folderId ?? getCurrentTargetFolderId() })}
-          onOpenHistory={() => {
-            void flushPendingSave().then((saved) => { if (saved) setHistoryOpen(true) })
-          }}
+          onOpenWikiLink={handleOpenWikiLinkFromEditorCb}
+          onOpenHistory={handleOpenHistoryCb}
           onCreateNote={handleCreateNoteCb}
           onOpenTemplates={handleOpenTemplates}
-          onExportNote={(fmt) => void handleExportNote(fmt)}
-          onExportVaultZip={() => void handleExportVaultZip()}
-          onExportSqliteBackup={async () => {
-            if (!(await flushPendingSave())) return
-            const res = await window.api.exportSqliteBackup()
-            if (res) {
-              toast({
-                kind: 'success',
-                message: 'SQLite 备份已导出',
-                action: {
-                  label: isMac ? '在访达中显示' : '打开所在文件夹',
-                  onClick: () => void window.api.showItemInFolder(res.filePath)
-                }
-              })
-            }
-          }}
+          onExportNote={handleExportNoteCb}
+          onExportVaultZip={handleExportVaultZipCb}
+          onExportSqliteBackup={handleExportSqliteBackupCb}
           onSelectNote={handleSelectNoteCb}
           onToast={handleToastCb}
           showAiPanel={aiPanelOpen}

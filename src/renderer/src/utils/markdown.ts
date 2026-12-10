@@ -13,12 +13,22 @@ import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
 
+export interface CompiledMarkdownResult {
+  html: string
+  headings: TocHeading[]
+  hasMermaid: boolean
+  hasMath: boolean
+}
+
+const MAX_CACHED_MARKDOWN_CHARS = 180_000
 const hljsPreviewCache = new BoundedCache<string, string>(160, 1024 * 1024)
 const katexPreviewCache = new BoundedCache<string, string>(240, 512 * 1024)
+const compiledMarkdownCache = new BoundedCache<string, CompiledMarkdownResult>(28, 1_536 * 1024)
 
 export function clearMarkdownPreviewCaches(): void {
   hljsPreviewCache.clear()
   katexPreviewCache.clear()
+  compiledMarkdownCache.clear()
 }
 
 registerMemoryCache({
@@ -27,12 +37,14 @@ registerMemoryCache({
   getStats: () => {
     const h = hljsPreviewCache.getStats()
     const k = katexPreviewCache.getStats()
-    return { entries: h.entries + k.entries, approxBytes: h.bytes + k.bytes }
+    const c = compiledMarkdownCache.getStats()
+    return { entries: h.entries + k.entries + c.entries, approxBytes: h.bytes + k.bytes + c.bytes }
   },
   trim: (mode) => {
     if (mode === 'gentle') {
       hljsPreviewCache.trimTo(40, 256 * 1024)
       katexPreviewCache.trimTo(60, 128 * 1024)
+      compiledMarkdownCache.trimTo(8, 384 * 1024)
     } else {
       clearMarkdownPreviewCaches()
     }
@@ -477,12 +489,22 @@ function getPreviewMarkdownIt(): MarkdownIt {
   return md
 }
 
-export function renderMarkdownWithToc(markdown: string): {
-  html: string
-  headings: TocHeading[]
-  hasMermaid: boolean
-  hasMath: boolean
-} {
+export function renderMarkdownWithToc(markdown: string): CompiledMarkdownResult {
+  const raw = markdown || ''
+  const cacheable = raw.length <= MAX_CACHED_MARKDOWN_CHARS
+  const cacheKey = cacheable ? `${getLoadedKatex() ? 1 : 0}\u0000${raw}` : ''
+  if (cacheable) {
+    const cached = compiledMarkdownCache.get(cacheKey)
+    if (cached !== undefined) {
+      return {
+        html: cached.html,
+        headings: cached.headings.slice(),
+        hasMermaid: cached.hasMermaid,
+        hasMath: cached.hasMath
+      }
+    }
+  }
+
   const md = getPreviewMarkdownIt()
   const env: PreviewRenderEnv = {
     headings: [],
@@ -492,12 +514,14 @@ export function renderMarkdownWithToc(markdown: string): {
   }
 
   let html = ''
+  let renderFailed = false
   try {
-    html = md.render(markdown || '', env)
+    html = md.render(raw, env)
     html = transformCallouts(html)
   } catch (err) {
+    renderFailed = true
     console.error('[MarkVault markdown render error]', err)
-    html = `<div class="md-callout md-callout-warning"><div class="md-callout-title">渲染已降级保护</div><div class="md-callout-body"><p>文档中包含特殊语法导致预览异常，原文完全无损，请在源码区检查。</p></div></div><pre>${md.utils.escapeHtml(markdown || '')}</pre>`
+    html = `<div class="md-callout md-callout-warning"><div class="md-callout-title">渲染已降级保护</div><div class="md-callout-body"><p>文档中包含特殊语法导致预览异常，原文完全无损，请在源码区检查。</p></div></div><pre>${md.utils.escapeHtml(raw)}</pre>`
   }
 
   // Also rewrite raw <img src="assets/..."> in HTML blocks & ensure zoomable/lazy styling on aligned/resized raw <img>
@@ -522,8 +546,23 @@ export function renderMarkdownWithToc(markdown: string): {
     return `<input data-task-index="${taskIdx++}"${cleaned}>`
   })
 
+  const safeHtml = sanitizeNoteHtml(html, { vaultPreview: true })
+  if (cacheable && !renderFailed) {
+    const approxBytes = (raw.length + safeHtml.length) * 2 + env.headings.length * 96
+    compiledMarkdownCache.set(
+      cacheKey,
+      {
+        html: safeHtml,
+        headings: env.headings.slice(),
+        hasMermaid: env.hasMermaid,
+        hasMath: env.hasMath
+      },
+      approxBytes
+    )
+  }
+
   return {
-    html: sanitizeNoteHtml(html, { vaultPreview: true }),
+    html: safeHtml,
     headings: env.headings,
     hasMermaid: env.hasMermaid,
     hasMath: env.hasMath

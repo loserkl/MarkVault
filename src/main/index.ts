@@ -732,10 +732,14 @@ function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): voi
 
 function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
   clearStandalonePluginIdleTimer(entry)
-  if (frequentStandalonePluginIds.has(entry.pluginId)) return
+  if (configStore.getMemoryPolicy() === 'performance' && frequentStandalonePluginIds.has(entry.pluginId)) {
+    return
+  }
   entry.idleDestroyTimer = setTimeout(() => {
     entry.idleDestroyTimer = null
-    if (entry.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+    if (entry.hidden) {
+      destroyStandalonePluginWindow(entry, { silent: true })
+    }
   }, delayMs)
 }
 
@@ -791,10 +795,12 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   win.webContents.send('plugin-window:visibility', false)
   win.webContents.setBackgroundThrottling(true)
   const policy = configStore.getMemoryPolicy()
-  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 30_000)
+  scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : 45_000)
   if (policy !== 'performance') {
     for (const other of standalonePluginWindows.values()) {
-      if (other !== entry && other.hidden) scheduleStandalonePluginRecycling(other, 250)
+      if (other !== entry && other.hidden) {
+        scheduleStandalonePluginRecycling(other, 250)
+      }
     }
   }
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
@@ -1188,32 +1194,55 @@ function getPluginUsageForRenderer(): PluginUsageSnapshot {
 }
 
 function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
-  if (isQuitting || !rendererEntryUrl) return
-  const next = new Set(pluginIds.map((id) => id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
-  const changed = next.size !== frequentStandalonePluginIds.size ||
+  if (isQuitting || !rendererEntryUrl) {
+    return
+  }
+  const policy = configStore.getMemoryPolicy()
+  // Only pre-spawn standby Chromium renderer processes in explicit 'performance' mode (capped at top 2);
+  // default 'balanced' mode preloads JS chunks inside mainWindow at 0 extra OS processes.
+  const warmLimit = policy === 'performance' ? 2 : 0
+  const next = new Set(
+    pluginIds
+      .slice(0, warmLimit)
+      .map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id))
+  )
+  const changed =
+    next.size !== frequentStandalonePluginIds.size ||
     [...next].some((id) => !frequentStandalonePluginIds.has(id))
   const previous = frequentStandalonePluginIds
   frequentStandalonePluginIds = next
 
-  const keepCaptureWarm = next.has('builtin.screenshot-pin:manager')
+  const keepCaptureWarm = policy === 'performance' && pluginIds.includes('builtin.screenshot-pin')
   screenshotService?.setKeepCaptureWarm(keepCaptureWarm)
-  if (keepCaptureWarm) screenshotService?.prewarmCaptureOverlay()
+  if (keepCaptureWarm) {
+    screenshotService?.prewarmCaptureOverlay()
+  }
   for (const id of previous) {
     const entry = standalonePluginWindows.get(id)
-    if (!next.has(id) && entry?.hidden) destroyStandalonePluginWindow(entry, { silent: true })
+    if (!next.has(id) && entry?.hidden) {
+      destroyStandalonePluginWindow(entry, { silent: true })
+    }
   }
   for (const id of next) {
     const entry = standalonePluginWindows.get(id)
-    if (entry) clearStandalonePluginIdleTimer(entry)
+    if (entry) {
+      clearStandalonePluginIdleTimer(entry)
+    }
   }
 
-  if (standalonePrewarmTimer && !changed) return
-  if (standalonePrewarmTimer) clearTimeout(standalonePrewarmTimer)
+  if (standalonePrewarmTimer && !changed) {
+    return
+  }
+  if (standalonePrewarmTimer) {
+    clearTimeout(standalonePrewarmTimer)
+  }
   standalonePrewarmTimer = null
   const missing = [...next].filter((id) => !standalonePluginWindows.has(id))
-  const warmNext = () => {
+  const warmNext = (): void => {
     standalonePrewarmTimer = null
-    if (isQuitting) return
+    if (isQuitting || configStore.getMemoryPolicy() !== 'performance') {
+      return
+    }
     const id = missing.shift()
     if (id && frequentStandalonePluginIds.has(id) && !standalonePluginWindows.has(id)) {
       try {
@@ -1222,9 +1251,13 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
         console.warn('[StandalonePluginWindow] Failed to prewarm:', id, error)
       }
     }
-    if (missing.length) standalonePrewarmTimer = setTimeout(warmNext, 300)
+    if (missing.length > 0) {
+      standalonePrewarmTimer = setTimeout(warmNext, 300)
+    }
   }
-  if (missing.length) standalonePrewarmTimer = setTimeout(warmNext, 300)
+  if (missing.length > 0) {
+    standalonePrewarmTimer = setTimeout(warmNext, 300)
+  }
 }
 
 function publishPluginUsage(): void {
@@ -2608,11 +2641,17 @@ function parkWidgetWindow(win: BrowserWindow): void {
   widgetRequestedVisible = false
   win.webContents.setBackgroundThrottling(true)
   win.hide()
-  if (widgetIdleTimer) clearTimeout(widgetIdleTimer)
+  if (widgetIdleTimer) {
+    clearTimeout(widgetIdleTimer)
+  }
+  const policy = configStore.getMemoryPolicy()
+  const retainMs = policy === 'eco' ? 15_000 : policy === 'performance' ? WIDGET_RETAIN_AFTER_HIDE_MS : 45_000
   widgetIdleTimer = setTimeout(() => {
     widgetIdleTimer = null
-    if (widgetWindow === win && !widgetRequestedVisible && !win.isDestroyed()) win.destroy()
-  }, WIDGET_RETAIN_AFTER_HIDE_MS)
+    if (widgetWindow === win && !widgetRequestedVisible && !win.isDestroyed()) {
+      win.destroy()
+    }
+  }, retainMs)
 }
 
 function closeWidgetWindow(): WidgetState {
@@ -5760,7 +5799,10 @@ app.whenReady().then(async () => {
     },
     destroyIdleAuxWindows: ({ reason, mode, osPressure }) => {
       let destroyed = false
-      const keepFrequent = mode === 'gentle' && osPressure === 'normal' &&
+      const keepFrequent =
+        configStore.getMemoryPolicy() === 'performance' &&
+        mode === 'gentle' &&
+        osPressure === 'normal' &&
         (reason === 'idle' || reason === 'pressure' || reason === 'resume')
       if (!keepFrequent && standalonePrewarmTimer) {
         clearTimeout(standalonePrewarmTimer)
@@ -5932,10 +5974,12 @@ app.whenReady().then(async () => {
   // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
   globalShortcutManager.registerAll()
   setTimeout(() => {
-    if (isQuitting) return
-    // Pre-warm the tiny 16x16 zero-VRAM screenshot capture overlay right after startup so the
-    // very first screenshot triggers instantly (~80ms instead of 500ms+ cold Chromium boot).
-    if (configStore.getMemoryPolicy() !== 'eco' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
+    if (isQuitting) {
+      return
+    }
+    // Pre-spawn standby Chromium renderer processes only in explicit 'performance' mode so
+    // default 'balanced' startup holds zero idle auxiliary OS processes.
+    if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
       screenshotService?.prewarmCaptureOverlay()
     }
     prewarmStandalonePluginStandby()

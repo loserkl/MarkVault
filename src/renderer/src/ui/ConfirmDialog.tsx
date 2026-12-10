@@ -23,7 +23,9 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const pending = useRef<((ok: boolean) => void) | null>(null)
 
   const confirm = useCallback<ConfirmFn>((opts) => {
-    if (pending.current) return Promise.resolve(false)
+    if (pending.current) {
+      return Promise.resolve(false)
+    }
     return new Promise<boolean>((resolve) => {
       pending.current = resolve
       setOptions(opts)
@@ -31,9 +33,11 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
     })
   }, [])
 
-  const finish = (ok: boolean) => {
+  const finish = (ok: boolean): void => {
     const resolve = pending.current
-    if (!resolve) return
+    if (!resolve) {
+      return
+    }
     pending.current = null
     setOpen(false)
     resolve(ok)
@@ -42,33 +46,33 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
   return (
     <ConfirmContext.Provider value={confirm}>
       {children}
-      <Sheet
-        open={open}
-        title={options?.title}
-        size="sm"
-        role="alertdialog"
-        labelledBy={titleId}
-        describedBy={messageId}
-        zIndexClass="z-confirm"
-        hideHeader
-        resizable={false}
-        onClose={() => finish(false)}
-        footer={
-          <>
-            <Button variant="secondary" size="md" data-initial-focus onClick={() => finish(false)}>
-              {options?.cancelText || '取消'}
-            </Button>
-            <Button
-              variant={options?.destructive ? 'destructive' : 'primary'}
-              size="md"
-              onClick={() => finish(true)}
-            >
-              {options?.confirmText || '确认'}
-            </Button>
-          </>
-        }
-      >
-        {options && (
+      {options !== null && (
+        <Sheet
+          open={open}
+          title={options.title}
+          size="sm"
+          role="alertdialog"
+          labelledBy={titleId}
+          describedBy={messageId}
+          zIndexClass="z-confirm"
+          hideHeader
+          resizable={false}
+          onClose={() => finish(false)}
+          footer={
+            <>
+              <Button variant="secondary" size="md" data-initial-focus onClick={() => finish(false)}>
+                {options.cancelText || '取消'}
+              </Button>
+              <Button
+                variant={options.destructive ? 'destructive' : 'primary'}
+                size="md"
+                onClick={() => finish(true)}
+              >
+                {options.confirmText || '确认'}
+              </Button>
+            </>
+          }
+        >
           <div className="p-5 flex items-start gap-3">
             {options.destructive && (
               <div className="w-8 h-8 rounded-lg bg-danger-soft text-danger flex items-center justify-center shrink-0">
@@ -82,8 +86,8 @@ export const ConfirmProvider: React.FC<{ children: React.ReactNode }> = ({ child
               </p>
             </div>
           </div>
-        )}
-      </Sheet>
+        </Sheet>
+      )}
     </ConfirmContext.Provider>
   )
 }

@@ -3,7 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { clipboard, ClipboardItem, nativeImage } from 'electron'
 import type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
-import { hasSystemClipboardImage, hashImageBuffer, readSystemClipboardImage } from './clipboardImageIO'
+import {
+  formatsMayCarryClipboardImage,
+  getAvailableClipboardFormatsFast,
+  hasSystemClipboardImage,
+  hashImageBuffer,
+  readSystemClipboardImage
+} from './clipboardImageIO'
 
 export type { BackgroundClipboardEntry, BackgroundClipboardState } from '../../shared/workbenchTypes'
 
@@ -13,7 +19,9 @@ const MAX_PERSIST_CHARS = 3_600_000
 const MAX_PERSIST_UNPINNED_IMAGES = 10
 const MAX_TEXT_CHARS = 250_000
 const MAX_IMAGE_BYTES = 2_500_000
-const POLL_INTERVAL_MS = 300
+const ACTIVE_POLL_INTERVAL_MS = 350
+const WARM_POLL_INTERVAL_MS = 700
+const IDLE_POLL_INTERVAL_MS = 1_200
 
 const IMAGE_FILENAME_OR_URL_RE =
   /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
@@ -33,6 +41,7 @@ export class ClipboardHistoryService {
   private maxTotalChars = DEFAULT_MAX_TOTAL_CHARS
   private softKeepUnpinnedImages = 3
   private timer: NodeJS.Timeout | null = null
+  private unchangedPollStreak = 0
   private lastTextSnapshot = ''
   private lastFingerprint = ''
   private suppressFingerprints = new Set<string>()
@@ -247,20 +256,55 @@ export class ClipboardHistoryService {
     }
   }
 
-  private startPolling(): void {
-    if (this.timer) return
-    this.timer = setInterval(() => {
-      if (this.polling || !this.monitoring) return
+  private computeNextPollDelayMs(): number {
+    if (this.unchangedPollStreak >= 45) {
+      return IDLE_POLL_INTERVAL_MS
+    }
+    if (this.unchangedPollStreak >= 15) {
+      return WARM_POLL_INTERVAL_MS
+    }
+    return ACTIVE_POLL_INTERVAL_MS
+  }
+
+  private scheduleNextPoll(): void {
+    if (this.timer || this.stopped || !this.monitoring) {
+      return
+    }
+    const delay = this.computeNextPollDelayMs()
+    this.timer = setTimeout(() => {
+      this.timer = null
+      if (this.stopped || !this.monitoring) {
+        return
+      }
+      if (this.polling) {
+        this.scheduleNextPoll()
+        return
+      }
       this.polling = true
-      void this.pollOnce(false).finally(() => {
-        this.polling = false
-      })
-    }, POLL_INTERVAL_MS)
+      void this.pollOnce(false)
+        .then((captured) => {
+          if (captured) {
+            this.unchangedPollStreak = 0
+          } else {
+            this.unchangedPollStreak = Math.min(200, this.unchangedPollStreak + 1)
+          }
+        })
+        .finally(() => {
+          this.polling = false
+          this.scheduleNextPoll()
+        })
+    }, delay)
+    this.timer.unref?.()
+  }
+
+  private startPolling(): void {
+    this.unchangedPollStreak = 0
+    this.scheduleNextPoll()
   }
 
   private stopPolling(): void {
     if (this.timer) {
-      clearInterval(this.timer)
+      clearTimeout(this.timer)
       this.timer = null
     }
   }
@@ -371,21 +415,33 @@ export class ClipboardHistoryService {
 
   private async pollOnce(force: boolean): Promise<BackgroundClipboardEntry | null> {
     try {
+      const fastFormats = getAvailableClipboardFormatsFast()
+      if (!force && fastFormats !== null && fastFormats.length === 0) {
+        return null
+      }
       const text = await clipboard.readText()
-      // Zero-cost fast path: unchanged non-image plain text avoids 10+ native pasteboard MIME probes every 300ms
+      // Zero-cost fast path: unchanged non-image plain text avoids native pasteboard image probes
       if (!force && text && text === this.lastTextSnapshot && !IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
         return null
       }
-      const hasImage = await this.hasClipboardImage()
+      const preferText = await this.shouldPreferTextOverImage(text)
+      let shouldCheckImage = false
+      if (!preferText) {
+        if (force || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) {
+          shouldCheckImage = fastFormats !== null ? formatsMayCarryClipboardImage(fastFormats) || force : true
+        } else {
+          shouldCheckImage =
+            fastFormats !== null ? formatsMayCarryClipboardImage(fastFormats) : await this.hasClipboardImage()
+        }
+      }
 
       // Check image FIRST whenever clipboard carries an image (and isn't an Excel/Word rich-text copy),
       // because macOS/Chrome/WeChat/Finder frequently put a filename or URL in text/plain alongside the image!
-      const shouldCheckImage =
-        (hasImage || force || !text || IMAGE_FILENAME_OR_URL_RE.test(text.trim())) &&
-        !(await this.shouldPreferTextOverImage(text))
       if (shouldCheckImage) {
         const imageResult = await this.readClipboardImage(force ? undefined : this.lastFingerprint)
-        if (imageResult.status === 'unchanged') return null
+        if (imageResult.status === 'unchanged') {
+          return null
+        }
         if (imageResult.status === 'image') {
           const { rawFp, img } = imageResult
           if (!force && this.isSuppressed(rawFp)) {

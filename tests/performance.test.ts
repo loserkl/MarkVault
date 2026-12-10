@@ -12,6 +12,14 @@ import {
   createCodeHighlightPlugin
 } from '../src/renderer/src/components/editor/codeHighlightPlugin'
 import { detectCodeLanguage, lowlight } from '../src/renderer/src/components/editor/lowlightSetup'
+import {
+  getRendererCacheBreakdown,
+  runMemoryTrimHandlers
+} from '../src/renderer/src/utils/cacheRegistry'
+import {
+  clearMarkdownPreviewCaches,
+  renderMarkdownWithToc
+} from '../src/renderer/src/utils/markdown'
 
 const tempDirs: string[] = []
 function makeTempVault(): string {
@@ -147,5 +155,95 @@ describe('Performance & Incremental Hot-Path Guarantees', () => {
     } finally {
       db.close()
     }
+  })
+
+  it('resolves multi-level folder hierarchies via recursive CTE and survives deep statement-cache reclamation', () => {
+    const dir = makeTempVault()
+    const db = new VaultDatabase(dir, 'PerfMac', { deferStartupBackup: true })
+    try {
+      const initialFolderCount = db.listFolders().length
+      const root = db.createFolder('研发中心', null)
+      const child = db.createFolder('架构组', root.id)
+      const leaf = db.createFolder('性能优化专项', child.id)
+      const outside = db.createFolder('行政归档', null)
+
+      const perfTag = db.createOrGetTag('perf', '#3b82f6')
+      const n1 = db.createNote({ title: '总纲', folderId: root.id, contentMd: '# 总纲' })
+      const n2 = db.createNote({ title: '子模块', folderId: child.id, contentMd: '# 子模块 [[总纲]]' })
+      const n3 = db.createNote({ title: '压测报告', folderId: leaf.id, contentMd: '# 压测报告' })
+      db.addTagToNote(n1.id, perfTag.id)
+      db.addTagToNote(n3.id, perfTag.id)
+      db.createNote({ title: '外部文档', folderId: outside.id, contentMd: '# 外部文档' })
+
+      const subtreeIds = db
+        .listNotes({ folderId: root.id })
+        .map((item) => item.id)
+        .sort()
+      expect(subtreeIds).toEqual([n1.id, n2.id, n3.id].sort())
+
+      // Deep memory reclamation clears bounded prepared-statement caches and re-prepares seamlessly
+      db.reclaimMemory('deep')
+
+      expect(db.listFolders().length).toBe(initialFolderCount + 4)
+      expect(db.listTags().some((t) => t.name === 'perf')).toBe(true)
+      expect(db.getBacklinks(n1.id).map((b) => b.id)).toEqual([n2.id])
+      expect(db.listNotes({ folderId: child.id }).map((item) => item.id).sort()).toEqual(
+        [n2.id, n3.id].sort()
+      )
+    } finally {
+      db.close()
+    }
+  })
+
+  it('caches compiled Markdown previews with defensive TOC copies and trims under gentle/deep memory pressure', () => {
+    clearMarkdownPreviewCaches()
+    const sample = '# 一级标题\n\n> [!TIP]\n> 高性能缓存提示\n\n```ts\nexport const ok = true\n```\n\n## 二级标题\n- [x] 已完成'
+    const first = renderMarkdownWithToc(sample)
+    expect(first.headings.length).toBe(2)
+    expect(first.html).toContain('md-callout-tip')
+
+    // Mutating caller headings array must never corrupt cached compilation results
+    first.headings.push({ level: 3, text: '外部脏改', id: 'dirty', line: 99 })
+    const second = renderMarkdownWithToc(sample)
+    expect(second.html).toBe(first.html)
+    expect(second.headings.length).toBe(2)
+
+    for (let i = 0; i < 12; i++) {
+      renderMarkdownWithToc(`# 文档 ${i}\n\n正文段落 ${i}，用于验证 LRU 容量裁剪。`)
+    }
+
+    const beforeTrim = getRendererCacheBreakdown().find((c) => c.id === 'markdown-preview')
+    expect(beforeTrim).toBeDefined()
+    expect(beforeTrim!.entries).toBeGreaterThan(10)
+
+    runMemoryTrimHandlers('gentle')
+    const afterGentle = getRendererCacheBreakdown().find((c) => c.id === 'markdown-preview')
+    expect(afterGentle!.entries).toBeLessThan(beforeTrim!.entries)
+    expect(afterGentle!.entries).toBeGreaterThan(0)
+
+    runMemoryTrimHandlers('deep')
+    const afterDeep = getRendererCacheBreakdown().find((c) => c.id === 'markdown-preview')
+    expect(afterDeep!.entries).toBe(0)
+  })
+
+  it('enforces entry-chunk decoupling, balanced zero-prewarm policy, and memoized editor/home props', () => {
+    const rootDir = path.resolve(__dirname, '..')
+    const mainEntrySrc = fs.readFileSync(path.join(rootDir, 'src/renderer/src/main.tsx'), 'utf8')
+    expect(mainEntrySrc).toContain("from './ui/ConfirmDialog'")
+    expect(mainEntrySrc).toContain("from './ui/Toast'")
+    expect(mainEntrySrc).not.toMatch(/from ['"]\.\/ui['"]/) 
+
+    const confirmSrc = fs.readFileSync(path.join(rootDir, 'src/renderer/src/ui/ConfirmDialog.tsx'), 'utf8')
+    expect(confirmSrc).toContain('{options !== null && (')
+
+    const mainProcessSrc = fs.readFileSync(path.join(rootDir, 'src/main/index.ts'), 'utf8')
+    expect(mainProcessSrc).toContain("const warmLimit = policy === 'performance' ? 2 : 0")
+    expect(mainProcessSrc).toContain(
+      "if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {\n      screenshotService?.prewarmCaptureOverlay()"
+    )
+
+    const appSrc = fs.readFileSync(path.join(rootDir, 'src/renderer/src/App.tsx'), 'utf8')
+    expect(appSrc).toContain('currentNote={homeCurrentNote}')
+    expect(appSrc).toContain('tabsBar={noteTabsBar}')
   })
 })

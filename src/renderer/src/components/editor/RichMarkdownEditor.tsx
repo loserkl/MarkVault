@@ -14,6 +14,7 @@ import React, {
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
+import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { ViewStateCache } from '../../utils/noteViewState'
 import { Button, formatShortcut, hasOpenPortalMenu, Sheet, TextField, ToolbarGroup } from '../../ui'
 import { useEditor, EditorContent } from '@tiptap/react'
@@ -110,6 +111,24 @@ export interface TableEditRequest {
   markdown: string
   save: (markdown: string) => boolean
 }
+
+const richEditorViewStateCache = new ViewStateCache<{ scrollTop: number; anchor: number; head: number }>(50)
+
+registerMemoryCache({
+  id: 'rich-editor-view-state',
+  label: '编辑器滚动与选区缓存',
+  getStats: () => ({
+    entries: richEditorViewStateCache.size,
+    approxBytes: richEditorViewStateCache.size * 96
+  }),
+  trim: (mode) => {
+    if (mode === 'gentle') {
+      richEditorViewStateCache.trimTo(12)
+    } else {
+      richEditorViewStateCache.clear()
+    }
+  }
+})
 
 const TABLE_TOOLBAR_MAX_WIDTH = 560
 const TABLE_ALIGNMENTS = [
@@ -443,7 +462,6 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const typewriterModeRef = useRef(typewriterMode)
     const trackActiveHeadingRef = useRef(trackActiveHeading)
     const lastActiveHeadingIdxRef = useRef<number>(-1)
-    const noteViewStates = useRef(new ViewStateCache<{ scrollTop: number; anchor: number; head: number }>())
     const lastEmittedHeadingsRef = useRef<{ noteId: string; items: TocHeading[] }>({
       noteId: '',
       items: []
@@ -1282,7 +1300,11 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         syncingExternalRef.current = true
         try {
           if (noteChanged && loadedNoteIdRef.current) {
-            noteViewStates.current.set(loadedNoteIdRef.current, { scrollTop: editorWrapRef.current?.scrollTop ?? 0, anchor: editor.state.selection.anchor, head: editor.state.selection.head })
+            richEditorViewStateCache.set(loadedNoteIdRef.current, {
+              scrollTop: editorWrapRef.current?.scrollTop ?? 0,
+              anchor: editor.state.selection.anchor,
+              head: editor.state.selection.head
+            })
           }
           loadedNoteIdRef.current = note.id
           recentEmittedMdRef.current = new Set([fingerprintMarkdown(note.contentMd)])
@@ -1294,7 +1316,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const tempEl = document.createElement('div')
             tempEl.innerHTML = markdownToTiptapHtml(note.contentMd)
             const nextDoc = PmDOMParser.fromSchema(editor.schema).parse(tempEl)
-            const remembered = noteViewStates.current.get(note.id)
+            const remembered = richEditorViewStateCache.get(note.id)
             const limit = nextDoc.content.size
             const nextSelection = remembered
               ? TextSelection.between(

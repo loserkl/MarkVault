@@ -40,10 +40,56 @@ export function hashImageBuffer(buf: Buffer): string {
   return createHash('sha256').update('i:').update(buf).digest('hex')
 }
 
+const FAST_IMAGE_FORMAT_SET = new Set<string>([
+  ...IMAGE_MIME_CANDIDATES,
+  ...MAC_OS_IMAGE_FORMATS,
+  'text/uri-list'
+])
+
+type ClipboardWithOptionalFormats = Electron.Clipboard & {
+  availableFormats?: () => string[]
+}
+
+export function getAvailableClipboardFormatsFast(): string[] | null {
+  const maybeAvailableFormats = (clipboard as ClipboardWithOptionalFormats).availableFormats
+  if (typeof maybeAvailableFormats !== 'function') {
+    return null
+  }
+  try {
+    const formats = maybeAvailableFormats.call(clipboard)
+    return Array.isArray(formats) ? formats : null
+  } catch {
+    return null
+  }
+}
+
+export function formatsMayCarryClipboardImage(formats: readonly string[]): boolean {
+  for (const fmt of formats) {
+    if (FAST_IMAGE_FORMAT_SET.has(fmt) || fmt.startsWith('image/') || scoreImageType(fmt) >= 0) {
+      return true
+    }
+  }
+  return false
+}
+
 export async function hasSystemClipboardImage(): Promise<boolean> {
+  const fastFormats = getAvailableClipboardFormatsFast()
+  if (fastFormats !== null) {
+    return formatsMayCarryClipboardImage(fastFormats)
+  }
+  if (typeof clipboard.read === 'function') {
+    try {
+      const items = await clipboard.read()
+      return items.some((item) => formatsMayCarryClipboardImage(item.types))
+    } catch {
+      // fall back to per-MIME has() probes below
+    }
+  }
   for (const mime of IMAGE_MIME_CANDIDATES) {
     try {
-      if (await clipboard.has(mime)) return true
+      if (await clipboard.has(mime)) {
+        return true
+      }
     } catch {
       // ignore unsupported mime query
     }
@@ -51,14 +97,18 @@ export async function hasSystemClipboardImage(): Promise<boolean> {
   if (process.platform === 'darwin') {
     for (const rawFmt of MAC_OS_IMAGE_FORMATS) {
       try {
-        if (await clipboard.has(rawFmt)) return true
+        if (await clipboard.has(rawFmt)) {
+          return true
+        }
       } catch {
         // ignore
       }
     }
   }
   try {
-    if (await clipboard.has('text/uri-list')) return true
+    if (await clipboard.has('text/uri-list')) {
+      return true
+    }
   } catch {
     // ignore
   }

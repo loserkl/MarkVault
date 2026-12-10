@@ -198,26 +198,41 @@ export class VaultDatabase {
   public readonly deviceName: string
   private db!: Database.Database
   private searchDb!: Database.Database
+  private static readonly MAX_STMT_CACHE_SIZE = 96
   private stmtCache = new Map<string, Database.Statement>()
   private searchStmtCache = new Map<string, Database.Statement>()
   private closed = false
   private periodicBackupPending = false
 
   private prep(sql: string): Database.Statement {
-    let stmt = this.stmtCache.get(sql)
-    if (!stmt) {
-      stmt = this.db.prepare(sql)
-      this.stmtCache.set(sql, stmt)
+    const cached = this.stmtCache.get(sql)
+    if (cached) {
+      return cached
     }
+    if (this.stmtCache.size >= VaultDatabase.MAX_STMT_CACHE_SIZE) {
+      const oldestKey = this.stmtCache.keys().next().value
+      if (oldestKey !== undefined) {
+        this.stmtCache.delete(oldestKey)
+      }
+    }
+    const stmt = this.db.prepare(sql)
+    this.stmtCache.set(sql, stmt)
     return stmt
   }
 
   private prepSearch(sql: string): Database.Statement {
-    let stmt = this.searchStmtCache.get(sql)
-    if (!stmt) {
-      stmt = this.searchDb.prepare(sql)
-      this.searchStmtCache.set(sql, stmt)
+    const cached = this.searchStmtCache.get(sql)
+    if (cached) {
+      return cached
     }
+    if (this.searchStmtCache.size >= VaultDatabase.MAX_STMT_CACHE_SIZE) {
+      const oldestKey = this.searchStmtCache.keys().next().value
+      if (oldestKey !== undefined) {
+        this.searchStmtCache.delete(oldestKey)
+      }
+    }
+    const stmt = this.searchDb.prepare(sql)
+    this.searchStmtCache.set(sql, stmt)
     return stmt
   }
 
@@ -844,15 +859,13 @@ flowchart LR
   // ==================== Folders ====================
 
   public listFolders(): Folder[] {
-    const rows = this.db
-      .prepare(
-        `SELECT f.*,
-                (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.is_deleted = 0) AS note_count
-         FROM folders f
-         WHERE f.is_deleted = 0
-         ORDER BY f.sort_order ASC, f.created_at ASC`
-      )
-      .all() as FolderRow[]
+    const rows = this.prep(
+      `SELECT f.*,
+              (SELECT COUNT(*) FROM notes n WHERE n.folder_id = f.id AND n.is_deleted = 0) AS note_count
+       FROM folders f
+       WHERE f.is_deleted = 0
+       ORDER BY f.sort_order ASC, f.created_at ASC`
+    ).all() as FolderRow[]
 
     return rows.map((r) => ({
       id: r.id,
@@ -1162,21 +1175,17 @@ flowchart LR
   }
 
   private getFolderDescendantIds(folderId: string): string[] {
-    const all = this.db
-      .prepare(`SELECT id, parent_id FROM folders WHERE is_deleted = 0`)
-      .all() as Array<{ id: string; parent_id: string | null }>
-    const ids = new Set<string>([folderId])
-    let added = true
-    while (added) {
-      added = false
-      for (const f of all) {
-        if (f.parent_id && ids.has(f.parent_id) && !ids.has(f.id)) {
-          ids.add(f.id)
-          added = true
-        }
-      }
-    }
-    return Array.from(ids)
+    const rows = this.prep(
+      `WITH RECURSIVE descendant_folders(id) AS (
+         VALUES (?)
+         UNION
+         SELECT f.id FROM folders f
+         JOIN descendant_folders parent ON f.parent_id = parent.id
+         WHERE f.is_deleted = 0
+       )
+       SELECT id FROM descendant_folders`
+    ).all(folderId) as Array<{ id: string }>
+    return rows.map((r) => r.id)
   }
 
   public getNote(id: string): Note | null {
@@ -1610,11 +1619,13 @@ flowchart LR
    * Find all active notes that link to this note via [[Note Title]] WikiLinks.
    */
   public getBacklinks(noteId: string): NoteSummary[] {
-    const target = this.db
-      .prepare(`SELECT title FROM notes WHERE id = ?`)
-      .get(noteId) as { title: string } | undefined
+    const target = this.prep(`SELECT title FROM notes WHERE id = ?`).get(noteId) as
+      | { title: string }
+      | undefined
     const trimmedTitle = target?.title?.trim()
-    if (!trimmedTitle) return []
+    if (!trimmedTitle) {
+      return []
+    }
 
     const wikiToken = `[[${trimmedTitle}]]`
     const pattern = `%${wikiToken}%`
@@ -1623,9 +1634,9 @@ flowchart LR
     let candidateIds: string[] | null = null
     try {
       const escaped = `"${wikiToken.replace(/"/g, '""')}"`
-      const ftsRows = this.searchDb
-        .prepare(`SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`)
-        .all(escaped) as Array<{ note_id: string }>
+      const ftsRows = this.prepSearch(
+        `SELECT note_id FROM notes_fts WHERE content_md MATCH ? LIMIT 200`
+      ).all(escaped) as Array<{ note_id: string }>
       candidateIds = ftsRows.map((r) => r.note_id).filter((id) => id !== noteId)
     } catch {
       candidateIds = null
@@ -1796,18 +1807,16 @@ flowchart LR
   // ==================== Tags ====================
 
   public listTags(): Tag[] {
-    const rows = this.db
-      .prepare(
-        `SELECT t.*,
-                (SELECT COUNT(*)
-                 FROM note_tags nt
-                 INNER JOIN notes n ON n.id = nt.note_id
-                 WHERE nt.tag_id = t.id AND nt.is_deleted = 0 AND n.is_deleted = 0) AS note_count
-         FROM tags t
-         WHERE t.is_deleted = 0
-         ORDER BY note_count DESC, t.name ASC`
-      )
-      .all() as TagRow[]
+    const rows = this.prep(
+      `SELECT t.*,
+              (SELECT COUNT(*)
+               FROM note_tags nt
+               INNER JOIN notes n ON n.id = nt.note_id
+               WHERE nt.tag_id = t.id AND nt.is_deleted = 0 AND n.is_deleted = 0) AS note_count
+       FROM tags t
+       WHERE t.is_deleted = 0
+       ORDER BY note_count DESC, t.name ASC`
+    ).all() as TagRow[]
     return rows.map((t) => ({
       id: t.id,
       name: t.name,
@@ -2014,18 +2023,20 @@ flowchart LR
   private syncNoteAttachmentRefs(noteId: string, contentMd: string, now: number): void {
     const hasAssetText = contentMd.includes('assets/')
     if (!hasAssetText) {
-      const hasExisting = this.db
-        .prepare(`SELECT 1 FROM note_attachments WHERE note_id = ? AND is_deleted = 0 LIMIT 1`)
-        .get(noteId)
-      if (!hasExisting) return
+      const hasExisting = this.prep(
+        `SELECT 1 FROM note_attachments WHERE note_id = ? AND is_deleted = 0 LIMIT 1`
+      ).get(noteId)
+      if (!hasExisting) {
+        return
+      }
     }
 
     const refs = hasAssetText ? extractAssetRefsFromMarkdown(contentMd) : []
     const activeAttIds = new Set<string>()
 
     if (refs.length > 0) {
-      const findAtt = this.db.prepare(`SELECT id FROM attachments WHERE rel_path = ? LIMIT 1`)
-      const upsertLink = this.db.prepare(
+      const findAtt = this.prep(`SELECT id FROM attachments WHERE rel_path = ? LIMIT 1`)
+      const upsertLink = this.prep(
         `INSERT INTO note_attachments (note_id, attachment_id, is_deleted, updated_at)
          VALUES (?, ?, 0, ?)
          ON CONFLICT(note_id, attachment_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
@@ -2041,11 +2052,13 @@ flowchart LR
     }
 
     // Soft-unlink attachments removed from this note
-    const existingLinks = this.db
-      .prepare(`SELECT attachment_id FROM note_attachments WHERE note_id = ? AND is_deleted = 0`)
-      .all(noteId) as Array<{ attachment_id: string }>
-    if (existingLinks.length === 0) return
-    const softUnlink = this.db.prepare(
+    const existingLinks = this.prep(
+      `SELECT attachment_id FROM note_attachments WHERE note_id = ? AND is_deleted = 0`
+    ).all(noteId) as Array<{ attachment_id: string }>
+    if (existingLinks.length === 0) {
+      return
+    }
+    const softUnlink = this.prep(
       `UPDATE note_attachments SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND attachment_id = ?`
     )
     for (const link of existingLinks) {
@@ -2186,9 +2199,9 @@ flowchart LR
       isLocked = Boolean(preloaded.isLocked)
       tagsText = preloaded.tagsText
     } else {
-      const row = this.db
-        .prepare(`SELECT id, title, content_md, is_deleted, is_locked FROM notes WHERE id = ?`)
-        .get(noteId) as
+      const row = this.prep(
+        `SELECT id, title, content_md, is_deleted, is_locked FROM notes WHERE id = ?`
+      ).get(noteId) as
         | { id: string; title: string; content_md: string; is_deleted: number; is_locked: number }
         | undefined
       if (!row || row.is_deleted) {
@@ -2207,12 +2220,13 @@ flowchart LR
     const tx = this.searchDb.transaction(() => {
       this.deleteFtsRowInTx(noteId)
       if (!isDeleted) {
-        const info = this.searchDb
-          .prepare(`INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`)
-          .run(noteId, title, isLocked ? '' : contentMd, tagsText)
-        this.searchDb
-          .prepare(`INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`)
-          .run(noteId, Number(info.lastInsertRowid))
+        const info = this.prepSearch(
+          `INSERT INTO notes_fts (note_id, title, content_md, tags_text) VALUES (?, ?, ?, ?)`
+        ).run(noteId, title, isLocked ? '' : contentMd, tagsText)
+        this.prepSearch(`INSERT OR REPLACE INTO note_fts_map (note_id, fts_rowid) VALUES (?, ?)`).run(
+          noteId,
+          Number(info.lastInsertRowid)
+        )
       }
     })
     tx()
@@ -2414,12 +2428,10 @@ flowchart LR
       const now = Date.now()
       if (!force) {
         // Lightweight metadata check first to avoid loading large content_md blobs during throttled autosaves
-        const latestMeta = this.searchDb
-          .prepare(
-            `SELECT id, title, LENGTH(content_md) AS content_len, created_at
-             FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
-          )
-          .get(noteId) as
+        const latestMeta = this.prepSearch(
+          `SELECT id, title, LENGTH(content_md) AS content_len, created_at
+           FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 1`
+        ).get(noteId) as
           | { id: number; title: string; content_len: number; created_at: number }
           | undefined
 
@@ -2427,32 +2439,32 @@ flowchart LR
           const elapsedMs = now - latestMeta.created_at
           const charDelta = Math.abs(contentMd.length - latestMeta.content_len)
           // Throttle automatic versions: save every 90s OR when substantial edit (>= 80 chars)
-          if (elapsedMs < 90_000 && charDelta < 80) return
+          if (elapsedMs < 90_000 && charDelta < 80) {
+            return
+          }
           if (latestMeta.title === title && latestMeta.content_len === contentMd.length) {
-            const full = this.searchDb
-              .prepare(`SELECT content_md FROM note_versions WHERE id = ?`)
-              .get(latestMeta.id) as { content_md: string } | undefined
-            if (full && full.content_md === contentMd) return
+            const full = this.prepSearch(`SELECT content_md FROM note_versions WHERE id = ?`).get(
+              latestMeta.id
+            ) as { content_md: string } | undefined
+            if (full && full.content_md === contentMd) {
+              return
+            }
           }
         }
       }
 
-      this.searchDb
-        .prepare(
-          `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
-           VALUES (?, ?, ?, ?, ?, ?)`
-        )
-        .run(noteId, title, contentMd, wordCount, reason, now)
+      this.prepSearch(
+        `INSERT INTO note_versions (note_id, title, content_md, word_count, reason, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).run(noteId, title, contentMd, wordCount, reason, now)
 
       // Keep latest 50 versions per note to stay lightweight
-      this.searchDb
-        .prepare(
-          `DELETE FROM note_versions
-           WHERE note_id = ? AND id NOT IN (
-             SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 50
-           )`
-        )
-        .run(noteId, noteId)
+      this.prepSearch(
+        `DELETE FROM note_versions
+         WHERE note_id = ? AND id NOT IN (
+           SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT 50
+         )`
+      ).run(noteId, noteId)
     } catch {
       // Never block note editing if local history logging fails
     }
@@ -2850,6 +2862,7 @@ flowchart LR
       }
     }
     if (mode === 'deep') {
+      this.stmtCache.clear()
       this.searchStmtCache.clear()
     }
     return shrunk
@@ -2906,44 +2919,12 @@ flowchart LR
   }
 
   public getStats(): VaultStats {
-    const noteCount = (
-      this.db.prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0`).get() as { c: number }
-    ).c
-    const folderCount = (
-      this.db.prepare(`SELECT COUNT(*) AS c FROM folders WHERE is_deleted = 0`).get() as {
-        c: number
-      }
-    ).c
-    const tagCount = (
-      this.db.prepare(`SELECT COUNT(*) AS c FROM tags WHERE is_deleted = 0`).get() as { c: number }
-    ).c
-    const attachmentCount = (
-      this.db.prepare(`SELECT COUNT(*) AS c FROM attachments WHERE is_deleted = 0`).get() as {
-        c: number
-      }
-    ).c
-    const conflictCount = (
-      this.db
-        .prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 0 AND is_conflict_copy = 1`)
-        .get() as { c: number }
-    ).c
-    const trashCount = (
-      this.db
-        .prepare(`SELECT COUNT(*) AS c FROM notes WHERE is_deleted = 1 AND deleted_at IS NOT NULL`)
-        .get() as { c: number }
-    ).c
-
+    const light = this.getLightStats()
     const orphans = this.findOrphanAttachments()
     const orphanAttachmentBytes = orphans.reduce((sum, a) => sum + a.sizeBytes, 0)
 
     return {
-      vaultPath: this.paths.root,
-      noteCount,
-      folderCount,
-      tagCount,
-      attachmentCount,
-      conflictCount,
-      trashCount,
+      ...light,
       snapshotDbBytes: safeFileSize(this.paths.snapshotDb),
       workingDbBytes: safeFileSize(this.paths.workingDb),
       assetsBytes: dirSizeBytes(this.paths.assetsDir),
