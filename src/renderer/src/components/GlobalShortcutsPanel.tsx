@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -19,6 +19,8 @@ import { Button, Kbd, Switch, formatShortcut } from '../ui'
 import { keyboardEventToAccelerator } from '../utils/hotkeyAccelerator'
 
 interface GlobalShortcutsPanelProps {
+  state: GlobalShortcutsState
+  onStateChange: (state: GlobalShortcutsState) => void
   compact?: boolean
   query?: string
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
@@ -39,41 +41,49 @@ const PREFIX_OPTIONS: Array<{
   { prefix: 'Command+Shift', macLabel: '⌘⇧', winLabel: 'Ctrl+Shift', hint: '同菜单键(抢前台)', macOnly: true }
 ]
 
+export function useGlobalShortcuts(active: boolean) {
+  const [state, setState] = useState<GlobalShortcutsState | null>()
+
+  useEffect(() => {
+    if (!active) return
+    let snapshotPending = true
+    const unsubscribe = window.api.onGlobalShortcutsChanged((next) => {
+      snapshotPending = false
+      setState(next)
+    })
+    // 实时更新优先，避免较晚返回的初始快照覆盖当前状态。
+    void window.api.getGlobalShortcuts().then(
+      (next) => { if (snapshotPending) setState(next) },
+      () => { if (snapshotPending) setState(null) }
+    )
+    return () => {
+      snapshotPending = false
+      unsubscribe()
+    }
+  }, [active])
+
+  return [state, setState] as const
+}
+
 export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
+  state,
+  onStateChange,
   compact = false,
   query = '',
   onToast,
   onOpenSettings
 }) => {
-  const [state, setState] = useState<GlobalShortcutsState | null>(null)
   const [recordingId, setRecordingId] = useState<GlobalShortcutId | null>(null)
   const [busyId, setBusyId] = useState<GlobalShortcutId | null>(null)
   const [reclaiming, setReclaiming] = useState(false)
   const [diagActive, setDiagActive] = useState(false)
   const [diagText, setDiagText] = useState<string>('')
 
-  const refresh = useCallback(async () => {
-    try {
-      const next = await window.api.getGlobalShortcuts()
-      setState(next)
-    } catch {
-      // ignore if IPC unavailable
-    }
-  }, [])
-
-  useEffect(() => {
-    void refresh()
-    const unsub = window.api.onGlobalShortcutsChanged((next) => setState(next))
-    return () => {
-      unsub()
-    }
-  }, [refresh])
-
   // Pause OS-level global shortcuts while recording so pressing an already-bound combo is captured cleanly
   useEffect(() => {
     if (!recordingId) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
-    const isMac = (state?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'win32')) === 'darwin'
+    const isMac = state.platform === 'darwin'
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
@@ -89,7 +99,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       void window.api
         .updateGlobalShortcut(targetId, { accelerator: accel, enabled: true })
         .then((next) => {
-          setState(next)
+          onStateChange(next)
           const updated = next.items.find((i) => i.id === targetId)
           if (updated?.registered) {
             onToast?.(`「${updated.label}」已更新为 ${formatShortcut(updated.accelerator, isMac)}`, 'success')
@@ -109,13 +119,13 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       window.removeEventListener('keydown', onKeyDown, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
-  }, [recordingId, state?.platform, onToast])
+  }, [recordingId, state.platform, onStateChange, onToast])
 
   // Live key diagnostic mode: shows exact modifiers & physical code received by Electron
   useEffect(() => {
     if (!diagActive) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
-    const isMacEnv = (state?.platform ?? (navigator.platform.includes('Mac') ? 'darwin' : 'win32')) === 'darwin'
+    const isMacEnv = state.platform === 'darwin'
     const onKeyDown = (event: KeyboardEvent) => {
       event.preventDefault()
       event.stopPropagation()
@@ -140,9 +150,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
       window.removeEventListener('keydown', onKeyDown, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
-  }, [diagActive, state?.platform])
-
-  if (!state) return null
+  }, [diagActive, state.platform])
 
   const isMac = state.platform === 'darwin'
   const normalizedQuery = query.trim().toLocaleLowerCase()
@@ -164,7 +172,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     setBusyId(id)
     try {
       const next = await window.api.updateGlobalShortcut(id, { enabled })
-      setState(next)
+      onStateChange(next)
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err), 'error')
     } finally {
@@ -175,7 +183,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   const handleToggleHighPriority = async (enabled: boolean) => {
     try {
       const next = await window.api.setGlobalShortcutsHighPriority(enabled)
-      setState(next)
+      onStateChange(next)
       if (enabled && next.engine === 'event-tap') {
         onToast?.('最高优先级引擎 (CGEventTap) 已开启，优先于 IDE/输入法/微信', 'success')
       } else if (enabled && !next.accessibilityTrusted) {
@@ -191,10 +199,10 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   const handleRequestAccessibility = async () => {
     try {
       const next = await window.api.requestAccessibilityPermission()
-      setState(next)
+      onStateChange(next)
       if (next.accessibilityTrusted) {
         const reclaimed = await window.api.reclaimGlobalShortcuts()
-        setState(reclaimed)
+        onStateChange(reclaimed)
         onToast?.('已检测到辅助功能授权，最高优先级引擎已激活', 'success')
       } else {
         onToast?.('已打开系统「辅助功能」设置，请勾选 MarkVault 后回到本窗口即可自动生效', 'info')
@@ -208,7 +216,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     setReclaiming(true)
     try {
       const next = await window.api.reclaimGlobalShortcuts()
-      setState(next)
+      onStateChange(next)
       onToast?.(
         next.engine === 'event-tap'
           ? '已重新将 CGEventTap 置顶抢占至事件链首位'
@@ -226,7 +234,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     setRecordingId(null)
     try {
       const next = await window.api.applyGlobalShortcutPrefix(prefix)
-      setState(next)
+      onStateChange(next)
       const okCount = next.items.filter((i) => i.enabled && i.registered).length
       const enabledCount = next.items.filter((i) => i.enabled).length
       onToast?.(
@@ -244,7 +252,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
     setRecordingId(null)
     try {
       const next = await window.api.resetGlobalShortcuts()
-      setState(next)
+      onStateChange(next)
       onToast?.('已恢复系统全局快捷键默认方案', 'success')
     } catch (err) {
       onToast?.(err instanceof Error ? err.message : String(err), 'error')

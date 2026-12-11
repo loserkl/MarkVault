@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
 import { shortcut, type ShortcutId } from '../data/shortcuts'
+import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import { ShortcutList } from './ShortcutSheet'
 import { Button, Kbd, SegmentedControl, Sheet } from '../ui'
 
@@ -156,6 +157,7 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   onOpenPluginCenter
 }) => {
   const [tab, setTab] = useState<HelpTab>(initialTab)
+  const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open && tab === 'shortcuts')
   const panelId = useId()
 
   const selectTabFromPanel = (nextTab: HelpTab) => {
@@ -243,7 +245,9 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
           </div>
         )}
 
-        {tab === 'shortcuts' && <ShortcutList searchable />}
+        {tab === 'shortcuts' && (
+          <ShortcutList searchable globalShortcuts={globalShortcuts} onGlobalShortcutsChange={setGlobalShortcuts} />
+        )}
 
         {tab === 'safety' && (
           <div className="p-4 rounded-lg bg-list border border-separator space-y-3 text-primary">

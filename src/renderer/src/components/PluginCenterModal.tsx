@@ -1172,7 +1172,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                   </label>
                 </div>
                 <label className="block space-y-1">
-                  <span className="text-caption text-secondary">工具网址 (https:// 或 localhost) *</span>
+                  <span className="text-caption text-secondary">工具网址（HTTP 或 HTTPS） *</span>
                   <input
                     type="text"
                     value={customWebUrl}

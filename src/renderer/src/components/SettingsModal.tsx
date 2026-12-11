@@ -52,6 +52,7 @@ import { MARKVAULT_AUTHOR } from '@shared/appInfo'
 import { THEME_MODES, THEME_PALETTES } from '@shared/theme'
 import { AppearancePreferences, EditorPreferences, GeneralPreferences } from './WorkspacePreferences'
 import { MemoryMonitorCard } from './MemoryMonitorCard'
+import { useGlobalShortcuts } from './GlobalShortcutsPanel'
 import { ShortcutList } from './ShortcutSheet'
 import type { NoteLockModalMode } from './NoteLockModals'
 import { formatBytes, formatDateTime } from '../utils/format'
@@ -110,6 +111,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const confirm = useConfirm()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open)
   const contentScrollRef = useRef<HTMLDivElement | null>(null)
   useLayoutEffect(() => {
     if (contentScrollRef.current) {
@@ -633,12 +635,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
             <div className="flex shrink-0 items-center gap-1">
-              <PageGuide guide={SETTINGS_GUIDES[tab]} active={open} />
+              <PageGuide guide={SETTINGS_GUIDES[tab]} active={open && (tab !== 'shortcuts' || globalShortcuts !== undefined)} />
               <CloseButton label="关闭偏好设置" onClick={onClose} />
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-4 py-5 md:px-8 bg-window">
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
             <div key={tab} className="space-y-5">
             {/* 1. General */}
             {tab === 'general' && (
@@ -834,7 +836,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             )}
 
             {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
-            {tab === 'shortcuts' && <ShortcutList searchable onToast={onToast} />}
+            {tab === 'shortcuts' && (
+              <ShortcutList
+                searchable
+                globalShortcuts={globalShortcuts}
+                onGlobalShortcutsChange={setGlobalShortcuts}
+                onToast={onToast}
+              />
+            )}
 
             {/* 3. Sync (B7 4-card Apple grouped layout) */}
             {tab === 'sync' && gitCfg && (

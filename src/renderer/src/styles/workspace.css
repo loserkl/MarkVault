@@ -1021,6 +1021,12 @@ textarea.mv-document-title {
   background: var(--mv-bg-window);
 }
 
+.mv-settings-scroll {
+  /* Keep scroll repaints within the panel and prevent rubber-banding at its edges. */
+  contain: layout paint;
+  overscroll-behavior-y: none;
+}
+
 .mv-palette-field {
   margin: 12px 12px 6px;
   padding-inline: 10px;

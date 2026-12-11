@@ -299,7 +299,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
         kind: 'web-tool',
         webUrl: 'javascript:alert(1)'
       })
-    ).toThrow(/仅支持 https:\/\/ 或本机 localhost/)
+    ).toThrow(/HTTP 或 HTTPS 工具网址/)
 
     expect(() =>
       validateExternalManifest({
@@ -338,6 +338,29 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     }
 
     expect(new PluginStore(dir).getAllowedWebToolOrigins()).toEqual(origins)
+  })
+
+  it.each([
+    'http://intranet.example.test:8080/tool?mode=local#help',
+    'http://192.168.1.20:8000/tool',
+    'http://[fd00::1]:8000/tool',
+    'http://localhost:3000/tool'
+  ])('persists %s and only allows its origin while enabled', (webUrl) => {
+    const dir = makeTempDir()
+    const store = new PluginStore(dir)
+    const { installed } = store.installManifest({
+      id: 'web.http-tool',
+      name: 'HTTP 工具',
+      kind: 'web-tool',
+      webUrl: ` ${webUrl} `
+    })
+    expect(installed.manifest.webUrl).toBe(webUrl)
+
+    const reloaded = new PluginStore(dir)
+    const origin = new URL(webUrl).origin
+    expect(reloaded.getAllowedWebToolOrigins()).toEqual(new Set([origin]))
+    reloaded.setPluginState(installed.manifest.id, { enabled: false })
+    expect(reloaded.getAllowedWebToolOrigins()).toEqual(new Set())
   })
 
   it('ranks the five most opened enabled plugins and persists opens across restarts', () => {

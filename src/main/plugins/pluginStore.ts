@@ -185,20 +185,11 @@ export function normalizeRemotePluginUrl(inputUrl: string): string {
 }
 
 function assertSafeWebUrl(rawUrl: string): string {
-  let parsed: URL
-  try {
-    parsed = new URL(rawUrl.trim())
-  } catch {
-    throw new Error('在线工具地址必须是有效的 URL（如 https://excalidraw.com）')
+  const parsed = URL.parse(rawUrl.trim())
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+    throw new Error('请输入有效的 HTTP 或 HTTPS 工具网址')
   }
-  const isHttps = parsed.protocol === 'https:'
-  const isLocalHttp =
-    parsed.protocol === 'http:' &&
-    (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '::1')
-  if (!isHttps && !isLocalHttp) {
-    throw new Error('在线工具插件仅支持 https:// 或本机 localhost 地址')
-  }
-  return parsed.toString()
+  return parsed.href
 }
 
 /**

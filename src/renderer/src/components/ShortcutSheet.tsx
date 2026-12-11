@@ -2,22 +2,33 @@
 import { PAGE_GUIDES } from '../data/pageGuides'
 import { useState } from 'react'
 import { ArrowRight, Search } from 'lucide-react'
+import type { GlobalShortcutsState } from '@shared/types'
 import { SHORTCUT_GROUPS, SHORTCUTS } from '../data/shortcuts'
 import { Button, Kbd, Sheet, formatShortcut } from '../ui'
-import { GlobalShortcutsPanel } from './GlobalShortcutsPanel'
+import { GlobalShortcutsPanel, useGlobalShortcuts } from './GlobalShortcutsPanel'
 
 const SYSTEM_GLOBAL_IDS = new Set(['widget', 'screenshotPin'])
 
 export function ShortcutList({
+  globalShortcuts,
+  onGlobalShortcutsChange,
   searchable = false,
   onToast,
   onOpenSettings
 }: {
+  globalShortcuts: GlobalShortcutsState | null | undefined
+  onGlobalShortcutsChange: (state: GlobalShortcutsState) => void
   searchable?: boolean
   onToast?: (msg: string, kind?: 'info' | 'success' | 'error') => void
   onOpenSettings?: () => void
 }) {
   const [query, setQuery] = useState('')
+
+  // 两段列表一起显示，防止全局快捷键加载后把已显示的行推走。
+  if (globalShortcuts === undefined) {
+    return <p role="status" className="py-2 text-footnote text-tertiary">正在读取快捷键…</p>
+  }
+
   const normalized = query.trim().toLocaleLowerCase()
   const entries = SHORTCUTS.filter(
     ({ id, label, keys }) =>
@@ -40,12 +51,16 @@ export function ShortcutList({
           />
         </label>
       )}
-      <GlobalShortcutsPanel
-        compact={!searchable}
-        query={query}
-        onToast={onToast}
-        onOpenSettings={onOpenSettings}
-      />
+      {globalShortcuts && (
+        <GlobalShortcutsPanel
+          state={globalShortcuts}
+          onStateChange={onGlobalShortcutsChange}
+          compact={!searchable}
+          query={query}
+          onToast={onToast}
+          onOpenSettings={onOpenSettings}
+        />
+      )}
       <div data-guide-target="local-shortcuts" className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-caption font-semibold text-secondary">
           应用内快捷键
@@ -88,11 +103,12 @@ export function ShortcutSheet({
   onHelp: () => void
   onOpenSettings?: () => void
 }) {
+  const [globalShortcuts, setGlobalShortcuts] = useGlobalShortcuts(open)
   return (
     <Sheet
       open={open}
       title="快捷键速查"
-      pageGuide={PAGE_GUIDES.shortcuts}
+      pageGuide={globalShortcuts !== undefined ? PAGE_GUIDES.shortcuts : undefined}
       size="lg"
       onClose={onClose}
       headerExtra={
@@ -102,7 +118,11 @@ export function ShortcutSheet({
       }
     >
       <div className="min-h-0 overflow-y-auto p-5">
-        <ShortcutList onOpenSettings={onOpenSettings} />
+        <ShortcutList
+          globalShortcuts={globalShortcuts}
+          onGlobalShortcutsChange={setGlobalShortcuts}
+          onOpenSettings={onOpenSettings}
+        />
       </div>
     </Sheet>
   )
