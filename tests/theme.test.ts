@@ -13,8 +13,7 @@ import {
   usesDarkPalette
 } from '../src/shared/theme'
 
-const customThemes = ['paper', 'mist', 'midnight', 'pine', 'lavender', 'ember', 'celadon', 'inkGold'] as const
-const reviewedThemes = ['light', 'dark', 'monochrome', ...customThemes] as const
+const reviewedThemes = Object.keys(THEME_PALETTES) as (keyof typeof THEME_PALETTES)[]
 const stylesheet = postcss.parse(fs.readFileSync(
   new URL('../src/renderer/src/styles/tokens.css', import.meta.url), 'utf8'
 ))
@@ -77,13 +76,15 @@ describe('workspace themes', () => {
     expect(getNativeThemeSource('ember')).toBe('dark')
     expect(getNativeThemeSource('celadon')).toBe('light')
     expect(getNativeThemeSource('inkGold')).toBe('dark')
+    expect(getNativeThemeSource('roseQuartz')).toBe('light')
+    expect(getNativeThemeSource('deepSea')).toBe('dark')
   })
 
-  it('persists new presets through the existing configuration store', () => {
+  it('persists every fixed preset through the existing configuration store', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'markvault-theme-test-'))
     try {
       const config = new ConfigStore(dir)
-      for (const theme of customThemes) {
+      for (const theme of reviewedThemes) {
         config.setTheme(theme)
         expect(new ConfigStore(dir).getAppConfig().theme).toBe(theme)
       }

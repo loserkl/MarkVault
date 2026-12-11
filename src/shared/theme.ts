@@ -41,6 +41,12 @@ export const THEME_PALETTES = {
   },
   inkGold: {
     label: '墨金', scheme: 'dark', window: '#201f1d', sidebar: '#181816', text: '#f3eee4', accent: '#e0c38b'
+  },
+  roseQuartz: {
+    label: '蔷薇', scheme: 'light', window: '#fffafb', sidebar: '#f1e6eb', text: '#352531', accent: '#914661'
+  },
+  deepSea: {
+    label: '深海', scheme: 'dark', window: '#13272d', sidebar: '#0e2026', text: '#e7f7f6', accent: '#79d6ca'
   }
 } as const satisfies Record<string, ThemePalette>
 
