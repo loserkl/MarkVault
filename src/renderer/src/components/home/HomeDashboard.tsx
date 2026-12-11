@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { WORKSPACE_GUIDES } from '../../data/pageGuides'
-import { PageGuide } from '../../ui/PageGuide'
+import { isPageGuidePreparing, PageGuide } from '../../ui/PageGuide'
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
   Activity,
@@ -562,7 +562,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 
   return (
     <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页" data-page-guide-surface>
-      <BootSplashReady ready={active && (Boolean(data) || failed)} />
+      <BootSplashReady ready={active && !pluginsLoading && (Boolean(data) || failed)} isPreparing={isPageGuidePreparing} />
       <div
         ref={topBarRef}
         className={`mv-tabs mv-home-topbar titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}

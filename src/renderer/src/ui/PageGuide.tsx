@@ -32,6 +32,10 @@ export function isPageGuideTourOpen(): boolean {
   return currentGuide !== null && Boolean(document.querySelector('[data-page-guide] [aria-modal="true"]'))
 }
 
+export function isPageGuidePreparing(): boolean {
+  return currentGuide !== null && !isPageGuideTourOpen()
+}
+
 function setCurrentGuide(next: GuideRequest | null) {
   if (currentGuide?.token === next?.token) return
   currentGuide = next
@@ -93,7 +97,10 @@ export function PageGuide({ guide, active = true, scope }: { guide: PageGuideCon
 function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: string | null }) {
   const [token] = useState(() => Symbol(guide.id))
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
-  const [ready, setReady] = useState(() => !document.getElementById('mv-boot-splash'))
+  const [ready, setReady] = useState(() => {
+    const splash = document.getElementById('mv-boot-splash')
+    return !splash || splash.dataset.contentReady === 'true'
+  })
   const contentId = useId()
   const requested = useSyncExternalStore(subscribe, getCurrentGuide) === token
   const open = requested && ready && anchor !== null
@@ -107,15 +114,16 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
     if (!requested || ready) return
     const splash = document.getElementById('mv-boot-splash')
     const parent = splash?.parentElement
-    if (!parent) {
+    if (!splash || !parent || splash.dataset.contentReady === 'true') {
       setReady(true)
       return
     }
     const observer = new MutationObserver(() => {
-      if (splash.isConnected) return
+      if (splash.isConnected && splash.dataset.contentReady !== 'true') return
       observer.disconnect()
       setReady(true)
     })
+    observer.observe(splash, { attributes: true, attributeFilter: ['data-content-ready'] })
     observer.observe(parent, { childList: true })
     return () => observer.disconnect()
   }, [requested, ready])

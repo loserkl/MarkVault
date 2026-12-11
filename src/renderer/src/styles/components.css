@@ -126,7 +126,7 @@
   :is(.mv-button, .mv-icon-button, .mv-tab-close) { transition: none !important; }
 }
 
-.mv-field { transition: border-color var(--mv-dur-fast) var(--mv-ease-out), box-shadow var(--mv-dur-fast) var(--mv-ease-out); }
+.mv-field { transition: none; }
 .mv-checkbox { appearance: none; display: inline-grid; place-content: center; width: 16px; height: 16px; flex-shrink: 0; border: 1px solid var(--mv-separator-strong); background: var(--mv-bg-window); cursor: pointer; vertical-align: middle; transition: background-color var(--mv-dur-fast) var(--mv-ease-out), border-color var(--mv-dur-fast) var(--mv-ease-out), transform var(--mv-dur-fast) var(--mv-ease-apple); }
 .mv-checkbox:hover:not(:disabled) { border-color: var(--mv-fill-accent); }
 .mv-checkbox:active:not(:disabled) { transform: scale(0.92); }

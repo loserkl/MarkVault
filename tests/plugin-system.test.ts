@@ -572,6 +572,7 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     const showSpaceMatch = mainSrc.match(/function showStandalonePluginWindowOnActiveSpace\([\s\S]*?\n\}/)
     expect(showSpaceMatch).toBeTruthy()
     expect(showSpaceMatch![0]).toContain('tuckBuriedStandalonePluginWindow(other)')
+    expect(showSpaceMatch![0]).not.toContain('setAlwaysOnTop(false)')
 
     // 7. Closing one plugin NEVER force-focuses or pops up another plugin window
     const hidePluginMatch = mainSrc.match(/function hideStandalonePluginWindow\([\s\S]*?\n\}/)
@@ -581,8 +582,10 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     // 8. Clicking outside onto an external app drops alwaysOnTop on all unpinned plugins and auto-tucks Clipboard History
     const blurCheckMatch = mainSrc.match(/function scheduleExternalAppSwitchCheck\([\s\S]*?\n\}/)
     expect(blurCheckMatch).toBeTruthy()
-    expect(blurCheckMatch![0]).toContain('entry.win.setAlwaysOnTop(false)')
+    expect(blurCheckMatch![0]).toContain('releaseStandalonePluginSpacePlacement(entry)')
     expect(blurCheckMatch![0]).toContain('tuckBuriedStandalonePluginWindow(entry)')
+    const releasePlacementMatch = mainSrc.match(/function releaseStandalonePluginSpacePlacement\([\s\S]*?\n\}/)
+    expect(releasePlacementMatch?.[0]).toContain('win.setAlwaysOnTop(false)')
   })
 
   it('keeps builtin and official catalog plugin titles and descriptions concise and refreshes legacy installed copies', () => {

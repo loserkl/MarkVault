@@ -9,6 +9,27 @@ declare global {
 
 let dismissed = false
 
+export function afterContentPaint(isPreparing: () => boolean, onPaint: () => void): () => void {
+  const splash = document.getElementById('mv-boot-splash')
+  if (splash) splash.dataset.contentReady = 'true'
+
+  // Let the guide position and focus its first step behind the opaque startup surface.
+  const deadline = performance.now() + 350
+  let readyLastFrame = false
+  let frame = 0
+  const check = (time: number) => {
+    const ready = !isPreparing() || time >= deadline
+    if (ready && readyLastFrame) {
+      onPaint()
+      return
+    }
+    readyLastFrame = ready
+    frame = requestAnimationFrame(check)
+  }
+  frame = requestAnimationFrame(check)
+  return () => cancelAnimationFrame(frame)
+}
+
 /**
  * Smoothly cross-fades out the Frame-0 HTML boot splash once React has rendered its first real frame.
  * Enforces a tiny minimum poise (180ms) only if the splash was actually visible, preventing a harsh 16ms blink.
@@ -41,17 +62,10 @@ export function dismissBootSplash(minVisibleMs = 180): void {
   }
 }
 
-export function BootSplashReady({ ready = true }: { ready?: boolean }) {
+export function BootSplashReady({ ready = true, isPreparing }: { ready?: boolean; isPreparing: () => boolean }) {
   useEffect(() => {
     if (!ready || dismissed || !document.getElementById('mv-boot-splash')) return
-    let paintFrame = 0
-    const frame = requestAnimationFrame(() => {
-      paintFrame = requestAnimationFrame(() => dismissBootSplash())
-    })
-    return () => {
-      cancelAnimationFrame(frame)
-      cancelAnimationFrame(paintFrame)
-    }
-  }, [ready])
+    return afterContentPaint(isPreparing, () => dismissBootSplash())
+  }, [ready, isPreparing])
   return null
 }

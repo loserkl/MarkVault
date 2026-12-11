@@ -89,6 +89,16 @@ function isEditableElement(el: Element | null): boolean {
   return false
 }
 
+function canFocusInSheet(el: HTMLElement): boolean {
+  return !el.matches(':disabled') && el.getClientRects().length > 0 &&
+    !el.closest('[inert]') && getComputedStyle(el).visibility === 'visible'
+}
+
+function getSheetTabStops(panel: HTMLElement): HTMLElement[] {
+  return Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector))
+    .filter((el) => el.tabIndex >= 0 && canFocusInSheet(el))
+}
+
 export interface SheetProps {
   size?: keyof typeof sheetWidths
   variant?: 'lightbox'
@@ -165,6 +175,9 @@ export const Sheet: React.FC<SheetProps> = ({
   const isStandaloneRoot = Boolean(
     standaloneCtx?.standalone && popoutPluginId && role === 'dialog' && variant !== 'lightbox'
   )
+  const standaloneVisible = standaloneCtx?.visible
+  const standaloneRevealSeq = standaloneCtx?.revealSeq ?? 0
+  const toggleStandaloneMaximize = standaloneCtx?.onToggleMaximize
   const previousFocusRef = useRef<HTMLElement | null>(null)
   const wasOpenRef = useRef(false)
   if (open && !wasOpenRef.current) previousFocusRef.current = document.activeElement as HTMLElement | null
@@ -206,8 +219,8 @@ export const Sheet: React.FC<SheetProps> = ({
   )
 
   const toggleMaximized = useCallback(() => {
-    if (isStandaloneRoot && standaloneCtx) {
-      standaloneCtx.onToggleMaximize()
+    if (isStandaloneRoot && toggleStandaloneMaximize) {
+      toggleStandaloneMaximize()
       return
     }
     if (!maximizable) return
@@ -222,7 +235,7 @@ export const Sheet: React.FC<SheetProps> = ({
       }
       return next
     })
-  }, [isStandaloneRoot, standaloneCtx, maximizable, maximizeStorageKey])
+  }, [isStandaloneRoot, toggleStandaloneMaximize, maximizable, maximizeStorageKey])
 
   const canResize = isStandaloneRoot ? false : (resizable ?? variant !== 'lightbox')
   const resizeAnchor = side === 'right' ? 'right' : 'center'
@@ -267,38 +280,26 @@ export const Sheet: React.FC<SheetProps> = ({
     }
   }, [open, sheetId, isStandaloneRoot])
 
+  // Resolve focus before the first visible frame, including when a prewarmed window is opened.
+  useLayoutEffect(() => {
+    const panel = panelRef.current
+    if (!open || !panel || !isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
+    if (isStandaloneRoot && !standaloneVisible) return
+    if (standaloneRevealSeq === 0 && panel.contains(document.activeElement)) return
+
+    const preferred = Array.from(panel.querySelectorAll<HTMLElement>('[data-initial-focus]'))
+      .find(canFocusInSheet)
+    const candidates = getSheetTabStops(panel)
+    const field = candidates.find(isEditableElement)
+    const target = preferred ?? field ?? (standaloneRevealSeq === 0 ? candidates[0] : undefined) ?? panel
+    if (document.activeElement !== target) target.focus({ preventScroll: true })
+  }, [open, isStandaloneRoot, sheetId, standaloneVisible, standaloneRevealSeq])
+
   useEffect(() => {
     if (!open) return
     const panel = panelRef.current
     if (!panel) return
     const prevActive = previousFocusRef.current
-
-    const focusable = () =>
-      Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).filter(
-        (el) =>
-          el.tabIndex >= 0 &&
-          !el.matches(':disabled') &&
-          el.getClientRects().length > 0 &&
-          !el.closest('[inert]') &&
-          getComputedStyle(el).visibility === 'visible'
-      )
-
-    const focusInitialTarget = () => {
-      if (!isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
-      const candidates = focusable()
-      const field = candidates.find((el) =>
-        el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
-      )
-      const target = panel.querySelector<HTMLElement>('[data-initial-focus]') ?? field ?? candidates[0] ?? panel
-      if (document.activeElement !== target) {
-        target.focus({ preventScroll: true })
-      }
-    }
-
-    const raf = requestAnimationFrame(() => {
-      if (panel.contains(document.activeElement)) return
-      focusInitialTarget()
-    })
 
     // Listen in bubble phase so inner inputs (search box, inline rename, textarea Tab indent)
     // get first chance to handle Escape / Tab via preventDefault() before Sheet intercepts them.
@@ -320,63 +321,33 @@ export const Sheet: React.FC<SheetProps> = ({
         e.stopPropagation()
         const activeEl = document.activeElement
         if (preventEscInEditable && activeEl && panel.contains(activeEl) && isEditableElement(activeEl)) {
-          ;(activeEl as HTMLElement).blur()
-          panel.focus()
+          panel.focus({ preventScroll: true })
           return
         }
         onCloseRef.current()
       } else if (e.key === 'Tab') {
-        const candidates = focusable()
+        const candidates = getSheetTabStops(panel)
         const current = candidates.indexOf(document.activeElement as HTMLElement)
         if (current === -1 || (e.shiftKey ? current === 0 : current === candidates.length - 1)) {
           e.preventDefault()
           const next = e.shiftKey ? candidates.at(-1) : candidates[0]
           const target = next ?? panel
-          if (document.activeElement !== target) {
-        target.focus({ preventScroll: true })
-      }
+          if (document.activeElement !== target) target.focus({ preventScroll: true })
         }
       }
     }
     window.addEventListener('keydown', onKeyDown, false)
     return () => {
-      cancelAnimationFrame(raf)
       window.removeEventListener('keydown', onKeyDown, false)
       if (
         prevActive?.isConnected &&
         !panel.contains(prevActive) &&
         (document.activeElement === document.body || panel.contains(document.activeElement))
       ) {
-        prevActive.focus()
+        prevActive.focus({ preventScroll: true })
       }
     }
   }, [open, sheetId, maximizable, preventEscInEditable, toggleMaximized])
-
-  // Re-focus initial field whenever a cached standalone plugin window is revealed again
-  const standaloneRevealSeq = standaloneCtx?.revealSeq ?? 0
-  useEffect(() => {
-    if (!isStandaloneRoot || !open || standaloneRevealSeq === 0) return
-    const panel = panelRef.current
-    if (!panel) return
-    const raf = requestAnimationFrame(() => {
-      if (!isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
-      const target =
-        panel.querySelector<HTMLElement>('[data-initial-focus]') ??
-        Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).find(
-          (el) =>
-            el.tabIndex >= 0 &&
-            !el.matches(':disabled') &&
-            el.getClientRects().length > 0 &&
-            !el.closest('[inert]') &&
-            el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
-        ) ??
-        panel
-      if (document.activeElement !== target) {
-        target.focus({ preventScroll: true })
-      }
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [isStandaloneRoot, open, sheetId, standaloneRevealSeq])
 
   const { present } = usePresence(open, 165)
 

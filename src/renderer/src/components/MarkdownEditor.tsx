@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { WORKSPACE_GUIDES } from '../data/pageGuides'
-import { PageGuide } from '../ui/PageGuide'
+import { isPageGuidePreparing, PageGuide } from '../ui/PageGuide'
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -692,7 +692,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     const focusTitle = () => {
       const input = titleRef.current ?? document.querySelector<HTMLTextAreaElement>('.mv-document-title')
       if (!input?.isConnected || input.disabled || !input.getClientRects().length) return false
-      input.focus()
+      input.focus({ preventScroll: true })
       input.select()
       if (document.activeElement !== input) return false
       handledTitleFocus.current = titleFocusTrigger
@@ -1241,7 +1241,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
             onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onMoveNotePicker={onMoveNotePicker} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
-              <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" compact />}>
+              <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
                   guideActive={workspaceVisible && inspectorOpen && inspectorTab === 'ai'}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
@@ -1362,7 +1362,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     }
     return (
       <main className={`${documentShellClass} flex flex-col mv-ambient-hero`} data-page-guide-surface>
-        <BootSplashReady ready={workspaceVisible} />
+        <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
         {tabsBar}
         <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <div className="flex-1 min-w-0 h-full flex flex-col">
@@ -1433,7 +1433,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   if (isLockedRedacted) {
     return (
       <main className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
-        <BootSplashReady ready={workspaceVisible} />
+        <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
         {tabsBar}
         <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3">
           <PageGuide guide={WORKSPACE_GUIDES.locked} active={workspaceVisible} />
@@ -1728,8 +1728,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
-            <Suspense fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" compact />}>
-              <BootSplashReady ready={workspaceVisible} />
+            <Suspense fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" delayMs={180} compact />}>
+              <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
               {viewMode === 'edit' && (
                 <RichMarkdownEditor
                   ref={handleRichRef}

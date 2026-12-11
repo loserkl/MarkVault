@@ -1,7 +1,10 @@
 // 校验慢启动时的遮罩交接，以及减少动态效果时的退出行为。
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterContentPaint } from '../src/renderer/src/utils/bootSplash'
+
+afterEach(() => vi.unstubAllGlobals())
 
 const bootScript = readFileSync(
   new URL('../src/renderer/public/boot-splash.js', import.meta.url),
@@ -36,6 +39,29 @@ function boot(hash: string, reducedMotion = false) {
 }
 
 describe('first-frame startup splash', () => {
+  it('waits until the first guide is laid out and painted before uncovering startup', () => {
+    const splash = { dataset: {} }
+    vi.stubGlobal('document', { getElementById: () => splash })
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback))
+    const start = performance.now()
+    const advance = (elapsed: number) => frames.shift()?.(start + elapsed)
+    const reveal = vi.fn()
+    const isPreparing = vi.fn(() => true)
+
+    afterContentPaint(isPreparing, reveal)
+    expect(splash.dataset).toEqual({ contentReady: 'true' })
+    advance(16)
+    advance(32)
+    expect(reveal).not.toHaveBeenCalled()
+
+    isPreparing.mockReturnValue(false)
+    advance(48)
+    expect(reveal).not.toHaveBeenCalled()
+    advance(64)
+    expect(reveal).toHaveBeenCalledOnce()
+  })
+
   it('covers the native workspace route and keeps covering slow loads until the renderer is ready', () => {
     const { root, splash, status, retry, window } = boot('#workspace?theme=mist&background=%23f8fbfe')
     expect(root.dataset).toMatchObject({ bootSplash: 'on', theme: 'mist' })

@@ -1,5 +1,5 @@
 import { PAGE_GUIDES } from '../data/pageGuides'
-import { PageGuide, popPageGuideScope, pushPageGuideScope } from '../ui/PageGuide'
+import { isPageGuideTourOpen, PageGuide, popPageGuideScope, pushPageGuideScope } from '../ui/PageGuide'
 import { CloseButton, FilterChip } from '../ui'
 import { Button } from '../ui'
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -222,12 +222,25 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     setPreview(null)
   }, [present])
 
+  useLayoutEffect(() => {
+    if (!open) return
+    executedRef.current = false
+    const previous = document.activeElement as HTMLElement | null
+    if (!isPageGuideTourOpen()) inputRef.current?.focus({ preventScroll: true })
+    return () => {
+      if (
+        !executedRef.current &&
+        previous?.isConnected &&
+        (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))
+      ) {
+        previous.focus({ preventScroll: true })
+      }
+    }
+  }, [open])
+
   useEffect(() => {
     if (!open) return
     let alive = true
-    executedRef.current = false
-    const previous = document.activeElement as HTMLElement | null
-    const frame = requestAnimationFrame(() => inputRef.current?.focus({ preventScroll: true }))
     void window.api.listNotes({}).then((notes) => {
       if (alive) {
         cachedQuickSearchNotes = notes
@@ -240,15 +253,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     window.addEventListener('resize', resize)
     return () => {
       alive = false
-      cancelAnimationFrame(frame)
       window.removeEventListener('resize', resize)
-      if (
-        !executedRef.current &&
-        previous?.isConnected &&
-        (document.activeElement === document.body || panelRef.current?.contains(document.activeElement))
-      ) {
-        previous.focus({ preventScroll: true })
-      }
     }
   }, [open])
 

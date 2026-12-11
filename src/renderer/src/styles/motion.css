@@ -33,19 +33,6 @@
   }
 }
 
-@keyframes mv-sheet-enter {
-  from {
-    opacity: 0;
-    scale: 0.972;
-    translate: 0 10px;
-  }
-  to {
-    opacity: 1;
-    scale: 1;
-    translate: 0 0;
-  }
-}
-
 @keyframes mv-plugin-stage-enter {
   from {
     opacity: 0;
@@ -179,19 +166,6 @@
   }
   to {
     opacity: 0;
-  }
-}
-
-@keyframes mv-sheet-exit {
-  from {
-    opacity: 1;
-    scale: 1;
-    translate: 0 0;
-  }
-  to {
-    opacity: 0;
-    scale: 0.978;
-    translate: 0 6px;
   }
 }
 
@@ -361,12 +335,21 @@
   animation: mv-fade-out 155ms var(--mv-ease-out) both;
 }
 
+/* Keep centered dialog edges and input text at their final pixel positions. */
 .mv-sheet-in {
-  animation: mv-sheet-enter 235ms var(--mv-ease-apple) backwards;
+  animation: mv-fade-in 160ms var(--mv-ease-out) backwards;
 }
 
 .mv-sheet-out {
-  animation: mv-sheet-exit 155ms var(--mv-ease-out) both;
+  animation: mv-fade-out 155ms var(--mv-ease-out) both;
+}
+
+.mv-portal-menu:has(input:not([type='hidden']), textarea).mv-animate-in {
+  animation-name: mv-fade-in;
+}
+
+.mv-portal-menu:has(input:not([type='hidden']), textarea).mv-animate-out {
+  animation-name: mv-fade-out;
 }
 
 body:not(.mv-modal-resizing) .mv-sheet-maximizable {

@@ -1,4 +1,5 @@
 import { BootSplashReady } from './utils/bootSplash'
+import { isPageGuidePreparing } from './ui/PageGuide'
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 /**
  * MarkVault 渲染进程主工作区根组件：导航、笔记编辑、同步状态与插件工作台编排。
@@ -3152,7 +3153,7 @@ export default function App() {
   if (!appConfig.currentVaultPath) {
     return (
       <Suspense fallback={<LaunchLoadingOverlay subtitle="正在加载欢迎页…" />}>
-        <BootSplashReady />
+        <BootSplashReady ready={pluginsLoaded} isPreparing={isPageGuidePreparing} />
         <WelcomeScreen
           recentVaults={appConfig.recentVaults}
           plugins={plugins}

@@ -164,7 +164,7 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
             >
               {overflowPlugins.length > 6 && (
                 <div className="px-2 pt-1.5 pb-1">
-                  <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-subtle border border-separator/80 focus-within:border-accent/60 transition-colors duration-[var(--mv-dur-fast)]">
+                  <div className="flex items-center gap-1.5 h-7 px-2 rounded-md bg-subtle border border-separator/80 focus-within:border-accent/60">
                     <Search className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
                     <input
                       type="text"
@@ -180,7 +180,6 @@ export const PluginQuickSwitcher: React.FC<PluginQuickSwitcherProps> = React.mem
                       }}
                       placeholder={`搜索 ${overflowPlugins.length} 个插件…`}
                       className="w-full bg-transparent text-caption text-primary placeholder:text-tertiary focus:outline-none"
-                      autoFocus
                     />
                   </div>
                 </div>

@@ -118,6 +118,8 @@ describe('Rendering & UX invariants', () => {
       const rule = motionCss.match(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`))?.[1]
       expect(rule).toContain('backwards')
     }
+    expect(motionCss).toMatch(/\.mv-sheet-in\s*\{\s*animation:\s*mv-fade-in\b/)
+    expect(motionCss).toMatch(/\.mv-sheet-out\s*\{\s*animation:\s*mv-fade-out\b/)
     const docFadeBlocks = motionCss.match(/@keyframes mv-doc-fade-[ab]\s*\{[\s\S]*?\n\}/g) ?? []
     expect(docFadeBlocks).toHaveLength(2)
     for (const block of docFadeBlocks) {

@@ -183,9 +183,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     }
   }, [])
 
-  // On every standalone reveal (e.g. pressing ⌥⇧C again from reuse pool), reset search so
-  // fresh clipboard items are immediately visible, refresh relative timestamps, and focus search
-  // synchronously before paint to eliminate any focus-ring flash.
+  // Reset the view before revealing a cached window. Sheet handles the search field focus.
   useLayoutEffect(() => {
     if (revealSeq === 0) return
     pastingRef.current = false
@@ -200,9 +198,6 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
     } else {
       setChosenId(null)
       setDraft('')
-    }
-    if (searchRef.current && document.activeElement !== searchRef.current) {
-      searchRef.current.focus({ preventScroll: true })
     }
   }, [revealSeq]) // eslint-disable-line react-hooks/exhaustive-deps
 

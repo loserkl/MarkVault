@@ -324,18 +324,11 @@ function scheduleExternalAppSwitchCheck(): void {
       if (entry.hidden || entry.win.isDestroyed() || !entry.win.isVisible()) continue
       entry.openedFromBackground = true
       if (!entry.pinned) {
-        if (entry.spaceRestoreTimer) {
-          clearTimeout(entry.spaceRestoreTimer)
-          entry.spaceRestoreTimer = null
-        }
-        if (process.platform === 'darwin') {
-          entry.win.setAlwaysOnTop(false)
-          entry.win.setVisibleOnAllWorkspaces(false)
-        }
         if (entry.pluginId === 'builtin.clipboard-history' && !clipboardPasteInFlight) {
           tuckBuriedStandalonePluginWindow(entry)
           continue
         }
+        releaseStandalonePluginSpacePlacement(entry)
         entry.buriedBehindExternalApp = true
       }
     }
@@ -372,7 +365,6 @@ interface StandalonePluginWindowEntry {
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   pendingInitialText: string | null
-  spaceRestoreTimer: ReturnType<typeof setTimeout> | null
   blurHideTimer: ReturnType<typeof setTimeout> | null
   launchPageReady: boolean
   revealRevision: number
@@ -644,12 +636,15 @@ function isMainWorkspaceForeground(): boolean {
   return false
 }
 
+function releaseStandalonePluginSpacePlacement(entry: StandalonePluginWindowEntry): void {
+  const { win } = entry
+  if (process.platform !== 'darwin' || entry.pinned || win.isDestroyed() || !win.isAlwaysOnTop()) return
+  win.setAlwaysOnTop(false)
+  win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true })
+}
+
 function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
   if (entry.hidden || entry.win.isDestroyed()) return
-  if (entry.spaceRestoreTimer) {
-    clearTimeout(entry.spaceRestoreTimer)
-    entry.spaceRestoreTimer = null
-  }
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -667,11 +662,8 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
     entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
     entry.win.webContents.setBackgroundThrottling(true)
   }
-  if (process.platform === 'darwin' && !entry.pinned) {
-    entry.win.setAlwaysOnTop(false)
-    entry.win.setVisibleOnAllWorkspaces(false)
-  }
   entry.win.hide()
+  releaseStandalonePluginSpacePlacement(entry)
   scheduleClosedStandalonePluginRecycling(entry)
 }
 
@@ -746,7 +738,7 @@ function showStandalonePluginWindowOnActiveSpace(
     if (app.isHidden()) {
       app.show()
     }
-    if (needsSpacePlacement && !entry.pinned) {
+    if (needsSpacePlacement && !entry.pinned && !entry.win.isAlwaysOnTop()) {
       entry.win.setVisibleOnAllWorkspaces(true, {
         visibleOnFullScreen: true,
         skipTransformProcessType: true
@@ -764,25 +756,6 @@ function showStandalonePluginWindowOnActiveSpace(
   entry.win.show()
   entry.win.moveTop()
   entry.win.focus()
-
-  if (needsSpacePlacement) {
-    if (entry.spaceRestoreTimer) {
-      clearTimeout(entry.spaceRestoreTimer)
-      entry.spaceRestoreTimer = null
-    }
-    // Keep Clipboard History floating while open so macOS does not blink key-window focus
-    // (which flickers the search input ring) 160ms after opening; levels reset cleanly on hide.
-    if (entry.pluginId !== 'builtin.clipboard-history') {
-      entry.spaceRestoreTimer = setTimeout(() => {
-        entry.spaceRestoreTimer = null
-        if (entry.win.isDestroyed()) return
-        if (!entry.pinned) {
-          entry.win.setAlwaysOnTop(false)
-          entry.win.setVisibleOnAllWorkspaces(false)
-        }
-      }, 160)
-    }
-  }
 
   entry.lastFocusedAt = Date.now()
 }
@@ -899,10 +872,6 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
 }
 
 function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switching = false): void {
-  if (entry.spaceRestoreTimer) {
-    clearTimeout(entry.spaceRestoreTimer)
-    entry.spaceRestoreTimer = null
-  }
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -926,15 +895,9 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
   globalShortcutManager?.setPaused(false)
   beginStandalonePluginTransitionGuard()
-  const resetFloatingLevelsIfUnpinned = () => {
-    if (process.platform === 'darwin' && !entry.pinned && !win.isDestroyed()) {
-      win.setAlwaysOnTop(false)
-      win.setVisibleOnAllWorkspaces(false)
-    }
-  }
   if (switching) {
     win.hide()
-    resetFloatingLevelsIfUnpinned()
+    releaseStandalonePluginSpacePlacement(entry)
     return
   }
 
@@ -943,7 +906,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   const focusedOther = BrowserWindow.getFocusedWindow()
   if (focusedOther && !focusedOther.isDestroyed() && focusedOther !== win) {
     win.hide()
-    resetFloatingLevelsIfUnpinned()
+    releaseStandalonePluginSpacePlacement(entry)
     return
   }
 
@@ -965,14 +928,14 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
     if (entry.openedFromBackground && otherVisiblePlugins.every((other) => other.pinned)) {
       win.blur()
       win.hide()
-      resetFloatingLevelsIfUnpinned()
+      releaseStandalonePluginSpacePlacement(entry)
       if (process.platform === 'darwin' && lastExternalPidMac) {
         void activatePidMac(lastExternalPidMac)
       }
       return
     }
     win.hide()
-    resetFloatingLevelsIfUnpinned()
+    releaseStandalonePluginSpacePlacement(entry)
     return
   }
 
@@ -1001,11 +964,11 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
         win.blur()
         win.hide()
       }
-      resetFloatingLevelsIfUnpinned()
+      releaseStandalonePluginSpacePlacement(entry)
       return
     }
     win.hide()
-    resetFloatingLevelsIfUnpinned()
+    releaseStandalonePluginSpacePlacement(entry)
     return
   }
 
@@ -1022,10 +985,6 @@ function destroyStandalonePluginWindow(
   clearStandalonePluginIdleTimer(entry)
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
-  if (entry.spaceRestoreTimer) {
-    clearTimeout(entry.spaceRestoreTimer)
-    entry.spaceRestoreTimer = null
-  }
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -1101,10 +1060,6 @@ function closeAllStandalonePluginWindows(): void {
     clearStandalonePluginIdleTimer(entry)
     entry.pendingEditPayload = null
     entry.pendingInitialText = null
-    if (entry.spaceRestoreTimer) {
-      clearTimeout(entry.spaceRestoreTimer)
-      entry.spaceRestoreTimer = null
-    }
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
@@ -1210,7 +1165,6 @@ function createStandalonePluginEntry(
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
     pendingInitialText: initialText,
-    spaceRestoreTimer: null,
     blurHideTimer: null,
     launchPageReady: false,
     revealRevision: 0,
@@ -1243,6 +1197,12 @@ function createStandalonePluginEntry(
   })
   win.on('blur', () => {
     scheduleExternalAppSwitchCheck()
+    // 等焦点切换完成后再恢复普通层级，避免 macOS 在输入时重新设置窗口焦点。
+    if (process.platform === 'darwin' && entry.pluginId !== 'builtin.clipboard-history') {
+      setImmediate(() => {
+        if (!win.isDestroyed() && !win.isFocused()) releaseStandalonePluginSpacePlacement(entry)
+      })
+    }
     // Unpinned Clipboard History behaves like a transient Spotlight/Win+V popover:
     // clicking anywhere outside (external app OR another MarkVault window) cleanly dismisses it
     // instead of leaving it glued on top of the clicked window.
@@ -1293,10 +1253,6 @@ function createStandalonePluginEntry(
     cancelWorkbenchJob(wcId)
     clearStandalonePluginIdleTimer(entry)
     entry.pendingEditPayload = null
-    if (entry.spaceRestoreTimer) {
-      clearTimeout(entry.spaceRestoreTimer)
-      entry.spaceRestoreTimer = null
-    }
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
@@ -5423,10 +5379,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.win.isDestroyed()) return false
     entry.pinned = Boolean(pinned)
-    if (entry.spaceRestoreTimer) {
-      clearTimeout(entry.spaceRestoreTimer)
-      entry.spaceRestoreTimer = null
-    }
     if (process.platform === 'darwin') {
       entry.win.setAlwaysOnTop(entry.pinned, entry.pinned ? 'floating' : 'normal')
       entry.win.setVisibleOnAllWorkspaces(entry.pinned, {

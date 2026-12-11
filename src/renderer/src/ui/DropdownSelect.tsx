@@ -1,5 +1,5 @@
 // 长选项列表支持搜索，打开时定位到输入框或已选项。
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
 import { scrollItemIntoView } from '../utils/scrollItemIntoView'
 import { isScrollingActive } from '../utils/spotlight'
@@ -74,7 +74,6 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
   const [highlightIdx, setHighlightIdx] = useState(0)
   const btnRef = useRef<HTMLButtonElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
 
   const selected = useMemo(
     () => options.find((opt) => opt.value === value) || null,
@@ -106,14 +105,6 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
     setHighlightIdx(index)
     revealOption(index)
   }, [open, query, selectedIndex])
-
-  useEffect(() => {
-    if (!open || !searchable) return
-    const raf = requestAnimationFrame(() => {
-      searchInputRef.current?.focus({ preventScroll: true })
-    })
-    return () => cancelAnimationFrame(raf)
-  }, [open, searchable])
 
   const handleClose = () => {
     setOpen(false)
@@ -172,7 +163,6 @@ export const DropdownSelect: React.FC<DropdownSelectProps> = ({
                 strokeWidth={1.75}
               />
               <input
-                ref={searchInputRef}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 onKeyDown={(e) => {

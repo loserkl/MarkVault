@@ -10,7 +10,8 @@ import {
   useToast,
   type StandalonePluginWindowContextValue
 } from '../ui'
-import { dismissBootSplash } from '../utils/bootSplash'
+import { afterContentPaint, dismissBootSplash } from '../utils/bootSplash'
+import { isPageGuidePreparing } from '../ui/PageGuide'
 import type { ScreenshotEditPayload } from './ScreenshotPluginModal'
 
 const ScreenshotPluginModal = lazy(() =>
@@ -92,7 +93,7 @@ const PluginPaintedSignal: React.FC<{
   useEffect(() => {
     if (!ready || notified.current === onReady) return
     let paintedFrame = 0
-    const frame = requestAnimationFrame(() => {
+    const cancel = afterContentPaint(isPageGuidePreparing, () => {
       dismissBootSplash(0)
       paintedFrame = requestAnimationFrame(() => {
         notified.current = onReady
@@ -100,7 +101,7 @@ const PluginPaintedSignal: React.FC<{
       })
     })
     return () => {
-      cancelAnimationFrame(frame)
+      cancel()
       cancelAnimationFrame(paintedFrame)
     }
   }, [ready, onReady])

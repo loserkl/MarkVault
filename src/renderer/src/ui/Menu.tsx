@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Check } from 'lucide-react'
 import { usePresence } from '../hooks/usePresence'
@@ -130,7 +130,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     return () => observer.disconnect()
   }, [open, anchorEl, point, align, placement])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) return
     openPortalMenuCount++
     let closedByKeyboard = false
@@ -138,18 +138,17 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), [tabindex="0"]'
     ) ?? [])].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
-    const frame = requestAnimationFrame(() => {
-      if (menuRef.current?.contains(document.activeElement)) return
+    if (!menuRef.current?.contains(document.activeElement)) {
       const inputEl = menuRef.current?.querySelector<HTMLElement>(
-        'input:not(:disabled), textarea:not(:disabled)'
+        'input:not([type="hidden"]):not(:disabled), textarea:not(:disabled)'
       )
       if (inputEl && inputEl.getClientRects().length > 0) {
         inputEl.focus({ preventScroll: true })
-        return
+      } else {
+        const target = dialogLabel ? (focusable()[0] ?? menuRef.current) : menuRef.current
+        target?.focus({ preventScroll: true })
       }
-      const target = dialogLabel ? (focusable()[0] ?? menuRef.current) : menuRef.current
-      target?.focus({ preventScroll: true })
-    })
+    }
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
       if (anchorEl?.contains(e.target as Node)) return
@@ -213,13 +212,10 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     window.addEventListener('scroll', onAncestorScroll, true)
     window.addEventListener('resize', onResize)
     return () => {
-      {
-        cancelAnimationFrame(frame)
-        if (closedByKeyboard) {
-          const restore = anchorEl ?? previousFocus
-          if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
-            restore.focus({ preventScroll: true })
-          }
+      if (closedByKeyboard) {
+        const restore = anchorEl ?? previousFocus
+        if (restore?.isConnected && (document.activeElement === document.body || menuRef.current?.contains(document.activeElement))) {
+          restore.focus({ preventScroll: true })
         }
       }
       openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
@@ -256,7 +252,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
-        className={`fixed z-popover ${widthClass} rounded-lg text-footnote text-primary outline-none ${
+        className={`mv-portal-menu fixed z-popover ${widthClass} rounded-lg text-footnote text-primary outline-none ${
           closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >

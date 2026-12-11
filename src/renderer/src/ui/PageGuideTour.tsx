@@ -139,13 +139,11 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!presented) return
     const previousFocus = document.activeElement
-    const focusFrame = requestAnimationFrame(() => {
-      nextRef.current?.focus({ preventScroll: true })
-      markPageGuideSeen(guide.id)
-    })
+    nextRef.current?.focus({ preventScroll: true })
+    const seenFrame = requestAnimationFrame(() => markPageGuideSeen(guide.id))
 
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.isComposing) {
@@ -164,7 +162,7 @@ export function PageGuideTour({ guide, anchor, id, onClose }: {
     }
     window.addEventListener('keydown', handleKey, true)
     return () => {
-      cancelAnimationFrame(focusFrame)
+      cancelAnimationFrame(seenFrame)
       window.removeEventListener('keydown', handleKey, true)
       if (document.activeElement === document.body || cardRef.current?.contains(document.activeElement)) {
         const restore = previousFocus instanceof HTMLElement && previousFocus !== document.body && previousFocus.isConnected
