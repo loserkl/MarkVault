@@ -3,6 +3,7 @@ import { Sheet, type SheetProps } from './Sheet'
 import { isConfirmDialogOpen, matchesHotkey } from '../hooks/useHotkeys'
 import { hasOpenPortalMenu } from './Menu'
 import { shortcut } from '../data/shortcuts'
+import { getPluginPageGuide } from '../data/pageGuides'
 
 const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'format'> = {
   'builtin.sql-escape': 'data',
@@ -73,6 +74,7 @@ export function PluginSheet({
   return (
     <Sheet
       {...props}
+      pageGuide={props.pageGuide ?? getPluginPageGuide(pluginId, props.title ?? '插件工具')}
       iconCategory={resolvedCategory}
       size="workbench"
       maximizable

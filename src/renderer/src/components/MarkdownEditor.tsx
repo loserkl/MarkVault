@@ -2,6 +2,8 @@
  * Markdown 编辑器主容器：双模编辑（富文本/分屏源码）、标题元数据与右侧大纲/AI 检查器。
  * 作者：Xuesong Tang
  */
+import { WORKSPACE_GUIDES } from '../data/pageGuides'
+import { PageGuide } from '../ui/PageGuide'
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -1233,7 +1235,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
-          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
+          <InspectorPanel visible={workspaceVisible && inspectorOpen} note={note} folders={folders} tags={allTags} headings={headings}
             activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
@@ -1365,6 +1367,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         <div className="flex-1 min-w-0 h-full flex flex-col">
           <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3 gap-2">
             <div className="flex items-center gap-1 titlebar-no-drag">
+              <PageGuide guide={WORKSPACE_GUIDES.emptyEditor} active={workspaceVisible} />
               {onOpenPlugin && onOpenPluginCenter && (
                 <PluginToolbarMenu
                   plugins={plugins}
@@ -1431,6 +1434,9 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       <main className={`${documentShellClass} flex flex-col`}>
         <BootSplashReady ready={workspaceVisible} />
         {tabsBar}
+        <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3">
+          <PageGuide guide={WORKSPACE_GUIDES.locked} active={workspaceVisible} />
+        </div>
         <LockedNoteView
           noteId={note.id}
           title={note.title}
@@ -1600,6 +1606,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       </div>}
       <EditorHeader
         note={note}
+        workspaceVisible={workspaceVisible}
         sidebarCollapsed={sidebarCollapsed}
         focusMode={focusMode}
         viewMode={viewMode}

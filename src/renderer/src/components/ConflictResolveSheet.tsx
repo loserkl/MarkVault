@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import React, { useEffect, useMemo, useState } from 'react'
 import { diffLines } from 'diff'
 import { GitCompare, FileText } from 'lucide-react'
@@ -80,6 +81,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
     <Sheet
       open={open && Boolean(copyId)}
       title="冲突对比"
+      pageGuide={PAGE_GUIDES.conflict}
       subtitle={pair?.original ? pair.original.title : pair?.copy.title}
       icon={<GitCompare className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"

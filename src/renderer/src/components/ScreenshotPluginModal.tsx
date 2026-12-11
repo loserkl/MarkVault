@@ -1,3 +1,4 @@
+import { BUILTIN_PLUGIN_GUIDES, PAGE_GUIDES } from '../data/pageGuides'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -921,6 +922,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       maximizeStorageKey="mv:pluginMax:builtin.screenshot-pin"
       preventEscInEditable
       popoutPluginId="builtin.screenshot-pin:manager"
+      pageGuide={isEditing ? PAGE_GUIDES.screenshotEditor : BUILTIN_PLUGIN_GUIDES['builtin.screenshot-pin']}
       closeOnBackdrop={!isEditing}
       resizeStorageKey={
         isEditing

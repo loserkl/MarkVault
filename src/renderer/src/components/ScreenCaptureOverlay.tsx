@@ -25,6 +25,8 @@ import {
 import type { CaptureAction, CaptureOverlaySession } from '../../../shared/types'
 import { computeSelectionToolbarPos, type PinBounds } from '../../../shared/pinGeometry'
 import { Button, IconButton } from '../ui'
+import { PAGE_GUIDES } from '../data/pageGuides'
+import { PageGuide } from '../ui/PageGuide'
 import {
   ANNOTATION_SWATCHES,
   BLUR_PRESETS,
@@ -1958,6 +1960,7 @@ export default function ScreenCaptureOverlay() {
                 双击复制 · 方向键 1px 微调 · 右键重选
               </span>
             )}
+            <PageGuide guide={PAGE_GUIDES.capture} active={Boolean(session) && !dragging} />
             <IconButton
               size="xs"
               label="管理贴图与快捷键"

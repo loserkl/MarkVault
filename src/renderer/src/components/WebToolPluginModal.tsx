@@ -1,3 +1,4 @@
+import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw, X } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
@@ -87,6 +88,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   return (
     <PluginSheet
       pluginId={displayPlugin.id}
+      pageGuide={getPluginPageGuide(displayPlugin.id, displayPlugin.name, displayPlugin)}
       open={open}
       title={displayPlugin.name}
       subtitle={displayPlugin.description || '在线工具'}

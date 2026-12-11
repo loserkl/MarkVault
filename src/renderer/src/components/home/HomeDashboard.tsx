@@ -2,6 +2,8 @@
  * 首页知识库工作台与概览仪表盘组件。
  * 作者：Xuesong Tang
  */
+import { WORKSPACE_GUIDES } from '../../data/pageGuides'
+import { PageGuide } from '../../ui/PageGuide'
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
   Activity,
@@ -571,6 +573,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           <House size={15} strokeWidth={1.75} aria-hidden="true" />首页
         </h1>
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
+          <PageGuide guide={WORKSPACE_GUIDES.home} active={active && (Boolean(data) || failed)} />
           {statusControls}
           <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
         </div>

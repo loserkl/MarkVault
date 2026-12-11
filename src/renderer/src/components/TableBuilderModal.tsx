@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Plus, Trash2, Table as TableIcon } from 'lucide-react'
 import { TABLE_COLUMN_MAX, TABLE_COLUMN_MIN, tableAlignment, tableColumnWidth } from '@shared/tableLayout'
@@ -112,6 +113,7 @@ export function TableBuilderModal({ open, initialMarkdown, onClose, onInsert }: 
     <Sheet
       open={open}
       title={displayIsEdit ? '编辑表格' : '插入表格'}
+      pageGuide={PAGE_GUIDES.table}
       icon={<TableIcon size={16} strokeWidth={1.75} />}
       size="workbench"
       heightClass="h-[min(640px,84vh)]"

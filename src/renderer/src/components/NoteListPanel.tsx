@@ -1,3 +1,5 @@
+import { LIBRARY_GUIDES } from '../data/pageGuides'
+import { PageGuide } from '../ui/PageGuide'
 import { FilterChip } from '../ui'
 import { NoteMenuItems } from './NoteMenu'
 import { ViewStateCache } from '../utils/noteViewState'
@@ -952,6 +954,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 {selection.type === 'tree' ? '文件目录' : title}
                 <span className="mv-list-count"> {displayedNotes.length}</span>
               </h2>
+              <PageGuide guide={LIBRARY_GUIDES[selection.type]} active={visible} />
               <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
                 <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>

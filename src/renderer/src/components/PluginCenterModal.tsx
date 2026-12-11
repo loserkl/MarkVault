@@ -1,3 +1,4 @@
+import { PLUGIN_CENTER_GUIDES } from '../data/pageGuides'
 import React, { useContext, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowUpRight,
@@ -577,6 +578,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   return (
     <PluginSheet
       pluginId="center"
+      pageGuide={PLUGIN_CENTER_GUIDES[tab]}
       onPrimary={() => {
         if (tab === 'create') {
           if (busyId === 'custom-create') return

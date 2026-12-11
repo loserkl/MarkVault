@@ -1,3 +1,5 @@
+import { WORKSPACE_GUIDES } from '../data/pageGuides'
+import { PageGuide } from '../ui/PageGuide'
 import React, { useState } from 'react'
 import {
   FolderOpen,
@@ -127,6 +129,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
         className={`h-11 shrink-0 titlebar-drag flex items-center border-b border-separator ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
+        {mode === 'clone' && <div className="ml-auto"><PageGuide guide={WORKSPACE_GUIDES.vaultClone} /></div>}
       </div>
 
       <div className="flex-1 overflow-y-auto mv-thin-scroll p-5 sm:p-7">

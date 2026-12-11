@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Bell, ChevronRight, Clock, Flag, Link2, Repeat, Sparkles, StickyNote, X } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
@@ -173,6 +174,7 @@ export const ReminderEditorSheet: React.FC<ReminderEditorSheetProps> = ({
       size="sm"
       resizeStorageKey="mv:sheetSize:reminder"
       title={displayMode === 'edit' ? '编辑提醒' : '新建提醒'}
+      pageGuide={PAGE_GUIDES.reminderEditor}
       icon={<Bell size={16} strokeWidth={1.75} />}
       onClose={onClose}
       footer={

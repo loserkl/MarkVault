@@ -1,3 +1,5 @@
+import { EDITOR_GUIDES } from '../../data/pageGuides'
+import { PageGuide } from '../../ui/PageGuide'
 import { NoteMenuItems } from '../NoteMenu'
 import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
@@ -47,6 +49,7 @@ export type EditorFontStyle = 'sans' | 'serif' | 'mono'
 
 interface EditorHeaderProps {
   note: Note
+  workspaceVisible?: boolean
   sidebarCollapsed: boolean
   focusMode?: boolean
   viewMode: EditorViewMode
@@ -94,6 +97,7 @@ interface EditorHeaderProps {
 
 export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   note,
+  workspaceVisible = true,
   sidebarCollapsed,
   focusMode = false,
   viewMode,
@@ -216,6 +220,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           )}
         </div>
         <span aria-hidden="true" className="mv-editor-action-divider" />
+        <PageGuide guide={EDITOR_GUIDES[viewMode]} active={workspaceVisible && !focusMode && !note.isDeleted} />
         {!note.isDeleted && (
           <IconButton
             label={note.isFavorite ? '取消收藏' : '加入收藏夹'}

@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import { Checkbox } from '../ui'
 import { IconButton } from '../ui'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react'
@@ -175,6 +176,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
         open={open}
         onClose={onClose}
         title="日常待办与定时提醒"
+        pageGuide={PAGE_GUIDES.reminders}
         subtitle={
           summary ? `${summary.title} · 今日已完成 ${summary.completedTodayCount} 项` : undefined
         }

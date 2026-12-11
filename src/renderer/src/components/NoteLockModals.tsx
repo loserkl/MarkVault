@@ -2,6 +2,7 @@
  * 笔记密码锁解锁视图与密码管理弹窗组件。
  * 作者：Xuesong Tang
  */
+import { PAGE_GUIDES } from '../data/pageGuides'
 import React, { useEffect, useRef, useState } from 'react'
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck } from 'lucide-react'
 import { Button, IconButton, Sheet, TextField } from '../ui'
@@ -225,6 +226,7 @@ export const NoteLockPasswordModal: React.FC<NoteLockPasswordModalProps> = ({
       open={open}
       onClose={onClose}
       title={title}
+      pageGuide={PAGE_GUIDES.noteLock}
       subtitle={subtitle}
       icon={
         mode === 'clear' ? (

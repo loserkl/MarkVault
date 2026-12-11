@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import { useState } from 'react'
 import { ArrowRight, Search } from 'lucide-react'
 import { SHORTCUT_GROUPS, SHORTCUTS } from '../data/shortcuts'
@@ -90,6 +91,7 @@ export function ShortcutSheet({
     <Sheet
       open={open}
       title="快捷键速查"
+      pageGuide={PAGE_GUIDES.shortcuts}
       size="lg"
       onClose={onClose}
       headerExtra={

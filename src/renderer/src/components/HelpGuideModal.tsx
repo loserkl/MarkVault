@@ -272,6 +272,7 @@ function QuickStartGuide({ isMac, onSelectTab }: {
 }) {
   return (
     <div className="space-y-3">
+      <p className="text-secondary">首次打开功能页面时会显示操作指引，也可以随时点击页面上的问号重新查看。</p>
       <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="从首页打开插件"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>浏览插件指南</Button>}>
         <p>在「插件工作台」点击卡片即可打开工具。也可搜索名称，按 <Kbd keys="Enter" isMac={isMac} /> 打开第一个结果。JSON、截图和剪贴板等工具无需先创建仓库。</p>

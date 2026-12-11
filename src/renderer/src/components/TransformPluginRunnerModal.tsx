@@ -1,3 +1,4 @@
+import { getPluginPageGuide } from '../data/pageGuides'
 import React, { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
@@ -297,6 +298,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   return (
     <PluginSheet
       pluginId={activePlugin.id}
+      pageGuide={getPluginPageGuide(activePlugin.id, activePlugin.name, activePlugin)}
       onPrimary={() => {
         if (!execResult.ok || !execResult.output) return
         if (canReplaceSelection && onReplaceSelection) {

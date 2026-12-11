@@ -1,3 +1,5 @@
+import { SETTINGS_GUIDES } from '../data/pageGuides'
+import { PageGuide } from '../ui/PageGuide'
 import { CloseButton } from '../ui'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -630,7 +632,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <h3 className="text-headline text-primary">
               {navItems.find((n) => n.id === tab)?.label}
             </h3>
-            <CloseButton label="关闭偏好设置" onClick={onClose} />
+            <div className="flex shrink-0 items-center gap-1">
+              <PageGuide guide={SETTINGS_GUIDES[tab]} active={open} />
+              <CloseButton label="关闭偏好设置" onClick={onClose} />
+            </div>
           </div>
 
           <div ref={contentScrollRef} className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-4 py-5 md:px-8 bg-window">

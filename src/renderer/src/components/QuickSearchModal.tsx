@@ -1,6 +1,8 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
+import { PageGuide, popPageGuideScope, pushPageGuideScope } from '../ui/PageGuide'
 import { CloseButton, FilterChip } from '../ui'
 import { Button } from '../ui'
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Command, FilePlus2, FileText, Folder as FolderIcon, Lock, Search, Tag as TagIcon } from 'lucide-react'
 import type { Folder, Note, NoteSummary, SearchResult, Tag } from '@shared/types'
@@ -167,6 +169,12 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   open, onClose, onSelectNote, onCreateNoteWithTitle, folderNameById = {}, commands = [],
   folders, tags, onSelectTag, onSelectFolder
 }) => {
+  const guideScope = useId()
+  useLayoutEffect(() => {
+    if (!open) return
+    pushPageGuideScope(guideScope)
+    return () => popPageGuideScope(guideScope)
+  }, [open, guideScope])
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [allNotes, setAllNotes] = useState<NoteSummary[]>(() => cachedQuickSearchNotes)
@@ -480,6 +488,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
               <span aria-hidden="true" className="h-4 w-px shrink-0 bg-separator" />
             </>
           )}
+          <PageGuide guide={PAGE_GUIDES.search} active={open} scope={guideScope} />
           <CloseButton onClick={onClose} />
         </div>
         <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto mv-thin-scroll border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">

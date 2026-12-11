@@ -2,6 +2,8 @@
  * 桌面独立悬浮小组件外壳（快捷提醒、待办、专注计时与截图贴图入口）。
  * 作者：Xuesong Tang
  */
+import { WIDGET_GUIDES } from '../../data/pageGuides'
+import { PageGuide } from '../../ui/PageGuide'
 import { shortcut } from '../../data/shortcuts'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -301,6 +303,8 @@ export function WidgetShell() {
               <p className="text-caption text-tertiary truncate">{date}</p>
             </div>
             <div className="titlebar-no-drag flex items-center gap-0.5 shrink-0">
+              <PageGuide guide={draft ? WIDGET_GUIDES.reminderEditor : settingsOpen ? WIDGET_GUIDES.settings : WIDGET_GUIDES[tab]}
+                active={Boolean(state?.open) && !loading} />
               <IconButton
                 label={state?.alwaysOnTop ? '取消窗口固定' : '固定窗口'}
                 shortcut={shortcut('widgetPin')}

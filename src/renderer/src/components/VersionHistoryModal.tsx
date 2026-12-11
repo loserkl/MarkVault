@@ -1,3 +1,4 @@
+import { PAGE_GUIDES } from '../data/pageGuides'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { History, RotateCcw, Save, Clock, FileText, CheckCircle2 } from 'lucide-react'
 import type { NoteVersion } from '@shared/types'
@@ -188,6 +189,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
     <Sheet
       open={open && Boolean(noteId)}
       title={`历史版本 · ${noteTitle}`}
+      pageGuide={PAGE_GUIDES.history}
       icon={<History className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
       heightClass="h-[600px] max-h-[86vh]"
