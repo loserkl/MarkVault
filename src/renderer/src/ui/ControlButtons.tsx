@@ -1,3 +1,4 @@
+// 共享关闭、筛选和工具栏控件，统一鼠标与键盘入口。
 import React from 'react'
 import { X } from 'lucide-react'
 import { Icon } from './Icon'

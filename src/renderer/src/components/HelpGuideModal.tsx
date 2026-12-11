@@ -1,3 +1,4 @@
+// 帮助中心提供可反复查看的入门说明、插件操作和快捷键。
 import React, { useId, useLayoutEffect, useState } from 'react'
 import {
   BookOpen,

@@ -1,3 +1,4 @@
+// 密码生成、加密和摘要计算都在本机执行。
 import { useCallback, useEffect, useState } from 'react'
 import {
   Check,

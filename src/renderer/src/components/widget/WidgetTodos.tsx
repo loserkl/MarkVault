@@ -1,3 +1,4 @@
+// 快速添加支持从文字解析提醒时间，列表按到期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, ChevronDown, Plus, X, CalendarClock } from 'lucide-react'
 import type { ReminderItem, ReminderRepeatRule } from '@shared/types'

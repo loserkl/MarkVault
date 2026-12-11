@@ -1,3 +1,4 @@
+// 主进程安装与渲染端路由使用相同的插件 ID 和清单。
 import type { PluginManifest } from './types'
 import { MARKVAULT_AUTHOR } from './appInfo'
 

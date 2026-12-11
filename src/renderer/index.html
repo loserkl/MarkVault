@@ -179,6 +179,7 @@
       <div class="mv-boot-track"><div class="mv-boot-bar"></div></div>
       <button id="mv-boot-retry" class="mv-boot-retry" type="button" hidden>重新加载</button>
     </div>
+    <!-- React 加载前先显示启动层，由实际就绪的页面移除。 -->
     <script src="/boot-splash.js"></script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>

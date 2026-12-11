@@ -1,3 +1,4 @@
+// 移动前后的索引基于原始顺序，输入数组应保持不变。
 import { expect, it } from 'vitest'
 import { moveSibling } from '../src/renderer/src/utils/blockOrder'
 it('moves blocks before or after a sibling without changing the original blocks', () => {

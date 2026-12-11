@@ -1,3 +1,4 @@
+// 把勾选规则和自定义词一起用于脱敏，结果可单独复制。
 import { useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, ShieldAlert, Sparkles } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl, TextField } from '../../ui'

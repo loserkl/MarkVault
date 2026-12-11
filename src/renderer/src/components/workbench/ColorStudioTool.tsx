@@ -1,3 +1,4 @@
+// 颜色输入先解析成 RGB，再用于格式转换、色阶和对比度计算。
 import { useMemo, useState } from 'react'
 import { ArrowLeftRight, Check, Copy, Palette, Pipette } from 'lucide-react'
 import { Button, TextField } from '../../ui'

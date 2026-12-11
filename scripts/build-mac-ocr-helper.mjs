@@ -1,3 +1,4 @@
+// 分别编译 arm64 和 x86_64，再合成通用 OCR 程序。
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'

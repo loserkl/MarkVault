@@ -1,3 +1,4 @@
+// 按插件清单的图标名选择图形，缺省时回退到通用图标。
 import React from 'react'
 import {
   Braces,

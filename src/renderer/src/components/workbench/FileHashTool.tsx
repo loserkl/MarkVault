@@ -1,3 +1,4 @@
+// 同一个文件的摘要并行计算，校验时先统一摘要格式。
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   Check,

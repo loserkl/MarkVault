@@ -1,3 +1,4 @@
+// 请求 ID 随结果返回，调用方据此丢弃过期匹配。
 import { evaluateRegexLab } from '../utils/workbenchExtras2'
 
 type Request = { id: number; args: Parameters<typeof evaluateRegexLab> }

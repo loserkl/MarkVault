@@ -1,3 +1,4 @@
+// 用清理后的值比对两侧清单，分别展示缺项和重复值。
 import { useMemo, useState } from 'react'
 import { ArrowLeftRight, ClipboardPaste, Eraser, GitCompare, Sparkles } from 'lucide-react'
 import { Button, FilterChip, Switch } from '../../ui'

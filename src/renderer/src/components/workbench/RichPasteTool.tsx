@@ -1,3 +1,4 @@
+// 优先读取剪贴板中的 HTML，按选项保留链接、图片和格式。
 import React, { useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, FileText, Sparkles } from 'lucide-react'
 import { Button, Switch } from '../../ui'

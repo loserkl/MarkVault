@@ -1,3 +1,4 @@
+// 进入阻塞状态时提示原因，相同状态的后续推送只刷新显示。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SyncStatus } from '@shared/types'
 

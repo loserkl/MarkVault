@@ -1,3 +1,4 @@
+// 代码示例中的双链不参与索引，正文别名仍可解析。
 import { expect, it } from 'vitest'
 import { extractWikiLinks } from '../src/renderer/src/utils/wikiLinks'
 

@@ -1,3 +1,4 @@
+// 检查格式化对字符串、注释和循环语句的保护。
 import { describe, expect, it } from 'vitest'
 import { formatCode } from '../src/renderer/src/components/editor/codeFormatter'
 

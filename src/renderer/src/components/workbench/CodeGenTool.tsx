@@ -1,3 +1,4 @@
+// 根据 JSON 示例推断字段类型，再按所选语言生成代码。
 import { useMemo, useState } from 'react'
 import { Braces, ClipboardPaste, Download, Eraser, Sparkles } from 'lucide-react'
 import { Button, SegmentedControl, TextField } from '../../ui'

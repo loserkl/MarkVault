@@ -1,3 +1,4 @@
+// 单条待办的完成、编辑和跳转操作由列表传入。
 import React from 'react'
 import { Pencil, Trash2, Link2, Repeat, Flag } from 'lucide-react'
 import type { ReminderItem } from '@shared/types'

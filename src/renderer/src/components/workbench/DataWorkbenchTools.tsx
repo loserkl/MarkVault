@@ -1,3 +1,4 @@
+// 按插件 ID 延迟加载界面，打开一个工具时只加载对应代码。
 import React, { Suspense } from 'react'
 import { LaunchLoadingOverlay } from '../../ui'
 import type { WorkbenchToolProps } from './WorkbenchLayout'

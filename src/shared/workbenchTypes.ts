@@ -1,3 +1,4 @@
+// 插件窗口与主进程共用请求结果及笔记插入结构。
 export interface ApiWorkbenchRequest {
   method: string
   url: string

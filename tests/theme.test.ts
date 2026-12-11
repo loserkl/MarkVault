@@ -1,3 +1,4 @@
+// 主题预设须同时满足持久化和原生浅深色映射。
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'

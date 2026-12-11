@@ -1,3 +1,4 @@
+// 改色先在列表预览，保存失败时撤销临时颜色。
 import { Select } from '../ui'
 import { useMemo, useState } from 'react'
 import { Pencil, Search, Tag as TagIcon, Trash2 } from 'lucide-react'

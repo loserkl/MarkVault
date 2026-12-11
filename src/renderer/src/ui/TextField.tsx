@@ -1,3 +1,4 @@
+// 输入框通过描述关联错误和提示，选择框沿用选项式接口。
 import React, { useMemo } from 'react'
 import { DropdownSelect, type DropdownOption } from './DropdownSelect'
 
@@ -36,9 +37,7 @@ interface SelectProps {
   children?: React.ReactNode
 }
 
-/**
- * Tactile Apple frosted-glass Select (replaces native OS <select> everywhere).
- */
+// 将原生 option 转为共享下拉控件的选项。
 export const Select: React.FC<SelectProps> = ({
   label,
   ariaLabel,

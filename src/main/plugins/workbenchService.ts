@@ -1,3 +1,4 @@
+// 请求发送与系统 OCR 由主进程负责，结果通过 IPC 返回插件窗口。
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import fs from 'node:fs/promises'

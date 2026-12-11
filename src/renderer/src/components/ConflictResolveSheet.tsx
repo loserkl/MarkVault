@@ -1,3 +1,4 @@
+// 并排展示冲突笔记和副本，用户确认后才写入结果。
 import { PAGE_GUIDES } from '../data/pageGuides'
 import React, { useEffect, useMemo, useState } from 'react'
 import { diffLines } from 'diff'

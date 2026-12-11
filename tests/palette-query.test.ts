@@ -1,3 +1,4 @@
+// 查询中的标签使用交集匹配，也支持按父目录筛选。
 import { describe, expect, it } from 'vitest'
 import type { Folder, NoteSummary } from '../src/shared/types'
 import { matchNoteFilters, parsePaletteQuery } from '../src/renderer/src/utils/paletteQuery'

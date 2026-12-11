@@ -1,3 +1,4 @@
+// 覆盖问候语切换时点和热力图色阶边界。
 import { expect, it } from 'vitest'
 import { greetingFor } from '../src/renderer/src/utils/greeting'
 import { heatmapLevel } from '../src/renderer/src/utils/heatmapLevel'

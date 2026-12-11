@@ -1,3 +1,4 @@
+// 先枚举可选路径，再按用户选择将字段值导出为列表或表格。
 import { useMemo, useState } from 'react'
 import { Braces, ClipboardPaste, Eraser, Sparkles, Wand2 } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl } from '../../ui'

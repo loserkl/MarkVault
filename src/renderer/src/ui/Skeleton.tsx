@@ -1,3 +1,4 @@
+// 延迟显示加载占位，避免快速请求也短暂闪动。
 import { useEffect, useState } from 'react'
 
 export function Skeleton({ className = '' }: { className?: string }) {

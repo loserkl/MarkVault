@@ -1,3 +1,4 @@
+// 依据拖拽边和锚点计算新尺寸，并限制在可用视口内。
 export type ResizeDirection = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw'
 export type ResizeAnchor = 'center' | 'top-center' | 'right'
 

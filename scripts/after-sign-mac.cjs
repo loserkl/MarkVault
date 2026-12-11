@@ -1,3 +1,4 @@
+// 打包完成后为 macOS 应用写入固定的本机签名。
 const { execFileSync } = require('node:child_process')
 const path = require('node:path')
 

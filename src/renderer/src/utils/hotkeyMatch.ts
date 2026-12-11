@@ -1,3 +1,4 @@
+// 字母键兼看键帽与物理键位，兼容输入法造成的字符变化。
 const keyNames: Record<string, string> = {
   Space: ' ',
   '↑': 'ArrowUp',

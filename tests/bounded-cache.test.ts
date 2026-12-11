@@ -1,3 +1,4 @@
+// 验证字节和条数两种上限，以及覆写条目后的逐出顺序。
 import { expect, it } from 'vitest'
 import { BoundedCache } from '../src/renderer/src/utils/boundedCache'
 

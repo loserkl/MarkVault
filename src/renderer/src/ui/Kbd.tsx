@@ -1,3 +1,4 @@
+// 按当前平台将组合键转换为 macOS 符号或 Windows 文本。
 import React from 'react'
 import { formatShortcut as formatPlatformShortcut } from '@shared/shortcutFormat'
 

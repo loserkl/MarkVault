@@ -1,3 +1,4 @@
+// 未选笔记库时仍可使用插件，也可打开本地目录或从 Git 恢复。
 import { WORKSPACE_GUIDES } from '../data/pageGuides'
 import { PageGuide } from '../ui/PageGuide'
 import React, { useState } from 'react'

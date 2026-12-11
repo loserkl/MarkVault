@@ -1,3 +1,4 @@
+// 格式化、参数替换和批量生成共用 SQL 方言设置。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeftRight,

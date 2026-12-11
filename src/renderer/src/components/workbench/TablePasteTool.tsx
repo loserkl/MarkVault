@@ -1,3 +1,4 @@
+// 表格预览和导出沿用同一份列解析结果。
 import { useMemo, useState } from 'react'
 import { ClipboardPaste, Eraser, Sparkles, Table2 } from 'lucide-react'
 import { Button, SegmentedControl, Switch } from '../../ui'

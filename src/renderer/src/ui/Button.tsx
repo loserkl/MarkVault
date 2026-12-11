@@ -1,3 +1,4 @@
+// 加载时保留按钮原宽度，避免工具栏因文字换成进度图标而抖动。
 import React, { useRef } from 'react'
 import { Loader2 } from 'lucide-react'
 import { Tooltip } from './Tooltip'

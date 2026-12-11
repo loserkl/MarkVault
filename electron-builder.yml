@@ -1,3 +1,4 @@
+# 按目标平台和架构打包 SQLite 原生模块与系统辅助程序。
 appId: com.markvault.app
 productName: MarkVault
 electronLanguages:

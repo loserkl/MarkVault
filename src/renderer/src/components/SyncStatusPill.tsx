@@ -1,3 +1,4 @@
+// 同步状态来自主进程，展开详情时才查询最近的同步记录。
 import React, { useEffect, useState } from 'react'
 import { CheckCircle2, ChevronRight, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { SyncLog, SyncPhase, SyncStatus } from '@shared/types'

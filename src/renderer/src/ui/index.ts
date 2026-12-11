@@ -1,3 +1,4 @@
+// 业务页面统一从这里导入共享控件。
 export { Button } from './Button'
 export { IconButton } from './IconButton'
 export { Tooltip } from './Tooltip'

@@ -1,3 +1,4 @@
+// 范围选择沿用可见行顺序，并保留本次选择的起点。
 export interface MultiSelection {
   ids: ReadonlySet<string>
   anchor: string | null

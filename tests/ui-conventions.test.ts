@@ -1,3 +1,4 @@
+// 检查渲染组件是否绕过共享控件与主题规范。
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import ts from 'typescript'

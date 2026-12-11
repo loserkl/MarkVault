@@ -1,3 +1,4 @@
+// 覆盖指引的页面隔离、浏览记录和窗口边缘定位。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUILTIN_PLUGIN_MANIFESTS } from '../src/main/plugins/pluginStore'
 import { BUILTIN_PLUGIN_GUIDES, getPluginPageGuide, PLUGIN_CENTER_GUIDES, SETTINGS_GUIDES } from '../src/renderer/src/data/pageGuides'

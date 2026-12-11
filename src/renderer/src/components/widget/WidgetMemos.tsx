@@ -1,3 +1,4 @@
+// 保存闪念后把焦点送回输入框，便于连续记录。
 import React, { useEffect, useRef } from 'react'
 import { Copy, CalendarDays, BellPlus, Sparkles } from 'lucide-react'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextArea } from '../../ui'

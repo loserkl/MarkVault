@@ -1,3 +1,4 @@
+// 显式注册常用语言，避免打包未使用的高亮语法。
 import hljs from 'highlight.js/lib/core'
 import javascript from 'highlight.js/lib/languages/javascript'
 import typescript from 'highlight.js/lib/languages/typescript'

@@ -1,3 +1,4 @@
+// 斜杠菜单用命令元数据匹配名称、缩写和说明。
 import React from 'react'
 import type { EditorView } from '@codemirror/view'
 import {

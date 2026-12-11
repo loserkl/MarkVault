@@ -1,3 +1,4 @@
+// 按共享尺寸渲染 Lucide 图标，语义由外层控件提供。
 import type { LucideIcon, LucideProps } from 'lucide-react'
 
 const sizes = { xs: 12, sm: 14, md: 16, lg: 20 } as const

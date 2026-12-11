@@ -1,3 +1,4 @@
+// 在保存顺序上做筛选与分页，跨页移动后聚焦目标卡片。
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
   ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,

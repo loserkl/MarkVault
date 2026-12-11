@@ -1,3 +1,4 @@
+// 校验慢启动时的遮罩交接，以及减少动态效果时的退出行为。
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'

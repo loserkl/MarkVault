@@ -1,3 +1,4 @@
+// 编辑、预览和 Markdown 源码共用同一份表格草稿。
 import { PAGE_GUIDES } from '../data/pageGuides'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { Plus, Trash2, Table as TableIcon } from 'lucide-react'

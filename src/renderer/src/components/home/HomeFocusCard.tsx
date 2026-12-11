@@ -1,3 +1,4 @@
+// 首页专注卡与桌面小工具共用主进程的计时状态。
 import { Pause, Play, Timer } from 'lucide-react'
 import { useFocusTimer } from '../../hooks/useFocusTimer'
 import { Button, Card } from '../../ui'

@@ -1,3 +1,4 @@
+// 结构化草稿保留 Markdown 表格的对齐、内容和宽度设置。
 import MarkdownIt from 'markdown-it'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout, type TableAlignment, type TableLayout } from '@shared/tableLayout'
 

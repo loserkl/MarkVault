@@ -1,3 +1,4 @@
+// 链接和待办共用输入区，各自按 Markdown 结构提取。
 import { useDeferredValue, useMemo, useState, type ReactNode } from 'react'
 import { Link2, ListTodo } from 'lucide-react'
 import { Button, SegmentedControl } from '../../ui'

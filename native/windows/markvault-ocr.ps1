@@ -1,4 +1,5 @@
 ﻿param([Parameter(Mandatory=$true)][string] $ImagePath, [string] $Language = 'auto')
+# 调用本机 WinRT OCR，按位图尺寸归一化文字坐标。
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.Runtime.WindowsRuntime

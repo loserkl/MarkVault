@@ -1,3 +1,4 @@
+// 系统通知和窗口配置由主进程保存，默认页签属于本机偏好。
 import { SHORTCUTS } from '../../data/shortcuts'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowUpToLine, BellRing, ExternalLink, Keyboard, Settings2 } from 'lucide-react'

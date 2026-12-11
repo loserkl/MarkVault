@@ -1,3 +1,4 @@
+// 用 Electron 的 Node 运行测试，保持原生 SQLite 模块的 ABI 一致。
 import { spawn } from 'child_process'
 import { createRequire } from 'module'
 import path from 'path'

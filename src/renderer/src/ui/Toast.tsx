@@ -1,3 +1,4 @@
+// 鼠标悬停或键盘聚焦提示时暂停计时，离开后继续。
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, CheckCircle2, Info, TriangleAlert } from 'lucide-react'

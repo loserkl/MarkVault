@@ -1,3 +1,4 @@
+// 范围选择应跟随界面排序，操作不能修改旧选择。
 import { describe, expect, it } from 'vitest'
 import { clear, range, selectAll, toggle } from '../src/renderer/src/utils/multiSelect'
 

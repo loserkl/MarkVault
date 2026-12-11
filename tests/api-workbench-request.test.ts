@@ -1,3 +1,4 @@
+// 请求草稿应保留原始查询串和重复键，解析错误能定位到输入行。
 import { describe, expect, it } from 'vitest'
 import { resolveWorkbenchRequest, type ApiRequestDraft } from '../src/renderer/src/utils/apiWorkbenchRequest'
 

@@ -1,3 +1,4 @@
+// 编辑器的插件菜单可将选中文字交给所选工具处理。
 import React, { useMemo, useRef, useState } from 'react'
 import { ChevronDown, Puzzle, Settings2, Upload } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'

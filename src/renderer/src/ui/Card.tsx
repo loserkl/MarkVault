@@ -1,3 +1,4 @@
+// 面板卡片统一使用主题表面，内容和布局由调用侧决定。
 import type { ReactNode } from 'react'
 
 export function Card({ title, action, children, className = '' }: {

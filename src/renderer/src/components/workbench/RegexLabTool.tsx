@@ -1,3 +1,4 @@
+// 输入更新时取消上一轮匹配，防止旧结果覆盖新输入。
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, ClipboardPaste, Copy, Eraser, Sparkles } from 'lucide-react'
 import { Button, FilterChip, TextField } from '../../ui'

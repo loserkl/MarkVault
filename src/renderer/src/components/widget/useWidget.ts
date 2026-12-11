@@ -1,3 +1,4 @@
+// 订阅主进程状态，使用请求版本号防止旧响应覆盖新状态。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   FocusTimerState,

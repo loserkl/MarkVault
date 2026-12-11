@@ -1,3 +1,4 @@
+// 工具栏鼠标按下时保留编辑器选区，格式化命令才能作用于原文字。
 import { EDITOR_GUIDES } from '../../data/pageGuides'
 import { PageGuide } from '../../ui/PageGuide'
 import { NoteMenuItems } from '../NoteMenu'

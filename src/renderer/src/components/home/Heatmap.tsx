@@ -1,3 +1,4 @@
+// 每日字数按统计区间的最大值换算成格子颜色。
 import React from 'react'
 import type { HeatmapDay } from '@shared/types'
 import { heatmapLevel } from '../../utils/heatmapLevel'

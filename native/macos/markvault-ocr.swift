@@ -1,3 +1,4 @@
+// Vision 的坐标原点在左下，输出转为界面使用的左上坐标。
 import Foundation
 import Vision
 import ImageIO

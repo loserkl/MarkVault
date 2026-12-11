@@ -1,3 +1,4 @@
+// 拖拽和右键共用相对位置操作，筛选结果只确定移动目标。
 import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
 import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Pin, PinOff, Power } from 'lucide-react'
 import type { InstalledPluginRecord, PluginMove } from '@shared/types'

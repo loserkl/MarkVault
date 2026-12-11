@@ -1,3 +1,4 @@
+// 受控开关向调用方返回下一状态，支持键盘切换。
 import React from 'react'
 
 interface SwitchProps {

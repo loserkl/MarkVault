@@ -1,3 +1,4 @@
+/* 网格按容器宽度布局，滚动时暂停卡片过渡以减少重绘。 */
 .mv-home-plugins {
   container: pluginboard / inline-size;
   min-width: 0;

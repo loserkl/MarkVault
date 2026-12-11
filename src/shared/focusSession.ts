@@ -1,3 +1,4 @@
+// 专注完成后按设置生成日记条目，休息结束只发提示。
 import type { FocusTimerKind } from './types'
 
 export function focusSessionOutcome(kind: FocusTimerKind, minutes: number, label: string, logToDaily: boolean) {

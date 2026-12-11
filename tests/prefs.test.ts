@@ -1,3 +1,4 @@
+// 旧版偏好键仍可读取，损坏值会回退到默认设置。
 import { afterEach, expect, it, vi } from 'vitest'
 import { getPref, rememberPrefItem, resolveInitialWorkspaceView, setPref } from '../src/renderer/src/utils/prefs'
 

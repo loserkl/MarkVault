@@ -1,3 +1,4 @@
+// 键盘移动顺序应与展开后的可见目录一致。
 import { describe, expect, it } from 'vitest'
 import { buildVisibleTreeItems, resolveTreeKeyAction } from '../src/renderer/src/utils/treeNav'
 

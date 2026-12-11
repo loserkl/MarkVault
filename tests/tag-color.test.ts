@@ -1,3 +1,4 @@
+// 自定义颜色保留，缺少颜色的旧标签也能稳定分配。
 import { describe, expect, it } from 'vitest'
 import { resolveTagColor, TAG_PALETTE } from '../src/renderer/src/utils/tagColor'
 

@@ -1,3 +1,4 @@
+// 空列表共用占位布局，标题、原因和操作由业务页面提供。
 import React from 'react'
 
 interface EmptyStateProps {

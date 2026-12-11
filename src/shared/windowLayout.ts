@@ -1,3 +1,4 @@
+// 按当前显示器工作区限制窗口尺寸和坐标。
 interface Size {
   width: number
   height: number

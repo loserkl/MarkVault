@@ -1,3 +1,4 @@
+// 验证手动重定向、响应大小上限，以及本地图像处理。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { formatOcrRegions, sendWorkbenchRequest } from '../src/main/plugins/workbenchService'
 import QRCode from 'qrcode'

@@ -1,3 +1,4 @@
+// 提取标签、目录和状态条件，剩余文本交给全文搜索。
 import type { Folder, NoteSummary } from '@shared/types'
 
 export type PaletteFlag = 'pinned' | 'fav' | 'task'

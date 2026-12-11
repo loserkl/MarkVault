@@ -1,3 +1,4 @@
+// 先使用有效的自定义色，旧标签按名称分配稳定颜色。
 export const TAG_PALETTE = {
   slate: '#64748B',
   red: '#E5484D',

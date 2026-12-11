@@ -1,3 +1,4 @@
+// 解码、过期判断和签名结果独立显示，验签在本地执行。
 import React, { useCallback, useMemo, useState } from 'react'
 import { Check, Copy, KeyRound, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react'
 import {

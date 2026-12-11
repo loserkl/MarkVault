@@ -1,3 +1,4 @@
+// 逻辑测试在 Node 中运行，模块别名与应用构建一致。
 import { defineConfig } from 'vitest/config'
 import { resolve } from 'path'
 

@@ -1,3 +1,4 @@
+// 确认结果以 Promise 返回，关闭或取消时解析为 false。
 import React, { createContext, useCallback, useContext, useId, useRef, useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
 import { Sheet } from './Sheet'

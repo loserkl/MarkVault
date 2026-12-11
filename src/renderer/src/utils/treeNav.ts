@@ -1,3 +1,4 @@
+// 根据展开状态生成可见行顺序，方向键按同一顺序导航。
 export type VisibleTreeItem =
   | {
       kind: 'folder'

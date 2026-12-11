@@ -1,3 +1,4 @@
+// 主题色使用 CSS 变量，工具类的透明度由颜色混合实现。
 const withAlpha = (variable) => ({ opacityValue }) =>
   opacityValue === undefined || opacityValue === '1' || opacityValue.startsWith('var(')
     ? `var(${variable})`

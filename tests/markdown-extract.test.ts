@@ -1,3 +1,4 @@
+// 覆盖列表嵌套、代码段排除和 Markdown 导出转义。
 import { describe, expect, it } from 'vitest'
 import {
   collectMarkdownLinks,

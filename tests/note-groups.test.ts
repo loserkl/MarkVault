@@ -1,3 +1,4 @@
+// 验证本地日期分组、置顶优先和未来时间处理。
 import { describe, expect, it } from 'vitest'
 import { groupNotesByDate } from '../src/renderer/src/utils/noteGroups'
 

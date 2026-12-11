@@ -1,3 +1,4 @@
+// 便签草稿保存在本机，转成笔记时才写入仓库。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckSquare, Clock, Eraser, Plus, StickyNote, Trash2 } from 'lucide-react'
 import { Button, IconButton } from '../../ui'

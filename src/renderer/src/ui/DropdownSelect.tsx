@@ -1,3 +1,4 @@
+// 长选项列表支持搜索，打开时定位到输入框或已选项。
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Check, ChevronDown, Search } from 'lucide-react'
 import { scrollItemIntoView } from '../utils/scrollItemIntoView'

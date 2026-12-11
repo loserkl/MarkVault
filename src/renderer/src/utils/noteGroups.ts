@@ -1,3 +1,4 @@
+// 日期分组使用本地日界线，置顶笔记单独排列。
 import type { NoteSummary } from '@shared/types'
 
 export type NoteDateSort = 'updated_at' | 'created_at'

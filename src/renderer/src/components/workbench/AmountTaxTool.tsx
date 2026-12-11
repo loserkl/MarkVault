@@ -1,3 +1,4 @@
+// 单笔与批量共用金额计算，税率换算和舍入由工具函数处理。
 import { useMemo, useState } from 'react'
 import { Calculator, Check, Copy, Eraser, Sparkles } from 'lucide-react'
 import { Button, FilterChip, SegmentedControl, TextField } from '../../ui'

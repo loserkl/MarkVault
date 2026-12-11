@@ -1,3 +1,4 @@
+// 检查器按页签记住滚动位置，切回后恢复阅读位置。
 import { INSPECTOR_GUIDES } from '../../data/pageGuides'
 import { PageGuide } from '../../ui/PageGuide'
 import { CloseButton, PortalMenu } from '../../ui'

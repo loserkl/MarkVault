@@ -1,3 +1,4 @@
+// 侧栏、标签页和首页共用笔记菜单，各入口按可用操作传入回调。
 import { BellPlus, BookmarkPlus, ClipboardCopy, Copy, FileText, Folder, Link2, Lock, LockOpen, Pin, Star, Trash2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import type { NoteSummary } from '@shared/types'

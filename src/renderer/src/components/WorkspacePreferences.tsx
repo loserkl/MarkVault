@@ -1,3 +1,4 @@
+// 偏好面板订阅本机选项，修改后应用到当前窗口。
 import { Select, Slider } from '../ui'
 import { Check, FileText } from 'lucide-react'
 import type { ReactNode } from 'react'

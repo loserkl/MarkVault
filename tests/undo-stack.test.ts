@@ -1,3 +1,4 @@
+// 覆盖撤销记录的时效、失败重试和视图缓存逐出。
 import { describe, expect, it, vi } from 'vitest'
 import { UndoStack, neighborAfterDelete } from '../src/renderer/src/utils/undoStack'
 import { ViewStateCache } from '../src/renderer/src/utils/noteViewState'

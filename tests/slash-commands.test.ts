@@ -1,3 +1,4 @@
+// 覆盖多种搜索键，最近用过的命令只出现一次。
 import { expect, it } from 'vitest'
 import { groupSlashCommands, matchSlashCommand } from '../src/renderer/src/components/editor/slashCommands'
 

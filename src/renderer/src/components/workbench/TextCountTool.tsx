@@ -1,3 +1,4 @@
+// 统计结果随文本变化刷新，分别统计字符和高频词。
 import { useMemo, useState } from 'react'
 import { Check, ClipboardPaste, Copy, Eraser, Hash, Sparkles } from 'lucide-react'
 import { Button } from '../../ui'

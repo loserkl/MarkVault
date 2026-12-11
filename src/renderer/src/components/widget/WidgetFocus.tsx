@@ -1,3 +1,4 @@
+// 时长和记录选项由专注页编辑，倒计时显示使用共享状态。
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pause, Play, RotateCcw, SkipForward } from 'lucide-react'
 import { Button, Card, Icon, SegmentedControl, Switch, TextField } from '../../ui'

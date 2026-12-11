@@ -1,3 +1,4 @@
+// 休息阶段与未启用记录的计时不会产生专注记录。
 import { describe, expect, it } from 'vitest'
 import { focusSessionOutcome } from '../src/shared/focusSession'
 

@@ -1,3 +1,4 @@
+// 导航栏负责切换视图，列表负责展示和操作当前视图中的笔记。
 import React from 'react'
 import type { Folder, InstalledPluginRecord, NoteSummary, Tag, VaultStats } from '@shared/types'
 import type { NavSelection, NoteSortBy, NoteSortDir } from '../hooks/useVault'

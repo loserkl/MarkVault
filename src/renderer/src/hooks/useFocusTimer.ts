@@ -1,3 +1,4 @@
+// 按结束时间推算倒计时，主进程推送优先于较早的异步响应。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FocusTimerState } from '@shared/types'
 import { useToast } from '../ui'

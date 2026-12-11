@@ -1,3 +1,4 @@
+// 文本、搜索、复选框和滑块统一样式并保留原生事件。
 import React, { useLayoutEffect, useRef } from 'react'
 import { Search, X } from 'lucide-react'
 import { Icon } from './Icon'

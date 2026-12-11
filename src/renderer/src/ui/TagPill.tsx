@@ -1,3 +1,4 @@
+// 徽标共用标签色，可按场景启用筛选或移除。
 import type { CSSProperties } from 'react'
 import { X } from 'lucide-react'
 import { resolveTagColor } from '../utils/tagColor'

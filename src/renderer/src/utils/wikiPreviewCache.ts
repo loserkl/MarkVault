@@ -1,3 +1,4 @@
+// 悬停预览短时缓存结果，同一标题的并发请求共享查询。
 import type { Folder, NoteSummary } from '@shared/types'
 import { registerMemoryCache } from './cacheRegistry'
 

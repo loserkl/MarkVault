@@ -1,3 +1,4 @@
+// 同一主题取值映射到网页配色和 Electron 原生窗口外观。
 interface ThemePalette {
   label: string
   scheme: 'light' | 'dark'

@@ -1,3 +1,4 @@
+/* 高亮层用阴影遮暗目标外的区域，说明卡片独立定位。 */
 .mv-page-guide-layer {
   position: fixed;
   inset: 0;

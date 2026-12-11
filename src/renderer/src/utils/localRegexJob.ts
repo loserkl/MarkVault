@@ -1,3 +1,4 @@
+// 正则任务超时或取消时回收 Worker，防止旧任务继续占用线程。
 import type { evaluateRegexLab, RegexEvalResult } from './workbenchExtras2'
 
 type Args = Parameters<typeof evaluateRegexLab>

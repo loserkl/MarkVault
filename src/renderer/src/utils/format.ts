@@ -1,3 +1,4 @@
+// 统一界面中的文件大小、相对时间和日期格式。
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B'
   if (bytes < 1024) return `${bytes} B`

@@ -1,3 +1,4 @@
+// 收起后展示最近待办和计时状态，快捷操作复用完整小工具。
 import { useMemo } from 'react'
 import { shortcut } from '../../data/shortcuts'
 import { Camera, ExternalLink, Maximize2, Pause, Play, Plus, X } from 'lucide-react'
