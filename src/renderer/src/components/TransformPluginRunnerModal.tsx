@@ -411,6 +411,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             <Button
               variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
               size="sm"
+              data-guide-target="transform-output"
               disabled={!execResult.ok || !execResult.output}
               icon={
                 copied ? (

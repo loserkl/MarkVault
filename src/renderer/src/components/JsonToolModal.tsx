@@ -1368,6 +1368,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
         onOpenPluginCenter={onOpenPluginCenter}
       />
       <SegmentedControl<WorkbenchLayout>
+        label="JSON 布局"
         value={layout}
         onChange={setLayout}
         options={[
@@ -1518,6 +1519,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
             <Button
               variant="primary"
               size="sm"
+              data-guide-target="json-format"
               icon={<Sparkles className="w-3.5 h-3.5" strokeWidth={2} />}
               onClick={() => handleFormat()}
             >

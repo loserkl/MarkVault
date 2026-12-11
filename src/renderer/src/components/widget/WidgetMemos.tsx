@@ -95,7 +95,7 @@ export function WidgetMemos({
                 </FilterChip>
               )
             })}
-            <Button className="ml-auto" variant="primary" loading={saving} disabled={!text.trim()} onClick={() => void save()}>
+            <Button className="ml-auto" variant="primary" data-guide-target="save-memo" loading={saving} disabled={!text.trim()} onClick={() => void save()}>
               记录
             </Button>
           </div>

@@ -24,8 +24,6 @@ interface PortalMenuProps {
   placement?: 'bottom' | 'right-start'
   widthClass?: string
   dialogLabel?: string
-  nonModal?: boolean
-  focusOnOpen?: boolean
   onClose: () => void
   children: React.ReactNode
 }
@@ -94,8 +92,6 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
   placement = 'bottom',
   widthClass = 'w-56',
   dialogLabel,
-  nonModal = false,
-  focusOnOpen = true,
   onClose,
   children
 }) => {
@@ -136,13 +132,13 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
 
   useEffect(() => {
     if (!open) return
-    if (!nonModal) openPortalMenuCount++
+    openPortalMenuCount++
     let closedByKeyboard = false
     const previousFocus = document.activeElement as HTMLElement | null
     const focusable = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(
       'button:not(:disabled), input:not(:disabled), select:not(:disabled), a[href], textarea:not(:disabled), [tabindex="0"]'
     ) ?? [])].filter((element) => element.tabIndex >= 0 && element.getClientRects().length > 0)
-    const frame = focusOnOpen ? requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       if (menuRef.current?.contains(document.activeElement)) return
       const inputEl = menuRef.current?.querySelector<HTMLElement>(
         'input:not(:disabled), textarea:not(:disabled)'
@@ -153,7 +149,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
       }
       const target = dialogLabel ? (focusable()[0] ?? menuRef.current) : menuRef.current
       target?.focus({ preventScroll: true })
-    }) : 0
+    })
     const onPointerDown = (e: MouseEvent) => {
       if (menuRef.current?.contains(e.target as Node)) return
       if (anchorEl?.contains(e.target as Node)) return
@@ -161,13 +157,8 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
     }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) return
-      const activeEl = document.activeElement as HTMLElement | null
-      const focusInside = menuRef.current?.contains(activeEl)
-      if (nonModal && !focusInside && !anchorEl?.contains(activeEl)) {
-        if (e.key === 'Escape') onCloseRef.current()
-        return
-      }
       if (e.key === 'Escape') {
+        const activeEl = document.activeElement as HTMLElement | null
         // Let inline rename inputs / non-empty popover search fields consume Escape locally first
         if (
           activeEl &&
@@ -187,8 +178,6 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         return
       }
       if (dialogLabel && e.key === 'Tab') {
-        if (nonModal && !focusInside) return
-        if (nonModal) e.stopPropagation()
         const items = focusable()
         const index = items.indexOf(document.activeElement as HTMLElement)
         if (index < 0 || (e.shiftKey ? index === 0 : index === items.length - 1)) {
@@ -198,7 +187,6 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         }
         return
       }
-      if (nonModal) return
       if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key) || (e.key.length === 1 && !e.metaKey && !e.ctrlKey && !e.altKey && e.key !== ' ')) {
         const activeEl = document.activeElement
         if (activeEl?.matches('input, textarea, select, [contenteditable="true"]')) return
@@ -234,13 +222,13 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
           }
         }
       }
-      if (!nonModal) openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
+      openPortalMenuCount = Math.max(0, openPortalMenuCount - 1)
       window.removeEventListener('mousedown', onPointerDown, true)
       window.removeEventListener('keydown', onKeyDown, true)
       window.removeEventListener('scroll', onAncestorScroll, true)
       window.removeEventListener('resize', onResize)
     }
-  }, [open, anchorEl, dialogLabel, nonModal, focusOnOpen])
+  }, [open, anchorEl, dialogLabel])
 
   const { present } = usePresence(open, 145)
 
@@ -269,7 +257,7 @@ export const PortalMenu: React.FC<PortalMenuProps> = ({
         onClick={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
         className={`fixed z-popover ${widthClass} rounded-lg text-footnote text-primary outline-none ${
-          closing ? 'mv-animate-out pointer-events-none' : nonModal ? '' : 'mv-animate-in'
+          closing ? 'mv-animate-out pointer-events-none' : 'mv-animate-in'
         }`}
       >
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-[inherit] mv-glass border border-separator-strong" />

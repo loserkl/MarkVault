@@ -262,7 +262,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
   if (compact) {
     return (
       <section className="mb-4">
-        <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+        <div data-guide-target="global-shortcuts" className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <Globe size={13} strokeWidth={1.75} className="text-accent" />
             <h3 className="text-caption font-semibold text-primary">
@@ -305,7 +305,7 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
 
   return (
     <section className="mb-5 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div data-guide-target="global-shortcuts" className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Globe size={15} strokeWidth={1.75} className="text-accent" />
           <div>

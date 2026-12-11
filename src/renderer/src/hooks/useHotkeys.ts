@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { shortcut, type ShortcutId } from '../data/shortcuts'
 import { hasOpenPortalMenu } from '../ui/Menu'
+import { isPageGuideTourOpen } from '../ui/PageGuide'
 import { isModalOpen } from '../ui/Sheet'
 import { matchesHotkey } from '../utils/hotkeyMatch'
 
@@ -74,7 +75,7 @@ export function useHotkeys(bindings: Hotkey[], enabled = true) {
           }
         }
       }
-      if (isHotkeyRecordingActive()) return
+      if (isHotkeyRecordingActive() || isPageGuideTourOpen()) return
       const overlay = isWorkspaceOverlayOpen()
       const binding = current.current.find(
         (item) =>

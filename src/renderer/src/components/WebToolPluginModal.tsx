@@ -108,7 +108,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     >
       <div className="relative flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
         {/* Compact Browser Address Bar (eliminates duplicate ExternalLink collision in titlebar) */}
-        <div className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/50 dark:bg-sidebar/40 flex items-center gap-1.5">
+        <div data-guide-target="web-tool-navigation" className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/50 dark:bg-sidebar/40 flex items-center gap-1.5">
           <IconButton size="xs" label="重新加载网页" onClick={reload}>
             <RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>

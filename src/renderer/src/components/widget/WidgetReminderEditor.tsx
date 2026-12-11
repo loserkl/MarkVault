@@ -216,7 +216,7 @@ export const WidgetReminderEditor: React.FC<WidgetReminderEditorProps> = ({
 
         <Card className="mv-widget-capture p-2.5 space-y-2.5">
           {remindAt !== null && (
-            <div className="space-y-1.5">
+            <div data-guide-target="widget-reminder-repeat" className="space-y-1.5">
               <span className="inline-flex items-center gap-1.5 text-caption font-semibold text-secondary">
                 <Icon as={Repeat} size="xs" />
                 重复周期

@@ -124,12 +124,12 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-window">
+    <div className="h-full w-full flex flex-col bg-window" data-page-guide-surface>
       <div
         className={`h-11 shrink-0 titlebar-drag flex items-center border-b border-separator ${isMac ? 'pl-[84px]' : 'pl-4'} pr-4`}
       >
         <span className="text-footnote font-medium text-secondary">MarkVault</span>
-        {mode === 'clone' && <div className="ml-auto"><PageGuide guide={WORKSPACE_GUIDES.vaultClone} /></div>}
+        <div className="ml-auto"><PageGuide guide={mode === 'clone' ? WORKSPACE_GUIDES.vaultClone : WORKSPACE_GUIDES.welcome} /></div>
       </div>
 
       <div className="flex-1 overflow-y-auto mv-thin-scroll p-5 sm:p-7">
@@ -174,6 +174,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <button
                   type="button"
                   data-composite-row
+                  data-guide-target="open-vault"
                   onClick={() => void handleOpenOrCreateLocal()}
                   className="mv-keyboard-focus group text-left px-4 py-3 rounded-lg bg-elevated border border-separator hover:border-separator-strong hover:bg-subtle transition-colors"
                 >
@@ -195,6 +196,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <button
                   type="button"
                   data-composite-row
+                  data-guide-target="clone-vault"
                   onClick={() => {
                     setFeedback(null)
                     setMode('clone')
@@ -277,6 +279,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                 <div className="sm:col-span-2">
                   <TextField
                     label="远程仓库地址"
+                    data-guide-target="vault-url"
                     value={remoteUrl}
                     onChange={(e) => setRemoteUrl(e.target.value)}
                     placeholder="https://gitee.com/yourname/my-notes.git"
@@ -332,7 +335,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                       placeholder="选择目标文件夹…"
                     />
                   </div>
-                  <Button variant="secondary" size="md" onClick={() => void handlePickCloneTarget()}>
+                  <Button variant="secondary" size="md" data-guide-target="vault-destination" onClick={() => void handlePickCloneTarget()}>
                     选择文件夹
                   </Button>
                 </div>

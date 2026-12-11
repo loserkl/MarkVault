@@ -450,7 +450,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
         {tab === 'memory' && (
           <div className="space-y-4">
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-              <div className="mv-card p-3 space-y-1">
+              <div data-guide-target="main-memory-summary" className="mv-card p-3 space-y-1">
                 <div className="flex items-center justify-between text-footnote text-tertiary">
                   <span>应用工作集</span>
                   <Cpu className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
@@ -539,7 +539,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
             {/* Storage KPI & Visual Stacked Bar */}
             <div className="mv-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
+                <div data-guide-target="storage-overview">
                   <div className="flex items-center gap-2">
                     <HardDrive className="w-4 h-4 text-accent" strokeWidth={1.75} />
                     <span className="text-callout font-semibold text-primary">
@@ -557,6 +557,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
                     variant="secondary"
                     size="xs"
                     loading={storageBusy}
+                    data-guide-target="storage-actions"
                     icon={<ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />}
                     onClick={() => void handleRunHealthCheck()}
                   >
@@ -826,7 +827,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
             </div>
 
             {/* 16-Week Writing Heatmap */}
-            <div className="mv-card p-4 space-y-3">
+            <div data-guide-target="management-heatmap" className="mv-card p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-callout font-semibold text-primary">
                   <Calendar className="w-4 h-4 text-accent" strokeWidth={1.75} />
@@ -988,7 +989,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
           <div className="space-y-4">
             {/* Git Sync Status & Timeline */}
             <div className="mv-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div data-guide-target="management-sync" className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Globe className="w-4 h-4 text-accent" strokeWidth={1.75} />
                   <span className="text-callout font-semibold text-primary">Git 云端同步状态</span>
@@ -1071,7 +1072,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
 
             {/* Installed Plugins Visual Grid */}
             <div className="mv-card p-4 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div data-guide-target="management-plugin-list" className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <Puzzle className="w-4 h-4 text-accent" strokeWidth={1.75} />
                   <span className="text-callout font-semibold text-primary">

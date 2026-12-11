@@ -282,8 +282,6 @@ export default function App() {
   const [expandSyncLogs, setExpandSyncLogs] = useState(false)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  const [welcomeGuide, setWelcomeGuide] = useState(false)
-  const [welcomeGuideSeen, setWelcomeGuideSeen] = usePref('welcomeGuideSeen')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   shortcutsOpenRef.current = shortcutsOpen
   const [tagManagerOpen, setTagManagerOpen] = useState(false)
@@ -367,27 +365,13 @@ export default function App() {
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])
   const openGuide = useCallback((tab: HelpTab) => {
-    setWelcomeGuide(false)
     setHelpTab(tab)
     setHelpOpen(true)
   }, [])
   const handleOpenHelp = useCallback(() => openGuide('operations'), [openGuide])
   const handleOpenPluginGuide = useCallback(() => openGuide('plugins'), [openGuide])
   const handleOpenShortcutGuide = useCallback(() => openGuide('shortcuts'), [openGuide])
-  const handleCloseHelp = useCallback(() => {
-    if (welcomeGuide) setWelcomeGuideSeen(true)
-    setHelpOpen(false)
-  }, [welcomeGuide, setWelcomeGuideSeen])
-
-  const shouldShowWelcomeGuide = Boolean(
-    appConfig && !appConfig.currentVaultPath && appConfig.recentVaults.length === 0 && !welcomeGuideSeen
-  )
-  useEffect(() => {
-    if (!shouldShowWelcomeGuide) return
-    setHelpTab('quickstart')
-    setWelcomeGuide(true)
-    setHelpOpen(true)
-  }, [shouldShowWelcomeGuide])
+  const handleCloseHelp = useCallback(() => setHelpOpen(false), [])
 
   const moveFolderOptions = useMemo(() => buildFolderHierarchy(folders), [folders])
   const folderNameById = useMemo(() => {
@@ -3138,7 +3122,6 @@ export default function App() {
         <HelpGuideModal
           open={helpOpen}
           initialTab={helpTab}
-          welcome={welcomeGuide}
           isMac={isMac}
           plugins={plugins}
           hasActiveNote={Boolean(

@@ -235,7 +235,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         <Button variant="plain" size="sm" icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
           插件指南
         </Button>
-        <Button variant="plain" size="sm" icon={<Keyboard size={14} strokeWidth={1.75} />} onClick={onOpenShortcuts}>
+        <Button variant="plain" size="sm" icon={<Keyboard size={14} strokeWidth={1.75} />} data-guide-target="home-shortcuts" onClick={onOpenShortcuts}>
           快捷键
         </Button>
         <Button variant="secondary" size="sm" onClick={onOpenPluginCenter}>

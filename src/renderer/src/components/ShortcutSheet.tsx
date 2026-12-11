@@ -45,7 +45,7 @@ export function ShortcutList({
         onToast={onToast}
         onOpenSettings={onOpenSettings}
       />
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div data-guide-target="local-shortcuts" className="mb-2 flex items-center justify-between gap-2">
         <h3 className="text-caption font-semibold text-secondary">
           应用内快捷键
         </h3>

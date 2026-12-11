@@ -26,7 +26,6 @@ export type HelpTab = 'operations' | 'quickstart' | 'plugins' | 'syntax' | 'shor
 interface HelpGuideModalProps {
   open: boolean
   initialTab?: HelpTab
-  welcome?: boolean
   isMac: boolean
   plugins: readonly InstalledPluginRecord[]
   hasActiveNote: boolean
@@ -147,7 +146,6 @@ const SYNTAX_EXAMPLES = [
 export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   open,
   initialTab = 'quickstart',
-  welcome = false,
   isMac,
   plugins,
   hasActiveNote,
@@ -171,12 +169,11 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
   return (
     <Sheet
       open={open}
-      title={welcome ? '欢迎使用 MarkVault' : '使用指南与快捷键'}
+      title="使用指南与快捷键"
       icon={<BookOpen className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
-      heightClass={welcome ? 'h-[min(570px,84vh)]' : 'h-[min(660px,84vh)]'}
+      heightClass="h-[min(660px,84vh)]"
       onClose={onClose}
-      footer={welcome ? <Button variant="primary" data-initial-focus onClick={onClose}>开始使用</Button> : undefined}
     >
       <div className="px-5 py-3 bg-sidebar border-b border-separator flex items-center overflow-x-auto mv-thin-scroll">
         <SegmentedControl<HelpTab>

@@ -269,6 +269,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
             <div className="pt-2 border-t border-separator/60 flex items-center justify-between gap-2">
               <Button variant="secondary" size="sm"
                 type="button"
+                data-guide-target="new-reminder"
                 onClick={() => {
                   setEditingItem(null)
                   setPrefillTitle(quickInput.trim())

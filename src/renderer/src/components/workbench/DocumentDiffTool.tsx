@@ -412,6 +412,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
               size="xs"
               variant={inputsOpen ? 'primary' : 'secondary'}
               icon={inputsOpen ? <ChevronUp className="w-3 h-3" strokeWidth={1.75} /> : <ChevronDown className="w-3 h-3" strokeWidth={1.75} />}
+              data-guide-target="diff-inputs"
               onClick={() => setInputsOpen((v) => !v)}
             >
               {inputsOpen ? '收起源文' : '编辑 / 导入文档'}

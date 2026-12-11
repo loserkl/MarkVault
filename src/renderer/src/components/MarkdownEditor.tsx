@@ -1243,6 +1243,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" compact />}>
                 <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
+                  guideActive={workspaceVisible && inspectorOpen && inspectorTab === 'ai'}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {
@@ -1360,7 +1361,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       return <div className={`${documentShellClass} flex`}>{emptyView}{showAiPanel && renderInspector()}</div>
     }
     return (
-      <main className={`${documentShellClass} flex flex-col mv-ambient-hero`}>
+      <main className={`${documentShellClass} flex flex-col mv-ambient-hero`} data-page-guide-surface>
         <BootSplashReady ready={workspaceVisible} />
         {tabsBar}
         <div className="flex-1 min-h-0 flex overflow-hidden relative">
@@ -1431,7 +1432,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
   if (isLockedRedacted) {
     return (
-      <main className={`${documentShellClass} flex flex-col`}>
+      <main className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
         <BootSplashReady ready={workspaceVisible} />
         {tabsBar}
         <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3">
@@ -1595,7 +1596,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   )
 
   return (
-    <main ref={mainShellRef} className={`${documentShellClass} flex flex-col`}>
+    <main ref={mainShellRef} className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
       {tabsBar}
       {focusMode && <div className="mv-focus-strip titlebar-drag flex items-center justify-center text-footnote">
         <div className="titlebar-no-drag flex items-center gap-1.5">

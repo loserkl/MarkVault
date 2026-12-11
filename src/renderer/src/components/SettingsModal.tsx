@@ -776,6 +776,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           <Button
                             variant="secondary"
                             size="sm"
+                            data-guide-target="test-notification"
                             icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
                             onClick={() => {
                               void window.api.testNotification()
@@ -1582,6 +1583,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         variant="secondary"
                         size="sm"
                         loading={testingAi}
+                        data-guide-target="ai-test-connection"
                         icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
                         onClick={() => void handleTestAi()}
                       >
@@ -1808,7 +1810,7 @@ const SettingsGroup: React.FC<{ title: string; children: React.ReactNode }> = ({
   children
 }) => (
   <div className="space-y-2">
-    <div className="px-1.5 text-footnote font-semibold text-secondary tracking-wide">{title}</div>
+    <div data-guide-section={title} className="px-1.5 text-footnote font-semibold text-secondary tracking-wide">{title}</div>
     <div className="mv-card divide-y divide-separator overflow-hidden">
       {children}
     </div>

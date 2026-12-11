@@ -3,7 +3,8 @@ const seenInSession = new Set<string>()
 export function hasSeenPageGuide(id: string): boolean {
   if (seenInSession.has(id)) return true
   try {
-    return localStorage.getItem(`mv:pageGuideSeen:${id}`) === '1'
+    return localStorage.getItem(`mv:pageGuideSeen:${id}`) === '1' ||
+      (id === 'welcome' && localStorage.getItem('mv:welcomeGuideSeen') === '1')
   } catch {
     return false
   }

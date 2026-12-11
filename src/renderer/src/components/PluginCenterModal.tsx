@@ -639,6 +639,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             <Button
               variant="secondary"
               size="xs"
+              data-guide-target="local-plugin-install"
               icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => void onInstallFromFile()}
             >
@@ -1103,7 +1104,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
         {tab === 'create' && (
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <div className="shrink-0 px-5 py-2.5 border-b border-separator/60 bg-list/40 dark:bg-sidebar/30 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
+              <div data-guide-target="plugin-create-types" className="flex items-center gap-1.5">
                 <Button
                   variant={createMode === 'transform' ? 'primary' : 'secondary'}
                   size="sm"
@@ -1143,6 +1144,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     <span className="text-caption text-secondary">插件名称 *</span>
                     <input
                       type="text"
+                      data-guide-target="plugin-create-form"
                       value={customName}
                       onChange={(e) => setCustomName(e.target.value)}
                       placeholder="如：CyberChef 编解码"
@@ -1233,6 +1235,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                       <span className="text-caption text-secondary">插件名称 *</span>
                       <input
                         type="text"
+                        data-guide-target="plugin-create-form"
                         value={customName}
                         onChange={(e) => setCustomName(e.target.value)}
                         placeholder="如：ERP 单号转 SQL"

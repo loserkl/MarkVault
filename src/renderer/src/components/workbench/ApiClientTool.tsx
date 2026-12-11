@@ -1515,6 +1515,7 @@ export default function ApiClientTool(tool: WorkbenchToolProps) {
               <Button
                 ref={curlBtnRef}
                 size="xs"
+                data-guide-target="api-collections"
                 variant="secondary"
                 icon={<Terminal className="w-3 h-3" strokeWidth={1.75} />}
                 onClick={() => setCurlMenuOpen((v) => !v)}

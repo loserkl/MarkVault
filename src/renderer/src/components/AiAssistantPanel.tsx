@@ -24,7 +24,9 @@ import {
 import type { AiChatMessage, AiConfig, AiStreamEvent, Note } from '@shared/types'
 import { getAiProviderPreset } from '@shared/aiPresets'
 import type { SelectionAiAction } from './editor/SelectionBubble'
+import { INSPECTOR_GUIDES } from '../data/pageGuides'
 import { formatShortcut, IconButton } from '../ui'
+import { PageGuide } from '../ui/PageGuide'
 
 export interface AiSelectionContext {
   id: number
@@ -44,6 +46,7 @@ export interface AiSelectionTarget {
 }
 
 export interface AiAssistantPanelProps {
+  guideActive: boolean
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
   selectionRequest?: AiSelectionContext | null
@@ -401,6 +404,7 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
+  guideActive,
   recipeRequest,
   selectionRequest,
   onClearSelectionRequest,
@@ -817,6 +821,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <Button variant="secondary" size="xs"
             type="button"
+            data-guide-target="ai-model"
             onClick={onOpenSettings}
             title="点击切换模型或修改配置"
             className="min-w-0 truncate"
@@ -834,12 +839,13 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
           <IconButton label="AI 模型设置" onClick={onOpenSettings}>
             <Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
+          <PageGuide guide={INSPECTOR_GUIDES.ai} active={guideActive} />
         </div>
       </div>
 
       {/* Active Selection Context Strip OR Full Note Context Strip */}
       {activeSelection ? (
-        <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
+        <div data-guide-target="ai-context" className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-1.5 text-caption">
             <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
             <span className="text-primary font-medium shrink-0">
@@ -861,7 +867,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       ) : (
         note && (
-          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/50 flex items-center justify-between gap-2 shrink-0">
+          <div data-guide-target="ai-context" className="px-3.5 py-2 border-b border-separator/70 bg-window/50 flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
               onClick={() => setIncludeNoteContext((v) => !v)}
@@ -1030,7 +1036,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   )}
 
                   {!msg.streaming && !msg.error && msg.content.trim() && (
-                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
+                    <div data-guide-target="ai-reply-actions" className="flex items-center flex-wrap gap-1 pt-0.5">
                       {canInsert &&
                         onReplaceSelection &&
                         msg.selectionTarget &&
@@ -1120,6 +1126,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
           <textarea
             ref={inputRef}
+            data-guide-target="ai-prompt"
             rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}

@@ -117,6 +117,7 @@ export function SegmentedControl<T extends string>({
             }}
             type="button"
             role="tab"
+            data-value={opt.value}
             id={panelId ? `${panelId}-${opt.value}` : undefined}
             aria-controls={panelId}
             aria-selected={active}

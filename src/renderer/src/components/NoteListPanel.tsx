@@ -947,7 +947,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     }
 
     return (
-        <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器">
+        <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器" data-page-guide-surface>
           <div className="mv-library-header shrink-0">
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
@@ -1038,7 +1038,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             {isTrashView && (notes.length > 0 || (stats?.trashCount ?? 0) > 0) && (
               <div className="mt-2.5 flex items-center justify-between gap-1 px-3 pb-2 text-caption">
                 <span className="text-secondary tabular-nums">共 {Math.max(notes.length, stats?.trashCount ?? 0)} 篇已删除笔记</span>
-                <Button variant="danger" size="xs" type="button" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
+                <Button variant="danger" size="xs" type="button" data-guide-target="empty-trash" disabled={emptyingTrash} onClick={onEmptyTrash} className="shrink-0">
                   {emptyingTrash ? '清空中…' : '清空废纸篓'}
                 </Button>
               </div>

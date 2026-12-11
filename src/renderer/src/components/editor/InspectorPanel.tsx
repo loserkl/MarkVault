@@ -230,11 +230,11 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
     return () => cancelAnimationFrame(frame)
   }, [tab])
   return (
-    <aside ref={ref} onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
+    <aside ref={ref} data-page-guide-surface onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
       <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-1 border-b border-separator px-2.5 bg-chrome/60">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
-        <PageGuide guide={INSPECTOR_GUIDES[tab]} active={props.visible} />
+        {tab !== 'ai' && <PageGuide guide={INSPECTOR_GUIDES[tab]} active={props.visible} />}
         {props.note && !props.note.isDeleted && <IconButton ref={moreButton} size="xs" label="更多笔记操作" onClick={() => setShowMenu((value) => !value)}><MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>}
         <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
       </div>

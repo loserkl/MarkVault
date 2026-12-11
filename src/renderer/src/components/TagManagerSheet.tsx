@@ -2,6 +2,7 @@ import { Select } from '../ui'
 import { useMemo, useState } from 'react'
 import { Pencil, Search, Tag as TagIcon, Trash2 } from 'lucide-react'
 import type { Tag } from '@shared/types'
+import { PAGE_GUIDES } from '../data/pageGuides'
 import { Button, EmptyState, IconButton, Popover, Sheet, TagPill, useToast } from '../ui'
 import { resolveTagColor, TAG_PALETTE } from '../utils/tagColor'
 
@@ -65,7 +66,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
   }
 
   const row = (tag: Tag) => (
-    <div key={tag.id} className="flex items-center gap-1 rounded-lg py-1 hover:bg-subtle">
+    <div key={tag.id} data-guide-target="tag-row" className="flex items-center gap-1 rounded-lg py-1 hover:bg-subtle">
       {editing?.id === tag.id ? (
         <form className="min-w-0 flex-1" onSubmit={(event) => { event.preventDefault(); void rename(tag, editing.value) }}>
           <input autoFocus aria-label={`重命名 ${tag.name}`} className="mv-pref-input w-full" value={editing.value} disabled={pending}
@@ -91,7 +92,7 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
   )
 
   return (
-    <Sheet open={open} side="right" title="标签管理" size="sm" heightClass="h-full" onClose={onClose}>
+    <Sheet open={open} side="right" title="标签管理" pageGuide={PAGE_GUIDES.tags} size="sm" heightClass="h-full" onClose={onClose}>
       <div className="flex items-center gap-2 border-b border-separator p-3">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-subtle px-2 py-1.5 text-tertiary">
           <Search size={14} /><input className="min-w-0 flex-1 bg-transparent text-body text-primary outline-none" aria-label="搜索标签" placeholder="搜索标签" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -100,11 +101,11 @@ export function TagManagerSheet({ open, tags, onClose, onSelect, onRename, onDel
           <option value="count">使用次数</option><option value="name">标签名称</option>
         </Select>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div data-guide-target="tags-list" className="min-h-0 flex-1 overflow-y-auto p-3">
         {used.map(row)}
         {!!unused.length && (
           <>
-            <div className="my-2 flex items-center justify-between border-t border-separator pt-2 text-caption text-tertiary">
+            <div data-guide-target="unused-tags" className="my-2 flex items-center justify-between border-t border-separator pt-2 text-caption text-tertiary">
               <span>未使用的标签（{unused.length}）</span>
               <Button size="sm" variant="plain" disabled={pending} onClick={() => void remove(unused)}>全部删除</Button>
             </div>

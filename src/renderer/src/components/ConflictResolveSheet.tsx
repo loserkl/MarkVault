@@ -93,7 +93,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
             <span className="text-caption text-secondary">
               覆盖前自动保留历史版本
             </span>
-            <div className="flex items-center gap-2">
+            <div data-guide-target="conflict-actions" className="flex items-center gap-2">
               <Button
                 variant="secondary"
                 size="sm"
@@ -138,7 +138,7 @@ export const ConflictResolveSheet: React.FC<ConflictResolveSheetProps> = ({
           title="未找到冲突副本"
         />
       ) : (
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-separator overflow-hidden">
+        <div data-guide-target="conflict-content" className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-separator overflow-hidden">
           {/* Left: Original Note */}
           <div className="flex flex-col min-h-0 bg-window">
             <div className="px-4 py-2.5 bg-sidebar border-b border-separator flex items-center justify-between gap-2">

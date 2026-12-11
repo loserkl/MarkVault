@@ -7,7 +7,7 @@ import { CloseButton } from './ControlButtons'
 import { hasOpenPortalMenu } from './Menu'
 import { ResizeHandles, useModalResize } from './ResizableModal'
 import type { PageGuideContent } from '../data/pageGuides'
-import { PageGuide, PageGuideScopeContext, popPageGuideScope, pushPageGuideScope } from './PageGuide'
+import { isPageGuideTourOpen, PageGuide, PageGuideScopeContext, popPageGuideScope, pushPageGuideScope } from './PageGuide'
 
 export interface StandalonePluginWindowContextValue {
   standalone: boolean
@@ -284,7 +284,7 @@ export const Sheet: React.FC<SheetProps> = ({
       )
 
     const focusInitialTarget = () => {
-      if (!isTopSheetLayer(sheetId)) return
+      if (!isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
       const candidates = focusable()
       const field = candidates.find((el) =>
         el.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select')
@@ -359,7 +359,7 @@ export const Sheet: React.FC<SheetProps> = ({
     const panel = panelRef.current
     if (!panel) return
     const raf = requestAnimationFrame(() => {
-      if (!isTopSheetLayer(sheetId)) return
+      if (!isTopSheetLayer(sheetId) || isPageGuideTourOpen()) return
       const target =
         panel.querySelector<HTMLElement>('[data-initial-focus]') ??
         Array.from(panel.querySelectorAll<HTMLElement>(sheetFocusSelector)).find(
@@ -390,6 +390,7 @@ export const Sheet: React.FC<SheetProps> = ({
     return (
       <div
         ref={panelRef}
+        data-page-guide-surface
         tabIndex={-1}
         role={role}
         aria-label={labelledBy ? undefined : title}
@@ -536,6 +537,7 @@ export const Sheet: React.FC<SheetProps> = ({
       )}
       <div
         ref={panelRef}
+        data-page-guide-surface
         tabIndex={-1}
         style={panelInlineStyle}
         onClick={(e) => e.stopPropagation()}

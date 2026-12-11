@@ -212,7 +212,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
               </div>
 
               {/* 16-Week GitHub-Style Activity Heatmap */}
-              <div className="p-4 rounded-xl mv-surface-card space-y-3.5">
+              <div data-guide-target="insights-heatmap" className="p-4 rounded-xl mv-surface-card space-y-3.5">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-footnote font-semibold text-primary">
                     近 16 周写作活跃热力图

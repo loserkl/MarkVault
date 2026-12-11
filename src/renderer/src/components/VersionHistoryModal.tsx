@@ -208,7 +208,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
       onClose={onClose}
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        <div className="w-64 shrink-0 border-r border-separator bg-sidebar overflow-y-auto p-2 space-y-1">
+        <div data-guide-target="history-list" className="w-64 shrink-0 border-r border-separator bg-sidebar overflow-y-auto p-2 space-y-1">
           {loading ? (
             <div className="p-6 text-center text-footnote text-secondary">加载中…</div>
           ) : loadFailed ? (
@@ -298,6 +298,7 @@ export const VersionHistoryModal: React.FC<VersionHistoryModalProps> = ({
                   <Button
                     variant="primary"
                     size="sm"
+                    data-guide-target="history-controls"
                     loading={restoring}
                     disabled={snapshotting}
                     icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}

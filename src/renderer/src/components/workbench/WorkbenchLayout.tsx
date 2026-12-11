@@ -119,7 +119,7 @@ export function WorkbenchLayout({
           <div className={`${actions ? '' : 'flex-1 '}flex items-center gap-2.5 min-w-0 text-caption text-tertiary tabular-nums`}>
             {statusBar}
           </div>
-          {actions && <div className="flex flex-wrap items-center gap-1.5 justify-end">{actions}</div>}
+          {actions && <div data-guide-target="workbench-actions" className="flex flex-wrap items-center gap-1.5 justify-end">{actions}</div>}
         </div>
       )}
     </PluginSheet>
@@ -133,6 +133,7 @@ export const PaneHeader: React.FC<{
   className?: string
 }> = ({ title, badge, actions, className = '' }) => (
   <div
+    data-guide-pane={typeof title === 'string' ? title : undefined}
     className={`mv-plugin-pane-header h-[36px] shrink-0 px-3.5 flex items-center justify-between gap-2 ${className}`}
   >
     <div className="flex items-center gap-2 min-w-0 text-caption font-semibold tracking-[-0.01em] text-secondary">

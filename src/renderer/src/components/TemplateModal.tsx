@@ -415,7 +415,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
     >
       {/* Editorial Underline Category Tabs + Quick Search */}
       <div className="px-5 border-b border-separator bg-window flex items-center justify-between gap-4 shrink-0">
-        <div className="flex items-center gap-5 overflow-x-auto mv-thin-scroll min-w-0">
+        <div data-guide-target="template-manage" className="flex items-center gap-5 overflow-x-auto mv-thin-scroll min-w-0">
           {categories.map((cat) => {
             const active = activeCategory === cat
             return (
@@ -573,6 +573,7 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
               <Button
                 variant="primary"
                 size="md"
+                data-guide-target="template-actions"
                 className="flex-1 justify-center"
                 icon={<FilePlus2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
                 onClick={() => handleUseNew(selectedTemplate)}

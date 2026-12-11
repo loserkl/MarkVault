@@ -120,6 +120,7 @@ export function WidgetSettings({
           <div data-hotkey-recording={recording ? 'true' : undefined}>
             <TextField
               label="全局快捷键"
+              data-guide-target="widget-shortcut"
               value={shortcut}
               onChange={(event) => setShortcut(event.target.value)}
               error={state?.shortcutOk === false ? '快捷键被占用或不可用，请更换组合' : undefined}

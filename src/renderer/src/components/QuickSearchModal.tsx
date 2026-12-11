@@ -474,7 +474,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       }}
       className={`fixed inset-0 z-modal flex items-start justify-center pt-[12vh] ${open ? '' : 'pointer-events-none'}`}>
       <div aria-hidden="true" className={`pointer-events-none absolute inset-0 bg-overlay ${open ? 'mv-backdrop-in' : 'mv-backdrop-out'}`} />
-      <div ref={panelRef} style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
+      <div ref={panelRef} data-page-guide-surface style={panelStyle} onClick={(event) => event.stopPropagation()} onKeyDown={handleKey}
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}

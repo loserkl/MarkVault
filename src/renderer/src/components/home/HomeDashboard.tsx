@@ -558,7 +558,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   ) : null
 
   return (
-    <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页">
+    <main className="mv-home flex h-full min-w-0 flex-1 flex-col" aria-label="首页" data-page-guide-surface>
       <BootSplashReady ready={active && (Boolean(data) || failed)} />
       <div
         ref={topBarRef}
@@ -653,6 +653,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                 <span>笔记与今日工作</span>
               </h2>
               <Button size="sm" variant={overviewOpen ? 'secondary' : 'plain'}
+                data-guide-target="home-overview"
                 aria-expanded={overviewOpen} aria-controls={overviewOpen ? 'mv-home-overview' : undefined}
                 icon={<ChartNoAxesCombined size={14} strokeWidth={1.75} />}
                 onClick={() => setOverviewOpen(value => !value)}>

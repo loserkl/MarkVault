@@ -1163,6 +1163,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                 <Button
                   variant="primary"
                   size="sm"
+                  data-guide-target="screenshot-edit-actions"
                   onClick={() => {
                     const url = exportCompositeDataUrl()
                     if (url) void handleCopyDataUrl(url)
@@ -1184,6 +1185,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   <Button
                     variant="primary"
                     size="md"
+                    data-guide-target="screen-capture-launch"
                     disabled={capturing}
                     onClick={() => void handleStartInteractiveCapture()}
                     icon={<Scissors className="h-4 w-4" strokeWidth={2} />}
@@ -1193,6 +1195,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                   <Button
                     variant="secondary"
                     size="md"
+                    data-guide-target="clipboard-pin"
                     onClick={() => void handlePinClipboard()}
                     icon={<Pin className="h-4 w-4 text-accent" strokeWidth={1.75} />}
                   >
@@ -1210,6 +1213,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
                 <Tooltip label="自定义全局快捷键">
                   <Button
+                    data-guide-target="capture-shortcuts"
                     variant={shortcutEditorOpen ? 'secondary' : 'plain'}
                     size="xs"
                     onClick={() =>

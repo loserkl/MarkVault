@@ -291,6 +291,7 @@ export function WidgetShell() {
   return (
     <div
       className="mv-widget-shell select-none h-full w-full overflow-hidden rounded-xl bg-window border border-separator-strong flex flex-col"
+      data-page-guide-surface
       aria-busy={resizing}
     >
       {compact ? (

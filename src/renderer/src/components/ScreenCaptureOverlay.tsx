@@ -1709,6 +1709,7 @@ export default function ScreenCaptureOverlay() {
 
   return (
     <div
+      data-page-guide-surface
       onContextMenu={handleContextMenu}
       onWheel={handleWheel}
       className="relative h-screen w-screen select-none overflow-hidden bg-transparent"
@@ -1920,6 +1921,7 @@ export default function ScreenCaptureOverlay() {
                 <Button
                   variant={snapMode === 'off' ? 'plain' : 'secondary'}
                   size="xs"
+                  data-guide-target="capture-mode"
                   onClick={handleCycleSnapMode}
                   title="切换自动吸附模式（悬停时可用 Tab 或滚轮切窗口/元素）"
                   icon={<Scan className="h-3.5 w-3.5 text-accent" strokeWidth={1.75} />}
@@ -1971,6 +1973,7 @@ export default function ScreenCaptureOverlay() {
             <Button
               variant="danger"
               size="xs"
+              data-guide-target="capture-exit"
               onClick={handleCancel}
               icon={<X className="h-3.5 w-3.5" strokeWidth={2} />}
             >
@@ -2028,6 +2031,7 @@ export default function ScreenCaptureOverlay() {
       {showFloatingToolbar && (
         <div
           ref={toolbarRef}
+          data-guide-target="capture-selection-tools"
           style={{ left: toolbarPos.x, top: toolbarPos.y }}
           className="fixed z-popover flex flex-col items-end gap-1.5"
         >

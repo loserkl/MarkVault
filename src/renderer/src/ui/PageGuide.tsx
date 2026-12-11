@@ -2,12 +2,11 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { CircleHelp } from 'lucide-react'
 import type { PageGuideContent } from '../data/pageGuides'
 import { hasSeenPageGuide, markPageGuideSeen } from '../utils/pageGuideSeen'
-import { Button } from './Button'
 import { IconButton } from './IconButton'
-import { Popover } from './Menu'
+import { PageGuideTour } from './PageGuideTour'
 
 // A workspace can contain an editor, a list and an inspector at the same time.
-// Present their first-visit guides in order without stacking popovers.
+// Present their first-visit guides in order without stacking tours.
 interface GuideRequest {
   token: symbol
   id: string
@@ -27,6 +26,10 @@ function subscribe(listener: () => void) {
 
 function getCurrentGuide() {
   return currentGuide?.token ?? null
+}
+
+export function isPageGuideTourOpen(): boolean {
+  return currentGuide !== null && Boolean(document.querySelector('[data-page-guide] [aria-modal="true"]'))
 }
 
 function setCurrentGuide(next: GuideRequest | null) {
@@ -90,9 +93,10 @@ export function PageGuide({ guide, active = true, scope }: { guide: PageGuideCon
 function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: string | null }) {
   const [token] = useState(() => Symbol(guide.id))
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null)
-  const [manual, setManual] = useState(false)
+  const [ready, setReady] = useState(() => !document.getElementById('mv-boot-splash'))
   const contentId = useId()
-  const open = useSyncExternalStore(subscribe, getCurrentGuide) === token && Boolean(anchor)
+  const requested = useSyncExternalStore(subscribe, getCurrentGuide) === token
+  const open = requested && ready && anchor !== null
 
   useLayoutEffect(() => {
     if (!hasSeenPageGuide(guide.id)) requestGuide({ token, id: guide.id, scope })
@@ -100,30 +104,24 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
   }, [guide.id, scope, token])
 
   useEffect(() => {
-    if (!open) return
-    let frame = 0
+    if (!requested || ready) return
     const splash = document.getElementById('mv-boot-splash')
-    const markAfterPaint = () => { frame = requestAnimationFrame(() => markPageGuideSeen(guide.id)) }
     const parent = splash?.parentElement
     if (!parent) {
-      markAfterPaint()
-      return () => cancelAnimationFrame(frame)
+      setReady(true)
+      return
     }
     const observer = new MutationObserver(() => {
       if (splash.isConnected) return
       observer.disconnect()
-      markAfterPaint()
+      setReady(true)
     })
     observer.observe(parent, { childList: true })
-    return () => {
-      observer.disconnect()
-      cancelAnimationFrame(frame)
-    }
-  }, [guide.id, open])
+    return () => observer.disconnect()
+  }, [requested, ready])
 
   const close = useCallback(() => {
     markPageGuideSeen(guide.id)
-    setManual(false)
     releaseGuide(token)
   }, [guide.id, token])
 
@@ -141,40 +139,12 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
         className="titlebar-no-drag"
         onClick={() => {
           if (open) close()
-          else {
-            setManual(true)
-            requestGuide({ token, id: guide.id, scope }, true)
-          }
+          else requestGuide({ token, id: guide.id, scope }, true)
         }}
       >
         <CircleHelp size={16} strokeWidth={1.75} />
       </IconButton>
-      {open && (
-        <Popover label={label} open anchorEl={anchor} align="right"
-          nonModal focusOnOpen={manual} widthClass="w-[min(360px,calc(100vw-16px))]" onClose={close}>
-          <div id={contentId} data-page-guide={guide.id} className="p-3 text-body leading-relaxed">
-            <div className="flex items-center gap-2 text-primary">
-              <CircleHelp size={18} strokeWidth={1.75} className="shrink-0 text-accent" />
-              <h2 className="text-headline font-semibold">{guide.title} · 操作指引</h2>
-            </div>
-            <dl className="mt-3 space-y-3">
-              {guide.items.map(([feature, instruction]) => (
-                <div key={feature} className="space-y-0.5">
-                  <dt className="font-medium text-primary">{feature}</dt>
-                  <dd className="text-footnote text-secondary">{instruction}</dd>
-                </div>
-              ))}
-            </dl>
-            <div className="mt-4 flex items-center justify-between gap-2 border-t border-separator pt-3">
-              <span className="text-caption text-tertiary">随时点击 ? 查看</span>
-              <Button variant="primary" size="sm" onClick={() => {
-                anchor?.focus({ preventScroll: true })
-                close()
-              }}>知道了</Button>
-            </div>
-          </div>
-        </Popover>
-      )}
+      {open && anchor && <PageGuideTour guide={guide} anchor={anchor} id={contentId} onClose={close} />}
     </>
   )
 }
