@@ -30,7 +30,6 @@ import {
   Moon,
   PenLine,
   PictureInPicture2,
-  Pin,
   Puzzle,
   RefreshCw,
   Settings,
@@ -2154,21 +2153,6 @@ export default function App() {
         shortcut: formatShortcut(shortcut('screenshotPin'), mac),
         icon: <Camera className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => void window.api.startInteractiveCapture({ restoreMainAfter: false })
-      },
-      {
-        id: 'screenshot-pin-clipboard',
-        category: '工具与插件',
-        label: '剪贴板图片贴屏',
-        description: '将剪贴板图片置顶固定到屏幕',
-        keywords: 'clipboard pin image screenshot 剪贴板 贴图 固定 图片',
-        shortcut: formatShortcut(shortcut('screenshotPinClip'), mac),
-        icon: <Pin className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: async () => {
-          const res = await window.api.pinClipboardImage()
-          if (res.error) {
-            toast({ kind: 'info', message: res.error })
-          }
-        }
       },
       {
         id: 'reopen-tab', category: '笔记与编辑', label: '重新打开已关闭标签页',

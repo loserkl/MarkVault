@@ -697,7 +697,6 @@ export const api = {
   getScreenshotState: (): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:get-state'),
   updateScreenshotConfig: (patch: {
     capturePinShortcut?: string
-    clipboardPinShortcut?: string
     hideMainWindow?: boolean
     keepInTrayOnClose?: boolean
   }): Promise<ScreenshotState> => ipcRenderer.invoke('screenshot:update-config', patch),
@@ -725,8 +724,6 @@ export const api = {
     ipcRenderer.invoke('capture:copy-text', text),
   captureClipboardImage: (): Promise<ScreenshotCaptureResult> =>
     ipcRenderer.invoke('screenshot:capture-clipboard'),
-  pinClipboardImage: (): Promise<ScreenshotCaptureResult & { pinId?: string }> =>
-    ipcRenderer.invoke('screenshot:pin-clipboard'),
   pinScreenshotImage: (input: {
     dataUrl: string
     width?: number

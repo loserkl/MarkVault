@@ -60,10 +60,7 @@ export function clampPinPositionToArea(
   }
 }
 
-/**
- * Inspect PNG pHYs chunk to detect macOS Retina (144 DPI = ~5669 px/m -> 2x) or 3x DPI
- * so clipboard-pinned images render at crisp 1:1 logical size instead of 2x oversized.
- */
+/** 从 PNG 的 pHYs 数据推算屏幕倍率，避免标注预览把 Retina 图片放大两倍。 */
 export function detectPngScaleFactor(bytes: Uint8Array): number {
   if (bytes.length < 33) return 1
   // Verify PNG signature

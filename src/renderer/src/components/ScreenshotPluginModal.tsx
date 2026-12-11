@@ -1,4 +1,5 @@
 import { BUILTIN_PLUGIN_GUIDES, PAGE_GUIDES } from '../data/pageGuides'
+import { shortcut } from '../data/shortcuts'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
@@ -91,6 +92,7 @@ interface PendingTextInput {
 
 const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('Mac')
 const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
+const DEFAULT_CAPTURE_SHORTCUT = shortcut('screenshotPin')
 
 const TOOL_BUTTONS: ReadonlyArray<{
   id: AnnotationTool
@@ -159,11 +161,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const pendingTextRef = useRef<PendingTextInput | null>(null)
   pendingTextRef.current = pendingText
 
-  // Shortcut settings drawer & live key recorder
   const [shortcutEditorOpen, setShortcutEditorOpen] = useState(false)
-  const [captureShortcutInput, setCaptureShortcutInput] = useState('Alt+Shift+A')
-  const [clipboardShortcutInput, setClipboardShortcutInput] = useState('Alt+Shift+V')
-  const [recordingField, setRecordingField] = useState<'capture' | 'clipboard' | null>(null)
+  const [captureShortcutInput, setCaptureShortcutInput] = useState(DEFAULT_CAPTURE_SHORTCUT)
+  const [recordingShortcut, setRecordingShortcut] = useState(false)
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const draftCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -175,7 +175,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
   const syncState = useCallback((next: ScreenshotState) => {
     setShotState(next)
     setCaptureShortcutInput(next.config.capturePinShortcut)
-    setClipboardShortcutInput(next.config.clipboardPinShortcut)
     setStateLoaded(true)
   }, [])
 
@@ -238,7 +237,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       setAnnotationHistory({ items: [], redo: [] })
       setPendingText(null)
       pendingTextRef.current = null
-      setRecordingField(null)
+      setRecordingShortcut(false)
       draftRef.current = null
       clearDraftLayer()
       return
@@ -251,7 +250,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       editingPinId: editPayload.pinId
     })
     setAnnotationHistory({ items: [], redo: [] })
-    setRecordingField(null)
+    setRecordingShortcut(false)
     draftRef.current = null
     clearDraftLayer()
     setPendingText(null)
@@ -351,7 +350,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     (img: { dataUrl: string; width: number; height: number; editingPinId?: string }) => {
       setActiveImage(img)
       setAnnotationHistory({ items: [], redo: [] })
-      setRecordingField(null)
+      setRecordingShortcut(false)
       draftRef.current = null
       clearDraftLayer()
       setPendingText(null)
@@ -445,21 +444,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
       onToast?.(`读取剪贴板图片失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }, [loadIntoCanvas, onToast])
-
-  const handlePinClipboard = useCallback(async () => {
-    try {
-      const res = await window.api.pinClipboardImage()
-      if (res.error) {
-        onToast?.(res.error, 'info')
-        return
-      }
-      if (res.pinId) {
-        onToast?.('已将剪贴板图片固定到屏幕（点贴图右上角 ✕ 或按 Esc 可关闭）', 'success')
-      }
-    } catch (err) {
-      onToast?.(`固定贴图失败：${err instanceof Error ? err.message : String(err)}`, 'error')
-    }
-  }, [onToast])
 
   const handlePinCurrent = useCallback(
     async (asNew = false) => {
@@ -572,7 +556,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return
-      if (recordingField || isConfirmDialogOpen() || hasOpenPortalMenu()) return
+      if (recordingShortcut || isConfirmDialogOpen() || hasOpenPortalMenu()) return
       const target = e.target as HTMLElement | null
       if (target?.matches('input, textarea')) return
       if (e.key === 'Escape' && activeImage) {
@@ -641,7 +625,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     handleSaveCurrent,
     handleUndo,
     open,
-    recordingField
+    recordingShortcut
   ])
 
   const getCanvasPoint = useCallback(
@@ -833,16 +817,13 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     [loadIntoCanvas, onToast]
   )
 
-  const applyShortcutConfig = useCallback(
-    async (patch: { capturePinShortcut?: string; clipboardPinShortcut?: string }) => {
+  const applyCaptureShortcut = useCallback(
+    async (capturePinShortcut: string) => {
       try {
-        const next = await window.api.updateScreenshotConfig(patch)
+        const next = await window.api.updateScreenshotConfig({ capturePinShortcut })
         syncState(next)
-        const ok =
-          (patch.capturePinShortcut === undefined || next.config.capturePinShortcutOk) &&
-          (patch.clipboardPinShortcut === undefined || next.config.clipboardPinShortcutOk)
-        if (ok) {
-          onToast?.('全局快捷键已生效，可在任意应用中随时呼出', 'success')
+        if (next.config.capturePinShortcutOk) {
+          onToast?.('截图快捷键已更新', 'success')
         } else {
           onToast?.('该快捷键可能已被系统或其他软件占用，请换一个组合键', 'error')
         }
@@ -853,42 +834,29 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     [onToast, syncState]
   )
 
-  const handleSaveShortcuts = useCallback(async () => {
-    await applyShortcutConfig({
-      capturePinShortcut: captureShortcutInput.trim() || 'Alt+Shift+A',
-      clipboardPinShortcut: clipboardShortcutInput.trim() || 'Alt+Shift+V'
-    })
-  }, [applyShortcutConfig, captureShortcutInput, clipboardShortcutInput])
-
-  // Live hotkey recorder when user clicks "点击录制" (pauses OS global shortcuts while capturing)
+  // 录制时暂停系统快捷键，避免输入原组合键时启动截图。
   useEffect(() => {
-    if (!open || !shortcutEditorOpen || activeImage || !recordingField) return
+    if (!open || !shortcutEditorOpen || activeImage || !recordingShortcut) return
     void window.api.setGlobalShortcutsPaused(true).catch(() => undefined)
     const onKeyDown = (e: KeyboardEvent) => {
       e.preventDefault()
       e.stopPropagation()
       if (e.key === 'Escape' || e.code === 'Escape') {
-        setRecordingField(null)
+        setRecordingShortcut(false)
         return
       }
       const accel = keyboardEventToAccelerator(e)
       if (!accel) return
-      const target = recordingField
-      setRecordingField(null)
-      if (target === 'capture') {
-        setCaptureShortcutInput(accel)
-        void applyShortcutConfig({ capturePinShortcut: accel })
-      } else {
-        setClipboardShortcutInput(accel)
-        void applyShortcutConfig({ clipboardPinShortcut: accel })
-      }
+      setRecordingShortcut(false)
+      setCaptureShortcutInput(accel)
+      void applyCaptureShortcut(accel)
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => {
       window.removeEventListener('keydown', onKeyDown, true)
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
-  }, [activeImage, applyShortcutConfig, open, recordingField, shortcutEditorOpen])
+  }, [activeImage, applyCaptureShortcut, open, recordingShortcut, shortcutEditorOpen])
 
   const handleToggleHideMain = useCallback(
     async (checked: boolean) => {
@@ -1193,15 +1161,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                     {capturing ? '准备截屏…' : '开始区域截图'}
                   </Button>
                   <Button
-                    variant="secondary"
-                    size="md"
-                    data-guide-target="clipboard-pin"
-                    onClick={() => void handlePinClipboard()}
-                    icon={<Pin className="h-4 w-4 text-accent" strokeWidth={1.75} />}
-                  >
-                    剪贴板贴屏
-                  </Button>
-                  <Button
                     variant="plain"
                     size="sm"
                     onClick={() => void handleLoadClipboard()}
@@ -1218,7 +1177,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                     size="xs"
                     onClick={() =>
                       setShortcutEditorOpen((v) => {
-                        if (v) setRecordingField(null)
+                        if (v) setRecordingShortcut(false)
                         return !v
                       })
                     }
@@ -1254,100 +1213,46 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
               {shortcutEditorOpen && (
                 <div
-                  data-hotkey-recording={recordingField ? 'true' : undefined}
+                  data-hotkey-recording={recordingShortcut ? 'true' : undefined}
                   className="space-y-3 rounded-lg border border-separator bg-subtle/40 p-3"
                 >
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-caption text-secondary">
-                        <span>全局区域截图</span>
-                        <span
-                          className={
-                            config?.capturePinShortcutOk ? 'text-success' : 'text-warning'
-                          }
-                        >
-                          {config?.capturePinShortcutOk ? '已生效' : '冲突/未生效'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <TextField
-                          controlSize="sm"
-                          value={captureShortcutInput}
-                          onChange={(e) => setCaptureShortcutInput(e.target.value)}
-                          placeholder="例如 Alt+Shift+A"
-                        />
-                        <Button
-                          variant={recordingField === 'capture' ? 'primary' : 'secondary'}
-                          size="xs"
-                          onClick={() =>
-                            setRecordingField((cur) => (cur === 'capture' ? null : 'capture'))
-                          }
-                        >
-                          {recordingField === 'capture' ? '请按键…' : '录制'}
-                        </Button>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {(['Alt+Shift+A', 'Alt+A', 'Control+Shift+A', 'F1'] as const).map(
-                          (preset) => (
-                            <Button
-                              key={preset}
-                              variant={captureShortcutInput === preset ? 'secondary' : 'plain'}
-                              size="xs"
-                              onClick={() => {
-                                setCaptureShortcutInput(preset)
-                                void applyShortcutConfig({ capturePinShortcut: preset })
-                              }}
-                            >
-                              <Kbd keys={preset} />
-                            </Button>
-                          )
-                        )}
-                      </div>
+                  <div className="max-w-md space-y-1.5">
+                    <div className="flex items-center justify-between text-caption text-secondary">
+                      <span>全局区域截图</span>
+                      <span className={config?.capturePinShortcutOk ? 'text-success' : 'text-warning'}>
+                        {config?.capturePinShortcutOk ? '已生效' : '冲突/未生效'}
+                      </span>
                     </div>
-
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between text-caption text-secondary">
-                        <span>全局剪贴板贴屏</span>
-                        <span
-                          className={
-                            config?.clipboardPinShortcutOk ? 'text-success' : 'text-warning'
-                          }
-                        >
-                          {config?.clipboardPinShortcutOk ? '已生效' : '冲突/未生效'}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <TextField
-                          controlSize="sm"
-                          value={clipboardShortcutInput}
-                          onChange={(e) => setClipboardShortcutInput(e.target.value)}
-                          placeholder="例如 Alt+Shift+V"
-                        />
+                    <div className="flex items-center gap-1.5">
+                      <TextField
+                        controlSize="sm"
+                        value={captureShortcutInput}
+                        onChange={(e) => setCaptureShortcutInput(e.target.value)}
+                        placeholder={`例如 ${DEFAULT_CAPTURE_SHORTCUT}`}
+                        aria-label="全局区域截图快捷键"
+                      />
+                      <Button
+                        variant={recordingShortcut ? 'primary' : 'secondary'}
+                        size="xs"
+                        onClick={() => setRecordingShortcut((current) => !current)}
+                      >
+                        {recordingShortcut ? '请按键…' : '录制'}
+                      </Button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {[DEFAULT_CAPTURE_SHORTCUT, 'Alt+A', 'Control+Shift+A', 'F1'].map((preset) => (
                         <Button
-                          variant={recordingField === 'clipboard' ? 'primary' : 'secondary'}
+                          key={preset}
+                          variant={captureShortcutInput === preset ? 'secondary' : 'plain'}
                           size="xs"
-                          onClick={() =>
-                            setRecordingField((cur) => (cur === 'clipboard' ? null : 'clipboard'))
-                          }
+                          onClick={() => {
+                            setCaptureShortcutInput(preset)
+                            void applyCaptureShortcut(preset)
+                          }}
                         >
-                          {recordingField === 'clipboard' ? '请按键…' : '录制'}
+                          <Kbd keys={preset} />
                         </Button>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-1">
-                        {(['Alt+Shift+V', 'Alt+V', 'F3'] as const).map((preset) => (
-                          <Button
-                            key={preset}
-                            variant={clipboardShortcutInput === preset ? 'secondary' : 'plain'}
-                            size="xs"
-                            onClick={() => {
-                              setClipboardShortcutInput(preset)
-                              void applyShortcutConfig({ clipboardPinShortcut: preset })
-                            }}
-                          >
-                            <Kbd keys={preset} />
-                          </Button>
-                        ))}
-                      </div>
+                      ))}
                     </div>
                   </div>
 
@@ -1356,20 +1261,17 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
                       点「录制」后按组合键，Esc 取消
                     </span>
                     <div className="flex items-center gap-1.5">
-                      <Button variant="primary" size="xs" onClick={() => void handleSaveShortcuts()}>
+                      <Button variant="primary" size="xs"
+                        onClick={() => void applyCaptureShortcut(captureShortcutInput.trim() || DEFAULT_CAPTURE_SHORTCUT)}>
                         应用手输
                       </Button>
                       <Button
                         variant="plain"
                         size="xs"
                         onClick={() => {
-                          setRecordingField(null)
-                          setCaptureShortcutInput('Alt+Shift+A')
-                          setClipboardShortcutInput('Alt+Shift+V')
-                          void applyShortcutConfig({
-                            capturePinShortcut: 'Alt+Shift+A',
-                            clipboardPinShortcut: 'Alt+Shift+V'
-                          })
+                          setRecordingShortcut(false)
+                          setCaptureShortcutInput(DEFAULT_CAPTURE_SHORTCUT)
+                          void applyCaptureShortcut(DEFAULT_CAPTURE_SHORTCUT)
                         }}
                       >
                         恢复默认
@@ -1383,7 +1285,7 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
             {/* Active Screen Pins Management */}
             <section className="space-y-2">
               <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
+                <div data-guide-target="active-pins" className="flex items-center gap-1.5 text-footnote font-semibold text-primary">
                   <Pin className="h-3.5 w-3.5 text-accent" strokeWidth={2} />
                   <span>当前固定在屏幕的贴图</span>
                   <span className="rounded-full bg-subtle px-1.5 py-0.5 text-caption tabular-nums text-secondary">

@@ -653,9 +653,7 @@ export interface ScreenshotHistoryItem {
 
 export interface ScreenshotConfig {
   capturePinShortcut: string
-  clipboardPinShortcut: string
   capturePinShortcutOk: boolean
-  clipboardPinShortcutOk: boolean
   hideMainWindow: boolean
   keepInTrayOnClose: boolean
 }
@@ -816,7 +814,6 @@ export interface MemoryReleaseResult {
 
 export type GlobalShortcutId =
   | 'screenshotCapture'
-  | 'screenshotPinClipboard'
   | 'toggleWidget'
   | 'quickSearch'
   | 'newNote'

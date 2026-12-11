@@ -77,7 +77,7 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     // Reject duplicate accelerator against another enabled shortcut
     expect(() => manager.updateItem('newNote', { accelerator: 'Alt+Shift+K' })).toThrow(/冲突|已被/)
 
-    // Apply Control+Alt prefix preset across all 8 shortcuts
+    // Prefix presets preserve each shortcut's main key.
     const switched = manager.applyPrefixPreset('Control+Alt')
     expect(switched.items.find((i) => i.id === 'screenshotCapture')?.accelerator).toBe('Control+Alt+A')
     expect(switched.items.find((i) => i.id === 'toggleWidget')?.accelerator).toBe('Control+Alt+Space')
@@ -105,6 +105,42 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(reloadedState.items.find((i) => i.id === 'openSqlTool')?.enabled).toBe(false)
     expect(reloadedState.items.find((i) => i.id === 'openSqlTool')?.registered).toBe(false)
     reloaded.destroy()
+  })
+
+  it.each(['darwin', 'win32'] as const)('ignores the old clipboard-pin shortcut after an upgrade on %s', (platform) => {
+    const dir = makeTempDir('upgrade')
+    const removedId = 'screenshotPinClipboard'
+    const legacyKey = 'Alt+Shift+V'
+    const configPath = path.join(dir, 'global-shortcuts.json')
+    fs.writeFileSync(configPath, JSON.stringify({
+      version: 1,
+      items: {
+        [removedId]: { accelerator: legacyKey, enabled: true },
+        screenshotCapture: { accelerator: 'Alt+F2', enabled: true }
+      }
+    }))
+
+    const registered = new Set<string>()
+    const triggered: GlobalShortcutId[] = []
+    const manager = new GlobalShortcutManager({
+      userDataDir: dir,
+      platform,
+      registerAccelerator: (accelerator) => { registered.add(accelerator); return true },
+      unregisterAccelerator: (accelerator) => { registered.delete(accelerator) },
+      onTrigger: (id) => triggered.push(id)
+    })
+    const state = manager.registerAll()
+    expect(state.items.map(({ id }) => id)).not.toContain(removedId)
+    expect(registered.has(legacyKey)).toBe(false)
+    expect(registered.has('Alt+F2')).toBe(true)
+    expect(manager.trigger(removedId as GlobalShortcutId)).toBe(false)
+    expect(triggered).toEqual([])
+
+    manager.updateItem('quickSearch', { accelerator: legacyKey })
+    const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+    expect(saved.items[removedId]).toBeUndefined()
+    expect(saved.items.quickSearch.accelerator).toBe(legacyKey)
+    manager.destroy()
   })
 
   it('reports OS-occupied accelerators cleanly without blocking remaining shortcuts', () => {

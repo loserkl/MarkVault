@@ -1,3 +1,4 @@
+// 速查页分别读取应用内按键和主进程注册的系统快捷键。
 import { PAGE_GUIDES } from '../data/pageGuides'
 import { useState } from 'react'
 import { ArrowRight, Search } from 'lucide-react'
@@ -5,7 +6,7 @@ import { SHORTCUT_GROUPS, SHORTCUTS } from '../data/shortcuts'
 import { Button, Kbd, Sheet, formatShortcut } from '../ui'
 import { GlobalShortcutsPanel } from './GlobalShortcutsPanel'
 
-const SYSTEM_GLOBAL_IDS = new Set(['widget', 'screenshotPin', 'screenshotPinClip'])
+const SYSTEM_GLOBAL_IDS = new Set(['widget', 'screenshotPin'])
 
 export function ShortcutList({
   searchable = false,

@@ -2172,11 +2172,6 @@ function buildTrayContextMenu(): Menu {
       accelerator: screenshotService?.getConfig().capturePinShortcut || 'Alt+Shift+A',
       click: () => void screenshotService?.startInteractiveCapture({ restoreMainAfter: false })
     },
-    {
-      label: '剪贴板图片贴到屏幕',
-      accelerator: screenshotService?.getConfig().clipboardPinShortcut || 'Alt+Shift+V',
-      click: () => void screenshotService?.pinFromClipboard()
-    },
     ...(screenshotService && screenshotService.getPinCount() > 0
       ? [
           {
@@ -2401,14 +2396,8 @@ function syncExternalGlobalShortcutState(state: GlobalShortcutsState): void {
   }
 
   const captureEntry = state.items.find((i) => i.id === 'screenshotCapture')
-  const clipEntry = state.items.find((i) => i.id === 'screenshotPinClipboard')
-  if (screenshotService && (captureEntry || clipEntry)) {
-    screenshotService.syncExternalShortcuts({
-      capturePinShortcut: captureEntry?.accelerator,
-      clipboardPinShortcut: clipEntry?.accelerator,
-      capturePinShortcutOk: captureEntry ? (captureEntry.enabled ? captureEntry.registered : false) : undefined,
-      clipboardPinShortcutOk: clipEntry ? (clipEntry.enabled ? clipEntry.registered : false) : undefined
-    })
+  if (captureEntry) {
+    screenshotService?.syncCaptureShortcut(captureEntry.accelerator, captureEntry.enabled && captureEntry.registered)
   }
 
   buildAppMenu()
@@ -2418,8 +2407,6 @@ function syncExternalGlobalShortcutState(state: GlobalShortcutsState): void {
 function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
   if (id === 'screenshotCapture') {
     void screenshotService?.triggerGlobalCapture()
-  } else if (id === 'screenshotPinClipboard') {
-    void screenshotService?.triggerGlobalPinClipboard()
   } else if (id === 'toggleWidget') {
     toggleWidgetWindow()
   } else if (id === 'quickSearch') {
@@ -5605,7 +5592,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       _e,
       patch: {
         capturePinShortcut?: string
-        clipboardPinShortcut?: string
         hideMainWindow?: boolean
         keepInTrayOnClose?: boolean
       }
@@ -5638,7 +5624,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     requireScreenshot().copyTextToClipboard(text)
   )
   handle('screenshot:capture-clipboard', () => requireScreenshot().captureFromClipboard())
-  handle('screenshot:pin-clipboard', () => requireScreenshot().pinFromClipboard())
   handle(
     'screenshot:pin-image',
     (_e, input: { dataUrl: string; width?: number; height?: number; updatePinId?: string }) =>
@@ -5794,14 +5779,8 @@ app.whenReady().then(async () => {
       return true
     },
     manageGlobalShortcuts: false,
-    onShortcutConfigChanged: (patch) => {
-      if (!globalShortcutManager) return
-      if (patch.capturePinShortcut) {
-        globalShortcutManager.syncExternalAccelerator('screenshotCapture', patch.capturePinShortcut)
-      }
-      if (patch.clipboardPinShortcut) {
-        globalShortcutManager.syncExternalAccelerator('screenshotPinClipboard', patch.clipboardPinShortcut)
-      }
+    onShortcutConfigChanged: (accelerator) => {
+      globalShortcutManager?.syncExternalAccelerator('screenshotCapture', accelerator)
     },
     onCopiedImage: (dataUrl) => {
       clipboardHistoryService?.recordImageDataUrl(dataUrl)
@@ -5840,7 +5819,6 @@ app.whenReady().then(async () => {
     platform: process.platform,
     initialOverrides: {
       screenshotCapture: initialShotCfg.capturePinShortcut,
-      screenshotPinClipboard: initialShotCfg.clipboardPinShortcut,
       toggleWidget: configStore.getWidgetBounds().shortcut
     },
     registerAccelerator: (accelerator, callback) => globalShortcut.register(accelerator, callback),

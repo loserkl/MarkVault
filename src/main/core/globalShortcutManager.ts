@@ -32,13 +32,6 @@ export const GLOBAL_SHORTCUT_DEFINITIONS: readonly GlobalShortcutDefinition[] = 
     defaultAccelerator: 'Alt+Shift+A'
   },
   {
-    id: 'screenshotPinClipboard',
-    label: '剪贴板图片贴屏',
-    description: '将剪贴板中的图片或文本直接置顶贴在屏幕最前',
-    defaultKey: 'V',
-    defaultAccelerator: 'Alt+Shift+V'
-  },
-  {
     id: 'toggleWidget',
     label: '桌面悬浮小工具',
     description: '随时唤起或隐藏待办、闪念与番茄专注悬浮窗',
@@ -292,6 +285,7 @@ export class GlobalShortcutManager {
       this.highPriorityEnabled = parsed.highPriorityEnabled
     }
 
+    // 以当前定义为准，升级后忽略配置文件里已移除的快捷键。
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       const saved = parsed?.items?.[def.id]
       let accelerator = def.defaultAccelerator

@@ -1,3 +1,4 @@
+// 应用内的命令匹配和按键展示共用这份定义。
 export const SHORTCUT_GROUPS = ['工作区', '编辑器', '列表', '标签页', '插件', '小工具'] as const
 type ShortcutGroup = typeof SHORTCUT_GROUPS[number]
 
@@ -13,7 +14,6 @@ export const SHORTCUTS = [
   { id: 'templates', label: '模板库', keys: 'Mod+Alt+T', group: '工作区' },
   { id: 'widget', label: '桌面小工具', keys: 'Alt+Shift+Space', group: '工作区' },
   { id: 'screenshotPin', label: '区域截图（标注 / 贴屏）', keys: 'Alt+Shift+A', group: '工作区' },
-  { id: 'screenshotPinClip', label: '剪贴板贴到屏幕', keys: 'Alt+Shift+V', group: '工作区' },
   { id: 'plugins', label: '插件中心', keys: 'Mod+Shift+P', group: '工作区' },
   { id: 'shortcuts', label: '快捷键速查', keys: 'Mod+/', group: '工作区' },
   { id: 'ai', label: '检查器 · AI', keys: 'Mod+J', group: '编辑器' },

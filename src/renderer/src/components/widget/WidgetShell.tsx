@@ -1,5 +1,5 @@
 /**
- * 桌面独立悬浮小组件外壳（快捷提醒、待办、专注计时与截图贴图入口）。
+ * 桌面小工具的窗口布局与快捷操作。
  * 作者：Xuesong Tang
  */
 import { WIDGET_GUIDES } from '../../data/pageGuides'
@@ -15,7 +15,6 @@ import {
   NotebookPen,
   Timer,
   Camera,
-  ClipboardPaste,
   Braces,
   FilePlus2,
   ListFilter
@@ -228,19 +227,6 @@ export function WidgetShell() {
     }
   }, [toast])
 
-  const handleQuickPinClipboard = useCallback(async () => {
-    try {
-      const res = await window.api.pinClipboardImage()
-      if (res.error) {
-        toast({ kind: 'info', message: res.error })
-      } else {
-        toast({ kind: 'success', message: '已将剪贴板内容贴到屏幕' })
-      }
-    } catch (err) {
-      toast({ kind: 'error', message: err instanceof Error ? err.message : String(err) })
-    }
-  }, [toast])
-
   const [launchingAction, setLaunchingAction] = useState<string | null>(null)
 
   const handleQuickNewNoteInMain = useCallback(async () => {
@@ -340,7 +326,7 @@ export function WidgetShell() {
             <div
               role="toolbar"
               aria-label="常用快捷操作"
-              className="grid shrink-0 grid-cols-5 items-center gap-1 border-b border-separator/80 bg-list/70 px-2 py-1.5"
+              className="grid shrink-0 grid-cols-4 items-center gap-1 border-b border-separator/80 bg-list/70 px-2 py-1.5"
             >
               <Button
                 variant="plain"
@@ -351,16 +337,6 @@ export function WidgetShell() {
               >
                 <Icon as={Camera} size="sm" className="text-accent" />
                 <span className="truncate text-caption leading-none">截图</span>
-              </Button>
-              <Button
-                variant="plain"
-                size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                title="剪贴板图片贴屏"
-                onClick={() => void handleQuickPinClipboard()}
-              >
-                <Icon as={ClipboardPaste} size="sm" className="text-warning" />
-                <span className="truncate text-caption leading-none">贴屏</span>
               </Button>
               <Button
                 variant="plain"

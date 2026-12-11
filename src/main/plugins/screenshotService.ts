@@ -48,14 +48,12 @@ import {
 
 interface PersistedScreenshotConfig {
   capturePinShortcut: string
-  clipboardPinShortcut: string
   hideMainWindow: boolean
   keepInTrayOnClose: boolean
 }
 
 const DEFAULT_CONFIG: PersistedScreenshotConfig = {
   capturePinShortcut: 'Alt+Shift+A',
-  clipboardPinShortcut: 'Alt+Shift+V',
   hideMainWindow: true,
   keepInTrayOnClose: true
 }
@@ -132,10 +130,7 @@ export interface ScreenshotServiceDeps {
   hideAuxWindowsForCapture?: () => boolean
   /** Set false when GlobalShortcutManager owns OS-level registration to prevent double registration */
   manageGlobalShortcuts?: boolean
-  onShortcutConfigChanged?: (patch: {
-    capturePinShortcut?: string
-    clipboardPinShortcut?: string
-  }) => void
+  onShortcutConfigChanged?: (accelerator: string) => void
   onCopiedImage?: (dataUrl: string, width?: number, height?: number) => void
   onNotify?: (title: string, body: string) => void
 }
@@ -520,9 +515,7 @@ export class ScreenshotService {
   private readonly configPath: string
   private config: PersistedScreenshotConfig
   private capturePinShortcutOk = false
-  private clipboardPinShortcutOk = false
   private registeredCaptureShortcut: string | null = null
-  private registeredClipboardShortcut: string | null = null
   private readonly pins = new Map<string, ManagedPin>()
   private readonly history: ScreenshotHistoryItem[] = []
   private activeCapture: ActiveCaptureSession | null = null
@@ -552,10 +545,6 @@ export class ScreenshotService {
           typeof raw.capturePinShortcut === 'string' && raw.capturePinShortcut.trim()
             ? raw.capturePinShortcut.trim()
             : DEFAULT_CONFIG.capturePinShortcut,
-        clipboardPinShortcut:
-          typeof raw.clipboardPinShortcut === 'string' && raw.clipboardPinShortcut.trim()
-            ? raw.clipboardPinShortcut.trim()
-            : DEFAULT_CONFIG.clipboardPinShortcut,
         hideMainWindow:
           typeof raw.hideMainWindow === 'boolean'
             ? raw.hideMainWindow
@@ -584,8 +573,7 @@ export class ScreenshotService {
   getConfig(): ScreenshotConfig {
     return {
       ...this.config,
-      capturePinShortcutOk: this.capturePinShortcutOk,
-      clipboardPinShortcutOk: this.clipboardPinShortcutOk
+      capturePinShortcutOk: this.capturePinShortcutOk
     }
   }
 
@@ -604,57 +592,15 @@ export class ScreenshotService {
     }
   }
 
-  async triggerGlobalPinClipboard(): Promise<void> {
-    const res = await this.pinFromClipboard()
-    if (res.error) {
-      this.deps.onNotify?.('MarkVault 贴图提示', res.error)
-    }
-  }
-
-  syncExternalShortcuts(patch: {
-    capturePinShortcut?: string
-    clipboardPinShortcut?: string
-    capturePinShortcutOk?: boolean
-    clipboardPinShortcutOk?: boolean
-  }): void {
-    let diskChanged = false
-    let statusChanged = false
-    if (
-      typeof patch.capturePinShortcut === 'string' &&
-      patch.capturePinShortcut.trim() &&
-      patch.capturePinShortcut.trim() !== this.config.capturePinShortcut
-    ) {
-      this.config.capturePinShortcut = patch.capturePinShortcut.trim()
-      diskChanged = true
-    }
-    if (
-      typeof patch.clipboardPinShortcut === 'string' &&
-      patch.clipboardPinShortcut.trim() &&
-      patch.clipboardPinShortcut.trim() !== this.config.clipboardPinShortcut
-    ) {
-      this.config.clipboardPinShortcut = patch.clipboardPinShortcut.trim()
-      diskChanged = true
-    }
-    if (
-      typeof patch.capturePinShortcutOk === 'boolean' &&
-      patch.capturePinShortcutOk !== this.capturePinShortcutOk
-    ) {
-      this.capturePinShortcutOk = patch.capturePinShortcutOk
-      statusChanged = true
-    }
-    if (
-      typeof patch.clipboardPinShortcutOk === 'boolean' &&
-      patch.clipboardPinShortcutOk !== this.clipboardPinShortcutOk
-    ) {
-      this.clipboardPinShortcutOk = patch.clipboardPinShortcutOk
-      statusChanged = true
-    }
-    if (diskChanged) {
+  syncCaptureShortcut(accelerator: string, registered: boolean): void {
+    const shortcutChanged = accelerator !== this.config.capturePinShortcut
+    if (!shortcutChanged && registered === this.capturePinShortcutOk) return
+    if (shortcutChanged) {
+      this.config.capturePinShortcut = accelerator
       this.writeConfig()
     }
-    if (diskChanged || statusChanged) {
-      this.broadcastState()
-    }
+    this.capturePinShortcutOk = registered
+    this.broadcastState()
   }
 
   registerShortcuts(): void {
@@ -672,18 +618,6 @@ export class ScreenshotService {
         this.capturePinShortcutOk = false
       }
     }
-    if (this.config.clipboardPinShortcut) {
-      try {
-        this.clipboardPinShortcutOk = globalShortcut.register(this.config.clipboardPinShortcut, () => {
-          void this.triggerGlobalPinClipboard()
-        })
-        if (this.clipboardPinShortcutOk) {
-          this.registeredClipboardShortcut = this.config.clipboardPinShortcut
-        }
-      } catch {
-        this.clipboardPinShortcutOk = false
-      }
-    }
   }
 
   unregisterShortcuts(): void {
@@ -696,54 +630,28 @@ export class ScreenshotService {
       }
       this.registeredCaptureShortcut = null
     }
-    if (this.registeredClipboardShortcut) {
-      try {
-        globalShortcut.unregister(this.registeredClipboardShortcut)
-      } catch {
-        // ignore
-      }
-      this.registeredClipboardShortcut = null
-    }
     this.capturePinShortcutOk = false
-    this.clipboardPinShortcutOk = false
   }
 
   updateConfig(patch: Partial<PersistedScreenshotConfig>): ScreenshotState {
-    const shortcutPatch: { capturePinShortcut?: string; clipboardPinShortcut?: string } = {}
-    let shortcutsChanged = false
+    const accelerator = typeof patch.capturePinShortcut === 'string' ? patch.capturePinShortcut.trim() : ''
+    const shortcutChanged = accelerator !== '' && accelerator !== this.config.capturePinShortcut
+    if (shortcutChanged) {
+      if (this.deps.manageGlobalShortcuts === false && this.deps.onShortcutConfigChanged) {
+        // 由全局管理器校验组合键，并同步规范化后的按键与注册状态。
+        this.deps.onShortcutConfigChanged(accelerator)
+      } else {
+        this.config.capturePinShortcut = accelerator
+      }
+    }
     if (typeof patch.hideMainWindow === 'boolean') {
       this.config.hideMainWindow = patch.hideMainWindow
     }
     if (typeof patch.keepInTrayOnClose === 'boolean') {
       this.config.keepInTrayOnClose = patch.keepInTrayOnClose
     }
-    if (typeof patch.capturePinShortcut === 'string') {
-      const next = patch.capturePinShortcut.trim()
-      if (next && next !== this.config.capturePinShortcut) {
-        shortcutPatch.capturePinShortcut = next
-        shortcutsChanged = true
-      }
-    }
-    if (typeof patch.clipboardPinShortcut === 'string') {
-      const next = patch.clipboardPinShortcut.trim()
-      if (next && next !== this.config.clipboardPinShortcut) {
-        shortcutPatch.clipboardPinShortcut = next
-        shortcutsChanged = true
-      }
-    }
-    if (shortcutsChanged && this.deps.manageGlobalShortcuts === false && this.deps.onShortcutConfigChanged) {
-      // Delegate shortcut validation & registration first so invalid/conflicting combos throw before mutating
-      this.deps.onShortcutConfigChanged(shortcutPatch)
-      if (shortcutPatch.capturePinShortcut) this.config.capturePinShortcut = shortcutPatch.capturePinShortcut
-      if (shortcutPatch.clipboardPinShortcut) this.config.clipboardPinShortcut = shortcutPatch.clipboardPinShortcut
-      this.writeConfig()
-      this.broadcastState()
-      return this.getState()
-    }
-    if (shortcutPatch.capturePinShortcut) this.config.capturePinShortcut = shortcutPatch.capturePinShortcut
-    if (shortcutPatch.clipboardPinShortcut) this.config.clipboardPinShortcut = shortcutPatch.clipboardPinShortcut
     this.writeConfig()
-    if (shortcutsChanged) {
+    if (shortcutChanged) {
       this.registerShortcuts()
     }
     this.broadcastState()
@@ -1896,18 +1804,6 @@ export class ScreenshotService {
     } catch {
       return { error: '剪贴板中暂无图片（可先复制任意截图或图片）' }
     }
-  }
-
-  async pinFromClipboard(): Promise<ScreenshotCaptureResult & { pinId?: string }> {
-    const res = await this.captureFromClipboard()
-    if (res.error || !res.dataUrl) return res
-    const pinned = this.pinImage({
-      dataUrl: res.dataUrl,
-      width: res.width,
-      height: res.height,
-      skipHistory: true
-    })
-    return { ...res, pinId: pinned?.id }
   }
 
   pinImage(input: {
