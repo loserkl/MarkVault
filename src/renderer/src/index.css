@@ -152,7 +152,7 @@
 /* CodeMirror 6 Apple Studio Theme */
 .cm-editor {
   height: 100%;
-  font-size: var(--mv-font-size, 15px);
+  font-size: calc(var(--mv-font-size, 15px) * var(--mv-doc-zoom, 1));
   line-height: 1.8;
   outline: none !important;
   background: transparent !important;

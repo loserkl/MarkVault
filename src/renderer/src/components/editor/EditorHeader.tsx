@@ -1,6 +1,7 @@
 // 工具栏鼠标按下时保留编辑器选区，格式化命令才能作用于原文字。
 import { EDITOR_GUIDES } from '../../data/pageGuides'
 import { PageGuide } from '../../ui/PageGuide'
+import { ContentZoomControls } from '../ContentZoomControls'
 import { NoteMenuItems } from '../NoteMenu'
 import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
@@ -13,6 +14,8 @@ import {
   Share,
   MoreHorizontal,
   Copy,
+  ArrowUpToLine,
+  ArrowDownToLine,
   FileText,
   FileType2,
   Printer,
@@ -61,6 +64,7 @@ interface EditorHeaderProps {
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
+  docZoom: number
   typewriterMode?: boolean
   paragraphFocus?: boolean
   onToggleSidebar: () => void
@@ -74,15 +78,18 @@ interface EditorHeaderProps {
   onInstallPluginFromFile?: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
+  onDocZoomChange: (zoom: number) => void
   onToggleTypewriter?: () => void
   onToggleParagraphFocus?: () => void
   onPolishTypography?: () => void
+  onCopyMarkdown: () => void
   onCopyRichText: (theme?: PublishTheme) => void
   onExportNote: (format: 'md' | 'md_zip' | 'docx' | 'html' | 'pdf' | 'txt' | 'csv') => void
   onExportVaultZip: () => void
   onExportSqliteBackup: () => void
   onOpenHistory: () => void
   onOpenFind: () => void
+  onJumpToEdge: (edge: 'start' | 'end') => void
   onTogglePin: () => void
   onToggleFavorite: () => void
   lockSessionUnlocked?: boolean
@@ -109,6 +116,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   backlinksCount,
   fontStyle,
   fontSize,
+  docZoom,
   typewriterMode = false,
   paragraphFocus = false,
   onToggleSidebar,
@@ -122,15 +130,18 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onInstallPluginFromFile,
   onFontStyleChange,
   onFontSizeChange,
+  onDocZoomChange,
   onToggleTypewriter,
   onToggleParagraphFocus,
   onPolishTypography,
+  onCopyMarkdown,
   onCopyRichText,
   onExportNote,
   onExportVaultZip,
   onExportSqliteBackup,
   onOpenHistory,
   onOpenFind,
+  onJumpToEdge,
   onTogglePin,
   onToggleFavorite,
   lockSessionUnlocked = false,
@@ -248,6 +259,8 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             <Lock className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>
         ) : null)}
+      </div>
+      <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-primary-actions">
         <IconButton
           ref={shareBtnRef}
           label="导出与分享"
@@ -268,6 +281,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         >
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
+        <ContentZoomControls label="笔记内容缩放" value={docZoom} onChange={onDocZoomChange} />
       </div>
 
       {/* Portal: Share & Export Menu */}
@@ -278,7 +292,12 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         widthClass="w-60"
         onClose={() => setOpenMenu(null)}
       >
-        <MenuSection title="一键富文本复制" />
+        <MenuSection title="复制笔记" />
+        <MenuItem
+          icon={<FileCode2 className="w-4 h-4" strokeWidth={1.75} />}
+          label="复制 Markdown 正文"
+          onSelect={onCopyMarkdown}
+        />
         <MenuItem
           icon={<Copy className="w-4 h-4" strokeWidth={1.75} />}
           label="复制为富文本（Apple 极简）"
@@ -428,6 +447,16 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             onSelect={onOpenFind}
           />
         )}
+        <MenuItem
+          icon={<ArrowUpToLine className="w-4 h-4" strokeWidth={1.75} />}
+          label="跳到笔记开头"
+          onSelect={() => onJumpToEdge('start')}
+        />
+        <MenuItem
+          icon={<ArrowDownToLine className="w-4 h-4" strokeWidth={1.75} />}
+          label="跳到笔记末尾"
+          onSelect={() => onJumpToEdge('end')}
+        />
         <MenuItem
           icon={
             sidebarCollapsed ? (

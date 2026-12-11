@@ -500,7 +500,8 @@
 
 .mv-editor-mode,
 .mv-toolbar-actions,
-.mv-editor-inspection-actions {
+.mv-editor-inspection-actions,
+.mv-editor-primary-actions {
   display: flex;
   align-items: center;
   gap: 4px;
@@ -519,6 +520,21 @@
 
 .mv-toolbar-actions {
   margin-inline-start: auto;
+}
+
+.mv-content-zoom {
+  display: flex;
+  align-items: center;
+  flex: none;
+  padding: 1px;
+  border: 1px solid var(--mv-separator);
+  border-radius: var(--mv-radius-md);
+  background: var(--mv-bg-subtle);
+}
+
+.mv-content-zoom-value {
+  min-width: 38px;
+  font-variant-numeric: tabular-nums;
 }
 
 .mv-toolbar .mv-editor-action {
@@ -544,6 +560,11 @@
 
 .mv-document-center {
   container: document / inline-size;
+}
+
+/* Keep the document column and its scroll container stable while scaling the content. */
+.mv-document-center .mv-document-content :is(.mv-rich-prosemirror, .markdown-preview) {
+  zoom: var(--mv-doc-zoom, 1);
 }
 
 .mv-format-row {
@@ -663,16 +684,31 @@
   }
 }
 
+@container editor (max-width: 560px) {
+  .mv-toolbar-actions {
+    min-width: 0;
+    flex-shrink: 1;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .mv-toolbar-actions,
+  .mv-editor-inspection-actions,
+  .mv-editor-primary-actions {
+    gap: 2px;
+  }
+}
+
 /* Crisp full-button hover/active states on toolbar & format bar (preserves :focus-visible outline!) */
-:where(.mv-toolbar-actions, .mv-format-bar) button:not([data-active='true']):enabled:hover {
+:where(.mv-toolbar-actions, .mv-editor-primary-actions, .mv-format-bar) button:not([data-active='true']):enabled:hover {
   background-color: var(--mv-bg-subtle-hover);
 }
 
-:where(.mv-toolbar-actions, .mv-format-bar) button[data-active='true'] {
+:where(.mv-toolbar-actions, .mv-editor-primary-actions, .mv-format-bar) button[data-active='true'] {
   background-color: color-mix(in srgb, var(--mv-fill-accent) 16%, transparent);
 }
 
-:where(.mv-toolbar-actions, .mv-format-bar) button[data-active='true']:enabled:hover {
+:where(.mv-toolbar-actions, .mv-editor-primary-actions, .mv-format-bar) button[data-active='true']:enabled:hover {
   background-color: color-mix(in srgb, var(--mv-fill-accent) 22%, transparent);
 }
 
@@ -947,7 +983,7 @@
 .mv-document-title {
   min-height: 1.25em;
   color: var(--mv-text-primary);
-  font-size: 28px;
+  font-size: calc(28px * var(--mv-doc-zoom, 1));
   font-weight: 700;
   line-height: 1.25;
   letter-spacing: -0.015em;
@@ -957,7 +993,7 @@
 
 @container document (max-width: 520px) {
   .mv-document-title {
-    font-size: 24px;
+    font-size: calc(24px * var(--mv-doc-zoom, 1));
   }
 }
 
@@ -1104,7 +1140,7 @@ textarea.mv-document-title {
 }
 
 @media (forced-colors: active) {
-  :where(.mv-toolbar-actions, .mv-format-bar) button[data-active='true'] {
+  :where(.mv-toolbar-actions, .mv-editor-primary-actions, .mv-format-bar) button[data-active='true'] {
     border: 1px solid Highlight;
   }
 
@@ -1446,7 +1482,6 @@ textarea.mv-document-title {
   .mv-editor-footer-actions { gap: 4px; }
 }
 @container editor (max-width: 460px) {
-  .mv-toolbar { overflow-x: auto; }
   .mv-editor-footer { padding-inline: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -369,7 +369,6 @@ interface StandalonePluginWindowEntry {
   launchPageReady: boolean
   revealRevision: number
   contentPainted: boolean
-  hasPaintedContent: boolean
   revealed: boolean
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
   idleDestroyTimer: ReturnType<typeof setTimeout> | null
@@ -705,13 +704,15 @@ function showStandalonePluginWindowOnActiveSpace(
     }
   }
 
+  const focusedWindow = BrowserWindow.getFocusedWindow()
   const needsSpacePlacement = process.platform === 'darwin' && (
     entry.openedFromBackground ||
     app.isHidden() ||
-    Boolean(BrowserWindow.getFocusedWindow()?.isFullScreen())
+    !focusedWindow ||
+    focusedWindow.isFullScreen()
   )
   if (process.platform === 'darwin') {
-    const externalAppWasForeground = !BrowserWindow.getFocusedWindow()
+    const externalAppWasForeground = !focusedWindow
     // Whenever a standalone plugin is opened while mainWindow is in the background
     // (either NSApp hidden or mainWindow sitting behind other apps/Spaces), hide mainWindow
     // BEFORE activating NSApp so macOS NEVER drags mainWindow to the front or jumps Spaces.
@@ -770,8 +771,8 @@ function revealStandalonePluginWindowIfReady(entry: StandalonePluginWindowEntry)
     return
   }
   if (!entry.contentPainted) {
-    if (entry.launchPageReady && !entry.hasPaintedContent && !entry.revealFallbackTimer) {
-      // Give the tool time to paint before showing the HTML launch screen.
+    if (entry.launchPageReady && !entry.revealFallbackTimer) {
+      // A missed paint notification must not leave a cached window hidden indefinitely.
       entry.revealFallbackTimer = setTimeout(() => {
         entry.revealFallbackTimer = null
         if (entry.hidden || entry.revealed || entry.win.isDestroyed()) return
@@ -1169,7 +1170,6 @@ function createStandalonePluginEntry(
     launchPageReady: false,
     revealRevision: 0,
     contentPainted: false,
-    hasPaintedContent: false,
     revealed: false,
     revealFallbackTimer: null,
     idleDestroyTimer: null
@@ -1273,7 +1273,6 @@ function createStandalonePluginEntry(
         entry.standbyMounted = false
         entry.launchPageReady = false
         entry.contentPainted = false
-        entry.hasPaintedContent = false
       }
     }
   })
@@ -5451,7 +5450,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       !isAppRenderer(e) || (entry.hidden && !entry.prewarming)
     ) return
     entry.contentPainted = true
-    entry.hasPaintedContent = true
     entry.prewarming = false
     if (entry.hidden) {
       entry.win.webContents.setBackgroundThrottling(true)

@@ -12,6 +12,7 @@ let spotRafId: number | null = null
 let cachedCard: HTMLElement | null = null
 let cachedLeft = 0
 let cachedTop = 0
+let cachedZoom = 1
 let cachedAt = 0
 let suppressUntil = 0
 let scrollGuardsAttached = false
@@ -98,10 +99,11 @@ function flushSpotlight(): void {
     cachedCard = card
     cachedLeft = rect.left
     cachedTop = rect.top
+    cachedZoom = card.currentCSSZoom || 1
     cachedAt = now
   }
-  const x = Math.round(pendingX - cachedLeft)
-  const y = Math.round(pendingY - cachedTop)
+  const x = Math.round((pendingX - cachedLeft) / cachedZoom)
+  const y = Math.round((pendingY - cachedTop) / cachedZoom)
   card.style.setProperty('--mv-spot-x', `${x}px`)
   card.style.setProperty('--mv-spot-y', `${y}px`)
 }

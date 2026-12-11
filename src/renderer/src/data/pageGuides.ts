@@ -23,6 +23,7 @@ export const WORKSPACE_GUIDES = {
     ['保存到本地', '选择本地文件夹，再点击「拉取并恢复」。', '[data-guide-target="vault-destination"]']),
   home: guide('home', '首页',
     ['插件工作台', '搜索插件或按分类查找，点击卡片打开。', '[aria-label="搜索插件"]'],
+    ['内容缩放', '用右上角的减号和加号调整首页内容大小。点击百分比恢复原大小。', '[aria-label="首页内容缩放"]'],
     ['排列插件', '拖动插件卡片调整顺序。右键可以移动、固定或停用插件。', ['.mv-home-plugin-card[data-plugin-id]', '[aria-label="搜索插件"]']],
     ['快捷键', '点「快捷键」查看搜索、新建笔记和全局呼出工具的按键。', '[data-guide-target="home-shortcuts"]'],
     ['今日概览', '展开今日概览，查看待办、定时提醒和写作统计。', '[data-guide-target="home-overview"]'],
@@ -40,6 +41,7 @@ export const WORKSPACE_GUIDES = {
 export const EDITOR_GUIDES = {
   edit: guide('editor.edit', '写作模式',
     ['正文与排版', '直接编辑标题和正文。选中文字使用格式气泡，按 / 插入标题、清单、表格等块。', ['.mv-format-bar', '[aria-label="笔记标题"]']],
+    ['内容缩放', '用右上角的减号和加号调整笔记大小。点击百分比恢复原大小。', '[aria-label="笔记内容缩放"]'],
     ['图片与资料', '粘贴图片、编辑表格、插入代码块。输入 [[ 关联其他笔记。', ['.mv-format-bar', '.mv-rich-prosemirror']],
     ['检查与查找', '右上角开启检查器查看大纲、链接和信息，更多操作中可查找正文、浏览历史。', '[aria-label="检查器"]'],
     ['保存与分享', '写作时自动保存。通过顶部「导出」复制富文本或导出 Markdown、Word、PDF 等。', '[aria-label="导出与分享"]']),

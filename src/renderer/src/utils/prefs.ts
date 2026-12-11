@@ -3,6 +3,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 export const ACCENTS = ['ice', 'indigo', 'ocean', 'forest', 'amber', 'rose', 'graphite'] as const
 export const DENSITIES = ['comfortable', 'standard', 'compact'] as const
 export const DOC_WIDTHS = ['narrow', 'standard', 'wide', 'full'] as const
+export const CONTENT_ZOOM = { min: 70, max: 160, step: 10, normal: 100 } as const
 export const INSPECTOR_TABS = ['outline', 'links', 'info', 'ai'] as const
 
 const choices = <T extends string>(values: readonly T[], fallback: T) =>
@@ -27,6 +28,8 @@ const readers = {
   accent: choices(ACCENTS, 'ice'),
   density: choices(DENSITIES, 'standard'),
   docWidth: choices(DOC_WIDTHS, 'standard'),
+  docZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
+  homeZoom: number(CONTENT_ZOOM.min, CONTENT_ZOOM.max, CONTENT_ZOOM.normal),
   lineHeight: choices(['1.6', '1.75', '1.9'] as const, '1.75'),
   paraSpacing: choices(['compact', 'standard', 'loose'] as const, 'standard'),
   nickname: text,

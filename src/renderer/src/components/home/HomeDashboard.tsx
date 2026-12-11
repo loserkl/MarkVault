@@ -34,11 +34,12 @@ import { Button, Checkbox, IconButton, Kbd, LazyPresence, MenuItem, PortalMenu, 
 import { BootSplashReady } from '../../utils/bootSplash'
 import { shortcut } from '../../data/shortcuts'
 import type { NavSelection } from '../../hooks/useVault'
-import { usePref } from '../../utils/prefs'
+import { CONTENT_ZOOM, usePref } from '../../utils/prefs'
 import { greetingFor } from '../../utils/greeting'
 import { formatRelativeTime } from '../../utils/format'
 import { resolveTagColor } from '../../utils/tagColor'
 import { handleSpotlightPointerMove } from '../../utils/spotlight'
+import { ContentZoomControls } from '../ContentZoomControls'
 import { NoteMenuItems, type NoteMenuContext } from '../NoteMenu'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { Heatmap } from './Heatmap'
@@ -238,6 +239,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 }: HomeDashboardProps) {
   const toast = useToast()
   const [nickname] = usePref('nickname')
+  const [homeZoom, setHomeZoom] = usePref('homeZoom')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
   const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
@@ -579,6 +581,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           <PageGuide guide={WORKSPACE_GUIDES.home} active={active && (Boolean(data) || failed)} />
           {statusControls}
           <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
+          <ContentZoomControls label="首页内容缩放" value={homeZoom} onChange={setHomeZoom} />
         </div>
       </div>
 
@@ -594,7 +597,7 @@ export const HomeDashboard = memo(function HomeDashboard({
         }}
         className="mv-home-scroll min-h-0 flex-1 overflow-y-auto mv-thin-scroll"
       >
-        <div className="mv-home-content">
+        <div className="mv-home-content" style={{ ['--mv-home-zoom' as string]: homeZoom / CONTENT_ZOOM.normal }}>
           <header className="mv-home-header">
             <div className="mv-home-header-main">
               <div className="mv-home-greeting-col">

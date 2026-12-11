@@ -27,7 +27,7 @@ import type {
   PublishTheme,
   Tag
 } from '@shared/types'
-import { usePref } from '../utils/prefs'
+import { CONTENT_ZOOM, usePref } from '../utils/prefs'
 import { BootSplashReady } from '../utils/bootSplash'
 import { polishMarkdownTypography } from '@shared/textPolish'
 import { buildFolderHierarchy } from '../utils/folders'
@@ -407,6 +407,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }>({ noteId: '', items: [] })
   const [fontStyle, setFontStyle] = usePref('fontStyle')
   const [fontSize, setFontSize] = usePref('fontSize')
+  const [docZoom, setDocZoom] = usePref('docZoom')
   const [typewriterMode, setTypewriterMode] = usePref('typewriterMode')
   const [paragraphFocus, setParagraphFocus] = usePref('paragraphFocus')
 
@@ -444,6 +445,34 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [viewMode, captureCurrentScrollRatio, onViewModeChange]
   )
 
+  const handleDocZoomChange = useCallback((nextZoom: number) => {
+    if (nextZoom === docZoom) return
+    captureCurrentScrollRatio()
+    setDocZoom(nextZoom)
+  }, [captureCurrentScrollRatio, docZoom, setDocZoom])
+
+  const setContentScrollRatio = useCallback((ratio: number): boolean => {
+    if (viewMode === 'edit') {
+      if (!richRef.current) return false
+      richRef.current.setScrollRatio(ratio)
+      return true
+    }
+    if (viewMode === 'split') {
+      if (!splitRef.current) return false
+      splitRef.current.setScrollRatio(ratio)
+    }
+    if (previewPaneRef.current) {
+      previewPaneRef.current.setScrollRatio(ratio)
+      return true
+    }
+    const preview = previewRef.current
+    if (preview) {
+      preview.scrollTop = Math.round(Math.max(0, preview.scrollHeight - preview.clientHeight) * ratio)
+      return true
+    }
+    return viewMode === 'split'
+  }, [viewMode])
+
   useLayoutEffect(() => {
     const modeChanged = prevViewModeRef.current !== viewMode
     prevViewModeRef.current = viewMode
@@ -464,49 +493,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
     const apply = () => {
       tries++
-      if (viewMode === 'edit' && richRef.current) {
-        if (!scrollApplied && ratio !== null) {
-          richRef.current.setScrollRatio(ratio)
-          pendingScrollRatioRef.current = null
-          scrollApplied = true
-        }
-        if (!focusApplied) {
-          richRef.current.focus()
-          focusApplied = true
-        }
-      } else if (viewMode === 'split' && splitRef.current) {
-        if (!scrollApplied && ratio !== null) {
-          splitRef.current.setScrollRatio(ratio)
-          if (previewPaneRef.current) {
-            previewPaneRef.current.setScrollRatio(ratio)
-          } else if (previewRef.current) {
-            const el = previewRef.current
-            const max = el.scrollHeight - el.clientHeight
-            if (max > 0) el.scrollTop = Math.round(max * ratio)
-          }
-          pendingScrollRatioRef.current = null
-          scrollApplied = true
-        }
-        if (!focusApplied) {
-          splitRef.current.focus()
-          focusApplied = true
-        }
-      } else if (viewMode === 'preview' && (previewPaneRef.current || previewRef.current)) {
-        if (!scrollApplied && ratio !== null) {
-          if (previewPaneRef.current) {
-            previewPaneRef.current.setScrollRatio(ratio)
-            pendingScrollRatioRef.current = null
-            scrollApplied = true
-          } else if (previewRef.current) {
-            const el = previewRef.current
-            const max = el.scrollHeight - el.clientHeight
-            if (max > 0) {
-              el.scrollTop = Math.round(max * ratio)
-              pendingScrollRatioRef.current = null
-              scrollApplied = true
-            }
-          }
-        }
+      if (!scrollApplied && ratio !== null && setContentScrollRatio(ratio)) {
+        pendingScrollRatioRef.current = null
+        scrollApplied = true
+      }
+      const editor = viewMode === 'edit' ? richRef.current : splitRef.current
+      if (!focusApplied && editor) {
+        editor.focus()
+        focusApplied = true
       }
 
       if (scrollApplied && focusApplied) return
@@ -527,7 +521,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       cancelAnimationFrame(raf)
       window.clearTimeout(timer)
     }
-  }, [viewMode, note?.id, note?.isDeleted, titleFocusTrigger])
+  }, [viewMode, note?.id, note?.isDeleted, titleFocusTrigger, docZoom, setContentScrollRatio])
 
   const selectionPlugins = useMemo<SelectionPluginOption[]>(() => {
     const enabled = plugins.filter(
@@ -912,14 +906,29 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     [note, viewMode, onChangeContent, onOpenWikiLink, onToast]
   )
 
+  const getLiveMarkdown = () => {
+    commitFocusedNodeViewDraft()
+    const editor = viewMode === 'edit' ? richRef.current : viewMode === 'split' ? splitRef.current : null
+    return editor?.getMarkdown() ?? note?.contentMd ?? ''
+  }
+
+  const handleCopyMarkdown = async () => {
+    try {
+      const markdown = getLiveMarkdown()
+      if (!markdown.trim()) {
+        onToast('当前笔记还没有正文', 'info')
+        return
+      }
+      await navigator.clipboard.writeText(markdown)
+      onToast('已复制 Markdown 正文', 'success')
+    } catch {
+      onToast('复制 Markdown 正文失败，请重试', 'error')
+    }
+  }
+
   const handleCopyRichText = async (theme: PublishTheme = 'apple') => {
     if (!note) return
-    commitFocusedNodeViewDraft()
-    const liveMd = isRichMode && richRef.current
-      ? richRef.current.getMarkdown()
-      : viewMode === 'split' && splitRef.current
-        ? splitRef.current.getMarkdown()
-        : note.contentMd
+    const liveMd = getLiveMarkdown()
     const [{ renderMarkdownWithToc }, { getLoadedKatex, loadKatex }] = await Promise.all([
       import('../utils/markdown'),
       import('../utils/katexLoader')
@@ -940,13 +949,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
 
   const handlePolishTypography = () => {
     if (!note || note.isDeleted) return
-    commitFocusedNodeViewDraft()
-    const liveMd =
-      isRichMode && richRef.current
-        ? richRef.current.getMarkdown()
-        : viewMode === 'split' && splitRef.current
-          ? splitRef.current.getMarkdown()
-          : note.contentMd
+    const liveMd = getLiveMarkdown()
     const res = polishMarkdownTypography(liveMd)
     if (res.changeCount === 0 || res.content === liveMd) {
       onToast('当前文档排版已很整洁，无需调整', 'info')
@@ -1618,6 +1621,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         backlinksCount={backlinks.length}
         fontStyle={fontStyle}
         fontSize={fontSize}
+        docZoom={docZoom}
         typewriterMode={typewriterMode}
         paragraphFocus={paragraphFocus}
         onToggleSidebar={onToggleSidebar}
@@ -1631,6 +1635,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onInstallPluginFromFile={onInstallPluginFromFile}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
+        onDocZoomChange={handleDocZoomChange}
         onToggleTypewriter={() => {
           setTypewriterMode((v) => {
             const next = !v
@@ -1646,6 +1651,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           })
         }}
         onPolishTypography={handlePolishTypography}
+        onCopyMarkdown={() => void handleCopyMarkdown()}
         onCopyRichText={(theme) => void handleCopyRichText(theme)}
         onExportNote={onExportNote}
         onExportVaultZip={onExportVaultZip}
@@ -1655,6 +1661,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           if (isRichMode) richRef.current?.openFind()
           else splitRef.current?.openFind()
         }}
+        onJumpToEdge={(edge) => setContentScrollRatio(edge === 'start' ? 0 : 1)}
         onTogglePin={() => onTogglePin(note)}
         onToggleFavorite={() => onToggleFavorite(note)}
         lockSessionUnlocked={Boolean(lockStatus?.sessionUnlocked)}
@@ -1675,6 +1682,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         <div
           className="mv-document-center relative flex-1 min-w-0 h-full flex flex-col overflow-hidden"
           data-has-format-bar={Boolean(formatBar)}
+          style={{ ['--mv-doc-zoom' as string]: docZoom / CONTENT_ZOOM.normal }}
         >
           {note.isDeleted && (
             <div className="px-6 py-2 bg-danger-soft border-b border-separator flex items-center justify-between gap-3 text-footnote text-danger mv-slide-down">

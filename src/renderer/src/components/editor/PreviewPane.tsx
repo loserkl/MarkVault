@@ -454,11 +454,13 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
             }
           />
         ) : (
-          <article
-            key={note.id}
-            className={`markdown-preview mv-document-content ${isSplit ? '' : 'mv-document-column'}`}
-            dangerouslySetInnerHTML={{ __html: previewResult.html }}
-          />
+          <div className={`mv-document-content ${isSplit ? '' : 'mv-document-column'}`}>
+            <article
+              key={note.id}
+              className="markdown-preview"
+              dangerouslySetInnerHTML={{ __html: previewResult.html }}
+            />
+          </div>
         )}
       </div>
     )

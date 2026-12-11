@@ -27,8 +27,10 @@
 
 .mv-home-content {
   --mv-home-gap: clamp(16px, 1.5cqw, 22px);
+  container: home-content / inline-size;
+  zoom: var(--mv-home-zoom, 1);
   width: 100%;
-  max-width: 1380px;
+  max-width: calc(1380px / var(--mv-home-zoom, 1));
   min-width: 0;
   margin-inline: auto;
   padding: clamp(16px, 2cqw, 26px) clamp(18px, 2.4cqw, 36px) 38px;
@@ -745,7 +747,7 @@
 }
 
 /* ==================== Container Query Responsiveness ==================== */
-@container home (max-width: 960px) {
+@container home-content (max-width: 960px) {
   .mv-home-studio {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -766,7 +768,7 @@
   }
 }
 
-@container home (max-width: 640px) {
+@container home-content (max-width: 640px) {
   .mv-home-notes-grid,
   .mv-home-studio[data-overview='true'] .mv-home-notes-grid,
   .mv-home-twin-grid,
