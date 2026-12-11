@@ -135,6 +135,41 @@
   color: var(--mv-text-primary);
 }
 
+[data-plugin-id][draggable='true'] {
+  cursor: grab;
+}
+
+[data-plugin-dragging='true'] {
+  cursor: grabbing;
+  opacity: 0.45;
+}
+
+[data-plugin-drop-edge]::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 2px;
+  background: var(--mv-fill-accent);
+}
+
+[data-plugin-drop-edge='left']::before,
+[data-plugin-drop-edge='right']::before {
+  inset-block: 8px;
+  width: 3px;
+}
+
+[data-plugin-drop-edge='top']::before,
+[data-plugin-drop-edge='bottom']::before {
+  inset-inline: 8px;
+  height: 3px;
+}
+
+[data-plugin-drop-edge='left']::before { left: 0; }
+[data-plugin-drop-edge='right']::before { right: 0; }
+[data-plugin-drop-edge='top']::before { top: 0; }
+[data-plugin-drop-edge='bottom']::before { bottom: 0; }
+
 /* Apple / Craft Clipboard History card */
 .mv-clip-card {
   position: relative;

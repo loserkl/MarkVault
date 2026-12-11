@@ -1,7 +1,7 @@
 import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
-import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
+import type { InstalledPluginRecord, PluginManifest, PluginMove } from '@shared/types'
 import type { PluginNoteAvailability } from '@shared/workbenchTypes'
 import {
   Button,
@@ -385,19 +385,35 @@ export const StandalonePluginHost: React.FC = () => {
 
   const handleTogglePluginEnabled = useCallback(
     async (pluginId: string, enabled: boolean) => {
-      const next = await window.api.setPluginState(pluginId, { enabled })
-      setPlugins(next)
+      try {
+        setPlugins(await window.api.setPluginState(pluginId, { enabled }))
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '无法更新插件状态', 'error')
+      }
     },
-    []
+    [showToast]
   )
 
   const handleTogglePluginPinned = useCallback(
     async (pluginId: string, isPinned: boolean) => {
-      const next = await window.api.setPluginState(pluginId, { pinned: isPinned })
-      setPlugins(next)
+      try {
+        setPlugins(await window.api.setPluginState(pluginId, { pinned: isPinned }))
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '无法更新固定状态', 'error')
+      }
     },
-    []
+    [showToast]
   )
+
+  const handleMovePlugin = useCallback(async (move: PluginMove): Promise<boolean> => {
+    try {
+      setPlugins(await window.api.movePlugin(move))
+      return true
+    } catch (error) {
+      showToast(`无法调整插件顺序：${error instanceof Error ? error.message : String(error)}`, 'error')
+      return false
+    }
+  }, [showToast])
 
   const handleInstallFromFile = useCallback(async () => {
     try {
@@ -519,6 +535,7 @@ export const StandalonePluginHost: React.FC = () => {
           onOpenPlugin={(id) => void handleSwitchPlugin(id)}
           onToggleEnabled={handleTogglePluginEnabled}
           onTogglePinned={handleTogglePluginPinned}
+          onMovePlugin={handleMovePlugin}
           onInstallFromFile={handleInstallFromFile}
           onInstallFromUrl={handleInstallFromUrl}
           onInstallManifest={handleInstallManifest}

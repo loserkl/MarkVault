@@ -46,7 +46,8 @@ import type {
   Note,
   NoteLockStatus,
   NoteSummary,
-  PluginManifest
+  PluginManifest,
+  PluginMove
 } from '@shared/types'
 import { usesDarkPalette } from '@shared/theme'
 import { UnifiedSidebar } from './components/UnifiedSidebar'
@@ -1648,6 +1649,22 @@ export default function App() {
     [toast]
   )
 
+  const handleMovePlugin = useCallback(async (move: PluginMove): Promise<boolean> => {
+    try {
+      setPlugins(await window.api.movePlugin(move))
+      return true
+    } catch (error) {
+      toast({ kind: 'error', message: `无法调整插件顺序：${error instanceof Error ? error.message : String(error)}` })
+      return false
+    }
+  }, [toast])
+
+  const pluginActions = useMemo(() => ({
+    onMovePlugin: handleMovePlugin,
+    onTogglePinned: handleTogglePluginPinned,
+    onToggleEnabled: handleTogglePluginEnabled
+  }), [handleMovePlugin, handleTogglePluginPinned, handleTogglePluginEnabled])
+
   const handleInstallPluginFromFile = useCallback(async () => {
     try {
       const res = await window.api.installPluginDialog()
@@ -3156,6 +3173,7 @@ export default function App() {
           recentVaults={appConfig.recentVaults}
           plugins={plugins}
           pluginsLoading={!pluginsLoaded}
+          pluginActions={pluginActions}
           onOpenPlugin={handleLaunchPluginFromHome}
           onOpenPluginCenter={handleOpenStandalonePluginCenter}
           onOpenGuide={handleOpenPluginGuide}
@@ -3362,6 +3380,7 @@ export default function App() {
               onOpenAi={handleOpenAiPanel}
               plugins={plugins}
               pluginsLoading={!pluginsLoaded}
+              pluginActions={pluginActions}
               onOpenPlugin={handleLaunchPluginFromHome}
               onOpenPluginCenter={handleOpenStandalonePluginCenter}
               onOpenGuide={handleOpenPluginGuide}
@@ -3646,8 +3665,7 @@ export default function App() {
               plugins={plugins}
               onClose={handleClosePluginModals}
               onOpenPlugin={(id) => handleOpenPlugin(id)}
-              onToggleEnabled={handleTogglePluginEnabled}
-              onTogglePinned={handleTogglePluginPinned}
+              {...pluginActions}
               onInstallFromFile={handleInstallPluginFromFile}
               onInstallFromUrl={handleInstallPluginFromUrl}
               onInstallManifest={handleInstallPluginManifest}

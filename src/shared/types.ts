@@ -597,6 +597,12 @@ export interface InstalledPluginRecord {
   installedAt: number
 }
 
+export interface PluginMove {
+  id: string
+  targetId: string
+  position: 'before' | 'after'
+}
+
 export interface PluginUsageSnapshot {
   openCounts: Record<string, number>
   frequentPluginIds: string[]

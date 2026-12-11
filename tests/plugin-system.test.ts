@@ -206,6 +206,76 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(store.uninstallPlugin('ext.custom-in')).toHaveLength(DEFAULT_INSTALLED_BUILTIN_IDS.length + 1)
   })
 
+  it('persists relative plugin moves without changing legacy state or prewarm priority', () => {
+    const dir = makeTempDir()
+    const [json, clipboard, sql, screenshot, toolbox] = DEFAULT_INSTALLED_BUILTIN_IDS
+    const registry = { id: 'team', name: '团队插件源', url: 'https://example.com/plugins.json', addedAt: 1 }
+    fs.mkdirSync(path.join(dir, 'plugins'))
+    fs.writeFileSync(path.join(dir, 'plugins/state.json'), JSON.stringify({
+      version: 1, states: { [clipboard]: { enabled: true, pinned: false } }, registries: [registry]
+    }))
+    const store = new PluginStore(dir)
+    expect(store.listPlugins().map(({ manifest }) => manifest.id)).toEqual(DEFAULT_INSTALLED_BUILTIN_IDS)
+
+    store.movePlugin({ id: toolbox, targetId: json, position: 'before' })
+    const expected = [toolbox, clipboard, sql, json, screenshot]
+    const moved = store.movePlugin({ id: json, targetId: sql, position: 'after' })
+    expect(moved.map(({ manifest }) => manifest.id)).toEqual(expected)
+    expect(moved.find(({ manifest }) => manifest.id === clipboard)).toMatchObject({ enabled: true, pinned: false })
+    expect(store.listRegistries()).toEqual([registry])
+    expect(store.getPluginUsage().frequentPluginIds).toEqual(DEFAULT_INSTALLED_BUILTIN_IDS)
+
+    const reloaded = new PluginStore(dir)
+    reloaded.setPluginState(json, { enabled: false })
+    expect(reloaded.listPlugins().map(({ manifest }) => manifest.id)).toEqual(expected)
+    expect(new PluginStore(dir).setPluginState(json, { enabled: true }).map(({ manifest }) => manifest.id)).toEqual(expected)
+  })
+
+  it('ignores stale order entries and appends newly installed and reinstalled plugins', () => {
+    const dir = makeTempDir()
+    const [json, , sql] = DEFAULT_INSTALLED_BUILTIN_IDS
+    const external = { id: 'ext.order-test', name: '排序测试', steps: [{ op: 'trimLines' }] }
+    const optionalId = 'builtin.api-client'
+    const store = new PluginStore(dir)
+    store.installManifest({ id: optionalId })
+    store.installManifest(external)
+
+    const statePath = path.join(dir, 'plugins/state.json')
+    const state = JSON.parse(fs.readFileSync(statePath, 'utf8'))
+    state.order = [external.id, 'ext.missing', optionalId, external.id, null, sql]
+    fs.writeFileSync(statePath, JSON.stringify(state))
+    const reopened = new PluginStore(dir)
+    const others = DEFAULT_INSTALLED_BUILTIN_IDS.filter((id) => id !== sql)
+    expect(reopened.listPlugins().map(({ manifest }) => manifest.id)).toEqual([external.id, optionalId, sql, ...others])
+
+    reopened.movePlugin({ id: json, targetId: external.id, position: 'before' })
+    reopened.uninstallPlugin(external.id)
+    reopened.uninstallPlugin(optionalId)
+    const kept = [json, sql, ...others.filter((id) => id !== json)]
+    expect(reopened.installManifest({ id: optionalId }).plugins.map(({ manifest }) => manifest.id)).toEqual([...kept, optionalId])
+    expect(reopened.installManifest(external).plugins.map(({ manifest }) => manifest.id)).toEqual([...kept, optionalId, external.id])
+    expect(new PluginStore(dir).listPlugins().map(({ manifest }) => manifest.id)).toEqual([...kept, optionalId, external.id])
+  })
+
+  it('preserves the previous order after failed writes and rejects stale moves', () => {
+    const dir = makeTempDir()
+    const store = new PluginStore(dir)
+    const [json, clipboard, , , toolbox] = DEFAULT_INSTALLED_BUILTIN_IDS
+    const statePath = path.join(dir, 'plugins/state.json')
+    expect(store.movePlugin({ id: json, targetId: clipboard, position: 'before' })).toEqual(store.listPlugins())
+    expect(fs.existsSync(statePath)).toBe(false)
+    expect(() => store.movePlugin({ id: toolbox, targetId: 'ext.missing', position: 'before' })).toThrow('插件列表已更新')
+
+    const tempFile = `${statePath}.tmp`
+    const move = { id: toolbox, targetId: json, position: 'before' } as const
+    fs.mkdirSync(tempFile)
+    expect(() => store.movePlugin(move)).toThrow()
+    expect(store.listPlugins().map(({ manifest }) => manifest.id)).toEqual(DEFAULT_INSTALLED_BUILTIN_IDS)
+    fs.rmdirSync(tempFile)
+    expect(store.movePlugin(move)[0].manifest.id).toBe(toolbox)
+    expect(new PluginStore(dir).listPlugins()[0].manifest.id).toBe(toolbox)
+  })
+
   it('normalizes GitHub/Gitee blob URLs and validates Boop scripts & web-tool URL safety', () => {
     expect(
       normalizeRemotePluginUrl('https://github.com/IvanMathy/Boop/blob/main/Boop/Boop/scripts/Sort.js')

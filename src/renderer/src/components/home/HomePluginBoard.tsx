@@ -5,9 +5,10 @@ import {
   Image as ImageIcon, Keyboard, Layers, Network, Palette, Pin, Puzzle, QrCode,
   ScanText, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Table2, Terminal, Wand2, Workflow, type LucideIcon
 } from 'lucide-react'
-import type { InstalledPluginRecord, PluginCategory } from '@shared/types'
+import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
 import { handleSpotlightPointerMove } from '../../utils/spotlight'
+import { usePluginCardInteractions, type PluginCardActions } from '../PluginCardInteractions'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
 
@@ -64,6 +65,8 @@ const PAGE_SIZE = 36
 interface HomePluginBoardProps {
   plugins: InstalledPluginRecord[]
   loading?: boolean
+  active?: boolean
+  pluginActions: PluginCardActions
   onOpenPlugin: (pluginId: string) => void
   onOpenPluginCenter: () => void
   onOpenGuide: () => void
@@ -71,11 +74,12 @@ interface HomePluginBoardProps {
 }
 
 export const HomePluginBoard = memo(function HomePluginBoard({
-  plugins, loading = false, onOpenPlugin, onOpenPluginCenter, onOpenGuide, onOpenShortcuts
+  plugins, loading = false, active = true, pluginActions, onOpenPlugin, onOpenPluginCenter, onOpenGuide, onOpenShortcuts
 }: HomePluginBoardProps) {
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
+  const [focusPluginId, setFocusPluginId] = useState<string | null>(null)
   const searchId = useId()
   const resultsId = useId()
   const gridRef = useRef<HTMLDivElement>(null)
@@ -174,6 +178,29 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const visiblePlugins = filtered.slice(visiblePage * PAGE_SIZE, (visiblePage + 1) * PAGE_SIZE)
   const hasResults = !loading && visiblePlugins.length > 0
   const canOpenFromSearch = hasResults && (Boolean(query.trim()) || visiblePlugins.length === 1)
+  const movePlugin = async (move: PluginMove) => {
+    const moved = await pluginActions.onMovePlugin(move)
+    if (moved) setFocusPluginId(move.id)
+    return moved
+  }
+  const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLButtonElement>({
+    ...pluginActions, plugins: filtered, active: active && hasResults,
+    canDrag: visiblePlugins.length > 1, onOpenPlugin, onMovePlugin: movePlugin
+  })
+
+  useLayoutEffect(() => {
+    if (!focusPluginId) return
+    const index = filtered.findIndex(({ manifest }) => manifest.id === focusPluginId)
+    const targetPage = Math.floor(index / PAGE_SIZE)
+    if (active && index >= 0 && targetPage !== visiblePage) {
+      setPage(targetPage)
+      return
+    }
+    if (active && index >= 0) {
+      gridRef.current?.querySelector<HTMLButtonElement>(`[data-plugin-id="${CSS.escape(focusPluginId)}"]`)?.focus()
+    }
+    setFocusPluginId(null)
+  }, [active, filtered, focusPluginId, visiblePage])
 
   const searchKeys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || !hasResults) return
@@ -218,7 +245,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </span>
         <div className="min-w-0">
           <h2 className="mv-home-plugins-title">插件工作台</h2>
-          <p className="mt-0.5 text-caption text-secondary">插件独立运行，可在插件中心启用和固定。</p>
+          <p className="mt-0.5 text-caption text-secondary">点击打开，拖动排序，右键查看更多操作。</p>
         </div>
       </div>
       <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
@@ -299,11 +326,15 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       >
         {visiblePlugins.map(({ manifest, pinned }) => {
           const Icon = icons[manifest.id]
-          return <button type="button" key={manifest.id} data-composite-row className="mv-home-plugin-card mv-spotlight-card mv-keyboard-focus group"
-            data-plugin-category={manifest.category} data-plugin-id={manifest.id}
+          return <button type="button" key={manifest.id} data-composite-row
+            className="mv-home-plugin-card mv-spotlight-card mv-keyboard-focus group"
+            {...cardProps(manifest.id)} data-plugin-category={manifest.category}
             title={manifest.name + '\n' + manifest.description}
             aria-label={`打开插件 ${manifest.name}`}
-            onClick={() => onOpenPlugin(manifest.id)}>
+            onClick={() => {
+              closeMenu()
+              onOpenPlugin(manifest.id)
+            }}>
             <span className="mv-home-plugin-icon" aria-hidden="true">
               {Icon ? <Icon size={21} strokeWidth={1.75} /> : <PluginIcon icon={manifest.icon} className="w-[21px] h-[21px]" colored={false} />}
             </span>
@@ -328,5 +359,6 @@ export const HomePluginBoard = memo(function HomePluginBoard({
       <Button size="xs" icon={<ChevronLeft size={14} />} aria-label="上一页插件" disabled={visiblePage === 0} onClick={() => setPage(visiblePage - 1)} />
       <Button size="xs" icon={<ChevronRight size={14} />} aria-label="下一页插件" disabled={visiblePage === pages - 1} onClick={() => setPage(visiblePage + 1)} />
     </div>}
+    {menu}
   </section>
 })

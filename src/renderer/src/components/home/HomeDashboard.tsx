@@ -44,6 +44,7 @@ import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { Heatmap } from './Heatmap'
 import { HomeFocusCard } from './HomeFocusCard'
 import { HomePluginBoard } from './HomePluginBoard'
+import type { PluginCardActions } from '../PluginCardInteractions'
 import './HomeDashboard.css'
 
 const ReminderEditorSheet = lazy(() =>
@@ -101,6 +102,7 @@ interface HomeDashboardProps {
   onOpenAi: () => void
   plugins?: InstalledPluginRecord[]
   pluginsLoading?: boolean
+  pluginActions: PluginCardActions
   onOpenPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onOpenGuide: () => void
@@ -227,6 +229,7 @@ export const HomeDashboard = memo(function HomeDashboard({
   onOpenAi,
   plugins = [],
   pluginsLoading = false,
+  pluginActions,
   onOpenPlugin,
   onOpenPluginCenter,
   onOpenGuide,
@@ -643,7 +646,8 @@ export const HomeDashboard = memo(function HomeDashboard({
           </header>
 
           {onOpenPlugin && onOpenPluginCenter && (
-            <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
+            <HomePluginBoard plugins={plugins} loading={pluginsLoading} active={active} pluginActions={pluginActions}
+              onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
           )}
 
           <section className="mv-home-secondary" aria-label="笔记与今日工作">

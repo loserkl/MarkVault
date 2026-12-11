@@ -39,6 +39,7 @@ import { executeTransformPlugin } from '../utils/pluginRuntime'
 import { OFFICIAL_PLUGIN_CATALOG, OPTIONAL_WORKBENCH_CATALOG } from '../utils/officialPluginCatalog'
 import { registerMemoryCache } from '../utils/cacheRegistry'
 import { handleSpotlightPointerMove } from '../utils/spotlight'
+import { usePluginCardInteractions, type PluginCardActions } from './PluginCardInteractions'
 import { PluginIcon } from './PluginIcon'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
@@ -47,14 +48,12 @@ type InstalledFilter = 'all' | 'pinned' | 'developer' | 'data' | 'text' | 'forma
 type CatalogFilter = 'all' | 'developer' | 'data' | 'text' | 'format' | 'web' | 'remote'
 type CreateMode = 'transform' | 'web-tool'
 
-interface PluginCenterModalProps {
+interface PluginCenterModalProps extends PluginCardActions {
   open: boolean
   isMac: boolean
   plugins: InstalledPluginRecord[]
   onClose: () => void
   onOpenPlugin: (pluginId: string) => void
-  onToggleEnabled: (pluginId: string, enabled: boolean) => Promise<void>
-  onTogglePinned: (pluginId: string, pinned: boolean) => Promise<void>
   onInstallFromFile: () => Promise<void>
   onInstallFromUrl: (url: string) => Promise<boolean>
   onInstallManifest: (manifest: PluginManifest) => Promise<boolean | void>
@@ -180,6 +179,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
   onOpenPlugin,
   onToggleEnabled,
   onTogglePinned,
+  onMovePlugin,
   onInstallFromFile,
   onInstallFromUrl,
   onInstallManifest,
@@ -265,6 +265,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       )
     })
   }, [plugins, installedSearch, installedFilter])
+  const { cardProps, closeMenu, menu } = usePluginCardInteractions<HTMLDivElement>({
+    plugins: filteredInstalled, active: open && tab === 'installed' && (standaloneCtx?.visible ?? true),
+    canDrag: filteredInstalled.length > 1, onOpenPlugin: openPluginFromCenter,
+    onToggleEnabled, onTogglePinned, onMovePlugin
+  })
   const registryFetchSeqRef = useRef(0)
 
   useEffect(() => {
@@ -602,7 +607,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       }}
       open={open}
       title="插件中心"
-      subtitle="管理内置工具、脚本与在线插件"
+      subtitle={tab === 'installed' ? '拖动卡片排序，右键查看更多操作' : '管理内置工具、脚本与在线插件'}
       icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable
@@ -714,8 +719,11 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
                     return (
                       <div
                         key={manifest.id}
+                        {...cardProps(manifest.id)}
+                        tabIndex={-1}
                         data-plugin-category={manifest.category}
                         onClick={() => {
+                          closeMenu()
                           if (record.enabled) {
                             openPluginFromCenter(manifest.id)
                           }
@@ -835,6 +843,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             </div>
           </>
         )}
+        {menu}
 
         {/* Tab 2: Online Plugin Market + Direct URL Install + Remote Registry Subscriptions */}
         {tab === 'catalog' && (

@@ -55,6 +55,7 @@ import type {
   PinnedScreenshotSummary,
   PinnedScreenshotUpdate,
   PluginManifest,
+  PluginMove,
   PluginRegistrySource,
   PluginUsageSnapshot,
   PublishTheme,
@@ -553,6 +554,7 @@ export const api = {
 
   // Local Plugin System
   listPlugins: (): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:list'),
+  movePlugin: (move: PluginMove): Promise<InstalledPluginRecord[]> => ipcRenderer.invoke('plugins:move', move),
   setPluginState: (
     id: string,
     patch: { enabled?: boolean; pinned?: boolean }

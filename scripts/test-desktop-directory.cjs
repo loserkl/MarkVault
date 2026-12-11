@@ -63,6 +63,10 @@ async function testDirectory(BrowserWindow) {
     for (let index = 0; index < 112; index++) {
       await window.api.createNote({ folderId: parent.id, title: `测试笔记 ${index + 1}` })
     }
+    // Exercise folder input with the introductory guides already viewed.
+    for (const id of ['home', 'library.all', 'library.tree', 'editor.empty']) {
+      localStorage.setItem(`mv:pageGuideSeen:${id}`, '1')
+    }
     return { parent: parent.id, child: child.id }
   })
   const loaded = new Promise((resolve) => page.once('did-finish-load', resolve))

@@ -57,6 +57,7 @@ import type {
   NoteUpdatePatch,
   NotificationPreferences,
   PluginManifest,
+  PluginMove,
   PluginUsageSnapshot,
   PublishTheme,
   ReminderCreateInput,
@@ -5065,6 +5066,11 @@ function registerIpcHandlers(): void {
 
   // Local & Online Plugin System (Built-in, .mvplugin.json, Boop .js scripts, Online Web Tools & Registries)
   handle('plugins:list', () => pluginStore.listPlugins())
+  handle('plugins:move', (_e, move: PluginMove) => {
+    const next = pluginStore.movePlugin(move)
+    publishPluginCatalogChange()
+    return next
+  })
   handle('plugins:get-usage', () => getPluginUsageForRenderer())
   ipcMain.on('plugins:record-workspace-open', (e, id: string) => {
     if (e.sender === mainWindow?.webContents && isAppRenderer(e) && typeof id === 'string') {

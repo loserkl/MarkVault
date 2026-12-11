@@ -14,11 +14,13 @@ import {
 import type { GitAuthType, InstalledPluginRecord } from '@shared/types'
 import { Button, Select, TextField } from '../ui'
 import { HomePluginBoard } from './home/HomePluginBoard'
+import type { PluginCardActions } from './PluginCardInteractions'
 
 interface WelcomeScreenProps {
   recentVaults: string[]
   plugins: InstalledPluginRecord[]
   pluginsLoading: boolean
+  pluginActions: PluginCardActions
   onOpenPlugin: (id: string) => void
   onOpenPluginCenter: () => void
   onOpenGuide: () => void
@@ -31,6 +33,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
   recentVaults,
   plugins,
   pluginsLoading,
+  pluginActions,
   onOpenPlugin,
   onOpenPluginCenter,
   onOpenGuide,
@@ -146,7 +149,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
 
           {mode === 'choice' && (
             <div className="mb-6">
-              <HomePluginBoard plugins={plugins} loading={pluginsLoading} onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
+              <HomePluginBoard plugins={plugins} loading={pluginsLoading} pluginActions={pluginActions}
+                onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
               <h2 className="mt-5 text-headline font-semibold text-primary">笔记仓库</h2>
             </div>
           )}

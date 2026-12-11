@@ -9,6 +9,7 @@ import type {
   PluginCompatibility,
   PluginIconName,
   PluginManifest,
+  PluginMove,
   PluginRegistrySource,
   PluginTransformStep,
   PluginUsageSnapshot,
@@ -130,6 +131,7 @@ interface PluginStateFile {
   states: Record<string, PluginStateEntry>
   registries: PluginRegistrySource[]
   installedOptionalBuiltins: string[]
+  order: string[]
 }
 
 interface StoredExternalPlugin {
@@ -473,7 +475,7 @@ export class PluginStore {
 
   private cachedStateFile: PluginStateFile | null = null
   private cachedExternals: Map<string, StoredExternalPlugin> | null = null
-  private cachedPlugins: InstalledPluginRecord[] | null = null
+  private cachedPlugins: { defaultOrder: InstalledPluginRecord[]; ordered: InstalledPluginRecord[] } | null = null
 
   private readOpenCounts(): Map<string, number> {
     try {
@@ -516,7 +518,7 @@ export class PluginStore {
   }
 
   getPluginUsage(): PluginUsageSnapshot {
-    const plugins = this.listPlugins()
+    const plugins = this.getPluginLists().defaultOrder
     const openCounts = Object.fromEntries(
       plugins.map(({ manifest }) => [manifest.id, this.openCounts.get(manifest.id) ?? 0])
     )
@@ -530,47 +532,31 @@ export class PluginStore {
   }
 
   private readStateFile(): PluginStateFile {
-    if (this.cachedStateFile) {
-      return {
-        version: 1,
-        states: { ...this.cachedStateFile.states },
-        registries: this.cachedStateFile.registries.map((r) => ({ ...r })),
-        installedOptionalBuiltins: [...this.cachedStateFile.installedOptionalBuiltins]
+    if (!this.cachedStateFile) {
+      let parsed: Partial<PluginStateFile> | undefined
+      try {
+        parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PluginStateFile>
+      } catch {
+        // Start with defaults when the state file is missing or unreadable.
       }
-    }
-    try {
-      if (!fs.existsSync(this.statePath)) {
-        const empty: PluginStateFile = { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
-        this.cachedStateFile = empty
-        return { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
-      }
-      const parsed = JSON.parse(fs.readFileSync(this.statePath, 'utf8')) as Partial<PluginStateFile>
       const installedOptionalBuiltins = Array.isArray(parsed?.installedOptionalBuiltins)
-        ? Array.from(
-            new Set(
-              parsed.installedOptionalBuiltins.filter(
-                (id): id is string => typeof id === 'string' && OPTIONAL_BUILTIN_MAP.has(id)
-              )
-            )
-          )
+        ? [...new Set(parsed.installedOptionalBuiltins.filter((id) => typeof id === 'string' && OPTIONAL_BUILTIN_MAP.has(id)))]
         : []
-      const normalized: PluginStateFile = {
+      this.cachedStateFile = {
         version: 1,
         states: parsed && typeof parsed.states === 'object' && parsed.states ? parsed.states : {},
         registries: Array.isArray(parsed?.registries) ? parsed.registries : [],
-        installedOptionalBuiltins
+        installedOptionalBuiltins,
+        order: Array.isArray(parsed?.order) ? [...new Set(parsed.order.filter((id) => typeof id === 'string'))] : []
       }
-      this.cachedStateFile = normalized
-      return {
-        version: 1,
-        states: { ...normalized.states },
-        registries: normalized.registries.map((r) => ({ ...r })),
-        installedOptionalBuiltins: [...normalized.installedOptionalBuiltins]
-      }
-    } catch {
-      const empty: PluginStateFile = { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
-      this.cachedStateFile = empty
-      return { version: 1, states: {}, registries: [], installedOptionalBuiltins: [] }
+    }
+    const state = this.cachedStateFile
+    return {
+      version: 1,
+      states: { ...state.states },
+      registries: state.registries.map((r) => ({ ...r })),
+      installedOptionalBuiltins: [...state.installedOptionalBuiltins],
+      order: [...state.order]
     }
   }
 
@@ -584,7 +570,8 @@ export class PluginStore {
       version: 1,
       states: { ...data.states },
       registries: data.registries.map((r) => ({ ...r })),
-      installedOptionalBuiltins: [...data.installedOptionalBuiltins]
+      installedOptionalBuiltins: [...data.installedOptionalBuiltins],
+      order: [...data.order]
     }
     // Only invalidate assembled list cache; keep cachedExternals intact so toggles/registries never re-read installed/*.json!
     this.cachedPlugins = null
@@ -633,10 +620,8 @@ export class PluginStore {
     return map
   }
 
-  listPlugins(): InstalledPluginRecord[] {
-    if (this.cachedPlugins) {
-      return this.cachedPlugins.map((entry) => ({ ...entry }))
-    }
+  private getPluginLists() {
+    if (this.cachedPlugins) return this.cachedPlugins
     const stateFile = this.readStateFile()
     const builtins: InstalledPluginRecord[] = CORE_BUILTIN_MANIFESTS.map((manifest) => {
       const st = stateFile.states[manifest.id]
@@ -677,8 +662,45 @@ export class PluginStore {
         }
       })
 
-    this.cachedPlugins = [...builtins, ...optionalBuiltins, ...externals]
-    return this.cachedPlugins.map((entry) => ({ ...entry }))
+    const defaultOrder = [...builtins, ...optionalBuiltins, ...externals]
+    const remaining = new Map(defaultOrder.map((entry) => [entry.manifest.id, entry]))
+    const ordered: InstalledPluginRecord[] = []
+    for (const id of stateFile.order) {
+      const entry = remaining.get(id)
+      if (!entry) continue
+      ordered.push(entry)
+      remaining.delete(id)
+    }
+    ordered.push(...remaining.values())
+    this.cachedPlugins = { defaultOrder, ordered }
+    return this.cachedPlugins
+  }
+
+  listPlugins(): InstalledPluginRecord[] {
+    return this.getPluginLists().ordered.map((entry) => ({ ...entry }))
+  }
+
+  movePlugin(move: PluginMove): InstalledPluginRecord[] {
+    if (typeof move?.id !== 'string' || typeof move.targetId !== 'string' ||
+      (move.position !== 'before' && move.position !== 'after')) {
+      throw new Error('无效的插件排序操作')
+    }
+    const { id, targetId, position } = move
+    const plugins = this.listPlugins()
+    const order = plugins.map((entry) => entry.manifest.id)
+    const from = order.indexOf(id)
+    const target = order.indexOf(targetId)
+    if (from < 0 || target < 0) throw new Error('插件列表已更新，请重试')
+
+    const insertion = target + (position === 'after' ? 1 : 0) - (from < target ? 1 : 0)
+    if (from === target || from === insertion) return plugins
+
+    order.splice(from, 1)
+    order.splice(insertion, 0, id)
+    const stateFile = this.readStateFile()
+    stateFile.order = order
+    this.writeStateFile(stateFile)
+    return this.listPlugins()
   }
 
   /** Fast O(1) check used by main-process guards (prewarm, web-tool subframe allowlist). */
@@ -902,6 +924,7 @@ export class PluginStore {
     if (OPTIONAL_BUILTIN_MAP.has(id)) {
       const stateFile = this.readStateFile()
       stateFile.installedOptionalBuiltins = stateFile.installedOptionalBuiltins.filter((item) => item !== id)
+      stateFile.order = stateFile.order.filter((item) => item !== id)
       if (stateFile.states[id]) {
         delete stateFile.states[id]
       }
@@ -915,8 +938,9 @@ export class PluginStore {
     this.cachedExternals?.delete(id)
     this.cachedPlugins = null
     const stateFile = this.readStateFile()
-    if (stateFile.states[id]) {
+    if (stateFile.states[id] || stateFile.order.includes(id)) {
       delete stateFile.states[id]
+      stateFile.order = stateFile.order.filter((item) => item !== id)
       this.writeStateFile(stateFile)
     }
     return this.listPlugins()

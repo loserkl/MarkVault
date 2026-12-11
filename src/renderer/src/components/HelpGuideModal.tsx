@@ -307,6 +307,7 @@ function PluginGuide({ plugins, isMac, onSelectTab, onOpenPlugin, onOpenPluginCe
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>按名称或关键词搜索，按 <Kbd keys="Enter" isMac={isMac} /> 打开首项，<Kbd keys="↓" isMac={isMac} /> 浏览结果，<Kbd keys="Escape" isMac={isMac} /> 清空搜索。</li>
           <li>在「插件中心」启用、安装或固定插件，固定后可从首页「已固定」分类快速找到。</li>
+          <li>在首页或插件中心拖动卡片排序，也可以右键逐项移动。顺序会自动保存。</li>
           <li>插件在独立窗口运行。部分插件支持复制或下载结果，打开仓库后也可以把结果插入笔记或另存为新笔记。</li>
         </ol>
       </GuideSection>
