@@ -166,6 +166,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   const [chosenId, setChosenId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [imgZoom100, setImgZoom100] = useState(false)
+  const [fullImages, setFullImages] = useState<Record<string, string>>({})
   const [error, setError] = useState('')
   const [settingsOpen, setSettingsOpen] = useState(false)
 
@@ -288,6 +289,58 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
   }, [visible, chosenId])
   const effectiveChosenId = selected?.id ?? null
   const selectedSmartKind = useMemo(() => (selected ? classifyItem(selected) : null), [selected])
+  const selectedImageId = viewStyle === 'split' && selected?.kind === 'image' ? selected.id : null
+  const cachedSelectedFullImage = selectedImageId ? fullImages[selectedImageId] : undefined
+  const selectedPreviewImageSrc =
+    selected?.kind === 'image' ? (fullImages[selected.id] ?? selected.value) : ''
+
+  useEffect(() => {
+    const unsubTrim = window.api.onMemoryTrim?.(() => {
+      setFullImages({})
+    })
+    return () => {
+      unsubTrim?.()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!selectedImageId || cachedSelectedFullImage) {
+      return
+    }
+    let active = true
+    void window.api
+      .getClipboardHistoryImage?.(selectedImageId)
+      .then((fullDataUrl) => {
+        if (!active || !fullDataUrl) {
+          return
+        }
+        setFullImages((prev) => {
+          if (prev[selectedImageId] === fullDataUrl) {
+            return prev
+          }
+          const nextEntries = Object.entries(prev).slice(-3)
+          nextEntries.push([selectedImageId, fullDataUrl])
+          return Object.fromEntries(nextEntries)
+        })
+      })
+      .catch(() => undefined)
+    return () => {
+      active = false
+    }
+  }, [selectedImageId, cachedSelectedFullImage])
+
+  const handleDownloadSelectedImage = useCallback(async (item: BackgroundClipboardEntry) => {
+    try {
+      const fullSrc =
+        fullImages[item.id] ??
+        (await window.api.getClipboardHistoryImage?.(item.id)) ??
+        item.value
+      const ext = fullSrc.startsWith('data:image/jpeg') ? 'jpg' : 'png'
+      downloadLocalFile(imageUrlToBlob(fullSrc), `clipboard-${item.savedAt}.${ext}`)
+    } catch (err) {
+      setError(formatWorkbenchError(err, '保存图片失败'))
+    }
+  }, [fullImages])
 
   const selectEntry = useCallback((item: BackgroundClipboardEntry | null) => {
     setChosenId(item?.id ?? null)
@@ -745,12 +798,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
               variant="secondary"
               icon={<Download className="w-3 h-3" strokeWidth={1.75} />}
               onClick={() => {
-                try {
-                  const ext = selected.value.startsWith('data:image/jpeg') ? 'jpg' : 'png'
-                  downloadLocalFile(imageUrlToBlob(selected.value), `clipboard-${selected.savedAt}.${ext}`)
-                } catch (err) {
-                  setError(formatWorkbenchError(err, '保存图片失败'))
-                }
+                void handleDownloadSelectedImage(selected)
               }}
             >
               保存图片
@@ -758,7 +806,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
           </div>
           <div className="flex-1 min-h-0 overflow-auto mv-thin-scroll p-4 bg-subtle/50 flex items-center justify-center">
             <img
-              src={selected.value}
+              src={selectedPreviewImageSrc}
               alt="剪贴板图片"
               className={imgZoom100 ? 'max-w-none rounded-md shadow-card' : 'max-w-full max-h-full object-contain rounded-md shadow-card'}
             />

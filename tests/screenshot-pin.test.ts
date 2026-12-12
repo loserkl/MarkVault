@@ -342,4 +342,27 @@ describe('screenshot annotation helpers & builtin plugin registration', () => {
     expect(shot?.manifest.shortcut).toBe('Mod+Shift+A')
     expect(() => store.uninstallPlugin('builtin.screenshot-pin')).toThrow(/内置插件不可卸载/)
   })
+
+  it('offloads screenshot history full-res frames to screenshot-blobs and serves capture-frame://history zero-copy across copy/save/pin/insert', () => {
+    const serviceSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/main/plugins/screenshotService.ts'),
+      'utf8'
+    )
+    expect(serviceSrc).toContain("'capture-frame://history/'")
+    expect(serviceSrc).toContain('screenshot-blobs')
+    expect(serviceSrc).toContain('getHistoryImageResource(')
+    expect(serviceSrc).toContain('resolveImageBuffer(')
+    expect(serviceSrc).toContain('resolveImageDataUrl(')
+
+    const mainSrc = fs.readFileSync(path.join(process.cwd(), 'src/main/index.ts'), 'utf8')
+    expect(mainSrc).toContain("url.host === 'history'")
+    expect(mainSrc).toContain('screenshotService?.getHistoryImageResource(')
+
+    const modalSrc = fs.readFileSync(
+      path.join(process.cwd(), 'src/renderer/src/components/ScreenshotPluginModal.tsx'),
+      'utf8'
+    )
+    expect(modalSrc).toContain("activeImage.dataUrl.startsWith('capture-frame://')")
+    expect(modalSrc).toContain('resolveImageSourceToDataUrl(')
+  })
 })

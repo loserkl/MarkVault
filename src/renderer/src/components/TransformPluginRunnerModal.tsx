@@ -10,7 +10,6 @@ import {
   FilePlus2,
   FileText,
   Play,
-  Replace,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -31,12 +30,10 @@ interface TransformPluginRunnerModalProps {
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   canCreateNote?: boolean
-  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
-  onReplaceSelection?: (text: string) => void
   onCreateNoteWithText?: (title: string, markdownBlock: string) => void | Promise<boolean | void>
   onExportPlugin?: (pluginId: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
@@ -63,12 +60,10 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
   plugins,
   hasActiveNote = false,
   canCreateNote,
-  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
-  onReplaceSelection,
   onCreateNoteWithText,
   onExportPlugin,
   onToast
@@ -301,11 +296,6 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       pageGuide={getPluginPageGuide(activePlugin.id, activePlugin.name, activePlugin)}
       onPrimary={() => {
         if (!execResult.ok || !execResult.output) return
-        if (canReplaceSelection && onReplaceSelection) {
-          onReplaceSelection(execResult.output)
-          onClose()
-          return
-        }
         void handleCopy()
       }}
       open={open}
@@ -393,23 +383,8 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
             >
               粘贴
             </Button>
-            {canReplaceSelection && onReplaceSelection && (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!execResult.ok || !execResult.output}
-                icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => {
-                  if (!execResult.ok || !execResult.output) return
-                  onReplaceSelection(execResult.output)
-                  onClose()
-                }}
-              >
-                替换选中
-              </Button>
-            )}
             <Button
-              variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
+              variant="primary"
               size="sm"
               data-guide-target="transform-output"
               disabled={!execResult.ok || !execResult.output}

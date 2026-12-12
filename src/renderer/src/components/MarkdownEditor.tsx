@@ -99,18 +99,9 @@ const TableBuilderModal = lazy(() =>
 
 export type { EditorViewMode }
 
-export interface EditorSelectionTarget {
-  noteId: string
-  source: 'rich' | 'split'
-  text: string
-  from: number
-  to: number
-}
-
 export interface MarkdownEditorHandle {
   insertMarkdown: (markdown: string) => boolean
-  replaceSelection: (text: string, target: EditorSelectionTarget, rawText?: boolean) => boolean
-  getSelection: () => EditorSelectionTarget | null
+  getSelectedText: () => string | null
   captureScrollRatio: () => void
 }
 
@@ -171,7 +162,7 @@ interface MarkdownEditorProps {
   onCreateNoteFromAi?: (title: string, markdown: string) => Promise<void>
   plugins?: InstalledPluginRecord[]
   onOpenPlugin?: (pluginId: string) => void
-  onOpenPluginWithSelection?: (pluginId: string, selection: EditorSelectionTarget) => void
+  onOpenPluginWithSelection?: (pluginId: string, text: string) => void
   onOpenPluginCenter?: () => void
   onInstallPluginFromFile?: () => void
   editorHandleRef?: React.MutableRefObject<MarkdownEditorHandle | null>
@@ -360,8 +351,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   const [hasCustomWidth, setHasCustomWidth] = useState(
     () => localStorage.getItem('mv:inspectorWidth') !== null
   )
-  const [dragOutlineWidth, setDragOutlineWidth] = useState<number | null>(null)
-  const outlineWidth = dragOutlineWidth ?? (inspectorTab === 'ai' && !hasCustomWidth ? 360 : storedWidth)
+  const outlineWidth = inspectorTab === 'ai' && !hasCustomWidth ? 360 : storedWidth
   const [draggingOutline, setDraggingOutline] = useState(false)
   const noteRef = useRef(note)
   noteRef.current = note
@@ -539,26 +529,12 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [plugins])
 
   const handlePluginWithSelection = useCallback(
-    (source: 'rich' | 'split', payload: SelectionPluginPayload) => {
+    ({ pluginId, text }: SelectionPluginPayload) => {
       const cur = noteRef.current
       if (!cur || cur.isDeleted) return
-      onOpenPluginWithSelection?.(payload.pluginId, {
-        noteId: cur.id,
-        source,
-        text: payload.text,
-        from: payload.from,
-        to: payload.to
-      })
+      onOpenPluginWithSelection?.(pluginId, text)
     },
     [onOpenPluginWithSelection]
-  )
-  const handleRichPluginWithSelection = useCallback(
-    (payload: SelectionPluginPayload) => handlePluginWithSelection('rich', payload),
-    [handlePluginWithSelection]
-  )
-  const handleSplitPluginWithSelection = useCallback(
-    (payload: SelectionPluginPayload) => handlePluginWithSelection('split', payload),
-    [handlePluginWithSelection]
   )
   const handleOpenWikiLinkCb = useCallback((title: string) => void onOpenWikiLink(title), [onOpenWikiLink])
   const handleEditTable = useCallback((edit: TableEditRequest) => {
@@ -583,30 +559,10 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onChangeContent(`${note.contentMd}${markdown}`)
         return true
       },
-      replaceSelection: (text, target, rawText = false) => {
-        if (!note || note.isDeleted || note.id !== target.noteId) return false
-        commitFocusedNodeViewDraft()
-        const trimmed = text.trim()
-        if (!trimmed) return false
-        if (target.source === 'rich' && isRichMode && richRef.current) {
-          return richRef.current.replaceRangeWithMarkdown(target.from, target.to, trimmed, rawText)
-        }
-        if (target.source === 'split' && viewMode === 'split' && splitRef.current) {
-          splitRef.current.insertTextAtCursor(trimmed, target.from, target.to)
-          return true
-        }
-        return false
-      },
-      getSelection: () => {
+      getSelectedText: () => {
         if (!note || note.isDeleted) return null
-        if (isRichMode && richRef.current) {
-          const sel = richRef.current.getSelection()
-          return sel ? { noteId: note.id, source: 'rich', ...sel } : null
-        }
-        if (viewMode === 'split' && splitRef.current) {
-          const sel = splitRef.current.getSelection()
-          return sel ? { noteId: note.id, source: 'split', ...sel } : null
-        }
+        if (isRichMode) return richRef.current?.getSelectedText() ?? null
+        if (viewMode === 'split') return splitRef.current?.getSelectedText() ?? null
         return null
       },
       captureScrollRatio: captureCurrentScrollRatio
@@ -617,11 +573,29 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }, [editorHandleRef, isRichMode, note, onChangeContent, viewMode, captureCurrentScrollRatio])
 
   useEffect(() => {
-    if (showAiPanel) setAiEverOpened(true)
+    if (showAiPanel) {
+      setAiEverOpened(true)
+    }
   }, [showAiPanel])
   useEffect(() => {
-    if (inspectorOpen) setOutlineEverOpened(true)
-  }, [inspectorOpen])
+    if (inspectorOpen) {
+      setOutlineEverOpened(true)
+      return
+    }
+    if (!outlineEverOpened || aiEverOpened) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setOutlineEverOpened(false)
+    }, 45_000)
+    const unsubTrim = window.api.onMemoryTrim?.(() => {
+      setOutlineEverOpened(false)
+    })
+    return () => {
+      window.clearTimeout(timer)
+      unsubTrim?.()
+    }
+  }, [inspectorOpen, outlineEverOpened, aiEverOpened])
 
   const handleRichHeadingsChange = useCallback((noteId: string, items: TocHeading[]) => {
     setRichHeadingsState({ noteId, items })
@@ -785,7 +759,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         cancelAnimationFrame(rafId)
         rafId = null
       }
-      setDragOutlineWidth(null)
       setHasCustomWidth(true)
       setOutlineWidth(pendingWidth)
       setDraggingOutline(false)
@@ -1458,7 +1431,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   ) : null
 
   const documentHeading = (
-    <div className="mv-doc-heading-stage shrink-0">
+    <div className="shrink-0">
       <div className="mv-document-column mv-document-heading" data-split={viewMode === 'split'}>
         <NoteTitleInput
           noteId={note.id}
@@ -1732,7 +1705,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
           {/* Editor Canvas */}
           <div
             onScrollCapture={handleCanvasScrollCapture}
-            className={`mv-doc-canvas flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
+            className={`flex-1 min-h-0 flex overflow-hidden ${editorFontClass}`}
             style={{ ['--mv-font-size' as string]: `${fontSize}px` }}
           >
             <Suspense fallback={<LaunchLoadingOverlay title="正在打开笔记" subtitle="" delayMs={180} compact />}>
@@ -1762,7 +1735,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAskAiWithSelection={handleRichAskAiWithSelection}
                   selectionPlugins={selectionPlugins}
                   onPluginWithSelection={
-                    onOpenPluginWithSelection ? handleRichPluginWithSelection : undefined
+                    onOpenPluginWithSelection ? handlePluginWithSelection : undefined
                   }
                   onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}
@@ -1783,7 +1756,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   onAiRecipe={handleAiRecipe}
                   onAskAiWithSelection={handleSplitAskAiWithSelection}
                   onPluginWithSelection={
-                    onOpenPluginWithSelection ? handleSplitPluginWithSelection : undefined
+                    onOpenPluginWithSelection ? handlePluginWithSelection : undefined
                   }
                   onOpenPluginCenter={onOpenPluginCenter}
                   onToast={onToast}

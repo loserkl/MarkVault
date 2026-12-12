@@ -720,7 +720,7 @@ export const StandalonePluginHost: React.FC = () => {
     <StandalonePluginContext.Provider value={ctxValue}>
       {pluginMounted && !loading && (
         <Suspense fallback={null}>
-          <div key={activeId} className="mv-plugin-stage fixed inset-0 flex flex-col bg-window">
+          <div key={activeId} className="fixed inset-0 flex flex-col bg-window">
             {renderActivePlugin()}
           </div>
           <PluginPaintedSignal ready={readyToReveal} onReady={handleWindowReady} />

@@ -94,6 +94,31 @@ const IS_MAC = typeof navigator !== 'undefined' && navigator.platform.includes('
 const MOD_LABEL = IS_MAC ? '⌘' : 'Ctrl+'
 const DEFAULT_CAPTURE_SHORTCUT = shortcut('screenshotPin')
 
+async function resolveImageSourceToDataUrl(src: string): Promise<string> {
+  if (src.startsWith('data:')) {
+    return src
+  }
+  const res = await fetch(src)
+  if (!res.ok) {
+    throw new Error('读取截图原图缓存失败')
+  }
+  const blob = await res.blob()
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+      } else {
+        reject(new Error('图片编码失败'))
+      }
+    }
+    reader.onerror = () => {
+      reject(new Error('读取图片数据失败'))
+    }
+    reader.readAsDataURL(blob)
+  })
+}
+
 const TOOL_BUTTONS: ReadonlyArray<{
   id: AnnotationTool
   label: string
@@ -302,8 +327,13 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
     }
     let cancelled = false
     const img = new Image()
+    if (activeImage.dataUrl.startsWith('capture-frame://')) {
+      img.crossOrigin = 'anonymous'
+    }
     img.onload = () => {
-      if (!cancelled) setLoadedImgEl(img)
+      if (!cancelled) {
+        setLoadedImgEl(img)
+      }
     }
     img.onerror = () => {
       if (!cancelled) {
@@ -505,8 +535,9 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
         return
       }
       try {
+        const resolvedDataUrl = await resolveImageSourceToDataUrl(dataUrl)
         const att = await window.api.saveAttachmentBuffer(
-          stripDataUrlPrefix(dataUrl),
+          stripDataUrlPrefix(resolvedDataUrl),
           `screenshot-${Date.now()}.png`,
           'image/png'
         )

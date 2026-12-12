@@ -8,7 +8,6 @@ import {
   Database,
   FilePlus2,
   FileText,
-  Replace,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -35,12 +34,10 @@ interface SqlEscapePluginModalProps {
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   canCreateNote?: boolean
-  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
-  onReplaceSelection?: (text: string) => void
   onCreateNoteWithText?: (title: string, markdownBlock: string) => void | Promise<boolean | void>
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -75,12 +72,10 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
   plugins,
   hasActiveNote = false,
   canCreateNote,
-  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
-  onReplaceSelection,
   onCreateNoteWithText,
   onToast
 }) => {
@@ -317,11 +312,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       pluginId="builtin.sql-escape"
       onPrimary={() => {
         if (!result.output) return
-        if (canReplaceSelection && onReplaceSelection) {
-          onReplaceSelection(result.output)
-          onClose()
-          return
-        }
         void copyText(result.output, '转换结果', 'main')
       }}
       open={open}
@@ -375,22 +365,8 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
               >
                 粘贴 Excel
               </Button>
-              {canReplaceSelection && onReplaceSelection && (
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!result.output}
-                  icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                  onClick={() => {
-                    onReplaceSelection(result.output)
-                    onClose()
-                  }}
-                >
-                  替换选中
-                </Button>
-              )}
               <Button
-                variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
+                variant="primary"
                 size="sm"
                 disabled={!result.output}
                 icon={

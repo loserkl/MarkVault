@@ -23,7 +23,7 @@ export interface SplitCodeEditorHandle {
   linePrefix: (prefix: string) => void
   insertCodeBlock: (lang?: string) => void
   insertTextAtCursor: (text: string, replaceFrom?: number, replaceTo?: number) => void
-  getSelection: () => { text: string; from: number; to: number } | null
+  getSelectedText: () => string | null
   getScrollRatio: () => number
   setScrollRatio: (ratio: number) => void
   jumpToLine: (lineZeroBased: number) => void
@@ -159,13 +159,13 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           })
           view.focus()
         },
-        getSelection: () => {
+        getSelectedText: () => {
           const view = viewRef.current
           if (!view) return null
           const { from, to } = view.state.selection.main
           if (from === to) return null
           const text = view.state.sliceDoc(from, to).trim()
-          return text ? { text, from, to } : null
+          return text || null
         },
         getScrollRatio: () => {
           const scroller = viewRef.current?.scrollDOM
@@ -221,7 +221,7 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
                   const text = view.state.sliceDoc(from, to).trim()
                   if (!text) return
                   setSelectionBubble(null)
-                  onPluginWithSelection({ pluginId, text, from, to })
+                  onPluginWithSelection({ pluginId, text })
                 }
               : undefined
           }

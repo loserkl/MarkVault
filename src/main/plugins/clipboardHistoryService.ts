@@ -19,12 +19,16 @@ const MAX_PERSIST_CHARS = 3_600_000
 const MAX_PERSIST_UNPINNED_IMAGES = 10
 const MAX_TEXT_CHARS = 250_000
 const MAX_IMAGE_BYTES = 2_500_000
+const THUMBNAIL_MAX_EDGE = 360
+const LEGACY_INLINE_IMAGE_MIGRATE_CHARS = 96_000
 const ACTIVE_POLL_INTERVAL_MS = 350
 const WARM_POLL_INTERVAL_MS = 700
 const IDLE_POLL_INTERVAL_MS = 1_200
+const DEEP_IDLE_IMAGE_POLL_INTERVAL_MS = 2_400
 
 const IMAGE_FILENAME_OR_URL_RE =
   /^(?:https?:\/\/\S+|file:\/\/\S+|[^\r\n]{1,240}\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|svg))$/i
+const SAFE_FINGERPRINT_RE = /^[a-f0-9]{16,128}$/i
 
 interface PersistedClipboardFile {
   version: 1
@@ -34,6 +38,7 @@ interface PersistedClipboardFile {
 
 export class ClipboardHistoryService {
   private readonly filePath: string
+  private readonly blobDir: string
   private readonly onChanged: (state: BackgroundClipboardState) => void
   private monitoring = true
   private items: BackgroundClipboardEntry[] = []
@@ -44,6 +49,7 @@ export class ClipboardHistoryService {
   private unchangedPollStreak = 0
   private lastTextSnapshot = ''
   private lastFingerprint = ''
+  private lastQuickImageSignature = ''
   private suppressFingerprints = new Set<string>()
   private suppressUntil = 0
   private saveTimer: NodeJS.Timeout | null = null
@@ -52,6 +58,7 @@ export class ClipboardHistoryService {
 
   constructor(userDataDir: string, onChanged: (state: BackgroundClipboardState) => void) {
     this.filePath = path.join(userDataDir, 'clipboard-history.json')
+    this.blobDir = path.join(userDataDir, 'clipboard-blobs')
     this.onChanged = onChanged
     this.loadFromDisk()
   }
@@ -59,7 +66,9 @@ export class ClipboardHistoryService {
   start(): void {
     this.stopped = false
     void this.seedInitialFingerprint().finally(() => {
-      if (!this.stopped && this.monitoring) this.startPolling()
+      if (!this.stopped && this.monitoring) {
+        this.startPolling()
+      }
     })
   }
 
@@ -71,6 +80,7 @@ export class ClipboardHistoryService {
       this.saveTimer = null
       this.saveToDiskSync()
     }
+    this.pruneOrphanBlobsSync()
   }
 
   getState(): BackgroundClipboardState {
@@ -78,6 +88,23 @@ export class ClipboardHistoryService {
       monitoring: this.monitoring,
       items: this.items
     }
+  }
+
+  /**
+   * Read the lossless full-resolution image dataUrl from disk blob cache on demand
+   * (e.g. for 100% zoom preview or local PNG/JPG download in Split editor mode).
+   */
+  async getFullImageDataUrl(id: string): Promise<string | null> {
+    const target = this.items.find((item) => item.id === id && item.kind === 'image')
+    if (!target) {
+      return null
+    }
+    const diskBlob = await this.readFullImageBlobAsync(target.fingerprint)
+    if (diskBlob) {
+      const mime = diskBlob.ext === 'jpg' ? 'image/jpeg' : 'image/png'
+      return `data:${mime};base64,${diskBlob.buffer.toString('base64')}`
+    }
+    return target.value
   }
 
   /** Dynamically adjust memory budget according to active MemoryPolicy (eco / balanced / performance). */
@@ -94,7 +121,7 @@ export class ClipboardHistoryService {
   }
 
   /**
-   * Reclaim in-memory unpinned base64 image buffers under memory pressure while keeping
+   * Reclaim in-memory unpinned image entries under memory pressure while keeping
    * all pinned items and text entries intact. Returns approximate freed bytes.
    */
   trimForMemoryPressure(mode: 'gentle' | 'deep'): number {
@@ -127,11 +154,15 @@ export class ClipboardHistoryService {
   }
 
   setMonitoring(enabled: boolean): BackgroundClipboardState {
-    if (this.monitoring === enabled) return this.getState()
+    if (this.monitoring === enabled) {
+      return this.getState()
+    }
     this.monitoring = enabled
     if (enabled) {
       void this.seedInitialFingerprint().finally(() => {
-        if (!this.stopped && this.monitoring) this.startPolling()
+        if (!this.stopped && this.monitoring) {
+          this.startPolling()
+        }
       })
     } else {
       this.stopPolling()
@@ -144,7 +175,9 @@ export class ClipboardHistoryService {
 
   togglePin(id: string): BackgroundClipboardState {
     const idx = this.items.findIndex((i) => i.id === id)
-    if (idx < 0) return this.getState()
+    if (idx < 0) {
+      return this.getState()
+    }
     const next = [...this.items]
     next[idx] = { ...next[idx], pinned: !next[idx].pinned }
     this.items = this.sortAndTrim(next)
@@ -155,9 +188,14 @@ export class ClipboardHistoryService {
   }
 
   deleteItem(id: string): BackgroundClipboardState {
-    const next = this.items.filter((i) => i.id !== id)
-    if (next.length === this.items.length) return this.getState()
-    this.items = next
+    const removed = this.items.find((i) => i.id === id)
+    if (!removed) {
+      return this.getState()
+    }
+    this.items = this.items.filter((i) => i.id !== id)
+    if (removed.kind === 'image') {
+      this.pruneOrphanBlobsSync()
+    }
     this.scheduleSave()
     const state = this.getState()
     this.onChanged(state)
@@ -166,6 +204,7 @@ export class ClipboardHistoryService {
 
   clearUnpinned(): BackgroundClipboardState {
     this.items = this.items.filter((i) => i.pinned)
+    this.pruneOrphanBlobsSync()
     this.scheduleSave()
     const state = this.getState()
     this.onChanged(state)
@@ -173,13 +212,19 @@ export class ClipboardHistoryService {
   }
 
   updateText(id: string, text: string): BackgroundClipboardState {
-    if (!text || text.length > MAX_TEXT_CHARS) return this.getState()
+    if (!text || text.length > MAX_TEXT_CHARS) {
+      return this.getState()
+    }
     const idx = this.items.findIndex((i) => i.id === id && i.kind === 'text')
-    if (idx < 0) return this.getState()
+    if (idx < 0) {
+      return this.getState()
+    }
     const fingerprint = this.hashText(text)
     const next = this.items.filter((item, i) => i === idx || item.fingerprint !== fingerprint)
     const targetIdx = next.findIndex((item) => item.id === id)
-    if (targetIdx < 0) return this.getState()
+    if (targetIdx < 0) {
+      return this.getState()
+    }
     next[targetIdx] = { ...next[targetIdx], value: text, fingerprint }
     this.items = this.sortAndTrim(next)
     this.scheduleSave()
@@ -190,23 +235,19 @@ export class ClipboardHistoryService {
 
   async copyItem(id: string, overrideText?: string): Promise<boolean> {
     const target = this.items.find((i) => i.id === id)
-    if (!target) return false
+    if (!target) {
+      return false
+    }
     if (target.kind === 'image') {
-      let pngBuf: Buffer
-      const pngPrefix = 'data:image/png;base64,'
-      if (target.value.startsWith(pngPrefix)) {
-        // Fast path: already stored as PNG — avoid redundant decode + PNG re-encode (~80-150ms savings)
-        pngBuf = Buffer.from(target.value.slice(pngPrefix.length), 'base64')
-        if (pngBuf.length === 0) return false
-      } else {
-        const img = nativeImage.createFromDataURL(target.value)
-        if (img.isEmpty()) return false
-        pngBuf = img.toPNG()
+      const pngBuf = await this.resolveCopyablePngBuffer(target)
+      if (!pngBuf || pngBuf.length === 0) {
+        return false
       }
       const pngFp = hashImageBuffer(pngBuf)
       this.suppressFingerprints = new Set([pngFp, target.fingerprint])
       this.suppressUntil = Date.now() + 5000
       this.lastFingerprint = pngFp
+      this.lastQuickImageSignature = ''
       this.lastTextSnapshot = ''
       await clipboard.write([
         new ClipboardItem({
@@ -220,6 +261,7 @@ export class ClipboardHistoryService {
       this.suppressUntil = Date.now() + 5000
       this.lastTextSnapshot = value
       this.lastFingerprint = fp
+      this.lastQuickImageSignature = ''
       await clipboard.writeText(value)
     }
     return true
@@ -232,19 +274,26 @@ export class ClipboardHistoryService {
   /** Record a PNG/JPEG dataUrl directly (e.g. immediately after MarkVault's own screenshot copy). */
   recordImageDataUrl(dataUrl: string, width?: number, height?: number): BackgroundClipboardEntry | null {
     try {
-      if (!dataUrl || !dataUrl.startsWith('data:image/')) return null
+      if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+        return null
+      }
       const img = nativeImage.createFromDataURL(dataUrl)
-      if (img.isEmpty()) return null
+      if (img.isEmpty()) {
+        return null
+      }
       const encoded = this.encodeImageForHistory(img)
-      if (!encoded) return null
+      if (!encoded) {
+        return null
+      }
       this.lastFingerprint = encoded.fingerprint
+      this.lastQuickImageSignature = ''
       this.lastTextSnapshot = ''
       this.suppressFingerprints = new Set([encoded.fingerprint])
       this.suppressUntil = Date.now() + 2500
       return this.recordEntry({
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         kind: 'image',
-        value: encoded.dataUrl,
+        value: encoded.thumbnailDataUrl,
         fingerprint: encoded.fingerprint,
         savedAt: Date.now(),
         pinned: false,
@@ -256,7 +305,96 @@ export class ClipboardHistoryService {
     }
   }
 
+  private async resolveCopyablePngBuffer(target: BackgroundClipboardEntry): Promise<Buffer | null> {
+    const diskBlob = await this.readFullImageBlobAsync(target.fingerprint)
+    if (diskBlob) {
+      if (diskBlob.ext === 'png') {
+        return diskBlob.buffer
+      }
+      const decoded = nativeImage.createFromBuffer(diskBlob.buffer)
+      return decoded.isEmpty() ? null : decoded.toPNG()
+    }
+    const pngPrefix = 'data:image/png;base64,'
+    if (target.value.startsWith(pngPrefix)) {
+      const pngBuf = Buffer.from(target.value.slice(pngPrefix.length), 'base64')
+      return pngBuf.length > 0 ? pngBuf : null
+    }
+    const img = nativeImage.createFromDataURL(target.value)
+    return img.isEmpty() ? null : img.toPNG()
+  }
+
+  private resolveBlobPath(fingerprint: string, ext: 'png' | 'jpg'): string | null {
+    if (!SAFE_FINGERPRINT_RE.test(fingerprint)) {
+      return null
+    }
+    return path.join(this.blobDir, `${fingerprint}.${ext}`)
+  }
+
+  private writeFullImageBlobSync(fingerprint: string, ext: 'png' | 'jpg', buffer: Buffer): void {
+    const filePath = this.resolveBlobPath(fingerprint, ext)
+    if (!filePath || buffer.length === 0) {
+      return
+    }
+    try {
+      fs.mkdirSync(this.blobDir, { recursive: true })
+      if (!fs.existsSync(filePath)) {
+        const tmp = `${filePath}.${process.pid}.tmp`
+        fs.writeFileSync(tmp, buffer)
+        fs.renameSync(tmp, filePath)
+      }
+    } catch {
+      // ignore non-fatal disk cache errors; inline thumbnail still remains usable
+    }
+  }
+
+  private async readFullImageBlobAsync(
+    fingerprint: string
+  ): Promise<{ ext: 'png' | 'jpg'; buffer: Buffer } | null> {
+    for (const ext of ['png', 'jpg'] as const) {
+      const filePath = this.resolveBlobPath(fingerprint, ext)
+      if (!filePath) {
+        continue
+      }
+      try {
+        const buf = await fs.promises.readFile(filePath)
+        if (buf.length > 0) {
+          return { ext, buffer: buf }
+        }
+      } catch {
+        // try next extension
+      }
+    }
+    return null
+  }
+
+  private pruneOrphanBlobsSync(): void {
+    try {
+      if (!fs.existsSync(this.blobDir)) {
+        return
+      }
+      const activeFingerprints = new Set(
+        this.items.filter((item) => item.kind === 'image').map((item) => item.fingerprint)
+      )
+      for (const name of fs.readdirSync(this.blobDir)) {
+        const dotIdx = name.lastIndexOf('.')
+        const fp = dotIdx > 0 ? name.slice(0, dotIdx) : name
+        if (!activeFingerprints.has(fp)) {
+          try {
+            fs.unlinkSync(path.join(this.blobDir, name))
+          } catch {
+            // ignore unlink race
+          }
+        }
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
   private computeNextPollDelayMs(): number {
+    if (!this.lastTextSnapshot && this.lastFingerprint && this.unchangedPollStreak >= 30) {
+      return DEEP_IDLE_IMAGE_POLL_INTERVAL_MS
+    }
     if (this.unchangedPollStreak >= 45) {
       return IDLE_POLL_INTERVAL_MS
     }
@@ -321,15 +459,40 @@ export class ClipboardHistoryService {
     return hasSystemClipboardImage()
   }
 
-  private async readClipboardImage(skipFingerprint?: string) {
-    return readSystemClipboardImage(skipFingerprint)
+  private async readClipboardImage(skipFingerprint?: string, skipQuickSignature?: string) {
+    return readSystemClipboardImage(skipFingerprint, skipQuickSignature)
+  }
+
+  private buildThumbnailDataUrl(img: Electron.NativeImage, format: 'png' | 'jpg'): string {
+    const size = img.getSize()
+    let thumbImg = img
+    if (Math.max(size.width, size.height) > THUMBNAIL_MAX_EDGE) {
+      const scale = THUMBNAIL_MAX_EDGE / Math.max(size.width, size.height)
+      thumbImg = img.resize({
+        width: Math.max(1, Math.round(size.width * scale)),
+        height: Math.max(1, Math.round(size.height * scale))
+      })
+    }
+    if (format === 'jpg') {
+      return `data:image/jpeg;base64,${thumbImg.toJPEG(84).toString('base64')}`
+    }
+    const thumbPng = thumbImg.toPNG()
+    if (thumbPng.length > 64_000) {
+      const thumbJpg = thumbImg.toJPEG(84)
+      if (thumbJpg.length > 0 && thumbJpg.length < thumbPng.length) {
+        return `data:image/jpeg;base64,${thumbJpg.toString('base64')}`
+      }
+    }
+    return `data:image/png;base64,${thumbPng.toString('base64')}`
   }
 
   private encodeImageForHistory(
     sourceImg: Electron.NativeImage
-  ): { dataUrl: string; fingerprint: string; width: number; height: number } | null {
+  ): { thumbnailDataUrl: string; fingerprint: string; width: number; height: number } | null {
     const origSize = sourceImg.getSize()
-    if (origSize.width <= 0 || origSize.height <= 0) return null
+    if (origSize.width <= 0 || origSize.height <= 0) {
+      return null
+    }
     let img = sourceImg
     const maxEdge = 1600
     if (Math.max(origSize.width, origSize.height) > maxEdge) {
@@ -350,19 +513,25 @@ export class ClipboardHistoryService {
       png = img.toPNG()
     }
     if (png.length <= MAX_IMAGE_BYTES) {
+      const fingerprint = hashImageBuffer(png)
+      this.writeFullImageBlobSync(fingerprint, 'png', png)
       return {
-        dataUrl: `data:image/png;base64,${png.toString('base64')}`,
-        fingerprint: hashImageBuffer(png),
+        thumbnailDataUrl: this.buildThumbnailDataUrl(img, 'png'),
+        fingerprint,
         width: origSize.width,
         height: origSize.height
       }
     }
     // Retina high-detail photos/screenshots: fall back to crisp JPEG so images are NEVER silently dropped
     const jpg = img.toJPEG(88)
-    if (jpg.length > MAX_IMAGE_BYTES) return null
+    if (jpg.length > MAX_IMAGE_BYTES) {
+      return null
+    }
+    const fingerprint = hashImageBuffer(jpg)
+    this.writeFullImageBlobSync(fingerprint, 'jpg', jpg)
     return {
-      dataUrl: `data:image/jpeg;base64,${jpg.toString('base64')}`,
-      fingerprint: hashImageBuffer(jpg),
+      thumbnailDataUrl: this.buildThumbnailDataUrl(img, 'jpg'),
+      fingerprint,
       width: origSize.width,
       height: origSize.height
     }
@@ -374,11 +543,19 @@ export class ClipboardHistoryService {
    */
   private async shouldPreferTextOverImage(text: string): Promise<boolean> {
     const trimmed = text.trim()
-    if (!trimmed) return false
-    if (IMAGE_FILENAME_OR_URL_RE.test(trimmed)) return false
-    if (/\t/.test(trimmed) || trimmed.includes('\n') || trimmed.length > 200) return true
+    if (!trimmed) {
+      return false
+    }
+    if (IMAGE_FILENAME_OR_URL_RE.test(trimmed)) {
+      return false
+    }
+    if (/\t/.test(trimmed) || trimmed.includes('\n') || trimmed.length > 200) {
+      return true
+    }
     try {
-      if (await clipboard.has('text/rtf')) return true
+      if (await clipboard.has('text/rtf')) {
+        return true
+      }
     } catch {
       // ignore
     }
@@ -396,11 +573,13 @@ export class ClipboardHistoryService {
         const imageResult = await this.readClipboardImage()
         if (imageResult.status === 'image') {
           this.lastFingerprint = imageResult.rawFp
+          this.lastQuickImageSignature = imageResult.quickSignature ?? ''
           this.lastTextSnapshot = ''
           return
         }
       }
       if (text) {
+        this.lastQuickImageSignature = ''
         if (text.length <= MAX_TEXT_CHARS) {
           this.lastTextSnapshot = text
           this.lastFingerprint = this.hashText(text)
@@ -438,12 +617,19 @@ export class ClipboardHistoryService {
       // Check image FIRST whenever clipboard carries an image (and isn't an Excel/Word rich-text copy),
       // because macOS/Chrome/WeChat/Finder frequently put a filename or URL in text/plain alongside the image!
       if (shouldCheckImage) {
-        const imageResult = await this.readClipboardImage(force ? undefined : this.lastFingerprint)
+        const imageResult = await this.readClipboardImage(
+          force ? undefined : this.lastFingerprint,
+          force ? undefined : this.lastQuickImageSignature || undefined
+        )
         if (imageResult.status === 'unchanged') {
+          if (imageResult.quickSignature) {
+            this.lastQuickImageSignature = imageResult.quickSignature
+          }
           return null
         }
         if (imageResult.status === 'image') {
-          const { rawFp, img } = imageResult
+          const { rawFp, img, quickSignature } = imageResult
+          this.lastQuickImageSignature = quickSignature ?? ''
           if (!force && this.isSuppressed(rawFp)) {
             this.lastFingerprint = rawFp
             this.lastTextSnapshot = ''
@@ -459,7 +645,7 @@ export class ClipboardHistoryService {
             return this.recordEntry({
               id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
               kind: 'image',
-              value: encoded.dataUrl,
+              value: encoded.thumbnailDataUrl,
               fingerprint: encoded.fingerprint,
               savedAt: Date.now(),
               pinned: false,
@@ -472,6 +658,7 @@ export class ClipboardHistoryService {
 
       // Text path
       if (text) {
+        this.lastQuickImageSignature = ''
         if (text.length > MAX_TEXT_CHARS) {
           this.lastTextSnapshot = `oversized:${text.length}:${text.slice(0, 64)}`
           return null
@@ -536,14 +723,48 @@ export class ClipboardHistoryService {
     return kept
   }
 
+  private migrateLegacyInlineImageEntry(item: BackgroundClipboardEntry): BackgroundClipboardEntry {
+    if (item.kind !== 'image' || item.value.length < LEGACY_INLINE_IMAGE_MIGRATE_CHARS) {
+      return item
+    }
+    try {
+      const isJpeg = item.value.startsWith('data:image/jpeg;base64,')
+      const commaIdx = item.value.indexOf(',')
+      if (commaIdx < 0) {
+        return item
+      }
+      const rawBuf = Buffer.from(item.value.slice(commaIdx + 1), 'base64')
+      if (rawBuf.length === 0) {
+        return item
+      }
+      const ext = isJpeg ? 'jpg' : 'png'
+      this.writeFullImageBlobSync(item.fingerprint, ext, rawBuf)
+      const img = nativeImage.createFromBuffer(rawBuf)
+      if (img.isEmpty()) {
+        return item
+      }
+      return {
+        ...item,
+        value: this.buildThumbnailDataUrl(img, ext)
+      }
+    } catch {
+      return item
+    }
+  }
+
   private loadFromDisk(): void {
     try {
-      if (!fs.existsSync(this.filePath)) return
+      if (!fs.existsSync(this.filePath)) {
+        return
+      }
       const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedClipboardFile>
-      if (typeof raw.monitoring === 'boolean') this.monitoring = raw.monitoring
+      if (typeof raw.monitoring === 'boolean') {
+        this.monitoring = raw.monitoring
+      }
       if (Array.isArray(raw.items)) {
-        this.items = this.sortAndTrim(
-          raw.items.filter(
+        let migratedAny = false
+        const validItems = raw.items
+          .filter(
             (i): i is BackgroundClipboardEntry =>
               Boolean(i) &&
               typeof i.id === 'string' &&
@@ -553,7 +774,17 @@ export class ClipboardHistoryService {
               typeof i.savedAt === 'number' &&
               typeof i.pinned === 'boolean'
           )
-        )
+          .map((item) => {
+            const migrated = this.migrateLegacyInlineImageEntry(item)
+            if (migrated !== item) {
+              migratedAny = true
+            }
+            return migrated
+          })
+        this.items = this.sortAndTrim(validItems)
+        if (migratedAny) {
+          this.scheduleSave()
+        }
       }
     } catch {
       // ignore corrupted file
@@ -561,23 +792,30 @@ export class ClipboardHistoryService {
   }
 
   private scheduleSave(): void {
-    if (this.saveTimer) clearTimeout(this.saveTimer)
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+    }
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
       this.saveToDiskSync()
+      this.pruneOrphanBlobsSync()
     }, 600)
   }
 
   private saveToDiskSync(): void {
     try {
-      // Persist all text items, all pinned items, and up to 12 most recent unpinned images within byte budget
+      // Persist all text items, all pinned items, and up to 10 most recent unpinned images within byte budget
       const persisted: BackgroundClipboardEntry[] = []
       let chars = 0
       let unpinnedImages = 0
       for (const item of this.items) {
         if (item.kind === 'image' && !item.pinned) {
-          if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) continue
-          if (chars + item.value.length > MAX_PERSIST_CHARS) continue
+          if (unpinnedImages >= MAX_PERSIST_UNPINNED_IMAGES) {
+            continue
+          }
+          if (chars + item.value.length > MAX_PERSIST_CHARS) {
+            continue
+          }
           unpinnedImages++
         }
         chars += item.value.length

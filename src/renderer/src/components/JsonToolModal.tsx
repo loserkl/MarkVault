@@ -23,7 +23,6 @@ import {
   Pencil,
   Plus,
   Quote,
-  Replace,
   Search,
   Sparkles,
   Trash2,
@@ -88,12 +87,10 @@ interface JsonToolModalProps {
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
   canCreateNote?: boolean
-  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
-  onReplaceSelection?: (text: string) => void
   onCreateNoteWithJson?: (title: string, markdownBlock: string) => void | Promise<boolean | void>
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
@@ -208,12 +205,10 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
   plugins,
   hasActiveNote = false,
   canCreateNote,
-  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
-  onReplaceSelection,
   onCreateNoteWithJson,
   onToast,
   initialTabs,
@@ -1642,23 +1637,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               )}
             </IconButton>
 
-            {canReplaceSelection && onReplaceSelection && (
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={!rawText.trim()}
-                icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                onClick={() => {
-                  const formatted = parsed.ok ? formatJson(rawText, indent) : null
-                  const body = formatted?.ok ? formatted.text : rawText.trim()
-                  if (!body) return
-                  onReplaceSelection(body)
-                  onClose()
-                }}
-              >
-                替换选中
-              </Button>
-            )}
 
             {hasActiveNote && onInsertToNote && (
               <Button

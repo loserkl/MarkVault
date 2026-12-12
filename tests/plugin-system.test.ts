@@ -537,13 +537,10 @@ describe('Local & Online Plugin System (PluginStore, Boop Compatibility, Web Too
     expect(reserveMatch![0]).toContain('entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId)')
 
     // 2. Switching / opening another plugin from a plugin window never hides or mutates the caller window
-    const updateActiveMatch = mainSrc.match(
-      /handle\('plugin-window:update-active',[\s\S]*?\n  \}\)/
-    )
-    expect(updateActiveMatch).toBeTruthy()
-    expect(updateActiveMatch![0]).toContain('openStandalonePluginWindow(nextId,')
-    expect(updateActiveMatch![0]).not.toContain('hideStandalonePluginWindow(entry')
-    expect(updateActiveMatch![0]).not.toContain('entry.pluginId = nextId')
+    const openWindowHandler = mainSrc.match(/handle\(\s*'plugin-window:open',[\s\S]*?\n  \)/)?.[0]
+    expect(openWindowHandler).toContain('openStandalonePluginWindow(pluginId, { fromWorkspace, initialText })')
+    expect(openWindowHandler).not.toContain('hideStandalonePluginWindow')
+    expect(openWindowHandler).not.toContain('entry.pluginId =')
 
     // 3. Screenshot capture only hides Screenshot Manager itself, never sibling open plugins
     const hideAuxMatch = mainSrc.match(/hideAuxWindowsForCapture: \(\) => \{[\s\S]*?\n    \},/)

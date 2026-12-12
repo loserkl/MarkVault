@@ -10,7 +10,6 @@ import {
   FileDiff,
   FileText,
   Regex,
-  Replace,
   Trash2
 } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
@@ -65,12 +64,10 @@ interface DevToolboxPluginModalProps {
   initialText?: string | null
   plugins?: InstalledPluginRecord[]
   hasActiveNote?: boolean
-  canReplaceSelection?: boolean
   onClose: () => void
   onSwitchPlugin?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
   onInsertToNote?: (markdownBlock: string) => void | Promise<boolean | void>
-  onReplaceSelection?: (text: string) => void
   onToast?: (message: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -226,12 +223,10 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
   initialText,
   plugins,
   hasActiveNote = false,
-  canReplaceSelection = false,
   onClose,
   onSwitchPlugin,
   onOpenPluginCenter,
   onInsertToNote,
-  onReplaceSelection,
   onToast
 }) => {
   const standaloneCtx = useContext(StandalonePluginContext)
@@ -620,28 +615,12 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
     <PluginSheet
       pluginId="builtin.dev-toolbox"
       onPrimary={() => {
-        const activeOutput =
-          tab === 'timestamp'
-            ? hasValidTsRows
-              ? tsBatchText
-              : ''
-            : tab === 'codec'
-              ? codecOutput
-              : tab === 'regex'
-                ? regexMode === 'replace'
-                  ? regexReplacedText
-                  : regexResult.matches.join('\n')
-                : unifiedDiffText
-        if (canReplaceSelection && onReplaceSelection && activeOutput) {
-          onReplaceSelection(activeOutput)
-          onClose()
-          return
-        }
         if (tab === 'codec' && codecOutput) void copyText(codecOutput, '编解码结果', 'codec-out')
         else if (tab === 'timestamp' && hasValidTsRows) void copyText(tsBatchText, '全部转换结果', 'ts-all')
-        else if (tab === 'regex' && activeOutput)
-          void copyText(activeOutput, regexMode === 'replace' ? '替换结果' : '正则提取结果', 'regex-copy')
-        else if (tab === 'diff' && unifiedDiffText) void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
+        else if (tab === 'regex') {
+          const output = regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')
+          if (output) void copyText(output, regexMode === 'replace' ? '替换结果' : '正则提取结果', 'regex-copy')
+        } else if (tab === 'diff' && unifiedDiffText) void copyText(unifiedDiffText, 'Diff 差异文本', 'diff-copy')
       }}
       open={open}
       title="开发工具箱"
@@ -674,22 +653,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   />
                   <span>仅输出转换值</span>
                 </label>
-                {canReplaceSelection && onReplaceSelection && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={!hasValidTsRows}
-                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => {
-                      onReplaceSelection(tsBatchText)
-                      onClose()
-                    }}
-                  >
-                    替换选中
-                  </Button>
-                )}
                 <Button
-                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
+                  variant="primary"
                   size="sm"
                   disabled={!hasValidTsRows}
                   icon={copiedId === 'ts-all' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -850,22 +815,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     互换
                   </Button>
                 )}
-                {canReplaceSelection && onReplaceSelection && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={!codecOutput}
-                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => {
-                      onReplaceSelection(codecOutput)
-                      onClose()
-                    }}
-                  >
-                    替换选中
-                  </Button>
-                )}
                 <Button
-                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
+                  variant="primary"
                   size="sm"
                   disabled={!codecOutput}
                   icon={copiedId === 'codec-out' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
@@ -971,29 +922,8 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                   />
                   <span>提取去重</span>
                 </label>
-                {canReplaceSelection && onReplaceSelection && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={
-                      !regexResult.ok ||
-                      (regexMode === 'replace'
-                        ? !regexPattern || !regexSample
-                        : regexResult.matches.length === 0)
-                    }
-                    icon={<Replace className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                    onClick={() => {
-                      onReplaceSelection(
-                        regexMode === 'replace' ? regexReplacedText : regexResult.matches.join('\n')
-                      )
-                      onClose()
-                    }}
-                  >
-                    替换选中
-                  </Button>
-                )}
                 <Button
-                  variant={canReplaceSelection && onReplaceSelection ? 'secondary' : 'primary'}
+                  variant="primary"
                   size="sm"
                   disabled={
                     !regexResult.ok ||

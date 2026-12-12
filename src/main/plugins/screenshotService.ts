@@ -61,6 +61,8 @@ const DEFAULT_CONFIG: PersistedScreenshotConfig = {
 const MAX_HISTORY_ITEMS = 8
 const MAX_HISTORY_TOTAL_BYTES = 18 * 1024 * 1024
 const MAX_ACTIVE_PINS = 16
+const HISTORY_PROTOCOL_PREFIX = 'capture-frame://history/'
+const SAFE_HISTORY_ID_RE = /^[A-Za-z0-9_-]{3,80}$/
 /** Auto-recycle idle standby capture window after 10 minutes in balanced mode (0 MB GPU VRAM when parked at 16x16) */
 const WARM_CAPTURE_IDLE_MS = 600_000
 /** Compositor settle delay (~3.5 frames at 60Hz) ONLY when a visible MarkVault window was just hidden before screen grab */
@@ -513,6 +515,8 @@ function detectOnScreenWindowsMac(displayBounds: PinBounds, signal: AbortSignal)
  */
 export class ScreenshotService {
   private readonly configPath: string
+  private readonly historyBlobDir: string
+  private readonly historyBlobFiles = new Map<string, { filePath: string; byteLength: number }>()
   private config: PersistedScreenshotConfig
   private capturePinShortcutOk = false
   private registeredCaptureShortcut: string | null = null
@@ -533,6 +537,8 @@ export class ScreenshotService {
 
   constructor(private readonly deps: ScreenshotServiceDeps) {
     this.configPath = path.join(deps.userDataDir, 'screenshot-config.json')
+    this.historyBlobDir = path.join(deps.userDataDir, 'screenshot-blobs')
+    this.cleanupAllHistoryBlobFiles()
     this.config = this.readConfig()
   }
 
@@ -708,22 +714,140 @@ export class ScreenshotService {
     }
   }
 
-  private pushHistory(item: ScreenshotHistoryItem): void {
-    const idx = this.history.findIndex((h) => h.dataUrl === item.dataUrl)
-    if (idx >= 0) this.history.splice(idx, 1)
-    let entryItem = item
-    if (!entryItem.thumbnailDataUrl) {
+  private resolveHistoryBlobPath(historyId: string): string | null {
+    if (!SAFE_HISTORY_ID_RE.test(historyId)) {
+      return null
+    }
+    return path.join(this.historyBlobDir, `${historyId}.png`)
+  }
+
+  private writeHistoryBlobSync(historyId: string, buf: Buffer): boolean {
+    const filePath = this.resolveHistoryBlobPath(historyId)
+    if (!filePath || buf.length === 0) {
+      return false
+    }
+    try {
+      fs.mkdirSync(this.historyBlobDir, { recursive: true })
+      const tmpPath = `${filePath}.${process.pid}.tmp`
+      fs.writeFileSync(tmpPath, buf)
+      fs.renameSync(tmpPath, filePath)
+      this.historyBlobFiles.set(historyId, { filePath, byteLength: buf.length })
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private pruneHistoryBlobFiles(): void {
+    const activeIds = new Set(this.history.map((item) => item.id))
+    for (const [id, meta] of Array.from(this.historyBlobFiles.entries())) {
+      if (!activeIds.has(id)) {
+        this.historyBlobFiles.delete(id)
+        this.cleanupTempFile(meta.filePath)
+      }
+    }
+  }
+
+  private cleanupAllHistoryBlobFiles(): void {
+    this.historyBlobFiles.clear()
+    try {
+      if (!fs.existsSync(this.historyBlobDir)) {
+        return
+      }
+      for (const name of fs.readdirSync(this.historyBlobDir)) {
+        this.cleanupTempFile(path.join(this.historyBlobDir, name))
+      }
+    } catch {
+      // ignore cleanup error
+    }
+  }
+
+  getHistoryImageResource(
+    historyId: string
+  ): { filePath?: string; buffer?: Buffer; mime: string } | null {
+    const meta = this.historyBlobFiles.get(historyId)
+    if (!meta) {
+      return null
+    }
+    try {
+      if (fs.existsSync(meta.filePath)) {
+        return { filePath: meta.filePath, mime: 'image/png' }
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  }
+
+  private extractHistoryRefId(dataUrlOrRef: string): string | null {
+    if (!dataUrlOrRef || !dataUrlOrRef.startsWith(HISTORY_PROTOCOL_PREFIX)) {
+      return null
+    }
+    try {
+      return decodeURIComponent(dataUrlOrRef.slice(HISTORY_PROTOCOL_PREFIX.length))
+    } catch {
+      return null
+    }
+  }
+
+  private resolveImageBuffer(dataUrlOrRef: string): Buffer | null {
+    const histId = this.extractHistoryRefId(dataUrlOrRef)
+    if (histId) {
+      const res = this.getHistoryImageResource(histId)
+      if (!res?.filePath) {
+        return null
+      }
       try {
-        const raw = dataUrlToBuffer(item.dataUrl)
+        const buf = fs.readFileSync(res.filePath)
+        return buf.length > 0 ? buf : null
+      } catch {
+        return null
+      }
+    }
+    if (!dataUrlOrRef || !dataUrlOrRef.startsWith('data:image/')) {
+      return null
+    }
+    const buf = dataUrlToBuffer(dataUrlOrRef)
+    return buf.length > 0 ? buf : null
+  }
+
+  private resolveImageDataUrl(dataUrlOrRef: string): string | null {
+    if (dataUrlOrRef && dataUrlOrRef.startsWith('data:image/')) {
+      return dataUrlOrRef
+    }
+    const buf = this.resolveImageBuffer(dataUrlOrRef)
+    if (!buf) {
+      return null
+    }
+    return `data:image/png;base64,${buf.toString('base64')}`
+  }
+
+  private pushHistory(item: ScreenshotHistoryItem): void {
+    const existingIdx = this.history.findIndex((h) => h.id === item.id || h.dataUrl === item.dataUrl)
+    if (existingIdx >= 0) {
+      this.history.splice(existingIdx, 1)
+    }
+    const raw = this.resolveImageBuffer(item.dataUrl)
+    let thumb = item.thumbnailDataUrl
+    if (!thumb && raw) {
+      try {
         const img = nativeImage.createFromBuffer(raw)
         if (!img.isEmpty()) {
-          entryItem = { ...item, thumbnailDataUrl: makeThumbnailDataUrl(img) }
+          thumb = makeThumbnailDataUrl(img)
         }
       } catch {
         // fallback to dataUrl
       }
     }
-    this.history.unshift(entryItem)
+    let storedUrl = item.dataUrl
+    if (raw && !item.dataUrl.startsWith(HISTORY_PROTOCOL_PREFIX) && this.writeHistoryBlobSync(item.id, raw)) {
+      storedUrl = `${HISTORY_PROTOCOL_PREFIX}${encodeURIComponent(item.id)}`
+    }
+    this.history.unshift({
+      ...item,
+      dataUrl: storedUrl,
+      thumbnailDataUrl: thumb
+    })
     this.enforceHistoryBudget()
   }
 
@@ -734,12 +858,15 @@ export class ScreenshotService {
     }
     let totalBytes = 0
     for (let i = 0; i < this.history.length; i++) {
-      totalBytes += this.history[i].dataUrl.length
+      const entry = this.history[i]
+      const entryBytes = this.historyBlobFiles.get(entry.id)?.byteLength ?? entry.dataUrl.length
+      totalBytes += entryBytes
       if (i > 0 && totalBytes > this.maxHistoryTotalBytes) {
         this.history.length = i
         break
       }
     }
+    this.pruneHistoryBlobFiles()
     return this.history.length !== prevLen
   }
 
@@ -783,6 +910,7 @@ export class ScreenshotService {
 
   clearHistory(): ScreenshotState {
     this.history.length = 0
+    this.pruneHistoryBlobFiles()
     this.broadcastState()
     return this.getState()
   }
@@ -814,12 +942,18 @@ export class ScreenshotService {
   /** Trim cached screenshot history buffers under memory release without closing active user pins. */
   trimHistoryForMemoryPressure(maxItems = 0): number {
     const keep = Math.max(0, maxItems)
-    if (this.history.length <= keep) return 0
+    if (this.history.length <= keep) {
+      return 0
+    }
     let freedBytes = 0
     for (let i = keep; i < this.history.length; i++) {
-      freedBytes += this.history[i].dataUrl.length
+      const item = this.history[i]
+      freedBytes +=
+        (this.historyBlobFiles.get(item.id)?.byteLength ?? item.dataUrl.length) +
+        (item.thumbnailDataUrl?.length ?? 0)
     }
     this.history.length = keep
+    this.pruneHistoryBlobFiles()
     this.broadcastState()
     return freedBytes
   }
@@ -1814,11 +1948,18 @@ export class ScreenshotService {
     skipHistory?: boolean
     exactPosition?: { x: number; y: number }
   }): PinnedScreenshotSummary | null {
-    if (this.destroyed) return null
-    if (!input.dataUrl || !input.dataUrl.startsWith('data:image/')) return null
-    const buf = dataUrlToBuffer(input.dataUrl)
+    if (this.destroyed) {
+      return null
+    }
+    const buf = this.resolveImageBuffer(input.dataUrl)
+    const resolvedDataUrl = this.resolveImageDataUrl(input.dataUrl)
+    if (!buf || !resolvedDataUrl) {
+      return null
+    }
     const img = nativeImage.createFromBuffer(buf)
-    if (img.isEmpty()) return null
+    if (img.isEmpty()) {
+      return null
+    }
 
     const pixelSize = img.getSize()
     const cursor = screen.getCursorScreenPoint()
@@ -1846,7 +1987,7 @@ export class ScreenshotService {
       const existing = this.pins.get(input.updatePinId)
       if (existing && !existing.win.isDestroyed()) {
         const wasRotated = existing.rotation % 180 !== 0
-        existing.dataUrl = input.dataUrl
+        existing.dataUrl = resolvedDataUrl
         existing.thumbnailDataUrl = thumb
         existing.baseWidth = logicalW
         existing.baseHeight = logicalH
@@ -1929,7 +2070,7 @@ export class ScreenshotService {
     const entry: ManagedPin = {
       id,
       win,
-      dataUrl: input.dataUrl,
+      dataUrl: resolvedDataUrl,
       thumbnailDataUrl: thumb,
       baseWidth: initialBounds.width,
       baseHeight: initialBounds.height,
@@ -1947,10 +2088,10 @@ export class ScreenshotService {
       revealFallbackTimer: null
     }
     this.pins.set(id, entry)
-    if (!input.skipHistory) {
+    if (!input.skipHistory && !input.dataUrl.startsWith(HISTORY_PROTOCOL_PREFIX)) {
       this.pushHistory({
         id: `hist-${id}`,
-        dataUrl: input.dataUrl,
+        dataUrl: resolvedDataUrl,
         thumbnailDataUrl: thumb,
         width: logicalW,
         height: logicalH,
@@ -2160,11 +2301,12 @@ export class ScreenshotService {
 
   async copyDataUrlToClipboard(dataUrl: string): Promise<boolean> {
     try {
-      const rawBuf = dataUrlToBuffer(dataUrl)
-      if (rawBuf.length === 0) return false
+      const rawBuf = this.resolveImageBuffer(dataUrl)
+      if (!rawBuf || rawBuf.length === 0) {
+        return false
+      }
       // Fast path: already PNG bytes — skip redundant decode + PNG re-encode!
       const isPng =
-        dataUrl.startsWith('data:image/png;base64,') &&
         rawBuf.length >= 8 &&
         rawBuf[0] === 0x89 &&
         rawBuf[1] === 0x50 &&
@@ -2175,13 +2317,20 @@ export class ScreenshotService {
         pngBuf = rawBuf
       } else {
         const img = nativeImage.createFromBuffer(rawBuf)
-        if (img.isEmpty()) return false
+        if (img.isEmpty()) {
+          return false
+        }
         pngBuf = img.toPNG()
       }
       const pngView = new Uint8Array(pngBuf.buffer as ArrayBuffer, pngBuf.byteOffset, pngBuf.byteLength)
       const blob = new Blob([pngView], { type: 'image/png' })
       await clipboard.write([new ClipboardItem({ 'image/png': blob })])
-      this.deps.onCopiedImage?.(dataUrl)
+      if (this.deps.onCopiedImage) {
+        const notifyUrl = dataUrl.startsWith('data:image/')
+          ? dataUrl
+          : `data:image/png;base64,${pngBuf.toString('base64')}`
+        this.deps.onCopiedImage(notifyUrl)
+      }
       return true
     } catch {
       return false
@@ -2189,6 +2338,10 @@ export class ScreenshotService {
   }
 
   async saveDataUrlAsPng(dataUrl: string, parentWin?: BrowserWindow | null): Promise<{ filePath: string } | null> {
+    const rawBuf = this.resolveImageBuffer(dataUrl)
+    if (!rawBuf) {
+      return null
+    }
     const stamp = new Date()
       .toISOString()
       .replace(/[:.]/g, '-')
@@ -2208,9 +2361,11 @@ export class ScreenshotService {
     const res = owner
       ? await dialog.showSaveDialog(owner, opts)
       : await dialog.showSaveDialog(opts)
-    if (res.canceled || !res.filePath) return null
+    if (res.canceled || !res.filePath) {
+      return null
+    }
     try {
-      await fs.promises.writeFile(res.filePath, dataUrlToBuffer(dataUrl))
+      await fs.promises.writeFile(res.filePath, rawBuf)
     } catch {
       return null
     }
@@ -2404,5 +2559,6 @@ export class ScreenshotService {
     this.cancelInteractiveCapture()
     this.destroyWarmCaptureWindow()
     this.closeAllPins()
+    this.cleanupAllHistoryBlobFiles()
   }
 }

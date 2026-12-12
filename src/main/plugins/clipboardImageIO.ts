@@ -32,12 +32,35 @@ const IMAGE_FILE_EXT_RE = /\.(?:png|jpe?g|webp|gif|bmp|tiff?|heic)$/i
 const DIRECT_IMAGE_FORMAT_RE = /^(?:image\/|electron application\/osclipboard;format="(?:public\.(?:png|tiff|jpeg|webp|heic)|com\.compuserve\.gif|Apple PNG pasteboard type|NeXT TIFF v4\.0 pasteboard type)")$/i
 
 export type ClipboardImageReadResult =
-  | { status: 'unchanged' }
-  | { status: 'image'; raw: Buffer; rawFp: string; img: Electron.NativeImage }
+  | { status: 'unchanged'; quickSignature?: string }
+  | { status: 'image'; raw: Buffer; rawFp: string; img: Electron.NativeImage; quickSignature?: string }
   | { status: 'none' }
 
 export function hashImageBuffer(buf: Buffer): string {
   return createHash('sha256').update('i:').update(buf).digest('hex')
+}
+
+const SAMPLE_SLICE_BYTES = 2048
+const SAMPLE_SLICE_COUNT = 8
+
+/**
+ * Compute a lightweight <=16KB multi-offset signature of a clipboard image Blob so idle polling
+ * short-circuits unchanged 20MB+ Retina images without copying or hashing the full buffer.
+ */
+async function computeFastBlobSignature(mimeType: string, blob: Blob): Promise<string> {
+  const total = blob.size
+  const hash = createHash('sha256').update(`q:${mimeType}:${total}:`)
+  if (total <= SAMPLE_SLICE_BYTES * SAMPLE_SLICE_COUNT) {
+    hash.update(Buffer.from(await blob.arrayBuffer()))
+    return hash.digest('hex')
+  }
+  const maxStart = total - SAMPLE_SLICE_BYTES
+  for (let i = 0; i < SAMPLE_SLICE_COUNT; i++) {
+    const offset = Math.floor((maxStart * i) / (SAMPLE_SLICE_COUNT - 1))
+    const chunk = await blob.slice(offset, offset + SAMPLE_SLICE_BYTES).arrayBuffer()
+    hash.update(Buffer.from(chunk))
+  }
+  return hash.digest('hex')
 }
 
 const FAST_IMAGE_FORMAT_SET = new Set<string>([
@@ -132,20 +155,33 @@ function getOrderedImageTypes(types: readonly string[]): string[] {
     .sort((a, b) => scoreImageType(a) - scoreImageType(b))
 }
 
-function extractSingleImageFilePath(uriText: string): string | null {
+function extractSingleImageFileInfo(
+  uriText: string
+): { filePath: string; quickSignature: string } | null {
   const lines = uriText
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line && !line.startsWith('#'))
-  if (lines.length !== 1) return null
+  if (lines.length !== 1) {
+    return null
+  }
   const candidate = lines[0]
-  if (!candidate.toLowerCase().startsWith('file://')) return null
+  if (!candidate.toLowerCase().startsWith('file://')) {
+    return null
+  }
   try {
     const filePath = fileURLToPath(candidate)
-    if (!IMAGE_FILE_EXT_RE.test(filePath)) return null
+    if (!IMAGE_FILE_EXT_RE.test(filePath)) {
+      return null
+    }
     const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_RAW_IMAGE_BYTES) return null
-    return filePath
+    if (!stat.isFile() || stat.size <= 0 || stat.size > MAX_RAW_IMAGE_BYTES) {
+      return null
+    }
+    return {
+      filePath,
+      quickSignature: `file:${filePath}:${stat.size}:${Math.floor(stat.mtimeMs)}`
+    }
   } catch {
     return null
   }
@@ -184,9 +220,13 @@ async function convertBufferToPngMac(raw: Buffer): Promise<Buffer | null> {
 
 async function decodeBufferToNativeImage(raw: Buffer): Promise<Electron.NativeImage | null> {
   const direct = nativeImage.createFromBuffer(raw)
-  if (!direct.isEmpty()) return direct
+  if (!direct.isEmpty()) {
+    return direct
+  }
   const converted = await convertBufferToPngMac(raw)
-  if (!converted) return null
+  if (!converted) {
+    return null
+  }
   const decoded = nativeImage.createFromBuffer(converted)
   return decoded.isEmpty() ? null : decoded
 }
@@ -199,7 +239,8 @@ async function decodeBufferToNativeImage(raw: Buffer): Promise<Electron.NativeIm
  *    decoded via `/usr/bin/sips` when `nativeImage.createFromBuffer` returns empty.
  */
 export async function readSystemClipboardImage(
-  skipFingerprint?: string
+  skipFingerprint?: string,
+  skipQuickSignature?: string
 ): Promise<ClipboardImageReadResult> {
   const items = await clipboard.read()
   for (const item of items) {
@@ -211,15 +252,21 @@ export async function readSystemClipboardImage(
     for (const mimeType of fastTypes) {
       try {
         const blob = await item.getType(mimeType)
-        if (!(blob instanceof Blob) || blob.size === 0 || blob.size > MAX_RAW_IMAGE_BYTES) continue
+        if (!(blob instanceof Blob) || blob.size === 0 || blob.size > MAX_RAW_IMAGE_BYTES) {
+          continue
+        }
+        const quickSignature = await computeFastBlobSignature(mimeType, blob)
+        if (skipQuickSignature && quickSignature === skipQuickSignature) {
+          return { status: 'unchanged', quickSignature }
+        }
         const raw = Buffer.from(await blob.arrayBuffer())
         const rawFp = hashImageBuffer(raw)
         if (skipFingerprint && rawFp === skipFingerprint) {
-          return { status: 'unchanged' }
+          return { status: 'unchanged', quickSignature }
         }
         const img = await decodeBufferToNativeImage(raw)
         if (img) {
-          return { status: 'image', raw, rawFp, img }
+          return { status: 'image', raw, rawFp, img, quickSignature }
         }
       } catch {
         // try next candidate
@@ -232,17 +279,26 @@ export async function readSystemClipboardImage(
         const blob = await item.getType('text/uri-list')
         if (blob instanceof Blob && blob.size > 0 && blob.size < 16_384) {
           const uriText = await blob.text()
-          const filePath = extractSingleImageFilePath(uriText)
-          if (filePath) {
-            const raw = await fs.promises.readFile(filePath)
+          const fileInfo = extractSingleImageFileInfo(uriText)
+          if (fileInfo) {
+            if (skipQuickSignature && fileInfo.quickSignature === skipQuickSignature) {
+              return { status: 'unchanged', quickSignature: fileInfo.quickSignature }
+            }
+            const raw = await fs.promises.readFile(fileInfo.filePath)
             if (raw.length > 0 && raw.length <= MAX_RAW_IMAGE_BYTES) {
               const rawFp = hashImageBuffer(raw)
               if (skipFingerprint && rawFp === skipFingerprint) {
-                return { status: 'unchanged' }
+                return { status: 'unchanged', quickSignature: fileInfo.quickSignature }
               }
               const img = await decodeBufferToNativeImage(raw)
               if (img) {
-                return { status: 'image', raw, rawFp, img }
+                return {
+                  status: 'image',
+                  raw,
+                  rawFp,
+                  img,
+                  quickSignature: fileInfo.quickSignature
+                }
               }
             }
           }
@@ -256,15 +312,21 @@ export async function readSystemClipboardImage(
     for (const mimeType of fallbackTypes) {
       try {
         const blob = await item.getType(mimeType)
-        if (!(blob instanceof Blob) || blob.size === 0 || blob.size > MAX_RAW_IMAGE_BYTES) continue
+        if (!(blob instanceof Blob) || blob.size === 0 || blob.size > MAX_RAW_IMAGE_BYTES) {
+          continue
+        }
+        const quickSignature = await computeFastBlobSignature(mimeType, blob)
+        if (skipQuickSignature && quickSignature === skipQuickSignature) {
+          return { status: 'unchanged', quickSignature }
+        }
         const raw = Buffer.from(await blob.arrayBuffer())
         const rawFp = hashImageBuffer(raw)
         if (skipFingerprint && rawFp === skipFingerprint) {
-          return { status: 'unchanged' }
+          return { status: 'unchanged', quickSignature }
         }
         const img = await decodeBufferToNativeImage(raw)
         if (img) {
-          return { status: 'image', raw, rawFp, img }
+          return { status: 'image', raw, rawFp, img, quickSignature }
         }
       } catch {
         // try next fallback format

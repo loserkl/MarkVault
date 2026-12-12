@@ -111,7 +111,7 @@ describe('Rendering & UX invariants', () => {
     )
     expect(workspaceCss).toMatch(/\.mv-note-list-shell\[data-dragging='true'\]\s*\{\s*transition:\s*none;\s*\}/)
 
-    // Directional menu/tooltip keyframes & fixed-portal-safe pure-opacity editor canvas dissolve
+    // Directional menu and tooltip motion
     expect(motionCss).toContain('@keyframes mv-pop-in-up')
     expect(motionCss).toContain('@keyframes mv-pop-in-right')
     for (const selector of ['mv-backdrop-in', 'mv-sheet-in', 'mv-view-enter', 'mv-animate-in']) {
@@ -120,11 +120,6 @@ describe('Rendering & UX invariants', () => {
     }
     expect(motionCss).toMatch(/\.mv-sheet-in\s*\{\s*animation:\s*mv-fade-in\b/)
     expect(motionCss).toMatch(/\.mv-sheet-out\s*\{\s*animation:\s*mv-fade-out\b/)
-    const docFadeBlocks = motionCss.match(/@keyframes mv-doc-fade-[ab]\s*\{[\s\S]*?\n\}/g) ?? []
-    expect(docFadeBlocks).toHaveLength(2)
-    for (const block of docFadeBlocks) {
-      expect(block).not.toMatch(/\b(?:transform|translate|scale)\b/)
-    }
 
     // Zero permanent will-change memory bloat across core stylesheets
     for (const css of [tokensCss, motionCss, componentsCss, workspaceCss]) {

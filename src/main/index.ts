@@ -112,9 +112,8 @@ try {
   // ignore if V8 flag disallowed
 }
 
-// Cap Chromium HTTP disk cache to 50 MB and give V8 768 MB old-space headroom so heavy editing/scrolling avoids major GC pauses
+// Cap Chromium HTTP disk cache to 50 MB while letting V8 size heaps dynamically across main and helper processes
 app.commandLine.appendSwitch('disk-cache-size', String(50 * 1024 * 1024))
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=768')
 
 // Lazy-load heavy multi-format converter (docx/xlsx/mammoth/jszip/unpdf/turndown) and HTML sanitizer
 // (sanitize-html + postcss) on demand so Electron main process startup stays fast and lean (~10-15 MB saved).
@@ -246,12 +245,46 @@ let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let jsonDraftWrite = Promise.resolve()
 let isQuitting = false
 let clipboardHistoryService: ClipboardHistoryService | null = null
+const clipboardSubscriberCounts = new Map<number, number>()
+let standbyReplenishTimer: ReturnType<typeof setTimeout> | null = null
 let clipboardPasteInFlight = false
 let suppressClipboardReopenUntil = 0
 let clipboardPrevExternalPid: number | null = null
 let lastExternalPidMac: number | null = null
 let externalBlurCheckTimer: ReturnType<typeof setTimeout> | null = null
 let macEventTapBridge: MacEventTapBridge | null = null
+
+function setClipboardHistorySubscribed(webContentsId: number, subscribed: boolean): void {
+  const current = clipboardSubscriberCounts.get(webContentsId) ?? 0
+  if (subscribed) {
+    clipboardSubscriberCounts.set(webContentsId, current + 1)
+    return
+  }
+  if (current <= 1) {
+    clipboardSubscriberCounts.delete(webContentsId)
+  } else {
+    clipboardSubscriberCounts.set(webContentsId, current - 1)
+  }
+}
+
+function clearClipboardSubscribersForWebContents(webContentsId: number): void {
+  clipboardSubscriberCounts.delete(webContentsId)
+}
+
+function broadcastClipboardHistoryState(state: unknown): void {
+  if (clipboardSubscriberCounts.size === 0) {
+    return
+  }
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (win.isDestroyed()) {
+      continue
+    }
+    const wc = win.webContents
+    if (!wc.isDestroyed() && clipboardSubscriberCounts.has(wc.id)) {
+      wc.send('clipboard-history:changed', state)
+    }
+  }
+}
 
 function captureFrontmostExternalPidMacSync(): number | null {
   if (process.platform !== 'darwin') return null
@@ -376,6 +409,7 @@ interface StandalonePluginWindowEntry {
   revealed: boolean
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
   idleDestroyTimer: ReturnType<typeof setTimeout> | null
+  webToolIdleTimer: ReturnType<typeof setTimeout> | null
   webToolView?: WebToolView
 }
 
@@ -664,6 +698,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   entry.webToolView?.setLayout(null, false)
+  scheduleHiddenWebToolRelease(entry)
   if (!entry.win.webContents.isDestroyed()) {
     entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
     entry.win.webContents.setBackgroundThrottling(true)
@@ -828,8 +863,42 @@ function deliverStandalonePluginInitialText(entry: StandalonePluginWindowEntry):
 }
 
 function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): void {
-  if (entry.idleDestroyTimer) clearTimeout(entry.idleDestroyTimer)
+  if (entry.idleDestroyTimer) {
+    clearTimeout(entry.idleDestroyTimer)
+  }
   entry.idleDestroyTimer = null
+}
+
+function clearWebToolIdleTimer(entry: StandalonePluginWindowEntry): void {
+  if (entry.webToolIdleTimer) {
+    clearTimeout(entry.webToolIdleTimer)
+    entry.webToolIdleTimer = null
+  }
+}
+
+function destroyEntryWebToolView(entry: StandalonePluginWindowEntry): boolean {
+  clearWebToolIdleTimer(entry)
+  if (!entry.webToolView) {
+    return false
+  }
+  entry.webToolView.destroy()
+  entry.webToolView = undefined
+  return true
+}
+
+function scheduleHiddenWebToolRelease(entry: StandalonePluginWindowEntry): void {
+  clearWebToolIdleTimer(entry)
+  if (!entry.webToolView) {
+    return
+  }
+  const policy = configStore.getMemoryPolicy()
+  const delayMs = policy === 'eco' ? 5_000 : policy === 'performance' ? 90_000 : 25_000
+  entry.webToolIdleTimer = setTimeout(() => {
+    entry.webToolIdleTimer = null
+    if (entry.hidden) {
+      destroyEntryWebToolView(entry)
+    }
+  }, delayMs)
 }
 
 function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, delayMs: number): void {
@@ -840,24 +909,35 @@ function scheduleStandalonePluginRecycling(entry: StandalonePluginWindowEntry, d
   entry.idleDestroyTimer = setTimeout(() => {
     entry.idleDestroyTimer = null
     if (entry.hidden) {
+      const wasStandby = entry.pluginId === WARM_STANDBY_PLUGIN_ID
       destroyStandalonePluginWindow(entry, { silent: true })
+      if (!wasStandby) {
+        scheduleStandbyShellReplenish(800)
+      }
     }
   }, delayMs)
 }
 
-function scheduleClosedStandalonePluginRecycling(entry: StandalonePluginWindowEntry, balancedDelayMs = 45_000): void {
+function scheduleClosedStandalonePluginRecycling(entry: StandalonePluginWindowEntry, balancedDelayMs = 25_000): void {
   const policy = configStore.getMemoryPolicy()
   scheduleStandalonePluginRecycling(entry, policy === 'eco' ? 250 : policy === 'performance' ? 90_000 : balancedDelayMs)
-  if (policy === 'performance') return
+  if (policy === 'performance') {
+    return
+  }
 
   for (const other of standalonePluginWindows.values()) {
-    if (other !== entry && other.hidden) scheduleStandalonePluginRecycling(other, 250)
+    if (other !== entry && other.hidden && other.pluginId !== WARM_STANDBY_PLUGIN_ID) {
+      scheduleStandalonePluginRecycling(other, 250)
+    }
   }
 }
 
 function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
-  if (intentPrewarmEntry === entry) intentPrewarmEntry = null
+  if (intentPrewarmEntry === entry) {
+    intentPrewarmEntry = null
+  }
   clearStandalonePluginIdleTimer(entry)
+  clearWebToolIdleTimer(entry)
   const updatedInputBeforeReveal = !entry.revealed && entry.standbyMounted &&
     (entry.pendingEditPayload !== null || entry.pendingInitialText !== null)
   if (entry.hidden || updatedInputBeforeReveal) {
@@ -899,6 +979,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   entry.webToolView?.setLayout(null, false)
+  scheduleHiddenWebToolRelease(entry)
   win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
   win.webContents.setBackgroundThrottling(true)
   scheduleClosedStandalonePluginRecycling(entry)
@@ -992,6 +1073,7 @@ function destroyStandalonePluginWindow(
   options?: { silent?: boolean }
 ): void {
   clearStandalonePluginIdleTimer(entry)
+  destroyEntryWebToolView(entry)
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
   if (entry.revealFallbackTimer) {
@@ -1004,14 +1086,19 @@ function destroyStandalonePluginWindow(
   }
   const wasVisible = !entry.hidden && !entry.win.isDestroyed() && entry.win.isVisible()
   for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
-    if (val === entry) standalonePluginWindows.delete(key)
+    if (val === entry) {
+      standalonePluginWindows.delete(key)
+    }
   }
   const win = entry.win
-  if (win.isDestroyed()) return
+  if (win.isDestroyed()) {
+    return
+  }
 
   const wcId = win.webContents.id
   cancelWorkbenchJob(wcId)
   screenshotService?.clearSubscribersForWebContents(wcId)
+  clearClipboardSubscribersForWebContents(wcId)
   if (!isQuitting && wasVisible) {
     endShortcutRecording(win.webContents)
   }
@@ -1056,6 +1143,10 @@ function closeAllStandalonePluginWindows(): void {
     clearTimeout(standalonePrewarmTimer)
     standalonePrewarmTimer = null
   }
+  if (standbyReplenishTimer) {
+    clearTimeout(standbyReplenishTimer)
+    standbyReplenishTimer = null
+  }
   if (externalBlurCheckTimer) {
     clearTimeout(externalBlurCheckTimer)
     externalBlurCheckTimer = null
@@ -1067,6 +1158,7 @@ function closeAllStandalonePluginWindows(): void {
   standalonePluginTransitioning = false
   for (const entry of Array.from(standalonePluginWindows.values())) {
     clearStandalonePluginIdleTimer(entry)
+    destroyEntryWebToolView(entry)
     entry.pendingEditPayload = null
     entry.pendingInitialText = null
     if (entry.revealFallbackTimer) {
@@ -1078,7 +1170,9 @@ function closeAllStandalonePluginWindows(): void {
       entry.blurHideTimer = null
     }
     if (!entry.win.isDestroyed()) {
-      screenshotService?.clearSubscribersForWebContents(entry.win.webContents.id)
+      const wcId = entry.win.webContents.id
+      screenshotService?.clearSubscribersForWebContents(wcId)
+      clearClipboardSubscribersForWebContents(wcId)
       entry.win.destroy()
     }
   }
@@ -1183,7 +1277,8 @@ function createStandalonePluginEntry(
     contentPainted: false,
     revealed: false,
     revealFallbackTimer: null,
-    idleDestroyTimer: null
+    idleDestroyTimer: null,
+    webToolIdleTimer: null
   }
   standalonePluginWindows.set(pluginId, entry)
 
@@ -1261,9 +1356,10 @@ function createStandalonePluginEntry(
     hideStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
-    entry.webToolView?.destroy()
-    entry.webToolView = undefined
-    if (intentPrewarmEntry === entry) intentPrewarmEntry = null
+    destroyEntryWebToolView(entry)
+    if (intentPrewarmEntry === entry) {
+      intentPrewarmEntry = null
+    }
     cancelWorkbenchJob(wcId)
     clearStandalonePluginIdleTimer(entry)
     entry.pendingEditPayload = null
@@ -1276,16 +1372,19 @@ function createStandalonePluginEntry(
       entry.blurHideTimer = null
     }
     for (const [key, val] of Array.from(standalonePluginWindows.entries())) {
-      if (val === entry) standalonePluginWindows.delete(key)
+      if (val === entry) {
+        standalonePluginWindows.delete(key)
+      }
     }
     screenshotService?.clearSubscribersForWebContents(wcId)
+    clearClipboardSubscribersForWebContents(wcId)
   })
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(wcId)
+      clearClipboardSubscribersForWebContents(wcId)
       if (!isInPlace) {
-        entry.webToolView?.destroy()
-        entry.webToolView = undefined
+        destroyEntryWebToolView(entry)
         entry.standbyMounted = false
         entry.launchPageReady = false
         entry.contentPainted = false
@@ -1350,15 +1449,61 @@ function createStandalonePluginEntry(
 }
 
 function prewarmStandalonePluginStandby(): void {
-  if (isQuitting) return
-  if (configStore.getMemoryPolicy() !== 'performance') return
-  if (standalonePluginWindows.size > 0) return
+  if (isQuitting || !rendererEntryUrl) {
+    return
+  }
+  const policy = configStore.getMemoryPolicy()
+  if (policy === 'eco') {
+    return
+  }
+  if (memoryManager && memoryManager.getOsMemoryPressure() !== 'normal') {
+    return
+  }
+  if (standalonePluginWindows.has(WARM_STANDBY_PLUGIN_ID)) {
+    return
+  }
+  if (!reserveStandalonePluginSlot(undefined, false)) {
+    return
+  }
   const entry = createStandalonePluginEntry(WARM_STANDBY_PLUGIN_ID, true, null)
-  scheduleStandalonePluginRecycling(entry, 90_000)
+  scheduleStandalonePluginRecycling(entry, policy === 'performance' ? 180_000 : 600_000)
+}
+
+function scheduleStandbyShellReplenish(delayMs = 1_800): void {
+  if (standbyReplenishTimer) {
+    clearTimeout(standbyReplenishTimer)
+    standbyReplenishTimer = null
+  }
+  if (isQuitting || configStore.getMemoryPolicy() === 'eco') {
+    return
+  }
+  standbyReplenishTimer = setTimeout(() => {
+    standbyReplenishTimer = null
+    prewarmStandalonePluginStandby()
+  }, delayMs)
+  standbyReplenishTimer.unref()
+}
+
+function resolveResidentFrequentPluginIds(
+  rawPluginIds: readonly string[],
+  policy: MemoryPolicy
+): string[] {
+  if (policy === 'eco') {
+    return []
+  }
+  const openCounts = pluginStore?.getPluginUsage().openCounts ?? {}
+  const activelyUsed = rawPluginIds.filter((id) => (openCounts[id] ?? 0) > 0)
+  if (policy === 'balanced') {
+    return activelyUsed.slice(0, 1)
+  }
+  const candidates = activelyUsed.length > 0 ? activelyUsed : [...rawPluginIds]
+  return candidates.slice(0, 2)
 }
 
 function startStandalonePluginPrewarm(): void {
-  if (!startupPluginPrewarmPending || isQuitting || !rendererEntryUrl) return
+  if (!startupPluginPrewarmPending || isQuitting || !rendererEntryUrl) {
+    return
+  }
   startupPluginPrewarmPending = false
   if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
     screenshotService?.prewarmCaptureOverlay()
@@ -1368,18 +1513,29 @@ function startStandalonePluginPrewarm(): void {
 }
 
 function prewarmPluginOnIntent(id: string): void {
-  if (isQuitting || configStore.getMemoryPolicy() === 'eco' ||
-    memoryManager?.getOsMemoryPressure() !== 'normal') return
-  if (id === 'builtin.screenshot-pin' || (id !== '__plugin-center__' && !pluginStore.isPluginEnabled(id))) return
+  if (
+    isQuitting ||
+    configStore.getMemoryPolicy() === 'eco' ||
+    memoryManager?.getOsMemoryPressure() !== 'normal'
+  ) {
+    return
+  }
+  if (id === 'builtin.screenshot-pin' || (id !== '__plugin-center__' && !pluginStore.isPluginEnabled(id))) {
+    return
+  }
   const existing = standalonePluginWindows.get(id)
   if (existing) {
-    if (existing === intentPrewarmEntry && existing.hidden) scheduleStandalonePluginRecycling(existing, 15_000)
+    if (existing === intentPrewarmEntry && existing.hidden) {
+      scheduleStandalonePluginRecycling(existing, 15_000)
+    }
     return
   }
   if (intentPrewarmEntry?.hidden && !frequentStandalonePluginIds.has(intentPrewarmEntry.pluginId)) {
     destroyStandalonePluginWindow(intentPrewarmEntry, { silent: true })
   }
-  if (!reserveStandalonePluginSlot(undefined, false)) return
+  if (!reserveStandalonePluginSlot(undefined, false)) {
+    return
+  }
   try {
     const entry = createStandalonePluginEntry(id, false, null, true)
     intentPrewarmEntry = entry
@@ -1389,11 +1545,12 @@ function prewarmPluginOnIntent(id: string): void {
   }
 }
 
-function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
+function refreshFrequentPluginWindows(rawPluginIds: readonly string[]): void {
   if (isQuitting || !rendererEntryUrl) {
     return
   }
   const policy = configStore.getMemoryPolicy()
+  const pluginIds = resolveResidentFrequentPluginIds(rawPluginIds, policy)
   const next = policy !== 'eco'
     ? new Set(pluginIds.map((id) => (id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : id)))
     : new Set<string>()
@@ -1403,7 +1560,7 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
   const previous = frequentStandalonePluginIds
   frequentStandalonePluginIds = next
 
-  const keepCaptureWarm = policy === 'performance' && pluginIds.includes('builtin.screenshot-pin')
+  const keepCaptureWarm = policy === 'performance' && rawPluginIds.includes('builtin.screenshot-pin')
   screenshotService?.setKeepCaptureWarm(keepCaptureWarm)
   if (keepCaptureWarm) {
     screenshotService?.prewarmCaptureOverlay()
@@ -1571,6 +1728,7 @@ function openStandalonePluginWindow(
     standby.win.webContents.send('plugin-window:switch', pluginId)
     resumeStandalonePluginWindow(standby)
     recordPluginOpen(pluginId)
+    scheduleStandbyShellReplenish(1_800)
     return true
   }
 
@@ -3582,9 +3740,16 @@ function createWindow(): void {
   mainWindow.on('focus', () => {
     clearStandalonePluginBackgroundFlags()
     lastExternalPidMac = null
-    if (!startupSyncTimer) activeSync?.notifyWindowFocus()
+    if (!startupSyncTimer) {
+      activeSync?.notifyWindowFocus()
+    }
     memoryManager?.cancelBackgroundTrim()
-    if (pluginStore) refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
+    if (!startupPluginPrewarmPending) {
+      prewarmStandalonePluginStandby()
+    }
+    if (pluginStore) {
+      refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
+    }
     globalShortcutManager?.refreshHighPriorityStatus()
   })
   mainWindow.on('blur', () => {
@@ -3603,6 +3768,7 @@ function createWindow(): void {
   mainWindow.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(mainWcId)
+      clearClipboardSubscribersForWebContents(mainWcId)
       if (!isInPlace && pluginNoteTarget) {
         pluginNoteTarget = null
         broadcastPluginNoteAvailability()
@@ -3611,6 +3777,7 @@ function createWindow(): void {
   })
   mainWindow.on('closed', () => {
     screenshotService?.clearSubscribersForWebContents(mainWcId)
+    clearClipboardSubscribersForWebContents(mainWcId)
     pluginNoteTarget = null
     broadcastPluginNoteAvailability()
   })
@@ -4408,6 +4575,9 @@ function registerIpcHandlers(): void {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setProgressBar(-1)
       }
+      setTimeout(() => {
+        mainProcessGc?.()
+      }, 1_500).unref()
     }
   }
 
@@ -5036,11 +5206,6 @@ function registerIpcHandlers(): void {
     return next
   })
   handle('plugins:get-usage', () => pluginStore.getPluginUsage())
-  ipcMain.on('plugins:record-workspace-open', (e, id: string) => {
-    if (e.sender === mainWindow?.webContents && isAppRenderer(e) && typeof id === 'string') {
-      recordPluginOpen(id)
-    }
-  })
   handle(
     'plugins:run-script',
     (_e, scriptCode: string, input: string, timeoutMs?: number, runKey?: string) =>
@@ -5241,6 +5406,18 @@ function registerIpcHandlers(): void {
   })
   handle('clipboard-history:get-state', () => {
     return clipboardHistoryService?.getState() ?? { monitoring: false, items: [] }
+  })
+  handle('clipboard-history:get-image', (_e, id: string) => {
+    if (typeof id !== 'string' || !id) {
+      return null
+    }
+    return clipboardHistoryService?.getFullImageDataUrl(id) ?? null
+  })
+  ipcMain.on('clipboard-history:subscribe', (e, subscribed: boolean) => {
+    if (!isAppRenderer(e)) {
+      return
+    }
+    setClipboardHistorySubscribed(e.sender.id, Boolean(subscribed))
   })
   handle('clipboard-history:set-monitoring', (_e, enabled: boolean) => {
     return clipboardHistoryService?.setMonitoring(Boolean(enabled)) ?? { monitoring: false, items: [] }
@@ -5445,17 +5622,29 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     return true
   })
   ipcMain.on('web-tool:layout', (e, bounds: Electron.Rectangle | null, visible: boolean) => {
-    if (!isAppRenderer(e)) return
-    const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry) return
-    if (!bounds || entry.hidden) {
-      entry.webToolView?.setLayout(null, false)
+    if (!isAppRenderer(e)) {
       return
     }
-    if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) {
+      return
+    }
+    if (!bounds || entry.hidden) {
+      entry.webToolView?.setLayout(null, false)
+      if (entry.hidden) {
+        scheduleHiddenWebToolRelease(entry)
+      }
+      return
+    }
+    if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) {
+      return
+    }
+    clearWebToolIdleTimer(entry)
     if (!entry.webToolView) {
       const plugin = pluginStore.listPlugins().find(({ manifest }) => manifest.id === entry.pluginId)
-      if (!plugin?.enabled || plugin.manifest.kind !== 'web-tool' || !plugin.manifest.webUrl) return
+      if (!plugin?.enabled || plugin.manifest.kind !== 'web-tool' || !plugin.manifest.webUrl) {
+        return
+      }
       try {
         entry.webToolView = new WebToolView(entry.win, plugin.manifest.webUrl)
       } catch (error) {
@@ -5493,13 +5682,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       revealRevision: entry.revealRevision
     }
   })
-  handle('plugin-window:consume-edit-payload', (e) => {
-    const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry) return null
-    const payload = entry.pendingEditPayload
-    entry.pendingEditPayload = null
-    return payload
-  })
   ipcMain.on('plugin-window:ready', (e, pluginId: string, revealRevision: number) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (
@@ -5536,16 +5718,6 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (typeof pinId === 'string' && pinId) {
       screenshotService?.markPinReady(pinId)
     }
-  })
-  handle('plugin-window:update-active', (e, nextRawId: string) => {
-    const entry = findStandalonePluginEntryBySender(e.sender)
-    if (!entry || entry.win.isDestroyed()) return { ok: false }
-    const nextId = normalizeStandalonePluginId(nextRawId)
-    if (nextId === entry.pluginId) return { ok: true }
-    // Keep every plugin strictly isolated in its own independent window:
-    // never hide, destroy, or replace the calling plugin window when opening another plugin.
-    openStandalonePluginWindow(nextId, { fromWorkspace: !entry.openedFromBackground })
-    return { ok: true, redirected: true }
   })
   ipcMain.on('plugin-window:note-target', (e, vaultPath: string | null, noteId: string | null) => {
     if (e.sender !== mainWindow?.webContents || !isAppRenderer(e)) return
@@ -6002,6 +6174,10 @@ app.whenReady().then(async () => {
         clearTimeout(standalonePrewarmTimer)
         standalonePrewarmTimer = null
       }
+      if (!keepFrequent && standbyReplenishTimer) {
+        clearTimeout(standbyReplenishTimer)
+        standbyReplenishTimer = null
+      }
       if (!widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
         if (widgetIdleTimer) {
           clearTimeout(widgetIdleTimer)
@@ -6022,6 +6198,9 @@ app.whenReady().then(async () => {
         destroyed = true
       }
       for (const entry of Array.from(standalonePluginWindows.values())) {
+        if (entry.hidden && destroyEntryWebToolView(entry)) {
+          destroyed = true
+        }
         if (
           entry.hidden &&
           !entry.win.isDestroyed() &&
@@ -6056,15 +6235,17 @@ app.whenReady().then(async () => {
     if (configStore.getAppConfig().theme === 'system') updateWindowThemeBackgrounds('system')
   })
 
-  // Serve active capture frame zero-copy via capture-frame://frame/<sessionId>
+  // Serve active capture frames and disk-backed screenshot history zero-copy via capture-frame://
   protocol.handle('capture-frame', async (request) => {
     try {
       const url = new URL(request.url)
-      if (url.host !== 'frame' || request.method !== 'GET') {
+      const isFrameRequest = url.host === 'frame'
+      const isHistoryRequest = url.host === 'history'
+      if ((!isFrameRequest && !isHistoryRequest) || request.method !== 'GET') {
         return new Response('Forbidden', { status: 403 })
       }
-      const sessionId = decodeURIComponent(url.pathname.slice(1))
-      if (sessionId === '__warmup') {
+      const resourceId = decodeURIComponent(url.pathname.slice(1))
+      if (isFrameRequest && resourceId === '__warmup') {
         return new Response(null, {
           status: 204,
           headers: {
@@ -6073,7 +6254,9 @@ app.whenReady().then(async () => {
           }
         })
       }
-      const resource = screenshotService?.getCaptureFrameResource(sessionId)
+      const resource = isHistoryRequest
+        ? screenshotService?.getHistoryImageResource(resourceId)
+        : screenshotService?.getCaptureFrameResource(resourceId)
       if (!resource) {
         return new Response('Capture frame not found', { status: 404 })
       }
@@ -6139,7 +6322,7 @@ app.whenReady().then(async () => {
   })
 
   clipboardHistoryService = new ClipboardHistoryService(app.getPath('userData'), (state) => {
-    sendToAllWindows('clipboard-history:changed', state)
+    broadcastClipboardHistoryState(state)
   })
   if (memoryManager) {
     const profile = memoryManager.getPolicyProfile()
@@ -6226,6 +6409,7 @@ app.whenReady().then(async () => {
   }
   const restoreFrequentPlugins = (): void => {
     if (memoryManager?.getOsMemoryPressure() === 'normal') {
+      prewarmStandalonePluginStandby()
       refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
     }
   }

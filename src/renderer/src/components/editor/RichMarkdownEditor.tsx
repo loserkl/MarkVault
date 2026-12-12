@@ -103,8 +103,6 @@ export interface SelectionAiPayload {
 export interface SelectionPluginPayload {
   pluginId: string
   text: string
-  from: number
-  to: number
 }
 
 export interface TableEditRequest {
@@ -198,11 +196,11 @@ export interface RichEditorHandle {
   openFind: (withReplace?: boolean) => void
   jumpToHeadingIndex: (index: number) => void
   getMarkdown: () => string
-  getSelection: () => { text: string; from: number; to: number } | null
+  getSelectedText: () => string | null
   getScrollRatio: () => number
   setScrollRatio: (ratio: number) => void
   replaceFullMarkdown: (md: string) => void
-  replaceRangeWithMarkdown: (from: number, to: number, md: string, rawText?: boolean) => boolean
+  replaceRangeWithMarkdown: (from: number, to: number, md: string) => boolean
 }
 
 interface RichMarkdownEditorProps {
@@ -2288,12 +2286,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
             return serializeProseMirrorDocToMarkdown(editor.state.doc)
           },
-          getSelection: () => {
+          getSelectedText: () => {
             if (!editor || editor.isDestroyed) return null
             const { from, to, empty } = editor.state.selection
             if (empty) return null
             const text = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
-            return text ? { text, from, to } : null
+            return text || null
           },
           getScrollRatio: () => {
             const el = editorWrapRef.current
@@ -2319,7 +2317,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             editor.commands.setContent(markdownToTiptapHtml(md), { emitUpdate: true })
             flushSerializedMarkdown()
           },
-          replaceRangeWithMarkdown: (from, to, md, rawText = false) => {
+          replaceRangeWithMarkdown: (from, to, md) => {
             if (!editor || editor.isDestroyed || !editor.isEditable || !getMountedEditorView(editor)) return false
             const docSize = editor.state.doc.content.size
             if (from < 0 || to > docSize || from >= to) return false
@@ -2328,7 +2326,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             const $from = editor.state.doc.resolve(from)
             const $to = editor.state.doc.resolve(to)
             const isInsideSingleBlock = $from.sameParent($to)
-            if (rawText || ($from.parent.type.name === 'codeBlock' && isInsideSingleBlock)) {
+            if ($from.parent.type.name === 'codeBlock' && isInsideSingleBlock) {
               focusEditorWithoutScroll(editor)
               editor
                 .chain()
@@ -2703,12 +2701,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     const selectedText = editor.state.doc.textBetween(from, to, '\n', ' ').trim()
                     if (!selectedText) return
                     setBubblePos(null)
-                    onPluginWithSelectionRef.current?.({
-                      pluginId,
-                      text: selectedText,
-                      from,
-                      to
-                    })
+                    onPluginWithSelectionRef.current?.({ pluginId, text: selectedText })
                   }
                 : undefined
             }

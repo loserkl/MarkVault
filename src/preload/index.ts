@@ -108,10 +108,16 @@ export const api = {
     options?: { closeWindow?: boolean; autoPaste?: boolean }
   ): Promise<ClipboardPasteResult> =>
     ipcRenderer.invoke('clipboard-history:paste-item', id, overrideText, options),
+  getClipboardHistoryImage: (id: string): Promise<string | null> =>
+    ipcRenderer.invoke('clipboard-history:get-image', id),
   onClipboardHistoryChanged: (callback: (state: BackgroundClipboardState) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, state: BackgroundClipboardState) => callback(state)
     ipcRenderer.on('clipboard-history:changed', handler)
-    return () => ipcRenderer.removeListener('clipboard-history:changed', handler)
+    ipcRenderer.send('clipboard-history:subscribe', true)
+    return () => {
+      ipcRenderer.removeListener('clipboard-history:changed', handler)
+      ipcRenderer.send('clipboard-history:subscribe', false)
+    }
   },
 
   // App & Vault
@@ -556,8 +562,6 @@ export const api = {
     options?: { toggleIfOpen?: boolean; initialText?: string | null }
   ): Promise<boolean> => ipcRenderer.invoke('plugin-window:open', pluginId, options),
   getPluginUsage: (): Promise<PluginUsageSnapshot> => ipcRenderer.invoke('plugins:get-usage'),
-  recordWorkspacePluginOpen: (pluginId: string): void =>
-    ipcRenderer.send('plugins:record-workspace-open', pluginId),
   onPluginUsageChanged: (callback: (usage: PluginUsageSnapshot) => void): (() => void) => {
     const listener = (_event: Electron.IpcRendererEvent, usage: PluginUsageSnapshot) => callback(usage)
     ipcRenderer.on('plugins:usage-changed', listener)
@@ -601,19 +605,9 @@ export const api = {
     pinned: boolean
     revealRevision: number
   } | null> => ipcRenderer.invoke('plugin-window:get-init-state'),
-  consumePluginWindowEditPayload: (): Promise<{
-    pinId?: string
-    dataUrl: string
-    width: number
-    height: number
-  } | null> => ipcRenderer.invoke('plugin-window:consume-edit-payload'),
   notifyWidgetReady: (): void => ipcRenderer.send('widget:ready'),
   notifyAlertReady: (): void => ipcRenderer.send('alert:ready'),
   notifyPinReady: (pinId: string): void => ipcRenderer.send('pin:ready', pinId),
-  updatePluginWindowActive: (
-    pluginId: string
-  ): Promise<{ ok: boolean; redirected?: boolean }> =>
-    ipcRenderer.invoke('plugin-window:update-active', pluginId),
   insertPluginOutputToMain: (markdown: string): Promise<PluginNoteInsertResult> =>
     ipcRenderer.invoke('plugin-window:insert-to-main', markdown),
   setPluginNoteTarget: (vaultPath: string | null, noteId: string | null): void =>

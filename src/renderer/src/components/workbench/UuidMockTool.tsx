@@ -1,5 +1,5 @@
 // 同一批测试数据可以切换导出格式。
-import React, { useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Check, Copy, Dices, RefreshCw } from 'lucide-react'
 import {
   generateMockDataset,

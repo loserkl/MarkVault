@@ -249,6 +249,35 @@ describe('ClipboardHistoryService image capture, copy suppression, and persisten
     expect(afterDeep.filter((i) => i.kind === 'text')).toHaveLength(1)
     svc.stop()
   })
+
+  it('offloads full-resolution images to disk blobs while keeping inline thumbnails lightweight and copy/preview lossless', async () => {
+    const dir = makeTempDir()
+    const svc = new ClipboardHistoryService(dir, () => {})
+    mockImageState.width = 1600
+    mockImageState.height = 1200
+    mockImageState.pngSizeBytes = 180_000
+    mockImageState.jpegSizeBytes = 12_000
+
+    const fullBytes = Buffer.alloc(180_000, 0x61)
+    const fullDataUrl = `data:image/png;base64,${fullBytes.toString('base64')}`
+    const entry = svc.recordImageDataUrl(fullDataUrl, 1600, 1200)
+    expect(entry).toBeTruthy()
+    expect(entry!.kind).toBe('image')
+    // Inline state holds compact resized thumbnail rather than 180 KB full-res payload
+    expect(entry!.value.length).toBeLessThan(fullDataUrl.length / 3)
+
+    const blobDir = path.join(dir, 'clipboard-blobs')
+    expect(fs.existsSync(blobDir)).toBe(true)
+    expect(fs.readdirSync(blobDir).length).toBe(1)
+
+    const resolvedFull = await svc.getFullImageDataUrl(entry!.id)
+    expect(resolvedFull).toBe(fullDataUrl)
+
+    // Deleting the entry prunes its disk blob cleanly
+    svc.deleteItem(entry!.id)
+    expect(fs.readdirSync(blobDir).length).toBe(0)
+    svc.stop()
+  })
 })
 
 describe('Standalone plugin independence invariants', () => {

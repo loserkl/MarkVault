@@ -1,5 +1,5 @@
 // 专注、倒计时和秒表分别计时，当日专注记录独立保存。
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, BellOff, Check, Clock, Pause, Play, Plus, RotateCcw, Sparkles, Timer, Trash2 } from 'lucide-react'
 import {
   buildFocusReviewMarkdown,
