@@ -1,6 +1,7 @@
 // 网站在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头。
 import { session, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
 import type { WebToolPageState } from '../../shared/workbenchTypes'
+import { networkGuard } from '../core/networkGuard'
 
 const WEB_TOOL_PARTITION = 'persist:markvault-web-tools'
 let webToolSession: Electron.Session | undefined
@@ -17,6 +18,7 @@ function getWebToolSession(): Electron.Session {
     // Browser tools can copy results, while sensitive permissions and clipboard reads stay off.
     webToolSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write')
     webToolSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'))
+    networkGuard.installSessionGuard(webToolSession, 'web-tool')
   }
   return webToolSession
 }
@@ -104,6 +106,21 @@ export class WebToolView {
 
   private load(url: string): void {
     const sequence = ++this.loadSequence
+    if (networkGuard.isStrictOfflineMode()) {
+      networkGuard.record({
+        source: 'web-tool',
+        method: 'GET',
+        url,
+        outcome: 'blocked-offline',
+        detail: '严格离线模式已拦截'
+      })
+      this.updateState({
+        status: 'error',
+        message: '当前已开启「严格离线模式」，已拦截访问外部网页（可在 设置 → 关于与隐私 中关闭）',
+        url
+      })
+      return
+    }
     this.updateState({ status: 'loading', url })
     void this.webContents.loadURL(url).catch((error) => {
       if (!this.webContents.isDestroyed() && sequence === this.loadSequence && this.state.status === 'loading' &&

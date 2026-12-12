@@ -16,6 +16,7 @@ import type {
 } from '../../shared/types'
 import { VaultDatabase, verifySqliteFile } from '../core/database'
 import { validateGitRemoteUrl } from '../core/configStore'
+import { isRemoteGitUrl, networkGuard } from '../core/networkGuard'
 import { mergeSqliteDatabases } from '../core/sqliteMerger'
 import { VAULT_GITIGNORE_CONTENT } from '../core/schema'
 import { WriteGate } from './writeGate'
@@ -60,6 +61,27 @@ export async function runGit(
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
   const finalArgs = [...gitSafetyArgs]
   const remoteUrl = includeAuth ? validateGitRemoteUrl(opts.remoteUrl ?? '') : ''
+
+  const subcmd = (args[0] || '').toLowerCase()
+  const isNetworkGitSubcmd =
+    subcmd === 'fetch' ||
+    subcmd === 'push' ||
+    subcmd === 'pull' ||
+    subcmd === 'clone' ||
+    subcmd === 'ls-remote'
+  const networkTargetUrl = isNetworkGitSubcmd
+    ? (opts.remoteUrl && isRemoteGitUrl(opts.remoteUrl)
+        ? opts.remoteUrl
+        : args.slice(1).find((a) => isRemoteGitUrl(a)) || '')
+    : ''
+  if (networkTargetUrl) {
+    networkGuard.assertAllowed({
+      source: 'git-sync',
+      method: `GIT ${subcmd.toUpperCase()}`,
+      url: networkTargetUrl
+    })
+  }
+
   if (opts.authType === 'https_token' && opts.token && /^https?:\/\//i.test(remoteUrl)) {
     const remote = new URL(remoteUrl)
     if (remote.protocol !== 'https:') throw new Error('使用 Git 令牌时，远程仓库地址必须使用 HTTPS')
@@ -79,6 +101,14 @@ export async function runGit(
       windowsHide: true,
       env
     })
+    if (networkTargetUrl) {
+      networkGuard.record({
+        source: 'git-sync',
+        method: `GIT ${subcmd.toUpperCase()}`,
+        url: networkTargetUrl,
+        outcome: 'allowed'
+      })
+    }
     return stdout
   } catch (err) {
     const killed =
@@ -96,7 +126,17 @@ export async function runGit(
           ? err.message
           : String(err)
     const message = killed ? `Git 命令执行超时 (timed out): ${raw}` : raw
-    throw new Error(sanitizeSecretText(message, opts.token))
+    const sanitized = sanitizeSecretText(message, opts.token)
+    if (networkTargetUrl) {
+      networkGuard.record({
+        source: 'git-sync',
+        method: `GIT ${subcmd.toUpperCase()}`,
+        url: networkTargetUrl,
+        outcome: 'error',
+        detail: sanitized
+      })
+    }
+    throw new Error(sanitized)
   }
 }
 

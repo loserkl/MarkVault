@@ -29,7 +29,9 @@ import {
   FolderOpen,
   PenLine,
   Keyboard,
-  Wrench
+  Wrench,
+  ExternalLink,
+  WifiOff
 } from 'lucide-react'
 import type {
   AiConfig,
@@ -47,6 +49,11 @@ import type {
   ThemeMode,
   VaultStats
 } from '@shared/types'
+import type { AppUpdateStatus, UpdatePreferences } from '@shared/updateTypes'
+import {
+  NETWORK_SOURCE_LABELS,
+  type NetworkAuditSnapshot
+} from '@shared/networkAuditTypes'
 import { AI_PROVIDER_PRESETS, getAiProviderPreset, parseAiPasteInput } from '@shared/aiPresets'
 import { MARKVAULT_AUTHOR } from '@shared/appInfo'
 import { THEME_MODES, THEME_PALETTES } from '@shared/theme'
@@ -159,21 +166,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiModels, setAiModels] = useState<AiModelOption[]>([])
   const [aiModelsNote, setAiModelsNote] = useState<{ ok: boolean; msg: string } | null>(null)
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
+  const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null)
+  const [updatePrefs, setUpdatePrefs] = useState<UpdatePreferences>({
+    autoCheckEnabled: true,
+    customFeedUrl: ''
+  })
+  const [customFeedInput, setCustomFeedInput] = useState('')
+  const [savingFeedUrl, setSavingFeedUrl] = useState(false)
+  const [showCustomFeed, setShowCustomFeed] = useState(false)
+  const [networkAudit, setNetworkAudit] = useState<NetworkAuditSnapshot | null>(null)
+  const [togglingOffline, setTogglingOffline] = useState(false)
 
   const loadSeqRef = useRef(0)
 
   const loadAll = async (targetTab: SettingsTab = tab) => {
     const seq = ++loadSeqRef.current
-    // Fast config IPCs resolve immediately so Sync/AI/Notifications tabs render without waiting for disk scans
+    // Fast config IPCs resolve immediately so Sync/AI/Notifications/About tabs render without waiting for disk scans
     const fastPromise = Promise.all([
       window.api.getGitConfig(),
       window.api.getAiConfig(),
-      window.api.getNotificationPrefs().catch(() => null)
-    ]).then(([g, ai, np]) => {
+      window.api.getNotificationPrefs().catch(() => null),
+      window.api.getUpdateStatus().catch(() => null),
+      window.api.getUpdatePrefs().catch(() => null),
+      window.api.getNetworkAudit().catch(() => null)
+    ]).then(([g, ai, np, updStatus, updPrefs, netAudit]) => {
       if (loadSeqRef.current !== seq) return
       setGitCfg(g)
       setAiCfg(ai)
       if (np) setNotifPrefs(np)
+      if (updStatus) setUpdateStatus(updStatus)
+      if (updPrefs) {
+        setUpdatePrefs(updPrefs)
+        setCustomFeedInput(updPrefs.customFeedUrl)
+      }
+      if (netAudit) setNetworkAudit(netAudit)
       setTokenInput('')
       setClearToken(false)
       setAiKeyInput('')
@@ -215,7 +241,155 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       return
     }
     void loadAll(initialTab)
+    const unsubscribeUpdate = window.api.onUpdateStatusChanged((nextStatus) => {
+      setUpdateStatus(nextStatus)
+    })
+    const unsubscribeNetwork = window.api.onNetworkAuditChanged((snapshot) => {
+      setNetworkAudit(snapshot)
+    })
+    return () => {
+      unsubscribeUpdate()
+      unsubscribeNetwork()
+    }
   }, [open, initialTab])
+
+  const handleToggleStrictOffline = async (enabled: boolean) => {
+    setTogglingOffline(true)
+    try {
+      const next = await window.api.setStrictOfflineMode(enabled)
+      setNetworkAudit(next)
+      onToast(
+        enabled
+          ? '已开启严格离线模式：应用底层将拦截所有外部网络请求'
+          : '已关闭严格离线模式：已恢复正常网络访问',
+        'success'
+      )
+    } catch (err) {
+      onToast(`切换离线模式失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setTogglingOffline(false)
+    }
+  }
+
+  const handleClearNetworkAudit = async () => {
+    try {
+      const next = await window.api.clearNetworkAudit()
+      setNetworkAudit(next)
+      onToast('已清空本次会话网络日志', 'success')
+    } catch (err) {
+      onToast(`清空失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleCopyNetworkAuditReport = async () => {
+    if (!networkAudit) return
+    const lines = [
+      `MarkVault 网络行为自查报告`,
+      `统计起点：${formatDateTime(networkAudit.sessionStartedAt)}`,
+      `严格离线模式：${networkAudit.strictOfflineMode ? '已开启（拦截全部外网请求）' : '未开启'}`,
+      `统计摘要：已放行 ${networkAudit.totalAllowed} 次 / 已离线拦截 ${networkAudit.totalBlocked} 次 / 失败 ${networkAudit.totalErrors} 次`,
+      `访问过的域名：${networkAudit.uniqueHosts.length > 0 ? networkAudit.uniqueHosts.join(', ') : '无（全程零外网请求）'}`,
+      '',
+      '请求明细（最新在前）：',
+      ...(networkAudit.entries.length === 0
+        ? ['（无外部网络请求记录）']
+        : networkAudit.entries.map((e) => {
+            const time = new Date(e.timestamp).toLocaleTimeString('zh-CN', { hour12: false })
+            const tag =
+              e.outcome === 'blocked-offline'
+                ? '已离线拦截'
+                : e.outcome === 'error'
+                  ? `失败${e.detail ? `: ${e.detail}` : ''}`
+                  : e.statusCode
+                    ? `HTTP ${e.statusCode}`
+                    : 'OK'
+            return `[${time}] [${NETWORK_SOURCE_LABELS[e.source]}] ${e.method} ${e.host}${e.path} -> ${tag}`
+          }))
+    ]
+    await navigator.clipboard.writeText(lines.join('\n'))
+    onToast('网络自查报告已复制到剪贴板', 'success')
+  }
+
+  const handleCheckUpdates = async () => {
+    try {
+      const res = await window.api.checkForUpdates()
+      setUpdateStatus(res)
+      if (res.phase === 'up-to-date') {
+        onToast(`当前已是最新版本 v${res.currentVersion}`, 'success')
+      } else if (res.phase === 'available-hot' && res.latestVersion) {
+        onToast(`发现新版本 v${res.latestVersion}，可一键热更新`, 'info')
+      } else if (res.phase === 'available-full' && res.latestVersion) {
+        onToast(`发现新版本 v${res.latestVersion}（需下载新版安装包）`, 'info')
+      } else if (res.phase === 'error' && res.error) {
+        onToast(`检查更新失败：${res.error}`, 'error')
+      }
+    } catch (err) {
+      onToast(`检查更新失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleOneClickHotUpdate = async () => {
+    try {
+      const res = await window.api.installHotUpdate()
+      setUpdateStatus(res)
+      if (res.phase === 'ready-to-restart') {
+        onToast(`新版本 v${res.latestVersion || ''} 已安装就绪，正在重启生效…`, 'success')
+        await window.api.restartToApplyUpdate()
+      } else if (res.phase === 'error' && res.error) {
+        onToast(`更新失败：${res.error}`, 'error')
+      }
+    } catch (err) {
+      onToast(`更新失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleRestartToApply = async () => {
+    try {
+      await window.api.restartToApplyUpdate()
+    } catch (err) {
+      onToast(`重启失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleRollbackHotUpdate = async () => {
+    const builtinVer = updateStatus?.builtinVersion || '0.2.0'
+    const ok = await confirm({
+      title: `回退到内置版本 v${builtinVer}？`,
+      message: '将停用当前热更新包并立即重启应用，你的所有笔记、设置和附件均不受影响。',
+      confirmText: '确认回退并重启',
+      cancelText: '取消'
+    })
+    if (!ok) return
+    try {
+      await window.api.rollbackHotUpdate()
+    } catch (err) {
+      onToast(`回退失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleToggleAutoCheck = async (enabled: boolean) => {
+    setUpdatePrefs((prev) => ({ ...prev, autoCheckEnabled: enabled }))
+    try {
+      const saved = await window.api.setUpdatePrefs({ autoCheckEnabled: enabled })
+      setUpdatePrefs(saved)
+    } catch (err) {
+      onToast(`保存更新设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    }
+  }
+
+  const handleSaveCustomFeed = async (nextUrl: string) => {
+    setSavingFeedUrl(true)
+    try {
+      const saved = await window.api.setUpdatePrefs({ customFeedUrl: nextUrl.trim() })
+      setUpdatePrefs(saved)
+      setCustomFeedInput(saved.customFeedUrl)
+      onToast(saved.customFeedUrl ? '已保存自定义更新源' : '已恢复默认 Gitee 更新源', 'success')
+    } catch (err) {
+      onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+    } finally {
+      setSavingFeedUrl(false)
+    }
+  }
 
   const patchNotifPrefs = async (patch: Partial<NotificationPreferences>) => {
     if (!notifPrefs) return
@@ -572,7 +746,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'shortcuts', label: '快捷键', icon: Keyboard },
     { id: 'storage', label: '数据与备份', icon: Database },
     { id: 'tools', label: '工具', icon: Wrench },
-    { id: 'about', label: '关于', icon: Info }
+    { id: 'about', label: '关于与隐私', icon: Info }
   ]
 
   const toolGroups = [
@@ -605,6 +779,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const isAuthIssue = highlightSyncIssue && syncStatus.errorKind === 'auth'
   const isUrlIssue = highlightSyncIssue && syncStatus.errorKind === 'not_found'
   const suggestCompact = Boolean(stats && stats.gitBytes > COMPACT_SUGGEST_BYTES)
+  const hasPendingUpdate =
+    updateStatus?.phase === 'available-hot' ||
+    updateStatus?.phase === 'available-full' ||
+    updateStatus?.phase === 'ready-to-restart'
+  const updateBusy =
+    updateStatus?.phase === 'checking' ||
+    updateStatus?.phase === 'downloading' ||
+    updateStatus?.phase === 'verifying' ||
+    updateStatus?.phase === 'installing'
 
   const syncStateLabel: Record<SyncStatus['state'], string> = {
     unconfigured: '未配置',
@@ -660,6 +843,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     strokeWidth={1.75}
                   />
                   <span className="hidden sm:inline truncate">{item.label}</span>
+                  {item.id === 'about' && hasPendingUpdate && (
+                    <span
+                      aria-label="有可用更新"
+                      className="w-2 h-2 rounded-full bg-accent shrink-0 sm:ml-auto"
+                    />
+                  )}
                 </button>
               )
             })}
@@ -1720,8 +1909,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <SettingsGroup title="关于 MarkVault">
                   <SettingsRow
                     label="版本"
-                    description="Markdown 笔记应用"
-                    control={<span className="text-body font-medium text-primary tabular-nums">v0.2.0</span>}
+                    description={
+                      updateStatus?.runningHotBundle
+                        ? `热更新生效中（内置底座 v${updateStatus.builtinVersion}）`
+                        : 'Markdown 笔记应用'
+                    }
+                    control={
+                      <div className="flex items-center gap-2">
+                        <span className="text-body font-medium text-primary tabular-nums">
+                          v{updateStatus?.currentVersion || '0.2.0'}
+                        </span>
+                        {updateStatus?.runningHotBundle && (
+                          <span className="px-1.5 py-0.5 rounded-md text-caption font-medium bg-accent/15 text-accent">
+                            热更新
+                          </span>
+                        )}
+                      </div>
+                    }
                   />
                   <SettingsRow
                     label="作者"
@@ -1770,6 +1974,411 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       )
                     }
                   />
+                </SettingsGroup>
+
+                <SettingsGroup title="软件更新">
+                  <SettingsRow
+                    label="检查更新"
+                    description={
+                      updateStatus?.phase === 'checking'
+                        ? '正在连接更新服务器检查新版本…'
+                        : updateStatus?.phase === 'downloading'
+                          ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
+                          : updateStatus?.phase === 'verifying'
+                            ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
+                            : updateStatus?.phase === 'installing'
+                              ? '正在原子解压并安装新版本…'
+                              : updateStatus?.phase === 'ready-to-restart'
+                                ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
+                                : updateStatus?.phase === 'available-hot'
+                                  ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 秒级热更新`
+                                  : updateStatus?.phase === 'available-full'
+                                    ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
+                                    : updateStatus?.phase === 'up-to-date'
+                                      ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
+                                      : updateStatus?.phase === 'error'
+                                        ? '检查或下载更新失败'
+                                        : '支持约 4 MB 签名热更新，无需重复下载完整安装包'
+                    }
+                    control={
+                      updateStatus?.phase === 'ready-to-restart' ? (
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleRestartToApply()}
+                        >
+                          立即重启生效
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={updateBusy}
+                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleCheckUpdates()}
+                        >
+                          {updateStatus?.phase === 'checking'
+                            ? '检查中…'
+                            : updateStatus?.phase === 'downloading'
+                              ? `下载中 ${updateStatus.downloadPercent ?? 0}%`
+                              : updateStatus?.phase === 'verifying'
+                                ? '校验中…'
+                                : updateStatus?.phase === 'installing'
+                                  ? '安装中…'
+                                  : '检查更新'}
+                        </Button>
+                      )
+                    }
+                  />
+
+                  {updateStatus?.phase === 'available-hot' && (
+                    <div className="px-4 py-3.5 bg-accent/5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="text-body font-semibold text-primary">
+                            新版本 v{updateStatus.latestVersion}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-caption font-medium bg-accent/15 text-accent">
+                            热更新 · {formatBytes(updateStatus.bundleSizeBytes || 0)}
+                          </span>
+                        </div>
+                        <span className="text-caption text-tertiary">
+                          Ed25519 签名校验 · 自动防崩溃回退
+                        </span>
+                      </div>
+                      {updateStatus.releaseNotes && (
+                        <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2.5 max-h-40 overflow-y-auto mv-thin-scroll select-text">
+                          {updateStatus.releaseNotes}
+                        </div>
+                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="primary"
+                          size="sm"
+                          icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleOneClickHotUpdate()}
+                        >
+                          一键更新并重启
+                        </Button>
+                        <Button
+                          variant="plain"
+                          size="sm"
+                          icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
+                        >
+                          查看发布页
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {(updateStatus?.phase === 'downloading' ||
+                    updateStatus?.phase === 'verifying' ||
+                    updateStatus?.phase === 'installing') && (
+                    <div className="px-4 py-3 space-y-2 bg-subtle/40">
+                      <div className="flex items-center justify-between text-caption text-secondary tabular-nums">
+                        <span>
+                          {updateStatus.phase === 'downloading'
+                            ? '正在下载增量更新包…'
+                            : updateStatus.phase === 'verifying'
+                              ? '正在验证数字签名与文件完整性…'
+                              : '正在写入更新包…'}
+                        </span>
+                        <span>
+                          {updateStatus.totalBytes
+                            ? `${formatBytes(updateStatus.downloadedBytes || 0)} / ${formatBytes(updateStatus.totalBytes)}`
+                            : `${updateStatus.downloadPercent ?? 0}%`}
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full rounded-full bg-separator overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-accent transition-[width] duration-150"
+                          style={{ width: `${Math.min(100, Math.max(4, updateStatus.downloadPercent ?? 0))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {updateStatus?.phase === 'ready-to-restart' && (
+                    <div className="px-4 py-3 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2 text-footnote text-emerald-700 dark:text-emerald-300">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                        <span>
+                          v{updateStatus.latestVersion} 已校验并安装完成，重启后即可使用新版本。
+                        </span>
+                      </div>
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => void handleRestartToApply()}
+                      >
+                        立即重启生效
+                      </Button>
+                    </div>
+                  )}
+
+                  {updateStatus?.phase === 'available-full' && (
+                    <div className="px-4 py-3.5 bg-amber-500/10 space-y-2.5">
+                      <div className="text-body font-semibold text-primary">
+                        发现大版本更新 v{updateStatus.latestVersion}
+                      </div>
+                      <p className="text-footnote text-secondary leading-relaxed">
+                        此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请下载新版安装包直接覆盖安装，笔记数据将自动保留。
+                      </p>
+                      {updateStatus.releaseNotes && (
+                        <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
+                          {updateStatus.releaseNotes}
+                        </div>
+                      )}
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => void window.api.openUpdateDownload()}
+                      >
+                        前往下载新版安装包
+                      </Button>
+                    </div>
+                  )}
+
+                  {updateStatus?.phase === 'error' && updateStatus.error && (
+                    <div className="px-4 py-3 bg-danger/10 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-footnote text-danger min-w-0 flex-1">
+                        <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                        <span className="break-all">{updateStatus.error}</span>
+                      </div>
+                      <Button
+                        variant="plain"
+                        size="sm"
+                        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                        onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
+                      >
+                        打开发布页
+                      </Button>
+                    </div>
+                  )}
+
+                  <SettingsRow
+                    label="启动时自动检查更新"
+                    description="联网启动后在后台静默检查新版本，发现可用更新时轻提示"
+                    control={
+                      <Switch
+                        checked={updatePrefs.autoCheckEnabled}
+                        onChange={(checked) => void handleToggleAutoCheck(checked)}
+                        ariaLabel="启动时自动检查更新"
+                      />
+                    }
+                  />
+
+                  {updateStatus?.runningHotBundle && (
+                    <SettingsRow
+                      label="回退至内置版本"
+                      description={`当前运行热更新 v${updateStatus.currentVersion}，如遇异常可随时恢复安装包内置版本 v${updateStatus.builtinVersion}`}
+                      control={
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleRollbackHotUpdate()}
+                        >
+                          回退至 v{updateStatus.builtinVersion}
+                        </Button>
+                      }
+                    />
+                  )}
+
+                  <SettingsRow
+                    label="更新源"
+                    description={
+                      updatePrefs.customFeedUrl
+                        ? `自定义：${updatePrefs.customFeedUrl}`
+                        : '默认使用 Gitee Releases（国内高速直连）'
+                    }
+                    control={
+                      <Button
+                        variant="plain"
+                        size="sm"
+                        onClick={() => setShowCustomFeed((v) => !v)}
+                      >
+                        {showCustomFeed ? '收起' : '自定义'}
+                      </Button>
+                    }
+                  />
+
+                  {showCustomFeed && (
+                    <div className="px-4 py-3 bg-subtle/40 space-y-2.5">
+                      <TextField
+                        value={customFeedInput}
+                        onChange={(e) => setCustomFeedInput(e.target.value)}
+                        placeholder="留空默认 Gitee Releases，或填入自托管 markvault-update.json 地址"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        {updatePrefs.customFeedUrl && (
+                          <Button
+                            variant="plain"
+                            size="sm"
+                            disabled={savingFeedUrl}
+                            onClick={() => void handleSaveCustomFeed('')}
+                          >
+                            恢复默认
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={savingFeedUrl}
+                          onClick={() => void handleSaveCustomFeed(customFeedInput)}
+                        >
+                          保存更新源
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+                </SettingsGroup>
+
+                <SettingsGroup title="隐私与网络透明">
+                  <SettingsRow
+                    label="严格离线模式（完全断网）"
+                    description={
+                      networkAudit?.strictOfflineMode
+                        ? '已生效：底层已拦截全部外网请求（含更新检查、Git 同步、AI、网页工具与页面外链），笔记与本地工具完全不受影响'
+                        : '开启后将在应用底层拦截一切外部网络连接，可彻底断网安心使用，需要同步或更新时再临时关闭'
+                    }
+                    control={
+                      <div className="flex items-center gap-2.5">
+                        {networkAudit?.strictOfflineMode && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            <WifiOff className="w-3 h-3" strokeWidth={2} />
+                            已断网保护
+                          </span>
+                        )}
+                        <Switch
+                          checked={Boolean(networkAudit?.strictOfflineMode)}
+                          disabled={togglingOffline}
+                          onChange={(checked) => void handleToggleStrictOffline(checked)}
+                          ariaLabel="严格离线模式"
+                        />
+                      </div>
+                    }
+                  />
+
+                  <div className="px-4 py-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-body font-medium text-primary">本次会话外网请求自查</div>
+                        <div className="text-caption text-tertiary mt-0.5 tabular-nums">
+                          {networkAudit
+                            ? `自 ${formatDateTime(networkAudit.sessionStartedAt)} 启动以来 · 已放行 ${networkAudit.totalAllowed} 次 · 已离线拦截 ${networkAudit.totalBlocked} 次${networkAudit.totalErrors > 0 ? ` · 失败 ${networkAudit.totalErrors} 次` : ''}`
+                            : '正在加载会话审计数据…'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleCopyNetworkAuditReport()}
+                          disabled={!networkAudit}
+                        >
+                          复制报告
+                        </Button>
+                        {networkAudit && networkAudit.entries.length > 0 && (
+                          <Button
+                            variant="plain"
+                            size="sm"
+                            icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleClearNetworkAudit()}
+                          >
+                            清空
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    {networkAudit && networkAudit.uniqueHosts.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                        <span className="text-tertiary">本次触达域名：</span>
+                        {networkAudit.uniqueHosts.map((host) => (
+                          <span
+                            key={host}
+                            className="px-2 py-0.5 rounded-md bg-subtle border border-separator font-mono text-secondary"
+                          >
+                            {host}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {!networkAudit || networkAudit.entries.length === 0 ? (
+                      <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-2.5">
+                        <ShieldCheck
+                          className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                          strokeWidth={1.75}
+                        />
+                        <div className="space-y-1">
+                          <div className="text-footnote font-medium text-emerald-800 dark:text-emerald-200">
+                            本次运行至今 0 次外部网络请求
+                          </div>
+                          <p className="text-caption text-secondary leading-relaxed">
+                            MarkVault 无账号、无埋点、无后台上报；仅在你主动检查更新、Git 同步、调用 AI 或打开网页工具时才发起联网，并实时记录在此处供随时核验。
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="rounded-lg border border-separator bg-window overflow-hidden">
+                        <div className="max-h-60 overflow-y-auto mv-thin-scroll divide-y divide-separator/70">
+                          {networkAudit.entries.map((entry) => {
+                            const timeLabel = new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
+                              hour12: false
+                            })
+                            return (
+                              <div
+                                key={entry.id}
+                                className="px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption hover:bg-subtle/40"
+                              >
+                                <span className="font-mono text-tertiary tabular-nums shrink-0">
+                                  {timeLabel}
+                                </span>
+                                <span className="px-1.5 py-0.5 rounded-md bg-subtle text-secondary shrink-0">
+                                  {NETWORK_SOURCE_LABELS[entry.source]}
+                                </span>
+                                <span className="font-mono text-tertiary shrink-0">{entry.method}</span>
+                                <span
+                                  className="font-mono text-primary truncate min-w-0 flex-1 select-text"
+                                  title={`${entry.host}${entry.path}${entry.detail ? ` — ${entry.detail}` : ''}`}
+                                >
+                                  {entry.host}
+                                  <span className="text-tertiary">{entry.path}</span>
+                                </span>
+                                {entry.outcome === 'blocked-offline' ? (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium shrink-0">
+                                    已离线拦截
+                                  </span>
+                                ) : entry.outcome === 'error' ? (
+                                  <span
+                                    className="px-1.5 py-0.5 rounded-full bg-danger/15 text-danger font-medium shrink-0"
+                                    title={entry.detail}
+                                  >
+                                    失败
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono shrink-0">
+                                    {entry.statusCode ? `HTTP ${entry.statusCode}` : 'OK'}
+                                  </span>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <p className="text-caption text-tertiary leading-relaxed">
+                      注：审计记录仅保存在当前内存会话中（退出即清空），URL 查询参数与令牌已自动脱敏；macOS 屏幕录制/辅助功能权限可完全拒绝，不影响核心写作功能。
+                    </p>
+                  </div>
                 </SettingsGroup>
 
                 <SettingsGroup title="核心技术">

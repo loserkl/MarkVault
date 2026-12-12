@@ -37,6 +37,7 @@ import {
 } from 'docx'
 import type { ImportResult, Note } from '../../shared/types'
 import { VaultDatabase } from './database'
+import { networkGuard } from './networkGuard'
 import {
   decodeSafe,
   extFromMimeType,
@@ -1195,7 +1196,8 @@ function importLocalImage(
 }
 
 async function downloadImportedImage(db: VaultDatabase, url: string) {
-  const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+  const guardedFetch = networkGuard.wrapFetch('import-image', (input, init) => globalThis.fetch(input, init))
+  const response = await guardedFetch(url, { signal: AbortSignal.timeout(10_000) })
   const mime = response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() ?? ''
   const ext = extFromMimeType(mime)
   if (!response.ok || !response.body || ext === 'bin' ||

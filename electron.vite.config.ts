@@ -9,6 +9,7 @@ export default defineConfig({
       minify: 'esbuild',
       rollupOptions: {
         input: {
+          bootstrap: resolve('src/main/bootstrap.ts'),
           index: resolve('src/main/index.ts'),
           syncWorker: resolve('src/main/sync/syncWorker.ts')
         }

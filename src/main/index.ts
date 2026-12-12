@@ -76,12 +76,17 @@ import type {
   PluginNoteInsertRequest,
   PluginNoteInsertResponse
 } from '../shared/workbenchTypes'
+import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
+import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
 import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { FOLDER_SEARCH_PLUGIN_ID } from '../shared/workbenchPlugins'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
+import { markHotBundleHealthy } from './core/hotUpdateState'
+import { networkGuard } from './core/networkGuard'
+import { HotUpdateService } from './core/updateService'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
 import { MemoryManager, type MemoryPolicyProfile } from './core/memoryManager'
@@ -256,6 +261,63 @@ let trayClickTimer: ReturnType<typeof setTimeout> | null = null
 let onlineWatcherTimer: ReturnType<typeof setInterval> | null = null
 let jsonDraftWrite = Promise.resolve()
 let isQuitting = false
+let relaunchOnQuit = false
+let updateService: HotUpdateService | null = null
+let hotBootMarkedHealthy = false
+let startupUpdateCheckTimer: ReturnType<typeof setTimeout> | null = null
+let hotHealthFallbackTimer: ReturnType<typeof setTimeout> | null = null
+let networkAuditBroadcastTimer: ReturnType<typeof setTimeout> | null = null
+let pendingNetworkAuditSnapshot: NetworkAuditSnapshot | null = null
+
+function isEffectiveOnline(): boolean {
+  return !networkGuard.isStrictOfflineMode() && net.isOnline()
+}
+
+function scheduleBroadcastNetworkAudit(snapshot: NetworkAuditSnapshot): void {
+  pendingNetworkAuditSnapshot = snapshot
+  if (networkAuditBroadcastTimer) return
+  networkAuditBroadcastTimer = setTimeout(() => {
+    networkAuditBroadcastTimer = null
+    const latest = pendingNetworkAuditSnapshot
+    pendingNetworkAuditSnapshot = null
+    if (latest && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('privacy:network-audit-changed', latest)
+    }
+  }, 120)
+  networkAuditBroadcastTimer.unref()
+}
+
+function getHotUpdatesDir(): string {
+  return process.env.MARKVAULT_HOT_UPDATES_DIR || path.join(app.getPath('userData'), 'updates')
+}
+
+function confirmHotBundleBootHealthy(): void {
+  if (hotBootMarkedHealthy) return
+  hotBootMarkedHealthy = true
+  if (hotHealthFallbackTimer) {
+    clearTimeout(hotHealthFallbackTimer)
+    hotHealthFallbackTimer = null
+  }
+  if (process.env.MARKVAULT_UPDATE_SOURCE === 'hot-bundle') {
+    const activeVer = process.env.MARKVAULT_ACTIVE_VERSION || app.getVersion()
+    try {
+      markHotBundleHealthy(getHotUpdatesDir(), activeVer)
+    } catch (err) {
+      console.warn('[MarkVault Update] Failed to mark hot bundle healthy:', err)
+    }
+  }
+}
+
+function broadcastUpdateStatus(status: AppUpdateStatus): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('app:update-status', status)
+  }
+}
+
+function requireUpdateService(): HotUpdateService {
+  if (!updateService) throw new Error('更新服务尚未初始化')
+  return updateService
+}
 let clipboardHistoryService: ClipboardHistoryService | null = null
 const clipboardSubscriberCounts = new Map<number, number>()
 let standbyReplenishTimer: ReturnType<typeof setTimeout> | null = null
@@ -547,10 +609,10 @@ function refreshSyncNetworkWatcher(): void {
   const cfg = configStore.getGitConfig(activeDb.paths.root)
   if (!cfg.autoSyncEnabled || !cfg.remoteUrl.trim()) return
 
-  let wasOnline = net.isOnline()
+  let wasOnline = isEffectiveOnline()
   if (!wasOnline) sync.notifyNetworkOffline()
   onlineWatcherTimer = setInterval(() => {
-    const online = net.isOnline()
+    const online = isEffectiveOnline()
     if (online === wasOnline) return
     wasOnline = online
     if (online) sync.notifyNetworkOnline()
@@ -3378,7 +3440,7 @@ async function openVault(vaultPath: string): Promise<{ vaultPath: string }> {
         broadcastLockState()
       },
       requestRendererFlush,
-      isOnline: () => net.isOnline()
+      isOnline: () => isEffectiveOnline()
     })
     activeSync = sync
     if (memoryManager) {
@@ -5152,8 +5214,11 @@ function registerIpcHandlers(): void {
 
   // ==================== Universal OpenAI-Compatible AI Assistant ====================
   // Use Chromium's net.fetch so AI requests honor macOS/Windows system proxies (e.g. Clash/Mihomo) & OS certs
+  const guardedAiFetch = networkGuard.wrapFetch('ai', (input, init) =>
+    net.fetch(typeof input === 'string' ? input : input.toString(), init)
+  )
   const aiNetFetch = (input: string, init?: RequestInit): Promise<Response> =>
-    net.fetch(input, init)
+    guardedAiFetch(input, init)
 
   handle('ai:get-config', () => configStore.getAiConfig())
   handle('ai:update-config', (_e, patch: AiConfigUpdate) => {
@@ -5742,7 +5807,10 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     return entry.pinned
   })
   ipcMain.on('workspace:painted', (e) => {
-    if (e.sender === mainWindow?.webContents && isAppRenderer(e)) startStandalonePluginPrewarm()
+    if (e.sender === mainWindow?.webContents && isAppRenderer(e)) {
+      confirmHotBundleBootHealthy()
+      startStandalonePluginPrewarm()
+    }
   })
   ipcMain.on('plugin-window:prewarm', (e, pluginId: string) => {
     if (!isAppRenderer(e) || typeof pluginId !== 'string' || pluginId.length > 64) return
@@ -6114,6 +6182,53 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     return requireGlobalShortcuts().getState()
   })
+
+  // Signed Hot-Bundle Update & Release Checks
+  handle('app:get-update-status', () => requireUpdateService().getStatus())
+  handle('app:get-update-prefs', () => configStore.getUpdatePrefs())
+  handle('app:set-update-prefs', (_e, patch: Partial<UpdatePreferences>) => {
+    const next = configStore.updateUpdatePrefs(patch)
+    updateService?.refreshStatus()
+    return next
+  })
+  handle('app:check-updates', () => requireUpdateService().checkForUpdates())
+  handle('app:install-hot-update', () => requireUpdateService().downloadAndInstallHotUpdate())
+  handle('app:restart-to-apply-update', () => {
+    relaunchOnQuit = true
+    setImmediate(() => app.quit())
+    return true
+  })
+  handle('app:rollback-hot-update', () => {
+    requireUpdateService().rollbackToBuiltinVersion()
+    relaunchOnQuit = true
+    setImmediate(() => app.quit())
+    return true
+  })
+  handle('app:open-update-download', async (_e, url?: string) => {
+    const status = requireUpdateService().getStatus()
+    const target =
+      (typeof url === 'string' && url.trim()) || status.fullDownloadUrl || status.releasePageUrl || ''
+    const parsed = target ? URL.parse(target) : null
+    if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
+      throw new Error('无效的更新下载链接')
+    }
+    await shell.openExternal(parsed.href)
+    return true
+  })
+
+  // Privacy: Strict Offline Mode & Transparent Network Audit Log
+  handle('privacy:get-network-audit', () => networkGuard.getSnapshot())
+  handle('privacy:set-strict-offline', (_e, enabled: boolean) => {
+    const saved = configStore.updatePrivacyNetworkConfig({ strictOfflineMode: Boolean(enabled) })
+    networkGuard.setStrictOfflineMode(saved.strictOfflineMode)
+    if (saved.strictOfflineMode) {
+      activeSync?.notifyNetworkOffline()
+    } else if (net.isOnline()) {
+      activeSync?.notifyNetworkOnline()
+    }
+    return networkGuard.getSnapshot()
+  })
+  handle('privacy:clear-network-audit', () => networkGuard.clearLog())
 }
 
 if (gotSingleInstanceLock) {
@@ -6126,6 +6241,20 @@ if (gotSingleInstanceLock) {
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
   configStore = new ConfigStore(app.getPath('userData'), createOsCryptoAdapter())
+  networkGuard.setStrictOfflineMode(configStore.getPrivacyNetworkConfig().strictOfflineMode)
+  networkGuard.installSessionGuard(session.defaultSession, 'renderer', {
+    skipLoopback: !app.isPackaged
+  })
+  networkGuard.onChanged((snapshot) => scheduleBroadcastNetworkAudit(snapshot))
+  updateService = new HotUpdateService({
+    updatesDir: getHotUpdatesDir(),
+    currentVersion: process.env.MARKVAULT_ACTIVE_VERSION || app.getVersion(),
+    builtinVersion: process.env.MARKVAULT_BUILTIN_VERSION || app.getVersion(),
+    runningHotBundle: process.env.MARKVAULT_UPDATE_SOURCE === 'hot-bundle',
+    getFeedUrl: () => configStore.getUpdatePrefs().customFeedUrl,
+    getAutoCheckEnabled: () => configStore.getUpdatePrefs().autoCheckEnabled,
+    onStatusChange: (status) => broadcastUpdateStatus(status)
+  })
   pluginStore = new PluginStore(app.getPath('userData'))
   screenshotService = new ScreenshotService({
     userDataDir: app.getPath('userData'),
@@ -6591,6 +6720,18 @@ app.whenReady().then(async () => {
 
   globalShortcutManager.refreshPluginBindings(pluginStore.listPlugins())
   setTimeout(startStandalonePluginPrewarm, 1_600).unref()
+  hotHealthFallbackTimer = setTimeout(() => {
+    confirmHotBundleBootHealthy()
+  }, 8_000)
+  hotHealthFallbackTimer.unref()
+  startupUpdateCheckTimer = setTimeout(() => {
+    startupUpdateCheckTimer = null
+    if (isQuitting || !updateService) return
+    if (!configStore.getUpdatePrefs().autoCheckEnabled) return
+    if (!isEffectiveOnline()) return
+    void updateService.checkForUpdates().catch(() => undefined)
+  }, 6_000)
+  startupUpdateCheckTimer.unref()
   const clampWindowToDisplay = (
     win: BrowserWindow | null,
     minSize: { width: number; height: number },
@@ -6717,6 +6858,7 @@ app.on('before-quit', (event) => {
           })
           if (choice === 0) {
             isQuitting = false
+            relaunchOnQuit = false
             return
           }
         }
@@ -6782,7 +6924,27 @@ app.on('before-quit', (event) => {
         clearInterval(onlineWatcherTimer)
         onlineWatcherTimer = null
       }
+      if (startupUpdateCheckTimer) {
+        clearTimeout(startupUpdateCheckTimer)
+        startupUpdateCheckTimer = null
+      }
+      if (hotHealthFallbackTimer) {
+        clearTimeout(hotHealthFallbackTimer)
+        hotHealthFallbackTimer = null
+      }
+      if (networkAuditBroadcastTimer) {
+        clearTimeout(networkAuditBroadcastTimer)
+        networkAuditBroadcastTimer = null
+      }
       await runSerializedVaultLifecycle(() => closeActiveVaultAsync()).catch(() => undefined)
+      if (relaunchOnQuit) {
+        try {
+          app.releaseSingleInstanceLock()
+        } catch {
+          // ignore
+        }
+        app.relaunch()
+      }
       app.quit()
     }
   }

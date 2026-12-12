@@ -5,6 +5,7 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, OcrRegion, OcrWorkbenchResponse } from '../../shared/workbenchTypes'
+import { networkGuard, OfflineModeBlockedError } from '../core/networkGuard'
 
 const execFileAsync = promisify(execFile)
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -31,9 +32,10 @@ export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: A
     }
   }
   const start = performance.now()
+  const guardedFetch = networkGuard.wrapFetch('api-tool', (input, init) => globalThis.fetch(input, init))
   let response: Response
   try {
-    response = await fetch(url, {
+    response = await guardedFetch(url, {
       method: input.method,
       headers,
       body: input.method === 'GET' || input.method === 'HEAD' || !input.body ? undefined : input.body,
@@ -41,7 +43,7 @@ export async function sendWorkbenchRequest(input: ApiWorkbenchRequest, signal: A
       signal
     })
   } catch (err) {
-    if (signal.aborted) throw err
+    if (signal.aborted || err instanceof OfflineModeBlockedError) throw err
     const cause = err && typeof err === 'object' && 'cause' in err ? (err as { cause?: { code?: string; message?: string } }).cause : undefined
     const detail = cause?.code ? `${cause.code}${cause.message ? ` (${cause.message})` : ''}` : cause?.message || (err instanceof Error ? err.message : String(err))
     throw new Error(`网络请求失败：${detail}`)

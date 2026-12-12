@@ -1,5 +1,6 @@
 import fs from 'fs'
 import path from 'path'
+import { networkGuard } from '../core/networkGuard'
 import { MARKVAULT_AUTHOR } from '../../shared/appInfo'
 import { normalizeOfficialPluginCopy } from '../../shared/officialPluginCopy'
 import { WORKBENCH_PLUGIN_MANIFESTS } from '../../shared/workbenchPlugins'
@@ -388,8 +389,9 @@ async function fetchRemoteText(url: string, maxBytes = 512 * 1024): Promise<stri
   const normalized = normalizeRemotePluginUrl(url)
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 12000)
+  const guardedFetch = networkGuard.wrapFetch('plugin-store', (input, init) => globalThis.fetch(input, init))
   try {
-    const res = await fetch(normalized, {
+    const res = await guardedFetch(normalized, {
       method: 'GET',
       signal: controller.signal,
       headers: {

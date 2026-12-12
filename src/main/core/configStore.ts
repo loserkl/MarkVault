@@ -14,6 +14,8 @@ import type {
   ThemeMode,
   WidgetState
 } from '../../shared/types'
+import type { UpdatePreferences } from '../../shared/updateTypes'
+import type { PrivacyNetworkConfig } from '../../shared/networkAuditTypes'
 
 export interface SecretCryptoAdapter {
   isAvailable(): boolean
@@ -61,6 +63,8 @@ interface PersistedAppConfig {
   }
   notificationPrefs?: NotificationPreferences
   memoryPolicy?: MemoryPolicy
+  updatePrefs?: UpdatePreferences
+  privacyNetwork?: PrivacyNetworkConfig
   aiConfig?: {
     provider: AiProviderPreset
     baseUrl: string
@@ -265,6 +269,54 @@ export class ConfigStore {
     }
     this.save()
     return this.getNotificationPreferences()
+  }
+
+  public getUpdatePrefs(): UpdatePreferences {
+    return {
+      autoCheckEnabled: this.data.updatePrefs?.autoCheckEnabled ?? true,
+      customFeedUrl: this.data.updatePrefs?.customFeedUrl ?? ''
+    }
+  }
+
+  public updateUpdatePrefs(patch: Partial<UpdatePreferences>): UpdatePreferences {
+    const prev = this.getUpdatePrefs()
+    let nextFeedUrl = prev.customFeedUrl
+    if (patch.customFeedUrl !== undefined) {
+      const trimmed = patch.customFeedUrl.trim()
+      if (trimmed) {
+        const parsed = URL.parse(trimmed)
+        if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
+          throw new Error('自定义更新源地址必须为有效的 http/https URL')
+        }
+      }
+      nextFeedUrl = trimmed
+    }
+    this.data.updatePrefs = {
+      autoCheckEnabled:
+        patch.autoCheckEnabled !== undefined ? Boolean(patch.autoCheckEnabled) : prev.autoCheckEnabled,
+      customFeedUrl: nextFeedUrl
+    }
+    this.save()
+    return this.getUpdatePrefs()
+  }
+
+  public getPrivacyNetworkConfig(): PrivacyNetworkConfig {
+    return {
+      strictOfflineMode: Boolean(this.data.privacyNetwork?.strictOfflineMode)
+    }
+  }
+
+  public updatePrivacyNetworkConfig(patch: Partial<PrivacyNetworkConfig>): PrivacyNetworkConfig {
+    const prev = this.getPrivacyNetworkConfig()
+    const next: PrivacyNetworkConfig = {
+      strictOfflineMode:
+        patch.strictOfflineMode !== undefined
+          ? Boolean(patch.strictOfflineMode)
+          : prev.strictOfflineMode
+    }
+    this.data.privacyNetwork = next
+    this.save()
+    return this.getPrivacyNetworkConfig()
   }
 
   public getAiConfig(): AiConfig {

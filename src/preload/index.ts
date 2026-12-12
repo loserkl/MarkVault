@@ -4,6 +4,8 @@
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
 import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PathSearchResult, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, WebToolPageState } from '../shared/workbenchTypes'
+import type { AppUpdateStatus, UpdatePreferences } from '../shared/updateTypes'
+import type { NetworkAuditSnapshot } from '../shared/networkAuditTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -842,6 +844,37 @@ export const api = {
     const handler = (_e: Electron.IpcRendererEvent, state: GlobalShortcutsState) => callback(state)
     ipcRenderer.on('shortcuts:global-changed', handler)
     return () => ipcRenderer.removeListener('shortcuts:global-changed', handler)
+  },
+
+  // Signed Hot-Bundle App Updates
+  getUpdateStatus: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('app:get-update-status'),
+  getUpdatePrefs: (): Promise<UpdatePreferences> => ipcRenderer.invoke('app:get-update-prefs'),
+  setUpdatePrefs: (patch: Partial<UpdatePreferences>): Promise<UpdatePreferences> =>
+    ipcRenderer.invoke('app:set-update-prefs', patch),
+  checkForUpdates: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('app:check-updates'),
+  installHotUpdate: (): Promise<AppUpdateStatus> => ipcRenderer.invoke('app:install-hot-update'),
+  restartToApplyUpdate: (): Promise<boolean> => ipcRenderer.invoke('app:restart-to-apply-update'),
+  rollbackHotUpdate: (): Promise<boolean> => ipcRenderer.invoke('app:rollback-hot-update'),
+  openUpdateDownload: (url?: string): Promise<boolean> =>
+    ipcRenderer.invoke('app:open-update-download', url),
+  onUpdateStatusChanged: (callback: (status: AppUpdateStatus) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: AppUpdateStatus) => callback(status)
+    ipcRenderer.on('app:update-status', handler)
+    return () => ipcRenderer.removeListener('app:update-status', handler)
+  },
+
+  // Privacy: Strict Offline Mode & Transparent Network Audit Log
+  getNetworkAudit: (): Promise<NetworkAuditSnapshot> =>
+    ipcRenderer.invoke('privacy:get-network-audit'),
+  setStrictOfflineMode: (enabled: boolean): Promise<NetworkAuditSnapshot> =>
+    ipcRenderer.invoke('privacy:set-strict-offline', enabled),
+  clearNetworkAudit: (): Promise<NetworkAuditSnapshot> =>
+    ipcRenderer.invoke('privacy:clear-network-audit'),
+  onNetworkAuditChanged: (callback: (snapshot: NetworkAuditSnapshot) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, snapshot: NetworkAuditSnapshot) =>
+      callback(snapshot)
+    ipcRenderer.on('privacy:network-audit-changed', handler)
+    return () => ipcRenderer.removeListener('privacy:network-audit-changed', handler)
   }
 }
 

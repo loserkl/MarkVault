@@ -304,6 +304,37 @@ export default function App() {
     },
     []
   )
+  const settingsTabRef = useRef(settingsTab)
+  settingsTabRef.current = settingsTab
+  const notifiedUpdateVersionRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    const notifyIfUpdateAvailable = (status: {
+      phase: string
+      latestVersion?: string
+    }) => {
+      if (!status.latestVersion) return
+      if (status.phase !== 'available-hot' && status.phase !== 'available-full') return
+      if (notifiedUpdateVersionRef.current === status.latestVersion) return
+      if (settingsOpenRef.current && settingsTabRef.current === 'about') return
+      notifiedUpdateVersionRef.current = status.latestVersion
+      toast({
+        kind: 'info',
+        message:
+          status.phase === 'available-hot'
+            ? `发现 MarkVault 新版本 v${status.latestVersion}（支持一键热更新）`
+            : `发现 MarkVault 新版本 v${status.latestVersion}（需下载新版安装包）`,
+        durationMs: 10_000,
+        action: {
+          label: status.phase === 'available-hot' ? '去更新' : '查看',
+          onClick: () => openSettings('about')
+        }
+      })
+    }
+
+    void window.api.getUpdateStatus().then(notifyIfUpdateAvailable).catch(() => undefined)
+    return window.api.onUpdateStatusChanged(notifyIfUpdateAvailable)
+  }, [openSettings, toast])
   const handleOpenSettings = useCallback(() => openSettings('general'), [openSettings])
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])

@@ -7,3 +7,4 @@ test/
 .vitest/
 coverage/
 build/mac/
+release-hot/
