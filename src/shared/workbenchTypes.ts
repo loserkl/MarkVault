@@ -78,14 +78,15 @@ export interface PluginNoteInsertRequest {
 
 export type PluginNoteInsertResult = 'inserted' | 'no-vault' | 'no-note' | 'note-changed' | 'unavailable'
 
-export const FOLDER_SEARCH_QUERY_LIMIT = 1024
+export const PATH_SEARCH_QUERY_LIMIT = 1024
 
-export interface FolderSearchMatch {
+export interface PathSearchMatch {
   path: string
   name: string
+  kind: 'file' | 'folder'
 }
 
-export interface FolderSearchResult {
-  folders: FolderSearchMatch[]
+export interface PathSearchResult {
+  items: PathSearchMatch[]
   limited: boolean
 }

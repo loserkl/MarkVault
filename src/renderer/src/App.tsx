@@ -55,6 +55,7 @@ import {
   type EditorViewMode,
   type MarkdownEditorHandle
 } from './components/MarkdownEditor'
+import { ContentZoomControls } from './components/ContentZoomControls'
 import { NoteTabsBar, type OpenNoteTab } from './components/NoteTabsBar'
 import { ImportProgressCard } from './components/ImportProgressCard'
 import type { PaletteCommandItem } from './components/QuickSearchModal'
@@ -2808,6 +2809,9 @@ export default function App() {
   const optimisticSelectedNoteId = pendingNoteId ?? activeNote?.id ?? null
   const activeTabNoteId = optimisticSelectedNoteId
   const tabsDirty = saving || saveFailed
+  const showDocumentZoom = !focusMode && Boolean(
+    activeNote && !(activeNote.isLocked && (activeNote.lockedContentRedacted || !lockStatus.sessionUnlocked))
+  )
 
   const noteTabsBar = useMemo(
     () => (
@@ -2829,6 +2833,18 @@ export default function App() {
         onCloseRightTabs={handleCloseRightTabs}
         onCloseAllTabs={handleCloseAllTabs}
         onCreateNote={handleCreateNoteCb}
+        rightSlot={
+          <>
+            {statusControls}
+            {showDocumentZoom && (
+              <ContentZoomControls
+                label="笔记内容缩放"
+                preference="docZoom"
+                onBeforeChange={() => editorHandleRef.current?.captureScrollRatio()}
+              />
+            )}
+          </>
+        }
         getNoteMenu={getTabNoteMenuCb}
         onCopyNoteFile={handleCopyNoteFile}
         onGoBack={handleNavBack}
@@ -2853,6 +2869,8 @@ export default function App() {
       handleCloseRightTabs,
       handleCloseAllTabs,
       handleCreateNoteCb,
+      statusControls,
+      showDocumentZoom,
       getTabNoteMenuCb,
       handleCopyNoteFile,
       handleNavBack,

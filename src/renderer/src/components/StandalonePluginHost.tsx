@@ -33,9 +33,6 @@ const TransformPluginRunnerModal = lazy(() =>
 const WebToolPluginModal = lazy(() =>
   import('./WebToolPluginModal').then((m) => ({ default: m.WebToolPluginModal }))
 )
-const PluginCenterModal = lazy(() =>
-  import('./PluginCenterModal').then((m) => ({ default: m.PluginCenterModal }))
-)
 
 const WORKBENCH_COMPONENTS = {
   [FOLDER_SEARCH_PLUGIN_ID]: lazy(() => import('./workbench/FolderSearchTool')),
@@ -115,6 +112,7 @@ export const StandalonePluginHost: React.FC = () => {
   const [activeId, setActiveId] = useState<string>(() => readInitialPluginId())
   const [plugins, setPlugins] = useState<InstalledPluginRecord[]>([])
   const [loading, setLoading] = useState(true)
+  const [centerModule, setCenterModule] = useState<typeof import('./PluginCenterModal') | null>(null)
   const [windowVisible, setWindowVisible] = useState(() => {
     const [, query = ''] = window.location.hash.split('?', 2)
     return activeId !== '__warm-standby__' && new URLSearchParams(query).get('prewarm') !== '1'
@@ -152,6 +150,24 @@ export const StandalonePluginHost: React.FC = () => {
   )
 
   const pluginMounted = activeId !== '__warm-standby__'
+  const isPluginCenter = activeId === '__plugin-center__'
+  const PluginCenterModal = centerModule?.PluginCenterModal
+
+  // 备用窗口提前加载中心的模块，直接打开时则与插件列表并行加载。
+  useEffect(() => {
+    if (centerModule || (pluginMounted && !isPluginCenter)) return
+    let live = true
+    void import('./PluginCenterModal')
+      .then((module) => {
+        if (live) setCenterModule(module)
+      })
+      .catch((error) => {
+        if (live && isPluginCenter) {
+          window.api.notifyPluginWindowLoadError(error instanceof Error ? error.message : String(error))
+        }
+      })
+    return () => { live = false }
+  }, [centerModule, isPluginCenter, pluginMounted])
 
   // Single round-trip init hydration (pluginId, plugins, vault status, platform, maximize, pin, editPayload)
   // so Frame 0 already has complete header pills & Plugin Center data with zero post-reveal pop-in.
@@ -206,8 +222,8 @@ export const StandalonePluginHost: React.FC = () => {
     }
   }, [])
 
+  // 备用窗口也跟随安装和启用状态，打开时直接使用最新列表。
   useEffect(() => {
-    if (!pluginMounted) return
     let generation = 0
     const refresh = () => {
       const request = ++generation
@@ -226,7 +242,7 @@ export const StandalonePluginHost: React.FC = () => {
       generation++
       unsubscribe()
     }
-  }, [pluginMounted])
+  }, [])
 
   useEffect(() => {
     if (!pluginMounted) return
@@ -527,7 +543,7 @@ export const StandalonePluginHost: React.FC = () => {
   const activeRecord = plugins.find(({ manifest }) => manifest.id === manifestId)
   const enabled = activeRecord?.enabled !== false
   const renderActivePlugin = (): React.ReactNode => {
-    if (activeId === '__plugin-center__') {
+    if (isPluginCenter && PluginCenterModal) {
       return (
         <PluginCenterModal
           open
@@ -719,7 +735,7 @@ export const StandalonePluginHost: React.FC = () => {
 
   return (
     <StandalonePluginContext.Provider value={ctxValue}>
-      {pluginMounted && !loading && (
+      {pluginMounted && !loading && (!isPluginCenter || PluginCenterModal) && (
         <Suspense fallback={null}>
           <div key={activeId} className="fixed inset-0 flex flex-col bg-window">
             {renderActivePlugin()}

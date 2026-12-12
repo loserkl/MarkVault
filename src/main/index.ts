@@ -1522,7 +1522,11 @@ function prewarmPluginOnIntent(id: string): void {
   ) {
     return
   }
-  if (id === 'builtin.screenshot-pin' || (id !== '__plugin-center__' && !pluginStore.isPluginEnabled(id))) {
+  if (id === '__plugin-center__') {
+    if (!standalonePluginWindows.has(id)) prewarmStandalonePluginStandby()
+    return
+  }
+  if (id === 'builtin.screenshot-pin' || !pluginStore.isPluginEnabled(id)) {
     return
   }
   const existing = standalonePluginWindows.get(id)
@@ -5352,27 +5356,29 @@ function registerIpcHandlers(): void {
   )
   handle('workbench:folder-search', (e, query: string, directory: string | null) =>
     runWorkbenchJob(e.sender, [FOLDER_SEARCH_PLUGIN_ID], async (signal) => {
-      const { searchFolders } = await import('./plugins/folderSearchService')
-      return searchFolders(query, directory, signal)
+      const { searchPaths } = await import('./plugins/folderSearchService')
+      return searchPaths(query, directory, signal)
     }, 6_000)
   )
   handle('workbench:folder-search-choose-directory', async (e) => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
     const result = await showOpenDialogSafe(e.sender, {
-      title: '选择要搜索的目录',
+      title: '选择目录',
       properties: ['openDirectory']
     })
     return result.canceled ? null : result.filePaths[0] ?? null
   })
-  handle('workbench:folder-search-open', async (e, folderPath: string) => {
+  handle('workbench:folder-search-open', async (e, entryPath: string) => {
     requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
-    const { requireFolderPath } = await import('./plugins/folderSearchService')
-    const directory = await requireFolderPath(folderPath)
-    if (process.platform === 'darwin' && /\.(app|bundle|pkg|plugin|prefpane|workflow)\/?$/i.test(directory)) {
-      shell.showItemInFolder(path.normalize(directory).replace(/\/$/, ''))
-      return
+    const { getSearchPathKind } = await import('./plugins/folderSearchService')
+    const kind = await getSearchPathKind(entryPath)
+    if (!kind) throw new Error('文件或文件夹已移动或无法访问')
+    const isMacPackage = process.platform === 'darwin' && /\.(app|bundle|pkg|plugin|prefpane|workflow)\/?$/i.test(entryPath)
+    if (kind === 'file' || isMacPackage) {
+      shell.showItemInFolder(path.normalize(entryPath).replace(/\/$/, ''))
+    } else if (await shell.openPath(entryPath)) {
+      throw new Error('无法打开该文件夹')
     }
-    if (await shell.openPath(directory)) throw new Error('无法打开该文件夹')
   })
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)

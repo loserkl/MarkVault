@@ -31,6 +31,7 @@ interface NoteTabsBarProps {
   onCloseRightTabs?: (noteId: string) => void
   onCloseAllTabs?: () => void
   onCreateNote?: () => void
+  rightSlot?: React.ReactNode
   getNoteMenu?: (id: string, anchor?: HTMLElement) => { note: NoteSummary; context: NoteMenuContext } | null
   onCopyNoteFile: (id: string) => Promise<void>
   onGoBack: () => void
@@ -61,6 +62,7 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     onCloseRightTabs,
     onCloseAllTabs,
     onCreateNote,
+    rightSlot,
     getNoteMenu,
     onCopyNoteFile,
     onGoBack,
@@ -403,6 +405,11 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
         )}
 
         <div className="min-w-8 flex-1 self-stretch" aria-hidden="true" />
+        {rightSlot && (
+          <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+            {rightSlot}
+          </div>
+        )}
         {/* Tab Right-Click Context Menu */}
         <PortalMenu
           open={Boolean(ctxMenu)}

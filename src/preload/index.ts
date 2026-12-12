@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, FolderSearchResult, OcrWorkbenchResponse, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PathSearchResult, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult, WebToolPageState } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -79,10 +79,10 @@ import type {
 export const api = {
   workbenchRequest: (input: ApiWorkbenchRequest): Promise<ApiWorkbenchResponse> => ipcRenderer.invoke('workbench:request', input),
   workbenchOcr: (dataUrl: string, language: 'auto' | 'zh' | 'en'): Promise<OcrWorkbenchResponse> => ipcRenderer.invoke('workbench:ocr', dataUrl, language),
-  searchWorkbenchFolders: (query: string, directory: string | null): Promise<FolderSearchResult> =>
+  searchWorkbenchPaths: (query: string, directory: string | null): Promise<PathSearchResult> =>
     ipcRenderer.invoke('workbench:folder-search', query, directory),
   chooseFolderSearchDirectory: (): Promise<string | null> => ipcRenderer.invoke('workbench:folder-search-choose-directory'),
-  openWorkbenchFolder: (folderPath: string): Promise<void> => ipcRenderer.invoke('workbench:folder-search-open', folderPath),
+  openWorkbenchSearchResult: (entryPath: string): Promise<void> => ipcRenderer.invoke('workbench:folder-search-open', entryPath),
   cancelWorkbenchJob: (): Promise<void> => ipcRenderer.invoke('workbench:cancel'),
   readWorkbenchClipboard: (imageOnly = false, previousFingerprint?: string): Promise<ClipboardWorkbenchItem | null> => ipcRenderer.invoke('workbench:read-clipboard', imageOnly, previousFingerprint),
   writeWorkbenchImage: (dataUrl: string): Promise<boolean> => ipcRenderer.invoke('workbench:write-image', dataUrl),

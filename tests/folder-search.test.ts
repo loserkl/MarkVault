@@ -5,11 +5,11 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { buildWindowsFolderQuery, requireFolderPath, searchFolders } from '../src/main/plugins/folderSearchService'
+import { buildWindowsPathQuery, getSearchPathKind, searchPaths } from '../src/main/plugins/folderSearchService'
 
 vi.mock('node:child_process', () => ({ spawn: vi.fn() }))
 
-describe('本地文件夹搜索', () => {
+describe('本地文件与文件夹搜索', () => {
   let root: string
 
   beforeEach(async () => {
@@ -21,56 +21,75 @@ describe('本地文件夹搜索', () => {
     await fs.rm(root, { recursive: true, force: true })
   })
 
-  it('根据名称或路径匹配子目录，忽略同名文件和符号链接', async () => {
+  it('按名称查找文件和文件夹，支持扩展名、路径片段和无扩展名文件', async () => {
     const group = path.join(root, '工作资料')
     const folder = path.join(group, '设计稿')
+    const document = path.join(root, '设计稿.PDF')
+    const script = path.join(group, '设计稿.sql')
+    const extensionless = path.join(group, 'Makefile')
     await fs.mkdir(folder, { recursive: true })
-    await fs.writeFile(path.join(root, '设计稿.txt'), '')
+    await fs.writeFile(document, '正文关键词')
+    await fs.writeFile(script, 'SELECT 1;')
+    await fs.writeFile(extensionless, '')
     await fs.symlink(group, path.join(root, '设计稿副本'), process.platform === 'win32' ? 'junction' : 'dir')
 
-    for (const query of ['设计稿', '工作资料/设计']) {
-      const result = await searchFolders(query, root, new AbortController().signal)
-      expect(result).toEqual({ folders: [{ name: '设计稿', path: folder }], limited: false })
-    }
+    const signal = new AbortController().signal
+    const mixed = await searchPaths('设计稿', root, signal)
+    expect(mixed.items).toHaveLength(3)
+    expect(mixed.items[0]).toEqual({ name: '设计稿', path: folder, kind: 'folder' })
+    expect(mixed.items).toContainEqual({ name: '设计稿.PDF', path: document, kind: 'file' })
+    expect(mixed.items).toContainEqual({ name: '设计稿.sql', path: script, kind: 'file' })
+    expect((await searchPaths('工作资料/设计稿.sql', root, signal)).items.map((item) => item.path)).toEqual([script])
+    expect((await searchPaths('设计稿.pdf', root, signal)).items.map((item) => item.path)).toEqual([document])
+    expect((await searchPaths('makefile', root, signal)).items.map((item) => item.path)).toEqual([extensionless])
+    expect(await searchPaths('正文关键词', root, signal)).toEqual({ items: [], limited: false })
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it('限制结果数量并优先显示名称完全匹配的目录', async () => {
+  it('对文件和文件夹共用结果上限，并优先显示名称完全匹配的项', async () => {
     const exact = path.join(root, '报告')
     await fs.mkdir(exact)
-    await Promise.all(Array.from({ length: 70 }, (_, index) => fs.mkdir(path.join(root, `报告 ${index}`))))
+    await Promise.all(Array.from({ length: 70 }, (_, index) => fs.writeFile(path.join(root, `报告 ${index}.txt`), '')))
 
-    const result = await searchFolders('报告', root, new AbortController().signal)
+    const result = await searchPaths('报告', root, new AbortController().signal)
     expect(result.limited).toBe(true)
-    expect(result.folders).toHaveLength(60)
-    expect(result.folders[0]?.path).toBe(exact)
+    expect(result.items).toHaveLength(60)
+    expect(result.items[0]?.path).toBe(exact)
   })
 
-  it('空输入和现有完整路径不启动系统查询，打开前校验目标是目录', async () => {
+  it('空输入与完整路径无需系统查询，区分可定位的文件和可打开的目录', async () => {
     const signal = new AbortController().signal
-    expect(await searchFolders(' ', null, signal)).toEqual({ folders: [], limited: false })
-    expect((await searchFolders(root, null, signal)).folders[0]?.path).toBe(root)
     const file = path.join(root, '文件.txt')
     await fs.writeFile(file, '')
-    await expect(requireFolderPath(file)).rejects.toThrow('无法访问')
+    expect(await searchPaths(' ', null, signal)).toEqual({ items: [], limited: false })
+    expect((await searchPaths(root, null, signal)).items[0]).toMatchObject({ path: root, kind: 'folder' })
+    expect((await searchPaths(file, null, signal)).items[0]).toMatchObject({ path: file, kind: 'file' })
+    expect(await getSearchPathKind('文件.txt')).toBeNull()
+    await fs.unlink(file)
+    expect(await getSearchPathKind(file)).toBeNull()
     expect(spawn).not.toHaveBeenCalled()
   })
 
   it('在搜索取消时停止处理输入', async () => {
     const controller = new AbortController()
     controller.abort(new Error('操作已取消'))
-    await expect(searchFolders('报告', root, controller.signal)).rejects.toThrow('操作已取消')
+    await expect(searchPaths('报告', root, controller.signal)).rejects.toThrow('操作已取消')
     expect(spawn).not.toHaveBeenCalled()
   })
 
-  it('按目录类型筛选 Windows Search，名称和路径里的通配符按字面查询', () => {
-    expect(buildWindowsFolderQuery("O'Brien_[资料]%")).toContain(
-      "System.ItemType = 'Directory' AND System.FileName LIKE '%O''Brien[_][[]资料][%]%'"
+  it('Windows Search 查询文件名和路径，按字面处理通配符', () => {
+    expect(buildWindowsPathQuery("O'Brien_[资料]%")).toContain(
+      "FROM SYSTEMINDEX WHERE System.FileName LIKE '%O''Brien[_][[]资料][%]%'"
     )
-    expect(buildWindowsFolderQuery('工作资料/设计')).toContain("System.ItemPathDisplay LIKE '%工作资料\\设计%'")
+    expect(buildWindowsPathQuery('工作资料/设计')).toContain("WHERE System.ItemPathDisplay LIKE '%工作资料\\设计%'")
   })
 
-  it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('在系统索引返回过多路径时终止进程', async () => {
+  it.skipIf(process.platform !== 'darwin' && process.platform !== 'win32')('区分索引结果类型，跳过失效路径并限制索引输出', async () => {
+    const folder = path.join(root, '报告')
+    const file = path.join(root, '报告.txt')
+    const missing = path.join(root, '报告旧稿.txt')
+    await fs.mkdir(folder)
+    await fs.writeFile(file, '')
     const child = Object.assign(new EventEmitter(), {
       stdout: new PassThrough(),
       stdin: new PassThrough(),
@@ -81,12 +100,18 @@ describe('本地文件夹搜索', () => {
     })
     vi.mocked(spawn).mockReturnValueOnce(child as unknown as ReturnType<typeof spawn>)
     const signal = new AbortController().signal
-    const request = searchFolders('报告', null, signal)
-    const paths = Array.from({ length: 300 }, (_, index) => path.join(root, `报告 ${index}`))
+    const request = searchPaths('报告', null, signal)
+    const paths = [folder, file, ...Array.from({ length: 300 }, () => missing)]
     child.stdout.end(paths.join('\0') + '\0')
 
-    expect(await request).toMatchObject({ limited: true })
+    expect(await request).toEqual({
+      items: [{ name: '报告', path: folder, kind: 'folder' }, { name: '报告.txt', path: file, kind: 'file' }],
+      limited: true
+    })
     expect(child.kill).toHaveBeenCalledOnce()
     expect(spawn).toHaveBeenCalledWith(expect.any(String), expect.any(Array), expect.objectContaining({ signal }))
+    if (process.platform === 'darwin') {
+      expect(vi.mocked(spawn).mock.calls[0]?.[1]).toContain('kMDItemFSName == "*报告*"c')
+    }
   })
 })

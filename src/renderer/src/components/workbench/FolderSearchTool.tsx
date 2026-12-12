@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
-import { Copy, Folder, FolderOpen, FolderSearch, Keyboard, X } from 'lucide-react'
-import { FOLDER_SEARCH_QUERY_LIMIT, type FolderSearchResult } from '@shared/workbenchTypes'
+import { Copy, File, Folder, FolderOpen, FolderSearch, Keyboard, X } from 'lucide-react'
+import { PATH_SEARCH_QUERY_LIMIT, type PathSearchResult } from '@shared/workbenchTypes'
 import { Button, IconButton, PluginSheet, SearchField, StandalonePluginContext } from '../../ui'
 import { registerMemoryCache } from '../../utils/cacheRegistry'
 import { scrollItemIntoView } from '../../utils/scrollItemIntoView'
@@ -18,7 +18,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const visible = standalone?.visible ?? true
   const [query, setQuery] = useState('')
   const [directory, setDirectory] = useState<string | null>(null)
-  const [result, setResult] = useState<FolderSearchResult | null>(null)
+  const [result, setResult] = useState<PathSearchResult | null>(null)
   const [error, setError] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [composing, setComposing] = useState(false)
@@ -29,8 +29,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
   const resultRef = useRef(result)
   resultRef.current = result
   const listId = useId()
-  const folders = result?.folders ?? []
-  const selected = folders[activeIndex]
+  const items = result?.items ?? []
+  const selected = items[activeIndex]
+  const actionLabel = selected?.kind === 'file' ? '定位' : '打开'
   const pending = visible && !composing && Boolean(query.trim()) && result === null && !error
   const plugin = tool.plugins.find(({ manifest }) => manifest.id === tool.pluginId)?.manifest
 
@@ -54,9 +55,9 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
     return registerMemoryCache({
       id: 'folder-search-results',
-      label: '文件夹搜索结果',
+      label: '文件搜索结果',
       getStats: () => {
-        const current = resultRef.current?.folders ?? []
+        const current = resultRef.current?.items ?? []
         return {
           entries: current.length,
           approxBytes: current.reduce((bytes, item) => bytes + 2 * (item.name.length + item.path.length), 0)
@@ -75,10 +76,10 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     let running = false
     const timer = window.setTimeout(() => {
       running = true
-      void window.api.searchWorkbenchFolders(text, directory).then((next) => {
+      void window.api.searchWorkbenchPaths(text, directory).then((next) => {
         if (current) setResult(next)
       }).catch((failure) => {
-        if (current) setError(messageFor(failure, '搜索文件夹失败'))
+        if (current) setError(messageFor(failure, '搜索失败'))
       }).finally(() => {
         running = false
       })
@@ -113,18 +114,18 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     }
   }
 
-  const openFolder = async (folderPath: string) => {
+  const openResult = async (entryPath: string) => {
     try {
-      await window.api.openWorkbenchFolder(folderPath)
+      await window.api.openWorkbenchSearchResult(entryPath)
     } catch (failure) {
-      tool.onToast(messageFor(failure, '无法打开该文件夹'), 'error')
+      tool.onToast(messageFor(failure, '无法打开所选路径'), 'error')
     }
   }
 
-  const copyFolder = async (folderPath: string) => {
+  const copyPath = async (entryPath: string) => {
     try {
-      await navigator.clipboard.writeText(folderPath)
-      tool.onToast('已复制文件夹路径', 'success')
+      await navigator.clipboard.writeText(entryPath)
+      tool.onToast('路径已复制', 'success')
     } catch {
       tool.onToast('复制路径失败', 'error')
     }
@@ -134,13 +135,13 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
     if (event.nativeEvent.isComposing || event.keyCode === 229 || !selected) return
     if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey && !event.altKey) {
       event.preventDefault()
-      if (!event.repeat) void openFolder(selected.path)
+      if (!event.repeat) void openResult(selected.path)
       return
     }
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
     event.preventDefault()
     const step = event.key === 'ArrowDown' ? 1 : -1
-    const next = (activeIndex + step + folders.length) % folders.length
+    const next = (activeIndex + step + items.length) % items.length
     setActiveIndex(next)
     const item = document.getElementById(`${listId}-${next}`)
     if (listRef.current && item) scrollItemIntoView(listRef.current, item)
@@ -153,7 +154,7 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       title="文件夹搜索"
       icon={<FolderSearch size={16} strokeWidth={1.75} />}
       onClose={tool.onClose}
-      onPrimary={() => { if (selected) void openFolder(selected.path) }}
+      onPrimary={() => { if (selected) void openResult(selected.path) }}
       onFind={() => inputRef.current?.focus({ preventScroll: true })}
       headerExtra={plugin && (
         <IconButton size="xs" label="设置文件夹搜索快捷键" onClick={() => setShortcutOpen(true)}>
@@ -165,16 +166,16 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
         <SearchField
           ref={inputRef}
           data-initial-focus
-          aria-label="搜索文件夹"
+          aria-label="搜索文件和文件夹"
           role="combobox"
           aria-autocomplete="list"
           aria-controls={listId}
-          aria-expanded={folders.length > 0}
+          aria-expanded={items.length > 0}
           aria-activedescendant={selected ? `${listId}-${activeIndex}` : undefined}
           autoComplete="off"
           spellCheck={false}
-          maxLength={FOLDER_SEARCH_QUERY_LIMIT}
-          placeholder="输入文件夹名称或路径"
+          maxLength={PATH_SEARCH_QUERY_LIMIT}
+          placeholder="文件名、文件夹名或路径"
           value={query}
           onValueChange={changeQuery}
           onCompositionStart={() => { clearResult(); setComposing(true) }}
@@ -198,35 +199,40 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
       </div>
 
       <div className="relative min-h-0 flex-1 bg-window">
-        <div ref={listRef} id={listId} role="listbox" aria-label="文件夹搜索结果" aria-busy={pending}
+        <div ref={listRef} id={listId} role="listbox" aria-label="搜索结果" aria-busy={pending}
           className="h-full overflow-y-auto overflow-x-hidden mv-thin-scroll px-2 py-1.5">
-          {folders.map((item, index) => (
-            <button
-              key={item.path}
-              id={`${listId}-${index}`}
-              type="button"
-              role="option"
-              aria-selected={index === activeIndex}
-              tabIndex={index === activeIndex ? 0 : -1}
-              className={`mv-keyboard-focus flex w-full min-w-0 items-center gap-3 rounded-md px-2.5 py-1.5 text-left ${index === activeIndex ? 'bg-accent-soft' : 'hover:bg-subtle'}`}
-              onFocus={() => setActiveIndex(index)}
-              onClick={() => setActiveIndex(index)}
-              onDoubleClick={() => void openFolder(item.path)}
-              onKeyDown={(event) => {
-                if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
-                event.preventDefault()
-                if (!event.repeat) void openFolder(item.path)
-              }}
-            >
-              <Folder size={17} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden="true" />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-body font-medium text-primary">{item.name}</span>
-                <span className="truncate text-caption text-secondary" title={item.path}>{item.path}</span>
-              </span>
-            </button>
-          ))}
+          {items.map((item, index) => {
+            const isFile = item.kind === 'file'
+            const ItemIcon = isFile ? File : Folder
+            return (
+              <button
+                key={item.path}
+                id={`${listId}-${index}`}
+                type="button"
+                role="option"
+                aria-label={`${isFile ? '文件' : '文件夹'} ${item.path}`}
+                aria-selected={index === activeIndex}
+                tabIndex={index === activeIndex ? 0 : -1}
+                className={`mv-keyboard-focus flex w-full min-w-0 items-center gap-3 rounded-md px-2.5 py-1.5 text-left ${index === activeIndex ? 'bg-accent-soft' : 'hover:bg-subtle'}`}
+                onFocus={() => setActiveIndex(index)}
+                onClick={() => setActiveIndex(index)}
+                onDoubleClick={() => void openResult(item.path)}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+                  event.preventDefault()
+                  if (!event.repeat) void openResult(item.path)
+                }}
+              >
+                <ItemIcon size={17} strokeWidth={1.75} className={`shrink-0 ${isFile ? 'text-secondary' : 'text-accent'}`} aria-hidden="true" />
+                <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <span className="truncate text-body font-medium text-primary">{item.name}</span>
+                  <span className="truncate text-caption text-secondary" title={item.path}>{item.path}</span>
+                </span>
+              </button>
+            )
+          })}
         </div>
-        {!folders.length && (error || pending || result) && (
+        {!items.length && (error || pending || result) && (
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-footnote text-secondary">
             {error ? (
               <p role="alert">{error}</p>
@@ -234,8 +240,8 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
               <p>搜索中…</p>
             ) : result ? (
               <>
-                <p>{result.limited ? '缩小范围再试' : '没有匹配的文件夹'}</p>
-                {!directory && <p className="text-caption text-tertiary">索引未收录的文件夹可用「选择目录」查找。</p>}
+                <p>{result.limited ? '缩小范围再试' : '没有匹配结果'}</p>
+                {!directory && <p className="text-caption text-tertiary">选择目录可搜索未收录的位置。</p>}
               </>
             ) : null}
           </div>
@@ -244,17 +250,17 @@ export default function FolderSearchTool(tool: WorkbenchToolProps) {
 
       <div className="mv-plugin-statusbar flex min-h-[38px] shrink-0 items-center justify-between gap-2 px-3.5 py-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 text-caption text-secondary" aria-live="polite">
-          {result && <span>{folders.length} 个文件夹{result.limited ? ' · 部分结果' : ''}</span>}
-          {selected && <span>↑ ↓ 选择 · Enter 打开</span>}
+          {result && <span>{items.length} 项{result.limited ? ' · 部分结果' : ''}</span>}
+          {selected && <span>↑ ↓ 选择 · Enter {actionLabel}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <Button size="xs" variant="secondary" disabled={!selected} icon={<Copy size={14} strokeWidth={1.75} />}
-            onClick={() => { if (selected) void copyFolder(selected.path) }}>
+            onClick={() => { if (selected) void copyPath(selected.path) }}>
             复制路径
           </Button>
           <Button size="xs" variant="primary" disabled={!selected}
-            onClick={() => { if (selected) void openFolder(selected.path) }}>
-            打开
+            onClick={() => { if (selected) void openResult(selected.path) }}>
+            {actionLabel}
           </Button>
         </div>
       </div>

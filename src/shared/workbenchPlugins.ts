@@ -24,7 +24,7 @@ export const EVERYDAY_PLUGINS = [
 ] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]
 
 export const WORKBENCH_PLUGIN_MANIFESTS = [
-  { id: FOLDER_SEARCH_PLUGIN_ID, name: '文件夹搜索', shortName: '找文件夹', description: '按名称和路径查找电脑上的文件夹，支持全局快捷键', icon: 'folder-search', category: 'data' },
+  { id: FOLDER_SEARCH_PLUGIN_ID, name: '文件夹搜索', shortName: '找文件夹', description: '按名称或路径查找文件和文件夹，支持全局快捷键', icon: 'folder-search', category: 'data' },
   { id: 'builtin.api-client', name: 'API 接口调试', shortName: 'API', description: 'HTTP 请求与接口联调', icon: 'code', category: 'developer' },
   { id: 'builtin.sql-workbench', name: 'SQL 工作台', shortName: 'SQL', description: 'SQL 格式化与批量生成', icon: 'database', category: 'data' },
   { id: 'builtin.log-analyzer', name: '日志分析', shortName: '日志', description: '日志筛选、搜索与异常提取', icon: 'file-text', category: 'developer' },

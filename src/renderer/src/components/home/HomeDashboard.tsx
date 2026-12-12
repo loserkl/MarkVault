@@ -245,7 +245,7 @@ export const HomeDashboard = memo(function HomeDashboard({
 }: HomeDashboardProps) {
   const toast = useToast()
   const [nickname] = usePref('nickname')
-  const [homeZoom, setHomeZoom] = usePref('homeZoom')
+  const [homeZoom] = usePref('homeZoom')
   const [now, setNow] = useState(() => new Date())
   const [data, setData] = useState<HomeData | null>(null)
   const [overviewOpen, setOverviewOpen] = useState<boolean>(() => {
@@ -591,7 +591,7 @@ export const HomeDashboard = memo(function HomeDashboard({
           <PageGuide guide={WORKSPACE_GUIDES.home} active={active && (Boolean(data) || failed)} />
           {statusControls}
           <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
-          <ContentZoomControls label="首页内容缩放" value={homeZoom} onChange={setHomeZoom} />
+          <ContentZoomControls label="首页内容缩放" preference="homeZoom" />
         </div>
       </div>
 

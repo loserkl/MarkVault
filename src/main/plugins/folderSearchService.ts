@@ -2,17 +2,25 @@ import { spawn } from 'node:child_process'
 import { opendir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import path from 'node:path'
-import { FOLDER_SEARCH_QUERY_LIMIT, type FolderSearchMatch, type FolderSearchResult } from '../../shared/workbenchTypes'
+import { PATH_SEARCH_QUERY_LIMIT, type PathSearchMatch, type PathSearchResult } from '../../shared/workbenchTypes'
 
 const MAX_RESULTS = 60
 const MAX_INDEX_PATHS = 240
 const MAX_INDEX_OUTPUT = 512 * 1024
+const INDEX_STAT_BATCH = 12
 const MAX_SCAN_DIRECTORIES = 256
 const MAX_SCAN_ENTRIES = 5_000
 const SCAN_BUDGET_MS = 1_500
 
+type PathKind = PathSearchMatch['kind']
+
+interface SearchCandidate {
+  path: string
+  kind?: PathKind
+}
+
 interface PathResults {
-  paths: string[]
+  paths: SearchCandidate[]
   limited: boolean
 }
 
@@ -43,22 +51,25 @@ try {
 }
 `
 
-export function buildWindowsFolderQuery(query: string): string {
+export function buildWindowsPathQuery(query: string): string {
   const field = /[/\\]/.test(query) ? 'System.ItemPathDisplay' : 'System.FileName'
   const literal = query.replaceAll('/', '\\').replace(/[%_\[]/g, (char) => `[${char}]`).replaceAll("'", "''")
   return `SELECT TOP ${MAX_INDEX_PATHS + 1} System.ItemPathDisplay FROM SYSTEMINDEX ` +
-    `WHERE System.ItemType = 'Directory' AND ${field} LIKE '%${literal}%' ORDER BY System.ItemNameDisplay`
+    `WHERE ${field} LIKE '%${literal}%' ORDER BY System.ItemNameDisplay`
 }
 
-function isAbsoluteFolderPath(value: unknown): value is string {
+function isAbsoluteSearchPath(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 32_767 && !value.includes('\0') && path.isAbsolute(value)
 }
 
-export async function requireFolderPath(value: string): Promise<string> {
-  if (!isAbsoluteFolderPath(value) || !(await stat(value).catch(() => null))?.isDirectory()) {
-    throw new Error('文件夹已移动或无法访问')
-  }
-  return value
+function getPathKind(entry: { isDirectory(): boolean; isFile(): boolean } | null): PathKind | null {
+  if (entry?.isDirectory()) return 'folder'
+  if (entry?.isFile()) return 'file'
+  return null
+}
+
+export async function getSearchPathKind(value: unknown): Promise<PathKind | null> {
+  return isAbsoluteSearchPath(value) ? getPathKind(await stat(value).catch(() => null)) : null
 }
 
 function foldPath(value: string): string {
@@ -76,7 +87,7 @@ function readIndexPaths(
   signal.throwIfAborted()
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { signal, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
-    const paths: string[] = []
+    const paths: SearchCandidate[] = []
     let pending = ''
     let outputLength = 0
     let limited = false
@@ -88,7 +99,7 @@ function readIndexPaths(
       pending += chunk
       let end = pending.indexOf('\0')
       while (end !== -1 && paths.length < MAX_INDEX_PATHS) {
-        if (end > 0) paths.push(pending.slice(0, end))
+        if (end > 0) paths.push({ path: pending.slice(0, end) })
         pending = pending.slice(end + 1)
         end = pending.indexOf('\0')
       }
@@ -117,7 +128,7 @@ function searchIndex(query: string, signal: AbortSignal): Promise<PathResults> {
     const leaf = path.posix.basename(query)
     const pattern = leaf.replace(/["*?\\\[\]]/g, '*')
     if (path.posix.isAbsolute(query)) args.push('-onlyin', path.posix.dirname(query))
-    args.push(`kMDItemContentType == "public.folder" && kMDItemFSName == "*${pattern}*"c`)
+    args.push(`kMDItemFSName == "*${pattern}*"c`)
     return readIndexPaths('/usr/bin/mdfind', args, signal, 'Spotlight 查询失败，可以选择目录搜索')
   }
   if (process.platform === 'win32') {
@@ -125,20 +136,20 @@ function searchIndex(query: string, signal: AbortSignal): Promise<PathResults> {
     const script = Buffer.from(WINDOWS_SEARCH_SCRIPT, 'utf16le').toString('base64')
     return readIndexPaths(
       powershell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', script], signal,
-      'Windows Search 暂不可用，可以选择目录搜索', buildWindowsFolderQuery(query)
+      'Windows Search 暂不可用，可以选择目录搜索', buildWindowsPathQuery(query)
     )
   }
-  throw new Error('当前系统可以通过选择目录搜索文件夹')
+  throw new Error('当前系统可以通过选择目录搜索')
 }
 
 async function scanFolderScope(
   directory: string,
-  matches: (folderPath: string) => boolean,
+  matches: (entryPath: string) => boolean,
   signal: AbortSignal
 ): Promise<PathResults> {
-  const root = await requireFolderPath(directory)
-  const queue = [root]
-  const paths: string[] = []
+  if (await getSearchPathKind(directory) !== 'folder') throw new Error('所选目录无法读取')
+  const queue = [directory]
+  const paths: SearchCandidate[] = []
   const deadline = performance.now() + SCAN_BUDGET_MS
   let entriesSeen = 0
   let limited = false
@@ -149,57 +160,78 @@ async function scanFolderScope(
     if (performance.now() >= deadline) return { paths, limited: true }
     const dir = await opendir(current).catch(() => null)
     if (!dir) {
-      if (current === root) throw new Error('所选目录无法读取')
+      if (current === directory) throw new Error('所选目录无法读取')
       continue
     }
     for await (const entry of dir) {
       signal.throwIfAborted()
       if (++entriesSeen > MAX_SCAN_ENTRIES || performance.now() >= deadline) return { paths, limited: true }
-      if (!entry.isDirectory()) continue
-      const folderPath = path.join(current, entry.name)
-      if (matches(folderPath)) {
+      const kind = getPathKind(entry)
+      if (!kind) continue
+      const entryPath = path.join(current, entry.name)
+      if (matches(entryPath)) {
         if (paths.length >= MAX_INDEX_PATHS) return { paths, limited: true }
-        paths.push(folderPath)
+        paths.push({ path: entryPath, kind })
       }
-      if (queue.length < MAX_SCAN_DIRECTORIES) queue.push(folderPath)
-      else limited = true
+      if (kind === 'folder') {
+        if (queue.length < MAX_SCAN_DIRECTORIES) queue.push(entryPath)
+        else limited = true
+      }
     }
   }
   return { paths, limited }
 }
 
-export async function searchFolders(input: string, directory: string | null, signal: AbortSignal): Promise<FolderSearchResult> {
+export async function searchPaths(input: string, directory: string | null, signal: AbortSignal): Promise<PathSearchResult> {
   signal.throwIfAborted()
-  if (typeof input !== 'string' || input.length > FOLDER_SEARCH_QUERY_LIMIT || /[\u0000-\u001f]/.test(input)) {
-    throw new Error('请输入有效的文件夹名称或路径')
+  if (typeof input !== 'string' || input.length > PATH_SEARCH_QUERY_LIMIT || /[\u0000-\u001f]/.test(input)) {
+    throw new Error('请输入有效的名称或路径')
   }
   let query = input.trim()
-  if (!query) return { folders: [], limited: false }
+  if (!query) return { items: [], limited: false }
   if (query === '~' || /^~[/\\]/.test(query)) query = path.join(homedir(), query.slice(2))
 
   const foldedQuery = foldPath(query).replace(/\/$/, '')
   const matchPath = foldedQuery.includes('/') || path.isAbsolute(query)
-  const matches = (value: string) => (matchPath ? foldPath(value) : foldPath(path.basename(value))).includes(foldedQuery)
-  if (directory === null && isAbsoluteFolderPath(query) && (await stat(query).catch(() => null))?.isDirectory()) {
+  const matchText = (value: string) => foldPath(matchPath ? value : path.basename(value))
+  if (directory === null && path.isAbsolute(query)) {
+    const kind = await getSearchPathKind(query)
     signal.throwIfAborted()
-    return { folders: [{ path: query, name: path.basename(query) || query }], limited: false }
+    if (kind) return { items: [{ path: query, name: path.basename(query) || query, kind }], limited: false }
   }
 
-  const found = directory === null ? await searchIndex(query, signal) : await scanFolderScope(directory, matches, signal)
+  const found = directory === null
+    ? await searchIndex(query, signal)
+    : await scanFolderScope(directory, (value) => matchText(value).includes(foldedQuery), signal)
   signal.throwIfAborted()
-  const unique = new Map<string, FolderSearchMatch & { rank: number }>()
-  for (const folderPath of found.paths) {
-    if (!isAbsoluteFolderPath(folderPath) || !matches(folderPath)) continue
-    const name = path.basename(folderPath) || folderPath
-    const folded = foldPath(matchPath ? folderPath : name)
-    const key = process.platform === 'win32' ? foldPath(folderPath) : folderPath
+  const unique = new Map<string, SearchCandidate & { name: string; rank: number }>()
+  for (const candidate of found.paths) {
+    if (!isAbsoluteSearchPath(candidate.path)) continue
+    const folded = matchText(candidate.path)
+    if (!folded.includes(foldedQuery)) continue
+    const key = process.platform === 'win32' ? foldPath(candidate.path) : candidate.path
     if (!unique.has(key)) {
-      unique.set(key, { name, path: folderPath, rank: folded === foldedQuery ? 0 : folded.startsWith(foldedQuery) ? 1 : 2 })
+      unique.set(key, {
+        ...candidate,
+        name: path.basename(candidate.path) || candidate.path,
+        rank: folded === foldedQuery ? 0 : folded.startsWith(foldedQuery) ? 1 : 2
+      })
     }
   }
-  const folders = [...unique.values()]
+  const ranked = [...unique.values()]
     .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name) || a.path.localeCompare(b.path))
-    .slice(0, MAX_RESULTS)
-    .map(({ name, path }) => ({ name, path }))
-  return { folders, limited: found.limited || unique.size > MAX_RESULTS }
+  const items: PathSearchMatch[] = []
+  // 扫描结果已有类型。索引结果分批确认类型，跳过已失效的路径。
+  for (let index = 0; index < ranked.length && items.length <= MAX_RESULTS; index += INDEX_STAT_BATCH) {
+    const batch = ranked.slice(index, index + INDEX_STAT_BATCH)
+    const classified = await Promise.all(batch.map(async ({ path, name, kind }) => {
+      const actualKind = kind ?? await getSearchPathKind(path)
+      return actualKind ? { path, name, kind: actualKind } : null
+    }))
+    signal.throwIfAborted()
+    for (const item of classified) {
+      if (item) items.push(item)
+    }
+  }
+  return { items: items.slice(0, MAX_RESULTS), limited: found.limited || items.length > MAX_RESULTS }
 }

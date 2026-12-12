@@ -73,7 +73,6 @@ const DesktopWidget = React.lazy(() => import('./components/widget/WidgetShell')
 const FloatingAlertBanner = React.lazy(() => import('./components/FloatingAlertBanner'))
 const PinnedScreenshotWindow = React.lazy(() => import('./components/PinnedScreenshotWindow'))
 const ScreenCaptureOverlay = React.lazy(() => import('./components/ScreenCaptureOverlay'))
-const StandalonePluginHost = React.lazy(() => import('./components/StandalonePluginHost'))
 
 function reportWindowRenderError(detail: string): void {
   if (isPluginMode) {
@@ -84,44 +83,59 @@ function reportWindowRenderError(detail: string): void {
   }
 }
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <ErrorBoundary onError={reportWindowRenderError}>
-      {isAlertMode ? (
-        <Suspense fallback={<div className="h-full w-full" />}>
-          <FloatingAlertBanner />
-        </Suspense>
-      ) : isCaptureMode ? (
-        <Suspense fallback={<div className="h-full w-full" />}>
-          <ScreenCaptureOverlay />
-        </Suspense>
-      ) : isPinMode ? (
-        <Suspense fallback={<div className="h-full w-full" />}>
-          <PinnedScreenshotWindow />
-        </Suspense>
-      ) : isWidgetMode ? (
-        <ToastProvider compact><ConfirmProvider>
+const reactRoot = ReactDOM.createRoot(document.getElementById('root')!)
+
+function renderWindow(content: React.ReactNode): void {
+  reactRoot.render(
+    <React.StrictMode>
+      <ErrorBoundary onError={reportWindowRenderError}>{content}</ErrorBoundary>
+    </React.StrictMode>
+  )
+}
+
+if (isPluginMode) {
+  // 插件窗口显示前已有就绪信号，直接挂载已加载的组件以跳过 Suspense 的等待。
+  void import('./components/StandalonePluginHost')
+    .then(({ default: StandalonePluginHost }) => {
+      renderWindow(
+        <ToastProvider>
+          <ConfirmProvider>
+            <StandalonePluginHost />
+          </ConfirmProvider>
+        </ToastProvider>
+      )
+    })
+    .catch((error) => reportWindowRenderError(error instanceof Error ? error.message : String(error)))
+} else {
+  renderWindow(
+    isAlertMode ? (
+      <Suspense fallback={<div className="h-full w-full" />}>
+        <FloatingAlertBanner />
+      </Suspense>
+    ) : isCaptureMode ? (
+      <Suspense fallback={<div className="h-full w-full" />}>
+        <ScreenCaptureOverlay />
+      </Suspense>
+    ) : isPinMode ? (
+      <Suspense fallback={<div className="h-full w-full" />}>
+        <PinnedScreenshotWindow />
+      </Suspense>
+    ) : isWidgetMode ? (
+      <ToastProvider compact>
+        <ConfirmProvider>
           <Suspense fallback={<div className="h-full w-full" />}>
             <DesktopWidget />
           </Suspense>
-        </ConfirmProvider></ToastProvider>
-      ) : isPluginMode ? (
-        <ToastProvider>
-          <ConfirmProvider>
-            <Suspense fallback={null}>
-              <StandalonePluginHost />
-            </Suspense>
-          </ConfirmProvider>
-        </ToastProvider>
-      ) : (
-        <ToastProvider>
-          <ConfirmProvider>
-            <Suspense fallback={null}>
-              <MainApp />
-            </Suspense>
-          </ConfirmProvider>
-        </ToastProvider>
-      )}
-    </ErrorBoundary>
-  </React.StrictMode>
-)
+        </ConfirmProvider>
+      </ToastProvider>
+    ) : (
+      <ToastProvider>
+        <ConfirmProvider>
+          <Suspense fallback={null}>
+            <MainApp />
+          </Suspense>
+        </ConfirmProvider>
+      </ToastProvider>
+    )
+  )
+}

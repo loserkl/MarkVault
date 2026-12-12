@@ -47,6 +47,7 @@ import {
   LazyPresence,
   SatinDrawer
 } from '../ui'
+import { ContentZoomControls } from './ContentZoomControls'
 import { EditorHeader, type EditorViewMode } from './editor/EditorHeader'
 import { LockedNoteView } from './NoteLockModals'
 import { PluginToolbarMenu } from './editor/PluginToolbarMenu'
@@ -397,7 +398,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   }>({ noteId: '', items: [] })
   const [fontStyle, setFontStyle] = usePref('fontStyle')
   const [fontSize, setFontSize] = usePref('fontSize')
-  const [docZoom, setDocZoom] = usePref('docZoom')
+  const [docZoom] = usePref('docZoom')
   const [typewriterMode, setTypewriterMode] = usePref('typewriterMode')
   const [paragraphFocus, setParagraphFocus] = usePref('paragraphFocus')
 
@@ -434,12 +435,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     },
     [viewMode, captureCurrentScrollRatio, onViewModeChange]
   )
-
-  const handleDocZoomChange = useCallback((nextZoom: number) => {
-    if (nextZoom === docZoom) return
-    captureCurrentScrollRatio()
-    setDocZoom(nextZoom)
-  }, [captureCurrentScrollRatio, docZoom, setDocZoom])
 
   const setContentScrollRatio = useCallback((ratio: number): boolean => {
     if (viewMode === 'edit') {
@@ -1573,13 +1568,16 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   return (
     <main ref={mainShellRef} className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
       {tabsBar}
-      {focusMode && <div className="mv-focus-strip titlebar-drag flex items-center justify-center text-footnote">
-        <div className="titlebar-no-drag flex items-center gap-1.5">
-          <Button size="xs" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
-          <Button size="xs" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
-          <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
+      {focusMode && (
+        <div className="mv-focus-strip titlebar-drag grid grid-cols-[1fr_auto_1fr] items-center px-3 text-footnote">
+          <div className="titlebar-no-drag col-start-2 flex items-center gap-1.5">
+            <Button size="xs" variant="plain" onClick={() => setParagraphFocus((value) => !value)} pressed={paragraphFocus} icon={<Focus size={14}/>}>段落聚焦</Button>
+            <Button size="xs" variant="plain" onClick={() => setTypewriterMode((value) => !value)} pressed={typewriterMode} icon={<AlignVerticalJustifyCenter size={14}/>}>打字机滚动</Button>
+            <Button size="xs" variant="plain" onClick={onToggleFocus} title="退出专注" shortcut="Mod+Shift+Enter" icon={<Minimize2 size={14}/>}>退出专注</Button>
+          </div>
+          <ContentZoomControls label="笔记内容缩放" preference="docZoom" onBeforeChange={captureCurrentScrollRatio} />
         </div>
-      </div>}
+      )}
       <EditorHeader
         note={note}
         workspaceVisible={workspaceVisible}
@@ -1593,7 +1591,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         backlinksCount={backlinks.length}
         fontStyle={fontStyle}
         fontSize={fontSize}
-        docZoom={docZoom}
         typewriterMode={typewriterMode}
         paragraphFocus={paragraphFocus}
         onToggleSidebar={onToggleSidebar}
@@ -1607,7 +1604,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onInstallPluginFromFile={onInstallPluginFromFile}
         onFontStyleChange={setFontStyle}
         onFontSizeChange={setFontSize}
-        onDocZoomChange={handleDocZoomChange}
         onToggleTypewriter={() => {
           setTypewriterMode((v) => {
             const next = !v

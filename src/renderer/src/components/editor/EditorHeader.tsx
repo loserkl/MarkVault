@@ -1,7 +1,6 @@
 // 工具栏鼠标按下时保留编辑器选区，格式化命令才能作用于原文字。
 import { EDITOR_GUIDES } from '../../data/pageGuides'
 import { PageGuide } from '../../ui/PageGuide'
-import { ContentZoomControls } from '../ContentZoomControls'
 import { NoteMenuItems } from '../NoteMenu'
 import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
@@ -62,7 +61,6 @@ interface EditorHeaderProps {
   backlinksCount: number
   fontStyle: EditorFontStyle
   fontSize: number
-  docZoom: number
   typewriterMode?: boolean
   paragraphFocus?: boolean
   onToggleSidebar: () => void
@@ -76,7 +74,6 @@ interface EditorHeaderProps {
   onInstallPluginFromFile?: () => void
   onFontStyleChange: (style: EditorFontStyle) => void
   onFontSizeChange: (size: number) => void
-  onDocZoomChange: (zoom: number) => void
   onToggleTypewriter?: () => void
   onToggleParagraphFocus?: () => void
   onPolishTypography?: () => void
@@ -114,7 +111,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   backlinksCount,
   fontStyle,
   fontSize,
-  docZoom,
   typewriterMode = false,
   paragraphFocus = false,
   onToggleSidebar,
@@ -128,7 +124,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onInstallPluginFromFile,
   onFontStyleChange,
   onFontSizeChange,
-  onDocZoomChange,
   onToggleTypewriter,
   onToggleParagraphFocus,
   onPolishTypography,
@@ -257,7 +252,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
         <PageGuide guide={EDITOR_GUIDES[viewMode]} active={workspaceVisible && !focusMode && !note.isDeleted} />
-        <ContentZoomControls label="笔记内容缩放" value={docZoom} onChange={onDocZoomChange} />
       </div>
 
       {/* Portal: Share & Export Menu */}
