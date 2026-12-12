@@ -57,6 +57,27 @@ describe('本地文件与文件夹搜索', () => {
     expect(result.items[0]?.path).toBe(exact)
   })
 
+  it('在同级目录很多时仍能找到更深层的文件名', async () => {
+    const name = 'sourcemap-codec.mjs.map'
+    const project = path.join(root, '项目', 'node_modules', 'sourcemap-codec', 'dist')
+    const bundle = path.join(root, '示例.app', 'Contents', 'Resources')
+    await Promise.all([
+      fs.mkdir(project, { recursive: true }),
+      fs.mkdir(bundle, { recursive: true }),
+      ...Array.from({ length: 256 }, (_, index) => fs.mkdir(path.join(root, `目录 ${index}`)))
+    ])
+    const target = path.join(project, name)
+    const bundled = path.join(bundle, name)
+    await Promise.all([fs.writeFile(target, ''), fs.writeFile(bundled, '')])
+
+    const signal = new AbortController().signal
+    for (const query of [name, 'codec.mjs']) {
+      const result = await searchPaths(query, root, signal)
+      expect(result.limited).toBe(false)
+      expect(result.items.map((item) => item.path)).toEqual(expect.arrayContaining([target, bundled]))
+    }
+  })
+
   it('空输入与完整路径无需系统查询，区分可定位的文件和可打开的目录', async () => {
     const signal = new AbortController().signal
     const file = path.join(root, '文件.txt')

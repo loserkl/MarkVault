@@ -8,9 +8,9 @@ const MAX_RESULTS = 60
 const MAX_INDEX_PATHS = 240
 const MAX_INDEX_OUTPUT = 512 * 1024
 const INDEX_STAT_BATCH = 12
-const MAX_SCAN_DIRECTORIES = 256
-const MAX_SCAN_ENTRIES = 5_000
-const SCAN_BUDGET_MS = 1_500
+const SCAN_BUFFER_SIZE = 128
+const SCAN_BUDGET_MS = 4_500
+const MAC_PACKAGE_SUFFIX = /\.(app|bundle|framework|pkg|plugin|prefpane|workflow)$/i
 
 type PathKind = PathSearchMatch['kind']
 
@@ -144,42 +144,54 @@ function searchIndex(query: string, signal: AbortSignal): Promise<PathResults> {
 
 async function scanFolderScope(
   directory: string,
-  matches: (entryPath: string) => boolean,
+  foldedQuery: string,
+  matchPath: boolean,
   signal: AbortSignal
 ): Promise<PathResults> {
   if (await getSearchPathKind(directory) !== 'folder') throw new Error('所选目录无法读取')
-  const queue = [directory]
   const paths: SearchCandidate[] = []
   const deadline = performance.now() + SCAN_BUDGET_MS
-  let entriesSeen = 0
-  let limited = false
+  const packages: string[] = []
+  let level = [directory]
 
-  // 逐目录读取。队列、访问条目、执行时间均有限，且不跟随符号链接。
-  for (const current of queue) {
-    signal.throwIfAborted()
-    if (performance.now() >= deadline) return { paths, limited: true }
-    const dir = await opendir(current).catch(() => null)
-    if (!dir) {
-      if (current === directory) throw new Error('所选目录无法读取')
-      continue
-    }
-    for await (const entry of dir) {
+  // 按层遍历，随读随释放已访问路径。macOS 应用包内部排在普通目录之后。
+  while (level.length > 0) {
+    const nextLevel: string[] = []
+    level.reverse()
+    while (level.length > 0) {
       signal.throwIfAborted()
-      if (++entriesSeen > MAX_SCAN_ENTRIES || performance.now() >= deadline) return { paths, limited: true }
-      const kind = getPathKind(entry)
-      if (!kind) continue
-      const entryPath = path.join(current, entry.name)
-      if (matches(entryPath)) {
-        if (paths.length >= MAX_INDEX_PATHS) return { paths, limited: true }
-        paths.push({ path: entryPath, kind })
+      if (performance.now() >= deadline) return { paths, limited: true }
+      const current = level.pop()!
+      const dir = await opendir(current, { bufferSize: SCAN_BUFFER_SIZE }).catch(() => null)
+      if (!dir) {
+        if (current === directory) throw new Error('所选目录无法读取')
+        continue
       }
-      if (kind === 'folder') {
-        if (queue.length < MAX_SCAN_DIRECTORIES) queue.push(entryPath)
-        else limited = true
+
+      for await (const entry of dir) {
+        signal.throwIfAborted()
+        if (performance.now() >= deadline) return { paths, limited: true }
+        const kind = getPathKind(entry)
+        if (!kind) continue
+
+        const text = matchPath ? path.join(current, entry.name) : entry.name
+        const matched = foldPath(text).includes(foldedQuery)
+        if (!matched && kind !== 'folder') continue
+
+        const entryPath = matchPath ? text : path.join(current, entry.name)
+        if (matched) {
+          if (paths.length >= MAX_INDEX_PATHS) return { paths, limited: true }
+          paths.push({ path: entryPath, kind })
+        }
+        if (kind === 'folder') {
+          const children = process.platform === 'darwin' && MAC_PACKAGE_SUFFIX.test(entry.name) ? packages : nextLevel
+          children.push(entryPath)
+        }
       }
     }
+    level = nextLevel.length > 0 ? nextLevel : packages.splice(0)
   }
-  return { paths, limited }
+  return { paths, limited: false }
 }
 
 export async function searchPaths(input: string, directory: string | null, signal: AbortSignal): Promise<PathSearchResult> {
@@ -202,7 +214,7 @@ export async function searchPaths(input: string, directory: string | null, signa
 
   const found = directory === null
     ? await searchIndex(query, signal)
-    : await scanFolderScope(directory, (value) => matchText(value).includes(foldedQuery), signal)
+    : await scanFolderScope(directory, foldedQuery, matchPath, signal)
   signal.throwIfAborted()
   const unique = new Map<string, SearchCandidate & { name: string; rank: number }>()
   for (const candidate of found.paths) {
