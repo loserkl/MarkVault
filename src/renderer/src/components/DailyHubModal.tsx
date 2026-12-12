@@ -18,6 +18,12 @@ import {
 } from 'lucide-react'
 import type { DailySummary, ReminderItem, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
+import {
+  DEFAULT_INTERVAL_DAYS,
+  DEFAULT_INTERVAL_WINDOW_END,
+  DEFAULT_INTERVAL_WINDOW_START,
+  formatReminderRuleBadge
+} from '@shared/reminderSchedule'
 import { Button, SegmentedControl, Sheet } from '../ui'
 import {
   formatFriendlyRemindTime,
@@ -109,8 +115,34 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
     const raw = quickInput.trim()
     if (!raw) return
     const parsed = ignoreNaturalTime ? null : parseNaturalReminderInput(raw)
+    if (parsed?.mode === 'interval' && parsed.intervalMinutes) {
+      const prefs = await window.api.getNotificationPrefs().catch(() => null)
+      await window.api.createReminder({
+        title: parsed.cleanTitle,
+        mode: 'interval',
+        remindAt: parsed.remindAt,
+        anchorAt: parsed.remindAt,
+        intervalMinutes: parsed.intervalMinutes,
+        intervalDays: prefs?.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
+        windowStartMin:
+          prefs?.defaultIntervalWindowStart !== undefined
+            ? prefs.defaultIntervalWindowStart
+            : DEFAULT_INTERVAL_WINDOW_START,
+        windowEndMin:
+          prefs?.defaultIntervalWindowEnd !== undefined
+            ? prefs.defaultIntervalWindowEnd
+            : DEFAULT_INTERVAL_WINDOW_END,
+        priority: 0,
+        noteId: null
+      })
+      setQuickInput('')
+      setIgnoreNaturalTime(false)
+      onToast(`已设间隔提醒 · 每隔 ${parsed.intervalMinutes} 分钟`, 'success')
+      return
+    }
     await window.api.createReminder({
       title: parsed?.remindAt ? parsed.cleanTitle : raw,
+      mode: parsed?.remindAt ? 'scheduled' : 'todo',
       remindAt: parsed?.remindAt ?? null,
       repeatRule: parsed?.remindAt ? parsed.repeatRule : 'none',
       priority: 0,
@@ -128,28 +160,21 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
 
   const handleSaveFromEditor = async (payload: ReminderDraftSavePayload) => {
     if (editingItem) {
-      await window.api.updateReminder(editingItem.id, {
-        title: payload.title,
-        detail: payload.detail,
-        remindAt: payload.remindAt,
-        repeatRule: payload.repeatRule,
-        priority: payload.priority
-      })
+      await window.api.updateReminder(editingItem.id, payload)
       onToast('提醒已更新', 'success')
     } else {
       await window.api.createReminder({
-        title: payload.title,
+        ...payload,
         detail: payload.detail || undefined,
-        remindAt: payload.remindAt,
-        repeatRule: payload.repeatRule,
-        priority: payload.priority,
         noteId: payload.noteId ?? null
       })
       setQuickInput('')
       onToast(
-        payload.remindAt
-          ? `已设提醒 · ${formatFriendlyRemindTime(payload.remindAt)}`
-          : '已添加到日常待办',
+        payload.mode === 'interval' && payload.intervalMinutes
+          ? `已设间隔提醒 · 每隔 ${payload.intervalMinutes} 分钟`
+          : payload.remindAt
+            ? `已设提醒 · ${formatFriendlyRemindTime(payload.remindAt)}`
+            : '已添加到日常待办',
         'success'
       )
     }
@@ -191,7 +216,7 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
               icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
               onClick={() => {
                 void window.api.testNotification()
-                onToast('已发送测试提醒（系统通知 + 桌面浮窗）', 'success')
+                onToast('已发送测试请求', 'info')
               }}
             >
               测试提醒
@@ -242,16 +267,32 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                   void handleQuickAdd()
                 }
               }}
-              placeholder="添加待办，如「明早9点 开会」…"
+              placeholder="添加待办，如「明早9点 开会」「每隔45分钟 喝水」…"
               className="w-full px-1 bg-transparent text-body text-primary placeholder:text-tertiary focus:outline-none select-text"
             />
 
-            {naturalParsed && naturalParsed.remindAt && (
+            {naturalParsed && (naturalParsed.remindAt || naturalParsed.mode === 'interval') && (
               <div className="px-2.5 py-1 rounded-xl bg-accent-soft text-accent text-caption font-medium inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5" strokeWidth={2} />
-                <span>自动识别：{formatFriendlyRemindTime(naturalParsed.remindAt)}</span>
-                {naturalParsed.repeatRule !== 'none' && (
-                  <span>· {REPEAT_LABELS[naturalParsed.repeatRule]}</span>
+                {naturalParsed.mode === 'interval' && naturalParsed.intervalMinutes ? (
+                  <span>
+                    自动识别：每隔 {naturalParsed.intervalMinutes} 分钟
+                    {naturalParsed.remindAt
+                      ? ` · 首次 ${formatFriendlyRemindTime(naturalParsed.remindAt)}`
+                      : ''}
+                  </span>
+                ) : (
+                  <>
+                    <span>
+                      自动识别：
+                      {naturalParsed.remindAt
+                        ? formatFriendlyRemindTime(naturalParsed.remindAt)
+                        : ''}
+                    </span>
+                    {naturalParsed.repeatRule !== 'none' && (
+                      <span>· {REPEAT_LABELS[naturalParsed.repeatRule]}</span>
+                    )}
+                  </>
                 )}
                 <span className="text-secondary font-normal">（{naturalParsed.cleanTitle}）</span>
                 <IconButton size="xs"
@@ -402,10 +443,10 @@ export const DailyHubModal: React.FC<DailyHubModalProps> = ({
                             {countdown.label}
                           </span>
                         )}
-                        {item.repeatRule !== 'none' && (
+                        {(item.mode === 'interval' || item.repeatRule !== 'none') && (
                           <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
                             <Repeat className="w-2.5 h-2.5" strokeWidth={1.75} />
-                            <span>{REPEAT_LABELS[item.repeatRule]}</span>
+                            <span>{formatReminderRuleBadge(item)}</span>
                           </span>
                         )}
                         {item.noteId && (

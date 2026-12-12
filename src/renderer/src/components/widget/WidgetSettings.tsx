@@ -44,12 +44,16 @@ export function WidgetSettings({
       void window.api.setGlobalShortcutsPaused(false).catch(() => undefined)
     }
   }, [recording, updateWidget])
-  const notificationRows: Array<{ key: keyof NotificationPreferences; label: string; description: string }> =
-    [
-      { key: 'systemNotification', label: '系统通知', description: '使用系统通知中心提醒' },
-      { key: 'floatingPopup', label: '悬浮弹窗', description: '到期时显示提醒卡片' },
-      { key: 'soundEnabled', label: '提醒声音', description: '播放通知提示音' }
-    ]
+  const notificationRows: Array<{
+    key: 'systemNotification' | 'floatingPopup' | 'soundEnabled'
+    label: string
+    description: string
+  }> = [
+    { key: 'systemNotification', label: '系统通知', description: '显示在系统通知中心' },
+    { key: 'floatingPopup', label: '桌面悬浮提醒', description: '在其他应用上方显示，不抢输入焦点' },
+    { key: 'soundEnabled', label: '提示音', description: '同一次提醒只播放一次' }
+  ]
+  const bothVisualOff = !prefs.systemNotification && !prefs.floatingPopup
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="shrink-0 flex items-center justify-between gap-2 border-b border-separator px-3 py-2">
@@ -74,12 +78,17 @@ export function WidgetSettings({
               />
             </div>
           ))}
+          {bothVisualOff && (
+            <p className="rounded-md bg-subtle px-2.5 py-1.5 text-caption text-secondary">
+              系统通知与桌面悬浮提醒均已关闭，到期事项仍可在待办列表查看。
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button
               icon={<Icon as={BellRing} size="sm" />}
-              onClick={() => void run('测试提醒', () => window.api.testNotification(), '已发送测试提醒')}
+              onClick={() => void run('测试通知', () => window.api.testNotification(), '已发送测试请求')}
             >
-              测试弹窗通知
+              测试通知
             </Button>
             <Button
               variant="plain"
@@ -87,6 +96,13 @@ export function WidgetSettings({
               onClick={() => void run('打开系统通知设置', () => window.api.openOsNotificationSettings())}
             >
               系统通知权限
+            </Button>
+            <Button
+              variant="link"
+              size="sm"
+              onClick={() => void run('打开完整设置', () => window.api.openMainSettings('notifications'))}
+            >
+              完整通知与间隔默认值 →
             </Button>
           </div>
         </Card>

@@ -1,4 +1,9 @@
 import { SETTINGS_GUIDES } from '../data/pageGuides'
+import {
+  searchSettingsIndex,
+  type SettingsSearchItem,
+  type SettingsTab
+} from '../data/settingsSearchIndex'
 import { PageGuide } from '../ui/PageGuide'
 import { CloseButton } from '../ui'
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -67,6 +72,7 @@ import {
   Button,
   DropdownSelect,
   SatinCollapse,
+  SearchField,
   SegmentedControl,
   Select,
   Sheet,
@@ -75,7 +81,7 @@ import {
   useConfirm
 } from '../ui'
 
-export type SettingsTab = 'general' | 'appearance' | 'editor' | 'ai' | 'sync' | 'notifications' | 'shortcuts' | 'storage' | 'tools' | 'about'
+export type { SettingsTab }
 
 interface SettingsModalProps {
   open: boolean
@@ -112,6 +118,40 @@ interface SettingsModalProps {
 
 const COMPACT_SUGGEST_BYTES = 300 * 1024 * 1024
 
+const DEFAULT_INTERVAL_OPTIONS = [
+  { value: '15', label: '15 分钟' },
+  { value: '30', label: '30 分钟' },
+  { value: '45', label: '45 分钟' },
+  { value: '60', label: '60 分钟' },
+  { value: '90', label: '90 分钟' },
+  { value: '120', label: '120 分钟' }
+]
+
+const DEFAULT_SNOOZE_OPTIONS = [
+  { value: '5', label: '5 分钟' },
+  { value: '10', label: '10 分钟' },
+  { value: '15', label: '15 分钟' },
+  { value: '30', label: '30 分钟' }
+]
+
+function formatMinutesClock(minutes: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(minutes)))
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0')
+  const mm = String(clamped % 60).padStart(2, '0')
+  return `${hh}:${mm}`
+}
+
+function buildHalfHourTimeOptions(extraMinutes?: number | null): Array<{ value: string; label: string }> {
+  const values = new Set<number>()
+  for (let m = 0; m <= 23 * 60 + 30; m += 30) values.add(m)
+  if (typeof extraMinutes === 'number' && Number.isFinite(extraMinutes)) {
+    values.add(Math.max(0, Math.min(23 * 60 + 59, Math.round(extraMinutes))))
+  }
+  return Array.from(values)
+    .sort((a, b) => a - b)
+    .map((m) => ({ value: String(m), label: formatMinutesClock(m) }))
+}
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   open,
   initialTab = 'sync',
@@ -141,13 +181,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }, [tab])
   const [gitCfg, setGitCfg] = useState<GitConfig | null>(null)
+  const [savedGitCfg, setSavedGitCfg] = useState<GitConfig | null>(null)
   const [notifPrefs, setNotifPrefs] = useState<NotificationPreferences | null>(null)
+  const [notifSaveError, setNotifSaveError] = useState<string | null>(null)
   const [tokenInput, setTokenInput] = useState('')
   const [clearToken, setClearToken] = useState(false)
   const [testing, setTesting] = useState(false)
   const [savingGit, setSavingGit] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
   const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [techDetailsOpen, setTechDetailsOpen] = useState(false)
+  const [settingsSearch, setSettingsSearch] = useState('')
+  const [highlightedSection, setHighlightedSection] = useState<string | null>(null)
 
   const [stats, setStats] = useState<VaultStats | null>(null)
   const [logs, setLogs] = useState<SyncLog[]>([])
@@ -158,6 +203,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   // AI Assistant Configuration State
   const [aiCfg, setAiCfg] = useState<AiConfig | null>(null)
+  const [savedAiCfg, setSavedAiCfg] = useState<AiConfig | null>(null)
   const [aiKeyInput, setAiKeyInput] = useState('')
   const [clearAiKey, setClearAiKey] = useState(false)
   const [testingAi, setTestingAi] = useState(false)
@@ -177,11 +223,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [networkAudit, setNetworkAudit] = useState<NetworkAuditSnapshot | null>(null)
   const [togglingOffline, setTogglingOffline] = useState(false)
 
+  const isGitDirty = Boolean(
+    gitCfg &&
+      savedGitCfg &&
+      (gitCfg.remoteUrl !== savedGitCfg.remoteUrl ||
+        gitCfg.branch !== savedGitCfg.branch ||
+        gitCfg.authType !== savedGitCfg.authType ||
+        gitCfg.username !== savedGitCfg.username ||
+        gitCfg.gitBinaryPath !== savedGitCfg.gitBinaryPath ||
+        tokenInput.length > 0 ||
+        clearToken)
+  )
+  const isAiDirty = Boolean(
+    aiCfg &&
+      savedAiCfg &&
+      (aiCfg.provider !== savedAiCfg.provider ||
+        aiCfg.baseUrl !== savedAiCfg.baseUrl ||
+        aiCfg.model !== savedAiCfg.model ||
+        aiCfg.temperature !== savedAiCfg.temperature ||
+        aiCfg.systemPrompt !== savedAiCfg.systemPrompt ||
+        aiKeyInput.length > 0 ||
+        clearAiKey)
+  )
+  const isGitDirtyRef = useRef(isGitDirty)
+  isGitDirtyRef.current = isGitDirty
+  const isAiDirtyRef = useRef(isAiDirty)
+  isAiDirtyRef.current = isAiDirty
+
   const loadSeqRef = useRef(0)
 
-  const loadAll = async (targetTab: SettingsTab = tab) => {
+  const loadAll = async (targetTab: SettingsTab = tab, forceResetDrafts = false) => {
     const seq = ++loadSeqRef.current
-    // Fast config IPCs resolve immediately so Sync/AI/Notifications/About tabs render without waiting for disk scans
+    // Fast config IPCs resolve immediately without clobbering unsaved Git / AI drafts on tab switches
     const fastPromise = Promise.all([
       window.api.getGitConfig(),
       window.api.getAiConfig(),
@@ -191,8 +264,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       window.api.getNetworkAudit().catch(() => null)
     ]).then(([g, ai, np, updStatus, updPrefs, netAudit]) => {
       if (loadSeqRef.current !== seq) return
-      setGitCfg(g)
-      setAiCfg(ai)
+      setSavedGitCfg(g)
+      setSavedAiCfg(ai)
+      if (forceResetDrafts || !isGitDirtyRef.current) {
+        setGitCfg(g)
+        setTokenInput('')
+        setClearToken(false)
+      }
+      if (forceResetDrafts || !isAiDirtyRef.current) {
+        setAiCfg(ai)
+        setAiKeyInput('')
+        setClearAiKey(false)
+      }
       if (np) setNotifPrefs(np)
       if (updStatus) setUpdateStatus(updStatus)
       if (updPrefs) {
@@ -200,10 +283,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         setCustomFeedInput(updPrefs.customFeedUrl)
       }
       if (netAudit) setNetworkAudit(netAudit)
-      setTokenInput('')
-      setClearToken(false)
-      setAiKeyInput('')
-      setClearAiKey(false)
     })
 
     if (targetTab !== 'sync' && targetTab !== 'storage') {
@@ -238,20 +317,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   useEffect(() => {
     if (!open) {
       loadSeqRef.current++
+      setSettingsSearch('')
+      setHighlightedSection(null)
+      setTokenInput('')
+      setAiKeyInput('')
       return
     }
-    void loadAll(initialTab)
+    void loadAll(initialTab, true)
     const unsubscribeUpdate = window.api.onUpdateStatusChanged((nextStatus) => {
       setUpdateStatus(nextStatus)
     })
     const unsubscribeNetwork = window.api.onNetworkAuditChanged((snapshot) => {
       setNetworkAudit(snapshot)
     })
+    const unsubscribeNotif = window.api.onNotificationPrefsChanged((nextPrefs) => {
+      setNotifPrefs(nextPrefs)
+    })
     return () => {
       unsubscribeUpdate()
       unsubscribeNetwork()
+      unsubscribeNotif()
     }
   }, [open, initialTab])
+
+  useEffect(() => {
+    if (!highlightedSection) return
+    const timer = window.setTimeout(() => {
+      const target = contentScrollRef.current?.querySelector<HTMLElement>(
+        `[data-guide-section="${CSS.escape(highlightedSection)}"]`
+      )
+      if (target) {
+        const card = target.parentElement
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        card?.classList.add('ring-2', 'ring-accent/40', 'rounded-xl')
+        window.setTimeout(() => {
+          card?.classList.remove('ring-2', 'ring-accent/40', 'rounded-xl')
+        }, 1600)
+      }
+      setHighlightedSection(null)
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [highlightedSection, tab])
+
+  const handleSelectSearchResult = (item: SettingsSearchItem) => {
+    setTab(item.tab)
+    if (item.tab === 'sync' || item.tab === 'storage' || item.tab === 'ai') {
+      void loadAll(item.tab, false)
+    }
+    if (item.expandKey === 'advancedSync') setAdvancedOpen(true)
+    if (item.expandKey === 'customFeed') setShowCustomFeed(true)
+    setSettingsSearch('')
+    setHighlightedSection(item.sectionTitle)
+  }
+
+  const handleDiscardGitDraft = () => {
+    if (savedGitCfg) setGitCfg(savedGitCfg)
+    setTokenInput('')
+    setClearToken(false)
+    setTestResult(null)
+    onToast('已放弃未保存的同步修改', 'info')
+  }
+
+  const handleDiscardAiDraft = () => {
+    if (savedAiCfg) setAiCfg(savedAiCfg)
+    setAiKeyInput('')
+    setClearAiKey(false)
+    setAiTestResult(null)
+    onToast('已放弃未保存的 AI 配置修改', 'info')
+  }
+
+  const handleRequestClose = async () => {
+    if (isGitDirty || isAiDirty) {
+      const dirtyNames = [isGitDirty ? '同步' : null, isAiDirty ? 'AI 模型' : null].filter(Boolean).join('、')
+      const discard = await confirm({
+        title: '有未保存的连接配置修改',
+        message: `「${dirtyNames}」中还有未保存的更改。离开后将丢失这些输入（含未保存的密钥草稿）。`,
+        confirmText: '放弃修改并关闭',
+        cancelText: '返回编辑',
+        destructive: true
+      })
+      if (!discard) {
+        if (tab !== 'sync' && tab !== 'ai') {
+          setTab(isGitDirty ? 'sync' : 'ai')
+        }
+        return
+      }
+    }
+    setTokenInput('')
+    setAiKeyInput('')
+    onClose()
+  }
 
   const handleToggleStrictOffline = async (enabled: boolean) => {
     setTogglingOffline(true)
@@ -294,17 +449,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ...(networkAudit.entries.length === 0
         ? ['（无外部网络请求记录）']
         : networkAudit.entries.map((e) => {
-            const time = new Date(e.timestamp).toLocaleTimeString('zh-CN', { hour12: false })
-            const tag =
-              e.outcome === 'blocked-offline'
-                ? '已离线拦截'
-                : e.outcome === 'error'
-                  ? `失败${e.detail ? `: ${e.detail}` : ''}`
-                  : e.statusCode
-                    ? `HTTP ${e.statusCode}`
-                    : 'OK'
-            return `[${time}] [${NETWORK_SOURCE_LABELS[e.source]}] ${e.method} ${e.host}${e.path} -> ${tag}`
-          }))
+          const time = new Date(e.timestamp).toLocaleTimeString('zh-CN', { hour12: false })
+          const tag =
+            e.outcome === 'blocked-offline'
+              ? '已离线拦截'
+              : e.outcome === 'error'
+                ? `失败${e.detail ? `: ${e.detail}` : ''}`
+                : e.statusCode
+                  ? `HTTP ${e.statusCode}`
+                  : 'OK'
+          return `[${time}] [${NETWORK_SOURCE_LABELS[e.source]}] ${e.method} ${e.host}${e.path} -> ${tag}`
+        }))
     ]
     await navigator.clipboard.writeText(lines.join('\n'))
     onToast('网络自查报告已复制到剪贴板', 'success')
@@ -393,13 +548,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
   const patchNotifPrefs = async (patch: Partial<NotificationPreferences>) => {
     if (!notifPrefs) return
+    const prev = notifPrefs
     const next = { ...notifPrefs, ...patch }
+    const winStart = next.defaultIntervalWindowStart ?? 540
+    const winEnd = next.defaultIntervalWindowEnd ?? 1080
+    if (winEnd <= winStart) {
+      onToast('生效时段结束时间需要晚于开始时间', 'error')
+      return
+    }
+    setNotifSaveError(null)
     setNotifPrefs(next)
     try {
       const saved = await window.api.updateNotificationPrefs(patch)
       setNotifPrefs(saved)
     } catch (err) {
-      onToast(`保存通知设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
+      setNotifPrefs(prev)
+      const msg = err instanceof Error ? err.message : String(err)
+      setNotifSaveError(`保存失败：${msg}`)
+      onToast(`保存通知设置失败：${msg}`, 'error')
     }
   }
 
@@ -418,12 +584,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }>
   ) => {
     if (!gitCfg) return
-    const next = { ...gitCfg, ...patch }
-    setGitCfg(next)
+    const prev = gitCfg
+    setGitCfg({ ...gitCfg, ...patch })
     try {
       const updated = await window.api.updateGitConfig(patch)
-      setGitCfg(updated)
+      setSavedGitCfg(updated)
+      // Preserve unsaved connection draft fields while applying the persisted toggle update
+      setGitCfg((cur) => (cur ? { ...cur, ...patch } : updated))
     } catch (err) {
+      setGitCfg(prev)
       onToast(`保存设置失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     }
   }
@@ -470,6 +639,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         mirrorExportsMd: gitCfg.mirrorExportsMd,
         gitBinaryPath: gitCfg.gitBinaryPath
       })
+      setSavedGitCfg(updated)
       setGitCfg(updated)
       setTokenInput('')
       setClearToken(false)
@@ -488,11 +658,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       syncStatus,
       vaultStats: stats
         ? {
-            noteCount: stats.noteCount,
-            snapshotDbBytes: stats.snapshotDbBytes,
-            workingDbBytes: stats.workingDbBytes,
-            gitBytes: stats.gitBytes
-          }
+          noteCount: stats.noteCount,
+          snapshotDbBytes: stats.snapshotDbBytes,
+          workingDbBytes: stats.workingDbBytes,
+          gitBytes: stats.gitBytes
+        }
         : null,
       recentLogs: logs.slice(0, 10)
     }
@@ -521,6 +691,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }
 
   const handleCleanupOrphans = async () => {
+    if (!stats || stats.orphanAttachmentCount === 0) return
+    const ok = await confirm({
+      title: `清理 ${stats.orphanAttachmentCount} 张未引用图片？`,
+      message: `将永久删除当前笔记库 assets/ 中未被任何笔记引用的 ${stats.orphanAttachmentCount} 个图片文件（预计释放 ${formatBytes(stats.orphanAttachmentBytes)}）。正文仍引用的图片不受影响。`,
+      confirmText: '确认清理',
+      cancelText: '取消',
+      destructive: true
+    })
+    if (!ok) return
     setMaintaining(true)
     try {
       const res = await window.api.cleanupOrphanAttachments()
@@ -721,6 +900,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         temperature: aiCfg.temperature,
         systemPrompt: aiCfg.systemPrompt.trim()
       })
+      setSavedAiCfg(updated)
       setAiCfg(updated)
       setAiKeyInput('')
       setClearAiKey(false)
@@ -732,22 +912,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
-  const navItems: Array<{
+  type NavItem = {
     id: SettingsTab
     label: string
+    group: string
     icon: React.FC<{ className?: string; strokeWidth?: number }>
-  }> = [
-    { id: 'general', label: '通用', icon: SlidersHorizontal },
-    { id: 'appearance', label: '外观', icon: Palette },
-    { id: 'editor', label: '编辑器', icon: PenLine },
-    { id: 'ai', label: 'AI 模型', icon: Sparkles },
-    { id: 'sync', label: '同步', icon: GitBranch },
-    { id: 'notifications', label: '提醒与通知', icon: Bell },
-    { id: 'shortcuts', label: '快捷键', icon: Keyboard },
-    { id: 'storage', label: '数据与备份', icon: Database },
-    { id: 'tools', label: '工具', icon: Wrench },
-    { id: 'about', label: '关于与隐私', icon: Info }
+  }
+
+  const navGroups: Array<{ title: string; items: NavItem[] }> = [
+    {
+      title: '工作台',
+      items: [
+        { id: 'general', label: '通用', group: '工作台', icon: SlidersHorizontal },
+        { id: 'appearance', label: '外观', group: '工作台', icon: Palette },
+        { id: 'editor', label: '编辑器', group: '工作台', icon: PenLine },
+        { id: 'shortcuts', label: '快捷键', group: '工作台', icon: Keyboard },
+        { id: 'notifications', label: '提醒与通知', group: '工作台', icon: Bell }
+      ]
+    },
+    {
+      title: '连接',
+      items: [
+        { id: 'sync', label: '同步', group: '连接', icon: GitBranch },
+        { id: 'ai', label: 'AI 模型', group: '连接', icon: Sparkles }
+      ]
+    },
+    {
+      title: '维护',
+      items: [
+        { id: 'storage', label: '数据与备份', group: '维护', icon: Database },
+        { id: 'tools', label: '工具与导入', group: '维护', icon: Wrench },
+        { id: 'about', label: '关于与隐私', group: '维护', icon: Info }
+      ]
+    }
   ]
+
+  const navItems: NavItem[] = navGroups.flatMap((g) => g.items)
+  const searchHits = settingsSearch.trim() ? searchSettingsIndex(settingsSearch) : []
+  const activeTabIsDirty = (tab === 'sync' && isGitDirty) || (tab === 'ai' && isAiDirty)
+  const activeTabIsInstant = tab !== 'sync' && tab !== 'ai' && tab !== 'tools'
+
+  const handleSelectNavTab = (nextTab: SettingsTab) => {
+    setTab(nextTab)
+    if (nextTab === 'sync' || nextTab === 'storage' || nextTab === 'ai') {
+      void loadAll(nextTab, false)
+    }
+  }
 
   const toolGroups = [
     {
@@ -809,196 +1019,286 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       hideHeader
       size="xl"
       heightClass="h-[min(660px,84vh)]"
-      onClose={onClose}
+      onClose={() => void handleRequestClose()}
     >
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left Apple Settings Sidebar */}
-        <div className="w-12 sm:w-[200px] shrink-0 bg-sidebar border-r border-separator p-1.5 sm:p-3 flex flex-col justify-between overflow-y-auto overscroll-y-contain">
-          <div className="space-y-1">
-            <div className="hidden sm:block px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">设置</div>
-            {navItems.map((item) => {
-              const Icon = item.icon
-              const active = tab === item.id
-              return (
-                <button
-                  key={item.id}
-                  data-composite-row
-                  type="button"
-                  aria-label={item.label}
-                  aria-current={active ? 'page' : undefined}
-                  onClick={() => {
-                    setTab(item.id)
-                    if (item.id === 'sync' || item.id === 'storage' || item.id === 'ai') {
-                      void loadAll(item.id)
-                    }
-                  }}
-                  className={`mv-keyboard-focus w-full h-8 px-0 sm:px-2.5 rounded-lg flex items-center justify-center sm:justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] select-none ${
-                    active
-                      ? 'bg-accent-soft text-accent font-medium'
-                      : 'text-secondary hover:bg-subtle hover:text-primary'
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
-                    strokeWidth={1.75}
-                  />
-                  <span className="hidden sm:inline truncate">{item.label}</span>
-                  {item.id === 'about' && hasPendingUpdate && (
-                    <span
-                      aria-label="有可用更新"
-                      className="w-2 h-2 rounded-full bg-accent shrink-0 sm:ml-auto"
-                    />
-                  )}
-                </button>
-              )
-            })}
+        {/* Left Settings Sidebar (desktop / medium) */}
+        <div className="hidden sm:flex w-[196px] shrink-0 bg-sidebar border-r border-separator p-3 flex-col gap-3 overflow-y-auto overscroll-y-contain mv-thin-scroll">
+          <div>
+            <SearchField
+              value={settingsSearch}
+              onValueChange={setSettingsSearch}
+              placeholder="搜索设置"
+              aria-label="搜索设置"
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && searchHits.length > 0) {
+                  e.preventDefault()
+                  handleSelectSearchResult(searchHits[0])
+                }
+              }}
+            />
           </div>
+
+          {settingsSearch.trim() ? (
+            <div className="space-y-1" role="listbox" aria-label="设置搜索结果">
+              {searchHits.length === 0 ? (
+                <div className="px-2 py-4 text-center text-caption text-tertiary">
+                  未找到匹配的设置项
+                </div>
+              ) : (
+                searchHits.map((hit) => (
+                  <button
+                    key={hit.id}
+                    type="button"
+                    data-composite-row
+                    role="option"
+                    onClick={() => handleSelectSearchResult(hit)}
+                    className="mv-keyboard-focus w-full px-2.5 py-2 rounded-lg text-left hover:bg-subtle transition-colors"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-footnote font-medium text-primary truncate">
+                        {hit.sectionTitle}
+                      </span>
+                      <span className="text-caption text-tertiary shrink-0">{hit.tabLabel}</span>
+                    </div>
+                    <div className="text-caption text-secondary truncate mt-0.5">{hit.label}</div>
+                  </button>
+                ))
+              )}
+            </div>
+          ) : (
+            <nav aria-label="设置分类" className="space-y-3.5">
+              {navGroups.map((group) => (
+                <div key={group.title} className="space-y-0.5">
+                  <div className="px-2.5 pb-1 text-caption font-medium text-tertiary select-none">
+                    {group.title}
+                  </div>
+                  {group.items.map((item) => {
+                    const Icon = item.icon
+                    const active = tab === item.id
+                    const showDirtyDot =
+                      (item.id === 'sync' && isGitDirty) || (item.id === 'ai' && isAiDirty)
+                    const showUpdateDot = item.id === 'about' && hasPendingUpdate
+                    return (
+                      <button
+                        key={item.id}
+                        data-composite-row
+                        type="button"
+                        aria-label={item.label}
+                        aria-current={active ? 'page' : undefined}
+                        onClick={() => handleSelectNavTab(item.id)}
+                        className={`mv-keyboard-focus w-full h-8 px-2.5 rounded-lg flex items-center justify-start gap-2.5 text-body transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.98] select-none ${
+                          active
+                            ? 'bg-accent-soft text-accent font-medium'
+                            : 'text-secondary hover:bg-subtle hover:text-primary'
+                        }`}
+                      >
+                        <Icon
+                          className={`w-4 h-4 shrink-0 ${active ? 'text-accent' : 'text-tertiary'}`}
+                          strokeWidth={1.75}
+                        />
+                        <span className="truncate">{item.label}</span>
+                        {showDirtyDot && (
+                          <span
+                            aria-label="有未保存修改"
+                            title="有未保存修改"
+                            className="w-1.5 h-1.5 rounded-full bg-warning shrink-0 ml-auto"
+                          />
+                        )}
+                        {!showDirtyDot && showUpdateDot && (
+                          <span
+                            aria-label="有可用更新"
+                            className="w-2 h-2 rounded-full bg-accent shrink-0 ml-auto"
+                          />
+                        )}
+                      </button>
+                    )
+                  })}
+                </div>
+              ))}
+            </nav>
+          )}
         </div>
 
         {/* Right Panel */}
         <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-window">
-          <div className="h-[52px] shrink-0 px-5 border-b border-separator bg-chrome flex items-center justify-between">
-            <h3 className="text-headline text-primary">
-              {navItems.find((n) => n.id === tab)?.label}
-            </h3>
-            <div className="flex shrink-0 items-center gap-1">
+          <div className="h-[52px] shrink-0 px-4 sm:px-5 border-b border-separator bg-chrome flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <div className="sm:hidden w-40">
+                <DropdownSelect
+                  ariaLabel="切换设置分类"
+                  value={tab}
+                  options={navItems.map((n) => ({
+                    value: n.id,
+                    label: n.label,
+                    hint: n.group
+                  }))}
+                  onChange={(v) => handleSelectNavTab(v as SettingsTab)}
+                />
+              </div>
+              <h3 className="hidden sm:block text-headline text-primary truncate">
+                {navItems.find((n) => n.id === tab)?.label}
+              </h3>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {activeTabIsDirty ? (
+                <span className="text-caption font-medium text-warning select-none">
+                  有未保存修改
+                </span>
+              ) : activeTabIsInstant ? (
+                <span className="hidden sm:inline text-caption text-tertiary select-none">
+                  更改即保存
+                </span>
+              ) : null}
               <PageGuide guide={SETTINGS_GUIDES[tab]} active={open && (tab !== 'shortcuts' || globalShortcuts !== undefined)} />
-              <CloseButton label="关闭设置" onClick={onClose} />
+              <CloseButton label="关闭设置" onClick={() => void handleRequestClose()} />
             </div>
           </div>
 
           <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
             <div key={tab} className="space-y-5">
-            {/* 1. General */}
-            {tab === 'general' && (
-              <>
-                <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
-                <SettingsGroup title="本机标识">
-                  <SettingsRow
-                    label="设备名称"
-                    description="用于同步提交记录与冲突副本标记"
-                    control={
-                      <div className="flex items-center gap-2 w-40 sm:w-52">
-                        <div className="flex-1">
-                          <TextField
-                            aria-label="设备名称"
-                            value={deviceName}
-                            onBlur={() => void handleSaveDeviceName()}
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') event.currentTarget.blur()
-                            }}
-                            onChange={(e) => setDeviceName(e.target.value)}
-                            placeholder="MacBook Pro"
-                          />
-                        </div>
-                      </div>
-                    }
-                  />
-                  <SettingsRow
-                    label="运行平台"
-                    control={
-                      <span className="text-body text-secondary">
-                        {appConfig.platform === 'darwin'
-                          ? 'macOS'
-                          : appConfig.platform === 'win32'
-                            ? 'Windows'
-                            : appConfig.platform}
-                      </span>
-                    }
-                  />
-                </SettingsGroup>
-                {lockStatus && onOpenLockModal && (
-                  <SettingsGroup title="笔记安全">
+              {/* 1. General */}
+              {tab === 'general' && (
+                <>
+                  <SettingsGroup title="工作台"><GeneralPreferences /></SettingsGroup>
+                  <SettingsGroup title="本机标识">
                     <SettingsRow
-                      label="笔记密码锁"
-                      description={
-                        lockStatus.hasPassword
-                          ? `已启用 · ${lockStatus.lockedNoteCount} 篇已加锁${lockStatus.sessionUnlocked ? '（本次已解锁）' : ''}`
-                          : '为私密笔记设置统一锁密码'
-                      }
+                      label="设备名称"
+                      description="用于同步提交记录与冲突副本标记"
                       control={
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {!lockStatus.hasPassword ? (
-                            <Button
-                              variant="secondary"
-                              size="sm"
-                              onClick={() => onOpenLockModal('setup')}
-                            >
-                              设置密码
-                            </Button>
-                          ) : (
-                            <>
-                              {lockStatus.sessionUnlocked && onRelockSession && (
-                                <Button
-                                  variant="secondary"
-                                  size="sm"
-                                  onClick={onRelockSession}
-                                >
-                                  立即上锁
-                                </Button>
-                              )}
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => onOpenLockModal('change')}
-                              >
-                                修改密码
-                              </Button>
-                              <Button
-                                variant="danger"
-                                size="sm"
-                                onClick={() => onOpenLockModal('clear')}
-                              >
-                                关闭锁
-                              </Button>
-                            </>
-                          )}
+                        <div className="flex items-center gap-2 w-40 sm:w-52">
+                          <div className="flex-1">
+                            <TextField
+                              aria-label="设备名称"
+                              value={deviceName}
+                              onBlur={() => void handleSaveDeviceName()}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') event.currentTarget.blur()
+                              }}
+                              onChange={(e) => setDeviceName(e.target.value)}
+                              placeholder="MacBook Pro"
+                            />
+                          </div>
                         </div>
+                      }
+                    />
+                    <SettingsRow
+                      label="运行平台"
+                      control={
+                        <span className="text-body text-secondary">
+                          {appConfig.platform === 'darwin'
+                            ? 'macOS'
+                            : appConfig.platform === 'win32'
+                              ? 'Windows'
+                              : appConfig.platform}
+                        </span>
                       }
                     />
                   </SettingsGroup>
-                )}
-              </>
-            )}
-            {tab === 'notifications' && (
-              <>
-                {notifPrefs && (
-                  <SettingsGroup title="提醒与通知">
-                    <SettingsRow
-                      label="系统通知"
-                      control={
-                        <Switch
-                          checked={notifPrefs.systemNotification}
-                          onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
-                          ariaLabel="系统通知"
+                  {lockStatus && onOpenLockModal && (
+                    <SettingsGroup title="笔记安全">
+                      <SettingsRow
+                        label="笔记密码锁"
+                        description={
+                          lockStatus.hasPassword
+                            ? `已启用 · ${lockStatus.lockedNoteCount} 篇已加锁${lockStatus.sessionUnlocked ? '（本次已解锁）' : ''}`
+                            : '为私密笔记设置统一锁密码'
+                        }
+                        control={
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {!lockStatus.hasPassword ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => onOpenLockModal('setup')}
+                              >
+                                设置密码
+                              </Button>
+                            ) : (
+                              <>
+                                {lockStatus.sessionUnlocked && onRelockSession && (
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    onClick={onRelockSession}
+                                  >
+                                    立即上锁
+                                  </Button>
+                                )}
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  onClick={() => onOpenLockModal('change')}
+                                >
+                                  修改密码
+                                </Button>
+                                <Button
+                                  variant="danger"
+                                  size="sm"
+                                  onClick={() => onOpenLockModal('clear')}
+                                >
+                                  关闭锁
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        }
+                      />
+                    </SettingsGroup>
+                  )}
+                </>
+              )}
+              {tab === 'notifications' && (
+                <>
+                  {notifPrefs && (
+                    <>
+                      <SettingsGroup title="通知方式">
+                        <SettingsRow
+                          label="系统通知"
+                          description="显示在系统通知中心"
+                          control={
+                            <Switch
+                              checked={notifPrefs.systemNotification}
+                              onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
+                              ariaLabel="系统通知"
+                            />
+                          }
                         />
-                      }
-                    />
-                    <SettingsRow
-                      label="顶部横幅"
-                      description="显示在应用和桌面小工具顶部"
-                      control={
-                        <Switch
-                          checked={notifPrefs.floatingPopup}
-                          onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
-                          ariaLabel="顶部横幅"
+                        <SettingsRow
+                          label="桌面悬浮提醒"
+                          description="在其他应用上方显示，不抢输入焦点"
+                          control={
+                            <Switch
+                              checked={notifPrefs.floatingPopup}
+                              onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
+                              ariaLabel="桌面悬浮提醒"
+                            />
+                          }
                         />
-                      }
-                    />
-                    <SettingsRow
-                      label="提示音"
-                      control={
-                        <Switch
-                          checked={notifPrefs.soundEnabled}
-                          onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
-                          ariaLabel="提示音"
+                        <SettingsRow
+                          label="提示音"
+                          description="同一次提醒只播放一次"
+                          control={
+                            <Switch
+                              checked={notifPrefs.soundEnabled}
+                              onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
+                              ariaLabel="提示音"
+                            />
+                          }
                         />
-                      }
-                    />
-                    <SettingsRow
-                      label="测试与系统权限"
-                      control={
-                        <div className="flex items-center gap-2">
+                        {!notifPrefs.systemNotification && !notifPrefs.floatingPopup && (
+                          <div className="px-4 py-2.5 bg-warning-soft text-footnote text-primary flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 text-warning shrink-0" strokeWidth={1.75} />
+                            <span>两种提醒弹窗均已关闭，到期提醒仍可在待办列表和桌面小工具中查看。</span>
+                          </div>
+                        )}
+                        {notifSaveError && (
+                          <div className="px-4 py-2.5 bg-danger-soft text-footnote text-danger flex items-center gap-2">
+                            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                            <span>{notifSaveError}</span>
+                          </div>
+                        )}
+                        <div className="px-4 py-3 flex flex-wrap items-center gap-3">
                           <Button
                             variant="secondary"
                             size="sm"
@@ -1006,1002 +1306,1259 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                             icon={<BellRing className="w-3.5 h-3.5" strokeWidth={1.75} />}
                             onClick={() => {
                               void window.api.testNotification()
-                              onToast('已发送测试提醒', 'success')
+                              onToast('已发送测试请求', 'info')
                             }}
                           >
                             测试通知
                           </Button>
                           <Button
-                            variant="secondary"
+                            variant="link"
                             size="sm"
-                            icon={<Bell className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
                             onClick={() => void window.api.openOsNotificationSettings()}
                           >
                             系统通知设置
                           </Button>
                         </div>
-                      }
-                    />
-                  </SettingsGroup>
-                )}
-              </>
-            )}
+                      </SettingsGroup>
 
-            {/* 2. Appearance */}
-            {tab === 'appearance' && (
-              <>
-              <SettingsGroup title="界面主题">
-                  <div role="group" aria-label="界面主题" className="mv-theme-options grid gap-2 p-4">
-                    {THEME_MODES.map((theme) => {
-                      const active = appConfig.theme === theme
-                      const label = theme === 'system' ? '跟随系统' : THEME_PALETTES[theme].label
-                      return (
-                        <button
-                          key={theme}
-                          type="button"
-                          data-composite-row
-                          aria-pressed={active}
-                          onClick={() => void handleThemeChange(theme)}
-                          className={`mv-keyboard-focus min-w-0 rounded-lg border p-2 text-left transition-colors duration-[var(--mv-dur-fast)] ${
-                            active
-                              ? 'border-accent bg-accent-soft shadow-xs'
-                              : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
-                          }`}
-                        >
-                          <ThemePreview theme={theme} />
-                          <span className="text-footnote font-medium text-primary">{label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
-              </SettingsGroup>
-              <SettingsGroup title="颜色与布局"><AppearancePreferences showAccents={appConfig.theme !== 'monochrome'} /></SettingsGroup>
-              </>
-            )}
-
-            {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
-            {tab === 'shortcuts' && (
-              <ShortcutList
-                searchable
-                globalShortcuts={globalShortcuts}
-                onGlobalShortcutsChange={setGlobalShortcuts}
-                onToast={onToast}
-              />
-            )}
-
-            {/* 3. Sync (B7 4-card Apple grouped layout) */}
-            {tab === 'sync' && gitCfg && (
-              <form onSubmit={(e) => void handleSaveGit(e)} className="space-y-5">
-                {/* Card 1: Remote Repo */}
-                <SettingsGroup title="远程仓库">
-                  <div className="p-4 space-y-3">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div className="sm:col-span-2">
-                        <TextField
-                          label="仓库地址"
-                          value={gitCfg.remoteUrl}
-                          onChange={(e) => setGitCfg({ ...gitCfg, remoteUrl: e.target.value })}
-                          placeholder="https://gitee.com/username/my-notes.git"
-                          error={isUrlIssue ? '请检查远程仓库地址是否正确' : undefined}
+                      <SettingsGroup title="新建提醒的默认值">
+                        <SettingsRow
+                          label="默认间隔"
+                          description="选择间隔提醒时使用"
+                          control={
+                            <div className="w-32">
+                              <DropdownSelect
+                                ariaLabel="默认间隔"
+                                value={String(notifPrefs.defaultIntervalMinutes ?? 45)}
+                                options={DEFAULT_INTERVAL_OPTIONS}
+                                onChange={(v) => void patchNotifPrefs({ defaultIntervalMinutes: Number(v) })}
+                              />
+                            </div>
+                          }
                         />
-                      </div>
-                      <TextField
-                        label="分支"
-                        value={gitCfg.branch}
-                        onChange={(e) => setGitCfg({ ...gitCfg, branch: e.target.value })}
-                        placeholder="main"
-                      />
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <Select
-                        label="认证方式"
-                        value={gitCfg.authType}
-                        onChange={(e) =>
-                          setGitCfg({ ...gitCfg, authType: e.target.value as GitAuthType })
-                        }
-                      >
-                        <option value="https_token">HTTPS 私人令牌</option>
-                        <option value="ssh">SSH Key</option>
-                        <option value="none">无认证</option>
-                      </Select>
-
-                      {gitCfg.authType === 'https_token' && (
-                        <>
-                          <TextField
-                            label="用户名"
-                            value={gitCfg.username}
-                            onChange={(e) => setGitCfg({ ...gitCfg, username: e.target.value })}
-                            placeholder="Gitee / GitHub 用户名"
-                          />
-                          <TextField
-                            label={gitCfg.hasToken && !clearToken ? '私人令牌（已保存在钥匙串）' : '私人令牌'}
-                            type="password"
-                            value={tokenInput}
-                            onChange={(e) => {
-                              setTokenInput(e.target.value)
-                              setClearToken(false)
-                            }}
-                            placeholder={gitCfg.hasToken && !clearToken ? '留空保持原令牌' : '输入私人令牌'}
-                            error={isAuthIssue ? '令牌无效或已过期，请更新' : undefined}
-                          />
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={testing}
-                          disabled={!gitCfg.remoteUrl.trim()}
-                          onClick={() => void handleTest()}
-                        >
-                          测试连接
-                        </Button>
-                        {gitCfg.hasToken && !clearToken && (
-                          <Button
-                            variant="danger"
-                            size="sm"
-                            onClick={() => setClearToken(true)}
-                          >
-                            清除令牌
-                          </Button>
-                        )}
-                      </div>
-
-                      <Button type="submit" variant="primary" size="sm" loading={savingGit}>
-                        保存配置
-                      </Button>
-                    </div>
-
-                    {testResult && (
-                      <div
-                        className={`px-3 py-2 rounded-md text-footnote flex items-center gap-2 ${
-                          testResult.ok
-                            ? 'bg-success-soft text-primary'
-                            : 'bg-danger-soft text-danger'
-                        }`}
-                      >
-                        {testResult.ok ? (
-                          <CheckCircle2 className="w-4 h-4 text-success shrink-0" strokeWidth={1.75} />
-                        ) : (
-                          <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={1.75} />
-                        )}
-                        <span className="break-all select-text">{testResult.msg}</span>
-                      </div>
-                    )}
-                  </div>
-                </SettingsGroup>
-
-                {/* Card 2: Automatic Schedule */}
-                <SettingsGroup title="自动同步">
-                  <SettingsRow
-                    label="启用定时同步"
-                    description="后台定时同步数据库快照与图片"
-                    control={
-                      <Switch
-                        checked={gitCfg.autoSyncEnabled}
-                        onChange={(v) => void patchGitOption({ autoSyncEnabled: v })}
-                        ariaLabel="启用定时同步"
-                      />
-                    }
-                  />
-                  <SettingsRow
-                    label="同步频率"
-                    control={
-                      <SegmentedControl<string>
-                        value={String(
-                          [5, 15, 30, 60].includes(gitCfg.syncIntervalMinutes)
-                            ? gitCfg.syncIntervalMinutes
-                            : 15
-                        )}
-                        onChange={(v) => void patchGitOption({ syncIntervalMinutes: Number(v) })}
-                        options={[
-                          { value: '5', label: '5 分钟' },
-                          { value: '15', label: '15 分钟' },
-                          { value: '30', label: '30 分钟' },
-                          { value: '60', label: '60 分钟' }
-                        ]}
-                      />
-                    }
-                  />
-                  <SettingsRow
-                    label="编辑后等待"
-                    description="停止输入达到此时长后触发同步"
-                    control={
-                      <SegmentedControl<string>
-                        value={String(
-                          [30, 60, 180, 300].includes(gitCfg.debounceSeconds)
-                            ? gitCfg.debounceSeconds
-                            : 60
-                        )}
-                        onChange={(v) => void patchGitOption({ debounceSeconds: Number(v) })}
-                        options={[
-                          { value: '30', label: '30 秒' },
-                          { value: '60', label: '1 分钟' },
-                          { value: '180', label: '3 分钟' },
-                          { value: '300', label: '5 分钟' }
-                        ]}
-                      />
-                    }
-                  />
-                  <SettingsRow
-                    label="退出时同步"
-                    description="有未同步更改时在关闭前自动提交上传"
-                    control={
-                      <Switch
-                        checked={gitCfg.syncOnQuit}
-                        onChange={(v) => void patchGitOption({ syncOnQuit: v })}
-                        ariaLabel="退出时同步"
-                      />
-                    }
-                  />
-                  <SettingsRow
-                    label="暂停同步"
-                    description="临时停止所有后台同步任务"
-                    control={
-                      syncStatus.state === 'paused' ? (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Play className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void onResumeSync()}
-                        >
-                          恢复同步
-                        </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Pause className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void onPauseSync()}
-                        >
-                          暂停同步
-                        </Button>
-                      )
-                    }
-                  />
-                </SettingsGroup>
-
-                {/* Card 3: Status */}
-                <SettingsGroup title="同步状态">
-                  <SettingsRow
-                    label="当前状态"
-                    description={syncStatus.lastError || undefined}
-                    control={
-                      <span
-                        className={`text-body font-medium ${
-                          syncStatus.state === 'blocked' || syncStatus.state === 'error'
-                            ? 'text-danger'
-                            : syncStatus.state === 'synced'
-                              ? 'text-success'
-                              : 'text-primary'
-                        }`}
-                      >
-                        {syncStateLabel[syncStatus.state]}
-                      </span>
-                    }
-                  />
-                  <SettingsRow
-                    label="上次成功"
-                    control={
-                      <span className="text-footnote text-secondary tabular-nums">
-                        {syncStatus.lastSyncedAt ? formatDateTime(syncStatus.lastSyncedAt) : '尚未同步'}
-                      </span>
-                    }
-                  />
-                  <SettingsRow
-                    label="下次计划同步"
-                    control={
-                      <span className="text-footnote text-secondary tabular-nums">
-                        {syncStatus.nextSyncAt ? formatDateTime(syncStatus.nextSyncAt) : '—'}
-                      </span>
-                    }
-                  />
-                  <SettingsRow
-                    label="提交差异"
-                    description={`本地待推送 ${syncStatus.ahead} · 远端新增 ${syncStatus.behind}`}
-                    control={
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        loading={syncStatus.state === 'syncing'}
-                        icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void onSyncNow().then(() => loadAll())}
-                      >
-                        立即同步
-                      </Button>
-                    }
-                  />
-                </SettingsGroup>
-
-                {/* Card 4: Collapsible Advanced + Sync Logs */}
-                <div className="rounded-xl mv-surface-card overflow-hidden">
-                  <Button variant="plain" size="sm"
-                    type="button"
-                    onClick={() => setAdvancedOpen((v) => !v)}
-                    className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
-                  >
-                    <span>高级与同步日志</span>
-                    <ChevronRight
-                      className="w-4 h-4 text-secondary mv-chevron"
-                      data-open={advancedOpen}
-                      strokeWidth={1.75}
-                    />
-                  </Button>
-
-                  <SatinCollapse open={advancedOpen}>
-                    <div className="border-t border-separator divide-y divide-separator">
-                      <SettingsRow
-                        label="同步可读 Markdown 镜像"
-                        description="同步导出副本到 exports/ 目录"
-                        control={
-                          <Switch
-                            checked={gitCfg.mirrorExportsMd}
-                            onChange={(v) => void patchGitOption({ mirrorExportsMd: v })}
-                            ariaLabel="同步 Markdown 镜像"
-                          />
-                        }
-                      />
-                      <SettingsRow
-                        label="Git 可执行文件路径"
-                        description="留空自动使用系统 git"
-                        control={
-                          <div className="w-56">
-                            <TextField
-                              value={gitCfg.gitBinaryPath}
-                              onChange={(e) => setGitCfg({ ...gitCfg, gitBinaryPath: e.target.value })}
-                              onBlur={() =>
-                                void patchGitOption({ gitBinaryPath: gitCfg.gitBinaryPath })
+                        <SettingsRow
+                          label="稍后提醒"
+                          description="只延后这一次，不打乱后续间隔节奏"
+                          control={
+                            <div className="w-32">
+                              <DropdownSelect
+                                ariaLabel="稍后提醒时长"
+                                value={String(notifPrefs.defaultSnoozeMinutes ?? 5)}
+                                options={DEFAULT_SNOOZE_OPTIONS}
+                                onChange={(v) => void patchNotifPrefs({ defaultSnoozeMinutes: Number(v) })}
+                              />
+                            </div>
+                          }
+                        />
+                        <SettingsRow
+                          label="仅周一至周五"
+                          description="仅用于新建的间隔提醒"
+                          control={
+                            <Switch
+                              checked={(notifPrefs.defaultIntervalDays ?? 'weekdays') === 'weekdays'}
+                              onChange={(v) =>
+                                void patchNotifPrefs({ defaultIntervalDays: v ? 'weekdays' : 'daily' })
                               }
-                              placeholder="自动检测"
+                              ariaLabel="仅周一至周五"
                             />
+                          }
+                        />
+                        <SettingsRow
+                          label="默认生效时段"
+                          description="超出时段自动顺延至下一个生效窗口"
+                          control={
+                            <div className="flex items-center gap-1.5">
+                              <div className="w-24">
+                                <DropdownSelect
+                                  ariaLabel="默认生效开始时间"
+                                  value={String(notifPrefs.defaultIntervalWindowStart ?? 540)}
+                                  options={buildHalfHourTimeOptions(notifPrefs.defaultIntervalWindowStart)}
+                                  onChange={(v) =>
+                                    void patchNotifPrefs({ defaultIntervalWindowStart: Number(v) })
+                                  }
+                                />
+                              </div>
+                              <span className="text-caption text-tertiary">–</span>
+                              <div className="w-24">
+                                <DropdownSelect
+                                  ariaLabel="默认生效结束时间"
+                                  value={String(notifPrefs.defaultIntervalWindowEnd ?? 1080)}
+                                  options={buildHalfHourTimeOptions(notifPrefs.defaultIntervalWindowEnd)}
+                                  onChange={(v) =>
+                                    void patchNotifPrefs({ defaultIntervalWindowEnd: Number(v) })
+                                  }
+                                />
+                              </div>
+                            </div>
+                          }
+                        />
+                        <div className="px-4 py-3 space-y-2.5">
+                          <div className="px-3 py-2 rounded-lg bg-accent-soft text-footnote text-accent">
+                            更改默认值只影响新建提醒。每条提醒创建或编辑时均可单独调整。
                           </div>
-                        }
-                      />
-                      <SettingsRow
-                        label="压缩同步历史"
-                        description={
-                          stats
-                            ? `当前 .git 占用 ${formatBytes(stats.gitBytes)}${suggestCompact ? '（建议压缩）' : ''}`
-                            : '合并历史二进制快照以释放空间'
-                        }
-                        control={
                           <Button
-                            variant="secondary"
+                            variant="link"
                             size="sm"
-                            loading={maintaining}
-                            icon={<Archive className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void handleCompressHistory()}
+                            onClick={() => {
+                              void window.api.openWidget()
+                              void handleRequestClose()
+                            }}
                           >
-                            压缩历史
-                          </Button>
-                        }
-                      />
-
-                      <div className="p-4 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-footnote font-medium text-secondary">
-                            同步日志（最近 50 条）
-                          </span>
-                          <Button
-                            variant="plain"
-                            size="sm"
-                            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void handleCopyDiagnostics()}
-                          >
-                            复制诊断信息
+                            按默认值新建间隔提醒 →
                           </Button>
                         </div>
-
-                        {logs.length === 0 ? (
-                          <div className="py-4 text-center text-caption text-tertiary">暂无同步记录</div>
-                        ) : (
-                          <div className="max-h-48 overflow-y-auto rounded-md border border-separator">
-                            <table className="w-full text-caption border-collapse">
-                              <thead>
-                                <tr className="bg-sidebar text-secondary text-left border-b border-separator">
-                                  <th className="py-1.5 px-2 font-medium">时间</th>
-                                  <th className="py-1.5 px-2 font-medium">结果</th>
-                                  <th className="py-1.5 px-2 font-medium">摘要</th>
-                                  <th className="py-1.5 px-2 font-medium text-right">耗时</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-separator">
-                                {logs.map((log) => (
-                                  <tr key={log.id} className="text-primary">
-                                    <td className="py-1.5 px-2 text-secondary tabular-nums whitespace-nowrap">
-                                      {formatDateTime(log.syncedAt).slice(5)}
-                                    </td>
-                                    <td className="py-1.5 px-2 whitespace-nowrap">
-                                      <span
-                                        className={
-                                          log.status === 'error'
-                                            ? 'text-danger'
-                                            : log.status === 'conflict_copies'
-                                              ? 'text-warning'
-                                              : 'text-success'
-                                        }
-                                      >
-                                        {log.status === 'error'
-                                          ? '失败'
-                                          : log.status === 'conflict_copies'
-                                            ? '含冲突'
-                                            : log.status === 'merged'
-                                              ? '已合并'
-                                              : log.status === 'noop'
-                                                ? '无变化'
-                                                : '成功'}
-                                      </span>
-                                    </td>
-                                    <td
-                                      title={log.message}
-                                      className="py-1.5 px-2 truncate max-w-[240px]"
-                                    >
-                                      {log.message}
-                                    </td>
-                                    <td className="py-1.5 px-2 text-right text-secondary tabular-nums whitespace-nowrap">
-                                      {log.durationMs}ms
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </SatinCollapse>
-                </div>
-              </form>
-            )}
-
-            {/* 4. Data & Backup */}
-            {tab === 'storage' && stats && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <StatTile label="笔记" value={String(stats.noteCount)} />
-                  <StatTile
-                    label="数据库快照"
-                    value={formatBytes(stats.snapshotDbBytes || stats.workingDbBytes)}
-                  />
-                  <StatTile label="图片附件" value={formatBytes(stats.assetsBytes)} />
-                  <StatTile label="Git 历史" value={formatBytes(stats.gitBytes)} />
-                </div>
-
-                <SettingsGroup title="完整性检查与备份">
-                  <SettingsRow
-                    label="数据库与附件体检"
-                    description={
-                      health
-                        ? health.ok
-                          ? 'SQLite 完整性与图片引用均正常'
-                          : `发现异常：缺失图片 ${health.missingAssetPaths.length} 个`
-                        : '校验工作库、快照库与图片引用'
-                    }
-                    control={
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={maintaining}
-                        icon={<ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void handleRunHealthCheck()}
-                      >
-                        立即体检
-                      </Button>
-                    }
-                  />
-                  <SettingsRow
-                    label="本地快照备份"
-                    description={`已保留 ${backups.length} / 12 份备份`}
-                    control={
-                      <div className="flex items-center gap-2">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={maintaining}
-                          onClick={() => void handleCreateBackup()}
-                        >
-                          创建备份
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={async () => {
-                            const res = await window.api.exportSqliteBackup()
-                            if (res) onToast('SQLite 备份已导出', 'success')
-                          }}
-                        >
-                          导出
-                        </Button>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleRestoreBackup()}
-                        >
-                          恢复
-                        </Button>
-                      </div>
-                    }
-                  />
-                  {backups.length > 0 && (
-                    <div className="p-3 space-y-1 max-h-36 overflow-y-auto">
-                      {backups.map((b) => (
-                        <div
-                          key={b.fileName}
-                          className="h-7 px-2 rounded-sm hover:bg-subtle flex items-center justify-between gap-2 text-caption"
-                        >
-                          <span className="font-mono text-primary truncate">{b.fileName}</span>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-secondary tabular-nums">
-                              {formatBytes(b.sizeBytes)}
-                            </span>
-                            <Button variant="link" size="sm"
-                              type="button"
-                              disabled={maintaining}
-                              onClick={() => void handleRestoreBackup(b.fullPath, b.fileName)}
-                            >
-                              <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
-                              <span>恢复</span>
-                            </Button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                      </SettingsGroup>
+                    </>
                   )}
-                </SettingsGroup>
+                </>
+              )}
 
-                <SettingsGroup title="空间清理">
-                  <SettingsRow
-                    label="清理未引用图片"
-                    description={`检测到 ${stats.orphanAttachmentCount} 个孤儿附件（${formatBytes(stats.orphanAttachmentBytes)}）`}
-                    control={
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={maintaining}
-                        disabled={stats.orphanAttachmentCount === 0}
-                        icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void handleCleanupOrphans()}
-                      >
-                        清理附件
-                      </Button>
-                    }
-                  />
-                </SettingsGroup>
-              </div>
-            )}
-
-            {tab === 'storage' && (
-              <SettingsGroup title="内存管理">
-                <MemoryMonitorCard active={open} onToast={onToast} />
-              </SettingsGroup>
-            )}
-
-            {tab === 'tools' && toolGroups.map(({ title, actions }) => (
-              <SettingsGroup key={title} title={title}>
-                {actions.map(({ label, run }) => (
-                  <Button
-                    key={label}
-                    variant="plain"
-                    className="h-auto min-h-[42px] w-full justify-between gap-3 px-4 py-2 text-left text-body focus-visible:-outline-offset-2"
-                    onClick={() => {
-                      onClose()
-                      run()
-                    }}
-                  >
-                    <span className="text-primary">{label}</span>
-                    <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
-                  </Button>
-                ))}
-              </SettingsGroup>
-            ))}
-
-            {/* 2.5 AI Assistant */}
-            {tab === 'ai' && aiCfg && (
-              <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
-                <SettingsGroup title="AI 服务商">
-                  <div className="p-3.5 space-y-2.5">
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                      {AI_PROVIDER_PRESETS.map((preset) => {
-                        const selected = aiCfg.provider === preset.id
+              {/* 2. Appearance */}
+              {tab === 'appearance' && (
+                <>
+                  <SettingsGroup title="界面主题">
+                    <div role="group" aria-label="界面主题" className="mv-theme-options grid gap-2 p-4">
+                      {THEME_MODES.map((theme) => {
+                        const active = appConfig.theme === theme
+                        const label = theme === 'system' ? '跟随系统' : THEME_PALETTES[theme].label
                         return (
-                          <button data-composite-row
-                            key={preset.id}
+                          <button
+                            key={theme}
                             type="button"
-                            onClick={() => handleSelectAiProvider(preset.id)}
-                            className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
-                              selected
-                                ? 'bg-ink text-on-ink border-ink shadow-xs'
-                                : 'bg-window hover:bg-subtle border-separator text-primary'
+                            data-composite-row
+                            aria-pressed={active}
+                            onClick={() => void handleThemeChange(theme)}
+                            className={`mv-keyboard-focus min-w-0 rounded-lg border p-2 text-left transition-colors duration-[var(--mv-dur-fast)] ${
+                              active
+                                ? 'border-accent bg-accent-soft shadow-xs'
+                                : 'border-separator bg-list/60 hover:border-separator-strong hover:bg-subtle/50'
                             }`}
                           >
-                            <div className="text-footnote font-semibold truncate">
-                              {preset.label}
-                            </div>
-                            <div
-                              className={`text-caption truncate mt-0.5 ${
-                                selected ? 'opacity-75' : 'text-tertiary'
-                              }`}
-                            >
-                              {preset.defaultModel || '自定义模型'}
-                            </div>
+                            <ThemePreview theme={theme} />
+                            <span className="text-footnote font-medium text-primary">{label}</span>
                           </button>
                         )
                       })}
                     </div>
-                    <p className="text-caption text-secondary px-0.5">
-                      {getAiProviderPreset(aiCfg.provider).hint}
-                    </p>
-                  </div>
-                </SettingsGroup>
+                  </SettingsGroup>
+                  <SettingsGroup title="颜色与布局"><AppearancePreferences showAccents={appConfig.theme !== 'monochrome'} /></SettingsGroup>
+                </>
+              )}
 
-                <SettingsGroup title="接口与密钥">
-                  <div className="p-4 space-y-3.5">
-                    <div className="space-y-1">
-                      <label className="block text-footnote font-medium text-secondary">
-                        接口地址 (Base URL)
-                      </label>
-                      <div className="flex items-center gap-2">
-                        <div className="flex-1 min-w-0">
-                          <TextField
-                            value={aiCfg.baseUrl}
-                            onChange={(e) => handleAiBaseUrlChange(e.target.value)}
-                            onPaste={(e) => {
-                              const pasted = e.clipboardData.getData('text').trim()
-                              const { url, apiKey } = parseAiPasteInput(pasted)
-                              if (url && apiKey) {
-                                e.preventDefault()
-                                handleAiBaseUrlChange(url)
-                                setAiKeyInput(apiKey)
-                                setClearAiKey(false)
-                                setTimeout(() => {
-                                  void handleFetchAiModels({
-                                    urlOverride: url,
-                                    apiKeyOverride: apiKey,
-                                    silent: true
-                                  })
-                                }, 30)
-                              } else if (url) {
-                                // Let React apply the pasted value, then auto-discover available models
-                                setTimeout(() => {
-                                  void handleFetchAiModels({ urlOverride: url, silent: true })
-                                }, 50)
-                              }
-                            }}
-                            placeholder="粘贴接口地址，支持同贴密钥"
-                          />
-                        </div>
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="md"
-                          loading={fetchingAiModels}
-                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleFetchAiModels()}
-                        >
-                          获取模型
-                        </Button>
-                      </div>
-                      <p className="text-caption text-tertiary">
-                        自动补全路径并拉取模型，兼容 Ollama
-                      </p>
-                    </div>
+              {tab === 'editor' && <SettingsGroup title="编辑器偏好"><EditorPreferences /></SettingsGroup>}
+              {tab === 'shortcuts' && (
+                <ShortcutList
+                  searchable
+                  globalShortcuts={globalShortcuts}
+                  onGlobalShortcutsChange={setGlobalShortcuts}
+                  onToast={onToast}
+                />
+              )}
 
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <label className="block text-footnote font-medium text-secondary">
-                          模型名称 (Model)
-                        </label>
-                        {aiModels.length > 0 && (
-                          <span className="text-caption text-success tabular-nums">
-                            已发现 {aiModels.length} 个模型
-                          </span>
-                        )}
-                      </div>
-
-                      {aiModels.length > 0 && (
-                        <DropdownSelect
-                          ariaLabel="从已获取的模型列表中选择"
-                          searchable
-                          searchPlaceholder="搜索模型名称…"
-                          value={aiCfg.model}
-                          options={aiModels.map((m) => ({
-                            value: m.id,
-                            label: m.id,
-                            hint: m.ownedBy
-                          }))}
-                          placeholder="点击从自动获取的列表中选择模型…"
-                          menuWidthClass="w-80"
-                          onChange={(val) => setAiCfg({ ...aiCfg, model: val })}
-                        />
-                      )}
-
-                      <TextField
-                        value={aiCfg.model}
-                        onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
-                        placeholder={
-                          aiModels.length > 0
-                            ? '或手动输入模型 ID'
-                            : '输入模型名，或点「获取模型」'
-                        }
-                      />
-
-                      {aiModelsNote && (
-                        <div
-                          className={`px-2.5 py-1.5 rounded-md text-caption flex items-center gap-1.5 mv-slide-down ${
-                            aiModelsNote.ok
-                              ? 'bg-success-soft text-success'
-                              : 'bg-warning-soft text-primary'
+              {/* 3. Sync (Status first -> Remote Repo -> Auto Schedule -> Advanced -> Unified Bottom Bar) */}
+              {tab === 'sync' && gitCfg && (
+                <form onSubmit={(e) => void handleSaveGit(e)} className="space-y-5">
+                  {/* Card 1: Status (always visible at top) */}
+                  <SettingsGroup title="同步状态">
+                    <SettingsRow
+                      label="当前状态"
+                      description={syncStatus.lastError || undefined}
+                      control={
+                        <span
+                          className={`text-body font-medium ${
+                            syncStatus.state === 'blocked' || syncStatus.state === 'error'
+                              ? 'text-danger'
+                              : syncStatus.state === 'synced'
+                                ? 'text-success'
+                                : 'text-primary'
                           }`}
                         >
-                          {aiModelsNote.ok ? (
-                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                          {syncStateLabel[syncStatus.state]}
+                        </span>
+                      }
+                    />
+                    <SettingsRow
+                      label="上次成功"
+                      control={
+                        <span className="text-footnote text-secondary tabular-nums">
+                          {syncStatus.lastSyncedAt ? formatDateTime(syncStatus.lastSyncedAt) : '尚未同步'}
+                        </span>
+                      }
+                    />
+                    <SettingsRow
+                      label="下次计划同步"
+                      control={
+                        <span className="text-footnote text-secondary tabular-nums">
+                          {syncStatus.nextSyncAt ? formatDateTime(syncStatus.nextSyncAt) : '—'}
+                        </span>
+                      }
+                    />
+                    <SettingsRow
+                      label="提交差异"
+                      description={`本地待推送 ${syncStatus.ahead} · 远端新增 ${syncStatus.behind}`}
+                      control={
+                        <div className="flex items-center gap-2">
+                          {syncStatus.state === 'paused' ? (
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<Play className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void onResumeSync()}
+                            >
+                              恢复同步
+                            </Button>
                           ) : (
-                            <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<Pause className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void onPauseSync()}
+                            >
+                              暂停
+                            </Button>
                           )}
-                          <span className="break-all">{aiModelsNote.msg}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <TextField
-                        label={
-                          aiCfg.provider === 'custom' || aiCfg.provider === 'ollama'
-                            ? 'API Key（选填）'
-                            : 'API Key'
-                        }
-                        type="password"
-                        value={aiKeyInput}
-                        onChange={(e) => {
-                          setAiKeyInput(e.target.value)
-                          if (e.target.value) setClearAiKey(false)
-                        }}
-                        onPaste={(e) => {
-                          const pasted = e.clipboardData.getData('text').trim()
-                          const { url, apiKey } = parseAiPasteInput(pasted)
-                          if (url && apiKey) {
-                            e.preventDefault()
-                            handleAiBaseUrlChange(url)
-                            setAiKeyInput(apiKey)
-                            setClearAiKey(false)
-                            setTimeout(() => {
-                              void handleFetchAiModels({
-                                urlOverride: url,
-                                apiKeyOverride: apiKey,
-                                silent: true
-                              })
-                            }, 30)
-                          } else if (pasted && aiCfg.baseUrl.trim() && aiModels.length === 0) {
-                            setTimeout(() => {
-                              void handleFetchAiModels({
-                                apiKeyOverride: pasted,
-                                silent: true
-                              })
-                            }, 50)
-                          }
-                        }}
-                        placeholder={
-                          aiCfg.provider === 'ollama'
-                            ? '本地 Ollama 通常留空'
-                            : aiCfg.provider === 'custom'
-                              ? aiCfg.hasApiKey && !clearAiKey
-                                ? '已保存，留空不变'
-                                : '无需鉴权可留空'
-                              : aiCfg.hasApiKey && !clearAiKey
-                                ? '已加密保存，留空不变'
-                                : '粘贴 API Key（sk-...）'
-                        }
-                      />
-
-                      {aiCfg.hasApiKey && (
-                        <div className="flex items-center justify-between text-caption px-0.5">
-                          <span
-                            className={`inline-flex items-center gap-1 ${
-                              clearAiKey ? 'text-warning' : 'text-success'
-                            }`}
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            loading={syncStatus.state === 'syncing'}
+                            icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void onSyncNow().then(() => loadAll('sync', false))}
                           >
-                            <KeyRound className="w-3 h-3" strokeWidth={1.75} />
-                            <span>
-                              {clearAiKey
-                                ? '保存后清除已存密钥'
-                                : '密钥已加密保存于钥匙串'}
-                            </span>
+                            立即同步
+                          </Button>
+                        </div>
+                      }
+                    />
+                  </SettingsGroup>
+
+                  {/* Card 2: Remote Repo */}
+                  <SettingsGroup title="远程仓库">
+                    <div className="p-4 space-y-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="sm:col-span-2">
+                          <TextField
+                            label="仓库地址"
+                            value={gitCfg.remoteUrl}
+                            onChange={(e) => setGitCfg({ ...gitCfg, remoteUrl: e.target.value })}
+                            placeholder="https://gitee.com/username/my-notes.git"
+                            error={isUrlIssue ? '请检查远程仓库地址是否正确' : undefined}
+                          />
+                        </div>
+                        <TextField
+                          label="分支"
+                          value={gitCfg.branch}
+                          onChange={(e) => setGitCfg({ ...gitCfg, branch: e.target.value })}
+                          placeholder="main"
+                        />
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <Select
+                          label="认证方式"
+                          value={gitCfg.authType}
+                          onChange={(e) =>
+                            setGitCfg({ ...gitCfg, authType: e.target.value as GitAuthType })
+                          }
+                        >
+                          <option value="https_token">HTTPS 私人令牌</option>
+                          <option value="ssh">SSH Key</option>
+                          <option value="none">无认证</option>
+                        </Select>
+
+                        {gitCfg.authType === 'https_token' && (
+                          <>
+                            <TextField
+                              label="用户名"
+                              value={gitCfg.username}
+                              onChange={(e) => setGitCfg({ ...gitCfg, username: e.target.value })}
+                              placeholder="Gitee / GitHub 用户名"
+                            />
+                            <TextField
+                              label={gitCfg.hasToken && !clearToken ? '私人令牌（已保存在钥匙串）' : '私人令牌'}
+                              type="password"
+                              value={tokenInput}
+                              onChange={(e) => {
+                                setTokenInput(e.target.value)
+                                setClearToken(false)
+                              }}
+                              placeholder={gitCfg.hasToken && !clearToken ? '留空保持原令牌' : '输入私人令牌'}
+                              error={isAuthIssue ? '令牌无效或已过期，请更新' : undefined}
+                            />
+                          </>
+                        )}
+                      </div>
+
+                      {gitCfg.hasToken && (
+                        <div className="flex items-center justify-between text-caption px-0.5">
+                          <span className={clearToken ? 'text-warning' : 'text-success'}>
+                            {clearToken ? '保存后清除已存私人令牌' : '私人令牌已加密保存于钥匙串'}
                           </span>
-                          <Button variant="danger" size="sm"
+                          <Button
                             type="button"
+                            variant="danger"
+                            size="sm"
                             onClick={() => {
-                              setClearAiKey((v) => !v)
-                              setAiKeyInput('')
+                              setClearToken((v) => !v)
+                              setTokenInput('')
                             }}
                           >
-                            {clearAiKey ? '取消清除' : '清除密钥'}
+                            {clearToken ? '取消清除' : '清除令牌'}
                           </Button>
                         </div>
                       )}
-                    </div>
 
-                    <div className="pt-1 flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        loading={testingAi}
-                        data-guide-target="ai-test-connection"
-                        icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void handleTestAi()}
-                      >
-                        测试连接
-                      </Button>
-                      <Button type="submit" variant="primary" size="sm" loading={savingAi}>
-                        保存配置
+                      {testResult && (
+                        <div
+                          className={`px-3 py-2 rounded-md text-footnote flex items-center gap-2 ${
+                            testResult.ok
+                              ? 'bg-success-soft text-primary'
+                              : 'bg-danger-soft text-danger'
+                          }`}
+                        >
+                          {testResult.ok ? (
+                            <CheckCircle2 className="w-4 h-4 text-success shrink-0" strokeWidth={1.75} />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 text-danger shrink-0" strokeWidth={1.75} />
+                          )}
+                          <span className="break-all select-text">{testResult.msg}</span>
+                        </div>
+                      )}
+                    </div>
+                  </SettingsGroup>
+
+                  {/* Card 3: Automatic Schedule */}
+                  <SettingsGroup title="自动同步">
+                    <SettingsRow
+                      label="启用定时同步"
+                      description="后台定时同步数据库快照与图片"
+                      control={
+                        <Switch
+                          checked={gitCfg.autoSyncEnabled}
+                          onChange={(v) => void patchGitOption({ autoSyncEnabled: v })}
+                          ariaLabel="启用定时同步"
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="同步频率"
+                      control={
+                        <SegmentedControl<string>
+                          value={String(
+                            [5, 15, 30, 60].includes(gitCfg.syncIntervalMinutes)
+                              ? gitCfg.syncIntervalMinutes
+                              : 15
+                          )}
+                          onChange={(v) => void patchGitOption({ syncIntervalMinutes: Number(v) })}
+                          options={[
+                            { value: '5', label: '5 分钟' },
+                            { value: '15', label: '15 分钟' },
+                            { value: '30', label: '30 分钟' },
+                            { value: '60', label: '60 分钟' }
+                          ]}
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="编辑后等待"
+                      description="停止输入达到此时长后触发同步"
+                      control={
+                        <SegmentedControl<string>
+                          value={String(
+                            [30, 60, 180, 300].includes(gitCfg.debounceSeconds)
+                              ? gitCfg.debounceSeconds
+                              : 60
+                          )}
+                          onChange={(v) => void patchGitOption({ debounceSeconds: Number(v) })}
+                          options={[
+                            { value: '30', label: '30 秒' },
+                            { value: '60', label: '1 分钟' },
+                            { value: '180', label: '3 分钟' },
+                            { value: '300', label: '5 分钟' }
+                          ]}
+                        />
+                      }
+                    />
+                    <SettingsRow
+                      label="退出时同步"
+                      description="有未同步更改时在关闭前自动提交上传"
+                      control={
+                        <Switch
+                          checked={gitCfg.syncOnQuit}
+                          onChange={(v) => void patchGitOption({ syncOnQuit: v })}
+                          ariaLabel="退出时同步"
+                        />
+                      }
+                    />
+                  </SettingsGroup>
+
+                  {/* Card 4: Collapsible Advanced + Sync Logs */}
+                  <div className="rounded-xl mv-surface-card overflow-hidden">
+                    <Button
+                      variant="plain"
+                      size="sm"
+                      type="button"
+                      data-guide-section="高级与同步日志"
+                      onClick={() => setAdvancedOpen((v) => !v)}
+                      className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
+                    >
+                      <span>高级与同步日志</span>
+                      <ChevronRight
+                        className="w-4 h-4 text-secondary mv-chevron"
+                        data-open={advancedOpen}
+                        strokeWidth={1.75}
+                      />
+                    </Button>
+
+                    <SatinCollapse open={advancedOpen}>
+                      <div className="border-t border-separator divide-y divide-separator">
+                        <SettingsRow
+                          label="同步可读 Markdown 镜像"
+                          description="同步导出副本到 exports/ 目录"
+                          control={
+                            <Switch
+                              checked={gitCfg.mirrorExportsMd}
+                              onChange={(v) => void patchGitOption({ mirrorExportsMd: v })}
+                              ariaLabel="同步 Markdown 镜像"
+                            />
+                          }
+                        />
+                        <SettingsRow
+                          label="Git 可执行文件路径"
+                          description="留空自动使用系统 git"
+                          control={
+                            <div className="w-56">
+                              <TextField
+                                value={gitCfg.gitBinaryPath}
+                                onChange={(e) => setGitCfg({ ...gitCfg, gitBinaryPath: e.target.value })}
+                                placeholder="自动检测"
+                              />
+                            </div>
+                          }
+                        />
+                        <SettingsRow
+                          label="压缩同步历史"
+                          description={
+                            stats
+                              ? `当前 .git 占用 ${formatBytes(stats.gitBytes)}${suggestCompact ? '（建议压缩）' : ''}`
+                              : '合并历史二进制快照以释放空间'
+                          }
+                          control={
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              loading={maintaining}
+                              icon={<Archive className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void handleCompressHistory()}
+                            >
+                              压缩历史
+                            </Button>
+                          }
+                        />
+
+                        <div className="p-4 space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-footnote font-medium text-secondary">
+                              同步日志（最近 50 条）
+                            </span>
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void handleCopyDiagnostics()}
+                            >
+                              复制诊断信息
+                            </Button>
+                          </div>
+
+                          {logs.length === 0 ? (
+                            <div className="py-4 text-center text-caption text-tertiary">暂无同步记录</div>
+                          ) : (
+                            <div className="max-h-48 overflow-y-auto rounded-md border border-separator">
+                              <table className="w-full text-caption border-collapse">
+                                <thead>
+                                  <tr className="bg-sidebar text-secondary text-left border-b border-separator">
+                                    <th className="py-1.5 px-2 font-medium">时间</th>
+                                    <th className="py-1.5 px-2 font-medium">结果</th>
+                                    <th className="py-1.5 px-2 font-medium">摘要</th>
+                                    <th className="py-1.5 px-2 font-medium text-right">耗时</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-separator">
+                                  {logs.map((log) => (
+                                    <tr key={log.id} className="text-primary">
+                                      <td className="py-1.5 px-2 text-secondary tabular-nums whitespace-nowrap">
+                                        {formatDateTime(log.syncedAt).slice(5)}
+                                      </td>
+                                      <td className="py-1.5 px-2 whitespace-nowrap">
+                                        <span
+                                          className={
+                                            log.status === 'error'
+                                              ? 'text-danger'
+                                              : log.status === 'conflict_copies'
+                                                ? 'text-warning'
+                                                : 'text-success'
+                                          }
+                                        >
+                                          {log.status === 'error'
+                                            ? '失败'
+                                            : log.status === 'conflict_copies'
+                                              ? '含冲突'
+                                              : log.status === 'merged'
+                                                ? '已合并'
+                                                : log.status === 'noop'
+                                                  ? '无变化'
+                                                  : '成功'}
+                                        </span>
+                                      </td>
+                                      <td
+                                        title={log.message}
+                                        className="py-1.5 px-2 truncate max-w-[240px]"
+                                      >
+                                        {log.message}
+                                      </td>
+                                      <td className="py-1.5 px-2 text-right text-secondary tabular-nums whitespace-nowrap">
+                                        {log.durationMs}ms
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </SatinCollapse>
+                  </div>
+
+                  {/* Unified Sticky Bottom Action Bar for Git Connection Form */}
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-chrome/95 border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={testing}
+                      disabled={!gitCfg.remoteUrl.trim()}
+                      icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => void handleTest()}
+                    >
+                      测试连接
+                    </Button>
+                    <div className="flex items-center gap-2">
+                      {isGitDirty && (
+                        <Button
+                          type="button"
+                          variant="plain"
+                          size="sm"
+                          disabled={savingGit}
+                          onClick={handleDiscardGitDraft}
+                        >
+                          放弃修改
+                        </Button>
+                      )}
+                      <Button type="submit" variant="primary" size="sm" loading={savingGit}>
+                        保存修改
                       </Button>
                     </div>
+                  </div>
+                </form>
+              )}
 
-                    {aiTestResult && (
-                      <div
-                        className={`px-3 py-2 rounded-lg text-caption flex items-center gap-2 ${
-                          aiTestResult.ok
-                            ? 'bg-success-soft text-success'
-                            : 'bg-danger-soft text-danger'
-                        }`}
-                      >
-                        {aiTestResult.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                        ) : (
-                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                        )}
-                        <span className="break-all select-text">{aiTestResult.msg}</span>
+              {/* 4. Data & Backup */}
+              {tab === 'storage' && stats && (
+                <div className="space-y-5">
+                  {appConfig.currentVaultPath && (
+                    <SettingsGroup title="笔记库位置">
+                      <SettingsRow
+                        label="当前目录"
+                        description={appConfig.currentVaultPath}
+                        control={
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
+                                onToast('仓库路径已复制', 'success')
+                              }}
+                            >
+                              复制
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void window.api.openVaultInOs()}
+                            >
+                              {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
+                            </Button>
+                          </div>
+                        }
+                      />
+                    </SettingsGroup>
+                  )}
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <StatTile label="笔记" value={String(stats.noteCount)} />
+                    <StatTile
+                      label="数据库快照"
+                      value={formatBytes(stats.snapshotDbBytes || stats.workingDbBytes)}
+                    />
+                    <StatTile label="图片附件" value={formatBytes(stats.assetsBytes)} />
+                    <StatTile label="Git 历史" value={formatBytes(stats.gitBytes)} />
+                  </div>
+
+                  <SettingsGroup title="完整性检查与备份">
+                    <SettingsRow
+                      label="数据库与附件体检"
+                      description={
+                        health
+                          ? health.ok
+                            ? 'SQLite 完整性与图片引用均正常'
+                            : `发现异常：缺失图片 ${health.missingAssetPaths.length} 个`
+                          : '校验工作库、快照库与图片引用'
+                      }
+                      control={
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={maintaining}
+                          icon={<ShieldCheck className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleRunHealthCheck()}
+                        >
+                          立即体检
+                        </Button>
+                      }
+                    />
+                    <SettingsRow
+                      label="本地快照备份"
+                      description={`已保留 ${backups.length} / 12 份备份`}
+                      control={
+                        <div className="flex items-center gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={maintaining}
+                            onClick={() => void handleCreateBackup()}
+                          >
+                            创建备份
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={async () => {
+                              const res = await window.api.exportSqliteBackup()
+                              if (res) onToast('SQLite 备份已导出', 'success')
+                            }}
+                          >
+                            导出
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Upload className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleRestoreBackup()}
+                          >
+                            恢复
+                          </Button>
+                        </div>
+                      }
+                    />
+                    {backups.length > 0 && (
+                      <div className="p-3 space-y-1 max-h-36 overflow-y-auto">
+                        {backups.map((b) => (
+                          <div
+                            key={b.fileName}
+                            className="h-7 px-2 rounded-sm hover:bg-subtle flex items-center justify-between gap-2 text-caption"
+                          >
+                            <span className="font-mono text-primary truncate">{b.fileName}</span>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-secondary tabular-nums">
+                                {formatBytes(b.sizeBytes)}
+                              </span>
+                              <Button
+                                variant="link"
+                                size="sm"
+                                type="button"
+                                disabled={maintaining}
+                                onClick={() => void handleRestoreBackup(b.fullPath, b.fileName)}
+                              >
+                                <RotateCcw className="w-3 h-3" strokeWidth={1.75} />
+                                <span>恢复</span>
+                              </Button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
-                  </div>
-                </SettingsGroup>
+                  </SettingsGroup>
 
-                <SettingsGroup title="写作风格与人格">
-                  <SettingsRow
-                    label="创造力温度"
-                    description="严谨适合校对与总结，灵动适合续写与构思"
-                    control={
-                      <SegmentedControl<string>
-                        value={
-                          aiCfg.temperature <= 0.45
-                            ? '0.3'
-                            : aiCfg.temperature >= 0.9
-                              ? '1.0'
-                              : '0.7'
-                        }
-                        onChange={(v) => setAiCfg({ ...aiCfg, temperature: Number(v) })}
-                        options={[
-                          { value: '0.3', label: '严谨 0.3' },
-                          { value: '0.7', label: '均衡 0.7' },
-                          { value: '1.0', label: '灵动 1.0' }
-                        ]}
-                      />
-                    }
-                  />
-                  <div className="px-4 py-3 space-y-2.5">
-                    <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
-                    <textarea
-                      rows={3}
-                      value={aiCfg.systemPrompt}
-                      onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
-                      placeholder="设定 AI 写作助手的语言风格与回答准则…"
-                      className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
+                  <SettingsGroup title="空间清理">
+                    <SettingsRow
+                      label="清理未引用图片"
+                      description={`检测到 ${stats.orphanAttachmentCount} 个孤儿附件（${formatBytes(stats.orphanAttachmentBytes)}）`}
+                      control={
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={maintaining}
+                          disabled={stats.orphanAttachmentCount === 0}
+                          icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void handleCleanupOrphans()}
+                        >
+                          清理附件
+                        </Button>
+                      }
                     />
-                    <div className="flex items-center justify-end">
+                  </SettingsGroup>
+                </div>
+              )}
+
+              {tab === 'storage' && (
+                <SettingsGroup title="内存管理">
+                  <MemoryMonitorCard active={open} onToast={onToast} />
+                </SettingsGroup>
+              )}
+
+              {tab === 'tools' && toolGroups.map(({ title, actions }) => (
+                <SettingsGroup key={title} title={title}>
+                  {actions.map(({ label, run }) => (
+                    <Button
+                      key={label}
+                      variant="plain"
+                      className="h-auto min-h-[42px] w-full justify-between gap-3 px-4 py-2 text-left text-body focus-visible:-outline-offset-2"
+                      onClick={() => {
+                        onClose()
+                        run()
+                      }}
+                    >
+                      <span className="text-primary">{label}</span>
+                      <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
+                    </Button>
+                  ))}
+                </SettingsGroup>
+              ))}
+
+              {/* 2.5 AI Assistant */}
+              {tab === 'ai' && aiCfg && (
+                <form onSubmit={(e) => void handleSaveAiConfig(e)} className="space-y-5">
+                  <SettingsGroup title="AI 服务商">
+                    <div className="p-3.5 space-y-2.5">
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {AI_PROVIDER_PRESETS.map((preset) => {
+                          const selected = aiCfg.provider === preset.id
+                          return (
+                            <button
+                              data-composite-row
+                              key={preset.id}
+                              type="button"
+                              onClick={() => handleSelectAiProvider(preset.id)}
+                              className={`text-left px-3 py-2.5 rounded-xl border transition-[color,background-color,border-color,box-shadow,transform,opacity] duration-[var(--mv-dur-fast)] active:scale-[0.97] ${
+                                selected
+                                  ? 'bg-ink text-on-ink border-ink shadow-xs'
+                                  : 'bg-window hover:bg-subtle border-separator text-primary'
+                              }`}
+                            >
+                              <div className="text-footnote font-semibold truncate">
+                                {preset.label}
+                              </div>
+                              <div
+                                className={`text-caption truncate mt-0.5 ${
+                                  selected ? 'opacity-75' : 'text-tertiary'
+                                }`}
+                              >
+                                {preset.defaultModel || '自定义模型'}
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      <p className="text-caption text-secondary px-0.5">
+                        {getAiProviderPreset(aiCfg.provider).hint}
+                      </p>
+                    </div>
+                  </SettingsGroup>
+
+                  <SettingsGroup title="接口与密钥">
+                    <div className="p-4 space-y-3.5">
+                      <div className="space-y-1">
+                        <label className="block text-footnote font-medium text-secondary">
+                          接口地址 (Base URL)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="flex-1 min-w-0">
+                            <TextField
+                              value={aiCfg.baseUrl}
+                              onChange={(e) => handleAiBaseUrlChange(e.target.value)}
+                              onPaste={(e) => {
+                                const pasted = e.clipboardData.getData('text').trim()
+                                const { url, apiKey } = parseAiPasteInput(pasted)
+                                if (url && apiKey) {
+                                  e.preventDefault()
+                                  handleAiBaseUrlChange(url)
+                                  setAiKeyInput(apiKey)
+                                  setClearAiKey(false)
+                                  setTimeout(() => {
+                                    void handleFetchAiModels({
+                                      urlOverride: url,
+                                      apiKeyOverride: apiKey,
+                                      silent: true
+                                    })
+                                  }, 30)
+                                } else if (url) {
+                                  setTimeout(() => {
+                                    void handleFetchAiModels({ urlOverride: url, silent: true })
+                                  }, 50)
+                                }
+                              }}
+                              placeholder="粘贴接口地址，支持同贴密钥"
+                            />
+                          </div>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="md"
+                            loading={fetchingAiModels}
+                            icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleFetchAiModels()}
+                          >
+                            获取模型
+                          </Button>
+                        </div>
+                        <p className="text-caption text-tertiary">
+                          自动补全路径并拉取模型，兼容 Ollama
+                        </p>
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="block text-footnote font-medium text-secondary">
+                            模型名称 (Model)
+                          </label>
+                          {aiModels.length > 0 && (
+                            <span className="text-caption text-success tabular-nums">
+                              已发现 {aiModels.length} 个模型
+                            </span>
+                          )}
+                        </div>
+
+                        {aiModels.length > 0 && (
+                          <DropdownSelect
+                            ariaLabel="从已获取的模型列表中选择"
+                            searchable
+                            searchPlaceholder="搜索模型名称…"
+                            value={aiCfg.model}
+                            options={aiModels.map((m) => ({
+                              value: m.id,
+                              label: m.id,
+                              hint: m.ownedBy
+                            }))}
+                            placeholder="点击从自动获取的列表中选择模型…"
+                            menuWidthClass="w-80"
+                            onChange={(val) => setAiCfg({ ...aiCfg, model: val })}
+                          />
+                        )}
+
+                        <TextField
+                          value={aiCfg.model}
+                          onChange={(e) => setAiCfg({ ...aiCfg, model: e.target.value })}
+                          placeholder={
+                            aiModels.length > 0
+                              ? '或手动输入模型 ID'
+                              : '输入模型名，或点「获取模型」'
+                          }
+                        />
+
+                        {aiModelsNote && (
+                          <div
+                            className={`px-2.5 py-1.5 rounded-md text-caption flex items-center gap-1.5 mv-slide-down ${
+                              aiModelsNote.ok
+                                ? 'bg-success-soft text-success'
+                                : 'bg-warning-soft text-primary'
+                            }`}
+                          >
+                            {aiModelsNote.ok ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" strokeWidth={1.75} />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5 text-warning shrink-0" strokeWidth={1.75} />
+                            )}
+                            <span className="break-all">{aiModelsNote.msg}</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <TextField
+                          label={
+                            aiCfg.provider === 'custom' || aiCfg.provider === 'ollama'
+                              ? 'API Key（选填）'
+                              : 'API Key'
+                          }
+                          type="password"
+                          value={aiKeyInput}
+                          onChange={(e) => {
+                            setAiKeyInput(e.target.value)
+                            if (e.target.value) setClearAiKey(false)
+                          }}
+                          onPaste={(e) => {
+                            const pasted = e.clipboardData.getData('text').trim()
+                            const { url, apiKey } = parseAiPasteInput(pasted)
+                            if (url && apiKey) {
+                              e.preventDefault()
+                              handleAiBaseUrlChange(url)
+                              setAiKeyInput(apiKey)
+                              setClearAiKey(false)
+                              setTimeout(() => {
+                                void handleFetchAiModels({
+                                  urlOverride: url,
+                                  apiKeyOverride: apiKey,
+                                  silent: true
+                                })
+                              }, 30)
+                            } else if (pasted && aiCfg.baseUrl.trim() && aiModels.length === 0) {
+                              setTimeout(() => {
+                                void handleFetchAiModels({
+                                  apiKeyOverride: pasted,
+                                  silent: true
+                                })
+                              }, 50)
+                            }
+                          }}
+                          placeholder={
+                            aiCfg.provider === 'ollama'
+                              ? '本地 Ollama 通常留空'
+                              : aiCfg.provider === 'custom'
+                                ? aiCfg.hasApiKey && !clearAiKey
+                                  ? '已保存，留空不变'
+                                  : '无需鉴权可留空'
+                                : aiCfg.hasApiKey && !clearAiKey
+                                  ? '已加密保存，留空不变'
+                                  : '粘贴 API Key（sk-...）'
+                          }
+                        />
+
+                        {aiCfg.hasApiKey && (
+                          <div className="flex items-center justify-between text-caption px-0.5">
+                            <span
+                              className={`inline-flex items-center gap-1 ${
+                                clearAiKey ? 'text-warning' : 'text-success'
+                              }`}
+                            >
+                              <KeyRound className="w-3 h-3" strokeWidth={1.75} />
+                              <span>
+                                {clearAiKey
+                                  ? '保存后清除已存密钥'
+                                  : '密钥已加密保存于钥匙串'}
+                              </span>
+                            </span>
+                            <Button
+                              variant="danger"
+                              size="sm"
+                              type="button"
+                              onClick={() => {
+                                setClearAiKey((v) => !v)
+                                setAiKeyInput('')
+                              }}
+                            >
+                              {clearAiKey ? '取消清除' : '清除密钥'}
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+
+                      {aiTestResult && (
+                        <div
+                          className={`px-3 py-2 rounded-lg text-caption flex items-center gap-2 ${
+                            aiTestResult.ok
+                              ? 'bg-success-soft text-success'
+                              : 'bg-danger-soft text-danger'
+                          }`}
+                        >
+                          {aiTestResult.ok ? (
+                            <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                          ) : (
+                            <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                          )}
+                          <span className="break-all select-text">{aiTestResult.msg}</span>
+                        </div>
+                      )}
+                    </div>
+                  </SettingsGroup>
+
+                  <SettingsGroup title="写作风格与人格">
+                    <SettingsRow
+                      label="创造力温度"
+                      description="严谨适合校对与总结，灵动适合续写与构思"
+                      control={
+                        <SegmentedControl<string>
+                          value={
+                            aiCfg.temperature <= 0.45
+                              ? '0.3'
+                              : aiCfg.temperature >= 0.9
+                                ? '1.0'
+                                : '0.7'
+                          }
+                          onChange={(v) => setAiCfg({ ...aiCfg, temperature: Number(v) })}
+                          options={[
+                            { value: '0.3', label: '严谨 0.3' },
+                            { value: '0.7', label: '均衡 0.7' },
+                            { value: '1.0', label: '灵动 1.0' }
+                          ]}
+                        />
+                      }
+                    />
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="text-body font-medium text-primary">系统提示词 (System Prompt)</div>
+                      <textarea
+                        rows={3}
+                        value={aiCfg.systemPrompt}
+                        onChange={(e) => setAiCfg({ ...aiCfg, systemPrompt: e.target.value })}
+                        placeholder="设定 AI 写作助手的语言风格与回答准则…"
+                        className="w-full px-3 py-2 rounded-lg bg-window border border-separator text-footnote text-primary placeholder:text-tertiary focus:outline-none focus:border-accent/60 focus:ring-2 focus:ring-accent/15 resize-none leading-relaxed select-text"
+                      />
+                    </div>
+                  </SettingsGroup>
+
+                  {/* Unified Sticky Bottom Action Bar for AI Form */}
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-chrome/95 border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      loading={testingAi}
+                      data-guide-target="ai-test-connection"
+                      icon={<PlugZap className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                      onClick={() => void handleTestAi()}
+                    >
+                      测试连接
+                    </Button>
+                    <div className="flex items-center gap-2">
+                      {isAiDirty && (
+                        <Button
+                          type="button"
+                          variant="plain"
+                          size="sm"
+                          disabled={savingAi}
+                          onClick={handleDiscardAiDraft}
+                        >
+                          放弃修改
+                        </Button>
+                      )}
                       <Button type="submit" variant="primary" size="sm" loading={savingAi}>
-                        保存全部 AI 配置
+                        保存修改
                       </Button>
                     </div>
                   </div>
-                </SettingsGroup>
-              </form>
-            )}
+                </form>
+              )}
 
-            {/* 5. About */}
-            {tab === 'about' && (
-              <div className="space-y-5">
-                <SettingsGroup title="关于 MarkVault">
-                  <SettingsRow
-                    label="版本"
-                    description={
-                      updateStatus?.runningHotBundle
-                        ? `热更新生效中（内置底座 v${updateStatus.builtinVersion}）`
-                        : 'Markdown 笔记应用'
-                    }
-                    control={
-                      <div className="flex items-center gap-2">
-                        <span className="text-body font-medium text-primary tabular-nums">
-                          v{updateStatus?.currentVersion || '0.2.0'}
-                        </span>
-                        {updateStatus?.runningHotBundle && (
-                          <span className="px-1.5 py-0.5 rounded-md text-caption font-medium bg-accent/15 text-accent">
-                            热更新
+              {/* 5. About */}
+              {tab === 'about' && (
+                <div className="space-y-5">
+                  <SettingsGroup title="关于 MarkVault">
+                    <SettingsRow
+                      label="版本"
+                      description={
+                        updateStatus?.runningHotBundle
+                          ? `热更新生效中（内置底座 v${updateStatus.builtinVersion}）`
+                          : 'Markdown 笔记应用'
+                      }
+                      control={
+                        <div className="flex items-center gap-2">
+                          <span className="text-body font-medium text-primary tabular-nums">
+                            v{updateStatus?.currentVersion || '0.2.0'}
                           </span>
-                        )}
-                      </div>
-                    }
-                  />
-                  <SettingsRow
-                    label="作者"
-                    control={<span className="text-body text-secondary">{MARKVAULT_AUTHOR}</span>}
-                  />
-                  <SettingsRow
-                    label="运行平台"
-                    control={
-                      <span className="text-body text-secondary">
-                        {appConfig.platform === 'darwin'
-                          ? 'macOS (Apple Silicon / Intel)'
-                          : appConfig.platform === 'win32'
-                            ? 'Windows (x64 / ARM64)'
-                            : appConfig.platform}
-                      </span>
-                    }
-                  />
-                  <SettingsRow
-                    label="当前仓库路径"
-                    description={appConfig.currentVaultPath || '未打开'}
-                    control={
-                      appConfig.currentVaultPath ? (
-                        <div className="flex items-center gap-1.5">
+                          {updateStatus?.runningHotBundle && (
+                            <span className="px-1.5 py-0.5 rounded-md text-caption font-medium bg-accent/15 text-accent">
+                              热更新
+                            </span>
+                          )}
+                        </div>
+                      }
+                    />
+                    <SettingsRow
+                      label="作者"
+                      control={<span className="text-body text-secondary">{MARKVAULT_AUTHOR}</span>}
+                    />
+                    <SettingsRow
+                      label="运行平台"
+                      control={
+                        <span className="text-body text-secondary">
+                          {appConfig.platform === 'darwin'
+                            ? 'macOS (Apple Silicon / Intel)'
+                            : appConfig.platform === 'win32'
+                              ? 'Windows (x64 / ARM64)'
+                              : appConfig.platform}
+                        </span>
+                      }
+                    />
+                    <SettingsRow
+                      label="当前仓库路径"
+                      description={appConfig.currentVaultPath || '未打开'}
+                      control={
+                        appConfig.currentVaultPath ? (
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={async () => {
+                                await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
+                                onToast('仓库路径已复制', 'success')
+                              }}
+                            >
+                              复制
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void window.api.openVaultInOs()}
+                            >
+                              {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-caption text-tertiary">未打开</span>
+                        )
+                      }
+                    />
+                  </SettingsGroup>
+
+                  <SettingsGroup title="软件更新">
+                    <SettingsRow
+                      label="检查更新"
+                      description={
+                        updateStatus?.phase === 'checking'
+                          ? '正在连接更新服务器检查新版本…'
+                          : updateStatus?.phase === 'downloading'
+                            ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
+                            : updateStatus?.phase === 'verifying'
+                              ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
+                              : updateStatus?.phase === 'installing'
+                                ? '正在原子解压并安装新版本…'
+                                : updateStatus?.phase === 'ready-to-restart'
+                                  ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
+                                  : updateStatus?.phase === 'available-hot'
+                                    ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 秒级热更新`
+                                    : updateStatus?.phase === 'available-full'
+                                      ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
+                                      : updateStatus?.phase === 'up-to-date'
+                                        ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
+                                        : updateStatus?.phase === 'error'
+                                          ? '检查或下载更新失败'
+                                          : '支持约 4 MB 签名热更新，无需重复下载完整安装包'
+                      }
+                      control={
+                        updateStatus?.phase === 'ready-to-restart' ? (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleRestartToApply()}
+                          >
+                            立即重启生效
+                          </Button>
+                        ) : (
                           <Button
                             variant="secondary"
                             size="sm"
-                            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={async () => {
-                              await navigator.clipboard.writeText(appConfig.currentVaultPath || '')
-                              onToast('仓库路径已复制', 'success')
-                            }}
+                            loading={updateBusy}
+                            icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleCheckUpdates()}
                           >
-                            复制
+                            {updateStatus?.phase === 'checking'
+                              ? '检查中…'
+                              : updateStatus?.phase === 'downloading'
+                                ? `下载中 ${updateStatus.downloadPercent ?? 0}%`
+                                : updateStatus?.phase === 'verifying'
+                                  ? '校验中…'
+                                  : updateStatus?.phase === 'installing'
+                                    ? '安装中…'
+                                    : '检查更新'}
+                          </Button>
+                        )
+                      }
+                    />
+
+                    {updateStatus?.phase === 'available-hot' && (
+                      <div className="px-4 py-3.5 bg-accent/5 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-body font-semibold text-primary">
+                              新版本 v{updateStatus.latestVersion}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-full text-caption font-medium bg-accent/15 text-accent">
+                              热更新 · {formatBytes(updateStatus.bundleSizeBytes || 0)}
+                            </span>
+                          </div>
+                          <span className="text-caption text-tertiary">
+                            Ed25519 签名校验 · 自动防崩溃回退
+                          </span>
+                        </div>
+                        {updateStatus.releaseNotes && (
+                          <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2.5 max-h-40 overflow-y-auto mv-thin-scroll select-text">
+                            {updateStatus.releaseNotes}
+                          </div>
+                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleOneClickHotUpdate()}
+                          >
+                            一键更新并重启
                           </Button>
                           <Button
-                            variant="secondary"
+                            variant="plain"
                             size="sm"
-                            icon={<FolderOpen className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void window.api.openVaultInOs()}
+                            icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
                           >
-                            {appConfig.platform === 'darwin' ? '在访达中打开' : '打开目录'}
+                            查看发布页
                           </Button>
                         </div>
-                      ) : (
-                        <span className="text-caption text-tertiary">未打开</span>
-                      )
-                    }
-                  />
-                </SettingsGroup>
+                      </div>
+                    )}
 
-                <SettingsGroup title="软件更新">
-                  <SettingsRow
-                    label="检查更新"
-                    description={
-                      updateStatus?.phase === 'checking'
-                        ? '正在连接更新服务器检查新版本…'
-                        : updateStatus?.phase === 'downloading'
-                          ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
-                          : updateStatus?.phase === 'verifying'
-                            ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
-                            : updateStatus?.phase === 'installing'
-                              ? '正在原子解压并安装新版本…'
-                              : updateStatus?.phase === 'ready-to-restart'
-                                ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
-                                : updateStatus?.phase === 'available-hot'
-                                  ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 秒级热更新`
-                                  : updateStatus?.phase === 'available-full'
-                                    ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
-                                    : updateStatus?.phase === 'up-to-date'
-                                      ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
-                                      : updateStatus?.phase === 'error'
-                                        ? '检查或下载更新失败'
-                                        : '支持约 4 MB 签名热更新，无需重复下载完整安装包'
-                    }
-                    control={
-                      updateStatus?.phase === 'ready-to-restart' ? (
+                    {(updateStatus?.phase === 'downloading' ||
+                      updateStatus?.phase === 'verifying' ||
+                      updateStatus?.phase === 'installing') && (
+                        <div className="px-4 py-3 space-y-2 bg-subtle/40">
+                          <div className="flex items-center justify-between text-caption text-secondary tabular-nums">
+                            <span>
+                              {updateStatus.phase === 'downloading'
+                                ? '正在下载增量更新包…'
+                                : updateStatus.phase === 'verifying'
+                                  ? '正在验证数字签名与文件完整性…'
+                                  : '正在写入更新包…'}
+                            </span>
+                            <span>
+                              {updateStatus.totalBytes
+                                ? `${formatBytes(updateStatus.downloadedBytes || 0)} / ${formatBytes(updateStatus.totalBytes)}`
+                                : `${updateStatus.downloadPercent ?? 0}%`}
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-separator overflow-hidden">
+                            <div
+                              className="h-full rounded-full bg-accent transition-[width] duration-150"
+                              style={{ width: `${Math.min(100, Math.max(4, updateStatus.downloadPercent ?? 0))}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
+
+                    {updateStatus?.phase === 'ready-to-restart' && (
+                      <div className="px-4 py-3 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-2 text-footnote text-emerald-700 dark:text-emerald-300">
+                          <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                          <span>
+                            v{updateStatus.latestVersion} 已校验并安装完成，重启后即可使用新版本。
+                          </span>
+                        </div>
                         <Button
                           variant="primary"
                           size="sm"
@@ -2010,434 +2567,345 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         >
                           立即重启生效
                         </Button>
-                      ) : (
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={updateBusy}
-                          icon={<RefreshCw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleCheckUpdates()}
-                        >
-                          {updateStatus?.phase === 'checking'
-                            ? '检查中…'
-                            : updateStatus?.phase === 'downloading'
-                              ? `下载中 ${updateStatus.downloadPercent ?? 0}%`
-                              : updateStatus?.phase === 'verifying'
-                                ? '校验中…'
-                                : updateStatus?.phase === 'installing'
-                                  ? '安装中…'
-                                  : '检查更新'}
-                        </Button>
-                      )
-                    }
-                  />
-
-                  {updateStatus?.phase === 'available-hot' && (
-                    <div className="px-4 py-3.5 bg-accent/5 space-y-3">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-body font-semibold text-primary">
-                            新版本 v{updateStatus.latestVersion}
-                          </span>
-                          <span className="px-2 py-0.5 rounded-full text-caption font-medium bg-accent/15 text-accent">
-                            热更新 · {formatBytes(updateStatus.bundleSizeBytes || 0)}
-                          </span>
-                        </div>
-                        <span className="text-caption text-tertiary">
-                          Ed25519 签名校验 · 自动防崩溃回退
-                        </span>
                       </div>
-                      {updateStatus.releaseNotes && (
-                        <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2.5 max-h-40 overflow-y-auto mv-thin-scroll select-text">
-                          {updateStatus.releaseNotes}
+                    )}
+
+                    {updateStatus?.phase === 'available-full' && (
+                      <div className="px-4 py-3.5 bg-amber-500/10 space-y-2.5">
+                        <div className="text-body font-semibold text-primary">
+                          发现大版本更新 v{updateStatus.latestVersion}
                         </div>
-                      )}
-                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-footnote text-secondary leading-relaxed">
+                          此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请下载新版安装包直接覆盖安装，笔记数据将自动保留。
+                        </p>
+                        {updateStatus.releaseNotes && (
+                          <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
+                            {updateStatus.releaseNotes}
+                          </div>
+                        )}
                         <Button
                           variant="primary"
                           size="sm"
-                          icon={<Download className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleOneClickHotUpdate()}
+                          icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                          onClick={() => void window.api.openUpdateDownload()}
                         >
-                          一键更新并重启
+                          前往下载新版安装包
                         </Button>
+                      </div>
+                    )}
+
+                    {updateStatus?.phase === 'error' && updateStatus.error && (
+                      <div className="px-4 py-3 bg-danger/10 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 text-footnote text-danger min-w-0 flex-1">
+                          <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
+                          <span className="break-all">{updateStatus.error}</span>
+                        </div>
                         <Button
                           variant="plain"
                           size="sm"
                           icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
                           onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
                         >
-                          查看发布页
+                          打开发布页
                         </Button>
                       </div>
-                    </div>
-                  )}
+                    )}
 
-                  {(updateStatus?.phase === 'downloading' ||
-                    updateStatus?.phase === 'verifying' ||
-                    updateStatus?.phase === 'installing') && (
-                    <div className="px-4 py-3 space-y-2 bg-subtle/40">
-                      <div className="flex items-center justify-between text-caption text-secondary tabular-nums">
-                        <span>
-                          {updateStatus.phase === 'downloading'
-                            ? '正在下载增量更新包…'
-                            : updateStatus.phase === 'verifying'
-                              ? '正在验证数字签名与文件完整性…'
-                              : '正在写入更新包…'}
-                        </span>
-                        <span>
-                          {updateStatus.totalBytes
-                            ? `${formatBytes(updateStatus.downloadedBytes || 0)} / ${formatBytes(updateStatus.totalBytes)}`
-                            : `${updateStatus.downloadPercent ?? 0}%`}
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full rounded-full bg-separator overflow-hidden">
-                        <div
-                          className="h-full rounded-full bg-accent transition-[width] duration-150"
-                          style={{ width: `${Math.min(100, Math.max(4, updateStatus.downloadPercent ?? 0))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-
-                  {updateStatus?.phase === 'ready-to-restart' && (
-                    <div className="px-4 py-3 bg-emerald-500/10 flex flex-wrap items-center justify-between gap-3">
-                      <div className="flex items-center gap-2 text-footnote text-emerald-700 dark:text-emerald-300">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                        <span>
-                          v{updateStatus.latestVersion} 已校验并安装完成，重启后即可使用新版本。
-                        </span>
-                      </div>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void handleRestartToApply()}
-                      >
-                        立即重启生效
-                      </Button>
-                    </div>
-                  )}
-
-                  {updateStatus?.phase === 'available-full' && (
-                    <div className="px-4 py-3.5 bg-amber-500/10 space-y-2.5">
-                      <div className="text-body font-semibold text-primary">
-                        发现大版本更新 v{updateStatus.latestVersion}
-                      </div>
-                      <p className="text-footnote text-secondary leading-relaxed">
-                        此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请下载新版安装包直接覆盖安装，笔记数据将自动保留。
-                      </p>
-                      {updateStatus.releaseNotes && (
-                        <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
-                          {updateStatus.releaseNotes}
-                        </div>
-                      )}
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void window.api.openUpdateDownload()}
-                      >
-                        前往下载新版安装包
-                      </Button>
-                    </div>
-                  )}
-
-                  {updateStatus?.phase === 'error' && updateStatus.error && (
-                    <div className="px-4 py-3 bg-danger/10 flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-footnote text-danger min-w-0 flex-1">
-                        <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
-                        <span className="break-all">{updateStatus.error}</span>
-                      </div>
-                      <Button
-                        variant="plain"
-                        size="sm"
-                        icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                        onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
-                      >
-                        打开发布页
-                      </Button>
-                    </div>
-                  )}
-
-                  <SettingsRow
-                    label="启动时自动检查更新"
-                    description="联网启动后在后台静默检查新版本，发现可用更新时轻提示"
-                    control={
-                      <Switch
-                        checked={updatePrefs.autoCheckEnabled}
-                        onChange={(checked) => void handleToggleAutoCheck(checked)}
-                        ariaLabel="启动时自动检查更新"
-                      />
-                    }
-                  />
-
-                  {updateStatus?.runningHotBundle && (
                     <SettingsRow
-                      label="回退至内置版本"
-                      description={`当前运行热更新 v${updateStatus.currentVersion}，如遇异常可随时恢复安装包内置版本 v${updateStatus.builtinVersion}`}
+                      label="启动时自动检查更新"
+                      description="联网启动后在后台静默检查新版本，发现可用更新时轻提示"
+                      control={
+                        <Switch
+                          checked={updatePrefs.autoCheckEnabled}
+                          onChange={(checked) => void handleToggleAutoCheck(checked)}
+                          ariaLabel="启动时自动检查更新"
+                        />
+                      }
+                    />
+
+                    {updateStatus?.runningHotBundle && (
+                      <SettingsRow
+                        label="回退至内置版本"
+                        description={`当前运行热更新 v${updateStatus.currentVersion}，如遇异常可随时恢复安装包内置版本 v${updateStatus.builtinVersion}`}
+                        control={
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleRollbackHotUpdate()}
+                          >
+                            回退至 v{updateStatus.builtinVersion}
+                          </Button>
+                        }
+                      />
+                    )}
+
+                    <SettingsRow
+                      label="更新源"
+                      description={
+                        updatePrefs.customFeedUrl
+                          ? `自定义：${updatePrefs.customFeedUrl}`
+                          : '默认使用 Gitee Releases（国内高速直连）'
+                      }
                       control={
                         <Button
-                          variant="secondary"
+                          variant="plain"
                           size="sm"
-                          icon={<RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleRollbackHotUpdate()}
+                          onClick={() => setShowCustomFeed((v) => !v)}
                         >
-                          回退至 v{updateStatus.builtinVersion}
+                          {showCustomFeed ? '收起' : '自定义'}
                         </Button>
                       }
                     />
-                  )}
 
-                  <SettingsRow
-                    label="更新源"
-                    description={
-                      updatePrefs.customFeedUrl
-                        ? `自定义：${updatePrefs.customFeedUrl}`
-                        : '默认使用 Gitee Releases（国内高速直连）'
-                    }
-                    control={
-                      <Button
-                        variant="plain"
-                        size="sm"
-                        onClick={() => setShowCustomFeed((v) => !v)}
-                      >
-                        {showCustomFeed ? '收起' : '自定义'}
-                      </Button>
-                    }
-                  />
-
-                  {showCustomFeed && (
-                    <div className="px-4 py-3 bg-subtle/40 space-y-2.5">
-                      <TextField
-                        value={customFeedInput}
-                        onChange={(e) => setCustomFeedInput(e.target.value)}
-                        placeholder="留空默认 Gitee Releases，或填入自托管 markvault-update.json 地址"
-                      />
-                      <div className="flex items-center justify-end gap-2">
-                        {updatePrefs.customFeedUrl && (
-                          <Button
-                            variant="plain"
-                            size="sm"
-                            disabled={savingFeedUrl}
-                            onClick={() => void handleSaveCustomFeed('')}
-                          >
-                            恢复默认
-                          </Button>
-                        )}
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          loading={savingFeedUrl}
-                          onClick={() => void handleSaveCustomFeed(customFeedInput)}
-                        >
-                          保存更新源
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </SettingsGroup>
-
-                <SettingsGroup title="隐私与网络透明">
-                  <SettingsRow
-                    label="严格离线模式（完全断网）"
-                    description={
-                      networkAudit?.strictOfflineMode
-                        ? '已生效：底层已拦截全部外网请求（含更新检查、Git 同步、AI、网页工具与页面外链），笔记与本地工具完全不受影响'
-                        : '开启后将在应用底层拦截一切外部网络连接，可彻底断网安心使用，需要同步或更新时再临时关闭'
-                    }
-                    control={
-                      <div className="flex items-center gap-2.5">
-                        {networkAudit?.strictOfflineMode && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                            <WifiOff className="w-3 h-3" strokeWidth={2} />
-                            已断网保护
-                          </span>
-                        )}
-                        <Switch
-                          checked={Boolean(networkAudit?.strictOfflineMode)}
-                          disabled={togglingOffline}
-                          onChange={(checked) => void handleToggleStrictOffline(checked)}
-                          ariaLabel="严格离线模式"
+                    {showCustomFeed && (
+                      <div className="px-4 py-3 bg-subtle/40 space-y-2.5">
+                        <TextField
+                          value={customFeedInput}
+                          onChange={(e) => setCustomFeedInput(e.target.value)}
+                          placeholder="留空默认 Gitee Releases，或填入自托管 markvault-update.json 地址"
                         />
-                      </div>
-                    }
-                  />
-
-                  <div className="px-4 py-3.5 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="text-body font-medium text-primary">本次会话外网请求自查</div>
-                        <div className="text-caption text-tertiary mt-0.5 tabular-nums">
-                          {networkAudit
-                            ? `自 ${formatDateTime(networkAudit.sessionStartedAt)} 启动以来 · 已放行 ${networkAudit.totalAllowed} 次 · 已离线拦截 ${networkAudit.totalBlocked} 次${networkAudit.totalErrors > 0 ? ` · 失败 ${networkAudit.totalErrors} 次` : ''}`
-                            : '正在加载会话审计数据…'}
+                        <div className="flex items-center justify-end gap-2">
+                          {updatePrefs.customFeedUrl && (
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              disabled={savingFeedUrl}
+                              onClick={() => void handleSaveCustomFeed('')}
+                            >
+                              恢复默认
+                            </Button>
+                          )}
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={savingFeedUrl}
+                            onClick={() => void handleSaveCustomFeed(customFeedInput)}
+                          >
+                            保存更新源
+                          </Button>
                         </div>
                       </div>
-                      <div className="flex items-center gap-1.5">
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void handleCopyNetworkAuditReport()}
-                          disabled={!networkAudit}
-                        >
-                          复制报告
-                        </Button>
-                        {networkAudit && networkAudit.entries.length > 0 && (
-                          <Button
-                            variant="plain"
-                            size="sm"
-                            icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void handleClearNetworkAudit()}
-                          >
-                            清空
-                          </Button>
-                        )}
-                      </div>
-                    </div>
+                    )}
+                  </SettingsGroup>
 
-                    {networkAudit && networkAudit.uniqueHosts.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5 text-caption">
-                        <span className="text-tertiary">本次触达域名：</span>
-                        {networkAudit.uniqueHosts.map((host) => (
-                          <span
-                            key={host}
-                            className="px-2 py-0.5 rounded-md bg-subtle border border-separator font-mono text-secondary"
+                  <SettingsGroup title="隐私与网络透明">
+                    <SettingsRow
+                      label="严格离线模式（完全断网）"
+                      description={
+                        networkAudit?.strictOfflineMode
+                          ? '已生效：底层已拦截全部外网请求（含更新检查、Git 同步、AI、网页工具与页面外链），笔记与本地工具完全不受影响'
+                          : '开启后将在应用底层拦截一切外部网络连接，可彻底断网安心使用，需要同步或更新时再临时关闭'
+                      }
+                      control={
+                        <div className="flex items-center gap-2.5">
+                          {networkAudit?.strictOfflineMode && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-caption font-medium bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                              <WifiOff className="w-3 h-3" strokeWidth={2} />
+                              已断网保护
+                            </span>
+                          )}
+                          <Switch
+                            checked={Boolean(networkAudit?.strictOfflineMode)}
+                            disabled={togglingOffline}
+                            onChange={(checked) => void handleToggleStrictOffline(checked)}
+                            ariaLabel="严格离线模式"
+                          />
+                        </div>
+                      }
+                    />
+
+                    <div className="px-4 py-3.5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-body font-medium text-primary">本次会话外网请求自查</div>
+                          <div className="text-caption text-tertiary mt-0.5 tabular-nums">
+                            {networkAudit
+                              ? `自 ${formatDateTime(networkAudit.sessionStartedAt)} 启动以来 · 已放行 ${networkAudit.totalAllowed} 次 · 已离线拦截 ${networkAudit.totalBlocked} 次${networkAudit.totalErrors > 0 ? ` · 失败 ${networkAudit.totalErrors} 次` : ''}`
+                              : '正在加载会话审计数据…'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            icon={<Copy className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void handleCopyNetworkAuditReport()}
+                            disabled={!networkAudit}
                           >
-                            {host}
-                          </span>
+                            复制报告
+                          </Button>
+                          {networkAudit && networkAudit.entries.length > 0 && (
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              icon={<Trash2 className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void handleClearNetworkAudit()}
+                            >
+                              清空
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+
+                      {networkAudit && networkAudit.uniqueHosts.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1.5 text-caption">
+                          <span className="text-tertiary">本次触达域名：</span>
+                          {networkAudit.uniqueHosts.map((host) => (
+                            <span
+                              key={host}
+                              className="px-2 py-0.5 rounded-md bg-subtle border border-separator font-mono text-secondary"
+                            >
+                              {host}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {!networkAudit || networkAudit.entries.length === 0 ? (
+                        <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-2.5">
+                          <ShieldCheck
+                            className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
+                            strokeWidth={1.75}
+                          />
+                          <div className="space-y-1">
+                            <div className="text-footnote font-medium text-emerald-800 dark:text-emerald-200">
+                              本次运行至今 0 次外部网络请求
+                            </div>
+                            <p className="text-caption text-secondary leading-relaxed">
+                              MarkVault 无账号、无埋点、无后台上报；仅在你主动检查更新、Git 同步、调用 AI 或打开网页工具时才发起联网，并实时记录在此处供随时核验。
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="rounded-lg border border-separator bg-window overflow-hidden">
+                          <div className="max-h-60 overflow-y-auto mv-thin-scroll divide-y divide-separator/70">
+                            {networkAudit.entries.map((entry) => {
+                              const timeLabel = new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
+                                hour12: false
+                              })
+                              return (
+                                <div
+                                  key={entry.id}
+                                  className="px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption hover:bg-subtle/40"
+                                >
+                                  <span className="font-mono text-tertiary tabular-nums shrink-0">
+                                    {timeLabel}
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-subtle text-secondary shrink-0">
+                                    {NETWORK_SOURCE_LABELS[entry.source]}
+                                  </span>
+                                  <span className="font-mono text-tertiary shrink-0">{entry.method}</span>
+                                  <span
+                                    className="font-mono text-primary truncate min-w-0 flex-1 select-text"
+                                    title={`${entry.host}${entry.path}${entry.detail ? ` — ${entry.detail}` : ''}`}
+                                  >
+                                    {entry.host}
+                                    <span className="text-tertiary">{entry.path}</span>
+                                  </span>
+                                  {entry.outcome === 'blocked-offline' ? (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium shrink-0">
+                                      已离线拦截
+                                    </span>
+                                  ) : entry.outcome === 'error' ? (
+                                    <span
+                                      className="px-1.5 py-0.5 rounded-full bg-danger/15 text-danger font-medium shrink-0"
+                                      title={entry.detail}
+                                    >
+                                      失败
+                                    </span>
+                                  ) : (
+                                    <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono shrink-0">
+                                      {entry.statusCode ? `HTTP ${entry.statusCode}` : 'OK'}
+                                    </span>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <p className="text-caption text-tertiary leading-relaxed">
+                        注：审计记录仅保存在当前内存会话中（退出即清空），URL 查询参数与令牌已自动脱敏；macOS 屏幕录制/辅助功能权限可完全拒绝，不影响核心写作功能。
+                      </p>
+                    </div>
+                  </SettingsGroup>
+
+                <div className="rounded-xl mv-surface-card overflow-hidden">
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    type="button"
+                    data-guide-section="核心技术"
+                    onClick={() => setTechDetailsOpen((v) => !v)}
+                    className="w-full h-11 px-4 flex items-center !justify-between text-body font-medium text-primary hover:bg-subtle transition-colors"
+                  >
+                    <span>技术架构与完整功能说明</span>
+                    <ChevronRight
+                      className="w-4 h-4 text-secondary mv-chevron"
+                      data-open={techDetailsOpen}
+                      strokeWidth={1.75}
+                    />
+                  </Button>
+
+                  <SatinCollapse open={techDetailsOpen}>
+                    <div className="border-t border-separator divide-y divide-separator">
+                      <SettingsRow
+                        label="桌面运行时"
+                        description="沙箱隔离与多窗口按需加载"
+                        control={<span className="text-caption font-mono text-secondary">Electron 45</span>}
+                      />
+                      <SettingsRow
+                        label="编辑器引擎"
+                        description="双引擎编辑，内置公式与图表"
+                        control={<span className="text-caption font-mono text-secondary">React 19 / PM</span>}
+                      />
+                      <SettingsRow
+                        label="本地存储"
+                        description="SQLite 持久化、全文检索与自动备份"
+                        control={<span className="text-caption font-mono text-secondary">SQLite + FTS5</span>}
+                      />
+                      <SettingsRow
+                        label="格式与扩展"
+                        description="多格式离线导入导出与 AI 写作"
+                        control={<span className="text-caption font-mono text-secondary">Offline I/O</span>}
+                      />
+                      <div className="p-4 space-y-2.5">
+                        {[
+                          {
+                            title: '后台同步',
+                            detail: '在后台生成快照和合并笔记。两端同时修改一篇笔记时会保留冲突副本。'
+                          },
+                          {
+                            title: '截图与贴图',
+                            detail: '可按窗口截图、放大取色、打码和标注。截图也可以置顶显示。'
+                          },
+                          {
+                            title: '内存管理',
+                            detail: '可在「数据与备份」切换内存策略和手动清理缓存。'
+                          },
+                          {
+                            title: '凭据与笔记锁定',
+                            detail: '凭据由系统加密存储。可以锁定笔记，插件在沙箱中运行。'
+                          },
+                          {
+                            title: '快捷键与托盘',
+                            detail: 'macOS 和 Windows 都支持全局快捷键和托盘菜单。'
+                          }
+                        ].map((item) => (
+                          <div
+                            key={item.title}
+                            className="p-3 rounded-lg bg-subtle/60 border border-separator/70 space-y-1"
+                          >
+                            <div className="text-body font-semibold text-primary">{item.title}</div>
+                            <p className="text-footnote text-secondary leading-relaxed">{item.detail}</p>
+                          </div>
                         ))}
                       </div>
-                    )}
-
-                    {!networkAudit || networkAudit.entries.length === 0 ? (
-                      <div className="p-3.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-start gap-2.5">
-                        <ShieldCheck
-                          className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5"
-                          strokeWidth={1.75}
-                        />
-                        <div className="space-y-1">
-                          <div className="text-footnote font-medium text-emerald-800 dark:text-emerald-200">
-                            本次运行至今 0 次外部网络请求
-                          </div>
-                          <p className="text-caption text-secondary leading-relaxed">
-                            MarkVault 无账号、无埋点、无后台上报；仅在你主动检查更新、Git 同步、调用 AI 或打开网页工具时才发起联网，并实时记录在此处供随时核验。
-                          </p>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="rounded-lg border border-separator bg-window overflow-hidden">
-                        <div className="max-h-60 overflow-y-auto mv-thin-scroll divide-y divide-separator/70">
-                          {networkAudit.entries.map((entry) => {
-                            const timeLabel = new Date(entry.timestamp).toLocaleTimeString('zh-CN', {
-                              hour12: false
-                            })
-                            return (
-                              <div
-                                key={entry.id}
-                                className="px-3 py-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-caption hover:bg-subtle/40"
-                              >
-                                <span className="font-mono text-tertiary tabular-nums shrink-0">
-                                  {timeLabel}
-                                </span>
-                                <span className="px-1.5 py-0.5 rounded-md bg-subtle text-secondary shrink-0">
-                                  {NETWORK_SOURCE_LABELS[entry.source]}
-                                </span>
-                                <span className="font-mono text-tertiary shrink-0">{entry.method}</span>
-                                <span
-                                  className="font-mono text-primary truncate min-w-0 flex-1 select-text"
-                                  title={`${entry.host}${entry.path}${entry.detail ? ` — ${entry.detail}` : ''}`}
-                                >
-                                  {entry.host}
-                                  <span className="text-tertiary">{entry.path}</span>
-                                </span>
-                                {entry.outcome === 'blocked-offline' ? (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 font-medium shrink-0">
-                                    已离线拦截
-                                  </span>
-                                ) : entry.outcome === 'error' ? (
-                                  <span
-                                    className="px-1.5 py-0.5 rounded-full bg-danger/15 text-danger font-medium shrink-0"
-                                    title={entry.detail}
-                                  >
-                                    失败
-                                  </span>
-                                ) : (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-mono shrink-0">
-                                    {entry.statusCode ? `HTTP ${entry.statusCode}` : 'OK'}
-                                  </span>
-                                )}
-                              </div>
-                            )
-                          })}
-                        </div>
-                      </div>
-                    )}
-
-                    <p className="text-caption text-tertiary leading-relaxed">
-                      注：审计记录仅保存在当前内存会话中（退出即清空），URL 查询参数与令牌已自动脱敏；macOS 屏幕录制/辅助功能权限可完全拒绝，不影响核心写作功能。
-                    </p>
-                  </div>
-                </SettingsGroup>
-
-                <SettingsGroup title="核心技术">
-                  <SettingsRow
-                    label="桌面运行时"
-                    description="沙箱隔离与多窗口按需加载"
-                    control={<span className="text-caption font-mono text-secondary">Electron 45</span>}
-                  />
-                  <SettingsRow
-                    label="编辑器引擎"
-                    description="双引擎编辑，内置公式与图表"
-                    control={<span className="text-caption font-mono text-secondary">React 19 / PM</span>}
-                  />
-                  <SettingsRow
-                    label="本地存储"
-                    description="SQLite 持久化、全文检索与自动备份"
-                    control={<span className="text-caption font-mono text-secondary">SQLite + FTS5</span>}
-                  />
-                  <SettingsRow
-                    label="格式与扩展"
-                    description="多格式离线导入导出与 AI 写作"
-                    control={<span className="text-caption font-mono text-secondary">Offline I/O</span>}
-                  />
-                </SettingsGroup>
-
-                <SettingsGroup title="其他功能">
-                  <div className="p-4 space-y-2.5">
-                    {[
-                      {
-                        title: '后台同步',
-                        detail: '在后台生成快照和合并笔记。两端同时修改一篇笔记时会保留冲突副本。'
-                      },
-                      {
-                        title: '截图与贴图',
-                        detail: '可按窗口截图、放大取色、打码和标注。截图也可以置顶显示。'
-                      },
-                      {
-                        title: '内存管理',
-                        detail: '可在「数据与备份」切换内存策略和手动清理缓存。'
-                      },
-                      {
-                        title: '凭据与笔记锁定',
-                        detail: '凭据由系统加密存储。可以锁定笔记，插件在沙箱中运行。'
-                      },
-                      {
-                        title: '快捷键与托盘',
-                        detail: 'macOS 和 Windows 都支持全局快捷键和托盘菜单。'
-                      }
-                    ].map((item) => (
-                      <div
-                        key={item.title}
-                        className="p-3 rounded-lg bg-subtle/60 border border-separator/70 space-y-1"
-                      >
-                        <div className="text-body font-semibold text-primary">{item.title}</div>
-                        <p className="text-footnote text-secondary leading-relaxed">{item.detail}</p>
-                      </div>
-                    ))}
-                  </div>
-                </SettingsGroup>
+                    </div>
+                  </SatinCollapse>
+                </div>
               </div>
             )}
             </div>

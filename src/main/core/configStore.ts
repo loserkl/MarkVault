@@ -2,6 +2,15 @@ import fs from 'fs'
 import path from 'path'
 import os from 'os'
 import { normalizeThemeMode } from '../../shared/theme'
+import {
+  clampIntervalMinutes,
+  DEFAULT_INTERVAL_DAYS,
+  DEFAULT_INTERVAL_MINUTES,
+  DEFAULT_INTERVAL_WINDOW_END,
+  DEFAULT_INTERVAL_WINDOW_START,
+  DEFAULT_SNOOZE_MINUTES,
+  normalizeWindowBounds
+} from '../../shared/reminderSchedule'
 import type {
   AiConfig,
   AiConfigUpdate,
@@ -252,10 +261,26 @@ export class ConfigStore {
   }
 
   public getNotificationPreferences(): NotificationPreferences {
+    const raw = this.data.notificationPrefs
+    const win =
+      raw?.defaultIntervalWindowStart === null && raw?.defaultIntervalWindowEnd === null
+        ? { windowStartMin: null, windowEndMin: null }
+        : normalizeWindowBounds(
+            raw?.defaultIntervalWindowStart ?? DEFAULT_INTERVAL_WINDOW_START,
+            raw?.defaultIntervalWindowEnd ?? DEFAULT_INTERVAL_WINDOW_END
+          )
     return {
-      systemNotification: this.data.notificationPrefs?.systemNotification ?? true,
-      floatingPopup: this.data.notificationPrefs?.floatingPopup ?? true,
-      soundEnabled: this.data.notificationPrefs?.soundEnabled ?? true
+      systemNotification: raw?.systemNotification ?? true,
+      floatingPopup: raw?.floatingPopup ?? true,
+      soundEnabled: raw?.soundEnabled ?? true,
+      defaultIntervalMinutes: clampIntervalMinutes(raw?.defaultIntervalMinutes) ?? DEFAULT_INTERVAL_MINUTES,
+      defaultIntervalDays: raw?.defaultIntervalDays === 'daily' ? 'daily' : DEFAULT_INTERVAL_DAYS,
+      defaultIntervalWindowStart: win.windowStartMin,
+      defaultIntervalWindowEnd: win.windowEndMin,
+      defaultSnoozeMinutes:
+        typeof raw?.defaultSnoozeMinutes === 'number' && Number.isFinite(raw.defaultSnoozeMinutes)
+          ? Math.max(1, Math.min(120, Math.round(raw.defaultSnoozeMinutes)))
+          : DEFAULT_SNOOZE_MINUTES
     }
   }
 
@@ -263,9 +288,35 @@ export class ConfigStore {
     patch: Partial<NotificationPreferences>
   ): NotificationPreferences {
     const prev = this.getNotificationPreferences()
+    const nextStart =
+      patch.defaultIntervalWindowStart !== undefined
+        ? patch.defaultIntervalWindowStart
+        : prev.defaultIntervalWindowStart
+    const nextEnd =
+      patch.defaultIntervalWindowEnd !== undefined
+        ? patch.defaultIntervalWindowEnd
+        : prev.defaultIntervalWindowEnd
+    const win =
+      nextStart === null && nextEnd === null
+        ? { windowStartMin: null, windowEndMin: null }
+        : normalizeWindowBounds(nextStart, nextEnd)
     this.data.notificationPrefs = {
       ...prev,
-      ...patch
+      ...patch,
+      defaultIntervalMinutes:
+        patch.defaultIntervalMinutes !== undefined
+          ? (clampIntervalMinutes(patch.defaultIntervalMinutes) ?? prev.defaultIntervalMinutes)
+          : prev.defaultIntervalMinutes,
+      defaultIntervalDays:
+        patch.defaultIntervalDays !== undefined
+          ? (patch.defaultIntervalDays === 'daily' ? 'daily' : 'weekdays')
+          : prev.defaultIntervalDays,
+      defaultIntervalWindowStart: win.windowStartMin,
+      defaultIntervalWindowEnd: win.windowEndMin,
+      defaultSnoozeMinutes:
+        patch.defaultSnoozeMinutes !== undefined && Number.isFinite(patch.defaultSnoozeMinutes)
+          ? Math.max(1, Math.min(120, Math.round(patch.defaultSnoozeMinutes)))
+          : prev.defaultSnoozeMinutes
     }
     this.save()
     return this.getNotificationPreferences()

@@ -1,9 +1,11 @@
-import type { ReminderRepeatRule } from './types'
+import type { ReminderMode, ReminderRepeatRule } from './types'
 
 export interface ParsedNaturalReminder {
   cleanTitle: string
+  mode: ReminderMode
   remindAt: number | null
   repeatRule: ReminderRepeatRule
+  intervalMinutes: number | null
   matchedText: string | null
   rolledToTomorrow?: boolean
 }
@@ -97,10 +99,43 @@ export function parseNaturalReminderInput(
 ): ParsedNaturalReminder {
   const input = rawInput.trim()
   if (!input) {
-    return { cleanTitle: '', remindAt: null, repeatRule: 'none', matchedText: null }
+    return {
+      cleanTitle: '',
+      mode: 'todo',
+      remindAt: null,
+      repeatRule: 'none',
+      intervalMinutes: null,
+      matchedText: null
+    }
   }
 
   const now = new Date(nowMs)
+
+  // 0. Recurring interval expressions (matched BEFORE relative offsets to strictly separate
+  //    "每隔 45 分钟喝水" from "45 分钟后开会"):
+  //    e.g. "每隔45分钟喝水", "每 2 小时起身活动", "每半小时休息一下", "每15分钟看远方"
+  const intervalRegex =
+    /(?:每隔|每\s*隔|每)\s*(\d+(?:\.\d+)?|[一二两俩三四五六七八九十半]{1,3})\s*(?:个)?\s*(分钟|分|小时|钟头|min|m|h)(?!\s*(?:以后|之后|后))/i
+  const intervalMatch = intervalRegex.exec(input)
+  if (intervalMatch) {
+    const qty = parseCnOrAsciiNumber(intervalMatch[1])
+    const unit = intervalMatch[2].toLowerCase()
+    if (qty !== null && qty > 0) {
+      const isHour = unit === '小时' || unit === '钟头' || unit === 'h'
+      const mins = Math.round(qty * (isHour ? 60 : 1))
+      if (mins >= 1 && mins <= 1440) {
+        const matchedEnd = intervalMatch.index + intervalMatch[0].length
+        return {
+          cleanTitle: cleanupRemainder(input, intervalMatch.index, matchedEnd),
+          mode: 'interval',
+          remindAt: nowMs + mins * 60_000,
+          repeatRule: 'none',
+          intervalMinutes: mins,
+          matchedText: intervalMatch[0].trim()
+        }
+      }
+    }
+  }
 
   // 1. Relative offset expressions: "5分钟以后", "5分钟后", "半小时后", "2小时后", "15m后", "1h后"
   const relRegex =
@@ -115,8 +150,10 @@ export function parseNaturalReminderInput(
       const matchedEnd = relMatch.index + relMatch[0].length
       return {
         cleanTitle: cleanupRemainder(input, relMatch.index, matchedEnd),
+        mode: 'scheduled',
         remindAt: nowMs + offsetMs,
         repeatRule: 'none',
+        intervalMinutes: null,
         matchedText: relMatch[0].trim()
       }
     }
@@ -265,8 +302,10 @@ export function parseNaturalReminderInput(
     const matchedEnd = match.index + full.length
     return {
       cleanTitle: cleanupRemainder(input, match.index, matchedEnd),
+      mode: 'scheduled',
       remindAt: target.getTime(),
       repeatRule,
+      intervalMinutes: null,
       matchedText: full.trim(),
       rolledToTomorrow
     }
@@ -274,8 +313,10 @@ export function parseNaturalReminderInput(
 
   return {
     cleanTitle: input,
+    mode: 'todo',
     remindAt: null,
     repeatRule: 'none',
+    intervalMinutes: null,
     matchedText: null
   }
 }

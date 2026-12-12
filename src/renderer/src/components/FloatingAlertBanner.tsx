@@ -1,16 +1,31 @@
 import { CloseButton, Button } from '../ui'
 import React, { useEffect, useRef, useState } from 'react'
-import { BellRing, Check, Clock, ExternalLink, Sparkles, Timer } from 'lucide-react'
+import {
+  BellRing,
+  Check,
+  Clock,
+  ExternalLink,
+  MoreHorizontal,
+  Pause,
+  Repeat,
+  Sparkles,
+  Square,
+  Timer
+} from 'lucide-react'
 import type { FloatingAlertPayload } from '@shared/types'
 
 /**
- * Ultra-lightweight Apple glass floating alert banner (#alert) — zero editor dependencies,
- * never steals keyboard focus (focusable: false), pauses auto-dismiss on hover,
- * and destroys its window immediately on dismiss (0 MB idle RAM).
+ * Ultra-lightweight native floating alert card (#alert):
+ * - Zero editor dependencies, never steals keyboard focus (focusable: false).
+ * - Supports both standard reminders ("已完成 / +5分 / +15分") and interval reminders
+ *   ("本次完成 / 稍后 N 分 / 暂停 / 更多 -> +15分 / 结束重复 / 打开笔记").
+ * - Binds every action to vaultPath + scheduleVersion + occurrenceAt so stale clicks never drift new cycles.
  */
 export const FloatingAlertBanner: React.FC = () => {
   const [alerts, setAlerts] = useState<FloatingAlertPayload[]>([])
   const [hovered, setHovered] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -25,6 +40,11 @@ export const FloatingAlertBanner: React.FC = () => {
   const current = alerts[0] ?? null
   const hasAlert = current !== null
   const notifiedReadyRef = useRef(false)
+
+  useEffect(() => {
+    setMoreOpen(false)
+    setBusy(false)
+  }, [current?.id])
 
   useEffect(() => {
     if (!hasAlert || notifiedReadyRef.current) return
@@ -42,30 +62,76 @@ export const FloatingAlertBanner: React.FC = () => {
   }, [hasAlert])
 
   useEffect(() => {
-    if (!current || hovered) return
-    const ms = current.kind === 'test' || current.kind === 'system' ? 7500 : 20000
+    if (!current || hovered || moreOpen) return
+    const ms = current.kind === 'test' || current.kind === 'system' ? 7500 : 22000
     const t = setTimeout(() => {
       void window.api.dismissAlert(current.id)
     }, ms)
     return () => clearTimeout(t)
-  }, [current, hovered])
+  }, [current, hovered, moreOpen])
 
   if (!current) {
     return <div className="h-full w-full" />
   }
 
+  const isInterval = current.kind === 'reminder' && current.reminderMode === 'interval'
+  const snoozeMins = current.defaultSnoozeMinutes ?? 5
+  const actionCtx = {
+    vaultPath: current.vaultPath ?? undefined,
+    scheduleVersion: current.scheduleVersion,
+    occurrenceAt: current.occurrenceAt ?? undefined
+  }
+
   const handleComplete = async () => {
-    if (current.reminderId) {
-      await window.api.toggleReminderDone(current.reminderId, true)
+    if (busy) return
+    setBusy(true)
+    try {
+      if (current.reminderId) {
+        await window.api.completeReminderOccurrence(current.reminderId, actionCtx)
+      }
+      await window.api.dismissAlert(current.id)
+    } finally {
+      setBusy(false)
     }
-    await window.api.dismissAlert(current.id)
   }
 
   const handleSnooze = async (mins: number) => {
-    if (current.reminderId) {
-      await window.api.snoozeReminder(current.reminderId, mins)
+    if (busy) return
+    setBusy(true)
+    try {
+      if (current.reminderId) {
+        await window.api.snoozeReminderWithResult(current.reminderId, mins, actionCtx)
+      }
+      await window.api.dismissAlert(current.id)
+    } finally {
+      setBusy(false)
     }
-    await window.api.dismissAlert(current.id)
+  }
+
+  const handlePause = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (current.reminderId) {
+        await window.api.setReminderPaused(current.reminderId, true, current.vaultPath ?? undefined)
+      }
+      await window.api.dismissAlert(current.id)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleStopRepeat = async () => {
+    if (busy) return
+    setBusy(true)
+    try {
+      if (current.reminderId) {
+        await window.api.stopIntervalReminder(current.reminderId, current.vaultPath ?? undefined)
+      }
+      await window.api.dismissAlert(current.id)
+    } finally {
+      setBusy(false)
+    }
   }
 
   const handleOpen = async () => {
@@ -82,7 +148,9 @@ export const FloatingAlertBanner: React.FC = () => {
       ? Timer
       : current.kind === 'test' || current.kind === 'system'
         ? Sparkles
-        : BellRing
+        : isInterval
+          ? Repeat
+          : BellRing
   const badgeText =
     current.kind === 'focus'
       ? '专注完成'
@@ -90,11 +158,13 @@ export const FloatingAlertBanner: React.FC = () => {
         ? '提醒测试'
         : current.kind === 'system'
           ? '系统提示'
-          : '日程提醒'
+          : isInterval
+            ? '间隔提醒'
+            : '日程提醒'
   const badgeStyle =
     current.kind === 'focus'
       ? 'bg-success-soft text-success'
-      : current.kind === 'test' || current.kind === 'system'
+      : current.kind === 'test' || current.kind === 'system' || isInterval
         ? 'bg-accent-soft text-accent'
         : 'bg-danger-soft text-danger'
 
@@ -109,7 +179,7 @@ export const FloatingAlertBanner: React.FC = () => {
           <span
             className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-sm text-caption font-semibold ${badgeStyle}`}
           >
-            <Icon className="w-3 h-3 shrink-0" strokeWidth={2} />
+            <Icon className="w-3 h-3 shrink-0" strokeWidth={1.75} />
             <span>{badgeText}</span>
           </span>
           {current.timeLabel && (
@@ -131,63 +201,118 @@ export const FloatingAlertBanner: React.FC = () => {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-1.5 pt-1">
+      <div className="space-y-1.5 pt-1">
         {current.kind === 'reminder' && current.reminderId ? (
-          <>
-            <div className="flex items-center gap-1.5">
-              <Button variant="primary" size="sm"
-                type="button"
-                onClick={() => void handleComplete()}
-              >
-                <Check className="w-3 h-3" strokeWidth={2} />
-                <span>已完成</span>
-              </Button>
-              <Button variant="secondary" size="sm"
-                type="button"
-                onClick={() => void handleSnooze(5)}
-              >
-                <Clock className="w-3 h-3" strokeWidth={1.75} />
-                <span>+5分</span>
-              </Button>
-              <Button variant="secondary" size="sm"
-                type="button"
-                onClick={() => void handleSnooze(15)}
-              >
-                +15分
-              </Button>
+          isInterval ? (
+            <>
+              <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleComplete()}
+                  >
+                    <Check className="w-3 h-3" strokeWidth={1.75} />
+                    <span>本次完成</span>
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSnooze(snoozeMins)}
+                  >
+                    <Clock className="w-3 h-3" strokeWidth={1.75} />
+                    <span>稍后 {snoozeMins} 分</span>
+                  </Button>
+                  <Button
+                    variant="plain"
+                    size="sm"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handlePause()}
+                  >
+                    <Pause className="w-3 h-3" strokeWidth={1.75} />
+                    <span>暂停</span>
+                  </Button>
+                </div>
+                <Button
+                  variant="plain"
+                  size="sm"
+                  type="button"
+                  aria-label="更多操作"
+                  aria-expanded={moreOpen}
+                  onClick={() => setMoreOpen((v) => !v)}
+                >
+                  <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                </Button>
+              </div>
+              {moreOpen && (
+                <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-separator/70">
+                  <Button variant="secondary" size="xs" type="button" disabled={busy} onClick={() => void handleSnooze(15)}>
+                    稍后 15 分
+                  </Button>
+                  <Button variant="secondary" size="xs" type="button" disabled={busy} onClick={() => void handleSnooze(30)}>
+                    稍后 30 分
+                  </Button>
+                  {current.noteId && (
+                    <Button variant="plain" size="xs" type="button" onClick={() => void handleOpen()}>
+                      <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                      <span>关联笔记</span>
+                    </Button>
+                  )}
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    type="button"
+                    disabled={busy}
+                    className="ml-auto"
+                    onClick={() => void handleStopRepeat()}
+                  >
+                    <Square className="w-2.5 h-2.5" strokeWidth={1.75} />
+                    <span>结束重复</span>
+                  </Button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex items-center gap-1.5">
+                <Button variant="primary" size="sm" type="button" disabled={busy} onClick={() => void handleComplete()}>
+                  <Check className="w-3 h-3" strokeWidth={1.75} />
+                  <span>已完成</span>
+                </Button>
+                <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => void handleSnooze(snoozeMins)}>
+                  <Clock className="w-3 h-3" strokeWidth={1.75} />
+                  <span>+{snoozeMins}分</span>
+                </Button>
+                <Button variant="secondary" size="sm" type="button" disabled={busy} onClick={() => void handleSnooze(15)}>
+                  +15分
+                </Button>
+              </div>
+              {current.noteId ? (
+                <Button variant="plain" size="sm" type="button" onClick={() => void handleOpen()}>
+                  <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
+                  <span>笔记</span>
+                </Button>
+              ) : (
+                <Button variant="plain" size="sm" type="button" onClick={() => void window.api.dismissAlert(current.id)}>
+                  知道了
+                </Button>
+              )}
             </div>
-            {current.noteId ? (
-              <Button variant="plain" size="sm"
-                type="button"
-                onClick={() => void handleOpen()}
-              >
-                <ExternalLink className="w-3 h-3" strokeWidth={1.75} />
-                <span>笔记</span>
-              </Button>
-            ) : (
-              <Button variant="plain" size="sm"
-                type="button"
-                onClick={() => void window.api.dismissAlert(current.id)}
-              >
-                知道了
-              </Button>
-            )}
-          </>
+          )
         ) : (
-          <>
-            <Button variant="primary" size="sm"
-              type="button"
-              onClick={() => void handleOpen()}
-            >
+          <div className="flex items-center justify-between gap-1.5">
+            <Button variant="primary" size="sm" type="button" onClick={() => void handleOpen()}>
               <span>打开小工具</span>
             </Button>
-            <Button variant="secondary" size="sm"
-              type="button"
-              onClick={() => void window.api.dismissAlert(current.id)}
-            >
+            <Button variant="secondary" size="sm" type="button" onClick={() => void window.api.dismissAlert(current.id)}>
               知道了
             </Button>
-          </>
+          </div>
         )}
       </div>
     </div>

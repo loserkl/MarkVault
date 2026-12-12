@@ -82,8 +82,19 @@ interface RawReminder {
   title: string
   detail: string
   note_id: string | null
+  mode?: string | null
   remind_at: number | null
   repeat_rule: string
+  interval_minutes?: number | null
+  interval_days?: string | null
+  window_start_min?: number | null
+  window_end_min?: number | null
+  anchor_at?: number | null
+  is_paused?: number | null
+  snooze_until?: number | null
+  snooze_for_occurrence?: number | null
+  schedule_version?: number | null
+  last_fired_occurrence?: number | null
   priority: number
   is_done: number
   done_at: number | null
@@ -883,7 +894,7 @@ export function mergeSqliteDatabases(params: {
         insNA.run(na.note_id, na.attachment_id, na.is_deleted, na.updated_at)
       }
 
-      // 7. Merge reminders (LWW by updated_at; backward-compatible if older DB has no reminders table)
+      // 7. Merge reminders (plan-first LWW by updated_at & schedule_version; preserves interval config & backward-compat)
       const localReminders = new Map(
         readOptionalTableAll<RawReminder>(
           localDb,
@@ -903,23 +914,57 @@ export function mergeSqliteDatabases(params: {
       const allReminderIds = new Set([...localReminders.keys(), ...remoteReminders.keys()])
       const insReminder = outDb.prepare(
         `INSERT INTO reminders (
-          id, title, detail, note_id, remind_at, repeat_rule, priority,
-          is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          id, title, detail, note_id, mode, remind_at, repeat_rule,
+          interval_minutes, interval_days, window_start_min, window_end_min, anchor_at,
+          is_paused, snooze_until, snooze_for_occurrence, schedule_version, last_fired_occurrence,
+          priority, is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       for (const id of allReminderIds) {
         const l = localReminders.get(id)
         const r = remoteReminders.get(id)
-        const chosen =
-          l && !r ? l : !l && r ? r : l && r ? (r.updated_at > l.updated_at ? r : l) : null
+        let chosen: RawReminder | null = null
+        if (l && !r) chosen = l
+        else if (!l && r) chosen = r
+        else if (l && r) {
+          const lVer = l.schedule_version ?? 1
+          const rVer = r.schedule_version ?? 1
+          if (r.updated_at !== l.updated_at) {
+            chosen = r.updated_at > l.updated_at ? r : l
+          } else {
+            chosen = rVer > lVer ? r : l
+          }
+        }
         if (!chosen) continue
+        const inferredMode =
+          chosen.mode === 'interval' && chosen.interval_minutes && chosen.interval_minutes > 0
+            ? 'interval'
+            : chosen.mode === 'scheduled' || chosen.remind_at !== null
+              ? 'scheduled'
+              : 'todo'
+        // Preserve local device's transient delivery/snooze state only when winning plan matches local plan
+        const keepLocalDelivery =
+          Boolean(l) &&
+          chosen === l &&
+          inferredMode === 'interval'
         insReminder.run(
           chosen.id,
           chosen.title,
           chosen.detail ?? '',
           chosen.note_id ?? null,
+          inferredMode,
           chosen.remind_at ?? null,
-          chosen.repeat_rule || 'none',
+          inferredMode === 'scheduled' ? chosen.repeat_rule || 'none' : 'none',
+          inferredMode === 'interval' ? chosen.interval_minutes ?? null : null,
+          chosen.interval_days === 'weekdays' ? 'weekdays' : 'daily',
+          inferredMode === 'interval' ? chosen.window_start_min ?? null : null,
+          inferredMode === 'interval' ? chosen.window_end_min ?? null : null,
+          inferredMode === 'interval' ? chosen.anchor_at ?? null : null,
+          inferredMode === 'interval' ? (chosen.is_paused ?? 0) : 0,
+          keepLocalDelivery ? (l!.snooze_until ?? null) : null,
+          keepLocalDelivery ? (l!.snooze_for_occurrence ?? null) : null,
+          chosen.schedule_version ?? 1,
+          keepLocalDelivery ? (l!.last_fired_occurrence ?? null) : null,
           chosen.priority ?? 0,
           chosen.is_done ?? 0,
           chosen.done_at ?? null,

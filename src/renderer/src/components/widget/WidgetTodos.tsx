@@ -1,8 +1,14 @@
-// 快速添加支持从文字解析提醒时间，列表按到期状态分组。
+// 快速添加支持自然语言与「时间 / 每隔…」直达，列表按到期与周期状态分组。
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, ChevronDown, Plus, X, CalendarClock } from 'lucide-react'
-import type { ReminderItem, ReminderRepeatRule } from '@shared/types'
+import { Bell, ChevronDown, Plus, X, CalendarClock, Repeat } from 'lucide-react'
+import type { ReminderItem, ReminderMode, ReminderRepeatRule } from '@shared/types'
 import { parseNaturalReminderInput } from '@shared/naturalTime'
+import {
+  DEFAULT_INTERVAL_DAYS,
+  DEFAULT_INTERVAL_MINUTES,
+  DEFAULT_INTERVAL_WINDOW_END,
+  DEFAULT_INTERVAL_WINDOW_START
+} from '@shared/reminderSchedule'
 import { Button, Card, EmptyState, FilterChip, Icon, IconButton, TextField } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 import { ReminderRow } from './ReminderRow'
@@ -12,8 +18,10 @@ export interface ReminderDraft {
   item?: ReminderItem
   title?: string
   detail?: string
+  mode?: ReminderMode
   remindAt?: number | null
   repeatRule?: ReminderRepeatRule
+  intervalMinutes?: number | null
   fromQuick?: boolean
 }
 export interface QuickReminderInput {
@@ -33,7 +41,7 @@ interface Props {
 }
 
 export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQuickDraft, saving, setSaving }: Props) {
-  const { reminders, now, summary, vaultPath, reload, report, toast, run } = controller
+  const { reminders, now, summary, prefs, vaultPath, reload, report, toast, run } = controller
   const { text: quick, ignoreNatural: ignored, pickedTime } = quickDraft
   const refocusAfterSave = useRef(false)
   useEffect(() => {
@@ -52,42 +60,84 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     [ignored, quick, now]
   )
   const suggestedTime = pickedTime ?? natural?.remindAt ?? null
-  const pickQuickPreset = (kind: '15m' | '1h' | 'tonight' | 'tomorrow') => {
+  const isNaturalInterval = Boolean(!pickedTime && natural?.mode === 'interval' && natural.intervalMinutes)
+
+  const pickQuickPreset = (kind: '15m' | '30m' | '1h' | 'tomorrow') => {
     const d = new Date()
     if (kind === '15m') setPickedTime(Date.now() + 15 * 60_000)
+    else if (kind === '30m') setPickedTime(Date.now() + 30 * 60_000)
     else if (kind === '1h') setPickedTime(Date.now() + 60 * 60_000)
-    else if (kind === 'tonight') {
-      d.setHours(20, 0, 0, 0)
-      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1)
-      setPickedTime(d.getTime())
-    } else {
+    else {
       d.setDate(d.getDate() + 1)
       d.setHours(9, 0, 0, 0)
       setPickedTime(d.getTime())
     }
     inputRef.current?.focus()
   }
-  const details = () => {
+
+  const openTimeEditor = () => {
     openDraft({
-      title: natural?.remindAt ? natural.cleanTitle || quick : quick,
+      title: natural?.matchedText ? natural.cleanTitle || quick : quick,
+      mode: isNaturalInterval ? 'interval' : 'scheduled',
       remindAt: suggestedTime,
       repeatRule: natural?.repeatRule,
+      intervalMinutes: isNaturalInterval ? natural?.intervalMinutes ?? null : null,
       fromQuick: true
     })
   }
+
+  const openIntervalEditor = () => {
+    openDraft({
+      title: natural?.matchedText ? natural.cleanTitle || quick : quick,
+      mode: 'interval',
+      intervalMinutes: isNaturalInterval
+        ? natural?.intervalMinutes ?? prefs.defaultIntervalMinutes ?? DEFAULT_INTERVAL_MINUTES
+        : prefs.defaultIntervalMinutes ?? DEFAULT_INTERVAL_MINUTES,
+      fromQuick: true
+    })
+  }
+
   const save = async () => {
     if (!quick.trim() || saving) return
     setSaving(true)
     try {
-      await window.api.createReminder({
-        title: natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
-        remindAt: suggestedTime,
-        repeatRule: suggestedTime ? natural?.repeatRule ?? 'none' : 'none',
-        priority: 0
-      }, vaultPath ?? undefined)
+      if (isNaturalInterval && natural?.intervalMinutes) {
+        await window.api.createReminder(
+          {
+            title: natural.cleanTitle || quick.trim(),
+            mode: 'interval',
+            remindAt: natural.remindAt,
+            anchorAt: natural.remindAt,
+            intervalMinutes: natural.intervalMinutes,
+            intervalDays: prefs.defaultIntervalDays ?? DEFAULT_INTERVAL_DAYS,
+            windowStartMin:
+              prefs.defaultIntervalWindowStart !== undefined
+                ? prefs.defaultIntervalWindowStart
+                : DEFAULT_INTERVAL_WINDOW_START,
+            windowEndMin:
+              prefs.defaultIntervalWindowEnd !== undefined
+                ? prefs.defaultIntervalWindowEnd
+                : DEFAULT_INTERVAL_WINDOW_END,
+            priority: 0
+          },
+          vaultPath ?? undefined
+        )
+        toast({ kind: 'success', message: `已创建间隔提醒（每隔 ${natural.intervalMinutes} 分钟）` })
+      } else {
+        await window.api.createReminder(
+          {
+            title: natural?.remindAt ? natural.cleanTitle || quick.trim() : quick.trim(),
+            mode: suggestedTime !== null ? 'scheduled' : 'todo',
+            remindAt: suggestedTime,
+            repeatRule: suggestedTime ? natural?.repeatRule ?? 'none' : 'none',
+            priority: 0
+          },
+          vaultPath ?? undefined
+        )
+        toast({ kind: 'success', message: suggestedTime !== null ? '已添加提醒' : '已添加待办' })
+      }
       setQuickDraft(emptyQuickReminder)
       await reload()
-      toast({ kind: 'success', message: '已添加待办' })
       refocusAfterSave.current = true
     } catch (error) {
       report('添加提醒', error)
@@ -95,6 +145,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       setSaving(false)
     }
   }
+
   const mutate = useCallback(
     async (item: ReminderItem, operation: string, action: () => Promise<void>) => {
       if (busyRef.current.has(item.id)) return
@@ -112,21 +163,39 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     },
     [reload, report]
   )
+
   const toggle = useCallback(
     (item: ReminderItem) =>
       void mutate(item, '更新提醒', async () => {
         await window.api.toggleReminderDone(item.id, !item.isDone, vaultPath ?? undefined)
-      }),
-    [mutate, vaultPath]
-  )
-  const snooze = useCallback(
-    (item: ReminderItem, minutes: number) =>
-      void mutate(item, '稍后提醒', async () => {
-        await window.api.snoozeReminder(item.id, minutes, vaultPath ?? undefined)
-        toast({ kind: 'success', message: `将在 ${minutes} 分钟后提醒` })
+        if (item.mode === 'interval' && !item.isDone) {
+          toast({ kind: 'success', message: '本次已完成，后续间隔提醒将继续' })
+        }
       }),
     [mutate, toast, vaultPath]
   )
+
+  const togglePause = useCallback(
+    (item: ReminderItem) =>
+      void mutate(item, item.isPaused ? '恢复提醒' : '暂停提醒', async () => {
+        await window.api.setReminderPaused(item.id, !item.isPaused, vaultPath ?? undefined)
+        toast({ kind: 'info', message: item.isPaused ? '已恢复间隔提醒' : '已暂停间隔提醒' })
+      }),
+    [mutate, toast, vaultPath]
+  )
+
+  const snooze = useCallback(
+    (item: ReminderItem, minutes: number) =>
+      void mutate(item, '稍后提醒', async () => {
+        const res = await window.api.snoozeReminderWithResult(item.id, minutes, {
+          vaultPath: vaultPath ?? undefined,
+          scheduleVersion: item.scheduleVersion
+        })
+        toast({ kind: 'success', message: res.message })
+      }),
+    [mutate, toast, vaultPath]
+  )
+
   const remove = useCallback(
     (item: ReminderItem) =>
       void mutate(item, '删除提醒', async () => {
@@ -152,11 +221,13 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       }),
     [mutate, reload, toast, run, vaultPath]
   )
+
   const edit = useCallback((item: ReminderItem) => openDraft({ item }), [openDraft])
   const openNote = useCallback(
     (id: string) => void run('打开笔记', () => window.api.showMainWindow(id)),
     [run]
   )
+
   const { pending, groups, completed, historical, dayStartMs } = useMemo(() => {
     const dayStart = new Date(now)
     dayStart.setHours(0, 0, 0, 0)
@@ -171,31 +242,43 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
     const today: ReminderItem[] = []
     const nextDay: ReminderItem[] = []
     const later: ReminderItem[] = []
+    const paused: ReminderItem[] = []
     const completed: ReminderItem[] = []
     const historical: ReminderItem[] = []
     for (const item of reminders) {
       if (item.isDone) {
-        const bucket = item.doneAt !== null && item.doneAt >= dayStartMs && item.doneAt < tomorrowMs
-          ? completed : historical
+        const bucket =
+          item.doneAt !== null && item.doneAt >= dayStartMs && item.doneAt < tomorrowMs
+            ? completed
+            : historical
         bucket.push(item)
-      } else if (item.remindAt !== null && item.remindAt <= now) due.push(item)
-      else if (item.remindAt === null || item.remindAt < tomorrowMs) today.push(item)
-      else if (item.remindAt < afterTomorrowMs) nextDay.push(item)
-      else later.push(item)
+      } else if (item.isPaused) {
+        paused.push(item)
+      } else if (item.remindAt !== null && item.remindAt <= now) {
+        due.push(item)
+      } else if (item.remindAt === null || item.remindAt < tomorrowMs) {
+        today.push(item)
+      } else if (item.remindAt < afterTomorrowMs) {
+        nextDay.push(item)
+      } else {
+        later.push(item)
+      }
     }
     return {
-      pending: due.length + today.length + nextDay.length + later.length,
+      pending: due.length + today.length + nextDay.length + later.length + paused.length,
       groups: [
         { label: '已到期', items: due },
         { label: '今天', items: today },
         { label: '明天', items: nextDay },
-        { label: '以后', items: later }
+        { label: '以后', items: later },
+        { label: '已暂停', items: paused }
       ],
       completed,
       historical,
       dayStartMs
     }
   }, [reminders, now])
+
   const done = summary?.completedTodayCount ?? completed.length
   const total = done + groups[0].items.length + groups[1].items.length
   const progress = total ? Math.round((done / total) * 100) : 0
@@ -210,21 +293,23 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
       }
       busy={busy.has(item.id)}
       onToggle={toggle}
+      onTogglePause={togglePause}
       onEdit={edit}
       onDelete={remove}
       onSnooze={snooze}
       onOpenNote={openNote}
     />
   )
+
   return (
     <div className="flex-1 min-h-0 flex flex-col">
       <div className="shrink-0 px-3 pt-3 pb-2 border-b border-separator">
         <Card className="mv-widget-capture">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <TextField
               ref={inputRef}
               aria-label="快速添加待办"
-              placeholder="输入待办，例如明天9点开会"
+              placeholder="输入待办，如：明早9点开会 / 每隔45分钟喝水"
               className="min-w-0 flex-1"
               value={quick}
               disabled={saving}
@@ -235,34 +320,58 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== 'Enter') return
                 event.preventDefault()
-                event.metaKey || event.ctrlKey ? details() : void save()
+                event.metaKey || event.ctrlKey ? openTimeEditor() : void save()
               }}
             />
-            <Button size="md" variant="primary" icon={<Icon as={Plus} size="sm" />} loading={saving} disabled={!quick.trim()} onClick={() => void save()}>
+            <Button
+              size="md"
+              variant="primary"
+              icon={<Icon as={Plus} size="sm" />}
+              loading={saving}
+              disabled={!quick.trim()}
+              onClick={() => void save()}
+            >
               添加
             </Button>
           </div>
+
           <div className="flex flex-wrap items-center gap-1 mt-2">
-            <Icon as={CalendarClock} size="xs" className="text-tertiary shrink-0" />
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>15分钟</FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>1小时</FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tonight')}>{new Date(now).getHours() >= 20 ? '明晚' : '今晚'}</FilterChip>
-            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>明早</FilterChip>
-            <Button variant="plain" size="xs" className="ml-auto" disabled={saving} onClick={details}>
-              详情
-            </Button>
+            <FilterChip disabled={saving} onClick={openTimeEditor}>
+              <CalendarClock size={12} strokeWidth={1.75} className="inline mr-1" />
+              时间
+            </FilterChip>
+            <FilterChip disabled={saving} onClick={openIntervalEditor}>
+              <Repeat size={12} strokeWidth={1.75} className="inline mr-1" />
+              每隔…
+            </FilterChip>
+            <span className="h-3.5 w-px bg-separator mx-0.5" aria-hidden="true" />
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('15m')}>
+              15分后
+            </FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('30m')}>
+              30分后
+            </FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('1h')}>
+              1小时后
+            </FilterChip>
+            <FilterChip disabled={saving} onClick={() => pickQuickPreset('tomorrow')}>
+              明早9点
+            </FilterChip>
           </div>
-          {suggestedTime !== null && (
+
+          {(suggestedTime !== null || isNaturalInterval) && (
             <div className="flex min-w-0 items-center gap-1 mt-1.5">
               <Button
                 variant="plain"
                 size="xs"
                 disabled={saving}
                 pressed
-                icon={<Icon as={CalendarClock} size="xs" />}
-                onClick={details}
+                icon={<Icon as={isNaturalInterval ? Repeat : CalendarClock} size="xs" />}
+                onClick={isNaturalInterval ? openIntervalEditor : openTimeEditor}
               >
-                {formatFriendlyRemindTime(suggestedTime, now)}
+                {isNaturalInterval
+                  ? `每隔 ${natural?.intervalMinutes} 分钟提醒`
+                  : formatFriendlyRemindTime(suggestedTime!, now)}
               </Button>
               <IconButton
                 label="清除提醒时间"
@@ -276,13 +385,14 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           )}
         </Card>
       </div>
+
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-3 py-3 space-y-3">
         {!pending && (
           <EmptyState
             compact
             icon={<Icon as={Bell} size="lg" />}
             title="暂无待办"
-            description="在上方输入内容后直接添加"
+            description="输入标题直接添加，或点「每隔…」创建间隔提醒"
             actions={
               <Button
                 variant="primary"
@@ -326,6 +436,7 @@ export function WidgetTodos({ controller, openDraft, inputRef, quickDraft, setQu
           </section>
         )}
       </div>
+
       <footer className="shrink-0 border-t border-separator px-4 py-2.5">
         {total > 0 ? (
           <>

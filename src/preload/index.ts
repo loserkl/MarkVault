@@ -59,9 +59,12 @@ import type {
   PluginUsageSnapshot,
   PublishTheme,
   RecoveryDraftEntry,
+  ReminderActionContext,
   RemoteRegistryFetchResult,
   ReminderCreateInput,
   ReminderItem,
+  ReminderListOptions,
+  ReminderSnoozeResult,
   ReminderUpdatePatch,
   ScreenshotCaptureResult,
   ScreenshotState,
@@ -341,7 +344,7 @@ export const api = {
     ipcRenderer.invoke('drafts:remove', noteId),
 
   // Reminders, Daily Journal & Desktop Floating Widget
-  listReminders: (options?: { includeDone?: boolean }): Promise<ReminderItem[]> =>
+  listReminders: (options?: ReminderListOptions): Promise<ReminderItem[]> =>
     ipcRenderer.invoke('reminders:list', options),
   getReminderCounts: (): Promise<Pick<DailySummary, 'pendingCount' | 'dueCount' | 'completedTodayCount'>> =>
     ipcRenderer.invoke('reminders:get-counts'),
@@ -351,8 +354,30 @@ export const api = {
     ipcRenderer.invoke('reminders:update', id, patch, vaultPath),
   toggleReminderDone: (id: string, done?: boolean, vaultPath?: string): Promise<ReminderItem> =>
     ipcRenderer.invoke('reminders:toggle-done', id, done, vaultPath),
+  completeReminderOccurrence: (
+    id: string,
+    ctx?: ReminderActionContext
+  ): Promise<{ applied: boolean; staleReason?: string; item: ReminderItem | null }> =>
+    ipcRenderer.invoke('reminders:complete-occurrence', id, ctx),
   snoozeReminder: (id: string, minutes: number, vaultPath?: string): Promise<ReminderItem> =>
     ipcRenderer.invoke('reminders:snooze', id, minutes, vaultPath),
+  snoozeReminderWithResult: (
+    id: string,
+    minutes: number,
+    ctx?: ReminderActionContext
+  ): Promise<ReminderSnoozeResult> =>
+    ipcRenderer.invoke('reminders:snooze-ex', id, minutes, ctx),
+  setReminderPaused: (id: string, paused: boolean, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:set-paused', id, paused, vaultPath),
+  stopIntervalReminder: (id: string, vaultPath?: string): Promise<ReminderItem> =>
+    ipcRenderer.invoke('reminders:stop-interval', id, vaultPath),
+  openMainSettings: (tab?: string): Promise<boolean> =>
+    ipcRenderer.invoke('app:open-settings', tab),
+  onOpenSettings: (callback: (tab: string) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, tab: string) => callback(tab)
+    ipcRenderer.on('app:open-settings', handler)
+    return () => ipcRenderer.removeListener('app:open-settings', handler)
+  },
   deleteReminder: (id: string, vaultPath?: string): Promise<boolean> => ipcRenderer.invoke('reminders:delete', id, vaultPath),
   restoreReminder: (id: string, vaultPath?: string): Promise<boolean> =>
     ipcRenderer.invoke('reminders:restore', id, vaultPath),

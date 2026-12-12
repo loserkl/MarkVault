@@ -380,8 +380,10 @@ export function WidgetShell() {
               mode={draft.item ? 'edit' : 'create'}
               initialTitle={draft.title ?? ''}
               initialDetail={draft.detail ?? ''}
+              initialMode={draft.mode}
               initialRemindAt={draft.remindAt ?? null}
               initialRepeatRule={draft.repeatRule}
+              initialIntervalMinutes={draft.intervalMinutes ?? null}
               editingItem={draft.item}
               onSave={saveDraft}
               onCancel={() => setDraft(null)}

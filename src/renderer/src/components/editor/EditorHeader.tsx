@@ -251,7 +251,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           onSelect={() => onCopyRichText('editorial')}
         />
         <MenuSeparator />
-        <MenuSection title="导出文件" />
+        <MenuSection title="导出当前笔记" />
         <MenuItem
           icon={<FileText className="w-4 h-4" strokeWidth={1.75} />}
           label="导出 Markdown (.md)"
@@ -283,6 +283,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           onSelect={() => onExportNote('txt')}
         />
         <MenuSeparator />
+        <MenuSection title="整库备份" />
         <MenuItem
           icon={<FileArchive className="w-4 h-4" strokeWidth={1.75} />}
           label="导出全部笔记 (.zip)"

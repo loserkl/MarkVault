@@ -14,6 +14,7 @@ import type {
   HealthCheckReport,
   HeatmapDay,
   HeatmapDayNoteRef,
+  IntervalDaysRule,
   LocalBackupInfo,
   Note,
   NoteLockStatus,
@@ -23,9 +24,13 @@ import type {
   NoteUpdatePatch,
   NoteVersion,
   OrphanCleanupResult,
+  ReminderActionContext,
   ReminderCreateInput,
   ReminderItem,
+  ReminderListOptions,
+  ReminderMode,
   ReminderRepeatRule,
+  ReminderSnoozeResult,
   ReminderUpdatePatch,
   SearchResult,
   SyncLog,
@@ -35,6 +40,15 @@ import type {
   VaultInsights,
   VaultStats
 } from '../../shared/types'
+import {
+  clampIntervalMinutes,
+  computeIntervalSnoozeTarget,
+  computeNextIntervalOccurrence,
+  evaluateIntervalDueState,
+  inferReminderMode,
+  isValidWindowBounds,
+  normalizeWindowBounds
+} from '../../shared/reminderSchedule'
 import {
   CURRENT_SCHEMA_VERSION,
   isPurgedNote,
@@ -720,6 +734,37 @@ flowchart LR
     if (!noteCols.some((c) => c.name === 'is_locked')) {
       this.db.exec(`ALTER TABLE notes ADD COLUMN is_locked INTEGER NOT NULL DEFAULT 0`)
     }
+
+    const remCols = new Set(
+      (this.db.prepare(`PRAGMA table_info(reminders)`).all() as Array<{ name: string }>).map(
+        (c) => c.name
+      )
+    )
+    const addRemCol = (name: string, ddl: string): boolean => {
+      if (remCols.has(name)) return false
+      this.db.exec(`ALTER TABLE reminders ADD COLUMN ${ddl}`)
+      remCols.add(name)
+      return true
+    }
+    const addedMode = addRemCol('mode', `mode TEXT NOT NULL DEFAULT 'todo'`)
+    addRemCol('interval_minutes', `interval_minutes INTEGER NULL`)
+    addRemCol('interval_days', `interval_days TEXT NOT NULL DEFAULT 'daily'`)
+    addRemCol('window_start_min', `window_start_min INTEGER NULL`)
+    addRemCol('window_end_min', `window_end_min INTEGER NULL`)
+    addRemCol('anchor_at', `anchor_at INTEGER NULL`)
+    addRemCol('is_paused', `is_paused INTEGER NOT NULL DEFAULT 0`)
+    addRemCol('snooze_until', `snooze_until INTEGER NULL`)
+    addRemCol('snooze_for_occurrence', `snooze_for_occurrence INTEGER NULL`)
+    addRemCol('schedule_version', `schedule_version INTEGER NOT NULL DEFAULT 1`)
+    addRemCol('last_fired_occurrence', `last_fired_occurrence INTEGER NULL`)
+    if (addedMode) {
+      this.db.exec(
+        `UPDATE reminders SET mode = 'scheduled' WHERE remind_at IS NOT NULL AND mode = 'todo'`
+      )
+    }
+    this.db.exec(
+      `CREATE INDEX IF NOT EXISTS idx_reminders_snooze ON reminders(is_deleted, is_done, is_paused, snooze_until)`
+    )
   }
 
   /**
@@ -3435,13 +3480,37 @@ flowchart LR
       row.repeat_rule === 'weekly'
         ? row.repeat_rule
         : 'none'
+    const intervalMinutes =
+      typeof row.interval_minutes === 'number' && row.interval_minutes > 0
+        ? row.interval_minutes
+        : null
+    const mode: ReminderMode = inferReminderMode({
+      mode: row.mode,
+      remindAt: row.remind_at ?? null,
+      intervalMinutes
+    })
+    const intervalDays: IntervalDaysRule = row.interval_days === 'weekdays' ? 'weekdays' : 'daily'
     return {
       id: row.id,
       title: row.title,
       detail: row.detail || '',
       noteId: row.note_id ?? null,
+      mode,
       remindAt: row.remind_at ?? null,
-      repeatRule: validRepeat,
+      repeatRule: mode === 'scheduled' ? validRepeat : 'none',
+      intervalMinutes: mode === 'interval' ? intervalMinutes : null,
+      intervalDays,
+      windowStartMin: row.window_start_min ?? null,
+      windowEndMin: row.window_end_min ?? null,
+      anchorAt: row.anchor_at ?? null,
+      isPaused: row.is_paused === 1,
+      snoozeUntil: row.snooze_until ?? null,
+      snoozeForOccurrence: row.snooze_for_occurrence ?? null,
+      scheduleVersion:
+        typeof row.schedule_version === 'number' && row.schedule_version >= 1
+          ? row.schedule_version
+          : 1,
+      lastFiredOccurrence: row.last_fired_occurrence ?? null,
       priority: row.priority === 1 ? 1 : 0,
       isDone: row.is_done === 1,
       doneAt: row.done_at ?? null,
@@ -3452,21 +3521,37 @@ flowchart LR
     }
   }
 
-  public listReminders(options?: { includeDone?: boolean; limit?: number }): ReminderItem[] {
+  public listReminders(options?: ReminderListOptions): ReminderItem[] {
     const includeDone = options?.includeDone ?? true
+    const scheduledOnly = options?.scheduledOnly ?? false
+    const excludePaused = options?.excludePaused ?? false
+    const dueBefore =
+      typeof options?.dueBefore === 'number' && Number.isFinite(options.dueBefore)
+        ? Math.floor(options.dueBefore)
+        : null
     const limit = Math.max(1, Math.min(500, Math.floor(options?.limit ?? 500)))
-    const where = includeDone ? `is_deleted = 0` : `is_deleted = 0 AND is_done = 0`
+    const clauses: string[] = ['is_deleted = 0']
+    const params: unknown[] = []
+    if (!includeDone) clauses.push('is_done = 0')
+    if (excludePaused) clauses.push('is_paused = 0')
+    if (scheduledOnly || dueBefore !== null) clauses.push('remind_at IS NOT NULL')
+    if (dueBefore !== null) {
+      clauses.push('remind_at < ?')
+      params.push(dueBefore)
+    }
+    params.push(limit)
     const rows = this.prep(
       `SELECT * FROM reminders
-       WHERE ${where}
+       WHERE ${clauses.join(' AND ')}
        ORDER BY
          is_done ASC,
+         is_paused ASC,
          CASE WHEN remind_at IS NULL THEN 1 ELSE 0 END ASC,
          remind_at ASC,
          priority DESC,
          created_at DESC
        LIMIT ?`
-    ).all(limit) as ReminderRow[]
+    ).all(...params) as ReminderRow[]
     return rows.map((r) => this.mapReminderRow(r))
   }
 
@@ -3477,32 +3562,91 @@ flowchart LR
     return row ? this.mapReminderRow(row) : null
   }
 
-  public createReminder(input: ReminderCreateInput): ReminderItem {
+  public createReminder(input: ReminderCreateInput, nowMs = Date.now()): ReminderItem {
     const title = input.title.trim()
     if (!title) throw new Error('提醒标题不能为空')
     const id = ulid()
-    const now = Date.now()
-    const repeatRule: ReminderRepeatRule = input.repeatRule || 'none'
+    const now = Math.floor(nowMs)
     const priority = input.priority === 1 ? 1 : 0
-    const remindAt =
+    const rawRemindAt =
       typeof input.remindAt === 'number' && Number.isFinite(input.remindAt)
         ? Math.floor(input.remindAt)
         : null
 
+    let mode: ReminderMode = input.mode ?? (input.intervalMinutes ? 'interval' : rawRemindAt !== null ? 'scheduled' : 'todo')
+    let remindAt: number | null = rawRemindAt
+    let repeatRule: ReminderRepeatRule = 'none'
+    let intervalMinutes: number | null = null
+    let intervalDays: IntervalDaysRule = 'daily'
+    let windowStartMin: number | null = null
+    let windowEndMin: number | null = null
+    let anchorAt: number | null = null
+
+    if (mode === 'todo') {
+      remindAt = null
+    } else if (mode === 'scheduled') {
+      if (remindAt === null) {
+        mode = 'todo'
+      } else {
+        repeatRule = input.repeatRule || 'none'
+      }
+    } else if (mode === 'interval') {
+      const validInterval = clampIntervalMinutes(input.intervalMinutes)
+      if (!validInterval) throw new Error('间隔时间须为 1–1440 分钟的正整数')
+      intervalMinutes = validInterval
+      intervalDays = input.intervalDays === 'weekdays' ? 'weekdays' : 'daily'
+      const rawStart = input.windowStartMin ?? null
+      const rawEnd = input.windowEndMin ?? null
+      if (!isValidWindowBounds(rawStart, rawEnd)) {
+        throw new Error('提醒时段无效，结束时间必须晚于开始时间')
+      }
+      const norm = normalizeWindowBounds(rawStart, rawEnd)
+      windowStartMin = norm.windowStartMin
+      windowEndMin = norm.windowEndMin
+      const rawAnchor =
+        typeof input.anchorAt === 'number' && Number.isFinite(input.anchorAt)
+          ? Math.floor(input.anchorAt)
+          : remindAt ?? now + validInterval * 60_000
+      const computedFirst = computeNextIntervalOccurrence(
+        {
+          intervalMinutes: validInterval,
+          daysRule: intervalDays,
+          windowStartMin,
+          windowEndMin,
+          anchorAt: rawAnchor
+        },
+        rawAnchor,
+        { inclusive: true }
+      )
+      if (computedFirst === null) {
+        throw new Error('当前间隔规则无法找到有效提醒时间，请调整时段或生效日期')
+      }
+      anchorAt = rawAnchor
+      remindAt = computedFirst
+    }
+
     this.db
       .prepare(
         `INSERT INTO reminders (
-          id, title, detail, note_id, remind_at, repeat_rule, priority,
-          is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 0, ?, ?, ?)`
+          id, title, detail, note_id, mode, remind_at, repeat_rule,
+          interval_minutes, interval_days, window_start_min, window_end_min, anchor_at,
+          is_paused, snooze_until, snooze_for_occurrence, schedule_version, last_fired_occurrence,
+          priority, is_done, done_at, notified_at, is_deleted, created_at, updated_at, updated_by
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, NULL, 1, NULL, ?, 0, NULL, NULL, 0, ?, ?, ?)`
       )
       .run(
         id,
         title,
         (input.detail || '').trim(),
         input.noteId ?? null,
+        mode,
         remindAt,
         repeatRule,
+        intervalMinutes,
+        intervalDays,
+        windowStartMin,
+        windowEndMin,
+        anchorAt,
         priority,
         now,
         now,
@@ -3513,32 +3657,135 @@ flowchart LR
     return this.getReminder(id)!
   }
 
-  public updateReminder(id: string, patch: ReminderUpdatePatch): ReminderItem {
+  public updateReminder(id: string, patch: ReminderUpdatePatch, nowMs = Date.now()): ReminderItem {
     const existing = this.db
       .prepare(`SELECT * FROM reminders WHERE id = ? AND is_deleted = 0`)
       .get(id) as ReminderRow | undefined
     if (!existing) throw new Error('未找到该提醒事项')
 
-    const now = Date.now()
+    const now = Math.floor(nowMs)
+    const existingMode = inferReminderMode({
+      mode: existing.mode,
+      remindAt: existing.remind_at,
+      intervalMinutes: existing.interval_minutes
+    })
+
     const title = patch.title !== undefined ? patch.title.trim() || existing.title : existing.title
     const detail = patch.detail !== undefined ? patch.detail.trim() : existing.detail
     const noteId = patch.noteId !== undefined ? patch.noteId : existing.note_id
-    const remindAt = patch.remindAt !== undefined ? patch.remindAt : existing.remind_at
-    const repeatRule = patch.repeatRule !== undefined ? patch.repeatRule : existing.repeat_rule
     const priority = patch.priority !== undefined ? (patch.priority === 1 ? 1 : 0) : existing.priority
+
+    let nextMode: ReminderMode = patch.mode ?? existingMode
+    let remindAt: number | null =
+      patch.remindAt !== undefined ? patch.remindAt : existing.remind_at
+    let repeatRule: ReminderRepeatRule =
+      (patch.repeatRule !== undefined ? patch.repeatRule : (existing.repeat_rule as ReminderRepeatRule)) || 'none'
+    let intervalMinutes: number | null =
+      patch.intervalMinutes !== undefined ? patch.intervalMinutes : existing.interval_minutes
+    let intervalDays: IntervalDaysRule =
+      patch.intervalDays !== undefined
+        ? patch.intervalDays
+        : existing.interval_days === 'weekdays'
+          ? 'weekdays'
+          : 'daily'
+    let windowStartMin: number | null =
+      patch.windowStartMin !== undefined ? patch.windowStartMin : existing.window_start_min
+    let windowEndMin: number | null =
+      patch.windowEndMin !== undefined ? patch.windowEndMin : existing.window_end_min
+    let anchorAt: number | null =
+      patch.anchorAt !== undefined ? patch.anchorAt : existing.anchor_at
+    let isPaused: number =
+      patch.isPaused !== undefined ? (patch.isPaused ? 1 : 0) : existing.is_paused
+
+    // Mode-specific cleanup & schedule normalization
+    const scheduleFieldsTouched =
+      patch.mode !== undefined ||
+      patch.remindAt !== undefined ||
+      patch.repeatRule !== undefined ||
+      patch.intervalMinutes !== undefined ||
+      patch.intervalDays !== undefined ||
+      patch.windowStartMin !== undefined ||
+      patch.windowEndMin !== undefined ||
+      patch.anchorAt !== undefined ||
+      patch.isPaused !== undefined
+
+    if (nextMode === 'todo') {
+      remindAt = null
+      repeatRule = 'none'
+      intervalMinutes = null
+      windowStartMin = null
+      windowEndMin = null
+      anchorAt = null
+      isPaused = 0
+    } else if (nextMode === 'scheduled') {
+      if (remindAt === null) {
+        nextMode = 'todo'
+        repeatRule = 'none'
+      }
+      intervalMinutes = null
+      windowStartMin = null
+      windowEndMin = null
+      anchorAt = null
+      isPaused = 0
+    } else if (nextMode === 'interval') {
+      repeatRule = 'none'
+      const validInterval = clampIntervalMinutes(intervalMinutes)
+      if (!validInterval) throw new Error('间隔时间须为 1–1440 分钟的正整数')
+      intervalMinutes = validInterval
+      if (!isValidWindowBounds(windowStartMin, windowEndMin)) {
+        throw new Error('提醒时段无效，结束时间必须晚于开始时间')
+      }
+      const norm = normalizeWindowBounds(windowStartMin, windowEndMin)
+      windowStartMin = norm.windowStartMin
+      windowEndMin = norm.windowEndMin
+      const baseAnchor =
+        patch.anchorAt !== undefined && patch.anchorAt !== null
+          ? Math.floor(patch.anchorAt)
+          : patch.remindAt !== undefined && patch.remindAt !== null
+            ? Math.floor(patch.remindAt)
+            : anchorAt ?? remindAt ?? now + validInterval * 60_000
+      anchorAt = baseAnchor
+      if (scheduleFieldsTouched) {
+        const refStart =
+          patch.remindAt !== undefined && patch.remindAt !== null
+            ? Math.floor(patch.remindAt)
+            : Math.max(now, baseAnchor)
+        const nextValid = computeNextIntervalOccurrence(
+          {
+            intervalMinutes: validInterval,
+            daysRule: intervalDays,
+            windowStartMin,
+            windowEndMin,
+            anchorAt: baseAnchor
+          },
+          refStart,
+          { inclusive: true }
+        )
+        if (nextValid === null) {
+          throw new Error('当前间隔规则无法找到有效提醒时间，请调整时段或生效日期')
+        }
+        remindAt = nextValid
+      }
+    }
+
     const isDone = patch.isDone !== undefined ? (patch.isDone ? 1 : 0) : existing.is_done
     const doneAt =
       patch.isDone !== undefined ? (patch.isDone ? now : null) : existing.done_at
-    // If remindAt changed to a new time, reset notified_at so it fires again at the new schedule
     const notifiedAt =
-      patch.remindAt !== undefined && patch.remindAt !== existing.remind_at
+      scheduleFieldsTouched || (patch.remindAt !== undefined && patch.remindAt !== existing.remind_at)
         ? null
         : existing.notified_at
+    const snoozeUntil = scheduleFieldsTouched || isPaused === 1 || isDone === 1 ? null : existing.snooze_until
+    const snoozeForOccurrence = snoozeUntil === null ? null : existing.snooze_for_occurrence
+    const scheduleVersion =
+      (existing.schedule_version || 1) + (scheduleFieldsTouched ? 1 : 0)
 
     this.db
       .prepare(
         `UPDATE reminders
-         SET title = ?, detail = ?, note_id = ?, remind_at = ?, repeat_rule = ?,
+         SET title = ?, detail = ?, note_id = ?, mode = ?, remind_at = ?, repeat_rule = ?,
+             interval_minutes = ?, interval_days = ?, window_start_min = ?, window_end_min = ?, anchor_at = ?,
+             is_paused = ?, snooze_until = ?, snooze_for_occurrence = ?, schedule_version = ?,
              priority = ?, is_done = ?, done_at = ?, notified_at = ?,
              updated_at = ?, updated_by = ?
          WHERE id = ?`
@@ -3547,8 +3794,18 @@ flowchart LR
         title,
         detail,
         noteId,
+        nextMode,
         remindAt,
         repeatRule,
+        intervalMinutes,
+        intervalDays,
+        windowStartMin,
+        windowEndMin,
+        anchorAt,
+        isPaused,
+        snoozeUntil,
+        snoozeForOccurrence,
+        scheduleVersion,
         priority,
         isDone,
         doneAt,
@@ -3562,16 +3819,50 @@ flowchart LR
     return this.getReminder(id)!
   }
 
-  public toggleReminderDone(id: string, done?: boolean): ReminderItem {
+  public toggleReminderDone(id: string, done?: boolean, nowMs = Date.now()): ReminderItem {
     const existing = this.db
       .prepare(`SELECT * FROM reminders WHERE id = ? AND is_deleted = 0`)
       .get(id) as ReminderRow | undefined
     if (!existing) throw new Error('未找到该提醒事项')
 
-    const now = Date.now()
+    const now = Math.floor(nowMs)
     const nextDone = done !== undefined ? done : existing.is_done === 0
+    const mode = inferReminderMode({
+      mode: existing.mode,
+      remindAt: existing.remind_at,
+      intervalMinutes: existing.interval_minutes
+    })
 
-    // Recurring reminders with a schedule roll forward cleanly to their next due timestamp
+    // Interval reminders: checking off acknowledges the current occurrence and keeps future repeats running!
+    if (nextDone && mode === 'interval' && existing.interval_minutes) {
+      const anchor = existing.anchor_at ?? existing.remind_at ?? now
+      const nextRemindAt =
+        existing.remind_at !== null && existing.remind_at > now
+          ? existing.remind_at
+          : computeNextIntervalOccurrence(
+              {
+                intervalMinutes: existing.interval_minutes,
+                daysRule: existing.interval_days === 'weekdays' ? 'weekdays' : 'daily',
+                windowStartMin: existing.window_start_min,
+                windowEndMin: existing.window_end_min,
+                anchorAt: anchor
+              },
+              now,
+              { inclusive: false }
+            )
+      this.db
+        .prepare(
+          `UPDATE reminders
+           SET remind_at = ?, is_done = 0, done_at = ?, snooze_until = NULL, snooze_for_occurrence = NULL,
+               notified_at = NULL, updated_at = ?, updated_by = ?
+           WHERE id = ?`
+        )
+        .run(nextRemindAt, now, now, this.deviceName, id)
+      this.bumpDataVersion()
+      return this.getReminder(id)!
+    }
+
+    // Calendar recurring reminders roll forward cleanly to their next due timestamp
     if (
       nextDone &&
       existing.remind_at !== null &&
@@ -3595,20 +3886,165 @@ flowchart LR
     this.db
       .prepare(
         `UPDATE reminders
-         SET is_done = ?, done_at = ?, notified_at = CASE WHEN ? = 0 THEN NULL ELSE notified_at END,
+         SET is_done = ?, done_at = ?,
+             notified_at = CASE WHEN ? = 0 THEN NULL ELSE notified_at END,
+             snooze_until = CASE WHEN ? = 1 THEN NULL ELSE snooze_until END,
+             snooze_for_occurrence = CASE WHEN ? = 1 THEN NULL ELSE snooze_for_occurrence END,
              updated_at = ?, updated_by = ?
          WHERE id = ?`
       )
-      .run(nextDone ? 1 : 0, nextDone ? now : null, nextDone ? 1 : 0, now, this.deviceName, id)
+      .run(
+        nextDone ? 1 : 0,
+        nextDone ? now : null,
+        nextDone ? 1 : 0,
+        nextDone ? 1 : 0,
+        nextDone ? 1 : 0,
+        now,
+        this.deviceName,
+        id
+      )
 
     this.bumpDataVersion()
     return this.getReminder(id)!
   }
 
-  public snoozeReminder(id: string, minutes: number): ReminderItem {
+  /**
+   * Acknowledges an occurrence from a floating alert or system notification,
+   * rejecting stale clicks whose scheduleVersion or occurrenceAt no longer matches.
+   */
+  public completeReminderOccurrence(
+    id: string,
+    ctx?: ReminderActionContext,
+    nowMs = Date.now()
+  ): { applied: boolean; staleReason?: string; item: ReminderItem | null } {
+    const existing = this.getReminder(id)
+    if (!existing) return { applied: false, staleReason: '该提醒已删除或不存在', item: null }
+    if (ctx?.scheduleVersion !== undefined && existing.scheduleVersion !== ctx.scheduleVersion) {
+      return { applied: false, staleReason: '提醒计划已被修改，本次旧通知操作已忽略', item: existing }
+    }
+    if (
+      existing.mode === 'interval' &&
+      ctx?.occurrenceAt !== undefined &&
+      existing.lastFiredOccurrence !== null &&
+      ctx.occurrenceAt < existing.lastFiredOccurrence
+    ) {
+      return { applied: false, staleReason: '该通知已过期，已进入新一轮提醒周期', item: existing }
+    }
+    const updated = this.toggleReminderDone(id, true, nowMs)
+    return { applied: true, item: updated }
+  }
+
+  public setReminderPaused(id: string, paused: boolean, nowMs = Date.now()): ReminderItem {
+    const existing = this.getReminder(id)
+    if (!existing) throw new Error('未找到该提醒事项')
+    if (existing.mode !== 'interval') {
+      throw new Error('仅间隔提醒支持暂停与恢复')
+    }
+    const now = Math.floor(nowMs)
+    if (paused) {
+      return this.updateReminder(id, { isPaused: true }, now)
+    }
+    const anchor = existing.anchorAt ?? existing.remindAt ?? now
+    const nextAt = existing.intervalMinutes
+      ? computeNextIntervalOccurrence(
+          {
+            intervalMinutes: existing.intervalMinutes,
+            daysRule: existing.intervalDays,
+            windowStartMin: existing.windowStartMin,
+            windowEndMin: existing.windowEndMin,
+            anchorAt: anchor
+          },
+          now,
+          { inclusive: false }
+        )
+      : null
+    if (nextAt === null) {
+      throw new Error('无法计算下次有效提醒时间，请检查间隔与提醒时段设置')
+    }
+    return this.updateReminder(id, { isPaused: false, remindAt: nextAt, anchorAt: anchor }, now)
+  }
+
+  public stopIntervalReminder(id: string, nowMs = Date.now()): ReminderItem {
+    const existing = this.getReminder(id)
+    if (!existing) throw new Error('未找到该提醒事项')
+    const now = Math.floor(nowMs)
+    this.db
+      .prepare(
+        `UPDATE reminders
+         SET is_done = 1, done_at = ?, is_paused = 0, snooze_until = NULL, snooze_for_occurrence = NULL,
+             schedule_version = schedule_version + 1, updated_at = ?, updated_by = ?
+         WHERE id = ?`
+      )
+      .run(now, now, this.deviceName, id)
+    this.bumpDataVersion()
+    return this.getReminder(id)!
+  }
+
+  public snoozeReminderWithResult(
+    id: string,
+    minutes: number,
+    ctx?: ReminderActionContext,
+    nowMs = Date.now()
+  ): ReminderSnoozeResult {
+    const existing = this.getReminder(id)
+    if (!existing) throw new Error('未找到该提醒事项')
+    if (ctx?.scheduleVersion !== undefined && existing.scheduleVersion !== ctx.scheduleVersion) {
+      return {
+        item: existing,
+        mergedIntoNext: true,
+        effectiveAt: existing.remindAt,
+        message: '提醒计划已更新，本次旧通知延后已忽略'
+      }
+    }
+    if (
+      existing.mode === 'interval' &&
+      ctx?.occurrenceAt !== undefined &&
+      existing.lastFiredOccurrence !== null &&
+      ctx.occurrenceAt < existing.lastFiredOccurrence
+    ) {
+      return {
+        item: existing,
+        mergedIntoNext: true,
+        effectiveAt: existing.remindAt,
+        message: '该通知已过期，请直接关注新一轮提醒'
+      }
+    }
+
+    const now = Math.floor(nowMs)
+    if (existing.mode === 'interval') {
+      const target = computeIntervalSnoozeTarget(existing, minutes, now)
+      this.db
+        .prepare(
+          `UPDATE reminders
+           SET snooze_until = ?, snooze_for_occurrence = ?, is_done = 0, is_paused = 0
+           WHERE id = ?`
+        )
+        .run(
+          target.snoozeUntil,
+          target.snoozeUntil !== null ? (ctx?.occurrenceAt ?? existing.lastFiredOccurrence ?? now) : null,
+          id
+        )
+      return {
+        item: this.getReminder(id)!,
+        mergedIntoNext: target.mergedIntoNext,
+        effectiveAt: target.effectiveAt,
+        message: target.message
+      }
+    }
+
     const mins = Math.max(1, Math.min(60 * 24 * 30, Math.round(minutes)))
-    const nextAt = Date.now() + mins * 60_000
-    return this.updateReminder(id, { remindAt: nextAt, isDone: false })
+    const nextAt = now + mins * 60_000
+    const updated = this.updateReminder(id, { remindAt: nextAt, isDone: false }, now)
+    return {
+      item: updated,
+      mergedIntoNext: false,
+      effectiveAt: nextAt,
+      message: `将在 ${mins} 分钟后提醒`
+    }
+  }
+
+  public snoozeReminder(id: string, minutes: number, nowMs = Date.now()): ReminderItem {
+    return this.snoozeReminderWithResult(id, minutes, undefined, nowMs).item
   }
 
   public deleteReminder(id: string): boolean {
@@ -3634,38 +4070,145 @@ flowchart LR
   public getNextDueReminderAt(): number | null {
     const row = this.db
       .prepare(
-        `SELECT MIN(remind_at) AS next_at
-         FROM reminders
-         WHERE is_deleted = 0 AND is_done = 0 AND remind_at IS NOT NULL AND notified_at IS NULL`
+        `SELECT MIN(trigger_at) AS next_at FROM (
+           SELECT remind_at AS trigger_at
+           FROM reminders
+           WHERE is_deleted = 0 AND is_done = 0 AND is_paused = 0 AND remind_at IS NOT NULL
+             AND (mode = 'interval' OR notified_at IS NULL)
+           UNION ALL
+           SELECT snooze_until AS trigger_at
+           FROM reminders
+           WHERE is_deleted = 0 AND is_done = 0 AND is_paused = 0 AND snooze_until IS NOT NULL
+         )`
       )
       .get() as { next_at: number | null } | undefined
     return row?.next_at ?? null
   }
 
   public claimDueReminders(nowMs: number): ReminderItem[] {
-    const rows = this.db
+    const now = Math.floor(nowMs)
+
+    // 1. Standard non-interval scheduled reminders (unchanged semantics)
+    const standardRows = this.db
       .prepare(
         `SELECT * FROM reminders
-         WHERE is_deleted = 0 AND is_done = 0 AND remind_at IS NOT NULL
+         WHERE is_deleted = 0 AND is_done = 0 AND is_paused = 0
+           AND mode != 'interval' AND remind_at IS NOT NULL
            AND remind_at <= ? AND notified_at IS NULL
          ORDER BY remind_at ASC
          LIMIT 20`
       )
-      .all(nowMs) as ReminderRow[]
+      .all(now) as ReminderRow[]
 
-    if (rows.length === 0) return []
+    // 2. Active interval reminders with due regular slot OR due one-off snooze
+    const intervalRows = this.db
+      .prepare(
+        `SELECT * FROM reminders
+         WHERE is_deleted = 0 AND is_done = 0 AND is_paused = 0
+           AND mode = 'interval' AND interval_minutes IS NOT NULL
+           AND (
+             (snooze_until IS NOT NULL AND snooze_until <= ?)
+             OR (remind_at IS NOT NULL AND remind_at <= ?)
+           )
+         ORDER BY COALESCE(MIN(snooze_until, remind_at), snooze_until, remind_at) ASC
+         LIMIT 20`
+      )
+      .all(now, now) as ReminderRow[]
+
+    if (standardRows.length === 0 && intervalRows.length === 0) return []
+
+    const firedSnapshots: ReminderItem[] = []
 
     const tx = this.db.transaction(() => {
-      const stmt = this.db.prepare(
-        `UPDATE reminders SET notified_at = ?, updated_at = ? WHERE id = ?`
-      )
-      for (const r of rows) {
-        stmt.run(nowMs, nowMs, r.id)
+      if (standardRows.length > 0) {
+        const stmtStd = this.db.prepare(
+          `UPDATE reminders SET notified_at = ?, updated_at = ? WHERE id = ?`
+        )
+        for (const r of standardRows) {
+          stmtStd.run(now, now, r.id)
+          firedSnapshots.push(this.mapReminderRow({ ...r, notified_at: now, updated_at: now }))
+        }
+      }
+
+      if (intervalRows.length > 0) {
+        // Notice: delivery advancement does NOT overwrite updated_at or schedule_version,
+        // so local timer ticks never clobber another device's concurrent plan edits during Git sync!
+        const stmtAdvance = this.db.prepare(
+          `UPDATE reminders
+           SET remind_at = ?, snooze_until = ?, snooze_for_occurrence = ?,
+               notified_at = ?, last_fired_occurrence = ?
+           WHERE id = ?`
+        )
+
+        for (const r of intervalRows) {
+          const intervalMinutes = r.interval_minutes!
+          const intervalDays: IntervalDaysRule = r.interval_days === 'weekdays' ? 'weekdays' : 'daily'
+          const anchorAt = r.anchor_at ?? r.remind_at ?? now
+          const snoozeDue = r.snooze_until !== null && r.snooze_until <= now
+          const regularDue = r.remind_at !== null && r.remind_at <= now
+
+          let nextRemindAt = r.remind_at
+          let nextSnoozeUntil = r.snooze_until
+          let nextSnoozeFor = r.snooze_for_occurrence
+          let nextLastFired = r.last_fired_occurrence
+          let firedOccurrence: number | null = null
+
+          if (regularDue && r.remind_at !== null) {
+            const evalRes = evaluateIntervalDueState(
+              {
+                intervalMinutes,
+                daysRule: intervalDays,
+                windowStartMin: r.window_start_min,
+                windowEndMin: r.window_end_min,
+                anchorAt
+              },
+              r.remind_at,
+              now
+            )
+            nextRemindAt = evalRes.nextRemindAt
+            if (evalRes.fireOccurrence !== null && evalRes.fireOccurrence !== r.last_fired_occurrence) {
+              firedOccurrence = evalRes.fireOccurrence
+              nextLastFired = evalRes.fireOccurrence
+            }
+            // If a regular slot fired, discard any stale snooze from an earlier occurrence
+            if (snoozeDue) {
+              nextSnoozeUntil = null
+              nextSnoozeFor = null
+            }
+          } else if (snoozeDue && r.snooze_until !== null) {
+            // One-off snooze fires WITHOUT altering remind_at or anchor_at!
+            firedOccurrence = r.snooze_for_occurrence ?? r.snooze_until
+            nextSnoozeUntil = null
+            nextSnoozeFor = null
+          }
+
+          stmtAdvance.run(
+            nextRemindAt,
+            nextSnoozeUntil,
+            nextSnoozeFor,
+            firedOccurrence !== null ? now : r.notified_at,
+            nextLastFired,
+            r.id
+          )
+
+          if (firedOccurrence !== null) {
+            firedSnapshots.push(
+              this.mapReminderRow({
+                ...r,
+                remind_at: firedOccurrence,
+                notified_at: now,
+                last_fired_occurrence: nextLastFired,
+                snooze_until: nextSnoozeUntil,
+                snooze_for_occurrence: nextSnoozeFor
+              })
+            )
+          }
+        }
       }
     })
-    tx()
 
-    return rows.map((r) => this.mapReminderRow({ ...r, notified_at: nowMs, updated_at: nowMs }))
+    tx()
+    return firedSnapshots
   }
 
   public getReminderBadgeCounts(nowMs = Date.now()): {
@@ -3680,7 +4223,7 @@ flowchart LR
     const row = this.prep(
         `SELECT
            SUM(CASE WHEN is_done = 0 THEN 1 ELSE 0 END) AS pending_count,
-           SUM(CASE WHEN is_done = 0 AND remind_at IS NOT NULL AND remind_at <= ? THEN 1 ELSE 0 END) AS due_count,
+           SUM(CASE WHEN is_done = 0 AND is_paused = 0 AND remind_at IS NOT NULL AND remind_at <= ? THEN 1 ELSE 0 END) AS due_count,
            SUM(CASE WHEN done_at IS NOT NULL AND done_at >= ? AND done_at < ? THEN 1 ELSE 0 END) AS done_today
          FROM reminders
          WHERE is_deleted = 0`
@@ -4228,8 +4771,19 @@ interface ReminderRow {
   title: string
   detail: string
   note_id: string | null
+  mode: string
   remind_at: number | null
   repeat_rule: string
+  interval_minutes: number | null
+  interval_days: string
+  window_start_min: number | null
+  window_end_min: number | null
+  anchor_at: number | null
+  is_paused: number
+  snooze_until: number | null
+  snooze_for_occurrence: number | null
+  schedule_version: number
+  last_fired_occurrence: number | null
   priority: number
   is_done: number
   done_at: number | null

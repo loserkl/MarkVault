@@ -47,7 +47,8 @@ import {
   Kbd,
   SegmentedControl,
   Sheet,
-  Switch
+  Switch,
+  useConfirm
 } from '../ui'
 import { formatBytes, formatDateTime, formatRelativeTime } from '../utils/format'
 import { MemoryMonitorCard } from './MemoryMonitorCard'
@@ -117,6 +118,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
   onStatsRefresh,
   onToast
 }) => {
+  const confirm = useConfirm()
   const [tab, setTab] = useState<VisualManagementTab>(initialTab)
 
   // Tab 2: Storage & Health
@@ -313,13 +315,25 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
   }
 
   const handleCleanupOrphans = async () => {
+    if (!vaultStats || vaultStats.orphanAttachmentCount === 0) {
+      onToast('当前没有需要清理的未引用图片', 'info')
+      return
+    }
+    const ok = await confirm({
+      title: `清理 ${vaultStats.orphanAttachmentCount} 张未引用图片？`,
+      message: `将永久删除当前笔记库 assets/ 中未被任何笔记引用的 ${vaultStats.orphanAttachmentCount} 个图片文件（预计释放 ${formatBytes(vaultStats.orphanAttachmentBytes)}）。正文仍引用的图片不受影响。`,
+      confirmText: '确认清理',
+      cancelText: '取消',
+      destructive: true
+    })
+    if (!ok) return
     setStorageBusy(true)
     try {
       const res = await window.api.cleanupOrphanAttachments()
       onToast(
         res.removedFiles > 0
-          ? `已清理 ${res.removedFiles} 个孤儿附件，释放 ${formatBytes(res.freedBytes)}`
-          : '当前没有需要清理的孤儿附件',
+          ? `已清理 ${res.removedFiles} 张未引用图片，释放 ${formatBytes(res.freedBytes)}`
+          : '当前没有需要清理的未引用图片',
         'success'
       )
       await loadStorageData()
@@ -346,6 +360,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       title: task.text.slice(0, 80),
       detail: `来自笔记《${task.noteTitle}》`,
       noteId: task.noteId,
+      mode: 'scheduled',
       remindAt: Date.now() + 30 * 60_000,
       repeatRule: 'none',
       priority: 0

@@ -102,12 +102,12 @@ export const PAGE_GUIDES = {
     ['定位笔记', '添加标签后，点击列表里的标签可查看对应笔记。每行右侧可以重命名或删除。', ['[data-guide-target="tag-row"]', '[data-guide-target="tags-list"]']],
     ['整理闲置标签', '未使用的标签会单独列出，可以逐个删除或批量清理。', ['[data-guide-target="unused-tags"]', '[data-guide-target="tags-list"]']]),
   reminders: guide('reminders', '日常待办与定时提醒',
-    ['快速记录', '添加待办，填写标题与提醒时间，也可以直接新建今日笔记。', '[placeholder*="添加待办"]'],
-    ['重复与延期', '给提醒设置重复规则，到期后可完成或延后。', ['[aria-label="编辑提醒"]', '[data-guide-target="new-reminder"]']],
+    ['快速记录', '添加待办，支持「明早9点 开会」「每隔45分钟 喝水」等自然语言输入。', '[placeholder*="添加待办"]'],
+    ['定时与间隔', '支持仅待办、定时提醒和间隔提醒，到期可完成、稍后或暂停。', ['[aria-label="编辑提醒"]', '[data-guide-target="new-reminder"]']],
     ['追踪状态', '在待办与已完成列表切换，编辑提醒或打开关联笔记。', '[role="tablist"]']),
   reminderEditor: guide('reminder.editor', '提醒设置',
-    ['内容与时间', '填写事项标题、备注。选择快捷时间或指定日期时间。', '[aria-label="提醒标题"]'],
-    ['计划与保存', '按需选择重复规则，保存后可在提醒列表中查看或修改。', '.mv-dialog-footer']),
+    ['内容与模式', '填写事项标题，按需切换「仅待办」「定时提醒」或「间隔提醒」。', '[aria-label="提醒标题"]'],
+    ['时间与保存', '选择日期时间或间隔时段，预览后续触发时间后一次保存。', '.mv-dialog-footer']),
   history: guide('history', '历史版本',
     ['浏览版本', '从左侧选择快照，查看历史正文及与当前笔记的差异。', '[data-guide-target="history-list"]'],
     ['恢复内容', '确认要恢复的版本后使用恢复操作，原有记录仍可通过历史版本查找。', ['[data-guide-target="history-controls"]', '[data-guide-target="history-list"]']]),
@@ -144,8 +144,9 @@ export const SETTINGS_GUIDES = {
     ['控制同步', '配置自动同步与轮询周期，也可以手动执行同步。', '[data-guide-section="自动同步"]'],
     ['排查同步', '查看最近状态和日志。出现冲突时在侧栏打开冲突副本。', '[data-guide-section="同步状态"]']),
   notifications: guide('settings.notifications', '提醒与通知',
-    ['通知方式', '设置系统通知、顶部横幅和提示音。', '[data-guide-section="提醒与通知"]'],
-    ['检查提醒', '测试通知是否正常显示。到期任务可通过日常待办和桌面小工具管理。', '[data-guide-target="test-notification"]']),
+    ['通知方式', '统一设置系统通知、桌面悬浮提醒和提示音，与桌面小工具实时同步。', '[data-guide-section="通知方式"]'],
+    ['新建默认值', '设置新建间隔提醒的默认间隔、稍后时长与生效时段，不影响已有提醒。', '[data-guide-section="新建提醒的默认值"]'],
+    ['测试与权限', '发送测试通知请求或前往系统通知设置检查权限。', '[data-guide-target="test-notification"]']),
   shortcuts: guide('settings.shortcuts', '快捷键设置',
     ['查看绑定', '按功能查看应用内及全局快捷键，留意全局注册状态。', ['[data-guide-target="global-shortcuts"]', '[data-guide-target="local-shortcuts"]']],
     ['重新设置', '录制新的全局快捷键，或重置为默认设置。', '[data-guide-target="global-shortcuts"]']),
@@ -157,9 +158,10 @@ export const SETTINGS_GUIDES = {
     ['工具与统计', '打开截图、桌面小工具、待办或写作统计。', '[data-guide-section="工具与统计"]'],
     ['模板与导入', '使用笔记模板，或导入文件、文件夹和 ZIP。SQL 文件会保存为代码块。', '[data-guide-section="模板与导入"]'],
     ['使用指南', '查看操作说明和快捷键。', '[data-guide-section="帮助"]']),
-  about: guide('settings.about', '关于 MarkVault',
-    ['软件信息', '查看当前版本、平台、作者与使用的技术。', '[data-guide-section="关于 MarkVault"]'],
-    ['功能入口', '查看开源项目与其他功能的说明。', '[data-guide-section="其他功能"]'])
+  about: guide('settings.about', '关于与隐私',
+    ['软件信息', '查看当前版本、平台、作者与当前仓库路径。', '[data-guide-section="关于 MarkVault"]'],
+    ['一键更新', '检查签名热更新、一键重启生效或随时回退至内置版本。', '[data-guide-section="软件更新"]'],
+    ['隐私与断网', '开启严格离线模式拦截一切外网请求，或实时核验本次会话的外网审计日志。', '[data-guide-section="隐私与网络透明"]'])
 }
 
 export const INSIGHTS_GUIDES = {
@@ -188,8 +190,8 @@ export const MANAGEMENT_GUIDES = {
 
 export const WIDGET_GUIDES = {
   reminderEditor: guide('widget.reminder', '小工具提醒设置',
-    ['填写事项', '输入标题、备注，选择快捷提醒时间或自定义日期。', '[placeholder*="待办标题"]'],
-    ['重复提醒', '按需要选择重复周期，保存后在桌面待办中查看。', ['[aria-label="自定义提醒时间"]', '[data-guide-target="widget-reminder-repeat"]']]),
+    ['填写事项', '输入标题，按需选择「仅待办」「定时提醒」或「间隔提醒」。', '[aria-label="提醒标题"]'],
+    ['时间与规则', '支持直接输入 930 / 1430 或自然语言，设置完毕后一次保存。', ['[role="tablist"]', '.mv-dialog-footer']]),
   tasks: guide('widget.tasks', '桌面待办',
     ['快速添加', '输入事项并选定提醒时间。待办按到期时间分组。', ['[aria-label="快速添加待办"]', '[aria-label="小工具页签"]']],
     ['完成或延期', '勾选事项完成，也可编辑、延期或删除。', ['[aria-label="完成待办"]', '[aria-label="小工具页签"]']],

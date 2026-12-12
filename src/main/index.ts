@@ -58,8 +58,11 @@ import type {
   PluginMove,
   PublishTheme,
   RecoveryDraftEntry,
+  ReminderActionContext,
   ReminderCreateInput,
   ReminderItem,
+  ReminderListOptions,
+  ReminderSnoozeResult,
   ReminderUpdatePatch,
   RendererFlushResult,
   SyncFlushAckPayload,
@@ -2070,8 +2073,8 @@ function openOrUpdateFloatingAlertWindow(): void {
   }
 
   const isMac = process.platform === 'darwin'
-  const width = 368
-  const height = 148
+  const width = 376
+  const height = 172
   const cursorDisplay =
     screen.getDisplayNearestPoint(screen.getCursorScreenPoint()) || screen.getPrimaryDisplay()
   const wa = cursorDisplay.workArea
@@ -2623,19 +2626,45 @@ function notifyRemindersMutated(notifySync = true): void {
   sendToAllWindows('reminders:changed')
 }
 
+function dismissQueuedReminderAlerts(reminderId?: string): void {
+  const before = floatingAlertQueue.length
+  floatingAlertQueue = reminderId
+    ? floatingAlertQueue.filter((a) => a.reminderId !== reminderId)
+    : floatingAlertQueue.filter((a) => a.kind !== 'reminder')
+  if (floatingAlertQueue.length !== before) {
+    if (floatingAlertQueue.length === 0) {
+      closeFloatingAlertWindow()
+    } else if (alertWindow && !alertWindow.isDestroyed()) {
+      alertWindow.webContents.send('alerts:changed', floatingAlertQueue)
+    }
+  }
+}
+
 function fireDueReminderNotifications(items: ReminderItem[]): void {
+  const prefs = configStore.getNotificationPreferences()
+  const currentVaultPath = activeDb?.paths.root ?? null
   for (const item of items) {
-    const body = item.detail ? `${item.title}\n${item.detail}` : item.title
+    const persisted = activeDb && !activeDb.isClosed() ? activeDb.getReminder(item.id) : null
     const timeLabel = item.remindAt ? formatReminderClock(item.remindAt) : formatTimeNowHm()
+    const body =
+      item.mode === 'interval'
+        ? item.detail || '本次完成后，后续提醒继续。'
+        : item.detail || '定时提醒已到期'
     deliverNotification(
       {
         id: `rem-${item.id}-${item.remindAt ?? Date.now()}`,
         kind: 'reminder',
-        title: 'MarkVault 定时提醒',
+        title: item.title,
         body,
         timeLabel,
         reminderId: item.id,
-        noteId: item.noteId
+        noteId: item.noteId,
+        reminderMode: item.mode,
+        occurrenceAt: item.lastFiredOccurrence ?? item.remindAt,
+        scheduleVersion: item.scheduleVersion,
+        vaultPath: currentVaultPath,
+        defaultSnoozeMinutes: prefs.defaultSnoozeMinutes ?? 5,
+        nextRemindAt: persisted?.remindAt ?? null
       },
       () => {
         if (item.noteId) {
@@ -3372,6 +3401,7 @@ async function closeActiveVaultAsync(): Promise<void> {
   activeReminderScheduler = null
   activeSync = null
   activeDb = null
+  dismissQueuedReminderAlerts()
   pluginWriteback.clearVaultContext()
   if (prevDb) broadcastPluginNoteAvailability()
   refreshSyncNetworkWatcher()
@@ -5008,7 +5038,7 @@ function registerIpcHandlers(): void {
     return runDbWrite(() => write(requireSameDb(db)))
   }
 
-  handle('reminders:list', (_e, options?: { includeDone?: boolean }) => {
+  handle('reminders:list', (_e, options?: ReminderListOptions) => {
     if (!activeDb) return []
     return activeDb.listReminders(options)
   })
@@ -5024,26 +5054,75 @@ function registerIpcHandlers(): void {
 
   handle('reminders:update', async (_e, id: string, patch: ReminderUpdatePatch, vaultPath?: string) => {
     const item = await writeReminderOrDaily(vaultPath, (db) => db.updateReminder(id, patch))
+    dismissQueuedReminderAlerts(id)
     notifyRemindersMutated(true)
     return item
   })
 
   handle('reminders:toggle-done', async (_e, id: string, done?: boolean, vaultPath?: string) => {
     const item = await writeReminderOrDaily(vaultPath, (db) => db.toggleReminderDone(id, done))
+    dismissQueuedReminderAlerts(id)
     notifyRemindersMutated(true)
     return item
   })
 
+  handle('reminders:complete-occurrence', async (_e, id: string, ctx?: ReminderActionContext) => {
+    const res = await writeReminderOrDaily(ctx?.vaultPath, (db) =>
+      db.completeReminderOccurrence(id, ctx)
+    )
+    if (res.applied) {
+      dismissQueuedReminderAlerts(id)
+      notifyRemindersMutated(true)
+    }
+    return res
+  })
+
   handle('reminders:snooze', async (_e, id: string, minutes: number, vaultPath?: string) => {
     const item = await writeReminderOrDaily(vaultPath, (db) => db.snoozeReminder(id, minutes))
+    dismissQueuedReminderAlerts(id)
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle(
+    'reminders:snooze-ex',
+    async (_e, id: string, minutes: number, ctx?: ReminderActionContext): Promise<ReminderSnoozeResult> => {
+      const res = await writeReminderOrDaily(ctx?.vaultPath, (db) =>
+        db.snoozeReminderWithResult(id, minutes, ctx)
+      )
+      dismissQueuedReminderAlerts(id)
+      notifyRemindersMutated(true)
+      return res
+    }
+  )
+
+  handle('reminders:set-paused', async (_e, id: string, paused: boolean, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.setReminderPaused(id, paused))
+    dismissQueuedReminderAlerts(id)
+    notifyRemindersMutated(true)
+    return item
+  })
+
+  handle('reminders:stop-interval', async (_e, id: string, vaultPath?: string) => {
+    const item = await writeReminderOrDaily(vaultPath, (db) => db.stopIntervalReminder(id))
+    dismissQueuedReminderAlerts(id)
     notifyRemindersMutated(true)
     return item
   })
 
   handle('reminders:delete', async (_e, id: string, vaultPath?: string) => {
     const ok = await writeReminderOrDaily(vaultPath, (db) => db.deleteReminder(id))
-    if (ok) notifyRemindersMutated(true)
+    if (ok) {
+      dismissQueuedReminderAlerts(id)
+      notifyRemindersMutated(true)
+    }
     return ok
+  })
+
+  handle('app:open-settings', (_e, tab?: string) => {
+    ensureMainWindow(true)
+    sendToRenderer('app:open-settings', typeof tab === 'string' ? tab : 'notifications')
+    return true
   })
 
   handle('reminders:restore', async (_e, id: string, vaultPath?: string) => {

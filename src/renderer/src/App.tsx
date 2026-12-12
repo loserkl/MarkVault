@@ -333,7 +333,17 @@ export default function App() {
     }
 
     void window.api.getUpdateStatus().then(notifyIfUpdateAvailable).catch(() => undefined)
-    return window.api.onUpdateStatusChanged(notifyIfUpdateAvailable)
+    const unsubUpdate = window.api.onUpdateStatusChanged(notifyIfUpdateAvailable)
+    const unsubOpenSettings = window.api.onOpenSettings((tab) => {
+      const validTabs: SettingsTab[] = [
+        'general', 'appearance', 'editor', 'ai', 'sync', 'notifications', 'shortcuts', 'storage', 'tools', 'about'
+      ]
+      openSettings(validTabs.includes(tab as SettingsTab) ? (tab as SettingsTab) : 'notifications')
+    })
+    return () => {
+      unsubUpdate()
+      unsubOpenSettings()
+    }
   }, [openSettings, toast])
   const handleOpenSettings = useCallback(() => openSettings('general'), [openSettings])
 

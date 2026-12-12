@@ -104,6 +104,7 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       title: task.text.slice(0, 80),
       detail: `来自笔记《${task.noteTitle}》`,
       noteId: task.noteId,
+      mode: 'scheduled',
       remindAt,
       repeatRule: 'none',
       priority: 0

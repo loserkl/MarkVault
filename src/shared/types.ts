@@ -341,15 +341,44 @@ export interface HealthCheckReport {
   backupCount: number
 }
 
+export type ReminderMode = 'todo' | 'scheduled' | 'interval'
 export type ReminderRepeatRule = 'none' | 'daily' | 'weekdays' | 'weekly'
+export type IntervalDaysRule = 'daily' | 'weekdays'
+
+export interface IntervalScheduleConfig {
+  intervalMinutes: number
+  daysRule: IntervalDaysRule
+  windowStartMin: number | null
+  windowEndMin: number | null
+  anchorAt: number
+}
+
+export interface ReminderListOptions {
+  includeDone?: boolean
+  scheduledOnly?: boolean
+  dueBefore?: number
+  excludePaused?: boolean
+  limit?: number
+}
 
 export interface ReminderItem {
   id: string
   title: string
   detail: string
   noteId: string | null
+  mode: ReminderMode
   remindAt: number | null
   repeatRule: ReminderRepeatRule
+  intervalMinutes: number | null
+  intervalDays: IntervalDaysRule
+  windowStartMin: number | null
+  windowEndMin: number | null
+  anchorAt: number | null
+  isPaused: boolean
+  snoozeUntil: number | null
+  snoozeForOccurrence: number | null
+  scheduleVersion: number
+  lastFiredOccurrence: number | null
   priority: 0 | 1
   isDone: boolean
   doneAt: number | null
@@ -363,8 +392,14 @@ export interface ReminderCreateInput {
   title: string
   detail?: string
   noteId?: string | null
+  mode?: ReminderMode
   remindAt?: number | null
   repeatRule?: ReminderRepeatRule
+  intervalMinutes?: number | null
+  intervalDays?: IntervalDaysRule
+  windowStartMin?: number | null
+  windowEndMin?: number | null
+  anchorAt?: number | null
   priority?: 0 | 1
 }
 
@@ -372,10 +407,30 @@ export interface ReminderUpdatePatch {
   title?: string
   detail?: string
   noteId?: string | null
+  mode?: ReminderMode
   remindAt?: number | null
   repeatRule?: ReminderRepeatRule
+  intervalMinutes?: number | null
+  intervalDays?: IntervalDaysRule
+  windowStartMin?: number | null
+  windowEndMin?: number | null
+  anchorAt?: number | null
+  isPaused?: boolean
   priority?: 0 | 1
   isDone?: boolean
+}
+
+export interface ReminderActionContext {
+  vaultPath?: string
+  scheduleVersion?: number
+  occurrenceAt?: number
+}
+
+export interface ReminderSnoozeResult {
+  item: ReminderItem
+  mergedIntoNext: boolean
+  effectiveAt: number | null
+  message: string
 }
 
 export interface DailyMemoEntry {
@@ -417,6 +472,11 @@ export interface NotificationPreferences {
   systemNotification: boolean
   floatingPopup: boolean
   soundEnabled: boolean
+  defaultIntervalMinutes?: number
+  defaultIntervalDays?: IntervalDaysRule
+  defaultIntervalWindowStart?: number | null
+  defaultIntervalWindowEnd?: number | null
+  defaultSnoozeMinutes?: number
 }
 
 export interface FloatingAlertPayload {
@@ -427,6 +487,12 @@ export interface FloatingAlertPayload {
   timeLabel?: string
   reminderId?: string | null
   noteId?: string | null
+  reminderMode?: ReminderMode
+  occurrenceAt?: number | null
+  scheduleVersion?: number
+  vaultPath?: string | null
+  defaultSnoozeMinutes?: number
+  nextRemindAt?: number | null
 }
 
 export type FocusTimerKind = 'focus' | 'break'

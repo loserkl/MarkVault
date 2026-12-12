@@ -313,7 +313,11 @@ export const GlobalShortcutsPanel: React.FC<GlobalShortcutsPanelProps> = ({
 
   return (
     <section className="mb-5 space-y-3">
-      <div data-guide-target="global-shortcuts" className="flex flex-wrap items-center justify-between gap-2">
+      <div
+        data-guide-target="global-shortcuts"
+        data-guide-section="全局快捷键"
+        className="flex flex-wrap items-center justify-between gap-2"
+      >
         <div className="flex items-center gap-2">
           <Globe size={15} strokeWidth={1.75} className="text-accent" />
           <div>

@@ -19,6 +19,7 @@ export class ReminderScheduler {
   private readonly db: ReminderSchedulerDb
   private readonly onDue: (items: ReminderItem[]) => void
   private readonly isWriteLocked?: () => boolean
+  private readonly nowFn: () => number
   private timer: ReturnType<typeof setTimeout> | null = null
   private stopped = false
 
@@ -26,10 +27,12 @@ export class ReminderScheduler {
     db: ReminderSchedulerDb
     onDue: (items: ReminderItem[]) => void
     isWriteLocked?: () => boolean
+    nowFn?: () => number
   }) {
     this.db = params.db
     this.onDue = params.onDue
     this.isWriteLocked = params.isWriteLocked
+    this.nowFn = params.nowFn ?? (() => Date.now())
   }
 
   public start(): void {
@@ -65,7 +68,7 @@ export class ReminderScheduler {
     }
     if (nextAt === null) return
 
-    const delay = nextAt - Date.now()
+    const delay = nextAt - this.nowFn()
     if (delay <= 0) {
       // Fire synchronously on next microtask/turn so startup stays non-blocking
       this.timer = setTimeout(() => {
@@ -97,7 +100,7 @@ export class ReminderScheduler {
     }
     let due: ReminderItem[] = []
     try {
-      due = this.db.claimDueReminders(Date.now())
+      due = this.db.claimDueReminders(this.nowFn())
     } catch {
       return []
     }

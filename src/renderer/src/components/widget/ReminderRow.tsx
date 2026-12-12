@@ -1,7 +1,8 @@
-// 单条待办的完成、编辑和跳转操作由列表传入。
+// 单条待办与间隔提醒行：共享规则文案，支持本次完成、暂停恢复、稍后提醒与跳转关联笔记。
 import React from 'react'
-import { Pencil, Trash2, Link2, Repeat, Flag } from 'lucide-react'
+import { Pencil, Trash2, Link2, Repeat, Flag, Pause, Play } from 'lucide-react'
 import type { ReminderItem } from '@shared/types'
+import { formatReminderRuleBadge } from '@shared/reminderSchedule'
 import { Button, Checkbox, Icon, IconButton } from '../../ui'
 import { formatFriendlyRemindTime } from '../SmartTimePicker'
 
@@ -10,6 +11,7 @@ interface ReminderRowProps {
   now: number
   busy?: boolean
   onToggle: (item: ReminderItem) => void
+  onTogglePause?: (item: ReminderItem) => void
   onEdit: (item: ReminderItem) => void
   onDelete: (item: ReminderItem) => void
   onSnooze: (item: ReminderItem, minutes: number) => void
@@ -20,23 +22,41 @@ export const ReminderRow = React.memo(function ReminderRow({
   now,
   busy,
   onToggle,
+  onTogglePause,
   onEdit,
   onDelete,
   onSnooze,
   onOpenNote
 }: ReminderRowProps) {
-  const overdue = !item.isDone && item.remindAt !== null && item.remindAt <= now
+  const isInterval = item.mode === 'interval'
+  const effectiveNext = item.snoozeUntil ?? item.remindAt
+  const overdue = !item.isDone && !item.isPaused && effectiveNext !== null && effectiveNext <= now
   const soon =
-    !item.isDone && item.remindAt !== null && item.remindAt > now && item.remindAt - now <= 5 * 60_000
+    !item.isDone &&
+    !item.isPaused &&
+    effectiveNext !== null &&
+    effectiveNext > now &&
+    effectiveNext - now <= 5 * 60_000
+  const showRuleBadge = isInterval || item.repeatRule !== 'none'
+  const ruleBadge = showRuleBadge ? formatReminderRuleBadge(item) : ''
+
   return (
     <div
       className={`group mv-widget-reminder flex min-w-0 items-start gap-2 rounded-md border px-2.5 py-2 ${
-        overdue ? 'border-danger/25 bg-elevated' : 'border-separator bg-window hover:bg-subtle'
+        overdue
+          ? 'border-danger/25 bg-elevated'
+          : item.isPaused
+            ? 'border-separator/70 bg-subtle/40 opacity-85'
+            : 'border-separator bg-window hover:bg-subtle'
       }`}
     >
       <Checkbox
         className="mt-1"
-        aria-label={`${item.isDone ? '恢复' : '完成'}提醒 ${item.title}`}
+        aria-label={
+          isInterval && !item.isDone
+            ? `本次完成提醒 ${item.title}`
+            : `${item.isDone ? '恢复' : '完成'}提醒 ${item.title}`
+        }
         checked={item.isDone}
         disabled={busy}
         onChange={() => onToggle(item)}
@@ -57,25 +77,32 @@ export const ReminderRow = React.memo(function ReminderRow({
           <p className="text-caption text-tertiary line-clamp-2 mt-0.5 break-words">{item.detail}</p>
         )}
         <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-caption text-tertiary">
-          {item.remindAt !== null && (
+          {effectiveNext !== null && !item.isPaused && (
             <span
-              className={`rounded-sm ${
+              className={`rounded-sm tabular-nums ${
                 overdue
                   ? 'bg-danger-soft text-danger px-2 py-0.5'
                   : soon
-                  ? 'bg-warning-soft text-warning px-2 py-0.5'
-                  : ''
+                    ? 'bg-warning-soft text-warning px-2 py-0.5'
+                    : ''
               }`}
             >
               {overdue
                 ? '已到期'
                 : soon
-                ? `还剩 ${Math.max(1, Math.ceil((item.remindAt - now) / 60000))} 分钟`
-                : formatFriendlyRemindTime(item.remindAt, now)}
+                  ? `还剩 ${Math.max(1, Math.ceil((effectiveNext - now) / 60000))} 分钟`
+                  : item.snoozeUntil !== null
+                    ? `稍后 ${formatFriendlyRemindTime(item.snoozeUntil, now)}`
+                    : formatFriendlyRemindTime(effectiveNext, now)}
+            </span>
+          )}
+          {showRuleBadge && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-subtle text-secondary">
+              <Repeat size={11} strokeWidth={1.75} aria-hidden="true" />
+              <span>{ruleBadge}</span>
             </span>
           )}
           {item.priority === 1 && <Icon as={Flag} size="xs" className="text-warning" />}
-          {item.repeatRule !== 'none' && <Icon as={Repeat} size="xs" />}
           {item.noteId && (
             <Button size="xs" variant="link" onClick={() => onOpenNote(item.noteId!)}>
               <Icon as={Link2} size="xs" />
@@ -84,15 +111,15 @@ export const ReminderRow = React.memo(function ReminderRow({
           )}
           {overdue && (
             <div className="inline-flex items-center gap-1">
+              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 5)}>
+                5分后
+              </Button>
               <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 15)}>
                 15分后
               </Button>
-              <Button size="xs" variant="secondary" disabled={busy} onClick={() => onSnooze(item, 60)}>
-                1小时后
-              </Button>
             </div>
           )}
-          {!item.isDone && !overdue && (
+          {!item.isDone && !overdue && !item.isPaused && (
             <Button
               size="xs"
               variant="plain"
@@ -107,6 +134,16 @@ export const ReminderRow = React.memo(function ReminderRow({
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-[var(--mv-dur-fast)]">
+        {isInterval && !item.isDone && onTogglePause && (
+          <IconButton
+            size="xs"
+            label={item.isPaused ? '恢复间隔提醒' : '暂停间隔提醒'}
+            disabled={busy}
+            onClick={() => onTogglePause(item)}
+          >
+            <Icon as={item.isPaused ? Play : Pause} size="sm" />
+          </IconButton>
+        )}
         <IconButton size="xs" label="编辑提醒" disabled={busy} onClick={() => onEdit(item)}>
           <Icon as={Pencil} size="sm" />
         </IconButton>
