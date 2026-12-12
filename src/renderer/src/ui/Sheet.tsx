@@ -130,6 +130,8 @@ export interface SheetProps {
   resizable?: boolean
   /** Optional localStorage key to remember resized width/height */
   resizeStorageKey?: string
+  /** Whether the outer rounded surface clips children with overflow:hidden (set false when children round their own corners so inner scrollers stay on 1 RenderPass without an RRect offscreen mask) */
+  clipSurface?: boolean
   minWidth?: number
   minHeight?: number
   /** When inside mainWindow, show a 1-click pop-out button to detach this plugin into an independent window */
@@ -163,6 +165,7 @@ export const Sheet: React.FC<SheetProps> = ({
   maximizeStorageKey,
   resizable,
   resizeStorageKey,
+  clipSurface = true,
   minWidth,
   minHeight,
   popoutPluginId,
@@ -512,7 +515,7 @@ export const Sheet: React.FC<SheetProps> = ({
         tabIndex={-1}
         style={panelInlineStyle}
         onClick={(e) => e.stopPropagation()}
-        className={`mv-dialog-surface relative shrink-0 outline-none ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} ${(maximizable || canResize) && variant !== 'lightbox' ? 'mv-sheet-maximizable' : ''} flex flex-col overflow-hidden ${
+        className={`mv-dialog-surface relative shrink-0 outline-none ${panelSizeClass} ${variant === 'lightbox' ? 'mv-lightbox-surface' : ''} ${(maximizable || canResize) && variant !== 'lightbox' ? 'mv-sheet-maximizable' : ''} flex flex-col ${clipSurface ? 'overflow-hidden' : 'overflow-visible'} ${
           backdropNudge ? 'transition-transform duration-[var(--mv-dur-fast)] outline outline-2 outline-accent/50 scale-[1.003]' : ''
         } ${side === 'right' ? 'mv-side-sheet' : ''} ${closing ? 'mv-sheet-out' : 'mv-sheet-in'}`}
       >
@@ -586,7 +589,7 @@ export const Sheet: React.FC<SheetProps> = ({
           </div>
         )}
 
-        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+        <div className={`flex-1 min-h-0 flex flex-col ${clipSurface ? 'overflow-hidden' : 'overflow-visible'}`}>
           <PageGuideScopeContext.Provider value={sheetId}>{children}</PageGuideScopeContext.Provider>
         </div>
 

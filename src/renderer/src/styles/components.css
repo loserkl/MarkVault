@@ -140,10 +140,9 @@
 :is(.mv-checkbox,.mv-slider):focus-visible { outline: 2px solid var(--mv-focus-ring); outline-offset: 2px; }
 :is(.mv-checkbox,.mv-slider):disabled { opacity: .4; pointer-events: none; }
 @media (prefers-reduced-motion: reduce) { .mv-checkbox { animation: none !important; } }
+/* Pure translucent scrim (no fullscreen backdrop blur, preventing macOS Metal/CALayer white flashes during modal scroll). */
 .mv-overlay {
   background: var(--mv-bg-overlay);
-  backdrop-filter: var(--mv-overlay-blur);
-  -webkit-backdrop-filter: var(--mv-overlay-blur);
 }
 .mv-dialog-surface.mv-lightbox-surface { border: 0; border-radius: 0; box-shadow: none; background: transparent; }
 .mv-menu-row { height: var(--mv-row-h); padding-inline: 10px; border-radius: var(--mv-radius-md); font-size: 13px; transition: background-color 110ms var(--mv-ease-out), color 110ms var(--mv-ease-out); }

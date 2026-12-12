@@ -240,13 +240,19 @@ describe('Rendering & UX invariants', () => {
     expect(richExtSource).not.toContain('backdrop-blur')
     expect(docDiffSource).not.toContain('backdrop-blur')
 
-    // 6. Settings scroll viewport stays on one isolated composited layer with zero idle 3D child sub-layers
+    // 6. Settings scroll viewport stays on a single RenderPass (no fullscreen overlay blur, no RRect clip surface, no idle 3D sub-layers)
+    const componentsCss = fs.readFileSync(path.join(srcRoot, 'styles/components.css'), 'utf8')
     const workspaceCss = fs.readFileSync(path.join(srcRoot, 'styles/workspace.css'), 'utf8')
     const segSource = fs.readFileSync(path.join(srcRoot, 'ui/SegmentedControl.tsx'), 'utf8')
+    const settingsSource = fs.readFileSync(path.join(srcRoot, 'components/SettingsModal.tsx'), 'utf8')
+    const overlayRule = componentsCss.match(/\.mv-overlay\s*\{[^}]*\}/)?.[0] ?? ''
     const settingsScrollRule = workspaceCss.match(/\.mv-settings-scroll\s*\{[^}]*\}/)?.[0] ?? ''
     const satinCollapseOpenRule = motionCss.match(/\.mv-satin-collapse\[data-open='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
-    expect(settingsScrollRule).toContain('isolation: isolate;')
+    expect(overlayRule).not.toContain('backdrop-filter')
     expect(settingsScrollRule).toContain('overflow-anchor: none;')
+    expect(settingsScrollRule).not.toContain('translateZ(')
+    expect(settingsScrollRule).not.toContain('backface-visibility')
+    expect(settingsSource).toContain('clipSurface={false}')
     expect(workspaceCss).toContain(".mv-settings-scroll[data-scrolling='true']")
     expect(spotlightSource).toContain("cls.contains('mv-settings-scroll')")
     expect(segSource).not.toContain('translate3d(')

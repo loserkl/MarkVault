@@ -1336,16 +1336,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       open={open}
       title="设置"
       hideHeader
+      clipSurface={false}
       size="xl"
       heightClass="h-[min(660px,84vh)]"
       onClose={() => void handleRequestClose()}
     >
-      <div ref={sheetBodyRef} className="flex-1 min-h-0 flex overflow-hidden">
+      <div ref={sheetBodyRef} className="flex-1 min-h-0 flex rounded-xl">
         {/* Left Settings Sidebar (wide container only) */}
         {!isNarrow && (
-          <div className="w-[192px] shrink-0 bg-sidebar border-r border-separator p-3 flex flex-col overflow-y-auto overscroll-y-contain mv-thin-scroll">
-            <div className="px-2.5 pt-1 pb-2.5 text-headline text-primary tracking-tight select-none">设置</div>
-            <nav aria-label="设置分类" className="space-y-3.5">
+          <div className="w-[192px] shrink-0 bg-sidebar border-r border-separator rounded-l-xl flex flex-col min-h-0">
+            <div className="px-[22px] pt-4 pb-2.5 text-headline text-primary tracking-tight select-none shrink-0">设置</div>
+            <nav aria-label="设置分类" className="flex-1 min-h-0 overflow-y-auto overscroll-y-contain mv-thin-scroll px-3 pb-3 mb-[10px] space-y-3.5">
               {navGroups.map((group) => (
                 <div key={group.title} className="space-y-0.5">
                   <div className="px-2.5 pb-1 text-caption font-medium text-tertiary select-none">
@@ -1399,8 +1400,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         )}
 
         {/* Right Panel with Shared Header (Title/Category + Shared Search + Actions) */}
-        <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-window">
-          <div className="relative z-10 min-h-[52px] shrink-0 px-3.5 sm:px-5 py-2 border-b border-separator bg-chrome flex items-center justify-between gap-2.5">
+        <div className={`flex-1 min-h-0 min-w-0 flex flex-col bg-window ${isNarrow ? 'rounded-xl' : 'rounded-r-xl'}`}>
+          <div className={`relative z-10 min-h-[52px] shrink-0 px-3.5 sm:px-5 py-2 border-b border-separator bg-chrome flex items-center justify-between gap-2.5 ${isNarrow ? 'rounded-t-xl' : 'rounded-tr-xl'}`}>
             <div className="flex items-center gap-2 min-w-0 shrink-0">
               {isNarrow ? (
                 <div className="w-32 sm:w-36">
@@ -1529,8 +1530,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
-          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-5 md:px-8 bg-window">
-            <div key={tab} className="space-y-5">
+          <div ref={contentScrollRef} className="mv-settings-scroll flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 pt-5 md:px-8 mb-[10px] bg-window">
+            <div key={tab} className={`space-y-5 ${tab === 'sync' || tab === 'ai' ? 'pb-0' : 'pb-4'}`}>
               {tabLoadErrors[tab] && (
                 <div
                   role="alert"
@@ -2396,7 +2397,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
 
                   {/* Unified Sticky Bottom Action Bar for Git Connection Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-chrome/95 border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
                       variant="secondary"
@@ -2890,7 +2891,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </SettingsGroup>
 
                   {/* Unified Sticky Bottom Action Bar for AI Form */}
-                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-chrome/95 border-t border-separator flex flex-wrap items-center justify-between gap-2">
+                  <div className="sticky bottom-0 z-10 -mx-4 md:-mx-8 px-4 md:px-8 py-3 bg-window border-t border-separator flex flex-wrap items-center justify-between gap-2">
                     <Button
                       type="button"
                       variant="secondary"
