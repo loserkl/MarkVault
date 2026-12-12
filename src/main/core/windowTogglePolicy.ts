@@ -69,3 +69,83 @@ export function decideRepeatShortcutWindowAction(
   // Inside MarkVault workspace: hide if focused or pinned under cursor; otherwise bring forward.
   return ctx.focused || (ctx.pinned && cursorInWindow) ? 'hide' : 'focus'
 }
+
+export interface IndependentWindowCloseContext {
+  platform: NodeJS.Platform
+  isQuitting: boolean
+  openedFromBackground: boolean
+  /** Another window of the same app (e.g. mainWindow or a plugin) already holds focus. */
+  anotherAppWindowFocused: boolean
+  /** True when close is triggered by blur (user already clicked another app). */
+  triggeredByBlur?: boolean
+  mainWindowVisible: boolean
+  mainWindowMinimized: boolean
+  mainWindowFocused: boolean
+  /** True if another auxiliary floating overlay (screen pin, alert banner, pinned plugin) stays visible. */
+  hasOtherVisibleAuxOverlay: boolean
+  selfFocused: boolean
+}
+
+export interface IndependentWindowClosePlan {
+  hideMainWindowFirst: boolean
+  hideAppBeforeWindowHide: boolean
+  blurWindowBeforeHide: boolean
+  reactivateExternalApp: boolean
+}
+
+/**
+ * Decides how to hide/close an independent auxiliary window (e.g. Desktop Widget)
+ * so macOS/Windows never promote or flash the background main note window.
+ */
+export function decideIndependentWindowCloseAction(
+  ctx: IndependentWindowCloseContext
+): IndependentWindowClosePlan {
+  const noop: IndependentWindowClosePlan = {
+    hideMainWindowFirst: false,
+    hideAppBeforeWindowHide: false,
+    blurWindowBeforeHide: false,
+    reactivateExternalApp: false
+  }
+  if (ctx.isQuitting || ctx.anotherAppWindowFocused) {
+    return noop
+  }
+
+  const shouldStayIndependent =
+    ctx.openedFromBackground || !ctx.mainWindowVisible || ctx.mainWindowMinimized
+  if (!shouldStayIndependent) {
+    return noop
+  }
+
+  if (ctx.platform === 'darwin') {
+    const hideMainWindowFirst = ctx.mainWindowVisible && !ctx.mainWindowFocused
+    if (ctx.triggeredByBlur && !ctx.selfFocused) {
+      return {
+        hideMainWindowFirst,
+        hideAppBeforeWindowHide: false,
+        blurWindowBeforeHide: false,
+        reactivateExternalApp: false
+      }
+    }
+    if (!ctx.hasOtherVisibleAuxOverlay) {
+      return {
+        hideMainWindowFirst,
+        hideAppBeforeWindowHide: true,
+        blurWindowBeforeHide: false,
+        reactivateExternalApp: false
+      }
+    }
+    return {
+      hideMainWindowFirst,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: true
+    }
+  }
+
+  return {
+    hideMainWindowFirst: false,
+    hideAppBeforeWindowHide: false,
+    blurWindowBeforeHide: true,
+    reactivateExternalApp: false
+  }
+}

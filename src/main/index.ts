@@ -116,7 +116,10 @@ import {
   testAiConnection
 } from './core/aiService'
 import { createMarkVaultTrayIcon } from './core/trayIcon'
-import { decideRepeatShortcutWindowAction } from './core/windowTogglePolicy'
+import {
+  decideIndependentWindowCloseAction,
+  decideRepeatShortcutWindowAction
+} from './core/windowTogglePolicy'
 import { WriteGate } from './sync/writeGate'
 import { mimeTypeFromExt, resolveVaultAssetPath, sanitizeFileName } from './core/pathUtils'
 
@@ -243,6 +246,8 @@ let widgetAnchoredToTray = false
 let widgetTransitioning = false
 let widgetBlurPending = false
 let widgetRequestedVisible = false
+let widgetOpenedFromBackground = false
+let widgetBuriedBehindExternalApp = false
 let widgetIdleTimer: ReturnType<typeof setTimeout> | null = null
 let widgetShortcutOk = false
 let trayReminderCounts = { pendingCount: 0, dueCount: 0, completedTodayCount: 0 }
@@ -444,6 +449,14 @@ function scheduleExternalAppSwitchCheck(): void {
         }
         releaseStandalonePluginSpacePlacement(entry)
         entry.buriedBehindExternalApp = true
+      }
+    }
+    if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed() && widgetWindow.isVisible()) {
+      widgetOpenedFromBackground = true
+      const keepTop = Boolean(configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray)
+      if (!keepTop) {
+        releaseWidgetTemporarySpacePlacement(widgetWindow)
+        widgetBuriedBehindExternalApp = true
       }
     }
     if (process.platform === 'darwin') {
@@ -759,6 +772,7 @@ function isStandalonePluginWebContents(
 }
 
 function clearStandalonePluginBackgroundFlags(): void {
+  widgetOpenedFromBackground = false
   for (const entry of standalonePluginWindows.values()) {
     entry.openedFromBackground = false
   }
@@ -771,6 +785,9 @@ function isMainWorkspaceForeground(): boolean {
   if (mainWindow.isFocused()) return true
   const focused = BrowserWindow.getFocusedWindow()
   if (!focused || focused.isDestroyed()) return false
+  if (widgetWindow && !widgetWindow.isDestroyed() && widgetWindow === focused && !widgetOpenedFromBackground) {
+    return true
+  }
   for (const entry of standalonePluginWindows.values()) {
     if (entry.win === focused && !entry.openedFromBackground) return true
   }
@@ -2876,10 +2893,12 @@ function applyWidgetWindowPolicy(win: BrowserWindow): boolean {
   return pinned
 }
 
-function showAppForWidget(): void {
-  if (process.platform !== 'darwin' || !app.isHidden()) return
-  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) mainWindow.hide()
-  app.show()
+function releaseWidgetTemporarySpacePlacement(win: BrowserWindow): void {
+  if (process.platform !== 'darwin' || win.isDestroyed()) return
+  const keepTop = Boolean(configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray)
+  if (keepTop || !win.isAlwaysOnTop()) return
+  win.setAlwaysOnTop(false)
+  win.setVisibleOnAllWorkspaces(false, { skipTransformProcessType: true })
 }
 
 function revealWidgetWindowIfReady(): void {
@@ -2887,15 +2906,55 @@ function revealWidgetWindowIfReady(): void {
   if (!widgetRequestedVisible || !win || win.isDestroyed()) return
   if (!widgetContentPainted) return
   widgetRevealed = true
+  widgetBuriedBehindExternalApp = false
   beginWidgetTransitionGuard()
-  showAppForWidget()
-  applyWidgetWindowPolicy(win)
+
+  const focusedWindow = BrowserWindow.getFocusedWindow()
+  const needsSpacePlacement =
+    process.platform === 'darwin' &&
+    (widgetOpenedFromBackground || app.isHidden() || !focusedWindow || focusedWindow.isFullScreen())
+
+  if (process.platform === 'darwin') {
+    const externalAppWasForeground = !focusedWindow
+    // Never let activating the desktop widget drag background mainWindow forward or switch Spaces.
+    if (
+      (app.isHidden() || widgetOpenedFromBackground) &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
+    for (const other of Array.from(standalonePluginWindows.values())) {
+      if (other.hidden || other.pinned || other.win.isDestroyed() || !other.win.isVisible()) continue
+      if (other.buriedBehindExternalApp || (widgetOpenedFromBackground && externalAppWasForeground)) {
+        tuckBuriedStandalonePluginWindow(other)
+      }
+    }
+    if (app.isHidden()) {
+      app.show()
+    }
+  }
+
+  const keepTop = applyWidgetWindowPolicy(win)
+  if (process.platform === 'darwin' && needsSpacePlacement && !keepTop && !win.isAlwaysOnTop()) {
+    win.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true
+    })
+    win.setAlwaysOnTop(true, 'floating')
+  }
+
+  if (win.isMinimized()) {
+    win.restore()
+  }
+  if (process.platform === 'darwin' && needsSpacePlacement) {
+    app.focus({ steal: true })
+  }
   win.show()
   win.moveTop()
   win.focus()
-  if (process.platform === 'darwin') {
-    app.focus({ steal: true })
-  }
 }
 
 function beginWidgetTransitionGuard(): void {
@@ -2907,7 +2966,7 @@ function beginWidgetTransitionGuard(): void {
     if (widgetBlurPending) {
       widgetBlurPending = false
       if (widgetRequestedVisible && widgetWindow?.isVisible() && !widgetWindow.isFocused() && isTransientTrayWidget()) {
-        closeWidgetWindow()
+        closeWidgetWindow({ triggeredByBlur: true })
       }
     }
   }, 360)
@@ -2916,12 +2975,25 @@ function beginWidgetTransitionGuard(): void {
 interface OpenWidgetOptions {
   anchorToTrayBounds?: Electron.Rectangle | null
   forceCompact?: boolean
+  fromWorkspace?: boolean
 }
 
 function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
+  const openedFromBackground = !options.fromWorkspace && !isMainWorkspaceForeground()
   widgetRequestedVisible = true
+  widgetOpenedFromBackground = openedFromBackground
+  widgetBuriedBehindExternalApp = false
   beginWidgetTransitionGuard()
-  showAppForWidget()
+
+  if (openedFromBackground && process.platform === 'darwin') {
+    const tapFrontPid = macEventTapBridge?.consumeLastTriggeredFrontPid(process.pid) ?? null
+    if (tapFrontPid) {
+      lastExternalPidMac = tapFrontPid
+    } else {
+      captureFrontmostExternalPidMacSync()
+    }
+  }
+
   if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
   if (widgetWindow && !widgetWindow.isDestroyed()) {
     widgetWindow.webContents.setBackgroundThrottling(false)
@@ -2934,6 +3006,29 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
       widgetAnchoredToTray = true
       widgetWindow.setBounds({ x: pos.x, y: pos.y, width: b.width, height: b.height }, true)
       saveWidgetBounds({ x: pos.x, y: pos.y, anchoredToTray: true })
+    } else if (openedFromBackground) {
+      const cursor = getCursorScreenPointSafe()
+      if (cursor) {
+        const cursorDisplay = screen.getDisplayNearestPoint(cursor)
+        const b = widgetWindow.getBounds()
+        const widgetDisplay = screen.getDisplayNearestPoint({
+          x: Math.round(b.x + b.width / 2),
+          y: Math.round(b.y + b.height / 2)
+        })
+        if (cursorDisplay.id !== widgetDisplay.id) {
+          const wa = cursorDisplay.workArea
+          const clamped = clampRectIntoDisplay(
+            Math.round(wa.x + wa.width - b.width - 20),
+            Math.round(wa.y + 16),
+            b.width,
+            b.height,
+            cursorDisplay
+          )
+          widgetAnchoredToTray = false
+          widgetWindow.setBounds({ x: clamped.x, y: clamped.y, width: b.width, height: b.height }, false)
+          saveWidgetBounds({ x: clamped.x, y: clamped.y, anchoredToTray: false })
+        }
+      }
     }
     revealWidgetWindowIfReady()
     return broadcastWidgetState()
@@ -2960,9 +3055,29 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
   const trayBounds =
     options.anchorToTrayBounds ??
     (widgetAnchoredToTray && appTray && !appTray.isDestroyed() ? appTray.getBounds() : null)
-  const pos = trayBounds
+  let pos = trayBounds
     ? computeTrayAnchorPosition(trayBounds, width, height)
     : clampWidgetPosition(saved.x, saved.y, width, height)
+  if (!trayBounds && openedFromBackground) {
+    const cursor = getCursorScreenPointSafe()
+    if (cursor) {
+      const cursorDisplay = screen.getDisplayNearestPoint(cursor)
+      const savedDisplay = screen.getDisplayNearestPoint({
+        x: Math.round(pos.x + width / 2),
+        y: Math.round(pos.y + height / 2)
+      })
+      if (cursorDisplay.id !== savedDisplay.id) {
+        const wa = cursorDisplay.workArea
+        pos = clampRectIntoDisplay(
+          Math.round(wa.x + wa.width - width - 20),
+          Math.round(wa.y + 16),
+          width,
+          height,
+          cursorDisplay
+        )
+      }
+    }
+  }
 
   widgetWindow = new BrowserWindow({
     x: pos.x,
@@ -2976,6 +3091,9 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     show: false,
     frame: false,
     resizable: !startCompact,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
     skipTaskbar: true,
     hasShadow: true,
     alwaysOnTop: saved.alwaysOnTop,
@@ -3037,11 +3155,32 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
 
   widgetWindow.on('moved', () => persistBoundsDebounced(true))
   widgetWindow.on('resized', () => persistBoundsDebounced(false))
-  widgetWindow.on('focus', () => { widgetBlurPending = false })
+  widgetWindow.on('focus', () => {
+    widgetBlurPending = false
+    widgetBuriedBehindExternalApp = false
+    if (
+      process.platform === 'darwin' &&
+      widgetOpenedFromBackground &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
+  })
   widgetWindow.on('blur', () => {
+    scheduleExternalAppSwitchCheck()
+    if (process.platform === 'darwin') {
+      setImmediate(() => {
+        if (!win.isDestroyed() && !win.isFocused()) {
+          releaseWidgetTemporarySpacePlacement(win)
+        }
+      })
+    }
     if (!widgetRequestedVisible || !isTransientTrayWidget()) return
     if (widgetTransitioning) widgetBlurPending = true
-    else closeWidgetWindow()
+    else closeWidgetWindow({ triggeredByBlur: true })
   })
   widgetWindow.on('close', (event) => {
     if (isQuitting) return
@@ -3052,6 +3191,8 @@ function openWidgetWindow(options: OpenWidgetOptions = {}): WidgetState {
     widgetRequestedVisible = false
     widgetContentPainted = false
     widgetRevealed = false
+    widgetOpenedFromBackground = false
+    widgetBuriedBehindExternalApp = false
     if (widgetIdleTimer) { clearTimeout(widgetIdleTimer); widgetIdleTimer = null }
     if (widgetSaveBoundsTimer) {
       clearTimeout(widgetSaveBoundsTimer)
@@ -3110,8 +3251,11 @@ function parkWidgetWindow(win: BrowserWindow): void {
     anchoredToTray: widgetAnchoredToTray
   })
   widgetRequestedVisible = false
+  widgetRevealed = false
+  widgetBuriedBehindExternalApp = false
   win.webContents.setBackgroundThrottling(true)
   win.hide()
+  releaseWidgetTemporarySpacePlacement(win)
   if (widgetIdleTimer) {
     clearTimeout(widgetIdleTimer)
   }
@@ -3125,11 +3269,51 @@ function parkWidgetWindow(win: BrowserWindow): void {
   }, retainMs)
 }
 
-function closeWidgetWindow(): WidgetState {
+function closeWidgetWindow(options?: { triggeredByBlur?: boolean }): WidgetState {
   const win = widgetWindow
   if (widgetRequestedVisible && win && !win.isDestroyed()) {
+    const focusedOther = BrowserWindow.getFocusedWindow()
+    const anotherAppWindowFocused = Boolean(
+      focusedOther && !focusedOther.isDestroyed() && focusedOther !== win
+    )
+    const hasOtherVisibleAuxOverlay = BrowserWindow.getAllWindows().some(
+      (w) => w !== win && w !== mainWindow && !w.isDestroyed() && w.isVisible() && !w.isMinimized()
+    )
+    const plan = decideIndependentWindowCloseAction({
+      platform: process.platform,
+      isQuitting,
+      openedFromBackground: widgetOpenedFromBackground,
+      anotherAppWindowFocused,
+      triggeredByBlur: Boolean(options?.triggeredByBlur),
+      mainWindowVisible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+      mainWindowMinimized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMinimized()),
+      mainWindowFocused: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+      hasOtherVisibleAuxOverlay,
+      selfFocused: win.isFocused()
+    })
+
+    beginWidgetTransitionGuard()
+    if (
+      plan.hideMainWindowFirst &&
+      mainWindow &&
+      !mainWindow.isDestroyed() &&
+      mainWindow.isVisible() &&
+      !mainWindow.isFocused()
+    ) {
+      mainWindow.hide()
+    }
+    if (plan.hideAppBeforeWindowHide) {
+      beginStandalonePluginTransitionGuard()
+      // Call app.hide() BEFORE win.hide() so macOS immediately yields focus back to the
+      // previous external app without ever promoting or flashing mainWindow.
+      app.hide()
+    } else if (plan.blurWindowBeforeHide) {
+      win.blur()
+    }
     parkWidgetWindow(win)
-    if (process.platform === 'darwin' && !BrowserWindow.getAllWindows().some((window) => window !== win && window.isVisible() && !window.isMinimized())) app.hide()
+    if (plan.reactivateExternalApp && process.platform === 'darwin' && lastExternalPidMac) {
+      void activatePidMac(lastExternalPidMac)
+    }
   }
   return broadcastWidgetState()
 }
@@ -3160,14 +3344,16 @@ function restoreWidgetAfterCapture(): void {
   }
 }
 
-function toggleWidgetWindow(): WidgetState {
+function toggleWidgetWindow(options?: { fromWorkspace?: boolean }): WidgetState {
+  const outsideNoteApp =
+    widgetOpenedFromBackground || (!options?.fromWorkspace && !isMainWorkspaceForeground())
   if (widgetRequestedVisible && widgetWindow && !widgetWindow.isDestroyed()) {
     const decision = decideRepeatShortcutWindowAction({
       visible: widgetWindow.isVisible(),
       minimized: widgetWindow.isMinimized(),
       focused: widgetWindow.isFocused(),
       pinned: Boolean(configStore.getWidgetBounds().alwaysOnTop || widgetAnchoredToTray),
-      outsideNoteApp: !isMainWorkspaceForeground(),
+      outsideNoteApp,
       compact: widgetCompact,
       cursor: getCursorScreenPointSafe(),
       bounds: widgetWindow.getBounds()
@@ -3178,9 +3364,9 @@ function toggleWidgetWindow(): WidgetState {
     if (decision === 'expand') {
       return setWidgetCompact(false)
     }
-    return openWidgetWindow({ forceCompact: false })
+    return openWidgetWindow({ forceCompact: false, fromWorkspace: options?.fromWorkspace })
   }
-  return openWidgetWindow({ forceCompact: false })
+  return openWidgetWindow({ forceCompact: false, fromWorkspace: options?.fromWorkspace })
 }
 
 function toggleWidgetFromTray(trayBounds?: Electron.Rectangle): WidgetState {
@@ -3926,9 +4112,11 @@ function createWindow(): void {
     memoryManager?.cancelBackgroundTrim()
   })
   mainWindow.on('hide', () => {
+    if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
   mainWindow.on('minimize', () => {
+    if (widgetRequestedVisible) widgetOpenedFromBackground = true
     memoryManager?.notifyWindowBackgrounded()
   })
   const mainWcId = mainWindow.webContents.id
@@ -5170,9 +5358,19 @@ function registerIpcHandlers(): void {
   })
   handle('widget:get-state', () => getWidgetState())
   handle('widget:update-settings', (_event, patch: { shortcut?: string; autoHide?: boolean }) => updateWidgetPreferences(patch))
-  handle('widget:open', () => openWidgetWindow({ forceCompact: false }))
+  handle('widget:open', (event) => {
+    const fromWorkspace = Boolean(
+      mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindow.isFocused()
+    )
+    return openWidgetWindow({ forceCompact: false, fromWorkspace })
+  })
   handle('widget:close', () => closeWidgetWindow())
-  handle('widget:toggle', () => toggleWidgetWindow())
+  handle('widget:toggle', (event) => {
+    const fromWorkspace = Boolean(
+      mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents && mainWindow.isFocused()
+    )
+    return toggleWidgetWindow({ fromWorkspace })
+  })
   handle('widget:set-pinned', (_e, pinned: boolean) => setWidgetAlwaysOnTop(Boolean(pinned)))
   handle('widget:set-compact', (_e, compact: boolean) => setWidgetCompact(Boolean(compact)))
   handle('widget:dock-to-tray', () => dockWidgetToTray())

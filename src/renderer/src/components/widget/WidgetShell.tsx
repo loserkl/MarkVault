@@ -13,11 +13,7 @@ import {
   Bell,
   ListTodo,
   NotebookPen,
-  Timer,
-  Camera,
-  Braces,
-  FilePlus2,
-  ListFilter
+  Timer
 } from 'lucide-react'
 import { Button, CloseButton, EmptyState, Icon, IconButton, LaunchLoadingOverlay } from '../../ui'
 import { usePref } from '../../utils/prefs'
@@ -227,44 +223,6 @@ export function WidgetShell() {
     }
   }, [toast])
 
-  const [launchingAction, setLaunchingAction] = useState<string | null>(null)
-
-  const handleQuickNewNoteInMain = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('newNote')
-    try {
-      await run('新建笔记', () => window.api.triggerGlobalShortcut('newNote'))
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, run])
-
-  const handleOpenJsonPlugin = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('json')
-    try {
-      const opened = await window.api.openPluginWindow('builtin.json-workbench')
-      if (!opened) toast({ kind: 'error', message: '无法打开 JSON 工具，请检查插件是否已启用' })
-    } catch (err) {
-      toast({ kind: 'error', message: err instanceof Error ? err.message : '打开 JSON 工具失败' })
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, toast])
-
-  const handleOpenDedupePlugin = useCallback(async () => {
-    if (launchingAction) return
-    setLaunchingAction('dedupe')
-    try {
-      const opened = await window.api.openPluginWindow('builtin.sql-escape')
-      if (!opened) toast({ kind: 'error', message: '无法打开去重工具，请检查插件是否已启用' })
-    } catch (err) {
-      toast({ kind: 'error', message: err instanceof Error ? err.message : '打开去重工具失败' })
-    } finally {
-      setLaunchingAction(null)
-    }
-  }, [launchingAction, toast])
-
   const due = useMemo(() => reminders.reduce(
     (count, item) => count + Number(!item.isDone && item.remindAt !== null && item.remindAt <= now), 0
   ), [reminders, now])
@@ -322,57 +280,6 @@ export function WidgetShell() {
               <CloseButton label="关闭小工具" onClick={close} />
             </div>
           </header>
-          {!settingsOpen && !draft && (
-            <div
-              role="toolbar"
-              aria-label="常用快捷操作"
-              className="grid shrink-0 grid-cols-4 items-center gap-1 border-b border-separator/80 bg-list/70 px-2 py-1.5"
-            >
-              <Button
-                variant="plain"
-                size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                title="区域截图与标注"
-                onClick={() => void handleQuickCapture()}
-              >
-                <Icon as={Camera} size="sm" className="text-accent" />
-                <span className="truncate text-caption leading-none">截图</span>
-              </Button>
-              <Button
-                variant="plain"
-                size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'newNote'}
-                title="快速新建笔记"
-                onClick={() => void handleQuickNewNoteInMain()}
-              >
-                <Icon as={FilePlus2} size="sm" className="text-success" />
-                <span className="truncate text-caption leading-none">新笔记</span>
-              </Button>
-              <Button
-                variant="plain"
-                size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'json'}
-                title="JSON 格式化与数组去重"
-                onClick={() => void handleOpenJsonPlugin()}
-              >
-                <Icon as={Braces} size="sm" className="text-accent" />
-                <span className="truncate text-caption leading-none">JSON</span>
-              </Button>
-              <Button
-                variant="plain"
-                size="xs"
-                className="min-w-0 !h-auto !py-1.5 !px-1 !flex-col !gap-1 rounded-lg hover:bg-window hover:shadow-xs"
-                disabled={launchingAction === 'dedupe'}
-                title="列表去重与 SQL 转义"
-                onClick={() => void handleOpenDedupePlugin()}
-              >
-                <Icon as={ListFilter} size="sm" className="text-important" />
-                <span className="truncate text-caption leading-none">去重</span>
-              </Button>
-            </div>
-          )}
           {settingsOpen ? (
             <WidgetSettings controller={controller} onClose={() => setSettingsOpen(false)} />
           ) : draft ? (

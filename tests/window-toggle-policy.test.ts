@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  decideIndependentWindowCloseAction,
   decideRepeatShortcutWindowAction,
   isPointInsideRect,
   type RectLike
@@ -171,5 +172,132 @@ describe('Window repeat-shortcut ergonomic policy', () => {
         bounds: WINDOW_BOUNDS
       })
     ).toBe('focus')
+  })
+})
+
+describe('Independent desktop widget close policy (prevent mainWindow popup)', () => {
+  it('hides background mainWindow and calls app.hide() before win.hide() on macOS when widget was opened outside MarkVault', () => {
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: false,
+        selfFocused: true
+      })
+    ).toEqual({
+      hideMainWindowFirst: true,
+      hideAppBeforeWindowHide: true,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false
+    })
+  })
+
+  it('reactivates external app without app.hide() on macOS when another aux overlay (e.g. screen pin) stays visible', () => {
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: true,
+        selfFocused: true
+      })
+    ).toEqual({
+      hideMainWindowFirst: true,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: true
+    })
+  })
+
+  it('does not call app.hide() when blur-dismissed after user already clicked another app', () => {
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        triggeredByBlur: true,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: false,
+        selfFocused: false
+      })
+    ).toEqual({
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false
+    })
+  })
+
+  it('returns to visible mainWindow when opened from workspace and user never left MarkVault', () => {
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: false,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: false,
+        selfFocused: true
+      })
+    ).toEqual({
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false
+    })
+  })
+
+  it('stays independent when mainWindow was closed/hidden or minimized after opening widget', () => {
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'darwin',
+        isQuitting: false,
+        openedFromBackground: false,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: false,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: false,
+        selfFocused: true
+      })
+    ).toEqual({
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: true,
+      blurWindowBeforeHide: false,
+      reactivateExternalApp: false
+    })
+
+    expect(
+      decideIndependentWindowCloseAction({
+        platform: 'win32',
+        isQuitting: false,
+        openedFromBackground: true,
+        anotherAppWindowFocused: false,
+        mainWindowVisible: true,
+        mainWindowMinimized: false,
+        mainWindowFocused: false,
+        hasOtherVisibleAuxOverlay: false,
+        selfFocused: true
+      })
+    ).toEqual({
+      hideMainWindowFirst: false,
+      hideAppBeforeWindowHide: false,
+      blurWindowBeforeHide: true,
+      reactivateExternalApp: false
+    })
   })
 })
