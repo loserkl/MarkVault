@@ -109,6 +109,11 @@ CREATE TABLE IF NOT EXISTS reminders (
   updated_by TEXT NOT NULL DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS fts_pending_updates (
+  note_id TEXT PRIMARY KEY,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_notes_title_nocase ON notes(is_deleted, title COLLATE NOCASE);
 CREATE INDEX IF NOT EXISTS idx_notes_trash ON notes(is_deleted, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_notes_favorite ON notes(is_deleted, is_favorite, updated_at DESC);

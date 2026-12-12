@@ -165,6 +165,29 @@ export type UpdateNoteResult =
   | { status: 'ok'; note: Note; updatedWikiLinkNoteIds?: string[] }
   | { status: 'conflict'; note: Note; conflictCopyId: string; conflictCopy: Note }
 
+export type SyncFlushAckStatus = 'ok' | 'failed' | 'timeout'
+
+export interface SyncFlushAckPayload {
+  status: 'ok' | 'failed'
+  pendingCount?: number
+  error?: string
+}
+
+export interface RendererFlushResult {
+  status: SyncFlushAckStatus
+  pendingCount?: number
+  error?: string
+}
+
+export interface RecoveryDraftEntry {
+  noteId: string
+  title: string
+  contentMd: string
+  baseRevision: number
+  editSeq: number
+  savedAt: number
+}
+
 export interface ConflictPair {
   copy: Note
   original: Note | null

@@ -190,11 +190,11 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
     const noteMenu = ctxMenu ? getNoteMenu?.(ctxMenu.tab.id, ctxMenu.anchor) : null
 
     return (
-      <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-2 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
+      <div className={`mv-tabs titlebar-drag shrink-0 px-3 flex items-center gap-1.5 select-none overflow-hidden ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}>
         {!listVisible && (
-          <div className="flex items-center gap-0.5 titlebar-no-drag shrink-0">
-            <IconButton size="xs" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
-            <IconButton size="xs" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+          <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
+            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}><PanelLeft className="w-4 h-4" strokeWidth={1.75} /></IconButton>
+            <IconButton size="sm" label="打开全库搜索" shortcut={shortcut('search')} onClick={onOpenGlobalSearch}><Search className="w-4 h-4" strokeWidth={1.75} /></IconButton>
           </div>
         )}
         {/* Clean Borderless Back / Forward Navigation */}
@@ -338,10 +338,19 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
           })}
         </div>
 
-        {overflow && <IconButton size="xs" label="所有标签页" className="titlebar-no-drag" onClick={(event) => {
-          setOverflowQuery('')
-          setOverflowAnchor(overflowAnchor ? null : event.currentTarget)
-        }}><ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75}/></IconButton>}
+        {overflow && (
+          <IconButton size="xs" label="所有标签页" className="titlebar-no-drag" onClick={(event) => {
+            setOverflowQuery('')
+            setOverflowAnchor(overflowAnchor ? null : event.currentTarget)
+          }}>
+            <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+        )}
+        {onCreateNote && (
+          <IconButton size="xs" label="新建笔记" shortcut={shortcut('newNote')} className="titlebar-no-drag" onClick={() => onCreateNote()}>
+            <Plus className="w-3.5 h-3.5" strokeWidth={1.75} />
+          </IconButton>
+        )}
         <Popover label="所有标签页" open={!!overflowAnchor} anchorEl={overflowAnchor} onClose={() => setOverflowAnchor(null)} widthClass="w-60">
           {(() => {
             const q = overflowQuery.trim().toLowerCase()
@@ -391,18 +400,6 @@ export const NoteTabsBar: React.FC<NoteTabsBarProps> = React.memo(
             )
           })()}
         </Popover>
-
-        {onCreateNote && (
-          <IconButton size="xs"
-            type="button"
-            onClick={() => onCreateNote()}
-
-            label="新建笔记" shortcut={shortcut('newNote')}
-            className="titlebar-no-drag shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" strokeWidth={2} />
-          </IconButton>
-        )}
 
         <div className="min-w-8 flex-1 self-stretch" aria-hidden="true" />
         {rightSlot && (

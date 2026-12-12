@@ -2,8 +2,7 @@
  * 首页知识库工作台与概览仪表盘组件。
  * 作者：Xuesong Tang
  */
-import { WORKSPACE_GUIDES } from '../../data/pageGuides'
-import { isPageGuidePreparing, PageGuide } from '../../ui/PageGuide'
+import { isPageGuidePreparing } from '../../ui/PageGuide'
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import {
   Activity,
@@ -16,11 +15,10 @@ import {
   FileText,
   FolderInput,
   FolderOpen,
-  House,
   LayoutTemplate,
   ListTodo,
   Lock,
-  PanelLeftOpen,
+  PanelLeft,
   PictureInPicture2,
   Pin,
   Plus,
@@ -199,7 +197,7 @@ const QuickReminderForm = memo(function QuickReminderForm({
         </Button>
       </form>
       {remindTime !== null && (
-        <p id="mv-home-reminder-time" className="mb-2 inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
+        <p id="mv-home-reminder-time" className="mb-2 inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-caption font-medium text-accent">
           <span>将在 {formatFriendlyRemindTime(remindTime, nowMs)} 提醒</span>
         </p>
       )}
@@ -577,20 +575,23 @@ export const HomeDashboard = memo(function HomeDashboard({
       <BootSplashReady ready={active && !pluginsLoading && (Boolean(data) || failed)} isPreparing={isPageGuidePreparing} />
       <div
         ref={topBarRef}
-        className={`mv-tabs mv-home-topbar titlebar-drag flex shrink-0 items-center gap-2 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}
+        className={`mv-tabs mv-home-topbar titlebar-drag flex shrink-0 items-center gap-1.5 px-3 text-footnote text-secondary ${!listVisible && isMac ? 'mv-tabs-mac-collapsed' : ''}`}
       >
         {!listVisible && (
-          <IconButton label="展开侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
-            <PanelLeftOpen size={16} strokeWidth={1.75} />
-          </IconButton>
+          <div className="flex items-center gap-1 titlebar-no-drag shrink-0">
+            <IconButton size="sm" label="展开侧边栏" shortcut={shortcut('list')} onClick={onToggleList}>
+              <PanelLeft className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+            <IconButton size="sm" label="打开全库搜索" shortcut={shortcut('search')} onClick={onSearch}>
+              <Search className="w-4 h-4" strokeWidth={1.75} />
+            </IconButton>
+          </div>
         )}
-        <h1 className="flex shrink-0 items-center gap-1.5 font-medium text-primary">
-          <House size={15} strokeWidth={1.75} aria-hidden="true" />首页
-        </h1>
         <div className="titlebar-no-drag ml-auto flex min-w-0 items-center gap-1.5">
-          <PageGuide guide={WORKSPACE_GUIDES.home} active={active && (Boolean(data) || failed)} />
+          <IconButton label="AI 写作助手" shortcut={shortcut('ai')} onClick={onOpenAi}>
+            <Sparkles className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
           {statusControls}
-          <IconButton label="AI 写作助手" onClick={onOpenAi}><Sparkles size={16} strokeWidth={1.75} /></IconButton>
           <ContentZoomControls label="首页内容缩放" preference="homeZoom" />
         </div>
       </div>
@@ -682,11 +683,6 @@ export const HomeDashboard = memo(function HomeDashboard({
               </button>
             )}
           </header>
-
-          {onOpenPlugin && onOpenPluginCenter && (
-            <HomePluginBoard plugins={plugins} loading={pluginsLoading} active={active} pluginActions={pluginActions}
-              onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
-          )}
 
           <section className="mv-home-secondary" aria-label="笔记">
             <div className="mv-home-secondary-heading">
@@ -895,7 +891,7 @@ export const HomeDashboard = memo(function HomeDashboard({
                               </span>
                             </button>
                             {overdue && (
-                              <span className="shrink-0 rounded-full bg-danger-soft px-1.5 py-0.5 text-caption font-medium text-danger">
+                              <span className="shrink-0 rounded-md bg-danger-soft px-1.5 py-0.5 text-caption font-medium text-danger">
                                 已到期
                               </span>
                             )}
@@ -1113,6 +1109,22 @@ export const HomeDashboard = memo(function HomeDashboard({
               )}
             </aside>}
           </div>
+
+          {onOpenPlugin && onOpenPluginCenter && (
+            <div className="mt-5">
+              <HomePluginBoard
+                compactDock
+                plugins={plugins}
+                loading={pluginsLoading}
+                active={active}
+                pluginActions={pluginActions}
+                onOpenPlugin={onOpenPlugin}
+                onOpenPluginCenter={onOpenPluginCenter}
+                onOpenGuide={onOpenGuide}
+                onOpenShortcuts={onOpenShortcuts}
+              />
+            </div>
+          )}
         </div>
       </div>
 

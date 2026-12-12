@@ -929,11 +929,6 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
           : 'mv:sheetSize:plugin:builtin.screenshot-pin'
       }
       title={isEditing ? '截图二次标注' : '截图与贴图'}
-      subtitle={
-        isEditing
-          ? '标注后可复制、贴屏或插入笔记'
-          : '区域截图、标注与屏幕贴图'
-      }
       icon={<Camera className="h-4 w-4 text-accent" strokeWidth={1.75} />}
       headerExtra={
         <PluginQuickSwitcher

@@ -1,6 +1,7 @@
 import type {
   GitConfig,
   MergeReport,
+  RendererFlushResult,
   SyncResult,
   SyncStatus,
   VaultReloadPayload
@@ -41,9 +42,10 @@ export class GitSyncService {
     getToken: () => string
     onStatusChange?: (status: SyncStatus) => void
     onDatabaseReloaded?: (payload: VaultReloadPayload) => void
-    requestRendererFlush?: () => Promise<void>
+    requestRendererFlush?: () => Promise<RendererFlushResult | void>
     isOnline?: () => boolean
     staleLockMs?: number
+    gitTimeoutMs?: number
     useWorker?: boolean
     enableJitter?: boolean
     offloadSnapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
@@ -81,6 +83,7 @@ export class GitSyncService {
       requestRendererFlush: params.requestRendererFlush,
       isOnline: params.isOnline,
       staleLockMs: params.staleLockMs,
+      gitTimeoutMs: params.gitTimeoutMs,
       offloadSnapshot: this.offloadSnapshot,
       offloadMerge:
         params.offloadMerge ??

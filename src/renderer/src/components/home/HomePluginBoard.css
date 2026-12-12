@@ -69,42 +69,29 @@
   font-variant-numeric: tabular-nums;
 }
 
+.mv-home-plugins-dock {
+  padding: 13px 16px;
+}
+
 .mv-home-plugins-categories {
-  position: relative;
-  isolation: isolate;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--mv-radius-lg);
-  background: var(--mv-bg-subtle);
-  border: 1px solid color-mix(in srgb, var(--mv-separator) 70%, transparent);
-}
-
-.mv-home-plugin-filter-thumb {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;
-  border-radius: var(--mv-radius-md);
-  background: var(--mv-bg-window);
-  box-shadow: var(--mv-surface-sheen), var(--mv-shadow-xs), inset 0 0 0 1px var(--mv-separator);
+  gap: 6px;
 }
 
 .mv-home-plugin-filter {
   position: relative;
-  z-index: 1;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 26px;
-  padding: 3px 10px;
+  height: 28px;
+  padding: 0 11px;
   color: var(--mv-text-secondary);
-  font-size: 12.5px;
+  background: var(--mv-bg-subtle);
+  font-size: 12px;
   font-weight: 500;
-  border-radius: var(--mv-radius-md);
+  border-radius: var(--mv-radius-lg);
   white-space: nowrap;
   transition:
     color var(--mv-dur-fast) var(--mv-ease-out),
@@ -112,27 +99,25 @@
 }
 
 .mv-home-plugin-filter-count {
-  font-size: 11px;
+  font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-  color: var(--mv-text-tertiary);
-  opacity: 0.85;
+  color: inherit;
+  opacity: 0.72;
 }
 
 .mv-home-plugin-filter[aria-pressed='true'] {
-  color: var(--mv-text-primary);
-}
-
-.mv-home-plugin-filter[aria-pressed='true']:not([data-thumb-ready='true']) {
-  background: var(--mv-bg-window);
+  background: var(--mv-btn-ink);
+  color: var(--mv-text-on-ink);
   box-shadow: var(--mv-shadow-xs);
 }
 
 .mv-home-plugin-filter[aria-pressed='true'] .mv-home-plugin-filter-count {
-  color: var(--mv-text-primary);
-  opacity: 0.75;
+  color: var(--mv-text-on-ink);
+  opacity: 0.78;
 }
 
 .mv-home-plugin-filter:hover:not([aria-pressed='true']) {
+  background: var(--mv-bg-subtle-hover);
   color: var(--mv-text-primary);
 }
 

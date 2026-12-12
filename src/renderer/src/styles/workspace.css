@@ -304,7 +304,7 @@
 
 .mv-library-title {
   color: var(--mv-text-primary);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -959,13 +959,13 @@
 }
 
 .mv-outline-row {
-  min-height: 28px;
-  padding-block: 5px;
-  padding-right: 3px;
+  min-height: 27px;
+  padding-block: 4px;
+  padding-right: 4px;
   color: var(--mv-text-secondary);
-  font-size: 14px;
-  line-height: 20px;
-  border-radius: 5px;
+  font-size: 13px;
+  line-height: 19px;
+  border-radius: var(--mv-radius-sm);
   transition:
     background-color 120ms var(--mv-ease-out),
     color 120ms var(--mv-ease-out);

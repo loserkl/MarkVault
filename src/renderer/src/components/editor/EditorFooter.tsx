@@ -1,6 +1,6 @@
-import { Button } from '../../ui'
+import { Button, IconButton } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, BellPlus, Check, Focus, Maximize2, Target } from 'lucide-react'
+import { AlertTriangle, Loader2, AlignVerticalJustifyCenter, Check, Focus, Maximize2, Target } from 'lucide-react'
 import { readingMinutes as calculateReadingMinutes } from '../../utils/reading'
 import { FocusTimerPill } from './FocusTimerPill'
 import { usePref } from '../../utils/prefs'
@@ -181,16 +181,19 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
       <footer className="mv-editor-footer relative shrink-0 gap-2 px-3 flex items-center justify-between text-caption text-tertiary select-none">
         {/* Left: Clickable Word Stats + Writing Goal Progress */}
         <div ref={popRef} className="mv-footer-stats relative flex min-w-0 items-center gap-2">
-          <Button variant="plain" size="xs"
+          <Button
+            variant="plain"
+            size="xs"
             type="button"
             pressed={statsOpen}
             onClick={() => setStatsOpen((v) => !v)}
             aria-label="查看详细字数统计与写作目标"
             className="-ml-1.5 px-2 tabular-nums"
           >
-            <span className="font-medium text-secondary">{selectedWords > 0 ? `已选 ${selectedWords.toLocaleString()} 字 / 共 ` : ''}{wordCount.toLocaleString()} 字</span>
-            <span className="mv-footer-reading opacity-45">·</span>
-            <span className="mv-footer-reading whitespace-nowrap">约 {readingMinutes} 分钟阅读</span>
+            <span className="font-medium text-secondary">
+              {selectedWords > 0 ? `${selectedWords.toLocaleString()} / ` : ''}
+              {wordCount.toLocaleString()} 字
+            </span>
             {wordGoal > 0 && (
               <>
                 <span className="opacity-45">·</span>
@@ -302,58 +305,47 @@ export const EditorFooter: React.FC<EditorFooterProps> = React.memo(
               </Button>
             </Tooltip>
           )}
-          {!focusMode && onOpenNoteReminder && (
-            <Tooltip label="为当前笔记设置提醒" side="top">
-              <Button variant="plain" size="xs"
-                type="button"
-                onClick={onOpenNoteReminder}
-                aria-label="为当前笔记设置提醒"
-              >
-                <BellPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
-                <span className="mv-footer-action-label">设提醒</span>
-              </Button>
-            </Tooltip>
+          <FocusTimerPill />
+          {!focusMode && (
+            <div
+              className="inline-flex h-5 shrink-0 items-center justify-start gap-1.5 px-1 whitespace-nowrap"
+              aria-live="polite"
+            >
+              {saving ? (
+                <Loader2 className="w-3 h-3 animate-spin text-warning shrink-0" aria-hidden="true" />
+              ) : saveFailed ? (
+                <AlertTriangle className="w-3 h-3 text-danger shrink-0" aria-hidden="true" />
+              ) : (
+                <Check className="w-3 h-3 text-success shrink-0" aria-hidden="true" />
+              )}
+              {saveFailed && !saving ? (
+                <Button
+                  variant="link"
+                  size="xs"
+                  type="button"
+                  className="h-5 px-0 text-caption leading-none whitespace-nowrap"
+                  onClick={onRetrySave}
+                >
+                  重试保存
+                </Button>
+              ) : (
+                <span className={`truncate leading-none ${saving ? 'text-secondary' : ''}`}>
+                  {saving ? '保存中…' : '已保存'}
+                </span>
+              )}
+            </div>
           )}
           {!focusMode && onToggleFocus && (
-            <Tooltip label="专注模式" shortcut={shortcut('focus')} side="top">
-              <Button variant="plain" size="xs" type="button" aria-label="进入专注模式" onClick={onToggleFocus}>
-                <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} /><span className="mv-footer-action-label">专注</span>
-              </Button>
-            </Tooltip>
+            <IconButton
+              size="xs"
+              label="进入专注模式"
+              shortcut={shortcut('focus')}
+              tooltipSide="top"
+              onClick={onToggleFocus}
+            >
+              <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+            </IconButton>
           )}
-          <FocusTimerPill />
-          {!focusMode && syncControl}
-          {!focusMode && <>
-          <span className="w-px h-3.5 bg-separator mx-0.5 shrink-0" />
-
-          <div
-            className="inline-flex h-5 w-[72px] shrink-0 items-center justify-start gap-1.5 pl-0.5 whitespace-nowrap"
-            aria-live="polite"
-          >
-            {saving ? (
-              <Loader2 className="w-3 h-3 animate-spin text-warning shrink-0" aria-hidden="true" />
-            ) : saveFailed ? (
-              <AlertTriangle className="w-3 h-3 text-danger shrink-0" aria-hidden="true" />
-            ) : (
-              <Check className="w-3 h-3 text-success shrink-0" aria-hidden="true" />
-            )}
-            {saveFailed && !saving ? (
-              <Button
-                variant="link"
-                size="xs"
-                type="button"
-                className="h-5 px-0 text-caption leading-none whitespace-nowrap"
-                onClick={onRetrySave}
-              >
-                重试保存
-              </Button>
-            ) : (
-              <span className={`truncate leading-none ${saving ? 'text-secondary' : ''}`}>
-                {saving ? '保存中…' : '已保存'}
-              </span>
-            )}
-          </div>
-          </>}
         </div>
       </footer>
     )

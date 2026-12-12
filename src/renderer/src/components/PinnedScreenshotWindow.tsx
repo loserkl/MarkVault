@@ -501,7 +501,7 @@ export default function PinnedScreenshotWindow() {
           </div>
 
           {detail.clickThrough && (
-            <div className="pointer-events-none absolute left-1.5 top-1.5 z-panel inline-flex items-center gap-1 rounded-full bg-hud/90 px-2 py-0.5 text-caption font-medium text-hud-text">
+            <div className="pointer-events-none absolute left-1.5 top-1.5 z-panel inline-flex items-center gap-1 rounded-md bg-hud/90 px-2 py-0.5 text-caption font-medium text-hud-text">
               <Ghost className="h-3 w-3" strokeWidth={1.75} />
               <span>穿透中</span>
             </div>
@@ -511,7 +511,7 @@ export default function PinnedScreenshotWindow() {
 
       {hudMessage && (
         <div className="pointer-events-none absolute inset-0 z-toast flex items-center justify-center">
-          <div className="rounded-full bg-hud/90 px-3 py-1 text-footnote font-medium text-hud-text shadow-card">
+          <div className="rounded-lg bg-hud/90 px-3 py-1 text-footnote font-medium text-hud-text shadow-card">
             {hudMessage}
           </div>
         </div>

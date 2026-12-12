@@ -678,7 +678,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                 </div>
                 <div className="flex items-center gap-1.5 text-caption text-tertiary">
                   {item.pinned && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-accent-soft text-accent font-medium">
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-accent-soft text-accent font-medium">
                       <Pin className="w-2.5 h-2.5 fill-current" strokeWidth={2} />
                       置顶
                     </span>
@@ -693,7 +693,7 @@ export default function ClipboardHistoryTool(tool: WorkbenchToolProps) {
                     </>
                   )}
                   {justCopied && (
-                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-full bg-success text-on-ink font-medium">
+                    <span className="inline-flex items-center gap-0.5 px-1.5 py-[1px] rounded-sm bg-success text-on-ink font-medium">
                       <Check className="w-3 h-3" strokeWidth={2} />
                       已复制
                     </span>

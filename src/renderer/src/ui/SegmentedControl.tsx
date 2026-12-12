@@ -86,13 +86,15 @@ export function SegmentedControl<T extends string>({
       aria-label={label}
       onKeyDown={(event) => {
         const step = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
-        if (!step) return
+        if (!step) {
+          return
+        }
         event.preventDefault()
         const index = (activeIdx + step + options.length) % options.length
         onChange(options[index].value)
         itemRefs.current[index]?.focus()
       }}
-      className={`mv-control-track isolate relative inline-flex items-center p-0.5 rounded-md ${
+      className={`mv-control-track isolate relative inline-flex items-center p-0.5 rounded-lg ${
         fullWidth ? 'w-full' : ''
       } ${className}`}
     >
@@ -104,7 +106,7 @@ export function SegmentedControl<T extends string>({
             width: `${thumb.width}px`,
             transform: `translate3d(${thumb.left}px, 0, 0)`
           }}
-          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-sm"
+          className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md"
         />
       )}
       {options.map((opt, idx) => {
@@ -123,7 +125,7 @@ export function SegmentedControl<T extends string>({
             aria-selected={active}
             tabIndex={active || (activeIdx < 0 && idx === 0) ? 0 : -1}
             onClick={() => onChange(opt.value)}
-            className={`mv-keyboard-focus relative z-[1] inline-flex items-center justify-center whitespace-nowrap px-2.5 ${size === 'sm' ? 'h-6' : 'h-7'} rounded-sm text-footnote font-medium transition-colors duration-[var(--mv-dur-fast)] select-none ${
+            className={`mv-keyboard-focus relative z-[1] inline-flex items-center justify-center whitespace-nowrap px-2.5 ${size === 'sm' ? 'h-6' : 'h-7'} rounded-md text-footnote font-medium transition-colors duration-[var(--mv-dur-fast)] select-none ${
               fullWidth ? 'flex-1' : ''
             } ${
               active

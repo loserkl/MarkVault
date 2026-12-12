@@ -65,15 +65,15 @@ module.exports = {
         tooltip: "var(--mv-z-tooltip)"
       },
       fontSize: {
-        micro: ['11px', { lineHeight: '15px' }],
-        display: ['30px', { lineHeight: '38px', fontWeight: '700' }],
+        micro: ['11.5px', { lineHeight: '16px' }],
+        display: ['28px', { lineHeight: '36px', fontWeight: '700' }],
         caption: ['12px', { lineHeight: '17px' }],
-        footnote: ['13px', { lineHeight: '19px' }],
-        body: ['var(--mv-ui-font)', { lineHeight: '21px' }],
-        callout: ['15px', { lineHeight: '22px', fontWeight: '500' }],
-        headline: ['16px', { lineHeight: '23px', fontWeight: '600' }],
-        title: ['24px', { lineHeight: '32px', fontWeight: '700' }],
-        'doc-title': ['32px', { lineHeight: '40px', fontWeight: '700' }]
+        footnote: ['13px', { lineHeight: '18px' }],
+        body: ['var(--mv-ui-font)', { lineHeight: '20px' }],
+        callout: ['14px', { lineHeight: '20px', fontWeight: '600' }],
+        headline: ['15.5px', { lineHeight: '22px', fontWeight: '600' }],
+        title: ['22px', { lineHeight: '30px', fontWeight: '700' }],
+        'doc-title': ['27px', { lineHeight: '35px', fontWeight: '700' }]
       },
       borderRadius: {
         xs: '3px',

@@ -607,7 +607,6 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
       }}
       open={open}
       title="插件中心"
-      subtitle={tab === 'installed' ? '拖动卡片排序，右键查看更多操作' : '管理内置工具、脚本与在线插件'}
       icon={<Puzzle className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

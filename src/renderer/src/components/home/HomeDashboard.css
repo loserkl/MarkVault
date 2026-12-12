@@ -86,8 +86,8 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 9px;
-  border-radius: 999px;
+  padding: 2px 8px;
+  border-radius: var(--mv-radius-md);
   border: 1px solid var(--mv-separator);
   background: var(--mv-bg-elevated);
   color: var(--mv-text-secondary);
@@ -164,9 +164,9 @@
   align-items: center;
   gap: 7px;
   height: 30px;
-  padding: 0 11px 0 6px;
+  padding: 0 10px 0 6px;
   border: 1px solid var(--mv-separator);
-  border-radius: 999px;
+  border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
   color: var(--mv-text-primary);
   font-size: 13px;
@@ -190,11 +190,11 @@
 
 .mv-home-resume-badge {
   flex: none;
-  padding: 1px 7px;
-  border-radius: 999px;
+  padding: 2px 7px;
+  border-radius: var(--mv-radius-sm);
   background: var(--mv-btn-ink);
   color: var(--mv-text-on-ink);
-  font-size: 11px;
+  font-size: 11.5px;
   font-weight: 600;
 }
 
@@ -204,9 +204,9 @@
   align-items: center;
   gap: 5px;
   height: 30px;
-  padding: 0 11px;
+  padding: 0 10px;
   border: 1px solid var(--mv-separator);
-  border-radius: 999px;
+  border-radius: var(--mv-radius-lg);
   background: var(--mv-bg-elevated);
   color: var(--mv-text-secondary);
   font-size: 13px;
@@ -347,7 +347,7 @@
 
 .mv-home-section-count {
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--mv-radius-sm);
   background: var(--mv-bg-subtle);
   color: var(--mv-text-tertiary);
   font-size: 12px;
@@ -730,8 +730,8 @@
 
 .mv-home-index-chip.is-tag {
   height: 28px;
-  border-radius: 999px;
-  padding: 0 11px;
+  border-radius: var(--mv-radius-md);
+  padding: 0 10px;
 }
 
 .mv-home-index-chip:hover {

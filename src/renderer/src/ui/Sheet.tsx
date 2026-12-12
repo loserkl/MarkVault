@@ -378,13 +378,13 @@ export const Sheet: React.FC<SheetProps> = ({
               }
               standaloneCtx.onToggleMaximize()
             }}
-            className="titlebar-drag select-none mv-dialog-heading mv-plugin-header h-[52px] shrink-0 px-4 flex items-center justify-between gap-3"
+            className={`titlebar-drag select-none mv-dialog-heading mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'} shrink-0 px-4 flex items-center justify-between gap-3`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {icon && (
                 <span
                   data-plugin-category={iconCategory}
-                  className="mv-plugin-badge w-8 h-8"
+                  className="mv-plugin-badge w-7 h-7"
                 >
                   {icon}
                 </span>
@@ -527,14 +527,16 @@ export const Sheet: React.FC<SheetProps> = ({
               toggleMaximized()
             }}
             className={`mv-dialog-heading ${
-              size === 'workbench' ? 'mv-plugin-header h-[54px]' : 'h-[52px] border-b border-separator'
-            } shrink-0 px-4 sm:px-5 flex items-center justify-between gap-3`}
+              size === 'workbench'
+                ? `mv-plugin-header ${subtitle ? 'h-[50px]' : 'h-[42px]'}`
+                : `${subtitle ? 'h-[50px]' : 'h-[44px]'} border-b border-separator`
+            } shrink-0 px-4 flex items-center justify-between gap-3`}
           >
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
               {icon && (
                 <span
                   data-plugin-category={iconCategory}
-                  className="mv-plugin-badge w-8 h-8"
+                  className="mv-plugin-badge w-7 h-7"
                 >
                   {icon}
                 </span>

@@ -1915,7 +1915,7 @@ export default function ScreenCaptureOverlay() {
       {/* Top-center compact status pill: snap mode + color format + fullscreen + settings + Exit */}
       {imageEl && (!selection || selection.y >= 56) && (
         <div className="pointer-events-none fixed inset-x-0 top-3 z-panel flex justify-center">
-          <div className="pointer-events-auto mv-floating-dock inline-flex items-center gap-1.5 rounded-full border border-separator-strong/80 px-2.5 py-1 text-caption text-primary shadow-floating-bar">
+          <div className="pointer-events-auto mv-floating-dock inline-flex items-center gap-1.5 rounded-xl border border-separator-strong/80 px-2.5 py-1 text-caption text-primary shadow-floating-bar">
             {!selection ? (
               <>
                 <Button
@@ -2235,7 +2235,7 @@ export default function ScreenCaptureOverlay() {
       {/* Transient center HUD feedback */}
       {hudToast && (
         <div className="pointer-events-none fixed inset-0 z-toast flex items-center justify-center">
-          <div className="rounded-full bg-hud/90 px-3.5 py-1.5 text-footnote font-medium text-hud-text shadow-card">
+          <div className="rounded-lg bg-hud/90 px-3.5 py-1.5 text-footnote font-medium text-hud-text shadow-card">
             {hudToast}
           </div>
         </div>

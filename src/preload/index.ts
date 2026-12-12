@@ -56,6 +56,7 @@ import type {
   PluginRegistrySource,
   PluginUsageSnapshot,
   PublishTheme,
+  RecoveryDraftEntry,
   RemoteRegistryFetchResult,
   ReminderCreateInput,
   ReminderItem,
@@ -63,6 +64,7 @@ import type {
   ScreenshotCaptureResult,
   ScreenshotState,
   SearchResult,
+  SyncFlushAckPayload,
   SyncLog,
   SyncResult,
   SyncStatus,
@@ -327,7 +329,14 @@ export const api = {
     ipcRenderer.invoke('git:compress-history'),
   cloneVaultFromGit: (params: CloneVaultParams): Promise<{ vaultPath: string }> =>
     ipcRenderer.invoke('git:clone-vault', params),
-  ackSyncFlush: (requestId: string): void => ipcRenderer.send('sync:flush-ack', requestId),
+  ackSyncFlush: (requestId: string, result?: SyncFlushAckPayload): void =>
+    ipcRenderer.send('sync:flush-ack', requestId, result),
+  listRecoveryDrafts: (): Promise<RecoveryDraftEntry[]> =>
+    ipcRenderer.invoke('drafts:list'),
+  saveRecoveryDraft: (entry: RecoveryDraftEntry): Promise<boolean> =>
+    ipcRenderer.invoke('drafts:save', entry),
+  removeRecoveryDraft: (noteId?: string): Promise<boolean> =>
+    ipcRenderer.invoke('drafts:remove', noteId),
 
   // Reminders, Daily Journal & Desktop Floating Widget
   listReminders: (options?: { includeDone?: boolean }): Promise<ReminderItem[]> =>

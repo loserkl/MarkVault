@@ -9,6 +9,7 @@ import { ulid } from 'ulid'
 import type { MergeReport } from '../../shared/types'
 import { CURRENT_SCHEMA_VERSION, isPurgedNote, MAIN_DB_SCHEMA_SQL } from './schema'
 import { sha256String } from './pathUtils'
+import { SyncIntegrityError } from '../sync/errors'
 
 interface RawFolder {
   id: string
@@ -99,24 +100,76 @@ function formatConflictStamp(ts: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-function readAll<T>(db: Database.Database | null, sql: string): T[] {
-  if (!db) return []
+function hasTable(db: Database.Database, tableName: string): boolean {
+  const row = db
+    .prepare(`SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1`)
+    .get(tableName)
+  return row !== undefined
+}
+
+function hasColumn(db: Database.Database, tableName: string, columnName: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>
+  return cols.some((c) => c.name === columnName)
+}
+
+function buildNoteMetaSql(db: Database.Database): string {
+  const hasLocked = hasColumn(db, 'notes', 'is_locked')
+  return `SELECT id, folder_id, title, content_hash, revision, is_pinned, is_favorite, ${
+    hasLocked ? 'is_locked' : '0 AS is_locked'
+  }, is_deleted, deleted_at, updated_at, updated_by FROM notes`
+}
+
+function mergeField3Way<T>(
+  localVal: T,
+  remoteVal: T,
+  baseVal: T | undefined,
+  hasBase: boolean,
+  preferRemote: boolean
+): T {
+  if (localVal === remoteVal) return localVal
+  if (hasBase) {
+    const localChanged = localVal !== baseVal
+    const remoteChanged = remoteVal !== baseVal
+    if (localChanged && !remoteChanged) return localVal
+    if (!localChanged && remoteChanged) return remoteVal
+  }
+  return preferRemote ? remoteVal : localVal
+}
+
+function readRequiredAll<T>(db: Database.Database, sql: string, label: string): T[] {
   try {
     return db.prepare(sql).all() as T[]
-  } catch {
-    return []
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new SyncIntegrityError(`读取合并源数据失败 (${label}): ${detail}`)
   }
 }
 
-function readDataVersion(db: Database.Database | null): number {
-  if (!db) return 1
+function readOptionalTableAll<T>(
+  db: Database.Database,
+  tableName: string,
+  sql: string,
+  label: string
+): T[] {
   try {
+    if (!hasTable(db, tableName)) return []
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new SyncIntegrityError(`检查合并源表结构失败 (${label}): ${detail}`)
+  }
+  return readRequiredAll<T>(db, sql, label)
+}
+
+function readDataVersion(db: Database.Database, label: string): number {
+  try {
+    if (!hasTable(db, 'app_meta')) return 1
     const row = db.prepare(`SELECT value FROM app_meta WHERE key = 'data_version'`).get() as
       | { value: string }
       | undefined
     return row ? parseInt(row.value, 10) || 1 : 1
-  } catch {
-    return 1
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    throw new SyncIntegrityError(`读取合并源版本号失败 (${label}): ${detail}`)
   }
 }
 
@@ -174,10 +227,10 @@ export function mergeSqliteDatabases(params: {
 
     // 1. Merge folders (LWW by updated_at)
     const localFolders = new Map(
-      readAll<RawFolder>(localDb, `SELECT * FROM folders`).map((r) => [r.id, r])
+      readRequiredAll<RawFolder>(localDb, `SELECT * FROM folders`, 'local.folders').map((r) => [r.id, r])
     )
     const remoteFolders = new Map(
-      readAll<RawFolder>(remoteDb, `SELECT * FROM folders`).map((r) => [r.id, r])
+      readRequiredAll<RawFolder>(remoteDb, `SELECT * FROM folders`, 'remote.folders').map((r) => [r.id, r])
     )
     const allFolderIds = new Set([...localFolders.keys(), ...remoteFolders.keys()])
     const mergedFolders: RawFolder[] = []
@@ -196,8 +249,12 @@ export function mergeSqliteDatabases(params: {
     }
 
     // 2. Merge tags (by id + deduplicate identical case-insensitive names created offline)
-    const localTags = new Map(readAll<RawTag>(localDb, `SELECT * FROM tags`).map((r) => [r.id, r]))
-    const remoteTags = new Map(readAll<RawTag>(remoteDb, `SELECT * FROM tags`).map((r) => [r.id, r]))
+    const localTags = new Map(
+      readRequiredAll<RawTag>(localDb, `SELECT * FROM tags`, 'local.tags').map((r) => [r.id, r])
+    )
+    const remoteTags = new Map(
+      readRequiredAll<RawTag>(remoteDb, `SELECT * FROM tags`, 'remote.tags').map((r) => [r.id, r])
+    )
     const rawMergedTags = new Map<string, RawTag>()
     for (const id of new Set([...localTags.keys(), ...remoteTags.keys()])) {
       const l = localTags.get(id)
@@ -234,8 +291,8 @@ export function mergeSqliteDatabases(params: {
     }
 
     // 3. Merge attachments (deduplicate by sha256 & rel_path so UNIQUE never fails)
-    const localAtts = readAll<RawAttachment>(localDb, `SELECT * FROM attachments`)
-    const remoteAtts = readAll<RawAttachment>(remoteDb, `SELECT * FROM attachments`)
+    const localAtts = readRequiredAll<RawAttachment>(localDb, `SELECT * FROM attachments`, 'local.attachments')
+    const remoteAtts = readRequiredAll<RawAttachment>(remoteDb, `SELECT * FROM attachments`, 'remote.attachments')
     const attIdRemap = new Map<string, string>()
     const attBySha = new Map<string, RawAttachment>()
     const attByPath = new Map<string, RawAttachment>()
@@ -269,26 +326,40 @@ export function mergeSqliteDatabases(params: {
     for (const att of remoteAtts) considerAttachment(att, true)
     const finalAttachments = Array.from(attBySha.values())
 
-    // 4. Merge notes (3-way conflict detection + conflict copy preservation!)
+    // 4. Merge notes (field-level 3-way merge + conservative lock preservation + conflict copy preservation!)
     // Read only lightweight metadata columns during diff so full content_md blobs are NEVER
-    // loaded into 3-4 simultaneous JS Maps (streams winning rows 1-by-1 in writeTx below).
+    // loaded into 3-4 simultaneous JS Maps (fetches content_md on-demand only on true 2-sided content edits).
     interface NoteMergeMeta {
       id: string
+      folder_id: string | null
       title: string
       content_hash: string
       revision: number
+      is_pinned: number
+      is_favorite: number
+      is_locked: number
       is_deleted: number
       deleted_at: number | null
       updated_at: number
       updated_by: string
     }
-    interface BaseNoteMeta {
-      id: string
-      content_hash: string
-      is_deleted: number
+    interface NoteFieldOverrides {
+      folderId?: string | null
+      title?: string
+      contentHash?: string
+      isPinned?: number
+      isFavorite?: number
+      isLocked?: number
+      revision?: number
+      updatedAt?: number
     }
     type NoteWritePlan =
-      | { kind: 'copy'; source: 'local' | 'remote'; id: string; overrideRevision?: number; overrideUpdatedAt?: number }
+      | {
+          kind: 'copy'
+          source: 'local' | 'remote'
+          id: string
+          overrides?: NoteFieldOverrides
+        }
       | {
           kind: 'conflict_copy'
           source: 'local' | 'remote'
@@ -296,14 +367,58 @@ export function mergeSqliteDatabases(params: {
           conflictId: string
           conflictTitle: string
           winnerId: string
+          overrideFolderId?: string | null
+          overrideIsFavorite?: number
+          overrideIsLocked?: number
         }
 
-    const META_SQL = `SELECT id, title, content_hash, revision, is_deleted, deleted_at, updated_at, updated_by FROM notes`
-    const localNotes = new Map(readAll<NoteMergeMeta>(localDb, META_SQL).map((r) => [r.id, r]))
-    const remoteNotes = new Map(readAll<NoteMergeMeta>(remoteDb, META_SQL).map((r) => [r.id, r]))
-    const baseNotes = new Map(
-      readAll<BaseNoteMeta>(baseDb, `SELECT id, content_hash, is_deleted FROM notes`).map((r) => [r.id, r])
+    const mergeLocked3Way = (
+      l: NoteMergeMeta,
+      r: NoteMergeMeta,
+      b: NoteMergeMeta | undefined
+    ): number => {
+      const lLocked = l.is_locked ? 1 : 0
+      const rLocked = r.is_locked ? 1 : 0
+      if (lLocked === rLocked) return lLocked
+      if (b) {
+        const bLocked = b.is_locked ? 1 : 0
+        // If base was unlocked and either side added a lock, ALWAYS preserve the lock.
+        if (bLocked === 0) return 1
+        // Base was locked and one side unlocked it: stay conservative (keep locked) if the still-locked
+        // side concurrently edited the note's title or content, preventing unintended plaintext exposure.
+        const lockedSide = lLocked === 1 ? l : r
+        if (lockedSide.content_hash !== b.content_hash || lockedSide.title !== b.title) {
+          return 1
+        }
+        return 0
+      }
+      // Without a common base (2-way merge), prefer staying locked (vault-wide clearLockPassword
+      // still unlocks all notes via the winningLockHash invariant at the end of writeTx).
+      return 1
+    }
+
+    const localNotes = new Map(
+      readRequiredAll<NoteMergeMeta>(localDb, buildNoteMetaSql(localDb), 'local.notes').map((r) => [
+        r.id,
+        r
+      ])
     )
+    const remoteNotes = new Map(
+      readRequiredAll<NoteMergeMeta>(remoteDb, buildNoteMetaSql(remoteDb), 'remote.notes').map(
+        (r) => [r.id, r]
+      )
+    )
+    const baseNotes = new Map(
+      baseDb
+        ? readRequiredAll<NoteMergeMeta>(baseDb, buildNoteMetaSql(baseDb), 'base.notes').map(
+            (r) => [r.id, r]
+          )
+        : []
+    )
+
+    const selLocalBody = localDb.prepare(`SELECT content_md FROM notes WHERE id = ?`)
+    const selRemoteBody = remoteDb.prepare(`SELECT content_md FROM notes WHERE id = ?`)
+    const selBaseBody = baseDb ? baseDb.prepare(`SELECT content_md FROM notes WHERE id = ?`) : null
 
     const noteWritePlans: NoteWritePlan[] = []
     // Track conflict copy cloning so we can copy note_tags & note_attachments too
@@ -332,12 +447,61 @@ export function mergeSqliteDatabases(params: {
         continue
       }
 
+      const preferRemote = r.updated_at >= l.updated_at
+      const hasBase = Boolean(b)
+      const mergedFolderId = mergeField3Way(
+        l.folder_id,
+        r.folder_id,
+        b?.folder_id,
+        hasBase,
+        preferRemote
+      )
+      const mergedIsPinned = mergeField3Way(
+        l.is_pinned,
+        r.is_pinned,
+        b?.is_pinned,
+        hasBase,
+        preferRemote
+      )
+      const mergedIsFavorite = mergeField3Way(
+        l.is_favorite,
+        r.is_favorite,
+        b?.is_favorite,
+        hasBase,
+        preferRemote
+      )
+      const mergedIsLocked = mergeLocked3Way(l, r, b)
+
+      const metaOverrides: NoteFieldOverrides = {
+        folderId: mergedFolderId,
+        isPinned: mergedIsPinned,
+        isFavorite: mergedIsFavorite,
+        isLocked: mergedIsLocked
+      }
+
+      const metaDiffersFrom = (row: NoteMergeMeta): boolean =>
+        row.folder_id !== mergedFolderId ||
+        row.is_pinned !== mergedIsPinned ||
+        row.is_favorite !== mergedIsFavorite ||
+        (row.is_locked ? 1 : 0) !== mergedIsLocked
+
       const sameContent = l.content_hash === r.content_hash
       const sameDeleted = l.is_deleted === r.is_deleted
 
       if (sameContent && sameDeleted) {
-        // Metadata-only or identical: LWW by updated_at
-        noteWritePlans.push({ kind: 'copy', source: r.updated_at >= l.updated_at ? 'remote' : 'local', id })
+        const source: 'local' | 'remote' = preferRemote ? 'remote' : 'local'
+        const localChanged = metaDiffersFrom(l)
+        const remoteChanged = metaDiffersFrom(r)
+        noteWritePlans.push({
+          kind: 'copy',
+          source,
+          id,
+          overrides: {
+            ...metaOverrides,
+            updatedAt: localChanged || remoteChanged ? Math.max(l.updated_at, r.updated_at) : undefined
+          }
+        })
+        if (localChanged) report.updatedNotes++
         continue
       }
 
@@ -346,12 +510,41 @@ export function mergeSqliteDatabases(params: {
         const remoteChangedContent = r.content_hash !== b.content_hash || r.is_deleted !== b.is_deleted
 
         if (!localChangedContent && remoteChangedContent) {
-          noteWritePlans.push({ kind: 'copy', source: 'remote', id })
+          const mergedExtraFromLocal = metaDiffersFrom(r)
+          noteWritePlans.push({
+            kind: 'copy',
+            source: 'remote',
+            id,
+            overrides: {
+              ...metaOverrides,
+              ...(mergedExtraFromLocal
+                ? {
+                    revision: Math.max(l.revision, r.revision) + 1,
+                    updatedAt: Math.max(l.updated_at, r.updated_at)
+                  }
+                : {})
+            }
+          })
           report.updatedNotes++
           continue
         }
         if (localChangedContent && !remoteChangedContent) {
-          noteWritePlans.push({ kind: 'copy', source: 'local', id })
+          const mergedExtraFromRemote = metaDiffersFrom(l)
+          noteWritePlans.push({
+            kind: 'copy',
+            source: 'local',
+            id,
+            overrides: {
+              ...metaOverrides,
+              ...(mergedExtraFromRemote
+                ? {
+                    revision: Math.max(l.revision, r.revision) + 1,
+                    updatedAt: Math.max(l.updated_at, r.updated_at)
+                  }
+                : {})
+            }
+          })
+          if (mergedExtraFromRemote) report.updatedNotes++
           continue
         }
       }
@@ -363,20 +556,99 @@ export function mergeSqliteDatabases(params: {
           kind: 'copy',
           source: l.is_deleted ? 'remote' : 'local',
           id,
-          overrideRevision: Math.max(l.revision, r.revision) + 1,
-          overrideUpdatedAt: Math.max(l.updated_at, r.updated_at, now)
+          overrides: {
+            ...metaOverrides,
+            revision: Math.max(l.revision, r.revision) + 1,
+            updatedAt: Math.max(l.updated_at, r.updated_at, now)
+          }
         })
         if (l.is_deleted) report.updatedNotes++
         continue
       }
 
-      // Both sides deleted -> keep newer tombstone
+      // Both sides deleted -> keep newer tombstone with merged metadata
       if (l.is_deleted && r.is_deleted) {
-        noteWritePlans.push({ kind: 'copy', source: r.updated_at >= l.updated_at ? 'remote' : 'local', id })
+        noteWritePlans.push({
+          kind: 'copy',
+          source: preferRemote ? 'remote' : 'local',
+          id,
+          overrides: {
+            ...metaOverrides,
+            updatedAt: Math.max(l.updated_at, r.updated_at)
+          }
+        })
         continue
       }
 
-      // Both sides actively edited content differently -> keep newest in-place + create conflict copy for the other!
+      // Both sides actively edited title/content: check if title and body edits are disjoint in 3-way merge
+      if (b && selBaseBody) {
+        const lBodyRow = selLocalBody.get(id) as { content_md: string } | undefined
+        const rBodyRow = selRemoteBody.get(id) as { content_md: string } | undefined
+        const bBodyRow = selBaseBody.get(id) as { content_md: string } | undefined
+        if (lBodyRow && rBodyRow && bBodyRow) {
+          const localChangedTitle = l.title !== b.title
+          const remoteChangedTitle = r.title !== b.title
+          const localChangedBody = lBodyRow.content_md !== bBodyRow.content_md
+          const remoteChangedBody = rBodyRow.content_md !== bBodyRow.content_md
+
+          if (localChangedTitle && !localChangedBody && !remoteChangedTitle && remoteChangedBody) {
+            const mergedTitle = l.title
+            noteWritePlans.push({
+              kind: 'copy',
+              source: 'remote',
+              id,
+              overrides: {
+                ...metaOverrides,
+                title: mergedTitle,
+                contentHash: sha256String(`${mergedTitle}\n${rBodyRow.content_md}`),
+                revision: Math.max(l.revision, r.revision) + 1,
+                updatedAt: Math.max(l.updated_at, r.updated_at)
+              }
+            })
+            report.updatedNotes++
+            continue
+          }
+          if (!localChangedTitle && localChangedBody && remoteChangedTitle && !remoteChangedBody) {
+            const mergedTitle = r.title
+            noteWritePlans.push({
+              kind: 'copy',
+              source: 'local',
+              id,
+              overrides: {
+                ...metaOverrides,
+                title: mergedTitle,
+                contentHash: sha256String(`${mergedTitle}\n${lBodyRow.content_md}`),
+                revision: Math.max(l.revision, r.revision) + 1,
+                updatedAt: Math.max(l.updated_at, r.updated_at)
+              }
+            })
+            report.updatedNotes++
+            continue
+          }
+          if (!localChangedBody && !remoteChangedBody) {
+            const winningTitle = preferRemote ? r.title : l.title
+            const source: 'local' | 'remote' = preferRemote ? 'remote' : 'local'
+            noteWritePlans.push({
+              kind: 'copy',
+              source,
+              id,
+              overrides: {
+                ...metaOverrides,
+                title: winningTitle,
+                contentHash: sha256String(`${winningTitle}\n${lBodyRow.content_md}`),
+                revision: Math.max(l.revision, r.revision) + 1,
+                updatedAt: Math.max(l.updated_at, r.updated_at)
+              }
+            })
+            if (winningTitle !== l.title || metaDiffersFrom(l)) {
+              report.updatedNotes++
+            }
+            continue
+          }
+        }
+      }
+
+      // Both sides actively edited body differently -> keep newest in-place + create conflict copy for the other!
       const localWins = l.updated_at >= r.updated_at
       const winner = localWins ? l : r
       const loser = localWins ? r : l
@@ -385,7 +657,11 @@ export function mergeSqliteDatabases(params: {
         kind: 'copy',
         source: localWins ? 'local' : 'remote',
         id: winner.id,
-        overrideRevision: Math.max(l.revision, r.revision) + 1
+        overrides: {
+          ...metaOverrides,
+          revision: Math.max(l.revision, r.revision) + 1,
+          updatedAt: Math.max(l.updated_at, r.updated_at)
+        }
       })
 
       const conflictId = ulid()
@@ -397,7 +673,10 @@ export function mergeSqliteDatabases(params: {
         sourceId: loser.id,
         conflictId,
         conflictTitle,
-        winnerId: winner.id
+        winnerId: winner.id,
+        overrideFolderId: mergedFolderId,
+        overrideIsFavorite: mergedIsFavorite,
+        overrideIsLocked: mergedIsLocked
       })
       conflictCopySourceMap.set(conflictId, winner.id)
       report.conflictCopiesCreated++
@@ -417,8 +696,12 @@ export function mergeSqliteDatabases(params: {
         noteTagsMap.set(key, { ...nt, tag_id: mappedTagId })
       }
     }
-    for (const nt of readAll<RawNoteTag>(localDb, `SELECT * FROM note_tags`)) upsertNoteTag(nt)
-    for (const nt of readAll<RawNoteTag>(remoteDb, `SELECT * FROM note_tags`)) upsertNoteTag(nt)
+    for (const nt of readRequiredAll<RawNoteTag>(localDb, `SELECT * FROM note_tags`, 'local.note_tags')) {
+      upsertNoteTag(nt)
+    }
+    for (const nt of readRequiredAll<RawNoteTag>(remoteDb, `SELECT * FROM note_tags`, 'remote.note_tags')) {
+      upsertNoteTag(nt)
+    }
 
     // Clone active tags to conflict copies
     for (const [conflictId, sourceId] of conflictCopySourceMap.entries()) {
@@ -444,10 +727,18 @@ export function mergeSqliteDatabases(params: {
         noteAttsMap.set(key, { ...na, attachment_id: mappedAttId })
       }
     }
-    for (const na of readAll<RawNoteAttachment>(localDb, `SELECT * FROM note_attachments`)) {
+    for (const na of readRequiredAll<RawNoteAttachment>(
+      localDb,
+      `SELECT * FROM note_attachments`,
+      'local.note_attachments'
+    )) {
       upsertNoteAtt(na)
     }
-    for (const na of readAll<RawNoteAttachment>(remoteDb, `SELECT * FROM note_attachments`)) {
+    for (const na of readRequiredAll<RawNoteAttachment>(
+      remoteDb,
+      `SELECT * FROM note_attachments`,
+      'remote.note_attachments'
+    )) {
       upsertNoteAtt(na)
     }
 
@@ -465,7 +756,10 @@ export function mergeSqliteDatabases(params: {
     }
 
     // 7. Write all merged rows in a single atomic transaction
-    const nextVersion = Math.max(readDataVersion(localDb), readDataVersion(remoteDb)) + 1
+    const nextVersion = Math.max(
+      readDataVersion(localDb, 'local.app_meta'),
+      readDataVersion(remoteDb, 'remote.app_meta')
+    ) + 1
 
     const writeTx = outDb.transaction(() => {
       const insFolder = outDb.prepare(
@@ -523,33 +817,38 @@ export function mergeSqliteDatabases(params: {
         const stmt = plan.source === 'local' ? selLocalNote : selRemoteNote
         if (plan.kind === 'copy') {
           const n = stmt.get(plan.id) as RawNote | undefined
-          if (!n) continue
+          if (!n) {
+            throw new SyncIntegrityError(`合并写入时缺少笔记记录 (${plan.source}:${plan.id})`)
+          }
+          const ov = plan.overrides
           insNote.run(
             n.id,
-            n.folder_id,
-            n.title,
+            ov?.folderId !== undefined ? ov.folderId : n.folder_id,
+            ov?.title !== undefined ? ov.title : n.title,
             n.content_md,
             n.summary,
-            n.content_hash,
-            plan.overrideRevision ?? n.revision,
+            ov?.contentHash !== undefined ? ov.contentHash : n.content_hash,
+            ov?.revision ?? n.revision,
             n.word_count,
-            n.is_pinned,
-            n.is_favorite,
-            n.is_locked ?? 0,
+            ov?.isPinned !== undefined ? ov.isPinned : n.is_pinned,
+            ov?.isFavorite !== undefined ? ov.isFavorite : n.is_favorite,
+            ov?.isLocked !== undefined ? ov.isLocked : (n.is_locked ?? 0),
             n.is_conflict_copy,
             n.conflict_source_id,
             n.is_deleted,
             n.deleted_at,
             n.created_at,
-            plan.overrideUpdatedAt ?? n.updated_at,
+            ov?.updatedAt ?? n.updated_at,
             n.updated_by
           )
         } else {
           const loser = stmt.get(plan.sourceId) as RawNote | undefined
-          if (!loser) continue
+          if (!loser) {
+            throw new SyncIntegrityError(`生成冲突副本时缺少笔记记录 (${plan.source}:${plan.sourceId})`)
+          }
           insNote.run(
             plan.conflictId,
-            loser.folder_id,
+            plan.overrideFolderId !== undefined ? plan.overrideFolderId : loser.folder_id,
             plan.conflictTitle,
             loser.content_md,
             loser.summary,
@@ -557,8 +856,8 @@ export function mergeSqliteDatabases(params: {
             1,
             loser.word_count,
             0,
-            loser.is_favorite,
-            loser.is_locked ?? 0,
+            plan.overrideIsFavorite !== undefined ? plan.overrideIsFavorite : loser.is_favorite,
+            plan.overrideIsLocked !== undefined ? plan.overrideIsLocked : (loser.is_locked ?? 0),
             1,
             plan.winnerId,
             0,
@@ -586,10 +885,20 @@ export function mergeSqliteDatabases(params: {
 
       // 7. Merge reminders (LWW by updated_at; backward-compatible if older DB has no reminders table)
       const localReminders = new Map(
-        readAll<RawReminder>(localDb, `SELECT * FROM reminders`).map((r) => [r.id, r])
+        readOptionalTableAll<RawReminder>(
+          localDb,
+          'reminders',
+          `SELECT * FROM reminders`,
+          'local.reminders'
+        ).map((r) => [r.id, r])
       )
       const remoteReminders = new Map(
-        readAll<RawReminder>(remoteDb, `SELECT * FROM reminders`).map((r) => [r.id, r])
+        readOptionalTableAll<RawReminder>(
+          remoteDb,
+          'reminders',
+          `SELECT * FROM reminders`,
+          'remote.reminders'
+        ).map((r) => [r.id, r])
       )
       const allReminderIds = new Set([...localReminders.keys(), ...remoteReminders.keys()])
       const insReminder = outDb.prepare(

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { CircleHelp } from 'lucide-react'
 import type { PageGuideContent } from '../data/pageGuides'
-import { hasSeenPageGuide, markPageGuideSeen, shouldAutoStartPageGuide } from '../utils/pageGuideSeen'
+import { hasSeenPageGuide, markPageGuideSeen } from '../utils/pageGuideSeen'
 import { IconButton } from './IconButton'
 import { PageGuideTour } from './PageGuideTour'
 
@@ -105,9 +105,10 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
   const open = requested && ready && anchor !== null
 
   useLayoutEffect(() => {
-    if (guide.autoStart && shouldAutoStartPageGuide(guide.id)) requestGuide({ token, id: guide.id, scope })
-    return () => releaseGuide(token)
-  }, [guide.autoStart, guide.id, scope, token])
+    return () => {
+      releaseGuide(token)
+    }
+  }, [token])
 
   useEffect(() => {
     if (!requested || ready) return

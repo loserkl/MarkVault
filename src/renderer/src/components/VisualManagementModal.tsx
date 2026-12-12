@@ -400,7 +400,6 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       onClose={onClose}
       title="可视化管理中心"
       pageGuide={MANAGEMENT_GUIDES[tab]}
-      subtitle="内存、存储、写作与扩展总览"
       icon={<LayoutDashboard className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
       heightClass="h-[min(660px,84vh)]"

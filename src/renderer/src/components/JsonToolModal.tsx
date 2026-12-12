@@ -1381,7 +1381,6 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
       onPrimary={() => handleFormat()}
       open={open}
       title="JSON 工具"
-      subtitle="格式化、修复与节点树预览"
       icon={<Braces className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

@@ -1,7 +1,7 @@
 // 在保存顺序上做筛选与分页，跨页移动后聚焦目标卡片。
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import {
-  ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronLeft, ChevronRight, ClipboardList,
+  ArrowUpRight, BookOpen, Braces, Calculator, Camera, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ClipboardList,
   Code2, Database, FileCheck2, FileCode2, FileDiff, FileSearch, FileText, GitCompare, Globe2, Hash,
   Image as ImageIcon, Keyboard, Layers, Network, Palette, Pin, Puzzle, QrCode,
   ScanText, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Table2, Terminal, Wand2, Workflow, type LucideIcon
@@ -67,6 +67,7 @@ interface HomePluginBoardProps {
   plugins: InstalledPluginRecord[]
   loading?: boolean
   active?: boolean
+  compactDock?: boolean
   pluginActions: PluginCardActions
   onOpenPlugin: (pluginId: string) => void
   onOpenPluginCenter: () => void
@@ -75,8 +76,9 @@ interface HomePluginBoardProps {
 }
 
 export const HomePluginBoard = memo(function HomePluginBoard({
-  plugins, loading = false, active = true, pluginActions, onOpenPlugin, onOpenPluginCenter, onOpenGuide, onOpenShortcuts
+  plugins, loading = false, active = true, compactDock = false, pluginActions, onOpenPlugin, onOpenPluginCenter, onOpenGuide, onOpenShortcuts
 }: HomePluginBoardProps) {
+  const [expanded, setExpanded] = useState(!compactDock)
   const [category, setCategory] = useState<Category>('all')
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -84,69 +86,8 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const searchId = useId()
   const resultsId = useId()
   const gridRef = useRef<HTMLDivElement>(null)
-  const catTrackRef = useRef<HTMLDivElement>(null)
-  const catBtnRefs = useRef<Array<HTMLButtonElement | null>>([])
-  const prevCatIdxRef = useRef<number>(-1)
-  const [catThumb, setCatThumb] = useState<{ left: number; width: number; height: number; top: number; animate: boolean } | null>(null)
   const showSkeleton = useDelayedLoading(loading)
   const { schedulePrewarm, cancelPrewarm } = usePluginPrewarm(active)
-
-  const activeCategoryIdx = categories.findIndex((item) => item.value === category)
-  useLayoutEffect(() => {
-    const el = activeCategoryIdx >= 0 ? catBtnRefs.current[activeCategoryIdx] : null
-    if (!el) {
-      setCatThumb(null)
-      prevCatIdxRef.current = activeCategoryIdx
-      return
-    }
-    const switched = prevCatIdxRef.current >= 0 && prevCatIdxRef.current !== activeCategoryIdx
-    prevCatIdxRef.current = activeCategoryIdx
-    const measure = (animate: boolean): void => {
-      const width = el.offsetWidth
-      const height = el.offsetHeight
-      const left = el.offsetLeft
-      const top = el.offsetTop
-      if (width <= 0 || height <= 0) {
-        return
-      }
-      setCatThumb((prev) => {
-        const allowAnim = animate && Boolean(prev && prev.width > 0)
-        if (
-          prev &&
-          prev.left === left &&
-          prev.top === top &&
-          prev.width === width &&
-          prev.height === height &&
-          prev.animate === allowAnim
-        ) {
-          return prev
-        }
-        return { left, top, width, height, animate: allowAnim }
-      })
-    }
-    measure(switched)
-    let resizeRaf: number | null = null
-    const scheduleMeasure = () => {
-      if (resizeRaf !== null) {
-        return
-      }
-      resizeRaf = window.requestAnimationFrame(() => {
-        resizeRaf = null
-        measure(false)
-      })
-    }
-    const observer = new ResizeObserver(scheduleMeasure)
-    observer.observe(el)
-    if (catTrackRef.current) {
-      observer.observe(catTrackRef.current)
-    }
-    return () => {
-      if (resizeRaf !== null) {
-        window.cancelAnimationFrame(resizeRaf)
-      }
-      observer.disconnect()
-    }
-  }, [activeCategoryIdx, plugins.length])
 
   const enabled = useMemo(() => plugins
     .filter((plugin) => plugin.enabled), [plugins])
@@ -239,6 +180,96 @@ export const HomePluginBoard = memo(function HomePluginBoard({
     else if (event.key === 'ArrowUp') document.getElementById(searchId)?.focus()
   }
 
+  const dockPlugins = useMemo(() => {
+    const pinnedFirst = [...enabled].sort((a, b) => Number(b.pinned) - Number(a.pinned))
+    return pinnedFirst.slice(0, 6)
+  }, [enabled])
+
+  if (compactDock && !expanded) {
+    return (
+      <section className="mv-home-plugins mv-home-plugins-dock" aria-label="快捷工具">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <Puzzle size={15} strokeWidth={1.75} className="text-secondary shrink-0" aria-hidden="true" />
+            <h2 className="text-callout font-semibold text-primary">快捷工具</h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="plain"
+              size="xs"
+              title="快捷键"
+              aria-label="快捷键"
+              icon={<Keyboard size={13} strokeWidth={1.75} />}
+              data-guide-target="home-shortcuts"
+              onClick={onOpenShortcuts}
+            >
+              快捷键
+            </Button>
+            {enabled.length > dockPlugins.length && (
+              <Button
+                variant="plain"
+                size="xs"
+                onClick={() => setExpanded(true)}
+              >
+                展开全部 ({enabled.length})
+                <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              size="xs"
+              onClick={onOpenPluginCenter}
+              onPointerEnter={(event) => {
+                if (event.pointerType === 'mouse') {
+                  schedulePrewarm('__plugin-center__')
+                }
+              }}
+              onPointerLeave={cancelPrewarm}
+            >
+              插件中心 <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          </div>
+        </div>
+        {dockPlugins.length > 0 ? (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {dockPlugins.map(({ manifest }) => {
+              const Icon = icons[manifest.id]
+              return (
+                <button
+                  type="button"
+                  key={manifest.id}
+                  data-composite-row
+                  className="mv-keyboard-focus group flex items-center gap-2.5 h-10 px-3 rounded-lg border border-separator bg-window hover:bg-subtle hover:border-separator-strong text-left transition-colors duration-[var(--mv-dur-fast)]"
+                  {...cardProps(manifest.id)}
+                  title={manifest.description ? `${manifest.name} · ${manifest.description}` : manifest.name}
+                  aria-label={`打开插件 ${manifest.name}`}
+                  onClick={() => {
+                    closeMenu()
+                    onOpenPlugin(manifest.id)
+                  }}
+                >
+                  <span className="inline-flex w-6 h-6 shrink-0 items-center justify-center rounded-md bg-subtle text-primary">
+                    {Icon ? (
+                      <Icon size={15} strokeWidth={1.75} />
+                    ) : (
+                      <PluginIcon icon={manifest.icon} className="w-[15px] h-[15px]" colored={false} />
+                    )}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-footnote font-medium text-primary">
+                    {manifest.shortName || manifest.name}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="text-caption text-tertiary py-1">暂无已启用工具</div>
+        )}
+        {menu}
+      </section>
+    )
+  }
+
   return <section className="mv-home-plugins" aria-label="插件工作台">
     <div className="mv-home-plugins-top">
       <div className="mv-home-plugins-brand">
@@ -246,14 +277,13 @@ export const HomePluginBoard = memo(function HomePluginBoard({
           <Puzzle size={16} strokeWidth={1.75} />
         </span>
         <div className="min-w-0">
-          <h2 className="mv-home-plugins-title">插件工作台</h2>
-          <p className="mt-0.5 text-caption text-secondary">点击打开，拖动排序，右键查看更多操作。</p>
+          <h2 className="mv-home-plugins-title">快捷工具</h2>
         </div>
       </div>
       <div className="mv-home-plugin-search" data-key-hint={hasResults ? (canOpenFromSearch ? 'open' : 'browse') : undefined} data-has-query={Boolean(query)}>
         <SearchField id={searchId} value={query} aria-label="搜索插件"
           aria-controls={hasResults ? resultsId : undefined} aria-describedby={`${searchId}-hint`}
-          placeholder="搜索插件…" autoComplete="off" spellCheck={false} maxLength={100}
+          placeholder="搜索工具…" autoComplete="off" spellCheck={false} maxLength={100}
           onValueChange={value => { setQuery(value); setPage(0) }} onKeyDown={searchKeys} />
         <p id={`${searchId}-hint`} className="sr-only">按向下键浏览，搜索后按回车打开第一项。</p>
         {hasResults && <span className="mv-home-plugin-search-keys" aria-hidden="true">
@@ -261,44 +291,33 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </span>}
       </div>
       <div className="mv-home-plugin-actions">
+        {compactDock && (
+          <Button variant="plain" size="sm" onClick={() => setExpanded(false)}>
+            收起
+          </Button>
+        )}
         <Button variant="plain" size="sm" title="插件指南" aria-label="插件指南" className="mv-home-plugin-help"
           icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
-          <span>插件指南</span>
+          <span>指南</span>
         </Button>
         <Button variant="plain" size="sm" title="快捷键" aria-label="快捷键" className="mv-home-plugin-help"
           icon={<Keyboard size={14} strokeWidth={1.75} />} data-guide-target="home-shortcuts" onClick={onOpenShortcuts}>
           <span>快捷键</span>
         </Button>
         <Button variant="secondary" size="sm" className="mv-home-plugin-center" onClick={onOpenPluginCenter}
-          onPointerEnter={(event) => { if (event.pointerType === 'mouse') schedulePrewarm('__plugin-center__') }}
+          onPointerEnter={(event) => { if (event.pointerType === 'mouse') { schedulePrewarm('__plugin-center__') } }}
           onPointerLeave={cancelPrewarm}>
           插件中心 <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </div>
     </div>
     <div className="mv-home-plugins-controls">
-      <div ref={catTrackRef} className="mv-home-plugins-categories" role="group" aria-label="插件分类">
-        {catThumb && (
-          <span
-            aria-hidden="true"
-            data-animate={catThumb.animate ? 'true' : 'false'}
-            style={{
-              width: `${catThumb.width}px`,
-              height: `${catThumb.height}px`,
-              transform: `translate3d(${catThumb.left}px, ${catThumb.top}px, 0)`
-            }}
-            className="mv-seg-thumb mv-home-plugin-filter-thumb"
-          />
-        )}
-        {categories.map((item, idx) => (
+      <div className="mv-home-plugins-categories" role="group" aria-label="插件分类">
+        {categories.map((item) => (
           <button
             type="button"
             key={item.value}
-            ref={(el) => {
-              catBtnRefs.current[idx] = el
-            }}
             data-composite-row
-            data-thumb-ready={catThumb ? 'true' : undefined}
             className="mv-home-plugin-filter mv-keyboard-focus"
             aria-pressed={category === item.value}
             onClick={() => {

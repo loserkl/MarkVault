@@ -151,7 +151,6 @@ export const VaultInsightsModal: React.FC<VaultInsightsModalProps> = ({
       onClose={onClose}
       title="知识库看板与任务汇总"
       pageGuide={INSIGHTS_GUIDES[tab]}
-      subtitle="写作活跃度与跨笔记待办"
       icon={<Activity className="w-4 h-4" strokeWidth={1.75} />}
       size="lg"
       heightClass="h-[min(660px,84vh)]"

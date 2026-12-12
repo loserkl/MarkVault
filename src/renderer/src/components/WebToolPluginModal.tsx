@@ -120,7 +120,6 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       pageGuide={getPluginPageGuide(displayPlugin.id, displayPlugin.name, displayPlugin)}
       open={open}
       title={displayPlugin.name}
-      subtitle={displayPlugin.description || '在线工具'}
       icon={<Globe className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

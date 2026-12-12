@@ -61,9 +61,15 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
   const hasH = /\bh-/.test(className)
   const hasTextSize = /\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b/.test(className)
   let resolvedSize = sizes[size]
-  if (hasPx) resolvedSize = resolvedSize.replace(/\bpx-\S+\s*/g, '')
-  if (hasH) resolvedSize = resolvedSize.replace(/\bh-\S+\s*/g, '')
-  if (hasTextSize) resolvedSize = resolvedSize.replace(/\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b\s*/g, '')
+  if (hasPx) {
+    resolvedSize = resolvedSize.replace(/\bpx-\S+\s*/g, '')
+  }
+  if (hasH) {
+    resolvedSize = resolvedSize.replace(/\bh-\S+\s*/g, '')
+  }
+  if (hasTextSize) {
+    resolvedSize = resolvedSize.replace(/\btext-(?:micro|caption|footnote|body|callout|headline|title|display|doc-title)\b\s*/g, '')
+  }
   const sizeClass = variant === 'link' ? (hasTextSize ? '' : 'text-footnote') : resolvedSize.trim()
   const appearanceClass = pressed
     ? variant === 'secondary'
@@ -74,17 +80,24 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
     <button
       {...buttonRest}
       onMouseDown={(e) => {
-        if (!loading && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
+        if (!loading && buttonRef.current) {
+          initialWidth.current = buttonRef.current.offsetWidth
+        }
         onMouseDown?.(e)
       }}
       onClick={(e) => {
-        if (!loading && buttonRef.current) initialWidth.current = buttonRef.current.offsetWidth
+        if (!loading && buttonRef.current) {
+          initialWidth.current = buttonRef.current.offsetWidth
+        }
         onClick?.(e)
       }}
       ref={(node) => {
         buttonRef.current = node
-        if (typeof ref === 'function') ref(node)
-        else if (ref) ref.current = node
+        if (typeof ref === 'function') {
+          ref(node)
+        } else if (ref) {
+          ref.current = node
+        }
       }}
       type={type}
       disabled={disabled || loading}
@@ -94,7 +107,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       style={{ ...style, ...(loading && initialWidth.current ? { minWidth: initialWidth.current } : {}) }}
       className={`mv-button ${hasPos ? '' : 'relative'} inline-flex items-center ${
         hasJustify ? '' : 'justify-center'
-      } font-medium rounded-md select-none shrink-0 ${sizeClass} ${appearanceClass} ${className}`}
+      } font-medium rounded-lg select-none shrink-0 ${sizeClass} ${appearanceClass} ${className}`}
     >
       {icon && <span className="mv-button-icon inline-flex shrink-0">{loading ? spinner : icon}</span>}
       {loading && !icon ? (

@@ -99,10 +99,12 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
     const ranked: InstalledPluginRecord[] = []
     for (const id of frequentIds) {
       const plugin = enabled.get(id)
-      if (plugin) ranked.push(plugin)
+      if (plugin) {
+        ranked.push(plugin)
+      }
       enabled.delete(id)
     }
-    return [...ranked, ...enabled.values()].slice(0, 5)
+    return [...ranked, ...enabled.values()].slice(0, 4)
   }, [frequentIds, plugins])
 
   useLayoutEffect(() => {
@@ -206,7 +208,6 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
       </div>
       <div ref={scrollRef} className="mv-rail-scroll mv-thin-scroll">
         <div className="mv-rail-group" role="group" aria-label="笔记管理">
-          <span className="mv-rail-caption" aria-hidden="true">笔记</span>
           <RailButton icon={<House />} label="首页" shortcut={shortcut('home')} active={homeActive} onClick={onOpenHome} />
           <RailButton icon={<LibraryBig />} label="全部笔记" active={!homeActive && selection.type === 'all'} onClick={() => onSelectNav({ type: 'all' })} />
           <RailButton icon={<FolderTree />} label="文件目录" active={!homeActive && (selection.type === 'tree' || selection.type === 'folder')} onClick={() => onSelectNav({ type: 'tree' })} />
@@ -215,13 +216,11 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="日常记录">
-          <span className="mv-rail-caption" aria-hidden="true">日常</span>
           {onOpenDailyNote && <RailButton icon={<CalendarDays />} label="今日日记" shortcut={shortcut('daily')} onClick={onOpenDailyNote} />}
           {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut={shortcut('reminders')} count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
         </div>
         <div className="mv-rail-separator" />
         <div className="mv-rail-group" role="group" aria-label="常用插件">
-          <span className="mv-rail-caption" aria-hidden="true">插件</span>
           <RailButton icon={<Puzzle />} label="插件中心" shortcut={shortcut('plugins')} onClick={onOpenPluginCenter} />
           {frequentPlugins.map(({ manifest }) => (
             <RailButton

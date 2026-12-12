@@ -24,8 +24,8 @@
   --mv-fill-ice: #0071e3;
   --mv-fill-accent: var(--mv-fill-ice);
   --mv-fill-accent-hover: #005bb5;
-  --mv-btn-ink: #18181b;
-  --mv-btn-ink-hover: #2c2c31;
+  --mv-btn-ink: #2b2e38;
+  --mv-btn-ink-hover: #383c49;
   --mv-fill-accent-soft: color-mix(in srgb, var(--mv-fill-accent) 8%, transparent);
   --mv-bg-selected: color-mix(in srgb, var(--mv-fill-accent) 9%, transparent);
   --mv-rail-indicator: var(--mv-fill-accent);
@@ -34,7 +34,7 @@
   --mv-row-h: 32px;
   --mv-card-py: 8px;
   --mv-rail-item-size: 34px;
-  --mv-ui-font: 14px;
+  --mv-ui-font: 13px;
   --mv-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Noto Sans CJK SC", sans-serif;
   --mv-font-serif: "New York", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", SimSun, serif;
   --mv-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, "Liberation Mono", "Noto Sans Mono CJK SC", monospace;
@@ -47,11 +47,11 @@
   --mv-brand-bg: linear-gradient(160deg, #27272a, #111113 85%);
   --mv-brand-text: #ffffff;
   --mv-brand-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.14);
-  --mv-list-width-default: 280px;
-  --mv-format-bar-radius: 8px;
-  --mv-tab-height: 42px;
-  --mv-editor-header-height: 42px;
-  --mv-statusbar-height: 30px;
+  --mv-list-width-default: 276px;
+  --mv-format-bar-radius: 9px;
+  --mv-tab-height: 40px;
+  --mv-editor-header-height: 40px;
+  --mv-statusbar-height: 28px;
   /* Pure Neutral Apple / Craft Light Surfaces (zero blue cast) */
   --mv-bg-shell: #f5f5f7;
   --mv-bg-window: #ffffff;
@@ -105,11 +105,11 @@
   --mv-toolbar-scroll-shadow: 0 6px 18px -10px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.03);
   --mv-kbd-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1.5px 0 var(--mv-separator-strong), 0 2px 3px rgba(0, 0, 0, 0.04);
 
-  /* Corner Radii (Apple Sequoia / Craft Soft Precision) */
+  /* Corner Radii (Soft Rounded-Rectangle Precision — Non-Capsule) */
   --mv-radius-sm: 6px;
   --mv-radius-md: 8px;
-  --mv-radius-lg: 10px;
-  --mv-radius-xl: 13px;
+  --mv-radius-lg: 9px;
+  --mv-radius-xl: 12px;
 
   /* Apple Sequoia / Linear Motion Curves */
   --mv-ease-apple: cubic-bezier(0.32, 0.72, 0, 1);

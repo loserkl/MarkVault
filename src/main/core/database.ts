@@ -203,6 +203,7 @@ export class VaultDatabase {
   private searchStmtCache = new Map<string, Database.Statement>()
   private closed = false
   private periodicBackupPending = false
+  private pendingFtsRetryTimer: ReturnType<typeof setTimeout> | null = null
 
   private prep(sql: string): Database.Statement {
     const cached = this.stmtCache.get(sql)
@@ -380,7 +381,11 @@ export class VaultDatabase {
       .get() as { cnt: number }
 
     if (noteCountRow.cnt > 0 && ftsCountRow.cnt === 0) {
-      this.rebuildFtsIndex()
+      try {
+        this.rebuildFtsIndex()
+      } catch (err) {
+        console.warn('[MarkVault] Startup FTS rebuild failed; notes remain intact in working DB:', err)
+      }
     } else if (ftsCountRow.cnt > 0) {
       // One-time lightweight backfill of note_fts_map for O(log N) rowid deletes on legacy vaults
       const mapCount = (
@@ -392,6 +397,7 @@ export class VaultDatabase {
           .run()
       }
     }
+    this.flushPendingFtsUpdates()
 
     // Seed a welcome note only for brand new empty vaults (no snapshot and no notes/folders at all)
     const totalNotes = (this.db.prepare(`SELECT COUNT(*) AS cnt FROM notes`).get() as { cnt: number }).cnt
@@ -463,6 +469,10 @@ flowchart LR
   public close(): void {
     if (this.closed) return
     this.closed = true
+    if (this.pendingFtsRetryTimer) {
+      clearTimeout(this.pendingFtsRetryTimer)
+      this.pendingFtsRetryTimer = null
+    }
     this.stmtCache.clear()
     this.searchStmtCache.clear()
     try {
@@ -531,99 +541,159 @@ flowchart LR
   }
 
   /**
-   * Atomically replace working.sqlite with a verified SQLite file produced by sync integration.
-   * - Verifies full integrity BEFORE touching the live database.
-   * - Saves a rolling pre-sync backup into `.local/backups/` (and keeps an instant rollback target).
-   * - Incrementally refreshes FTS5 only for changed notes (falls back to full rebuild for > 200 changes).
+   * Atomically replace working.sqlite with a verified SQLite file produced by sync integration or restore.
+   * - Pins & verifies full integrity BEFORE creating any rollback backup or touching the live database.
+   * - Saves a mandatory rolling backup into `.local/backups/` (aborting if backup creation fails).
+   * - Replaces working.sqlite via same-volume rename WITHOUT unlinking the live DB first.
+   * - Incrementally refreshes FTS5 only for changed notes (or full rebuild for > 200 changes / restore).
+   * - Prunes expired rolling backups ONLY AFTER replacement succeeds.
    * Callers MUST hold the WriteGate exclusive lock.
    */
   public swapWorkingDatabaseFromFile(
     sourcePath: string,
-    backupTag = 'pre-sync',
-    options?: { skipVerify?: boolean }
-  ): { changedNoteIds: string[] } {
+    backupTag: string | null = 'pre-sync',
+    options?: {
+      skipVerify?: boolean
+      rebuildFts?: boolean
+      deferPrune?: boolean
+      verifyErrorPrefix?: string
+    }
+  ): { changedNoteIds: string[]; rollbackPath: string | null } {
     if (this.closed) {
       throw new Error('VaultDatabase is closed')
     }
-    if (!options?.skipVerify) {
-      const check = verifySqliteFile(sourcePath, true, true)
-      if (!check.ok) {
-        throw new Error(`同步结果完整性校验未通过，已保留本地数据库不变: ${check.detail}`)
+    if (!fs.existsSync(sourcePath)) {
+      throw new Error(`替换数据库失败：源文件不存在 (${sourcePath})`)
+    }
+
+    // 1. Pin & stage replacement next to working.sqlite FIRST so external cleanup/rotation can never delete it
+    fs.mkdirSync(this.paths.localDir, { recursive: true })
+    const stagedPath = `${this.paths.workingDb}.swap-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.tmp`
+    try {
+      fs.copyFileSync(sourcePath, stagedPath)
+
+      if (!options?.skipVerify) {
+        const check = verifySqliteFile(stagedPath, true, true)
+        if (!check.ok) {
+          const prefix =
+            options?.verifyErrorPrefix ?? '同步结果完整性校验未通过，已保留本地数据库不变'
+          throw new Error(`${prefix}: ${check.detail}`)
+        }
       }
-    }
 
-    const before = this.getNoteFingerprints()
+      const before = options?.rebuildFts ? null : this.getNoteFingerprints()
 
-    // Save a verified rolling backup of the previous working state before swapping
-    let rollbackPath: string | null = null
-    try {
-      const info = this.createLocalBackup(backupTag)
-      rollbackPath = info.fullPath
-    } catch {
-      // ignore if current working db is empty
-    }
-
-    // Stage the replacement next to working.sqlite so final swap is same-volume rename
-    const stagedPath = `${this.paths.workingDb}.swap-${Date.now()}.tmp`
-    if (fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath)
-    fs.copyFileSync(sourcePath, stagedPath)
-
-    try {
-      this.db.close()
-    } catch {
-      // ignore
-    }
-
-    try {
-      for (const suffix of ['-wal', '-shm']) {
-        const target = this.paths.workingDb + suffix
-        if (fs.existsSync(target)) fs.unlinkSync(target)
-      }
-      if (fs.existsSync(this.paths.workingDb)) fs.unlinkSync(this.paths.workingDb)
-      fs.renameSync(stagedPath, this.paths.workingDb)
-    } catch (err) {
-      if (fs.existsSync(stagedPath)) {
+      // 2. Save a mandatory verified rollback backup BEFORE touching working.sqlite (defer pruning!)
+      let rollbackPath: string | null = null
+      if (backupTag !== null) {
         try {
-          fs.unlinkSync(stagedPath)
-        } catch {
-          // ignore
+          const info = this.createLocalBackup(backupTag, { prune: false })
+          rollbackPath = info.fullPath
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err)
+          throw new Error(`创建保护性回退备份失败，已中止替换以保护当前数据: ${detail}`)
         }
       }
-      if (!fs.existsSync(this.paths.workingDb) && rollbackPath && fs.existsSync(rollbackPath)) {
-        fs.copyFileSync(rollbackPath, this.paths.workingDb)
+
+      // 3. Flush WAL and close current working DB, then atomically replace WITHOUT unlinking working.sqlite first
+      try {
+        this.db.pragma('wal_checkpoint(TRUNCATE)')
+      } catch {
+        // best effort flush before closing
       }
-      if (!this.closed) {
+      try {
+        this.db.close()
+      } catch {
+        // ignore
+      }
+
+      let renamed = false
+      try {
+        for (const suffix of ['-wal', '-shm']) {
+          const target = this.paths.workingDb + suffix
+          if (fs.existsSync(target)) fs.unlinkSync(target)
+        }
+        fs.renameSync(stagedPath, this.paths.workingDb)
+        renamed = true
         this.reopenWorkingConnection()
+      } catch (err) {
+        this.removeLocalBackupTempFile(stagedPath)
+        if (
+          (renamed || !fs.existsSync(this.paths.workingDb)) &&
+          rollbackPath &&
+          fs.existsSync(rollbackPath)
+        ) {
+          const recoverTmp = `${this.paths.workingDb}.rollback-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.tmp`
+          try {
+            fs.copyFileSync(rollbackPath, recoverTmp)
+            for (const suffix of ['-wal', '-shm']) {
+              const target = this.paths.workingDb + suffix
+              if (fs.existsSync(target)) fs.unlinkSync(target)
+            }
+            fs.renameSync(recoverTmp, this.paths.workingDb)
+          } finally {
+            this.removeLocalBackupTempFile(recoverTmp)
+          }
+        }
+        if (!this.closed) {
+          this.reopenWorkingConnection()
+        }
+        throw err
       }
-      throw err
-    }
 
-    this.reopenWorkingConnection()
+      const currentVer = this.getDataVersion()
+      this.setMeta('last_snapshot_version', String(currentVer))
 
-    const currentVer = this.getDataVersion()
-    this.setMeta('last_snapshot_version', String(currentVer))
-
-    const after = this.getNoteFingerprints()
-    const changedNoteIds: string[] = []
-    for (const id of new Set([...before.keys(), ...after.keys()])) {
-      if (before.get(id) !== after.get(id)) {
-        changedNoteIds.push(id)
-      }
-    }
-
-    if (changedNoteIds.length > 200 || before.size === 0) {
-      this.rebuildFtsIndex()
-    } else {
-      for (const noteId of changedNoteIds) {
-        if (after.has(noteId)) {
-          this.upsertNoteFts(noteId)
-        } else {
-          this.deleteNoteFromFts(noteId)
+      const changedNoteIds: string[] = []
+      const runFullFtsRebuildSafe = (): void => {
+        try {
+          this.rebuildFtsIndex()
+        } catch (err) {
+          console.warn('[MarkVault] Post-swap FTS rebuild failed; enqueueing notes for retry:', err)
+          const now = Date.now()
+          const ids = (this.prep(`SELECT id FROM notes`).all() as Array<{ id: string }>).map(
+            (r) => r.id
+          )
+          this.db.transaction(() => {
+            this.enqueuePendingFtsInTx(ids, now)
+          })()
+          this.schedulePendingFtsRetry()
         }
       }
-    }
 
-    return { changedNoteIds }
+      if (options?.rebuildFts || !before) {
+        runFullFtsRebuildSafe()
+      } else {
+        const after = this.getNoteFingerprints()
+        for (const id of new Set([...before.keys(), ...after.keys()])) {
+          if (before.get(id) !== after.get(id)) {
+            changedNoteIds.push(id)
+          }
+        }
+
+        if (changedNoteIds.length > 200 || before.size === 0) {
+          runFullFtsRebuildSafe()
+        } else if (changedNoteIds.length > 0) {
+          const now = Date.now()
+          this.db.transaction(() => {
+            this.enqueuePendingFtsInTx(changedNoteIds, now)
+          })()
+          this.syncPendingFtsAfterCommit(
+            changedNoteIds.map((noteId) => ({ noteId, updatedAt: now }))
+          )
+        }
+        this.flushPendingFtsUpdates()
+      }
+
+      // 4. Prune stale rolling backups ONLY AFTER replacement has completely succeeded
+      if (rollbackPath && !options?.deferPrune) {
+        this.pruneLocalBackups()
+      }
+
+      return { changedNoteIds, rollbackPath }
+    } finally {
+      this.removeLocalBackupTempFile(stagedPath)
+    }
   }
 
   private reopenWorkingConnection(): void {
@@ -662,25 +732,9 @@ flowchart LR
     if (!fs.existsSync(this.paths.snapshotDb)) {
       throw new Error('Snapshot database data/notes.sqlite not found')
     }
-    try {
-      this.db.close()
-    } catch {
-      // ignore
-    }
-
-    // Remove stale WAL/SHM before copying fresh snapshot
-    for (const suffix of ['', '-wal', '-shm']) {
-      const target = this.paths.workingDb + suffix
-      if (fs.existsSync(target)) {
-        fs.unlinkSync(target)
-      }
-    }
-    fs.copyFileSync(this.paths.snapshotDb, this.paths.workingDb)
-
-    this.reopenWorkingConnection()
-    const currentVer = this.getDataVersion()
-    this.setMeta('last_snapshot_version', String(currentVer))
-    this.rebuildFtsIndex()
+    this.swapWorkingDatabaseFromFile(this.paths.snapshotDb, null, {
+      rebuildFts: true
+    })
   }
 
   // ==================== Meta & Version Tracking ====================
@@ -884,23 +938,30 @@ flowchart LR
     const trimmed = name.trim() || '新建文件夹'
     const id = ulid()
     const now = Date.now()
-    const maxOrder = this.db
-      .prepare(`SELECT COALESCE(MAX(sort_order), 0) AS m FROM folders WHERE parent_id IS ? AND is_deleted = 0`)
-      .get(parentId) as { m: number }
+    const sortOrder = this.db.transaction(() => {
+      const maxOrder = this.db
+        .prepare(
+          `SELECT COALESCE(MAX(sort_order), 0) AS m FROM folders WHERE parent_id IS ? AND is_deleted = 0`
+        )
+        .get(parentId) as { m: number }
 
-    this.db
-      .prepare(
-        `INSERT INTO folders (id, name, parent_id, sort_order, is_deleted, created_at, updated_at, updated_by)
-         VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
-      )
-      .run(id, trimmed, parentId, maxOrder.m + 1, now, now, this.deviceName)
+      const nextOrder = maxOrder.m + 1
+      this.db
+        .prepare(
+          `INSERT INTO folders (id, name, parent_id, sort_order, is_deleted, created_at, updated_at, updated_by)
+           VALUES (?, ?, ?, ?, 0, ?, ?, ?)`
+        )
+        .run(id, trimmed, parentId, nextOrder, now, now, this.deviceName)
 
-    this.bumpDataVersion()
+      this.bumpDataVersion()
+      return nextOrder
+    })()
+
     return {
       id,
       name: trimmed,
       parentId,
-      sortOrder: maxOrder.m + 1,
+      sortOrder,
       isDeleted: false,
       createdAt: now,
       updatedAt: now,
@@ -937,10 +998,12 @@ flowchart LR
   public renameFolder(id: string, name: string): Folder {
     const trimmed = name.trim() || '未命名文件夹'
     const now = Date.now()
-    this.db
-      .prepare(`UPDATE folders SET name = ?, updated_at = ?, updated_by = ? WHERE id = ?`)
-      .run(trimmed, now, this.deviceName, id)
-    this.bumpDataVersion()
+    this.db.transaction(() => {
+      this.db
+        .prepare(`UPDATE folders SET name = ?, updated_at = ?, updated_by = ? WHERE id = ?`)
+        .run(trimmed, now, this.deviceName, id)
+      this.bumpDataVersion()
+    })()
     const row = this.db.prepare(`SELECT * FROM folders WHERE id = ?`).get(id) as FolderRow
     return {
       id: row.id,
@@ -989,7 +1052,7 @@ flowchart LR
       }
     }
 
-    const tx = this.db.transaction(() => {
+    const affectedNotes = this.db.transaction(() => {
       const delFolder = this.db.prepare(
         `UPDATE folders SET is_deleted = 1, updated_at = ?, updated_by = ? WHERE id = ?`
       )
@@ -997,21 +1060,25 @@ flowchart LR
         `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ?
          WHERE folder_id = ? AND is_deleted = 0`
       )
-      const affectedNotes: string[] = []
+      const affected: string[] = []
       for (const fid of toDelete) {
         const rows = this.db
           .prepare(`SELECT id FROM notes WHERE folder_id = ? AND is_deleted = 0`)
           .all(fid) as Array<{ id: string }>
-        for (const r of rows) affectedNotes.push(r.id)
+        for (const r of rows) affected.push(r.id)
         moveNotesToTrash.run(now, now, this.deviceName, fid)
         delFolder.run(now, this.deviceName, fid)
       }
-      for (const nid of affectedNotes) {
-        this.deleteNoteFromFts(nid)
+      if (affected.length > 0) {
+        this.enqueuePendingFtsInTx(affected, now)
       }
-    })
-    tx()
-    this.bumpDataVersion()
+      this.bumpDataVersion()
+      return affected
+    })()
+
+    if (affectedNotes.length > 0) {
+      this.syncPendingFtsAfterCommit(affectedNotes.map((noteId) => ({ noteId, updatedAt: now })))
+    }
   }
 
   // ==================== Notes ====================
@@ -1228,33 +1295,38 @@ flowchart LR
     const { summary, wordCount } = extractSummaryAndWordCount(contentMd)
     const contentHash = sha256String(`${title}\n${contentMd}`)
 
-    this.db
-      .prepare(
-        `INSERT INTO notes (
-          id, folder_id, title, content_md, summary, content_hash, revision,
-          word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
-          is_deleted, deleted_at, created_at, updated_at, updated_by
-        ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
-      )
-      .run(
-        id,
-        input.folderId ?? null,
-        title,
-        contentMd,
-        summary,
-        contentHash,
-        wordCount,
-        input.isPinned ? 1 : 0,
-        input.isFavorite ? 1 : 0,
-        input.isLocked ? 1 : 0,
-        createdAt,
-        now,
-        this.deviceName
-      )
+    const writeTx = this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO notes (
+            id, folder_id, title, content_md, summary, content_hash, revision,
+            word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
+            is_deleted, deleted_at, created_at, updated_at, updated_by
+          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 0, NULL, 0, NULL, ?, ?, ?)`
+        )
+        .run(
+          id,
+          input.folderId ?? null,
+          title,
+          contentMd,
+          summary,
+          contentHash,
+          wordCount,
+          input.isPinned ? 1 : 0,
+          input.isFavorite ? 1 : 0,
+          input.isLocked ? 1 : 0,
+          createdAt,
+          now,
+          this.deviceName
+        )
 
-    this.syncNoteAttachmentRefs(id, contentMd, now)
-    this.upsertNoteFts(id)
-    this.bumpDataVersion()
+      this.syncNoteAttachmentRefs(id, contentMd, now)
+      this.enqueuePendingFtsInTx(id, now)
+      this.bumpDataVersion()
+    })
+    writeTx()
+
+    this.syncPendingFtsAfterCommit([{ noteId: id, updatedAt: now }])
     this.recordNoteVersion(id, title, contentMd, wordCount, '创建笔记', true)
 
     return this.getNote(id)!
@@ -1316,38 +1388,47 @@ flowchart LR
       const conflictTitle = `${title || existing.title || '无标题笔记'} [冲突副本 - ${this.deviceName} ${stamp}]`
       const conflictHash = sha256String(`${conflictTitle}\n${contentMd}`)
 
-      this.db
-        .prepare(
-          `INSERT INTO notes (
-            id, folder_id, title, content_md, summary, content_hash, revision,
-            word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
-            is_deleted, deleted_at, created_at, updated_at, updated_by
-          ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 1, ?, 0, NULL, ?, ?, ?)`
-        )
-        .run(
-          conflictId,
-          folderId,
-          conflictTitle,
-          contentMd,
-          summary,
-          conflictHash,
-          wordCount,
-          isFavorite,
-          isLocked,
-          existing.id,
-          now,
-          now,
-          this.deviceName
-        )
+      const conflictTx = this.db.transaction(() => {
+        this.db
+          .prepare(
+            `INSERT INTO notes (
+              id, folder_id, title, content_md, summary, content_hash, revision,
+              word_count, is_pinned, is_favorite, is_locked, is_conflict_copy, conflict_source_id,
+              is_deleted, deleted_at, created_at, updated_at, updated_by
+            ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?, 1, ?, 0, NULL, ?, ?, ?)`
+          )
+          .run(
+            conflictId,
+            folderId,
+            conflictTitle,
+            contentMd,
+            summary,
+            conflictHash,
+            wordCount,
+            isFavorite,
+            isLocked,
+            existing.id,
+            now,
+            now,
+            this.deviceName
+          )
 
-      // Clone active tags to the conflict copy
-      const existingTags = this.getTagsForNote(existing.id)
-      for (const tag of existingTags) {
-        this.addTagToNote(conflictId, tag.id)
-      }
-      this.syncNoteAttachmentRefs(conflictId, contentMd, now)
-      this.upsertNoteFts(conflictId)
-      this.bumpDataVersion()
+        // Clone active tags to the conflict copy atomically inside the same main-DB transaction
+        const existingTags = this.getTagsForNote(existing.id)
+        const insTag = this.prep(
+          `INSERT INTO note_tags (note_id, tag_id, is_deleted, updated_at) VALUES (?, ?, 0, ?)
+           ON CONFLICT(note_id, tag_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
+        )
+        for (const tag of existingTags) {
+          insTag.run(conflictId, tag.id, now)
+        }
+        this.syncNoteAttachmentRefs(conflictId, contentMd, now)
+        this.enqueuePendingFtsInTx(conflictId, now)
+        this.bumpDataVersion()
+      })
+      conflictTx()
+
+      this.syncPendingFtsAfterCommit([{ noteId: conflictId, updatedAt: now }])
       this.recordNoteVersion(conflictId, conflictTitle, contentMd, wordCount, '并发保存冲突副本', true)
 
       const latest = this.getNote(id)!
@@ -1399,6 +1480,13 @@ flowchart LR
         updatedWikiLinkNoteIds = this.propagateWikiLinkRenameInTx(id, existing.title, title, now)
       }
 
+      if (contentChanged || lockChanged) {
+        this.enqueuePendingFtsInTx(id, now)
+      }
+      if (updatedWikiLinkNoteIds.length > 0) {
+        this.enqueuePendingFtsInTx(updatedWikiLinkNoteIds, now)
+      }
+
       this.bumpDataVersion()
     })
     writeTx()
@@ -1407,18 +1495,35 @@ flowchart LR
     if (contentChanged) {
       this.recordNoteVersion(id, title, contentMd, wordCount, '自动快照', false)
     }
+    const ftsEntries: Array<{
+      noteId: string
+      updatedAt: number
+      preloaded?: {
+        title: string
+        contentMd: string
+        isDeleted: boolean
+        isLocked?: boolean
+        tagsText: string
+      }
+    }> = []
     if (contentChanged || lockChanged) {
-      this.upsertNoteFts(id, {
-        title,
-        contentMd,
-        isDeleted: Boolean(existing.is_deleted),
-        isLocked: Boolean(isLocked),
-        tagsText: tags.map((t) => t.name).join(' ')
+      ftsEntries.push({
+        noteId: id,
+        updatedAt: now,
+        preloaded: {
+          title,
+          contentMd,
+          isDeleted: Boolean(existing.is_deleted),
+          isLocked: Boolean(isLocked),
+          tagsText: tags.map((t) => t.name).join(' ')
+        }
       })
     }
-
     for (const linkedNoteId of updatedWikiLinkNoteIds) {
-      this.upsertNoteFts(linkedNoteId)
+      ftsEntries.push({ noteId: linkedNoteId, updatedAt: now })
+    }
+    if (ftsEntries.length > 0) {
+      this.syncPendingFtsAfterCommit(ftsEntries)
     }
 
     const updated: Note = {
@@ -1452,41 +1557,54 @@ flowchart LR
 
   public softDeleteNote(id: string): void {
     const now = Date.now()
-    const result = this.db
-      .prepare(
-        `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ?
-         WHERE id = ? AND is_deleted = 0`
-      )
-      .run(now, now, this.deviceName, id)
-    if (result.changes === 0) return
-    this.deleteNoteFromFts(id)
-    this.bumpDataVersion()
+    const changed = this.db.transaction(() => {
+      const result = this.db
+        .prepare(
+          `UPDATE notes SET is_deleted = 1, deleted_at = ?, updated_at = ?, updated_by = ?
+           WHERE id = ? AND is_deleted = 0`
+        )
+        .run(now, now, this.deviceName, id)
+      if (result.changes === 0) return false
+      this.enqueuePendingFtsInTx(id, now)
+      this.bumpDataVersion()
+      return true
+    })()
+    if (!changed) return
+    this.syncPendingFtsAfterCommit([{ noteId: id, updatedAt: now }])
   }
 
   public restoreNote(id: string): Note | null {
     const now = Date.now()
-    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
-    if (!row || isPurgedNote(row)) return null
-    if (!row.is_deleted) return this.mapNote(row, this.getTagsForNote(id))
+    const restored = this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(id) as NoteRow | undefined
+      if (!row || isPurgedNote(row)) return 'missing' as const
+      if (!row.is_deleted) return 'already_live' as const
 
-    // If parent folder was deleted, restore note to root (folder_id = null)
-    let folderId = row.folder_id
-    if (folderId) {
-      const f = this.db
-        .prepare(`SELECT is_deleted FROM folders WHERE id = ?`)
-        .get(folderId) as { is_deleted: number } | undefined
-      if (!f || f.is_deleted) {
-        folderId = null
+      // If parent folder was deleted, restore note to root (folder_id = null)
+      let folderId = row.folder_id
+      if (folderId) {
+        const f = this.db
+          .prepare(`SELECT is_deleted FROM folders WHERE id = ?`)
+          .get(folderId) as { is_deleted: number } | undefined
+        if (!f || f.is_deleted) {
+          folderId = null
+        }
       }
-    }
 
-    this.db
-      .prepare(
-        `UPDATE notes SET is_deleted = 0, deleted_at = NULL, folder_id = ?, updated_at = ?, updated_by = ? WHERE id = ?`
-      )
-      .run(folderId, now, this.deviceName, id)
-    this.upsertNoteFts(id)
-    this.bumpDataVersion()
+      this.db
+        .prepare(
+          `UPDATE notes SET is_deleted = 0, deleted_at = NULL, folder_id = ?, updated_at = ?, updated_by = ? WHERE id = ?`
+        )
+        .run(folderId, now, this.deviceName, id)
+      this.enqueuePendingFtsInTx(id, now)
+      this.bumpDataVersion()
+      return 'restored' as const
+    })()
+
+    if (restored === 'missing') return null
+    if (restored === 'restored') {
+      this.syncPendingFtsAfterCommit([{ noteId: id, updatedAt: now }])
+    }
     return this.getNote(id)
   }
 
@@ -1527,20 +1645,29 @@ flowchart LR
       return
     }
     const now = Date.now()
-    const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(conflictNoteId) as
-      | NoteRow
-      | undefined
-    const cleanTitle = row ? stripConflictSuffix(row.title) : null
-    if (row && cleanTitle && cleanTitle !== row.title) {
-      this.db
-        .prepare(
-          `UPDATE notes
-           SET is_conflict_copy = 0, conflict_source_id = NULL, title = ?, content_hash = ?, updated_at = ?, updated_by = ?
-           WHERE id = ?`
-        )
-        .run(cleanTitle, sha256String(`${cleanTitle}\n${row.content_md}`), now, this.deviceName, conflictNoteId)
-      this.upsertNoteFts(conflictNoteId)
-    } else {
+    const titleChanged = this.db.transaction(() => {
+      const row = this.db.prepare(`SELECT * FROM notes WHERE id = ?`).get(conflictNoteId) as
+        | NoteRow
+        | undefined
+      const cleanTitle = row ? stripConflictSuffix(row.title) : null
+      if (row && cleanTitle && cleanTitle !== row.title) {
+        this.db
+          .prepare(
+            `UPDATE notes
+             SET is_conflict_copy = 0, conflict_source_id = NULL, title = ?, content_hash = ?, updated_at = ?, updated_by = ?
+             WHERE id = ?`
+          )
+          .run(
+            cleanTitle,
+            sha256String(`${cleanTitle}\n${row.content_md}`),
+            now,
+            this.deviceName,
+            conflictNoteId
+          )
+        this.enqueuePendingFtsInTx(conflictNoteId, now)
+        this.bumpDataVersion()
+        return true
+      }
       this.db
         .prepare(
           `UPDATE notes
@@ -1548,8 +1675,12 @@ flowchart LR
            WHERE id = ?`
         )
         .run(now, this.deviceName, conflictNoteId)
+      this.bumpDataVersion()
+      return false
+    })()
+    if (titleChanged) {
+      this.syncPendingFtsAfterCommit([{ noteId: conflictNoteId, updatedAt: now }])
     }
-    this.bumpDataVersion()
   }
 
   // ==================== Optimistic Concurrency & Conflict Center ====================
@@ -1854,10 +1985,12 @@ flowchart LR
     const now = Date.now()
     if (existing) {
       if (existing.is_deleted) {
-        this.db
-          .prepare(`UPDATE tags SET is_deleted = 0, name = ?, updated_at = ? WHERE id = ?`)
-          .run(trimmed, now, existing.id)
-        this.bumpDataVersion()
+        this.db.transaction(() => {
+          this.db
+            .prepare(`UPDATE tags SET is_deleted = 0, name = ?, updated_at = ? WHERE id = ?`)
+            .run(trimmed, now, existing.id)
+          this.bumpDataVersion()
+        })()
       }
       return {
         id: existing.id,
@@ -1869,69 +2002,91 @@ flowchart LR
     }
 
     const id = ulid()
-    this.db
-      .prepare(`INSERT INTO tags (id, name, color, is_deleted, updated_at) VALUES (?, ?, ?, 0, ?)`)
-      .run(id, trimmed, color, now)
-    this.bumpDataVersion()
+    this.db.transaction(() => {
+      this.db
+        .prepare(`INSERT INTO tags (id, name, color, is_deleted, updated_at) VALUES (?, ?, ?, 0, ?)`)
+        .run(id, trimmed, color, now)
+      this.bumpDataVersion()
+    })()
     return { id, name: trimmed, color, isDeleted: false, updatedAt: now }
   }
 
   public addTagToNote(noteId: string, tagId: string): void {
     const now = Date.now()
-    this.db
-      .prepare(
-        `INSERT INTO note_tags (note_id, tag_id, is_deleted, updated_at) VALUES (?, ?, 0, ?)
-         ON CONFLICT(note_id, tag_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
-      )
-      .run(noteId, tagId, now)
-    this.upsertNoteFts(noteId)
-    this.bumpDataVersion()
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO note_tags (note_id, tag_id, is_deleted, updated_at) VALUES (?, ?, 0, ?)
+           ON CONFLICT(note_id, tag_id) DO UPDATE SET is_deleted = 0, updated_at = excluded.updated_at`
+        )
+        .run(noteId, tagId, now)
+      this.enqueuePendingFtsInTx(noteId, now)
+      this.bumpDataVersion()
+    })()
+    this.syncPendingFtsAfterCommit([{ noteId, updatedAt: now }])
   }
 
   public removeTagFromNote(noteId: string, tagId: string): void {
     const now = Date.now()
-    this.db
-      .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND tag_id = ?`)
-      .run(now, noteId, tagId)
-    this.upsertNoteFts(noteId)
-    this.bumpDataVersion()
+    this.db.transaction(() => {
+      this.db
+        .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE note_id = ? AND tag_id = ?`)
+        .run(now, noteId, tagId)
+      this.enqueuePendingFtsInTx(noteId, now)
+      this.bumpDataVersion()
+    })()
+    this.syncPendingFtsAfterCommit([{ noteId, updatedAt: now }])
   }
 
   public deleteTag(tagId: string): void {
     const now = Date.now()
-    const affected = this.db
-      .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
-      .all(tagId) as Array<{ note_id: string }>
-    this.db.prepare(`UPDATE tags SET is_deleted = 1, updated_at = ? WHERE id = ?`).run(now, tagId)
-    this.db
-      .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE tag_id = ?`)
-      .run(now, tagId)
-    for (const row of affected) {
-      this.upsertNoteFts(row.note_id)
+    const affectedIds = this.db.transaction(() => {
+      const affected = this.db
+        .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
+        .all(tagId) as Array<{ note_id: string }>
+      const ids = affected.map((row) => row.note_id)
+      this.db.prepare(`UPDATE tags SET is_deleted = 1, updated_at = ? WHERE id = ?`).run(now, tagId)
+      this.db
+        .prepare(`UPDATE note_tags SET is_deleted = 1, updated_at = ? WHERE tag_id = ?`)
+        .run(now, tagId)
+      if (ids.length > 0) {
+        this.enqueuePendingFtsInTx(ids, now)
+      }
+      this.bumpDataVersion()
+      return ids
+    })()
+    if (affectedIds.length > 0) {
+      this.syncPendingFtsAfterCommit(affectedIds.map((noteId) => ({ noteId, updatedAt: now })))
     }
-    this.bumpDataVersion()
   }
 
   public renameTag(tagId: string, newName: string, color?: string): Tag {
     const trimmed = newName.trim()
     if (!trimmed) throw new Error('标签名不能为空')
     const now = Date.now()
-    const affected = this.db
-      .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
-      .all(tagId) as Array<{ note_id: string }>
-    if (color) {
-      this.db
-        .prepare(`UPDATE tags SET name = ?, color = ?, updated_at = ? WHERE id = ?`)
-        .run(trimmed, color, now, tagId)
-    } else {
-      this.db
-        .prepare(`UPDATE tags SET name = ?, updated_at = ? WHERE id = ?`)
-        .run(trimmed, now, tagId)
+    const affectedIds = this.db.transaction(() => {
+      const affected = this.db
+        .prepare(`SELECT note_id FROM note_tags WHERE tag_id = ? AND is_deleted = 0`)
+        .all(tagId) as Array<{ note_id: string }>
+      const ids = affected.map((row) => row.note_id)
+      if (color) {
+        this.db
+          .prepare(`UPDATE tags SET name = ?, color = ?, updated_at = ? WHERE id = ?`)
+          .run(trimmed, color, now, tagId)
+      } else {
+        this.db
+          .prepare(`UPDATE tags SET name = ?, updated_at = ? WHERE id = ?`)
+          .run(trimmed, now, tagId)
+      }
+      if (ids.length > 0) {
+        this.enqueuePendingFtsInTx(ids, now)
+      }
+      this.bumpDataVersion()
+      return ids
+    })()
+    if (affectedIds.length > 0) {
+      this.syncPendingFtsAfterCommit(affectedIds.map((noteId) => ({ noteId, updatedAt: now })))
     }
-    for (const row of affected) {
-      this.upsertNoteFts(row.note_id)
-    }
-    this.bumpDataVersion()
     const row = this.db.prepare(`SELECT * FROM tags WHERE id = ?`).get(tagId) as TagRow
     return {
       id: row.id,
@@ -2157,6 +2312,105 @@ flowchart LR
 
   // ==================== FTS5 Full-Text Search (Chinese + English) ====================
 
+  private enqueuePendingFtsInTx(noteIds: string | Iterable<string>, now = Date.now()): void {
+    const stmt = this.prep(
+      `INSERT OR REPLACE INTO fts_pending_updates (note_id, updated_at) VALUES (?, ?)`
+    )
+    if (typeof noteIds === 'string') {
+      stmt.run(noteIds, now)
+      return
+    }
+    for (const noteId of noteIds) {
+      stmt.run(noteId, now)
+    }
+  }
+
+  private clearPendingFts(noteId: string, updatedAt?: number): void {
+    if (this.closed) return
+    if (updatedAt !== undefined) {
+      this.prep(`DELETE FROM fts_pending_updates WHERE note_id = ? AND updated_at <= ?`).run(
+        noteId,
+        updatedAt
+      )
+    } else {
+      this.prep(`DELETE FROM fts_pending_updates WHERE note_id = ?`).run(noteId)
+    }
+  }
+
+  private schedulePendingFtsRetry(delayMs = 500): void {
+    if (this.closed || this.pendingFtsRetryTimer) return
+    this.pendingFtsRetryTimer = setTimeout(() => {
+      this.pendingFtsRetryTimer = null
+      if (!this.closed) {
+        this.flushPendingFtsUpdates()
+      }
+    }, delayMs)
+    this.pendingFtsRetryTimer.unref?.()
+  }
+
+  private syncPendingFtsAfterCommit(
+    entries: Array<{
+      noteId: string
+      updatedAt: number
+      preloaded?: {
+        title: string
+        contentMd: string
+        isDeleted: boolean
+        isLocked?: boolean
+        tagsText: string
+      }
+    }>
+  ): void {
+    if (this.closed || entries.length === 0) return
+    let failed = false
+    for (const entry of entries) {
+      try {
+        this.upsertNoteFts(entry.noteId, entry.preloaded)
+        this.clearPendingFts(entry.noteId, entry.updatedAt)
+      } catch (err) {
+        failed = true
+        console.warn(`[MarkVault] Post-commit FTS update failed for note ${entry.noteId}:`, err)
+      }
+    }
+    if (failed) {
+      this.schedulePendingFtsRetry()
+    }
+  }
+
+  public listPendingFtsNoteIds(): string[] {
+    if (this.closed) return []
+    const rows = this.prep(
+      `SELECT note_id FROM fts_pending_updates ORDER BY updated_at ASC`
+    ).all() as Array<{ note_id: string }>
+    return rows.map((r) => r.note_id)
+  }
+
+  public flushPendingFtsUpdates(): { flushed: number; remaining: number } {
+    if (this.closed) return { flushed: 0, remaining: 0 }
+    const rows = this.prep(
+      `SELECT note_id, updated_at FROM fts_pending_updates ORDER BY updated_at ASC`
+    ).all() as Array<{ note_id: string; updated_at: number }>
+    if (rows.length === 0) {
+      return { flushed: 0, remaining: 0 }
+    }
+    let flushed = 0
+    let remaining = 0
+    for (const row of rows) {
+      try {
+        this.upsertNoteFts(row.note_id)
+        this.clearPendingFts(row.note_id, row.updated_at)
+        flushed++
+      } catch (err) {
+        remaining++
+        console.warn(`[MarkVault] Deferred FTS update failed for note ${row.note_id}:`, err)
+      }
+    }
+    if (remaining > 0) {
+      this.schedulePendingFtsRetry()
+    }
+    return { flushed, remaining }
+  }
+
   private deleteFtsRowInTx(noteId: string): void {
     const mapped = this.prepSearch(`SELECT fts_rowid FROM note_fts_map WHERE note_id = ?`).get(
       noteId
@@ -2197,6 +2451,7 @@ flowchart LR
       }
     })
     tx()
+    this.prep(`DELETE FROM fts_pending_updates`).run()
   }
 
   public upsertNoteFts(
@@ -2263,7 +2518,14 @@ flowchart LR
     const tokens = trimmed.split(/\s+/).filter(Boolean).slice(0, 6)
     const canUseFts = tokens.every((tok) => Array.from(tok).length >= 3)
 
-    if (canUseFts) {
+    // Self-heal any deferred FTS updates before querying FTS5; fall back to main-DB scan if FTS is still degraded
+    let ftsReady = true
+    if (this.listPendingFtsNoteIds().length > 0) {
+      const flushRes = this.flushPendingFtsUpdates()
+      ftsReady = flushRes.remaining === 0
+    }
+
+    if (canUseFts && ftsReady) {
       const ftsQuery = tokens.map((tok) => `"${tok.replace(/"/g, '""')}"`).join(' AND ')
       try {
         const rows = this.searchDb
@@ -2626,7 +2888,7 @@ flowchart LR
           createdAt: stat.mtimeMs
         }
       })
-      .sort((a, b) => b.createdAt - a.createdAt)
+      .sort((a, b) => b.createdAt - a.createdAt || b.fileName.localeCompare(a.fileName))
     return files
   }
 
@@ -2675,7 +2937,14 @@ flowchart LR
     const d = new Date()
     const pad = (n: number) => String(n).padStart(2, '0')
     const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
-    const targetPath = path.join(this.paths.backupsDir, `backup-${stamp}-${tag}.sqlite`)
+    let targetPath = path.join(this.paths.backupsDir, `backup-${stamp}-${tag}.sqlite`)
+    if (fs.existsSync(targetPath)) {
+      let seq = 1
+      while (fs.existsSync(targetPath)) {
+        targetPath = path.join(this.paths.backupsDir, `backup-${stamp}-${seq}-${tag}.sqlite`)
+        seq++
+      }
+    }
     return { targetPath, tmpPath: `${targetPath}.${crypto.randomUUID()}.tmp` }
   }
 
@@ -2687,16 +2956,26 @@ flowchart LR
     }
   }
 
-  private publishLocalBackup(tmpPath: string, targetPath: string): LocalBackupInfo {
-    fs.renameSync(tmpPath, targetPath)
-    // Retain the latest 12 rolling backups so disk stays clean & lightweight
+  private pruneLocalBackups(keepCount = 12): void {
     const all = this.scanBackupFiles()
-    for (const stale of all.slice(12)) {
+    for (const stale of all.slice(keepCount)) {
       try {
         fs.unlinkSync(stale.fullPath)
       } catch {
         // ignore
       }
+    }
+  }
+
+  private publishLocalBackup(
+    tmpPath: string,
+    targetPath: string,
+    options?: { prune?: boolean }
+  ): LocalBackupInfo {
+    fs.renameSync(tmpPath, targetPath)
+    if (options?.prune !== false) {
+      // Retain the latest 12 rolling backups so disk stays clean & lightweight
+      this.pruneLocalBackups(12)
     }
 
     const stat = fs.statSync(targetPath)
@@ -2708,7 +2987,7 @@ flowchart LR
     }
   }
 
-  public createLocalBackup(tag = 'manual'): LocalBackupInfo {
+  public createLocalBackup(tag = 'manual', options?: { prune?: boolean }): LocalBackupInfo {
     const { targetPath, tmpPath } = this.prepareLocalBackupPaths(tag)
     try {
       this.vacuumWorkingInto(tmpPath)
@@ -2716,7 +2995,7 @@ flowchart LR
       if (!check.ok) {
         throw new Error(`备份完整性校验失败: ${check.detail}`)
       }
-      return this.publishLocalBackup(tmpPath, targetPath)
+      return this.publishLocalBackup(tmpPath, targetPath, options)
     } finally {
       this.removeLocalBackupTempFile(tmpPath)
     }
@@ -2747,23 +3026,39 @@ flowchart LR
   }
 
   public restoreFromSqliteBackup(backupFilePath: string): void {
-    const check = verifySqliteFile(backupFilePath, true, true)
-    if (!check.ok) {
-      throw new Error(`拒绝恢复：该备份文件未通过 SQLite 完整性校验 (${check.detail})`)
+    if (this.closed) {
+      throw new Error('VaultDatabase is closed')
+    }
+    if (!fs.existsSync(backupFilePath)) {
+      throw new Error('拒绝恢复：指定的备份文件不存在')
     }
 
-    // Protect current database first before overwriting!
+    // 1. Pin & verify target backup into a private staged file BEFORE creating rollback backup or pruning!
+    fs.mkdirSync(this.paths.localDir, { recursive: true })
+    const pinnedPath = `${this.paths.workingDb}.restore-${Date.now()}-${crypto.randomUUID().slice(0, 8)}.tmp`
     try {
-      this.createLocalBackup('pre-restore')
-    } catch {
-      // ignore if current db was already empty
-    }
+      fs.copyFileSync(backupFilePath, pinnedPath)
+      const check = verifySqliteFile(pinnedPath, true, true)
+      if (!check.ok) {
+        throw new Error(`拒绝恢复：该备份文件未通过 SQLite 完整性校验 (${check.detail})`)
+      }
 
-    fs.mkdirSync(this.paths.dataDir, { recursive: true })
-    fs.copyFileSync(backupFilePath, this.paths.snapshotDb)
-    this.reloadFromSnapshot()
-    this.bumpDataVersion()
-    this.createSnapshot(true)
+      // 2. Mandatory pre-restore backup (deferred pruning) + verified atomic swap of working.sqlite
+      this.swapWorkingDatabaseFromFile(pinnedPath, 'pre-restore', {
+        skipVerify: true,
+        rebuildFts: true,
+        deferPrune: true
+      })
+
+      // 3. Advance data_version & atomically publish updated data/notes.sqlite snapshot
+      this.bumpDataVersion()
+      this.createSnapshot(true)
+
+      // 4. Prune expired rolling backups ONLY AFTER restore & snapshot succeed
+      this.pruneLocalBackups(12)
+    } finally {
+      this.removeLocalBackupTempFile(pinnedPath)
+    }
   }
 
   public runHealthCheck(): HealthCheckReport {
@@ -3715,6 +4010,7 @@ flowchart LR
         this.db
           .prepare(`UPDATE notes SET is_locked = 0, updated_at = ?, updated_by = ? WHERE is_locked = 1`)
           .run(now, this.deviceName)
+        this.enqueuePendingFtsInTx(lockedIds, now)
       }
       // Write empty tombstones with fresh updated_at so Git sync propagates password removal
       this.setMeta('note_lock_hash', '')
@@ -3723,8 +4019,8 @@ flowchart LR
     })
     tx()
 
-    for (const id of lockedIds) {
-      this.upsertNoteFts(id)
+    if (lockedIds.length > 0) {
+      this.syncPendingFtsAfterCommit(lockedIds.map((noteId) => ({ noteId, updatedAt: now })))
     }
     return { ok: true, unlockedNotes: lockedIds.length }
   }

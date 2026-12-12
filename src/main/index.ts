@@ -57,9 +57,12 @@ import type {
   PluginManifest,
   PluginMove,
   PublishTheme,
+  RecoveryDraftEntry,
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
+  RendererFlushResult,
+  SyncFlushAckPayload,
   ThemeMode,
   WidgetState
 } from '../shared/types'
@@ -87,6 +90,11 @@ import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
+import {
+  listVaultRecoveryDrafts,
+  removeVaultRecoveryDraft,
+  saveVaultRecoveryDraft
+} from './core/recoveryDrafts'
 import { copyFileToClipboard } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
 import { ReminderScheduler } from './core/reminderScheduler'
@@ -385,7 +393,7 @@ function activatePidMac(pid: number): Promise<boolean> {
     })
   })
 }
-const pendingFlushResolvers = new Map<string, () => void>()
+const pendingFlushResolvers = new Map<string, (result: RendererFlushResult) => void>()
 const pendingPluginInserts = new Map<string, (inserted: boolean) => void>()
 let pluginNoteTarget: { vaultPath: string; noteId: string } | null = null
 const activeAiStreams = new Map<string, AbortController>()
@@ -437,18 +445,20 @@ function runDbWrite<T>(fn: () => Promise<T> | T): Promise<T> {
   return activeWriteGate.runWrite(fn)
 }
 
-function requestRendererFlush(): Promise<void> {
-  if (!mainWindow || mainWindow.isDestroyed()) return Promise.resolve()
+function requestRendererFlush(timeoutMs = 1500): Promise<RendererFlushResult> {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return Promise.resolve({ status: 'ok', pendingCount: 0 })
+  }
   const requestId = `flush-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-  return new Promise<void>((resolve) => {
+  return new Promise<RendererFlushResult>((resolve) => {
     const timer = setTimeout(() => {
       pendingFlushResolvers.delete(requestId)
-      resolve()
-    }, 1500)
-    pendingFlushResolvers.set(requestId, () => {
+      resolve({ status: 'timeout' })
+    }, timeoutMs)
+    pendingFlushResolvers.set(requestId, (result) => {
       clearTimeout(timer)
       pendingFlushResolvers.delete(requestId)
-      resolve()
+      resolve(result)
     })
     sendToRenderer('sync:flush-request', requestId)
   })
@@ -3819,12 +3829,31 @@ function createWindow(): void {
       event.preventDefault()
       closeFlushDone = true
       const win = mainWindow
-      void Promise.race([
-        requestRendererFlush().catch(() => undefined),
-        new Promise<void>((resolve) => setTimeout(resolve, 1_500))
-      ]).finally(() => {
+      void (async () => {
+        let flushRes = await requestRendererFlush(2_500)
+        if (flushRes.status === 'timeout') {
+          flushRes = await requestRendererFlush(1_500)
+        }
+        if (flushRes.status !== 'ok' && !win.isDestroyed() && win.isVisible()) {
+          const choice = dialog.showMessageBoxSync(win, {
+            type: 'warning',
+            buttons: ['取消关闭', '仍要关闭（已保留本地草稿）'],
+            defaultId: 0,
+            cancelId: 0,
+            title: '有笔记修改尚未保存',
+            message:
+              flushRes.status === 'failed'
+                ? '当前有笔记保存失败，草稿已暂存至本地恢复区。'
+                : '保存当前笔记超时，草稿已暂存至本地恢复区。',
+            detail: '建议取消关闭并重试保存；如果继续关闭，下次打开将自动恢复草稿。'
+          })
+          if (choice === 0) {
+            closeFlushDone = false
+            return
+          }
+        }
         if (!win.isDestroyed()) win.close()
-      })
+      })()
     }
   })
 
@@ -4758,10 +4787,36 @@ function registerIpcHandlers(): void {
     }
   )
 
-  ipcMain.on('sync:flush-ack', (event, requestId: string) => {
+  ipcMain.on('sync:flush-ack', (event, requestId: string, payload?: Partial<SyncFlushAckPayload>) => {
     if (!isAppRenderer(event)) return
     const resolver = pendingFlushResolvers.get(requestId)
-    if (resolver) resolver()
+    if (resolver) {
+      resolver({
+        status: payload?.status === 'failed' ? 'failed' : 'ok',
+        pendingCount: typeof payload?.pendingCount === 'number' ? payload.pendingCount : undefined,
+        error: typeof payload?.error === 'string' ? payload.error : undefined
+      })
+    }
+  })
+
+  handle('drafts:list', () => {
+    if (!activeDb || activeDb.isClosed()) return []
+    return listVaultRecoveryDrafts(activeDb.paths.localDir)
+  })
+
+  handle('drafts:save', (_e, entry: RecoveryDraftEntry) => {
+    if (!activeDb || activeDb.isClosed()) return false
+    // Defense-in-depth: never persist locked note plaintext to unencrypted draft storage
+    const note = activeDb.getNote(entry.noteId)
+    if (note?.isLocked) return false
+    saveVaultRecoveryDraft(activeDb.paths.localDir, entry)
+    return true
+  })
+
+  handle('drafts:remove', (_e, noteId?: string) => {
+    if (!activeDb || activeDb.isClosed()) return false
+    removeVaultRecoveryDraft(activeDb.paths.localDir, noteId)
+    return true
   })
 
   handle('git:sync-now', async () => {
@@ -6437,12 +6492,11 @@ app.whenReady().then(async () => {
   // System sleep / lock / wake triggers (best-effort flush before auto-relocking private notes + sleep trim)
   const flushThenRelock = (): void => {
     if (!lockSessionUnlocked) return
-    void Promise.race([
-      requestRendererFlush().catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 400))
-    ]).finally(() => {
-      relockNoteSession()
-    })
+    void requestRendererFlush(800)
+      .catch(() => ({ status: 'failed' as const }))
+      .finally(() => {
+        relockNoteSession()
+      })
   }
   const restoreFrequentPlugins = (): void => {
     if (memoryManager?.getOsMemoryPressure() === 'normal') {
@@ -6490,28 +6544,50 @@ app.on('before-quit', (event) => {
   if (isQuitting) return
   event.preventDefault()
   isQuitting = true
-  pluginStore?.flushPluginUsage()
-  clipboardHistoryService?.stop()
-
-  for (const controller of activeAiStreams.values()) {
-    try {
-      controller.abort()
-    } catch {
-      // ignore
-    }
-  }
-  activeAiStreams.clear()
 
   const finishQuit = async () => {
-    try {
-      // 1. Flush any debounced renderer editor edits to SQLite before checking/closing vault
-      if (mainWindow && !mainWindow.isDestroyed() && activeDb) {
-        await Promise.race([
-          requestRendererFlush().catch(() => undefined),
-          new Promise<void>((resolve) => setTimeout(resolve, 1_500))
-        ])
+    // 1. Flush any debounced renderer editor edits BEFORE tearing down services or closing vault
+    if (mainWindow && !mainWindow.isDestroyed() && activeDb && !activeDb.isClosed()) {
+      let flushRes = await requestRendererFlush(2_500)
+      if (flushRes.status === 'timeout') {
+        flushRes = await requestRendererFlush(1_500)
       }
+      if (flushRes.status !== 'ok') {
+        console.warn('[MarkVault] Quit flush did not confirm save:', flushRes)
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()) {
+          const choice = dialog.showMessageBoxSync(mainWindow, {
+            type: 'warning',
+            buttons: ['取消退出', '仍要退出（已保留本地草稿）'],
+            defaultId: 0,
+            cancelId: 0,
+            title: '有笔记修改尚未保存',
+            message:
+              flushRes.status === 'failed'
+                ? '当前有笔记保存失败，草稿已暂存至本地恢复区。'
+                : '保存当前笔记超时，草稿已暂存至本地恢复区。',
+            detail: '建议取消退出并重试保存；如果继续退出，下次打开将自动恢复草稿。'
+          })
+          if (choice === 0) {
+            isQuitting = false
+            return
+          }
+        }
+      }
+    }
 
+    pluginStore?.flushPluginUsage()
+    clipboardHistoryService?.stop()
+
+    for (const controller of activeAiStreams.values()) {
+      try {
+        controller.abort()
+      } catch {
+        // ignore
+      }
+    }
+    activeAiStreams.clear()
+
+    try {
       // 2. Run quit-time sync (or wait for an already-running sync) before closing SQLite
       if (activeDb && activeSync && !activeDb.isClosed()) {
         const cfg = configStore.getGitConfig(activeDb.paths.root)

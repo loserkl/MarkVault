@@ -2,8 +2,7 @@
  * Markdown 编辑器主容器：双模编辑（富文本/分屏源码）、标题元数据与右侧大纲/AI 检查器。
  * 作者：Xuesong Tang
  */
-import { WORKSPACE_GUIDES } from '../data/pageGuides'
-import { isPageGuidePreparing, PageGuide } from '../ui/PageGuide'
+import { isPageGuidePreparing } from '../ui/PageGuide'
 import { TagPill } from '../ui'
 import React, { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -1336,17 +1335,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         {tabsBar}
         <div className="flex-1 min-h-0 flex overflow-hidden relative">
         <div className="flex-1 min-w-0 h-full flex flex-col">
-          <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3 gap-2">
+          <div className="mv-toolbar shrink-0 flex items-center justify-end px-3 gap-1">
             <div className="flex items-center gap-1 titlebar-no-drag">
-              <PageGuide guide={WORKSPACE_GUIDES.emptyEditor} active={workspaceVisible} />
-              {onOpenPlugin && onOpenPluginCenter && (
-                <PluginToolbarMenu
-                  plugins={plugins}
-                  onOpenPlugin={onOpenPlugin}
-                  onOpenPluginCenter={onOpenPluginCenter}
-                  onInstallPluginFromFile={onInstallPluginFromFile}
-                />
-              )}
               {onToggleAiPanel && (
                 <IconButton
                   label="AI 写作助手"
@@ -1357,15 +1347,23 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                   <Sparkles className="w-4 h-4" strokeWidth={1.75} />
                 </IconButton>
               )}
+              {onOpenPlugin && onOpenPluginCenter && (
+                <PluginToolbarMenu
+                  plugins={plugins}
+                  onOpenPlugin={onOpenPlugin}
+                  onOpenPluginCenter={onOpenPluginCenter}
+                  onInstallPluginFromFile={onInstallPluginFromFile}
+                />
+              )}
             </div>
           </div>
           <div className="flex-1 flex flex-col items-center justify-center px-6 pb-10 select-none">
-            <div className="flex flex-col items-center gap-5 mv-sheet-in">
-              <div className="mv-brand-mark w-14 h-14 rounded-xl flex items-center justify-center" aria-hidden="true">
-                <NotebookPen className="w-7 h-7" strokeWidth={1.75} />
+            <div className="flex flex-col items-center gap-4 mv-sheet-in">
+              <div className="mv-brand-mark w-12 h-12 rounded-xl flex items-center justify-center" aria-hidden="true">
+                <NotebookPen className="w-6 h-6" strokeWidth={1.75} />
               </div>
-              <div className="text-center space-y-2">
-                <h1 className="text-doc-title tracking-tight text-primary">选择一篇笔记</h1>
+              <div className="text-center space-y-1.5">
+                <h1 className="text-title tracking-tight text-primary">选择一篇笔记</h1>
                 <p className="text-body text-secondary">
                   从侧栏打开，或拖入文档导入
                 </p>
@@ -1405,9 +1403,6 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       <main className={`${documentShellClass} flex flex-col`} data-page-guide-surface>
         <BootSplashReady ready={workspaceVisible} isPreparing={isPageGuidePreparing} />
         {tabsBar}
-        <div className="mv-empty-toolbar shrink-0 flex items-center justify-end px-3">
-          <PageGuide guide={WORKSPACE_GUIDES.locked} active={workspaceVisible} />
-        </div>
         <LockedNoteView
           noteId={note.id}
           title={note.title}

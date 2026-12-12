@@ -624,7 +624,6 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
       }}
       open={open}
       title="开发工具箱"
-      subtitle="时间戳、编解码/JWT、正则与文本对比"
       icon={<Clock className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

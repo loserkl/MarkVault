@@ -407,7 +407,6 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
       open={open}
       title="模板配方库"
       pageGuide={PAGE_GUIDES.templates}
-      subtitle="预览模板，快速新建或插入笔记"
       icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
       size="xl"
       heightClass="h-[min(660px,84vh)]"

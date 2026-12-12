@@ -1,6 +1,4 @@
 // 工具栏鼠标按下时保留编辑器选区，格式化命令才能作用于原文字。
-import { EDITOR_GUIDES } from '../../data/pageGuides'
-import { PageGuide } from '../../ui/PageGuide'
 import { NoteMenuItems } from '../NoteMenu'
 import { Slider } from '../../ui'
 import { shortcut } from '../../data/shortcuts'
@@ -9,7 +7,6 @@ import {
   PanelLeft,
   PanelLeftClose,
   PanelRight,
-  Camera,
   Share,
   MoreHorizontal,
   Copy,
@@ -40,8 +37,7 @@ import {
   MenuSection,
   MenuSeparator,
   PortalMenu,
-  SegmentedControl,
-  useToast
+  SegmentedControl
 } from '../../ui'
 import { PluginToolbarMenu } from './PluginToolbarMenu'
 
@@ -147,7 +143,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
   onCopyNoteLink,
   onMoveNotePicker
 }) => {
-  const toast = useToast()
   const [openMenu, setOpenMenu] = useState<'share' | 'more' | null>(null)
   const shareBtnRef = useRef<HTMLButtonElement | null>(null)
   const moreBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -158,6 +153,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
     <header className="mv-toolbar shrink-0">
       <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-mode">
         <SegmentedControl<EditorViewMode>
+          size="sm"
           label="编辑视图"
           value={viewMode}
           onChange={onViewModeChange}
@@ -171,57 +167,23 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
 
       <div role="group" aria-label="笔记工具" onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
-          <div className="relative shrink-0">
-            <IconButton label="检查器" shortcut={shortcut('inspector')} active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
-              <PanelRight className="w-4 h-4" strokeWidth={1.75} />
-              <span className="mv-editor-action-label">检查器</span>
+          {canEdit && (
+            <IconButton label="查找与替换" shortcut={shortcut('find')} onClick={onOpenFind}>
+              <Search className="w-4 h-4" strokeWidth={1.75} />
             </IconButton>
-            {backlinksCount > 0 && !showOutline && (
-              <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-chrome" />
-            )}
-          </div>
+          )}
           {onToggleAiPanel && (
-            <IconButton label="AI 写作助手" shortcut={shortcut('ai')} className="mv-editor-action" active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
+            <IconButton label="AI 写作助手" shortcut={shortcut('ai')} active={showAiPanel} aria-expanded={showAiPanel} onClick={onToggleAiPanel}>
               <Sparkles className="w-4 h-4" strokeWidth={1.75} />
-              <span className="mv-editor-action-label">AI</span>
             </IconButton>
           )}
           {onOpenPlugin && onOpenPluginCenter && (
-            <>
-              {plugins.some((p) => p.manifest.id === 'builtin.screenshot-pin' && p.enabled) && (
-                <IconButton
-                  label="区域截图（右键管理贴图）"
-                  shortcut={shortcut('screenshotPin')}
-                  className="mv-editor-action"
-                  onClick={() => {
-                    void window.api
-                      .startInteractiveCapture({ restoreMainAfter: false })
-                      .then((res) => {
-                        if (res && !res.started && res.error) toast({ kind: 'error', message: res.error })
-                      })
-                      .catch((err) => {
-                        toast({
-                          kind: 'error',
-                          message: err instanceof Error ? err.message : '启动区域截图失败'
-                        })
-                      })
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault()
-                    onOpenPlugin('builtin.screenshot-pin:manager')
-                  }}
-                >
-                  <Camera className="w-4 h-4" strokeWidth={1.75} />
-                  <span className="mv-editor-action-label">截图</span>
-                </IconButton>
-              )}
-              <PluginToolbarMenu
-                plugins={plugins}
-                onOpenPlugin={onOpenPlugin}
-                onOpenPluginCenter={onOpenPluginCenter}
-                onInstallPluginFromFile={onInstallPluginFromFile}
-              />
-            </>
+            <PluginToolbarMenu
+              plugins={plugins}
+              onOpenPlugin={onOpenPlugin}
+              onOpenPluginCenter={onOpenPluginCenter}
+              onInstallPluginFromFile={onInstallPluginFromFile}
+            />
           )}
         </div>
       </div>
@@ -236,22 +198,27 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           label="导出与分享"
           active={openMenu === 'share'}
           aria-expanded={openMenu === 'share'}
-          className="mv-editor-action"
           onClick={() => setOpenMenu((m) => (m === 'share' ? null : 'share'))}
         >
           <Share className="w-4 h-4" strokeWidth={1.75} />
-          <span className="mv-editor-action-label">导出</span>
         </IconButton>
         <IconButton
           ref={moreBtnRef}
-          label="更多操作"
+          label="排版与更多操作"
           active={openMenu === 'more'}
           aria-expanded={openMenu === 'more'}
           onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
         >
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
-        <PageGuide guide={EDITOR_GUIDES[viewMode]} active={workspaceVisible && !focusMode && !note.isDeleted} />
+        <div className="relative shrink-0">
+          <IconButton label="右侧检查器" shortcut={shortcut('inspector')} active={showOutline} aria-expanded={showOutline} onClick={onToggleOutline}>
+            <PanelRight className="w-4 h-4" strokeWidth={1.75} />
+          </IconButton>
+          {backlinksCount > 0 && !showOutline && (
+            <span className="pointer-events-none absolute top-1 right-1 w-1.5 h-1.5 rounded-full bg-accent ring-2 ring-chrome" />
+          )}
+        </div>
       </div>
 
       {/* Portal: Share & Export Menu */}
@@ -362,7 +329,6 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
           <div className="flex items-center gap-2 pt-1">
             <span className="text-caption text-secondary shrink-0">字号</span>
             <Slider
-
               min={13}
               max={19}
               value={fontSize}

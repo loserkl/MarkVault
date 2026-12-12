@@ -5,6 +5,7 @@ export interface IconButtonProps extends Omit<React.ButtonHTMLAttributes<HTMLBut
   label: string
   shortcut?: string
   active?: boolean
+  primary?: boolean
   danger?: boolean
   size?: 'xs' | 'sm' | 'md'
   tooltipSide?: 'top' | 'bottom' | 'right'
@@ -19,6 +20,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
     label,
     shortcut,
     active,
+    primary = false,
     danger = false,
     size = 'sm',
     tooltipSide = 'bottom',
@@ -30,7 +32,9 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
   },
   ref
 ) {
-  const stateClass = active
+  const stateClass = primary
+    ? 'bg-ink text-on-ink hover:bg-ink-hover mv-btn-primary'
+    : active
     ? 'bg-accent-soft text-accent'
     : danger
     ? 'text-secondary hover:bg-danger-soft hover:text-danger'
@@ -44,13 +48,15 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(f
       data-active={active || undefined}
       aria-pressed={active ?? rest['aria-pressed']}
       data-size={size}
-      className={`mv-icon-button inline-flex items-center justify-center rounded-md shrink-0 select-none ${sizes[size]} ${stateClass} ${className}`}
+      className={`mv-icon-button inline-flex items-center justify-center rounded-lg shrink-0 select-none ${sizes[size]} ${stateClass} ${className}`}
       {...rest}
     >
       {children}
     </button>
   )
-  if (nativeTooltip) return button
+  if (nativeTooltip) {
+    return button
+  }
   return (
     <Tooltip label={label} shortcut={shortcut} side={tooltipSide}>
       {button}

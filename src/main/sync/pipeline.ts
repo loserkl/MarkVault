@@ -9,6 +9,7 @@ import type {
   GitAuthType,
   GitConfig,
   MergeReport,
+  RendererFlushResult,
   SyncPhase,
   SyncResult,
   VaultReloadPayload
@@ -80,6 +81,10 @@ export async function runGit(
     })
     return stdout
   } catch (err) {
+    const killed =
+      err && typeof err === 'object' && 'killed' in err
+        ? Boolean((err as { killed: unknown }).killed)
+        : false
     const raw =
       err &&
       typeof err === 'object' &&
@@ -90,24 +95,31 @@ export async function runGit(
         : err instanceof Error
           ? err.message
           : String(err)
-    throw new Error(sanitizeSecretText(raw, opts.token))
+    const message = killed ? `Git 命令执行超时 (timed out): ${raw}` : raw
+    throw new Error(sanitizeSecretText(message, opts.token))
   }
 }
+
+export type GitBlobExtractResult =
+  | { status: 'present'; bytesWritten: number }
+  | { status: 'missing' }
+  | { status: 'error'; message: string; cause?: unknown }
 
 /**
  * Streams `git show <refPath>` directly to a file on disk (~64 KB pipe buffer)
  * instead of loading the entire data/notes.sqlite blob (up to 256 MB) into Node heap.
+ * Never swallows timeouts, write failures, or non-zero Git exits as "missing".
  */
 async function streamGitStdoutToFile(
   args: string[],
   outPath: string,
   opts: GitExecOptions
-): Promise<boolean> {
+): Promise<{ ok: true; bytesWritten: number } | { ok: false; message: string; cause?: unknown }> {
   const gitBin = opts.gitBin?.trim() || 'git'
-  return new Promise<boolean>((resolve) => {
+  return new Promise((resolve) => {
     const child = spawn(gitBin, [...gitSafetyArgs, ...args], {
       cwd: opts.cwd,
-      stdio: ['ignore', 'pipe', 'ignore'],
+      stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
       env: {
         ...process.env,
@@ -116,64 +128,99 @@ async function streamGitStdoutToFile(
       }
     })
     let bytesWritten = 0
+    let stderrText = ''
     let settled = false
-    const out = fs.createWriteStream(outPath)
-    const timeout = setTimeout(() => {
-      try {
-        child.kill('SIGTERM')
-      } catch {
-        // ignore
-      }
-      finish(false)
-    }, opts.timeoutMs ?? 30000)
-
     let outClosed = false
-    const cleanupAndResolve = (ok: boolean) => {
+    let childExitCode: number | null = null
+    let childSignal: NodeJS.Signals | null = null
+
+    const out = fs.createWriteStream(outPath)
+
+    const cleanupAndResolve = (
+      result: { ok: true; bytesWritten: number } | { ok: false; message: string; cause?: unknown }
+    ) => {
       if (settled) return
       settled = true
       clearTimeout(timeout)
       const finalize = () => {
-        if (!ok) {
+        if (!result.ok) {
           try {
             if (fs.existsSync(outPath)) fs.unlinkSync(outPath)
           } catch {
             // ignore
           }
         }
-        resolve(ok)
+        resolve(result)
       }
-      if (outClosed) {
+      if (outClosed || out.closed) {
         finalize()
       } else {
         out.once('close', finalize)
-        if (!ok) out.destroy()
+        if (!result.ok) {
+          child.stdout.unpipe(out)
+          out.destroy()
+        }
       }
     }
 
-    const finish = (ok: boolean) => cleanupAndResolve(ok)
-
-    child.stdout.on('data', (chunk: Buffer) => {
-      bytesWritten += chunk.length
-    })
-    child.stdout.pipe(out)
-    child.on('error', () => finish(false))
-    out.on('error', () => {
+    const fail = (message: string, cause?: unknown) => {
       try {
         child.kill('SIGTERM')
       } catch {
         // ignore
       }
-      finish(false)
+      cleanupAndResolve({
+        ok: false,
+        message: sanitizeSecretText(message, opts.token),
+        cause
+      })
+    }
+
+    const timeoutMs = opts.timeoutMs ?? 30000
+    const timeout = setTimeout(() => {
+      fail(`Git 快照提取超时 (timed out after ${timeoutMs}ms)`)
+    }, timeoutMs)
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      if (stderrText.length < 8192) {
+        stderrText += chunk.toString('utf8')
+      }
+    })
+    child.stdout.on('data', (chunk: Buffer) => {
+      bytesWritten += chunk.length
+    })
+    child.stdout.pipe(out)
+    child.on('error', (err) => {
+      fail(`启动 Git 读取快照失败: ${err.message}`, err)
+    })
+    out.on('error', (err) => {
+      const code = (err as NodeJS.ErrnoException).code
+      fail(`写入临时快照文件失败${code ? ` (${code})` : ''}: ${err.message}`, err)
     })
 
-    let childExitCode: number | null = null
     const tryComplete = () => {
-      if (childExitCode !== null && outClosed) {
-        finish(childExitCode === 0 && bytesWritten > 0)
+      if (settled) return
+      if (childExitCode !== null && (outClosed || out.closed)) {
+        if (childExitCode === 0 && bytesWritten > 0) {
+          cleanupAndResolve({ ok: true, bytesWritten })
+        } else if (childExitCode !== 0) {
+          const detail =
+            stderrText.trim() || (childSignal ? `signal ${childSignal}` : `exit code ${childExitCode}`)
+          cleanupAndResolve({
+            ok: false,
+            message: sanitizeSecretText(`Git 读取快照失败: ${detail}`, opts.token)
+          })
+        } else {
+          cleanupAndResolve({
+            ok: false,
+            message: 'Git 快照内容为空 (0 bytes)'
+          })
+        }
       }
     }
-    child.on('close', (code) => {
-      childExitCode = code ?? 1
+    child.on('close', (code, signal) => {
+      childExitCode = code ?? (signal ? 1 : 0)
+      childSignal = signal
       tryComplete()
     })
     out.on('close', () => {
@@ -181,6 +228,90 @@ async function streamGitStdoutToFile(
       tryComplete()
     })
   })
+}
+
+export async function extractGitBlobFromCommit(
+  commit: string,
+  relPath: string,
+  outPath: string,
+  opts: GitExecOptions
+): Promise<GitBlobExtractResult> {
+  let treeOutput: string
+  try {
+    treeOutput = await runGit(['ls-tree', '-z', commit, '--', relPath], opts)
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return {
+      status: 'error',
+      message: `检查 Git 快照对象失败 (${commit}:${relPath}): ${message}`,
+      cause: err
+    }
+  }
+
+  const entries = treeOutput.split('\0').filter(Boolean)
+  if (entries.length === 0) {
+    return { status: 'missing' }
+  }
+
+  const tabIndex = entries[0].indexOf('\t')
+  const header = tabIndex >= 0 ? entries[0].slice(0, tabIndex) : entries[0]
+  const [mode, objType] = header.split(/\s+/)
+  if (objType !== 'blob' || !/^100[67]/.test(mode || '')) {
+    return {
+      status: 'error',
+      message: `Git 快照路径不是有效文件 (${commit}:${relPath}, mode=${mode || 'unknown'}, type=${objType || 'unknown'})`
+    }
+  }
+
+  const streamRes = await streamGitStdoutToFile(['show', `${commit}:${relPath}`], outPath, opts)
+  if (!streamRes.ok) {
+    return { status: 'error', message: streamRes.message, cause: streamRes.cause }
+  }
+  return { status: 'present', bytesWritten: streamRes.bytesWritten }
+}
+
+async function findMergeBase(
+  leftCommit: string,
+  rightCommit: string,
+  opts: GitExecOptions
+): Promise<{ status: 'found'; commit: string } | { status: 'none' }> {
+  const gitBin = opts.gitBin?.trim() || 'git'
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' }
+  try {
+    const { stdout } = await execFileAsync(
+      gitBin,
+      [...gitSafetyArgs, 'merge-base', leftCommit, rightCommit],
+      {
+        cwd: opts.cwd,
+        timeout: opts.timeoutMs ?? 60000,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+        env
+      }
+    )
+    const commit = stdout.trim()
+    return commit ? { status: 'found', commit } : { status: 'none' }
+  } catch (err) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? (err as { code: unknown }).code : undefined
+    const killed =
+      err && typeof err === 'object' && 'killed' in err
+        ? Boolean((err as { killed: unknown }).killed)
+        : false
+    const stderr =
+      err &&
+      typeof err === 'object' &&
+      'stderr' in err &&
+      typeof (err as { stderr: unknown }).stderr === 'string'
+        ? (err as { stderr: string }).stderr.trim()
+        : ''
+    if (code === 1 && !killed && stderr === '') {
+      return { status: 'none' }
+    }
+    const detail = stderr || (err instanceof Error ? err.message : String(err))
+    const prefix = killed ? '计算共同祖先 (merge-base) 超时 (timed out)' : '计算共同祖先 (merge-base) 失败'
+    throw new Error(sanitizeSecretText(`${prefix}: ${detail}`, opts.token))
+  }
 }
 
 export async function testRemoteGitConnection(params: {
@@ -329,9 +460,10 @@ export interface SyncPipelineDeps {
   getToken: () => string
   onProgress?: (phase: SyncPhase, detail: string) => void
   onDatabaseReloaded?: (payload: VaultReloadPayload) => void
-  requestRendererFlush?: () => Promise<void>
+  requestRendererFlush?: () => Promise<RendererFlushResult | void>
   isOnline?: () => boolean
   staleLockMs?: number
+  gitTimeoutMs?: number
   offloadSnapshot?: (workingDbPath: string, targetPath: string) => Promise<void>
   offloadMerge?: (params: {
     localDbPath: string
@@ -364,7 +496,7 @@ export class SyncPipeline {
       authType: cfg.authType,
       username: cfg.username,
       token,
-      timeoutMs: 90000
+      timeoutMs: this.deps.gitTimeoutMs ?? 90000
     }
   }
 
@@ -600,20 +732,33 @@ export class SyncPipeline {
     return true
   }
 
-  private async flushRendererWithTimeout(): Promise<void> {
-    if (!this.deps.requestRendererFlush) return
-    await Promise.race([
-      this.deps.requestRendererFlush().catch(() => undefined),
-      new Promise<void>((resolve) => setTimeout(resolve, 1500))
-    ])
+  private async flushRendererWithTimeout(): Promise<RendererFlushResult> {
+    if (!this.deps.requestRendererFlush) return { status: 'ok', pendingCount: 0 }
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const flushPromise = this.deps
+        .requestRendererFlush()
+        .then((res): RendererFlushResult => res ?? { status: 'ok', pendingCount: 0 })
+        .catch((err): RendererFlushResult => ({
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err)
+        }))
+      const timeoutPromise = new Promise<RendererFlushResult>((resolve) => {
+        timer = setTimeout(() => resolve({ status: 'timeout' }), 1500)
+      })
+      return await Promise.race([flushPromise, timeoutPromise])
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
   }
 
-  private async tryExtractGitBlob(refPath: string, outPath: string, opts: GitExecOptions): Promise<boolean> {
-    try {
-      return await streamGitStdoutToFile(['show', refPath], outPath, opts)
-    } catch {
-      return false
-    }
+  private async extractGitBlob(
+    commit: string,
+    relPath: string,
+    outPath: string,
+    opts: GitExecOptions
+  ): Promise<GitBlobExtractResult> {
+    return extractGitBlobFromCommit(commit, relPath, outPath, opts)
   }
 
   private async runOnce(
@@ -902,21 +1047,44 @@ export class SyncPipeline {
     let gitMutated: 'none' | 'ff' | 'merge' = 'none'
 
     try {
-      // Extract HEAD:data/notes.sqlite & origin/<branch>:data/notes.sqlite from Git object store
-      const hasPreMerge = preMergeHead
-        ? await this.tryExtractGitBlob(`${preMergeHead}:data/notes.sqlite`, preMergeTmp, opts)
-        : false
-      const hasRemote = await this.tryExtractGitBlob(
-        `${remoteCommit}:data/notes.sqlite`,
+      // Extract HEAD:data/notes.sqlite & origin/<branch>:data/notes.sqlite from Git object store.
+      // Distinguish present / confirmed-missing / read-error so failures NEVER silently fall back!
+      let hasPreMerge = false
+      if (preMergeHead) {
+        const preMergeRes = await this.extractGitBlob(
+          preMergeHead,
+          'data/notes.sqlite',
+          preMergeTmp,
+          opts
+        )
+        if (preMergeRes.status === 'error') {
+          throw new Error(`提取本地数据库快照失败，已终止同步以保护本地修改: ${preMergeRes.message}`)
+        }
+        hasPreMerge = preMergeRes.status === 'present'
+        if (hasPreMerge) {
+          const preMergeCheck = verifySqliteFile(preMergeTmp, true, true)
+          if (!preMergeCheck.ok) {
+            throw new SyncIntegrityError(`本地数据库快照完整性校验失败: ${preMergeCheck.detail}`)
+          }
+        }
+      }
+
+      const remoteRes = await this.extractGitBlob(
+        remoteCommit,
+        'data/notes.sqlite',
         remoteTmp,
         opts
       )
+      if (remoteRes.status === 'error') {
+        throw new Error(`提取远端数据库快照失败，已终止同步: ${remoteRes.message}`)
+      }
+      const hasRemote = remoteRes.status === 'present'
 
       let stage1Report: MergeReport | null = null
       let stage1DbPath: string | null = null
 
       if (!hasRemote) {
-        // Remote branch has no data/notes.sqlite yet (e.g. Gitee repo initialized with README only)
+        // Remote branch confirmed to have no data/notes.sqlite yet (e.g. Gitee repo initialized with README only)
         stage1DbPath = hasPreMerge ? preMergeTmp : null
       } else {
         const remoteCheck = verifySqliteFile(remoteTmp, true, true)
@@ -929,19 +1097,28 @@ export class SyncPipeline {
         } else {
           // Diverged (ahead > 0 && behind > 0): 1st-stage 3-way merge of HEAD vs origin/<branch>
           let hasBase = false
-          try {
-            const baseCommit = (
-              await runGit(['merge-base', 'HEAD', remoteCommit], opts)
-            ).trim()
-            if (baseCommit) {
-              hasBase = await this.tryExtractGitBlob(
-                `${baseCommit}:data/notes.sqlite`,
-                baseTmp,
-                opts
+          const baseLookup = await findMergeBase('HEAD', remoteCommit, opts)
+          if (baseLookup.status === 'found') {
+            const baseExtract = await this.extractGitBlob(
+              baseLookup.commit,
+              'data/notes.sqlite',
+              baseTmp,
+              opts
+            )
+            if (baseExtract.status === 'error') {
+              throw new Error(
+                `提取共同祖先数据库快照失败，已终止同步以保护数据: ${baseExtract.message}`
               )
             }
-          } catch {
-            hasBase = false
+            hasBase = baseExtract.status === 'present'
+            if (hasBase) {
+              const baseCheck = verifySqliteFile(baseTmp, true, true)
+              if (!baseCheck.ok) {
+                throw new SyncIntegrityError(
+                  `共同祖先数据库快照完整性校验失败: ${baseCheck.detail}`
+                )
+              }
+            }
           }
 
           stage1Report = await this.runMerge({

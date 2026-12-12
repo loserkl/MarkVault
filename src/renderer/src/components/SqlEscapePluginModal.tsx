@@ -316,7 +316,6 @@ export const SqlEscapePluginModal: React.FC<SqlEscapePluginModalProps> = ({
       }}
       open={open}
       title="SQL IN / 列转义工具"
-      subtitle="数据列一键转 SQL IN 与分批"
       icon={<Database className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

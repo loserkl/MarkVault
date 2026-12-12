@@ -300,7 +300,6 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
       }}
       open={open}
       title={activePlugin.name}
-      subtitle={activePlugin.description || '文本转换插件'}
       icon={<Wand2 className="w-4 h-4 text-accent" strokeWidth={2} />}
       closeOnBackdrop={false}
       preventEscInEditable

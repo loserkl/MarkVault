@@ -1,5 +1,3 @@
-import { LIBRARY_GUIDES } from '../data/pageGuides'
-import { PageGuide } from '../ui/PageGuide'
 import { FilterChip } from '../ui'
 import { NoteMenuItems } from './NoteMenu'
 import { ViewStateCache } from '../utils/noteViewState'
@@ -953,19 +951,18 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         <section className="mv-library-browser min-w-0 flex-1 h-full flex flex-col" aria-label="笔记浏览器" data-page-guide-surface>
           <div className="mv-library-header shrink-0">
             <div className={`mv-list-titlebar titlebar-drag ${isMac ? 'is-mac' : ''}`}>
+              <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag mr-1" onClick={onToggleList}>
+                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
+              </IconButton>
               <h2 className="mv-library-title min-w-0 flex-1 truncate" title={title}>
                 {selection.type === 'tree' ? '文件目录' : title}
                 <span className="mv-list-count"> {displayedNotes.length}</span>
               </h2>
-              <PageGuide guide={LIBRARY_GUIDES[selection.type]} active={visible} />
-              <IconButton label="收起侧边栏" shortcut={shortcut('list')} className="titlebar-no-drag" onClick={onToggleList}>
-                <PanelLeftClose className="w-4 h-4" strokeWidth={1.75} />
-              </IconButton>
-              <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen(v => !v)}>
+              <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen((v) => !v)}>
                 <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
-              <IconButton shortcut={shortcut('newNote')} ref={composeBtnRef} label="新建笔记" className="titlebar-no-drag" onClick={() => onCreateNote()} onContextMenu={e => { e.preventDefault(); setComposeMenuOpen(v => !v) }}>
-                <Plus strokeWidth={1.75} />
+              <IconButton primary shortcut={shortcut('newNote')} ref={composeBtnRef} label="新建笔记（右键从模板新建）" className="titlebar-no-drag ml-0.5" onClick={() => onCreateNote()} onContextMenu={(e) => { e.preventDefault(); setComposeMenuOpen((v) => !v) }}>
+                <Plus strokeWidth={2} />
               </IconButton>
             </div>
             <div className="mv-list-search-wrap">
@@ -974,15 +971,20 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 <input
                   ref={filterInputRef}
                   type="text"
-                  aria-label="筛选当前列表"
+                  aria-label="搜索当前列表"
                   value={filterText}
-                  onChange={e => onFilterTextChange(e.target.value)}
-                  onKeyDown={e => {
-                    if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                  onChange={(e) => onFilterTextChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+                      return
+                    }
                     if (e.key === 'Escape') {
                       e.preventDefault()
-                      if (filterText) onFilterTextChange('')
-                      else e.currentTarget.blur()
+                      if (filterText) {
+                        onFilterTextChange('')
+                      } else {
+                        e.currentTarget.blur()
+                      }
                     } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
                       setKbNav(true)
@@ -996,7 +998,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       onFocusEditor()
                     }
                   }}
-                  placeholder="筛选当前列表…"
+                  placeholder="搜索…"
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">
@@ -1027,13 +1029,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               </div>
             )}
             {isTreeView && (
-              <div className="mv-list-tree-actions">
-                <span className="text-caption text-tertiary">文件夹 · {folders.length}</span>
+              <div className="mv-list-tree-actions justify-end">
                 <div className="flex items-center gap-1">
-                  <IconButton label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" /></IconButton>
-                  <IconButton label="新建文件夹" onClick={beginCreateFolder}><FolderPlus className="w-3.5 h-3.5" /></IconButton>
-                  <IconButton label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'} disabled={!folders.length} onClick={toggleAllFolders}>
-                    {allFoldersCollapsed ? <ChevronsUpDown className="w-3.5 h-3.5" /> : <ChevronsDownUp className="w-3.5 h-3.5" />}
+                  <IconButton size="xs" label="定位当前笔记" disabled={!selectedNoteId} onClick={locateActiveNote}><Crosshair className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+                  <IconButton size="xs" label="新建文件夹" onClick={beginCreateFolder}><FolderPlus className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>
+                  <IconButton size="xs" label={allFoldersCollapsed ? '展开全部文件夹' : '折叠全部文件夹'} disabled={!folders.length} onClick={toggleAllFolders}>
+                    {allFoldersCollapsed ? <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} /> : <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   </IconButton>
                 </div>
               </div>
