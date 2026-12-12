@@ -299,7 +299,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
             maxLength={2953}
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
-            placeholder="输入网址、文本、JSON 或口令，右侧实时生成二维码…"
+            placeholder="输入网址或文本"
             className="w-full min-h-[120px] resize-none rounded-lg border border-separator-strong bg-[var(--mv-code-card-bg)] p-3 font-mono text-footnote text-primary focus:outline-none focus:border-accent select-text"
           />
         )}
@@ -495,7 +495,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
         ) : (
           <div className="text-center text-caption text-tertiary space-y-2">
             <QrCode className="w-10 h-10 mx-auto opacity-30" strokeWidth={1.75} />
-            <p>在左侧填写内容，此处实时生成高清二维码</p>
+            <p>等待输入</p>
           </div>
         )}
       </div>
@@ -660,7 +660,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
         value={decoded}
         readOnly={busy}
         onChange={(e) => setDecoded(e.target.value)}
-        placeholder={busy ? '正在解析二维码…' : '解析后的文本会显示在这里'}
+        placeholder={busy ? '识别中…' : undefined}
         spellCheck={false}
       />
     </div>
@@ -671,7 +671,6 @@ export default function QrTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="二维码工具"
-      subtitle="生成定制二维码、导出 SVG/PNG 与图片扫码识别"
       icon={<QrCode className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={mode === 'generate' ? copyQrPng : pasteToDecode}
       headerActions={

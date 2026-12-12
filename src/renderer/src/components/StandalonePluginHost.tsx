@@ -1,4 +1,4 @@
-import { isWorkbenchPlugin } from '@shared/workbenchPlugins'
+import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlugins'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest, PluginMove } from '@shared/types'
@@ -38,6 +38,7 @@ const PluginCenterModal = lazy(() =>
 )
 
 const WORKBENCH_COMPONENTS = {
+  [FOLDER_SEARCH_PLUGIN_ID]: lazy(() => import('./workbench/FolderSearchTool')),
   'builtin.api-client': lazy(() => import('./workbench/ApiClientTool')),
   'builtin.clipboard-history': lazy(() => import('./workbench/ClipboardHistoryTool')),
   'builtin.ocr-tool': OcrTool,

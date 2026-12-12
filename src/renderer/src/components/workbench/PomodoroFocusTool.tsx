@@ -501,8 +501,7 @@ export default function PomodoroFocusTool(props: WorkbenchToolProps) {
             ) : sessions.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center text-center px-4 py-8 gap-2 text-tertiary">
                 <Sparkles className="w-5 h-5 opacity-60" strokeWidth={1.75} />
-                <div className="text-footnote text-secondary">今天还没有专注记录</div>
-                <div className="text-caption">完成一个番茄钟后会自动记录在这里，下班前可一键生成复盘发到笔记</div>
+                <div className="text-footnote text-secondary">今日暂无专注记录</div>
               </div>
             ) : (
               sessions.map((item) => (

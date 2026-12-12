@@ -851,7 +851,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                         size="xs"
                         type="button"
                         nativeTooltip
-                        label="在此文件夹新建笔记"
+                        label="新建笔记"
                         onClick={(e) => {
                           e.stopPropagation()
                           expandFolder(folder.id)
@@ -1192,15 +1192,13 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <EmptyState
                 compact
                 icon={<FileText className="w-7 h-7" strokeWidth={1.75} />}
-                title={filterText.trim() ? `没有找到「${filterText.trim()}」`
-                  : effectiveQuickFilter !== 'all' ? '没有匹配的笔记'
-                  : isTrashView ? '废纸篓是空的'
-                  : selection.type === 'favorites' ? '收藏的笔记会出现在这里'
-                  : selection.type === 'tag' ? `没有带 ${title} 标签的笔记`
+                title={filterText.trim() || effectiveQuickFilter !== 'all' ? '没有匹配的笔记'
+                  : isTrashView ? '废纸篓为空'
+                  : selection.type === 'favorites' ? '暂无收藏'
                   : selection.type === 'conflicts' ? '没有同步冲突'
-                  : '还没有笔记'}
+                  : '暂无笔记'}
                 actions={filterText.trim() ? (
-                  <Button size="sm" onClick={onOpenGlobalSearch}>在全库搜索 <Kbd keys={shortcut('search')} /></Button>
+                  <Button size="sm" onClick={onOpenGlobalSearch}>全库搜索 <Kbd keys={shortcut('search')} /></Button>
                 ) : selection.type === 'all' && effectiveQuickFilter === 'all' ? (
                   <>
                     <Button variant="primary" size="sm" onClick={() => onCreateNote()}>新建笔记</Button>
@@ -1332,7 +1330,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         >
           <MenuItem
             icon={<SquarePen className="w-4 h-4" strokeWidth={1.75} />}
-            label="新建空白笔记"
+            label="新建笔记"
             shortcut="Mod+N"
             onSelect={() => onCreateNote()}
           />
@@ -1343,12 +1341,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
           />
           <MenuItem
             icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
-            label="从模板新建…"
+            label="从模板新建"
             onSelect={onOpenTemplates}
           />
           <MenuSeparator />
-          <MenuItem icon={<Upload size={16} />} label="导入文件…" onSelect={onImportFiles} />
-          <MenuItem icon={<FolderInput size={16} />} label="导入文件夹…" onSelect={onImportFolder} />
+          <MenuItem icon={<Upload size={16} />} label="导入文件" onSelect={onImportFiles} />
+          <MenuItem icon={<FolderInput size={16} />} label="导入文件夹" onSelect={onImportFolder} />
         </PortalMenu>
 
         {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}
@@ -1361,7 +1359,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
         >
           <MenuItem icon={<Crosshair className="w-4 h-4" />} label="定位当前笔记" disabled={!selectedNoteId} onSelect={locateActiveNote} />
           <MenuSeparator />
-          <MenuSection title="排序方式（再点切换升降序）" />
+          <MenuSection title="排序" />
           {(['updated_at', 'created_at', 'title'] as const).map((key) => {
             const active = sortBy === key
             return (
@@ -1369,6 +1367,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                 key={key}
                 type="button"
                 role="menuitem"
+                title={active ? (sortDir === 'asc' ? '切换为降序' : '切换为升序') : undefined}
                 onClick={() => {
                   onSortByChange(key)
                   setSortMenuOpen(false)
@@ -1456,7 +1455,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             <>
               <MenuItem
                 icon={<FilePlus2 className="w-4 h-4" strokeWidth={1.75} />}
-                label="在此新建笔记"
+                label="新建笔记"
                 onSelect={() => {
                   expandFolder(folderCtxMenu.folder.id)
                   onCreateNote(folderCtxMenu.folder.id)
@@ -1482,12 +1481,12 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <MenuSeparator />
               <MenuItem
                 icon={<Upload size={16} />}
-                label="导入文件到此处…"
+                label="导入文件"
                 onSelect={() => onImportFiles(folderCtxMenu.folder.id)}
               />
               <MenuItem
                 icon={<FolderInput size={16} />}
-                label="导入文件夹到此处…"
+                label="导入文件夹"
                 onSelect={() => onImportFolder(folderCtxMenu.folder.id)}
               />
               <MenuSeparator />
@@ -1511,7 +1510,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   const target = folderCtxMenu.folder
                   void confirm({
                     title: `删除文件夹「${target.name}」？`,
-                    message: '此文件夹下的笔记将移到废纸篓，之后可在废纸篓中恢复。',
+                    message: '文件夹内的笔记会移到废纸篓，可恢复。',
                     confirmText: '删除文件夹',
                     destructive: true
                   }).then((ok) => {

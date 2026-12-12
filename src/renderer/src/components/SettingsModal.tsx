@@ -550,7 +550,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setAiCfg(updated)
       setAiKeyInput('')
       setClearAiKey(false)
-      onToast('AI 模型配置已安全保存', 'success')
+      onToast('已保存模型设置', 'success')
     } catch (err) {
       onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
@@ -584,10 +584,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           { label: '区域截图', run: toolActions.capture },
           { label: '截图与贴图管理', run: toolActions.openCaptures }
         ] : []),
-        { label: '打开上次使用的插件', run: toolActions.openRecentPlugin },
+        { label: '上次使用的插件', run: toolActions.openRecentPlugin },
         { label: '桌面小工具', run: toolActions.toggleWidget },
         { label: '跨笔记待办', run: toolActions.openTasks },
-        { label: '写作热力图与统计', run: toolActions.openInsights }
+        { label: '写作统计', run: toolActions.openInsights }
       ]
     },
     {
@@ -664,8 +664,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               )
             })}
           </div>
-
-          <p className="hidden sm:block px-2.5 py-2 text-caption text-tertiary">更改会立即生效</p>
         </div>
 
         {/* Right Panel */}
@@ -778,41 +776,38 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 {notifPrefs && (
                   <SettingsGroup title="提醒与通知">
                     <SettingsRow
-                      label="系统级通知"
-                      description="通过系统通知中心发送提醒"
+                      label="系统通知"
                       control={
                         <Switch
                           checked={notifPrefs.systemNotification}
                           onChange={(v) => void patchNotifPrefs({ systemNotification: v })}
-                          ariaLabel="系统级通知"
+                          ariaLabel="系统通知"
                         />
                       }
                     />
                     <SettingsRow
-                      label="窗口顶部浮动提醒"
-                      description="在应用与桌面浮窗顶部弹出免打扰横幅"
+                      label="顶部横幅"
+                      description="显示在应用和桌面小工具顶部"
                       control={
                         <Switch
                           checked={notifPrefs.floatingPopup}
                           onChange={(v) => void patchNotifPrefs({ floatingPopup: v })}
-                          ariaLabel="窗口顶部浮动提醒"
+                          ariaLabel="顶部横幅"
                         />
                       }
                     />
                     <SettingsRow
-                      label="提示音效"
-                      description="到期提醒时播放轻柔提示音"
+                      label="提示音"
                       control={
                         <Switch
                           checked={notifPrefs.soundEnabled}
                           onChange={(v) => void patchNotifPrefs({ soundEnabled: v })}
-                          ariaLabel="提示音效"
+                          ariaLabel="提示音"
                         />
                       }
                     />
                     <SettingsRow
                       label="测试与系统权限"
-                      description="验证通知通道是否正常"
                       control={
                         <div className="flex items-center gap-2">
                           <Button

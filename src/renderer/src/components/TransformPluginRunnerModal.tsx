@@ -469,7 +469,7 @@ export const TransformPluginRunnerModal: React.FC<TransformPluginRunnerModalProp
                   immediateRunRef.current = true
                 }}
                 spellCheck={false}
-                placeholder="在此输入或粘贴文本…"
+                placeholder="输入或粘贴文本"
                 className={`flex-1 min-h-0 w-full p-3.5 bg-[var(--mv-code-card-bg)] font-mono text-body leading-[21px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text ${
                   wrap ? 'whitespace-pre-wrap' : 'whitespace-pre'
                 }`}

@@ -7,6 +7,7 @@ import {
   Code,
   Database,
   FileText,
+  FolderSearch,
   Hash,
   Sparkles,
   Table as TableIcon,
@@ -30,6 +31,7 @@ function colorClassFor(icon: PluginIconName): string {
     case 'code':
     case 'sparkles':
     case 'camera':
+    case 'folder-search':
       return 'text-accent'
     case 'hash':
       return 'text-warning'
@@ -73,6 +75,8 @@ export const PluginIcon: React.FC<PluginIconProps> = ({
       return <Sparkles className={cls} strokeWidth={2} />
     case 'camera':
       return <Camera className={cls} strokeWidth={2} />
+    case 'folder-search':
+      return <FolderSearch className={cls} strokeWidth={2} />
     default:
       return <Wand2 className={cls} strokeWidth={2} />
   }

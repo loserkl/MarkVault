@@ -619,14 +619,14 @@ export default function SqlWorkbenchTool(tool: WorkbenchToolProps) {
           code={output}
           language="sql"
           wrap={wrap}
-          emptyText="按 ⌘↵ 或点击右上角执行按钮生成高亮 SQL"
+          emptyText="暂无 SQL 结果"
         />
       ) : (
         <textarea
           className={workbenchFlushEditorClass}
           value={output}
           onChange={(e) => setOutput(e.target.value)}
-          placeholder="生成后的 SQL 可在此直接微调…"
+          aria-label="SQL 结果"
           spellCheck={false}
         />
       )}

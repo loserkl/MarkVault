@@ -10,6 +10,7 @@ const PLUGIN_CATEGORY_MAP: Record<string, 'developer' | 'data' | 'text' | 'forma
   'builtin.sql-workbench': 'data',
   'builtin.data-converter': 'data',
   'builtin.data-compare': 'data',
+  'builtin.folder-search': 'data',
   'builtin.json-extract': 'data',
   'builtin.table-paste': 'data',
   'builtin.list-reconcile': 'data',

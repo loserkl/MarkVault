@@ -695,8 +695,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
               {filteredInstalled.length === 0 ? (
                 <EmptyState
                   icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
-                  title="没有匹配的已安装插件"
-                  description="换个关键词，或重置分类筛选查看全部插件"
+                  title="没有匹配的插件"
                   actions={
                     <Button
                       variant="secondary"
@@ -1008,8 +1007,7 @@ export const PluginCenterModal: React.FC<PluginCenterModalProps> = ({
             {filteredCatalog.length === 0 ? (
               <EmptyState
                 icon={<Puzzle className="w-5 h-5" strokeWidth={1.75} />}
-                title="没有找到匹配的插件"
-                description="换个关键词，或切换分类查看全部可用插件"
+                title="没有匹配的插件"
                 actions={
                   (catalogSearch || catalogFilter !== 'all') && (
                     <Button

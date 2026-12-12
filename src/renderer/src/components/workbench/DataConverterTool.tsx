@@ -394,7 +394,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-            当前数据结构非表格行数组，请切换到「高亮」查看
+            结果无法用表格展示，请切换到「高亮」
           </div>
         )
       ) : outputView === 'edit' ? (
@@ -402,7 +402,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           className={workbenchFlushEditorClass}
           value={outputText}
           onChange={(e) => setOutputText(e.target.value)}
-          placeholder="转换后的结果可在此直接编辑再导出…"
+          aria-label="转换结果"
           spellCheck={false}
         />
       ) : (
@@ -410,7 +410,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
           code={outputText}
           language={targetHighlightLang(targetFormat)}
           wrap={wrap}
-          emptyText="输入源数据后自动实时转换"
+          emptyText="暂无转换结果"
         />
       )}
     </div>

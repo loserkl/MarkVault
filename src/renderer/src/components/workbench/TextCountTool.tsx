@@ -125,7 +125,7 @@ export default function TextCountTool(tool: WorkbenchToolProps) {
             <textarea
               value={source}
               onChange={(e) => setSource(e.target.value)}
-              placeholder="在此输入或粘贴文章、公众号正文、接口报文或文档片段…"
+              placeholder="输入或粘贴文本"
               className={`${workbenchFlushEditorClass} font-sans text-body leading-relaxed`}
             />
           </div>

@@ -2,6 +2,8 @@
 import type { PluginManifest } from './types'
 import { MARKVAULT_AUTHOR } from './appInfo'
 
+export const FOLDER_SEARCH_PLUGIN_ID = 'builtin.folder-search'
+
 export const EVERYDAY_PLUGINS = [
   { id: 'builtin.json-extract', name: 'JSON 批量取值', shortName: 'JSON取值', description: '按路径批量提取字段与数组值', icon: 'braces', category: 'developer' },
   { id: 'builtin.table-paste', name: '表格快贴', shortName: '表格快贴', description: '粘贴 Excel/CSV 转 MD 表格', icon: 'table', category: 'data' },
@@ -22,6 +24,7 @@ export const EVERYDAY_PLUGINS = [
 ] as const satisfies readonly Pick<PluginManifest, 'id' | 'name' | 'shortName' | 'description' | 'icon' | 'category'>[]
 
 export const WORKBENCH_PLUGIN_MANIFESTS = [
+  { id: FOLDER_SEARCH_PLUGIN_ID, name: '文件夹搜索', shortName: '找文件夹', description: '按名称和路径查找电脑上的文件夹，支持全局快捷键', icon: 'folder-search', category: 'data' },
   { id: 'builtin.api-client', name: 'API 接口调试', shortName: 'API', description: 'HTTP 请求与接口联调', icon: 'code', category: 'developer' },
   { id: 'builtin.sql-workbench', name: 'SQL 工作台', shortName: 'SQL', description: 'SQL 格式化与批量生成', icon: 'database', category: 'data' },
   { id: 'builtin.log-analyzer', name: '日志分析', shortName: '日志', description: '日志筛选、搜索与异常提取', icon: 'file-text', category: 'developer' },

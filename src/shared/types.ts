@@ -519,6 +519,7 @@ export type PluginIconName =
   | 'file-text'
   | 'sparkles'
   | 'camera'
+  | 'folder-search'
 
 export type PluginCategory = 'developer' | 'data' | 'text' | 'format'
 

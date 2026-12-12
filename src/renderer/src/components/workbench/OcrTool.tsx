@@ -627,7 +627,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-            识别含表格的图片后可在此直接编辑单元格并导出 CSV / Markdown
+            暂无表格结果
           </div>
         )
       ) : (
@@ -639,7 +639,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
           onChange={(e) => {
             if (mode === 'text') setText(e.target.value)
           }}
-          placeholder={busy ? '正在本地识别文字…' : mode === 'text' ? '识别结果会显示在这里，支持直接修改和一键排版' : '自动转换为 Markdown 表格，可直接插入当前笔记'}
+          placeholder={busy ? '识别中…' : undefined}
         />
       )}
     </div>
@@ -650,7 +650,7 @@ export default function OcrTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="OCR 文字识别"
-      subtitle="本地离线图文与表格识别，支持裁剪旋转取词"
+      subtitle="本地识别图片中的文字与表格"
       icon={<ScanText className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       onPrimary={() => image && void runRecognize(image, originalImage || image, language)}
       toolbar={

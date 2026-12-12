@@ -75,6 +75,7 @@ import { focusSessionOutcome } from '../shared/focusSession'
 import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
 import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
+import { FOLDER_SEARCH_PLUGIN_ID } from '../shared/workbenchPlugins'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
 import { GlobalShortcutManager } from './core/globalShortcutManager'
 import { MacEventTapBridge, resolveMacEventTapHelperPath } from './core/macEventTapBridge'
@@ -604,7 +605,8 @@ function computeStandalonePluginBounds(pluginId: string) {
     const y = Math.max(wa.y + 16, Math.min(wa.y + wa.height - height - 16, Math.round(cursor.y + 18)))
     return { x, y, width, height, minWidth: 340, minHeight: 380 }
   }
-  const preferred = preferredPluginWindowSizes.get(pluginId) ?? STANDALONE_WORKBENCH_DEFAULT_SIZE
+  const defaultSize = pluginId === FOLDER_SEARCH_PLUGIN_ID ? { width: 690, height: 500 } : STANDALONE_WORKBENCH_DEFAULT_SIZE
+  const preferred = preferredPluginWindowSizes.get(pluginId) ?? defaultSize
   const base = fitWindowToWorkArea(wa, preferred, STANDALONE_PLUGIN_MIN_SIZE, 48)
   // Gently cascade newly created independent plugin windows when other plugins are open on the same display
   let openSiblings = 0
@@ -3516,15 +3518,15 @@ function buildAppMenu(): void {
         },
         { type: 'separator' },
         {
-          label: '导入文件…',
+          label: '导入文件',
           click: () => sendMenuActionToMainWindow('import-any')
         },
         {
-          label: '导入文件夹…',
+          label: '导入文件夹',
           click: () => sendMenuActionToMainWindow('import-md-folder')
         },
         {
-          label: '导入 ZIP 文件夹…',
+          label: '导入 ZIP',
           click: () => sendMenuActionToMainWindow('import-zip-folder')
         },
         { type: 'separator' },
@@ -4584,14 +4586,14 @@ function registerIpcHandlers(): void {
   handle('import:any-dialog', async (e, targetFolderId: string | null) => {
     const initialDb = requireDb()
     const res = await showOpenDialogSafe(e.sender, {
-      title: '选择要导入的文档、SQL 或 ZIP 文件',
+      title: '导入文件',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {
-          name: '所有支持的格式',
+          name: '支持的格式',
           extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'json', 'sql', 'zip']
         },
-        { name: 'ZIP 文件夹压缩包', extensions: ['zip'] },
+        { name: 'ZIP 压缩包', extensions: ['zip'] },
         { name: 'Word 文档', extensions: ['docx', 'doc'] },
         { name: 'Excel / CSV 表格', extensions: ['xlsx', 'xls', 'csv', 'tsv'] },
         { name: 'PDF 文档', extensions: ['pdf'] },
@@ -4601,7 +4603,7 @@ function registerIpcHandlers(): void {
       ]
     })
     if (res.canceled || res.filePaths.length === 0) return null
-    return runTrackedImport('正在准备导入文件…', ({ importAnySupportedPaths }, onProgress) =>
+    return runTrackedImport('准备导入…', ({ importAnySupportedPaths }, onProgress) =>
       importAnySupportedPaths(requireSameDb(initialDb), res.filePaths, targetFolderId, onProgress)
     )
   })
@@ -4611,11 +4613,11 @@ function registerIpcHandlers(): void {
     async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const initialDb = requireDb()
       const res = await showOpenDialogSafe(e.sender, {
-        title: '选择要导入的文件夹',
+        title: '导入文件夹',
         properties: ['openDirectory', 'multiSelections']
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      return runTrackedImport('正在扫描文件夹…', ({ importAnySupportedPaths }, onProgress) =>
+      return runTrackedImport('扫描文件夹…', ({ importAnySupportedPaths }, onProgress) =>
         importAnySupportedPaths(requireSameDb(initialDb), res.filePaths, targetFolderId, onProgress, {
           localizeRemoteImages
         })
@@ -4628,12 +4630,12 @@ function registerIpcHandlers(): void {
     async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const initialDb = requireDb()
       const res = await showOpenDialogSafe(e.sender, {
-        title: '选择 ZIP 文件夹压缩包批量导入',
+        title: '导入 ZIP',
         properties: ['openFile', 'multiSelections'],
-        filters: [{ name: 'ZIP 文件夹压缩包', extensions: ['zip'] }]
+        filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      return runTrackedImport('正在准备解压压缩包…', ({ importZipFolders }, onProgress) =>
+      return runTrackedImport('准备解压…', ({ importZipFolders }, onProgress) =>
         importZipFolders(requireSameDb(initialDb), res.filePaths, targetFolderId, {
           localizeRemoteImages,
           onProgress
@@ -4646,7 +4648,7 @@ function registerIpcHandlers(): void {
     'import:dropped-paths',
     async (_e, filePaths: string[], targetFolderId: string | null) => {
       const initialDb = requireDb()
-      return runTrackedImport('正在准备导入拖入内容…', ({ importAnySupportedPaths }, onProgress) =>
+      return runTrackedImport('准备导入…', ({ importAnySupportedPaths }, onProgress) =>
         importAnySupportedPaths(requireSameDb(initialDb), filePaths, targetFolderId, onProgress)
       )
     }
@@ -5318,11 +5320,16 @@ function registerIpcHandlers(): void {
     const entry = findStandalonePluginEntryBySender(sender)
     if (!entry || entry.hidden || !ids.includes(entry.pluginId)) throw new Error('此工具当前不可用')
   }
-  const runWorkbenchJob = async <T>(sender: Electron.WebContents, ids: string[], work: (signal: AbortSignal) => Promise<T>) => {
+  const runWorkbenchJob = async <T>(
+    sender: Electron.WebContents,
+    ids: string[],
+    work: (signal: AbortSignal) => Promise<T>,
+    timeoutMs = 60_000
+  ) => {
     requireWorkbench(sender, ids)
     cancelWorkbenchJob(sender.id)
     const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(new Error('操作超时')), 60_000)
+    const timeout = setTimeout(() => controller.abort(new Error('操作超时')), timeoutMs)
     workbenchJobs.set(sender.id, controller)
     try {
       return await work(controller.signal)
@@ -5343,6 +5350,30 @@ function registerIpcHandlers(): void {
       return recognizeWorkbenchImage(dataUrl, language, app.getAppPath(), app.isPackaged ? process.resourcesPath : null, signal)
     })
   )
+  handle('workbench:folder-search', (e, query: string, directory: string | null) =>
+    runWorkbenchJob(e.sender, [FOLDER_SEARCH_PLUGIN_ID], async (signal) => {
+      const { searchFolders } = await import('./plugins/folderSearchService')
+      return searchFolders(query, directory, signal)
+    }, 6_000)
+  )
+  handle('workbench:folder-search-choose-directory', async (e) => {
+    requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+    const result = await showOpenDialogSafe(e.sender, {
+      title: '选择要搜索的目录',
+      properties: ['openDirectory']
+    })
+    return result.canceled ? null : result.filePaths[0] ?? null
+  })
+  handle('workbench:folder-search-open', async (e, folderPath: string) => {
+    requireWorkbench(e.sender, [FOLDER_SEARCH_PLUGIN_ID])
+    const { requireFolderPath } = await import('./plugins/folderSearchService')
+    const directory = await requireFolderPath(folderPath)
+    if (process.platform === 'darwin' && /\.(app|bundle|pkg|plugin|prefpane|workflow)\/?$/i.test(directory)) {
+      shell.showItemInFolder(path.normalize(directory).replace(/\/$/, ''))
+      return
+    }
+    if (await shell.openPath(directory)) throw new Error('无法打开该文件夹')
+  })
   handle('workbench:cancel', (e) => {
     cancelWorkbenchJob(e.sender.id)
   })

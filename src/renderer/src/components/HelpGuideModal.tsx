@@ -274,16 +274,15 @@ function QuickStartGuide({ isMac, onSelectTab }: {
 }) {
   return (
     <div className="space-y-3">
-      <p className="text-secondary">首次进入首页或写作模式时会显示简短指引。也可以点击页面问号查看操作说明。</p>
       <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="从首页打开插件"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>浏览插件指南</Button>}>
-        <p>在「插件工作台」点击卡片即可打开工具。也可搜索名称，按 <Kbd keys="Enter" isMac={isMac} /> 打开第一个结果。JSON、截图和剪贴板等工具无需先创建仓库。</p>
+        <p>点击插件卡片，或搜索后按 <Kbd keys="Enter" isMac={isMac} /> 打开首项。欢迎页也能使用插件。</p>
       </GuideSection>
-      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="打开仓库并写下第一篇笔记"
+      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="打开笔记库"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('operations')}>查看操作指引</Button>}>
-        <p>选择一个本地文件夹创建或打开仓库。笔记与附件自动保存到这里，之后可从首页的「最近编辑」继续写。</p>
+        <p>选择本地文件夹。笔记与附件会自动保存，可从「最近编辑」继续写。</p>
       </GuideSection>
-      <GuideSection icon={<Keyboard size={16} strokeWidth={1.75} />} title="打开仓库后常用的快捷键"
+      <GuideSection icon={<Keyboard size={16} strokeWidth={1.75} />} title="常用快捷键"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('shortcuts')}>查看完整快捷键</Button>}>
         <dl className="grid gap-x-5 gap-y-1 sm:grid-cols-2">
           {STARTER_SHORTCUTS.map(({ id, label }) => (
@@ -357,13 +356,13 @@ function OperationGuide({ isMac, onSelectTab }: {
         </ol>
       </GuideSection>
 
-      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="创建仓库、写笔记与导入资料"
+      <GuideSection icon={<NotebookPen size={16} strokeWidth={1.75} />} title="写作与导入"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('syntax')}>查看 Markdown 示例</Button>}>
         <ol className="list-decimal space-y-1.5 pl-5">
           <li>选择本地目录创建仓库，或通过「从 Git 仓库恢复」拉取已有笔记库。</li>
           <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记，顶部切换写作、源码与阅读视图；按 <Kbd keys={shortcut('search')} isMac={isMac} /> 全局检索或调出命令。</li>
           <li>选中文字可快速排版，输入 <Kbd keys="/" isMac={isMac} /> 可插入标题、表格和待办等内容。</li>
-          <li>从首页「导入」选择文件或文件夹，也可以直接拖入。文件夹会保留层级，SQL 会存为代码块。目标文件夹里已有相同标题和正文的笔记时会跳过。</li>
+          <li>在首页或目录右键菜单导入文件，也可拖入。文件夹保留层级，SQL 存为代码块。同一目录内标题和正文都相同的笔记会跳过。</li>
         </ol>
       </GuideSection>
 

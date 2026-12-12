@@ -137,7 +137,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
       {...tool}
       flush
       title="文件校验"
-      subtitle="离线计算文件 SHA-256 / MD5 并核对校验值"
+      subtitle="本地计算 SHA-256、SHA-512、SHA-1 和 MD5"
       icon={<FileCheck2 className="w-4 h-4 text-accent" strokeWidth={1.75} />}
       toolbar={
         <div className="w-full flex flex-wrap items-center gap-2.5">
@@ -164,7 +164,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
             <TextField
               value={expectedHash}
               onChange={(e) => setExpectedHash(e.target.value)}
-              placeholder="可选：粘贴分享方提供的 SHA-256 / SHA-512 / MD5 校验值自动比对…"
+              placeholder="输入预期校验值"
               className="font-mono flex-1"
             />
             <Button
@@ -245,10 +245,7 @@ export default function FileHashTool(tool: WorkbenchToolProps) {
             className="h-full min-h-[240px] rounded-xl border-2 border-dashed border-separator-strong hover:border-accent/50 bg-window/70 flex flex-col items-center justify-center gap-2.5 p-8 text-center cursor-pointer transition-colors"
           >
             <FileCheck2 className="w-10 h-10 text-accent/60" strokeWidth={1.75} />
-            <p className="text-body font-medium text-primary">将任意文件拖放到此处，或点击选择文件</p>
-            <p className="text-caption text-tertiary max-w-md">
-              纯本地离线计算 SHA-256、SHA-512、SHA-1 与 MD5，适合校验下载的安装包、镜像或传输文档是否完整无篡改
-            </p>
+            <p className="text-body font-medium text-primary">拖入文件或点击选择</p>
           </div>
         ) : (
           entries.map((entry) => {

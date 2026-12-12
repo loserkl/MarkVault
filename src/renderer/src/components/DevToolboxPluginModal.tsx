@@ -881,7 +881,7 @@ export const DevToolboxPluginModal: React.FC<DevToolboxPluginModalProps> = ({
                     value={codecOutput}
                     spellCheck={false}
                     onFocus={(e) => e.currentTarget.select()}
-                    placeholder="转换结果将实时显示在这里…"
+                    aria-label="转换结果"
                     className="flex-1 min-h-0 w-full p-3.5 bg-window font-mono text-body leading-[22px] text-primary resize-none focus:outline-none overflow-auto mv-thin-scroll select-text"
                   />
                 </div>

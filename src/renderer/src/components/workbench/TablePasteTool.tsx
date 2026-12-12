@@ -174,7 +174,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
         first={
           <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <PaneHeader
-              title="原始表格数据（支持直接 Cmd/Ctrl+V）"
+              title="原始表格"
               badge={source.trim() ? `${source.split(/\r?\n/).length} 行` : undefined}
             />
             <textarea
@@ -184,7 +184,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
                 setDismissedError('')
               }}
               spellCheck={false}
-              placeholder="从 Excel / WPS / 网页表格复制区域后直接粘贴到这里…"
+              placeholder="粘贴表格或 CSV、TSV 文本"
               className={workbenchFlushEditorClass}
             />
           </div>
@@ -252,7 +252,7 @@ export default function TablePasteTool(tool: WorkbenchToolProps) {
               </div>
             ) : (
               <div className="flex-1 flex items-center justify-center text-caption text-tertiary">
-                粘贴表格数据后可在此预览排版效果
+                暂无预览
               </div>
             )}
           </div>

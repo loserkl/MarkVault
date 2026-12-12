@@ -144,11 +144,11 @@ export const ImportProgressCard: React.FC<ImportProgressCardProps> = React.memo(
                   </span>
                 )}
                 <span className="truncate">
-                  {progress.currentItem || '正在处理文件…'}
+                  {progress.currentItem || '处理中…'}
                 </span>
               </div>
             ) : isError ? (
-              <p className="text-danger break-words">{progress.errorMessage || '导入过程发生错误'}</p>
+              progress.errorMessage && <p className="text-danger break-words">{progress.errorMessage}</p>
             ) : isSuccess ? (
               <p className="text-primary">
                 已导入 {summaryParts.join('、')}

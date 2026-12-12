@@ -3539,10 +3539,10 @@ export default function App() {
                 <Upload className="w-6 h-6" strokeWidth={1.75} />
               </div>
               <div className="text-callout font-semibold text-primary">
-                松开以导入到当前目录
+                松开导入到当前目录
               </div>
               <p className="text-caption text-secondary">
-                支持 Markdown、Word、Excel、PDF、HTML、TXT、文件夹或 ZIP 压缩包
+                文档、表格、SQL、文件夹或 ZIP
               </p>
             </div>
           </div>

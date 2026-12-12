@@ -206,7 +206,7 @@ export default function ChineseTypographyTool(props: WorkbenchToolProps) {
               className={workbenchFlushEditorClass}
               value={result.output}
               readOnly
-              placeholder="规范化后的文本会实时显示在这里，支持一键复制或直接插入笔记"
+              aria-label="排版结果"
               spellCheck={false}
             />
           </div>

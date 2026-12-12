@@ -142,10 +142,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
             <div aria-hidden="true" className="mv-brand-mark flex shrink-0 items-center justify-center w-10 h-10 rounded-lg">
               <NotebookPen className="w-5 h-5" strokeWidth={1.75} />
             </div>
-            <div className="min-w-0">
-              <h1 className="text-title font-semibold tracking-tight text-primary">欢迎使用 MarkVault</h1>
-              <p className="text-footnote text-secondary">可以直接打开插件。写笔记前，请先选择一个本地仓库。</p>
-            </div>
+            <h1 className="text-title font-semibold tracking-tight text-primary">欢迎使用 MarkVault</h1>
           </header>
 
           {mode === 'choice' && (
@@ -194,7 +191,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     />
                   </div>
                   <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
-                    选择本地目录存放笔记与图片
+                    笔记与附件存放在所选目录
                   </p>
                 </button>
 
@@ -219,7 +216,7 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({
                     />
                   </div>
                   <p className="mt-1.5 text-footnote text-secondary leading-relaxed">
-                    从远程仓库拉取已有笔记与图片
+                    下载已有笔记与附件
                   </p>
                 </button>
               </div>

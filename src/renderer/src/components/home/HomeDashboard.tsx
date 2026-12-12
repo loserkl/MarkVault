@@ -688,18 +688,18 @@ export const HomeDashboard = memo(function HomeDashboard({
               onOpenPlugin={onOpenPlugin} onOpenPluginCenter={onOpenPluginCenter} onOpenGuide={onOpenGuide} onOpenShortcuts={onOpenShortcuts} />
           )}
 
-          <section className="mv-home-secondary" aria-label="笔记与今日工作">
+          <section className="mv-home-secondary" aria-label="笔记">
             <div className="mv-home-secondary-heading">
               <h2 className="mv-home-section-title">
                 <FileText size={15} strokeWidth={1.75} className="text-secondary" aria-hidden="true" />
-                <span>笔记与今日工作</span>
+                <span>笔记</span>
               </h2>
               <Button size="sm" variant={overviewOpen ? 'secondary' : 'plain'}
                 data-guide-target="home-overview"
                 aria-expanded={overviewOpen} aria-controls={overviewOpen ? 'mv-home-overview' : undefined}
                 icon={<ChartNoAxesCombined size={14} strokeWidth={1.75} />}
                 onClick={() => setOverviewOpen(value => !value)}>
-                {overviewOpen ? '收起今日概览' : '展开今日概览'}
+                今日概览
                 <ChevronDown size={13} strokeWidth={1.75} className={`transition-transform duration-[var(--mv-dur-base)] ${overviewOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
               </Button>
             </div>
@@ -832,12 +832,9 @@ export const HomeDashboard = memo(function HomeDashboard({
                   </div>
                 ) : (
                   <div className="mv-home-empty-card">
-                    <div>
-                      <p className="text-body font-medium text-primary">暂无最近笔记</p>
-                      <p className="mt-0.5 text-footnote text-tertiary">新建笔记，或从模板快速开始</p>
-                    </div>
+                    <p className="text-body font-medium text-primary">暂无最近编辑</p>
                     <Button variant="primary" size="sm" icon={<Plus size={14} strokeWidth={2} />} onClick={() => onCreateNote()}>
-                      写第一篇笔记
+                      新建笔记
                     </Button>
                   </div>
                 )}
@@ -1126,9 +1123,9 @@ export const HomeDashboard = memo(function HomeDashboard({
         widthClass="w-44"
         onClose={() => setImportMenuOpen(false)}
       >
-        <MenuItem icon={<FileText size={15} />} label="导入文件…" onSelect={onImportFiles} />
-        <MenuItem icon={<FolderInput size={15} />} label="导入文件夹…" onSelect={onImportFolder} />
-        <MenuItem icon={<FileArchive size={15} />} label="导入 ZIP…" onSelect={onImportZip} />
+        <MenuItem icon={<FileText size={15} />} label="导入文件" onSelect={onImportFiles} />
+        <MenuItem icon={<FolderInput size={15} />} label="导入文件夹" onSelect={onImportFolder} />
+        <MenuItem icon={<FileArchive size={15} />} label="导入 ZIP" onSelect={onImportZip} />
       </PortalMenu>
 
       <PortalMenu
