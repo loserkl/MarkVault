@@ -530,12 +530,23 @@ export const ScreenshotPluginModal: React.FC<ScreenshotPluginModalProps> = ({
 
   const handleInsertDataUrlToNote = useCallback(
     async (dataUrl: string) => {
-      if (!hasActiveNote || !onInsertToNote) {
+      if (!hasActiveNote) {
         onToast?.('请先打开一篇可编辑的笔记', 'info')
         return
       }
       try {
         const resolvedDataUrl = await resolveImageSourceToDataUrl(dataUrl)
+        if (window.api.insertScreenshotDataUrlToNote) {
+          const res = await window.api.insertScreenshotDataUrlToNote(resolvedDataUrl)
+          if (!res.ok) {
+            onToast?.(res.error || '插入笔记失败，未生成多余附件', 'info')
+          }
+          return
+        }
+        if (!onInsertToNote) {
+          onToast?.('请先打开一篇可编辑的笔记', 'info')
+          return
+        }
         const att = await window.api.saveAttachmentBuffer(
           stripDataUrlPrefix(resolvedDataUrl),
           `screenshot-${Date.now()}.png`,

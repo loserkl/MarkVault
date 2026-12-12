@@ -15,6 +15,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -33,6 +34,7 @@ SKU-1003
 
 export default function TextStudioTool(tool: WorkbenchToolProps) {
   const [text, setText] = useState(SAMPLE_TEXT)
+  useInitialToolText(tool.initialText, setText)
   const [history, setHistory] = useState<string[]>([])
   const [group, setGroup] = useState<OpGroup>('clean')
   const [prefix, setPrefix] = useState("'")

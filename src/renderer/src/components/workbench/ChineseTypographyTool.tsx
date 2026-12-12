@@ -14,6 +14,7 @@ import {
   useCopyFeedback,
   useUndoableClear,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -31,6 +32,7 @@ const msg = "Hello世界,不要改这里!";
 
 export default function ChineseTypographyTool(props: WorkbenchToolProps) {
   const [input, setInput] = useState('')
+  useInitialToolText(props.initialText, setInput)
   const [panguSpacing, setPanguSpacing] = useState(true)
   const [normalizePunctuation, setNormalizePunctuation] = useState(true)
   const [trimWhitespace, setTrimWhitespace] = useState(true)

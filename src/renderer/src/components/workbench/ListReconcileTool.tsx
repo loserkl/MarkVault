@@ -11,6 +11,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -21,6 +22,7 @@ const SAMPLE_RIGHT = `SO20261202\nSO20261203\nSO20261205\nSO20261206`
 
 export default function ListReconcileTool(tool: WorkbenchToolProps) {
   const [left, setLeft] = useState(SAMPLE_LEFT)
+  useInitialToolText(tool.initialText, setLeft)
   const [right, setRight] = useState(SAMPLE_RIGHT)
   const [ignoreCase, setIgnoreCase] = useState(false)
   const [stripQuotes, setStripQuotes] = useState(false)

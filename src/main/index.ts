@@ -70,9 +70,11 @@ import type {
   ApiWorkbenchRequest,
   ClipboardPasteResult,
   ClipboardWorkbenchItem,
+  PluginInvocationContext,
   PluginNoteAvailability,
+  PluginNoteInsertOptions,
   PluginNoteInsertRequest,
-  PluginNoteInsertResult
+  PluginNoteInsertResponse
 } from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
 import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
@@ -90,6 +92,7 @@ import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
 import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
+import { PluginWritebackCoordinator } from './core/pluginWriteback'
 import {
   listVaultRecoveryDrafts,
   removeVaultRecoveryDraft,
@@ -394,8 +397,7 @@ function activatePidMac(pid: number): Promise<boolean> {
   })
 }
 const pendingFlushResolvers = new Map<string, (result: RendererFlushResult) => void>()
-const pendingPluginInserts = new Map<string, (inserted: boolean) => void>()
-let pluginNoteTarget: { vaultPath: string; noteId: string } | null = null
+const pluginWriteback = new PluginWritebackCoordinator()
 const activeAiStreams = new Map<string, AbortController>()
 
 interface StandalonePluginWindowEntry {
@@ -411,6 +413,7 @@ interface StandalonePluginWindowEntry {
   lastFocusedAt: number
   pendingEditPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null
   pendingInitialText: string | null
+  pendingInvocationContext: PluginInvocationContext | null
   blurHideTimer: ReturnType<typeof setTimeout> | null
   launchPageReady: boolean
   revealRevision: number
@@ -504,7 +507,29 @@ function sendToAllWindows(channel: string, payload?: unknown): void {
 }
 
 function getPluginNoteAvailability(): PluginNoteAvailability {
-  return { canCreate: Boolean(activeDb), canInsert: Boolean(activeDb && pluginNoteTarget?.vaultPath === activeDb.paths.root) }
+  return pluginWriteback.getAvailability(activeDb && !activeDb.isClosed() ? activeDb.paths.root : null)
+}
+
+function verifyActiveDbNoteState(noteId: string) {
+  if (!activeDb || activeDb.isClosed()) return null
+  const note = activeDb.getNote(noteId)
+  if (!note) {
+    return { exists: false, isDeleted: true, isLocked: false, revision: 0, title: '' }
+  }
+  return {
+    exists: true,
+    isDeleted: note.isDeleted,
+    isLocked: note.isLocked,
+    revision: note.revision,
+    title: note.title
+  }
+}
+
+function sendConfirmedInsertToMainWindow(request: PluginNoteInsertRequest): boolean {
+  const win = mainWindow
+  if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return false
+  win.webContents.send('plugin-window:insert-request', request)
+  return true
 }
 
 function broadcastPluginNoteAvailability(): void {
@@ -709,6 +734,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
+  entry.pendingInvocationContext = null
   entry.webToolView?.setLayout(null, false)
   scheduleHiddenWebToolRelease(entry)
   if (!entry.win.webContents.isDestroyed()) {
@@ -865,13 +891,15 @@ function deliverStandalonePluginInitialText(entry: StandalonePluginWindowEntry):
     (!entry.contentPainted && !entry.standbyMounted) ||
     entry.hidden ||
     entry.win.isDestroyed() ||
-    typeof entry.pendingInitialText !== 'string'
+    (typeof entry.pendingInitialText !== 'string' && entry.pendingInvocationContext === null)
   ) {
     return
   }
   const text = entry.pendingInitialText
+  const context = entry.pendingInvocationContext
   entry.pendingInitialText = null
-  entry.win.webContents.send('plugin-window:initial-text', text)
+  entry.pendingInvocationContext = null
+  entry.win.webContents.send('plugin-window:initial-text', text ?? '', context)
 }
 
 function clearStandalonePluginIdleTimer(entry: StandalonePluginWindowEntry): void {
@@ -951,7 +979,7 @@ function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void 
   clearStandalonePluginIdleTimer(entry)
   clearWebToolIdleTimer(entry)
   const updatedInputBeforeReveal = !entry.revealed && entry.standbyMounted &&
-    (entry.pendingEditPayload !== null || entry.pendingInitialText !== null)
+    (entry.pendingEditPayload !== null || entry.pendingInitialText !== null || entry.pendingInvocationContext !== null)
   if (entry.hidden || updatedInputBeforeReveal) {
     entry.hidden = false
     entry.revealRevision++
@@ -990,6 +1018,7 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
+  entry.pendingInvocationContext = null
   entry.webToolView?.setLayout(null, false)
   scheduleHiddenWebToolRelease(entry)
   win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
@@ -1088,6 +1117,7 @@ function destroyStandalonePluginWindow(
   destroyEntryWebToolView(entry)
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
+  entry.pendingInvocationContext = null
   if (entry.revealFallbackTimer) {
     clearTimeout(entry.revealFallbackTimer)
     entry.revealFallbackTimer = null
@@ -1173,6 +1203,7 @@ function closeAllStandalonePluginWindows(): void {
     destroyEntryWebToolView(entry)
     entry.pendingEditPayload = null
     entry.pendingInitialText = null
+    entry.pendingInvocationContext = null
     if (entry.revealFallbackTimer) {
       clearTimeout(entry.revealFallbackTimer)
       entry.revealFallbackTimer = null
@@ -1236,7 +1267,8 @@ function createStandalonePluginEntry(
   openedFromBackground: boolean,
   editPayload: { pinId?: string; dataUrl: string; width: number; height: number } | null,
   prewarming = false,
-  initialText: string | null = null
+  initialText: string | null = null,
+  invocationContext: PluginInvocationContext | null = null
 ): StandalonePluginWindowEntry {
   const isStandby = pluginId === WARM_STANDBY_PLUGIN_ID
   const label = resolveStandalonePluginLabel(pluginId)
@@ -1283,6 +1315,7 @@ function createStandalonePluginEntry(
     lastFocusedAt: Date.now(),
     pendingEditPayload: editPayload,
     pendingInitialText: initialText,
+    pendingInvocationContext: invocationContext,
     blurHideTimer: null,
     launchPageReady: false,
     revealRevision: 0,
@@ -1686,6 +1719,21 @@ function openStandalonePluginWindow(
   const pluginId = normalizeStandalonePluginId(rawPluginId)
   const openedFromBackground = !options?.fromWorkspace && !isMainWorkspaceForeground()
   const nextInitialText = typeof options?.initialText === 'string' ? options.initialText : null
+  const invocationContext =
+    options?.fromWorkspace && nextInitialText !== null
+      ? pluginWriteback.createInvocation({
+          pluginId,
+          currentVaultPath: activeDb && !activeDb.isClosed() ? activeDb.paths.root : null,
+          mode: 'selection',
+          selectionText: nextInitialText
+        })
+      : options?.fromWorkspace
+        ? pluginWriteback.createInvocation({
+            pluginId,
+            currentVaultPath: activeDb && !activeDb.isClosed() ? activeDb.paths.root : null,
+            mode: 'workspace'
+          })
+        : null
   if (pluginId === 'builtin.clipboard-history') {
     if (Date.now() < suppressClipboardReopenUntil) {
       return false
@@ -1713,6 +1761,7 @@ function openStandalonePluginWindow(
     existing.openedFromBackground = openedFromBackground
     if (options?.editPayload) existing.pendingEditPayload = options.editPayload
     if (nextInitialText !== null) existing.pendingInitialText = nextInitialText
+    if (invocationContext !== null) existing.pendingInvocationContext = invocationContext
     resumeStandalonePluginWindow(existing)
     recordPluginOpen(pluginId)
     return true
@@ -1735,6 +1784,7 @@ function openStandalonePluginWindow(
     standby.revealed = false
     standby.pendingEditPayload = options?.editPayload ?? null
     standby.pendingInitialText = nextInitialText
+    standby.pendingInvocationContext = invocationContext
     standalonePluginWindows.set(pluginId, standby)
 
     const { minWidth, minHeight, ...bounds } = computeStandalonePluginBounds(pluginId)
@@ -1754,7 +1804,8 @@ function openStandalonePluginWindow(
     openedFromBackground,
     options?.editPayload ?? null,
     false,
-    nextInitialText
+    nextInitialText,
+    invocationContext
   )
   recordPluginOpen(pluginId)
   return true
@@ -3217,6 +3268,14 @@ function assertNoteUnlocked(db: VaultDatabase, noteId: string): void {
 }
 
 function broadcastLockState(): void {
+  const currentTarget = pluginWriteback.getActiveTarget()
+  if (currentTarget && activeDb && !activeDb.isClosed()) {
+    pluginWriteback.setActiveTarget(
+      { ...currentTarget, sessionUnlocked: lockSessionUnlocked },
+      activeDb.paths.root
+    )
+    broadcastPluginNoteAvailability()
+  }
   if (!activeDb || activeDb.isClosed()) {
     sendToAllWindows('vault:lock-state-changed', {
       hasPassword: false,
@@ -3251,7 +3310,7 @@ async function closeActiveVaultAsync(): Promise<void> {
   activeReminderScheduler = null
   activeSync = null
   activeDb = null
-  pluginNoteTarget = null
+  pluginWriteback.clearVaultContext()
   if (prevDb) broadcastPluginNoteAvailability()
   refreshSyncNetworkWatcher()
   lockSessionUnlocked = false
@@ -3785,8 +3844,8 @@ function createWindow(): void {
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(mainWcId)
       clearClipboardSubscribersForWebContents(mainWcId)
-      if (!isInPlace && pluginNoteTarget) {
-        pluginNoteTarget = null
+      if (!isInPlace && pluginWriteback.getActiveTarget()) {
+        pluginWriteback.setActiveTarget(null, activeDb?.paths.root ?? null)
         broadcastPluginNoteAvailability()
       }
     }
@@ -3794,7 +3853,7 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     screenshotService?.clearSubscribersForWebContents(mainWcId)
     clearClipboardSubscribersForWebContents(mainWcId)
-    pluginNoteTarget = null
+    pluginWriteback.setActiveTarget(null, activeDb?.paths.root ?? null)
     broadcastPluginNoteAvailability()
   })
 
@@ -4251,7 +4310,9 @@ function registerIpcHandlers(): void {
     return true
   })
 
-  handle('notes:search', (_e, query: string) => requireDb().searchNotes(query))
+  handle('notes:search', (_e, query: string, filter?: NoteQueryFilter) =>
+    requireDb().searchNotes(query, filter)
+  )
 
   handle('notes:duplicate', (_e, id: string) =>
     runDbWrite(() => {
@@ -5761,10 +5822,13 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     entry.pendingEditPayload = null
     const initialText = entry.pendingInitialText
     entry.pendingInitialText = null
+    const invocationContext = entry.pendingInvocationContext
+    entry.pendingInvocationContext = null
     return {
       pluginId: entry.pluginId,
       editPayload,
       initialText,
+      invocationContext,
       plugins: pluginStore.listPlugins(),
       noteAvailability: getPluginNoteAvailability(),
       isMac: process.platform === 'darwin',
@@ -5811,45 +5875,85 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
       screenshotService?.markPinReady(pinId)
     }
   })
-  ipcMain.on('plugin-window:note-target', (e, vaultPath: string | null, noteId: string | null) => {
-    if (e.sender !== mainWindow?.webContents || !isAppRenderer(e)) return
-    const previous = getPluginNoteAvailability().canInsert
-    pluginNoteTarget = typeof vaultPath === 'string' && vaultPath === activeDb?.paths.root && typeof noteId === 'string' && noteId
-      ? { vaultPath, noteId }
-      : null
-    if (previous !== getPluginNoteAvailability().canInsert) broadcastPluginNoteAvailability()
-  })
-  ipcMain.on('plugin-window:insert-ack', (e, requestId: string, inserted: boolean) => {
-    if (e.sender === mainWindow?.webContents && isAppRenderer(e)) pendingPluginInserts.get(requestId)?.(inserted === true)
-  })
-  handle('plugin-window:insert-to-main', async (e, markdown: string): Promise<PluginNoteInsertResult> => {
-    if (!findStandalonePluginEntryBySender(e.sender) || typeof markdown !== 'string' || !markdown) return 'unavailable'
-    if (!activeDb) return 'no-vault'
-    const target = pluginNoteTarget
-    if (!target || target.vaultPath !== activeDb.paths.root) return 'no-note'
-    const win = mainWindow
-    if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return 'unavailable'
-    const requestId = randomUUID()
-    const expiresAt = Date.now() + 1500
-    const result = await new Promise<PluginNoteInsertResult>((resolve) => {
-      const timer = setTimeout(() => {
-        pendingPluginInserts.delete(requestId)
-        resolve('unavailable')
-      }, expiresAt - Date.now())
-      pendingPluginInserts.set(requestId, (inserted) => {
-        clearTimeout(timer)
-        pendingPluginInserts.delete(requestId)
-        resolve(inserted ? 'inserted' : 'note-changed')
-      })
-      const request: PluginNoteInsertRequest = { ...target, requestId, markdown, expiresAt }
-      win.webContents.send('plugin-window:insert-request', request)
-    })
-    if (result === 'inserted') {
-      clearStandalonePluginBackgroundFlags()
-      ensureMainWindow(true)
+  ipcMain.on(
+    'plugin-window:note-target',
+    (
+      e,
+      vaultPath: string | null,
+      noteId: string | null,
+      meta?: { title?: string; revision?: number; isLocked?: boolean }
+    ) => {
+      if (e.sender !== mainWindow?.webContents || !isAppRenderer(e)) return
+      const prevAvail = getPluginNoteAvailability()
+      const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+      if (typeof vaultPath === 'string' && currentVault === vaultPath && typeof noteId === 'string' && noteId) {
+        const dbNote = activeDb!.getNote(noteId)
+        if (dbNote && !dbNote.isDeleted) {
+          pluginWriteback.setActiveTarget(
+            {
+              vaultPath,
+              noteId,
+              noteTitle: typeof meta?.title === 'string' ? meta.title : dbNote.title,
+              revision: typeof meta?.revision === 'number' ? meta.revision : dbNote.revision,
+              isLocked: typeof meta?.isLocked === 'boolean' ? meta.isLocked : dbNote.isLocked,
+              sessionUnlocked: lockSessionUnlocked
+            },
+            currentVault
+          )
+        } else {
+          pluginWriteback.setActiveTarget(null, currentVault)
+        }
+      } else {
+        pluginWriteback.setActiveTarget(null, currentVault)
+      }
+      const nextAvail = getPluginNoteAvailability()
+      if (
+        prevAvail.canInsert !== nextAvail.canInsert ||
+        prevAvail.activeNoteId !== nextAvail.activeNoteId ||
+        prevAvail.activeNoteTitle !== nextAvail.activeNoteTitle ||
+        prevAvail.activeNoteLocked !== nextAvail.activeNoteLocked
+      ) {
+        broadcastPluginNoteAvailability()
+      }
     }
-    return result
-  })
+  )
+  ipcMain.on(
+    'plugin-window:insert-ack',
+    (e, requestId: string, ack: boolean | PluginNoteInsertResponse) => {
+      if (e.sender === mainWindow?.webContents && isAppRenderer(e) && typeof requestId === 'string') {
+        pluginWriteback.ackInsert(requestId, ack)
+      }
+    }
+  )
+  handle(
+    'plugin-window:insert-to-main',
+    async (
+      e,
+      markdown: string,
+      options?: PluginNoteInsertOptions
+    ): Promise<PluginNoteInsertResponse> => {
+      if (!findStandalonePluginEntryBySender(e.sender) || typeof markdown !== 'string' || !markdown) {
+        return { status: 'unavailable' }
+      }
+      const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+      const response = await pluginWriteback.dispatchInsert({
+        requestId: options?.requestId,
+        markdown,
+        invocationId: options?.invocationId,
+        mode: options?.mode,
+        allowTargetFallback: options?.allowTargetFallback,
+        currentVaultPath: currentVault,
+        sessionUnlocked: lockSessionUnlocked,
+        verifyNote: verifyActiveDbNoteState,
+        sendToRenderer: sendConfirmedInsertToMainWindow
+      })
+      if (response.status === 'inserted' || response.status === 'duplicate') {
+        clearStandalonePluginBackgroundFlags()
+        ensureMainWindow(true)
+      }
+      return response
+    }
+  )
 
   // Screenshot & Screen-Pin Plugin Service
   const requireScreenshot = (): ScreenshotService => {
@@ -5921,6 +6025,9 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
   handle('pin:copy', (_e, id: string) => requireScreenshot().copyPinToClipboard(id))
   handle('pin:save', (_e, id: string) => requireScreenshot().savePinAsPng(id))
   handle('pin:insert-to-note', (_e, id: string) => requireScreenshot().insertPinToActiveNote(id))
+  handle('screenshot:insert-data-url', (_e, dataUrl: string, requestId?: string) =>
+    requireScreenshot().insertDataUrlToActiveNote(dataUrl, requestId)
+  )
   handle('pin:edit-in-workbench', (_e, id: string) => requireScreenshot().editPinInWorkbench(id))
   handle('pin:show-context-menu', (_e, id: string) => {
     requireScreenshot().showPinContextMenu(id)
@@ -6047,6 +6154,47 @@ app.whenReady().then(async () => {
       if (win && !win.isDestroyed()) {
         win.webContents.send('screenshot:insert-markdown', markdown)
       }
+    },
+    insertAttachmentPngToMain: async (buf, fileName, requestId) => {
+      const currentVault = activeDb && !activeDb.isClosed() ? activeDb.paths.root : null
+      const res = await pluginWriteback.insertAttachmentWithConfirm({
+        requestId,
+        buffer: buf,
+        fileName,
+        mimeType: 'image/png',
+        altText: '截图',
+        currentVaultPath: currentVault,
+        sessionUnlocked: lockSessionUnlocked,
+        verifyNote: verifyActiveDbNoteState,
+        findExistingBySha256: (sha256) =>
+          activeDb && !activeDb.isClosed() ? activeDb.findAttachmentBySha256(sha256) : null,
+        saveAttachment: async (buffer, name, mimeType) => {
+          if (!activeDb || activeDb.isClosed()) return null
+          return runDbWrite(() => {
+            const att = requireDb().saveAttachmentBuffer(buffer, name, mimeType)
+            activeSync?.notifyLocalChange()
+            return { id: att.id, relPath: att.relPath }
+          })
+        },
+        rollbackUnreferencedAttachment: async (attachmentId) => {
+          if (!activeDb || activeDb.isClosed()) return
+          await runDbWrite(() => {
+            if (activeDb && !activeDb.isClosed()) {
+              activeDb.deleteAttachmentIfUnreferenced(attachmentId)
+            }
+          })
+        },
+        sendToRenderer: (req) => {
+          const win = ensureMainWindow(true)
+          if (!win || win.isDestroyed() || win.webContents.isLoadingMainFrame()) return false
+          win.webContents.send('plugin-window:insert-request', req)
+          return true
+        }
+      })
+      if (res.ok) {
+        clearStandalonePluginBackgroundFlags()
+      }
+      return res
     },
     onEditInWorkbench: (payload) => {
       openStandalonePluginWindow('builtin.screenshot-pin:manager', { editPayload: payload })

@@ -233,7 +233,10 @@ export interface NoteQueryFilter {
   prioritizePinned?: boolean
   limit?: number
   folderId?: string | null
+  folderIds?: string[]
   tagId?: string | null
+  tagIds?: string[]
+  noteIds?: string[]
   favoritesOnly?: boolean
   lockedOnly?: boolean
   conflictsOnly?: boolean

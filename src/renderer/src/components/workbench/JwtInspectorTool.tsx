@@ -18,6 +18,7 @@ import {
   useCopyFeedback,
   useUndoableClear,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -55,6 +56,7 @@ function buildSampleJwt(): string {
 
 export default function JwtInspectorTool(props: WorkbenchToolProps) {
   const [token, setToken] = useState('')
+  useInitialToolText(props.initialText, setToken)
   const [secret, setSecret] = useState('')
   const [verifyState, setVerifyState] = useState<'idle' | 'valid' | 'invalid'>('idle')
   const verifySeqRef = React.useRef(0)

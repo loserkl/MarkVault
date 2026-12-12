@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, ChevronDown, ClipboardPaste, Copy, FilePlus2, FileText, RotateCcw, X } from 'lucide-react'
 import type { InstalledPluginRecord } from '@shared/types'
+import type { PluginInvocationContext, PluginNoteInsertOptions } from '@shared/workbenchTypes'
 import hljs from '@shared/hljsCore'
 import { Button, IconButton, MenuItem, PluginSheet, PortalMenu } from '../../ui'
 import { PluginQuickSwitcher } from '../PluginQuickSwitcher'
@@ -10,13 +11,36 @@ export interface WorkbenchToolProps {
   plugins: InstalledPluginRecord[]
   hasActiveNote: boolean
   canCreateNote?: boolean
+  initialText?: string | null
+  invocationContext?: PluginInvocationContext | null
   onContentReady?: () => void
   onClose: () => void
   onSwitchPlugin: (id: string) => void
   onOpenPluginCenter: () => void
-  onInsertToNote: (text: string) => void
+  onInsertToNote: (text: string, options?: PluginNoteInsertOptions) => Promise<boolean> | void
   onCreateNoteWithText: (title: string, text: string) => void
   onToast: (message: string, kind?: 'info' | 'success' | 'error') => void
+}
+
+/**
+ * Applies editor-selected `initialText` into a workbench tool's primary input once per
+ * distinct invocation without clobbering user edits on subsequent re-renders.
+ */
+export function useInitialToolText(
+  initialText: string | null | undefined,
+  apply: (text: string) => void
+): void {
+  const lastAppliedRef = useRef<string | null>(null)
+  const applyRef = useRef(apply)
+  applyRef.current = apply
+  useEffect(() => {
+    if (typeof initialText === 'string' && initialText.length > 0 && initialText !== lastAppliedRef.current) {
+      lastAppliedRef.current = initialText
+      applyRef.current(initialText)
+    } else if (!initialText) {
+      lastAppliedRef.current = null
+    }
+  }, [initialText])
 }
 
 export function WorkbenchLayout({

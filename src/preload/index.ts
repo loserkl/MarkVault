@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PathSearchResult, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult, WebToolPageState } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PathSearchResult, PluginInvocationContext, PluginNoteAvailability, PluginNoteInsertOptions, PluginNoteInsertRequest, PluginNoteInsertResponse, WebToolPageState } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -201,8 +201,8 @@ export const api = {
     ipcRenderer.invoke('conflict:resolve', copyId, resolution),
   showItemInFolder: (filePath: string): Promise<boolean> =>
     ipcRenderer.invoke('shell:show-item-in-folder', filePath),
-  searchNotes: (query: string): Promise<SearchResult[]> =>
-    ipcRenderer.invoke('notes:search', query),
+  searchNotes: (query: string, filter?: NoteQueryFilter): Promise<SearchResult[]> =>
+    ipcRenderer.invoke('notes:search', query, filter),
   copyNoteFile: (noteId: string): Promise<void> => ipcRenderer.invoke('notes:copy-file', noteId),
   duplicateNote: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
   getBacklinks: (noteId: string): Promise<NoteSummary[]> =>
@@ -610,6 +610,7 @@ export const api = {
       height: number
     } | null
     initialText: string | null
+    invocationContext?: PluginInvocationContext | null
     plugins: InstalledPluginRecord[]
     noteAvailability: PluginNoteAvailability
     isMac: boolean
@@ -621,12 +622,20 @@ export const api = {
   notifyWidgetReady: (): void => ipcRenderer.send('widget:ready'),
   notifyAlertReady: (): void => ipcRenderer.send('alert:ready'),
   notifyPinReady: (pinId: string): void => ipcRenderer.send('pin:ready', pinId),
-  insertPluginOutputToMain: (markdown: string): Promise<PluginNoteInsertResult> =>
-    ipcRenderer.invoke('plugin-window:insert-to-main', markdown),
-  setPluginNoteTarget: (vaultPath: string | null, noteId: string | null): void =>
-    ipcRenderer.send('plugin-window:note-target', vaultPath, noteId),
-  ackPluginNoteInsert: (requestId: string, inserted: boolean): void =>
-    ipcRenderer.send('plugin-window:insert-ack', requestId, inserted),
+  insertPluginOutputToMain: (
+    markdown: string,
+    options?: PluginNoteInsertOptions
+  ): Promise<PluginNoteInsertResponse> =>
+    ipcRenderer.invoke('plugin-window:insert-to-main', markdown, options),
+  setPluginNoteTarget: (
+    vaultPath: string | null,
+    noteId: string | null,
+    meta?: { title?: string; revision?: number; isLocked?: boolean }
+  ): void => ipcRenderer.send('plugin-window:note-target', vaultPath, noteId, meta),
+  ackPluginNoteInsert: (
+    requestId: string,
+    ack: boolean | PluginNoteInsertResponse
+  ): void => ipcRenderer.send('plugin-window:insert-ack', requestId, ack),
   onPluginNoteInsert: (callback: (request: PluginNoteInsertRequest) => void): (() => void) => {
     const handler = (_e: Electron.IpcRendererEvent, request: PluginNoteInsertRequest) => callback(request)
     ipcRenderer.on('plugin-window:insert-request', handler)
@@ -647,8 +656,14 @@ export const api = {
     ipcRenderer.on('plugin-window:switch', handler)
     return () => ipcRenderer.removeListener('plugin-window:switch', handler)
   },
-  onPluginWindowInitialText: (callback: (text: string) => void): (() => void) => {
-    const handler = (_e: Electron.IpcRendererEvent, text: string) => callback(text)
+  onPluginWindowInitialText: (
+    callback: (text: string, context?: PluginInvocationContext | null) => void
+  ): (() => void) => {
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      text: string,
+      context?: PluginInvocationContext | null
+    ) => callback(text, context ?? null)
     ipcRenderer.on('plugin-window:initial-text', handler)
     return () => ipcRenderer.removeListener('plugin-window:initial-text', handler)
   },
@@ -729,6 +744,11 @@ export const api = {
     ipcRenderer.invoke('pin:save', id),
   insertPinToActiveNote: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('pin:insert-to-note', id),
+  insertScreenshotDataUrlToNote: (
+    dataUrl: string,
+    requestId?: string
+  ): Promise<{ ok: boolean; status?: string; relPath?: string; error?: string }> =>
+    ipcRenderer.invoke('screenshot:insert-data-url', dataUrl, requestId),
   editPinInWorkbench: (id: string): Promise<boolean> =>
     ipcRenderer.invoke('pin:edit-in-workbench', id),
   showPinContextMenu: (id: string): Promise<boolean> =>

@@ -1,5 +1,5 @@
 // 提取标签、目录和状态条件，剩余文本交给全文搜索。
-import type { Folder, NoteSummary } from '@shared/types'
+import type { Folder, NoteQueryFilter, NoteSummary, Tag } from '@shared/types'
 
 export type PaletteFlag = 'pinned' | 'fav' | 'task'
 export interface ParsedPaletteQuery {
@@ -47,4 +47,48 @@ export function matchNoteFilters(note: NoteSummary, parsed: ParsedPaletteQuery, 
     folderId = folder.parentId
   }
   return false
+}
+
+/**
+ * Translates parsed command-palette filters (#tag, /folder, is:pinned, is:fav, is:task)
+ * into a database-level NoteQueryFilter so scoping happens BEFORE SQLite LIMIT truncation.
+ * Returns `null` when a filter references a non-existent tag/folder or empty task set.
+ */
+export function buildPaletteSearchFilter(
+  parsed: ParsedPaletteQuery,
+  folders: readonly Folder[],
+  tags: readonly Tag[],
+  taskNoteIds?: readonly string[]
+): NoteQueryFilter | null {
+  if (parsed.commandOnly) return null
+  const filter: NoteQueryFilter = {}
+
+  if (parsed.tags.length > 0) {
+    const tagIds: string[] = []
+    for (const name of parsed.tags) {
+      const lower = name.toLocaleLowerCase()
+      const matched = tags.find((t) => !t.isDeleted && t.name.toLocaleLowerCase() === lower)
+      if (!matched) return null
+      tagIds.push(matched.id)
+    }
+    filter.tagIds = tagIds
+  }
+
+  if (parsed.folder) {
+    const query = parsed.folder.toLocaleLowerCase()
+    const matchedFolderIds = folders
+      .filter((f) => !f.isDeleted && f.name.toLocaleLowerCase().includes(query))
+      .map((f) => f.id)
+    if (matchedFolderIds.length === 0) return null
+    filter.folderIds = matchedFolderIds
+  }
+
+  if (parsed.flags.has('pinned')) filter.pinnedOnly = true
+  if (parsed.flags.has('fav')) filter.favoritesOnly = true
+  if (parsed.flags.has('task')) {
+    if (!taskNoteIds || taskNoteIds.length === 0) return null
+    filter.noteIds = [...taskNoteIds]
+  }
+
+  return filter
 }

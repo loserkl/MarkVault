@@ -11,6 +11,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -22,6 +23,7 @@ const SAMPLE_LOG = `客户联系人：张明，手机 138-1234-5678，备用 +86
 
 export default function TextRedactTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_LOG)
+  useInitialToolText(tool.initialText, setSource)
   const [rules, setRules] = useState<RedactOptions>({
     phone: true,
     email: true,

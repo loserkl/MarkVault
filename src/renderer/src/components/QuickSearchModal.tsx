@@ -10,7 +10,8 @@ import { usePresence } from '../hooks/usePresence'
 import { formatRelativeTime } from '../utils/format'
 import { getPref, rememberPrefItem } from '../utils/prefs'
 import { registerMemoryCache } from '../utils/cacheRegistry'
-import { matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
+import { buildPaletteSearchFilter, matchNoteFilters, parsePaletteQuery } from '../utils/paletteQuery'
+import { SearchEnterGuard } from '../utils/searchCommitGuard'
 import { renderMarkdownWithToc } from '../utils/markdown'
 import { scrollItemIntoView } from '../utils/scrollItemIntoView'
 import { isScrollingActive } from '../utils/spotlight'
@@ -185,6 +186,9 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   const [wide, setWide] = useState(() => window.innerWidth >= 900)
   const sequence = useRef(0)
   const previewSequence = useRef(0)
+  const searchTimerRef = useRef<number | null>(null)
+  const runSearchNowRef = useRef<(() => void) | null>(null)
+  const enterGuardRef = useRef(new SearchEnterGuard<{ newTab: boolean }>())
   const listRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const backdropDownRef = useRef(false)
@@ -215,6 +219,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   // Reset search state only after the exit animation finishes so closing never wipes content mid-fade
   useLayoutEffect(() => {
     if (present) return
+    enterGuardRef.current.cancel()
     setQuery('')
     setFilter('all')
     setSearch(null)
@@ -259,25 +264,62 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
 
   useEffect(() => {
     const request = ++sequence.current
-    if (!open || !noteSearch) return
-    const timer = window.setTimeout(async () => {
-      try {
-        const [results, taskNoteIds] = await Promise.all([
-          parsed.text ? window.api.searchNotes(parsed.text) : window.api.listNotes({}).then((notes) => notes.map((note) => ({ note, snippet: note.summary }))),
-          parsed.flags.has('task') ? window.api.listTaskNoteIds() : Promise.resolve([])
-        ])
-        if (sequence.current !== request) return
-        const taskIds = new Set(taskNoteIds)
-        if (sequence.current === request) setSearch({ query: queryKey, results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)), failed: false })
-      } catch {
-        if (sequence.current === request) setSearch({ query: queryKey, results: [], failed: true })
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    if (!open || !noteSearch) {
+      runSearchNowRef.current = null
+      return
+    }
+    let started = false
+    const executeQuery = async () => {
+      if (started) return
+      started = true
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current)
+        searchTimerRef.current = null
       }
+      try {
+        const taskNoteIds = parsed.flags.has('task') ? await window.api.listTaskNoteIds() : undefined
+        if (sequence.current !== request) return
+        const scopeFilter = buildPaletteSearchFilter(parsed, folders, tags, taskNoteIds)
+        if (!scopeFilter) {
+          setSearch({ query: queryKey, results: [], failed: false })
+          return
+        }
+        const results = parsed.text
+          ? await window.api.searchNotes(parsed.text, scopeFilter)
+          : (await window.api.listNotes(scopeFilter)).map((note) => ({ note, snippet: note.summary }))
+        if (sequence.current !== request) return
+        const taskIds = new Set(taskNoteIds ?? [])
+        setSearch({
+          query: queryKey,
+          results: results.filter(({ note }) => matchNoteFilters(note, parsed, folders, taskIds)),
+          failed: false
+        })
+      } catch {
+        if (sequence.current === request) {
+          enterGuardRef.current.cancel()
+          setSearch({ query: queryKey, results: [], failed: true })
+        }
+      }
+    }
+    runSearchNowRef.current = () => {
+      void executeQuery()
+    }
+    searchTimerRef.current = window.setTimeout(() => {
+      void executeQuery()
     }, 120)
     return () => {
-      window.clearTimeout(timer)
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current)
+        searchTimerRef.current = null
+      }
+      runSearchNowRef.current = null
       sequence.current++
     }
-  }, [open, noteSearch, parsed, folders, queryKey])
+  }, [open, noteSearch, parsed, folders, tags, queryKey])
 
   const rows = useMemo((): UnifiedRow[] => {
     const result: UnifiedRow[] = []
@@ -377,6 +419,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
   }, [noteId, open, showPreview])
 
   const execute = (selected: UnifiedRow, newTab = false) => {
+    enterGuardRef.current.cancel()
     executedRef.current = true
     onClose()
     switch (selected.kind) {
@@ -387,7 +430,17 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       case 'folder': onSelectFolder(selected.folder.id); break
     }
   }
-  const clearInput = () => { setQuery(''); setActiveIndex(0); inputRef.current?.focus() }
+  // Complete any Enter pressed while a debounced/async search was in flight once that exact query settles
+  useEffect(() => {
+    if (!open || searching || currentSearch?.failed) return
+    const armed = enterGuardRef.current.consumeIfSettled(queryKey)
+    if (!armed) return
+    const target = rows[Math.min(activeIndex, Math.max(0, rows.length - 1))]
+    if (target) {
+      execute(target, armed.payload.newTab)
+    }
+  })
+  const clearInput = () => { enterGuardRef.current.cancel(); setQuery(''); setActiveIndex(0); inputRef.current?.focus() }
   const handleKey = (event: React.KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
     const inPreview = !!previewRef.current?.contains(document.activeElement)
@@ -402,6 +455,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       const idx = Number(event.key) - 1
       if (filterOptions[idx]) {
         event.preventDefault()
+        enterGuardRef.current.cancel()
         setFilter(filterOptions[idx].id)
         setActiveIndex(0)
         inputRef.current?.focus()
@@ -411,6 +465,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
     if (event.key === 'Escape') {
       event.preventDefault()
       event.stopPropagation()
+      enterGuardRef.current.cancel()
       if (inPreview) inputRef.current?.focus()
       else if (query) clearInput()
       else onClose()
@@ -421,6 +476,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       const token = query.trimEnd().match(/(?:^|\s)([#/]\S+|is:(?:pinned|fav|task))$/)
       if (token) {
         event.preventDefault()
+        enterGuardRef.current.cancel()
         setQuery(query.trimEnd().slice(0, token.index).trimEnd())
       }
     } else if (
@@ -431,6 +487,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
     ) {
       event.preventDefault()
+      enterGuardRef.current.cancel()
       const currentIdx = filterOptions.findIndex((o) => o.id === filter)
       const nextIdx = (currentIdx + (event.key === 'ArrowRight' ? 1 : -1) + filterOptions.length) % filterOptions.length
       setFilter(filterOptions[nextIdx].id)
@@ -441,14 +498,22 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
       else inputRef.current?.focus()
     } else if (!inPreview && rows.length && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
       event.preventDefault()
+      enterGuardRef.current.cancel()
       const next = (activeIndex + (event.key === 'ArrowDown' ? 1 : -1) + rows.length) % rows.length
       setActiveIndex(next)
       const list = listRef.current
       const item = list?.querySelector(`[data-row-idx="${next}"]`)
       if (list && item) scrollItemIntoView(list, item)
-    } else if (event.key === 'Enter' && (event.target === inputRef.current || inPreview || mod) && row) {
+    } else if (event.key === 'Enter' && (event.target === inputRef.current || inPreview || mod)) {
       event.preventDefault()
-      execute(row, mod)
+      if (noteSearch && searching) {
+        // Never execute stale/incomplete optimistic hits while debounced or async search is pending:
+        // arm Enter for this exact queryKey and flush the search immediately!
+        enterGuardRef.current.arm(queryKey, { newTab: mod })
+        runSearchNowRef.current?.()
+      } else if (row) {
+        execute(row, mod)
+      }
     }
   }
 
@@ -483,7 +548,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
         className={`mv-dialog-surface mv-palette-v3 relative shrink-0 flex flex-col overflow-hidden ${open ? 'mv-sheet-in' : 'mv-sheet-out'}`}>
         <div className="mv-palette-field flex h-[52px] shrink-0 items-center gap-2">
           {parsed.commandOnly ? <Command size={17} className="text-accent"/> : <Search size={18} className="text-tertiary"/>}
-          <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { setQuery(event.target.value); setActiveIndex(0) }}/>
+          <input ref={inputRef} aria-label="检索笔记或命令" className="min-w-0 flex-1 bg-transparent text-callout outline-none" placeholder="搜索笔记、命令，输入 #标签 /文件夹" value={query} onChange={(event) => { enterGuardRef.current.cancel(); setQuery(event.target.value); setActiveIndex(0) }}/>
           <div className="hidden max-w-[35%] flex-wrap gap-1 sm:flex">{filters.map((token) => <TagPill key={token} tag={{ name: token }} />)}</div>
           {query && (
             <>
@@ -497,7 +562,7 @@ export const QuickSearchModal: React.FC<QuickSearchModalProps> = ({
           <CloseButton onClick={onClose} />
         </div>
         <div className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto mv-thin-scroll border-y border-separator bg-chrome px-3" role="group" aria-label="搜索类型">
-          {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
+          {filterOptions.map((option) => <FilterChip key={option.id} active={filter === option.id} onClick={() => { enterGuardRef.current.cancel(); setFilter(option.id); setActiveIndex(0); inputRef.current?.focus() }}>{option.label}</FilterChip>)}
         </div>
         <div className="flex min-h-0 flex-1">
           <div

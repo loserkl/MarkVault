@@ -274,6 +274,7 @@ export default function App() {
     setSelection,
     filterText,
     setFilterText,
+    commitFilterNow,
     sortBy,
     sortDir,
     setSortBy,
@@ -2584,12 +2585,119 @@ export default function App() {
 
   const pluginNoteId = activeNote && !activeNote.isDeleted && !activeNote.lockedContentRedacted &&
     (!activeNote.isLocked || lockStatus.sessionUnlocked) ? activeNote.id : null
-  useEffect(() => window.api.setPluginNoteTarget(vaultPath, pluginNoteId), [vaultPath, pluginNoteId])
+  const pluginNoteTitle = pluginNoteId ? activeNote?.title : undefined
+  const pluginNoteRevision = pluginNoteId ? activeNote?.revision : undefined
+  const pluginNoteLocked = pluginNoteId ? Boolean(activeNote?.isLocked) : undefined
+  useEffect(() => {
+    window.api.setPluginNoteTarget(
+      vaultPath,
+      pluginNoteId,
+      pluginNoteId
+        ? { title: pluginNoteTitle, revision: pluginNoteRevision, isLocked: pluginNoteLocked }
+        : undefined
+    )
+  }, [vaultPath, pluginNoteId, pluginNoteTitle, pluginNoteRevision, pluginNoteLocked])
 
-  useEffect(() => window.api.onPluginNoteInsert(({ requestId, noteId, markdown, vaultPath: targetVault, expiresAt }) => {
-    const matches = Date.now() < expiresAt && vaultPath === targetVault && activeNoteRef.current?.id === noteId
-    const inserted = matches && handleInsertPluginOutputToNote(markdown, '已插入当前笔记')
-    window.api.ackPluginNoteInsert(requestId, inserted)
+  const appliedPluginInsertIdsRef = useRef<Set<string>>(new Set())
+  useEffect(() => window.api.onPluginNoteInsert((request) => {
+    const {
+      requestId,
+      noteId,
+      markdown,
+      vaultPath: targetVault,
+      expiresAt,
+      mode,
+      expectedRevision,
+      expectedSelection,
+      allowTargetFallback,
+      sourceNoteTitle
+    } = request
+    const active = activeNoteRef.current
+    if (appliedPluginInsertIdsRef.current.has(requestId)) {
+      window.api.ackPluginNoteInsert(requestId, {
+        status: 'duplicate',
+        activeNoteId: active?.id ?? null,
+        activeNoteTitle: active?.title ?? null,
+        sourceNoteTitle: sourceNoteTitle ?? null
+      })
+      return
+    }
+    if (Date.now() >= expiresAt) {
+      window.api.ackPluginNoteInsert(requestId, { status: 'unavailable' })
+      return
+    }
+    if (!vaultPath || vaultPath !== targetVault) {
+      window.api.ackPluginNoteInsert(requestId, {
+        status: 'vault-changed',
+        activeNoteId: active?.id ?? null,
+        activeNoteTitle: active?.title ?? null,
+        sourceNoteTitle: sourceNoteTitle ?? null
+      })
+      return
+    }
+    if (!active || active.isDeleted) {
+      window.api.ackPluginNoteInsert(requestId, {
+        status: 'no-note',
+        sourceNoteTitle: sourceNoteTitle ?? null
+      })
+      return
+    }
+    if (active.lockedContentRedacted || (active.isLocked && !lockStatusRef.current.sessionUnlocked)) {
+      window.api.ackPluginNoteInsert(requestId, {
+        status: 'locked',
+        activeNoteId: active.id,
+        activeNoteTitle: active.title,
+        sourceNoteTitle: sourceNoteTitle ?? null
+      })
+      return
+    }
+    if (active.id !== noteId) {
+      window.api.ackPluginNoteInsert(requestId, {
+        status: 'note-changed',
+        activeNoteId: active.id,
+        activeNoteTitle: active.title,
+        sourceNoteTitle: sourceNoteTitle ?? null
+      })
+      return
+    }
+    if (!allowTargetFallback) {
+      if (typeof expectedRevision === 'number' && active.revision !== expectedRevision) {
+        window.api.ackPluginNoteInsert(requestId, {
+          status: 'source-modified',
+          activeNoteId: active.id,
+          activeNoteTitle: active.title,
+          sourceNoteTitle: sourceNoteTitle ?? null
+        })
+        return
+      }
+      if (mode === 'replace-selection' && typeof expectedSelection === 'string' && expectedSelection.length > 0) {
+        const liveSelection = editorHandleRef.current?.getSelectedText() ?? ''
+        if (liveSelection !== expectedSelection) {
+          window.api.ackPluginNoteInsert(requestId, {
+            status: 'source-modified',
+            activeNoteId: active.id,
+            activeNoteTitle: active.title,
+            sourceNoteTitle: sourceNoteTitle ?? null
+          })
+          return
+        }
+      }
+    }
+    const successLabel = mode === 'replace-selection' && !allowTargetFallback ? '已替换所选内容' : '已插入当前笔记'
+    const inserted = handleInsertPluginOutputToNote(markdown, successLabel)
+    if (inserted) {
+      appliedPluginInsertIdsRef.current.add(requestId)
+      if (appliedPluginInsertIdsRef.current.size > 64) {
+        const oldest = appliedPluginInsertIdsRef.current.values().next().value
+        if (oldest !== undefined) appliedPluginInsertIdsRef.current.delete(oldest)
+      }
+    }
+    window.api.ackPluginNoteInsert(requestId, {
+      status: inserted ? 'inserted' : 'unavailable',
+      activeNoteId: active.id,
+      activeNoteTitle: active.title,
+      sourceNoteTitle: sourceNoteTitle ?? null
+    })
   }), [vaultPath, handleInsertPluginOutputToNote])
 
   useEffect(() => window.api.onScreenshotInsertMarkdown((md) => {
@@ -3033,6 +3141,7 @@ export default function App() {
           emptyingTrash={emptyingTrash}
           onSelectNav={handleSelectNav}
           onFilterTextChange={setFilterText}
+          onCommitFilterNow={commitFilterNow}
           onSortByChange={setSortBy}
           onSelectNote={handleSelectListNote}
           onFocusEditor={handleFocusEditor}

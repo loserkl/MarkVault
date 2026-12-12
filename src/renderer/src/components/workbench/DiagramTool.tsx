@@ -31,6 +31,7 @@ import {
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -120,6 +121,7 @@ function normalizeSvgForRaster(rawSvg: string): { svg: string; width: number; he
 
 export default function DiagramTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(DIAGRAM_TEMPLATES[0].code)
+  useInitialToolText(tool.initialText, setSource)
   const [svg, setSvg] = useState('')
   const [renderedSource, setRenderedSource] = useState('')
   const [previewUrl, setPreviewUrl] = useState('')

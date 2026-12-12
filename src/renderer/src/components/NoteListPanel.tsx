@@ -44,6 +44,7 @@ import * as multi from '../utils/multiSelect'
 import { groupNotesByDate } from '../utils/noteGroups'
 import { buildFolderHierarchy, getFolderAncestorIds } from '../utils/folders'
 import { buildVisibleTreeItems, resolveTreeKeyAction, type TreeNavCursor } from '../utils/treeNav'
+import { SearchEnterGuard } from '../utils/searchCommitGuard'
 import {
   Button,
   EmptyState,
@@ -97,6 +98,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     sortDir = 'desc',
     onSelectNav,
     onFilterTextChange,
+    onCommitFilterNow,
     onSortByChange,
     onSelectNote,
     onFocusEditor,
@@ -171,6 +173,7 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const filterInputRef = useRef<HTMLInputElement | null>(null)
+    const filterEnterGuardRef = useRef(new SearchEnterGuard<void>())
     const scrollAreaRef = useRef<HTMLDivElement | null>(null)
     const scrollStates = useRef(new ViewStateCache<number>())
     const listViewKey = useMemo(() => JSON.stringify(selection), [selection])
@@ -938,6 +941,20 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       )
     }
 
+    // If Enter was pressed while list filtering was debouncing or querying, open the first
+    // settled row ONLY once results matching that exact query have arrived.
+    useEffect(() => {
+      const trimmed = filterText.trim()
+      if (isScopePending || notesLoading) return
+      if (loadedFilter !== undefined && loadedFilter !== trimmed) return
+      const armed = filterEnterGuardRef.current.consumeIfSettled(trimmed)
+      if (!armed) return
+      if (visibleOrderedNotes.length > 0) {
+        onSelectNote(visibleOrderedNotes[0].id)
+        onFocusEditor()
+      }
+    }, [filterText, isScopePending, notesLoading, loadedFilter, visibleOrderedNotes, onSelectNote, onFocusEditor])
+
     const rootNotes = notesByFolder.get(null) ?? []
     const rootFolders = childrenByParent.get(null) ?? []
 
@@ -973,13 +990,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   type="text"
                   aria-label="搜索当前列表"
                   value={filterText}
-                  onChange={(e) => onFilterTextChange(e.target.value)}
+                  onChange={(e) => {
+                    filterEnterGuardRef.current.cancel()
+                    onFilterTextChange(e.target.value)
+                  }}
                   onKeyDown={(e) => {
                     if (e.nativeEvent.isComposing || e.keyCode === 229) {
                       return
                     }
                     if (e.key === 'Escape') {
                       e.preventDefault()
+                      filterEnterGuardRef.current.cancel()
                       if (filterText) {
                         onFilterTextChange('')
                       } else {
@@ -987,18 +1008,31 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                       }
                     } else if (e.key === 'ArrowDown' && visibleOrderedNotes.length > 0) {
                       e.preventDefault()
+                      filterEnterGuardRef.current.cancel()
                       setKbNav(true)
                       setKeyboardFolderId(null)
                       setKeyboardNoteId(visibleOrderedNotes[0].id)
                       scrollAreaRef.current?.focus({ preventScroll: true })
                       revealRowInScrollArea(`[data-note-id="${CSS.escape(visibleOrderedNotes[0].id)}"]`)
-                    } else if (e.key === 'Enter' && visibleOrderedNotes.length > 0) {
+                    } else if (e.key === 'Enter') {
                       e.preventDefault()
-                      onSelectNote(visibleOrderedNotes[0].id)
-                      onFocusEditor()
+                      const committed = filterText.trim()
+                      const isSettled =
+                        !isScopePending &&
+                        !notesLoading &&
+                        (loadedFilter === undefined || loadedFilter === committed)
+                      if (isSettled) {
+                        if (visibleOrderedNotes.length > 0) {
+                          onSelectNote(visibleOrderedNotes[0].id)
+                          onFocusEditor()
+                        }
+                      } else {
+                        filterEnterGuardRef.current.arm(committed, undefined)
+                        onCommitFilterNow?.()
+                      }
                     }
                   }}
-                  placeholder="搜索…"
+                  placeholder="在当前列表筛选…"
                   className="mv-list-search-input"
                 />
                 <div className="mv-list-search-actions">

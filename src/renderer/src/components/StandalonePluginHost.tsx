@@ -2,7 +2,11 @@ import { FOLDER_SEARCH_PLUGIN_ID, isWorkbenchPlugin } from '@shared/workbenchPlu
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AlertCircle, Puzzle } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest, PluginMove } from '@shared/types'
-import type { PluginNoteAvailability } from '@shared/workbenchTypes'
+import type {
+  PluginInvocationContext,
+  PluginNoteAvailability,
+  PluginNoteInsertOptions
+} from '@shared/workbenchTypes'
 import {
   Button,
   StandalonePluginContext,
@@ -131,6 +135,9 @@ export const StandalonePluginHost: React.FC = () => {
   const [isMac, setIsMac] = useState(true)
   const [editPayload, setEditPayload] = useState<ScreenshotEditPayload | null>(null)
   const [initialText, setInitialText] = useState<string | null>(null)
+  const [invocationContext, setInvocationContext] = useState<PluginInvocationContext | null>(null)
+  const invocationContextRef = useRef<PluginInvocationContext | null>(null)
+  invocationContextRef.current = invocationContext
   const activeIdRef = useRef(activeId)
   activeIdRef.current = activeId
   const pluginsRef = useRef(plugins)
@@ -193,6 +200,7 @@ export const StandalonePluginHost: React.FC = () => {
           setRevealRevision(init.revealRevision)
           if (init.editPayload) setEditPayload(init.editPayload)
           if (typeof init.initialText === 'string') setInitialText(init.initialText)
+          if (init.invocationContext) setInvocationContext(init.invocationContext)
         }
         if (
           init.pluginId &&
@@ -304,6 +312,7 @@ export const StandalonePluginHost: React.FC = () => {
       if (!visible) {
         setEditPayload(null)
         setInitialText(null)
+        setInvocationContext(null)
         window.dispatchEvent(new Event('blur'))
       } else {
         setHasOpened(true)
@@ -311,8 +320,9 @@ export const StandalonePluginHost: React.FC = () => {
         setRevealSeq((n) => n + 1)
       }
     })
-    const offInitialText = window.api.onPluginWindowInitialText?.((text) => {
-      setInitialText(text)
+    const offInitialText = window.api.onPluginWindowInitialText?.((text, context) => {
+      if (text) setInitialText(text)
+      if (context !== undefined) setInvocationContext(context ?? null)
     })
     const offMax = window.api.onPluginWindowMaximizedChanged?.((nextMax) => {
       setMaximized(nextMax)
@@ -359,24 +369,61 @@ export const StandalonePluginHost: React.FC = () => {
   }, [])
 
   const handleInsertToNote = useCallback(
-    async (markdown: string): Promise<boolean> => {
+    async (markdown: string, options?: PluginNoteInsertOptions): Promise<boolean> => {
       try {
-        const result = await window.api.insertPluginOutputToMain(markdown)
-        if (result === 'inserted') return true
-        const messages = {
+        const ctx = invocationContextRef.current
+        const requestId = options?.requestId ?? `ins-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+        const res = await window.api.insertPluginOutputToMain(markdown, {
+          requestId,
+          invocationId: options?.invocationId !== undefined ? options.invocationId : (ctx?.invocationId ?? null),
+          mode: options?.mode ?? (ctx?.mode === 'selection' ? 'replace-selection' : 'insert'),
+          allowTargetFallback: options?.allowTargetFallback
+        })
+        if (res.status === 'inserted' || res.status === 'duplicate') {
+          if (ctx) setInvocationContext(null)
+          return true
+        }
+        if (res.status === 'note-changed' || res.status === 'source-modified') {
+          const sourceTitle = res.sourceNoteTitle || ctx?.sourceNoteTitle || '原笔记'
+          const activeTitle = res.activeNoteTitle || noteAvailability.activeNoteTitle || '当前笔记'
+          const ok = await confirm({
+            title: res.status === 'note-changed' ? '目标笔记已切换' : '原笔记或选区已变化',
+            message:
+              res.status === 'note-changed'
+                ? `发起工具时的笔记「${sourceTitle}」已切换为「${activeTitle}」。确认要插入到「${activeTitle}」吗？`
+                : `原笔记「${sourceTitle}」内容或选区在工具使用期间已变化。确认改为插入到当前光标处吗？`,
+            confirmText: `插入到「${activeTitle}」`,
+            cancelText: '取消并保留结果'
+          })
+          if (!ok) return false
+          const fallbackRes = await window.api.insertPluginOutputToMain(markdown, {
+            requestId: `ins-fb-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            invocationId: ctx?.invocationId ?? null,
+            mode: 'insert',
+            allowTargetFallback: true
+          })
+          if (fallbackRes.status === 'inserted' || fallbackRes.status === 'duplicate') {
+            setInvocationContext(null)
+            return true
+          }
+          showToast('写入未成功，结果已保留，请先复制或重试', 'info')
+          return false
+        }
+        const messages: Record<string, string> = {
           'no-vault': '请先打开笔记仓库，也可以先复制结果',
           'no-note': '请先在主窗口打开一篇可编辑的笔记',
-          'note-changed': '当前笔记已切换，请确认目标后重试',
+          locked: '当前笔记已加锁，请先解锁后再插入',
+          'vault-changed': '已切换笔记仓库，已取消写入以避免误写',
           unavailable: '主窗口暂未响应，结果已保留'
         }
-        showToast(messages[result], 'info')
+        showToast(messages[res.status] ?? '插入失败，请重试', 'info')
         return false
       } catch {
         showToast('插入失败，请重试', 'error')
         return false
       }
     },
-    [showToast]
+    [confirm, noteAvailability.activeNoteTitle, showToast]
   )
 
   const handleCreateNoteWithText = useCallback(
@@ -643,6 +690,8 @@ export const StandalonePluginHost: React.FC = () => {
           <Tool
             key={activeId}
             pluginId={activeId}
+            initialText={initialText}
+            invocationContext={invocationContext}
             onContentReady={activeId === 'builtin.clipboard-history' ? markClipboardReady : undefined}
             plugins={plugins}
             hasActiveNote={noteAvailability.canInsert}

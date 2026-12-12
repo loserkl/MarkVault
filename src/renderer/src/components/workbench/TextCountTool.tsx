@@ -11,6 +11,7 @@ import {
   useCopyFeedback,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -21,6 +22,7 @@ Next meeting is on Monday.`
 
 export default function TextCountTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_TEXT)
+  useInitialToolText(tool.initialText, setSource)
   const { copiedKey, copyText } = useCopyFeedback(tool.onToast)
 
   const stats = useMemo(() => {

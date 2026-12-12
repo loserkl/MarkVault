@@ -41,6 +41,7 @@ import {
   PasteClipboardButton,
   TextResultActions,
   WorkbenchLayout,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -121,6 +122,7 @@ function renderHighlightedLine(text: string, query: string, isRegex: boolean, ca
 
 export default function LogAnalyzerTool(tool: WorkbenchToolProps) {
   const [sourceText, setSourceText] = useState('')
+  useInitialToolText(tool.initialText, setSourceText)
   const [parsedLines, setParsedLines] = useState<LogLine[]>([])
   const [sourceOpen, setSourceOpen] = useState(true)
 

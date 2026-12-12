@@ -62,6 +62,9 @@ export function useVault(vaultPath: string | null) {
   const listSeqRef = useRef(0)
   const metaSeqRef = useRef(0)
   const loadedScopeKeyRef = useRef('')
+  const filterDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const filterTextRef = useRef(filterText)
+  filterTextRef.current = filterText
   const sortByRef = useRef(sortBy)
   sortByRef.current = sortBy
   const sortDirRef = useRef(sortDir)
@@ -82,14 +85,35 @@ export function useVault(vaultPath: string | null) {
   }, [])
 
   useEffect(() => {
+    if (filterDebounceTimerRef.current) {
+      clearTimeout(filterDebounceTimerRef.current)
+      filterDebounceTimerRef.current = null
+    }
     const trimmed = filterText.trim()
     if (!trimmed) {
       setDebouncedFilter('')
       return
     }
-    const timer = setTimeout(() => setDebouncedFilter(trimmed), 150)
-    return () => clearTimeout(timer)
+    filterDebounceTimerRef.current = setTimeout(() => {
+      filterDebounceTimerRef.current = null
+      setDebouncedFilter(trimmed)
+    }, 150)
+    return () => {
+      if (filterDebounceTimerRef.current) {
+        clearTimeout(filterDebounceTimerRef.current)
+        filterDebounceTimerRef.current = null
+      }
+    }
   }, [filterText])
+
+  const commitFilterNow = useCallback((explicitFilter?: string) => {
+    if (filterDebounceTimerRef.current) {
+      clearTimeout(filterDebounceTimerRef.current)
+      filterDebounceTimerRef.current = null
+    }
+    const trimmed = (explicitFilter !== undefined ? explicitFilter : filterTextRef.current).trim()
+    setDebouncedFilter(trimmed)
+  }, [])
 
   const refreshMetadata = useCallback(async () => {
     if (!vaultPath) return
@@ -105,8 +129,9 @@ export function useVault(vaultPath: string | null) {
     setStats(vStats)
   }, [vaultPath])
 
+  const trimmedFilter = filterText.trim()
   const currentScopeKey = vaultPath
-    ? `${vaultPath}|${JSON.stringify(selection)}|${debouncedFilter}`
+    ? `${vaultPath}|${JSON.stringify(selection)}|${trimmedFilter}`
     : ''
 
   const refreshNotesList = useCallback(async (): Promise<NoteSummary[]> => {
@@ -212,6 +237,7 @@ export function useVault(vaultPath: string | null) {
     setSelection,
     filterText,
     setFilterText,
+    commitFilterNow,
     sortBy,
     sortDir,
     setSortBy,

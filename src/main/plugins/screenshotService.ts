@@ -122,6 +122,11 @@ export interface ScreenshotServiceDeps {
   hasActiveVault?: () => boolean
   saveAttachmentPng?: (buffer: Buffer, fileName: string) => Promise<{ relPath: string } | null>
   onInsertMarkdownToMain?: (markdown: string) => void
+  insertAttachmentPngToMain?: (
+    buffer: Buffer,
+    fileName: string,
+    requestId?: string
+  ) => Promise<{ ok: boolean; status?: string; relPath?: string; error?: string }>
   onEditInWorkbench?: (payload: { pinId?: string; dataUrl: string; width: number; height: number }) => void
   onOpenManager?: () => void
   onCaptureStarted?: () => void
@@ -1868,11 +1873,16 @@ export class ScreenshotService {
 
     if (input.action === 'insert') {
       if (restoreWidget) this.deps.restoreWidgetAfterCapture?.()
+      const buf = dataUrlToBuffer(input.dataUrl)
+      const fileName = `screenshot-${Date.now()}.png`
+      if (this.deps.insertAttachmentPngToMain) {
+        const res = await this.deps.insertAttachmentPngToMain(buf, fileName)
+        return { ok: res.ok, action: 'insert', error: res.error }
+      }
       if (!this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) {
         return { ok: false, action: 'insert', error: '请先打开笔记仓库' }
       }
-      const buf = dataUrlToBuffer(input.dataUrl)
-      const saved = await this.deps.saveAttachmentPng(buf, `screenshot-${Date.now()}.png`)
+      const saved = await this.deps.saveAttachmentPng(buf, fileName)
       if (!saved) {
         return { ok: false, action: 'insert', error: '请先打开笔记仓库' }
       }
@@ -2378,11 +2388,37 @@ export class ScreenshotService {
     return this.saveDataUrlAsPng(entry.dataUrl, entry.win)
   }
 
+  async insertDataUrlToActiveNote(
+    dataUrl: string,
+    requestId?: string
+  ): Promise<{ ok: boolean; status?: string; relPath?: string; error?: string }> {
+    const buf = dataUrlToBuffer(dataUrl)
+    const fileName = `screenshot-${Date.now()}.png`
+    if (this.deps.insertAttachmentPngToMain) {
+      return this.deps.insertAttachmentPngToMain(buf, fileName, requestId)
+    }
+    if (!this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) {
+      return { ok: false, error: '请先打开笔记仓库' }
+    }
+    const saved = await this.deps.saveAttachmentPng(buf, fileName)
+    if (!saved) return { ok: false, error: '请先打开笔记仓库' }
+    this.deps.onInsertMarkdownToMain(`\n![截图](${saved.relPath})\n`)
+    return { ok: true, relPath: saved.relPath }
+  }
+
   async insertPinToActiveNote(id: string): Promise<boolean> {
     const entry = this.pins.get(id)
-    if (!entry || !this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) return false
+    if (!entry) return false
     const buf = dataUrlToBuffer(entry.dataUrl)
     const fileName = `screenshot-${Date.now()}.png`
+    if (this.deps.insertAttachmentPngToMain) {
+      const res = await this.deps.insertAttachmentPngToMain(buf, fileName)
+      if (!res.ok && res.error) {
+        this.deps.onNotify?.('无法插入贴图到笔记', res.error)
+      }
+      return res.ok
+    }
+    if (!this.deps.saveAttachmentPng || !this.deps.onInsertMarkdownToMain) return false
     const saved = await this.deps.saveAttachmentPng(buf, fileName)
     if (!saved) return false
     this.deps.onInsertMarkdownToMain(`\n![截图](${saved.relPath})\n`)

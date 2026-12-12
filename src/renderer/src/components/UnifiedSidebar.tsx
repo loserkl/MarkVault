@@ -41,6 +41,7 @@ export interface UnifiedSidebarProps {
   sortDir?: NoteSortDir
   onSelectNav: (sel: NavSelection) => void
   onFilterTextChange: (val: string) => void
+  onCommitFilterNow?: () => void
   onSortByChange: (val: NoteSortBy) => void
   onSelectNote: (id: string, reuseTab?: boolean) => void
   onFocusEditor: () => void

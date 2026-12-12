@@ -36,6 +36,7 @@ import {
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -82,6 +83,7 @@ export default function QrTool(tool: WorkbenchToolProps) {
   // Generate mode — structured payload builders
   const [builder, setBuilder] = useState<BuilderKind>('text')
   const [rawText, setRawText] = useState('https://markvault.app')
+  useInitialToolText(tool.initialText, setRawText)
   const [wifiSsid, setWifiSsid] = useState('')
   const [wifiPass, setWifiPass] = useState('')
   const [wifiEnc, setWifiEnc] = useState<'WPA' | 'WEP' | 'nopass'>('WPA')

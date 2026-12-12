@@ -11,6 +11,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -28,6 +29,7 @@ const SAMPLE_HTML = `<h2>接口联调会议纪要</h2>
 
 export default function RichPasteTool(tool: WorkbenchToolProps) {
   const [rawHtml, setRawHtml] = useState(SAMPLE_HTML)
+  useInitialToolText(tool.initialText, setRawHtml)
   const [keepLinks, setKeepLinks] = useState(true)
   const [keepImages, setKeepImages] = useState(true)
   const [collapseBlankLines, setCollapseBlankLines] = useState(true)

@@ -1164,7 +1164,11 @@ flowchart LR
     }
   }
 
-  public listNotes(filter: NoteQueryFilter = {}): NoteSummary[] {
+  private buildNoteScopeWhere(filter: NoteQueryFilter = {}): {
+    conditions: string[]
+    params: unknown[]
+    emptyResult?: boolean
+  } {
     const conditions: string[] = []
     const params: unknown[] = []
 
@@ -1180,6 +1184,20 @@ flowchart LR
       const ph = descendantIds.map(() => '?').join(',')
       conditions.push(`n.folder_id IN (${ph})`)
       params.push(...descendantIds)
+    }
+
+    if (filter.folderIds !== undefined) {
+      const expanded = new Set<string>()
+      for (const fid of filter.folderIds) {
+        for (const desc of this.getFolderDescendantIds(fid)) {
+          expanded.add(desc)
+        }
+      }
+      if (expanded.size === 0) {
+        return { conditions, params, emptyResult: true }
+      }
+      conditions.push(`n.folder_id IN (SELECT value FROM json_each(?))`)
+      params.push(JSON.stringify(Array.from(expanded)))
     }
 
     if (filter.favoritesOnly) {
@@ -1205,21 +1223,86 @@ flowchart LR
       params.push(filter.tagId)
     }
 
-    const query = filter.search?.trim()
-    if (query && filter.trashOnly) {
-      // Deleted notes are intentionally absent from the full-text search index.
-      conditions.push(
-        `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0))`
-      )
-      params.push(query, query)
-    } else if (query) {
-      const matchedIds = this.searchNoteIds(query)
-      if (matchedIds.length === 0) {
-        return []
+    if (filter.tagIds !== undefined) {
+      if (filter.tagIds.length === 0) {
+        return { conditions, params, emptyResult: true }
       }
-      const ph = matchedIds.map(() => '?').join(',')
-      conditions.push(`n.id IN (${ph})`)
-      params.push(...matchedIds)
+      for (const tid of filter.tagIds) {
+        conditions.push(
+          `EXISTS (SELECT 1 FROM note_tags nt WHERE nt.note_id = n.id AND nt.tag_id = ? AND nt.is_deleted = 0)`
+        )
+        params.push(tid)
+      }
+    }
+
+    if (filter.noteIds !== undefined) {
+      if (filter.noteIds.length === 0) {
+        return { conditions, params, emptyResult: true }
+      }
+      conditions.push(`n.id IN (SELECT value FROM json_each(?))`)
+      params.push(JSON.stringify(filter.noteIds))
+    }
+
+    return { conditions, params }
+  }
+
+  private buildTokenMatchWhere(tokens: string[], includeTags = true): {
+    conditions: string[]
+    params: string[]
+  } {
+    const conditions: string[] = []
+    const params: string[] = []
+    for (const tok of tokens) {
+      if (includeTags) {
+        conditions.push(
+          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0) OR EXISTS (
+            SELECT 1 FROM note_tags nt
+            INNER JOIN tags t ON t.id = nt.tag_id
+            WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.is_deleted = 0
+              AND instr(lower(t.name), lower(?)) > 0
+          ))`
+        )
+        params.push(tok, tok, tok)
+      } else {
+        conditions.push(
+          `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0))`
+        )
+        params.push(tok, tok)
+      }
+    }
+    return { conditions, params }
+  }
+
+  public listNotes(filter: NoteQueryFilter = {}): NoteSummary[] {
+    const scope = this.buildNoteScopeWhere(filter)
+    if (scope.emptyResult) return []
+    const conditions = [...scope.conditions]
+    const params = [...scope.params]
+
+    const query = filter.search?.trim()
+    if (query) {
+      const tokens = query.split(/\s+/).filter(Boolean).slice(0, 6)
+      if (filter.trashOnly) {
+        // Deleted notes are intentionally absent from the full-text search index.
+        const tokenWhere = this.buildTokenMatchWhere(tokens, false)
+        conditions.push(...tokenWhere.conditions)
+        params.push(...tokenWhere.params)
+      } else {
+        const canUseFts = tokens.every((tok) => Array.from(tok).length >= 3)
+        const ftsIds = canUseFts ? this.queryAllFtsNoteIds(tokens) : null
+        if (ftsIds !== null) {
+          if (ftsIds.length === 0) return []
+          // Intersect full FTS hit set with scope filters BEFORE sorting & limiting so scoped
+          // folders/tags/favorites never suffer premature global 100-row truncation.
+          conditions.push(`n.id IN (SELECT value FROM json_each(?))`)
+          params.push(JSON.stringify(ftsIds))
+        } else {
+          // 1-2 char short token or degraded FTS: apply scope + token matching in a single query
+          const tokenWhere = this.buildTokenMatchWhere(tokens, true)
+          conditions.push(...tokenWhere.conditions)
+          params.push(...tokenWhere.params)
+        }
+      }
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : ''
@@ -2192,6 +2275,60 @@ flowchart LR
     }
   }
 
+  public findAttachmentBySha256(
+    sha256: string
+  ): { id: string; relPath: string; isDeleted: boolean } | null {
+    const row = this.prep(
+      `SELECT id, rel_path, is_deleted FROM attachments WHERE sha256 = ? LIMIT 1`
+    ).get(sha256) as { id: string; rel_path: string; is_deleted: number } | undefined
+    if (!row) return null
+    return { id: row.id, relPath: row.rel_path, isDeleted: Boolean(row.is_deleted) }
+  }
+
+  /**
+   * Safely rolls back a newly-created attachment ONLY if zero active notes reference it.
+   * Never removes attachments referenced by any note or shared with another live attachment row.
+   */
+  public deleteAttachmentIfUnreferenced(attachmentId: string): boolean {
+    const now = Date.now()
+    const relPathToRemove = this.db.transaction(() => {
+      const ref = this.prep(
+        `SELECT 1 FROM note_attachments na
+         INNER JOIN notes n ON n.id = na.note_id
+         WHERE na.attachment_id = ? AND na.is_deleted = 0 AND n.is_deleted = 0
+         LIMIT 1`
+      ).get(attachmentId)
+      if (ref !== undefined) return null
+
+      const row = this.prep(
+        `SELECT rel_path, is_deleted FROM attachments WHERE id = ? LIMIT 1`
+      ).get(attachmentId) as { rel_path: string; is_deleted: number } | undefined
+      if (!row || row.is_deleted) return null
+
+      this.prep(`UPDATE attachments SET is_deleted = 1, updated_at = ? WHERE id = ?`).run(
+        now,
+        attachmentId
+      )
+      this.bumpDataVersion()
+
+      const shared = this.prep(
+        `SELECT 1 FROM attachments WHERE rel_path = ? AND is_deleted = 0 LIMIT 1`
+      ).get(row.rel_path)
+      return shared === undefined ? row.rel_path : null
+    })()
+
+    if (relPathToRemove) {
+      try {
+        const fullPath = resolveVaultAssetPath(this.paths.root, relPathToRemove)
+        if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath)
+      } catch {
+        // best effort file cleanup
+      }
+      return true
+    }
+    return false
+  }
+
   private syncNoteAttachmentRefs(noteId: string, contentMd: string, now: number): void {
     const hasAssetText = contentMd.includes('assets/')
     if (!hasAssetText) {
@@ -2511,65 +2648,98 @@ flowchart LR
     tx()
   }
 
-  private searchNoteIds(query: string): string[] {
+  private isFtsIndexReady(): boolean {
+    if (this.listPendingFtsNoteIds().length === 0) return true
+    const flushRes = this.flushPendingFtsUpdates()
+    return flushRes.remaining === 0
+  }
+
+  private queryAllFtsNoteIds(tokens: string[]): string[] | null {
+    if (!this.isFtsIndexReady()) return null
+    const ftsQuery = tokens.map((tok) => `"${tok.replace(/"/g, '""')}"`).join(' AND ')
+    try {
+      const rows = this.searchDb
+        .prepare(`SELECT note_id FROM notes_fts WHERE notes_fts MATCH ?`)
+        .all(ftsQuery) as Array<{ note_id: string }>
+      return rows.map((r) => r.note_id)
+    } catch {
+      return null
+    }
+  }
+
+  private searchNoteIds(query: string, filter?: NoteQueryFilter): string[] {
     const trimmed = query.trim()
     if (!trimmed) return []
 
+    const scope = this.buildNoteScopeWhere({ ...filter, trashOnly: false })
+    if (scope.emptyResult) return []
+
+    const maxResults =
+      Number.isInteger(filter?.limit) && filter!.limit! > 0 ? filter!.limit! : 100
     const tokens = trimmed.split(/\s+/).filter(Boolean).slice(0, 6)
     const canUseFts = tokens.every((tok) => Array.from(tok).length >= 3)
 
-    // Self-heal any deferred FTS updates before querying FTS5; fall back to main-DB scan if FTS is still degraded
-    let ftsReady = true
-    if (this.listPendingFtsNoteIds().length > 0) {
-      const flushRes = this.flushPendingFtsUpdates()
-      ftsReady = flushRes.remaining === 0
-    }
-
-    if (canUseFts && ftsReady) {
+    if (canUseFts && this.isFtsIndexReady()) {
       const ftsQuery = tokens.map((tok) => `"${tok.replace(/"/g, '""')}"`).join(' AND ')
       try {
-        const rows = this.searchDb
-          .prepare(
-            `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts) LIMIT 100`
-          )
-          .all(ftsQuery) as Array<{ note_id: string }>
-        return rows.map((r) => r.note_id)
+        const hasExtraScope = scope.conditions.length > 1
+        const batchSize = hasExtraScope ? Math.max(maxResults * 2, 200) : maxResults
+        const batchStmt = this.searchDb.prepare(
+          `SELECT note_id FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts), rowid ASC LIMIT ? OFFSET ?`
+        )
+        const scopeCheckStmt = this.db.prepare(
+          `SELECT n.id FROM notes n WHERE ${scope.conditions.join(' AND ')} AND n.id IN (SELECT value FROM json_each(?))`
+        )
+
+        const collected: string[] = []
+        const seen = new Set<string>()
+        let offset = 0
+        while (collected.length < maxResults) {
+          const batch = batchStmt.all(ftsQuery, batchSize, offset) as Array<{ note_id: string }>
+          if (batch.length === 0) break
+          const candidateIds = batch.map((r) => r.note_id)
+          const allowedRows = scopeCheckStmt.all(
+            ...scope.params,
+            JSON.stringify(candidateIds)
+          ) as Array<{ id: string }>
+          const allowedSet = new Set(allowedRows.map((r) => r.id))
+          for (const id of candidateIds) {
+            if (allowedSet.has(id) && !seen.has(id)) {
+              seen.add(id)
+              collected.push(id)
+              if (collected.length >= maxResults) break
+            }
+          }
+          if (batch.length < batchSize) break
+          offset += batch.length
+        }
+        return collected
       } catch {
-        // Fall through to safe LIKE/instr search across title, content, and tags
+        // Fall through to safe main-DB instr search across title, content, and tags
       }
     }
 
-    // FTS5 trigram needs at least 3 chars per token; support 1-2 char CJK/English tokens AND tags!
-    const whereParts: string[] = ['n.is_deleted = 0']
-    const params: string[] = []
-    for (const tok of tokens) {
-      whereParts.push(
-        `(instr(lower(n.title), lower(?)) > 0 OR (n.is_locked = 0 AND instr(lower(n.content_md), lower(?)) > 0) OR EXISTS (
-            SELECT 1 FROM note_tags nt
-            INNER JOIN tags t ON t.id = nt.tag_id
-            WHERE nt.note_id = n.id AND nt.is_deleted = 0 AND t.is_deleted = 0
-              AND instr(lower(t.name), lower(?)) > 0
-          ))`
-      )
-      params.push(tok, tok, tok)
-    }
+    // FTS5 trigram needs at least 3 chars per token; apply scope filters BEFORE LIMIT!
+    const tokenWhere = this.buildTokenMatchWhere(tokens, true)
+    const whereParts = [...scope.conditions, ...tokenWhere.conditions]
+    const params = [...scope.params, ...tokenWhere.params, maxResults]
 
     const rows = this.db
       .prepare(
         `SELECT n.id FROM notes n
          WHERE ${whereParts.join(' AND ')}
-         ORDER BY n.updated_at DESC LIMIT 100`
+         ORDER BY n.updated_at DESC LIMIT ?`
       )
       .all(...params) as Array<{ id: string }>
     return rows.map((r) => r.id)
   }
 
-  public searchNotes(query: string): SearchResult[] {
+  public searchNotes(query: string, filter?: NoteQueryFilter): SearchResult[] {
     const trimmed = query.trim()
     if (!trimmed) return []
 
     const tokens = trimmed.split(/\s+/).filter(Boolean).slice(0, 6)
-    const ids = this.searchNoteIds(trimmed)
+    const ids = this.searchNoteIds(trimmed, filter)
     if (ids.length === 0) return []
 
     const placeholders = ids.map(() => '?').join(',')

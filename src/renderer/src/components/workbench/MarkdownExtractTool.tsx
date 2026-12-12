@@ -20,6 +20,7 @@ import {
   useUndoableClear,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -86,6 +87,7 @@ function ExtractionWorkbench<Item, Mode extends string>({
   config: ExtractionConfig<Item, Mode>
 }) {
   const [source, setSource] = useState('')
+  useInitialToolText(tool.initialText, setSource)
   const [mode, setMode] = useState(config.options[0].value)
   const deferredSource = useDeferredValue(source)
   const oversized = source.length > MARKDOWN_EXTRACT_INPUT_LIMIT

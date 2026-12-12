@@ -16,6 +16,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -40,6 +41,7 @@ const SAMPLE_PATHS = '$.data.orders[*].billNo\n$.data.orders[*].amount'
 
 export default function JsonExtractTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_JSON)
+  useInitialToolText(tool.initialText, setSource)
   const [queries, setQueries] = useState(SAMPLE_PATHS)
   const [outputMode, setOutputMode] = useState<JsonExtractOutputMode>('values')
   const [dismissedError, setDismissedError] = useState('')

@@ -63,9 +63,42 @@ export interface ClipboardPasteResult {
   needsAccessibility?: boolean
 }
 
+export interface PluginNoteTargetSnapshot {
+  vaultPath: string
+  noteId: string
+  noteTitle: string
+  revision: number
+  isLocked: boolean
+  sessionUnlocked: boolean
+}
+
+export interface PluginInvocationContext {
+  invocationId: string
+  pluginId: string
+  vaultPath: string
+  sourceNoteId: string
+  sourceNoteTitle: string
+  sourceRevision: number
+  selectionText?: string
+  mode: 'selection' | 'workspace'
+  createdAt: number
+}
+
 export interface PluginNoteAvailability {
   canInsert: boolean
   canCreate: boolean
+  activeNoteId?: string | null
+  activeNoteTitle?: string | null
+  activeNoteLocked?: boolean
+}
+
+export type PluginNoteInsertMode = 'insert' | 'replace-selection'
+
+export interface PluginNoteInsertOptions {
+  requestId?: string
+  invocationId?: string | null
+  mode?: PluginNoteInsertMode
+  allowTargetFallback?: boolean
 }
 
 export interface PluginNoteInsertRequest {
@@ -74,9 +107,30 @@ export interface PluginNoteInsertRequest {
   noteId: string
   markdown: string
   expiresAt: number
+  mode?: PluginNoteInsertMode
+  expectedRevision?: number
+  expectedSelection?: string
+  allowTargetFallback?: boolean
+  sourceNoteTitle?: string
 }
 
-export type PluginNoteInsertResult = 'inserted' | 'no-vault' | 'no-note' | 'note-changed' | 'unavailable'
+export type PluginNoteInsertResult =
+  | 'inserted'
+  | 'duplicate'
+  | 'no-vault'
+  | 'no-note'
+  | 'locked'
+  | 'vault-changed'
+  | 'note-changed'
+  | 'source-modified'
+  | 'unavailable'
+
+export interface PluginNoteInsertResponse {
+  status: PluginNoteInsertResult
+  activeNoteId?: string | null
+  activeNoteTitle?: string | null
+  sourceNoteTitle?: string | null
+}
 
 export const PATH_SEARCH_QUERY_LIMIT = 1024
 

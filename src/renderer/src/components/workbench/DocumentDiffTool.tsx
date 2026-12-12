@@ -28,6 +28,7 @@ import {
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -166,6 +167,7 @@ export default function DocumentDiffTool(tool: WorkbenchToolProps) {
   const [oldName, setOldName] = useState('原文档.md')
   const [newName, setNewName] = useState('新文档.md')
   const [oldText, setOldText] = useState(SAMPLE_OLD_DOC)
+  useInitialToolText(tool.initialText, setOldText)
   const [newText, setNewText] = useState(SAMPLE_NEW_DOC)
   const [inputsOpen, setInputsOpen] = useState(false)
 

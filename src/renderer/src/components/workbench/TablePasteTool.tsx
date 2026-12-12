@@ -15,6 +15,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -27,6 +28,7 @@ const SAMPLE_TSV = [
 
 export default function TablePasteTool(tool: WorkbenchToolProps) {
   const [source, setSource] = useState(SAMPLE_TSV)
+  useInitialToolText(tool.initialText, setSource)
   const [delimiterMode, setDelimiterMode] = useState<'auto' | 'tsv' | 'csv'>('auto')
   const [hasHeader, setHasHeader] = useState(true)
   const [align, setAlign] = useState<TablePasteAlign>('left')

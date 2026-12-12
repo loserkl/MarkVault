@@ -10,7 +10,7 @@ import {
   parseUrlParts,
   type ParsedUrlParts
 } from '../../utils/workbenchExtras2'
-import { TextResultActions, useCopyFeedback, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
+import { TextResultActions, useCopyFeedback, useInitialToolText, WorkbenchLayout, type WorkbenchToolProps } from './WorkbenchLayout'
 
 type NetTab = 'url' | 'cidr' | 'http'
 
@@ -23,6 +23,7 @@ export default function NetUrlStudioTool(tool: WorkbenchToolProps) {
 
   // URL studio state
   const [rawUrl, setRawUrl] = useState(SAMPLE_URL)
+  useInitialToolText(tool.initialText, setRawUrl)
   const [urlError, setUrlError] = useState(false)
   const [parts, setParts] = useState<ParsedUrlParts>(
     () =>

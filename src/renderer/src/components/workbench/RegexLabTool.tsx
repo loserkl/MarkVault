@@ -12,6 +12,7 @@ import {
   WorkbenchErrorBanner,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -21,6 +22,7 @@ export default function RegexLabTool(tool: WorkbenchToolProps) {
   const [pattern, setPattern] = useState(REGEX_PRESETS[0].pattern)
   const [flags, setFlags] = useState('g')
   const [sampleText, setSampleText] = useState(REGEX_PRESETS[0].sample)
+  useInitialToolText(tool.initialText, setSampleText)
   const [replaceTpl, setReplaceTpl] = useState('')
   const [evalRes, setEvalRes] = useState<RegexEvalResult>(EMPTY_EVAL)
   const [evaluating, setEvaluating] = useState(false)

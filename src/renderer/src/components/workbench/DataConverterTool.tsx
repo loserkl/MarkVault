@@ -45,6 +45,7 @@ import {
   TextResultActions,
   WorkbenchLayout,
   workbenchFlushEditorClass,
+  useInitialToolText,
   type WorkbenchToolProps
 } from './WorkbenchLayout'
 
@@ -121,6 +122,7 @@ export default function DataConverterTool(tool: WorkbenchToolProps) {
   const [targetFormat, setTargetFormat] = useState<DataFormat>('markdown')
   const [autoConvert, setAutoConvert] = useState(true)
   const [sourceText, setSourceText] = useState(SAMPLES[0].text)
+  useInitialToolText(tool.initialText, setSourceText)
   const [outputText, setOutputText] = useState('')
   const [parsedPreview, setParsedPreview] = useState<DataValue | null>(null)
   const [outputView, setOutputView] = useState<'code' | 'table' | 'edit'>('code')
