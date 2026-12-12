@@ -12,7 +12,9 @@ import {
   CalendarDays,
   ChevronDown,
   ChartNoAxesCombined,
+  FileArchive,
   FileText,
+  FolderInput,
   FolderOpen,
   House,
   LayoutTemplate,
@@ -94,6 +96,8 @@ interface HomeDashboardProps {
   onManageTags: () => void
   onOpenTemplates: () => void
   onImportFiles: () => void
+  onImportFolder: () => void
+  onImportZip: () => void
   onToggleWidget: () => void
   onTasks: () => void
   onInsights: () => void
@@ -221,6 +225,8 @@ export const HomeDashboard = memo(function HomeDashboard({
   onManageTags,
   onOpenTemplates,
   onImportFiles,
+  onImportFolder,
+  onImportZip,
   onToggleWidget,
   onTasks,
   onInsights,
@@ -258,6 +264,11 @@ export const HomeDashboard = memo(function HomeDashboard({
   }, [overviewOpen])
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
+  const [importMenuOpen, setImportMenuOpen] = useState(false)
+  const importMenuButton = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!active) setImportMenuOpen(false)
+  }, [active])
   const [reminderSaving, setReminderSaving] = useState(false)
   const reminderDraftRef = useRef('')
   const [reminderResetTick, setReminderResetTick] = useState(0)
@@ -533,7 +544,6 @@ export const HomeDashboard = memo(function HomeDashboard({
   )
   const actions = [
     { label: '从模板新建', icon: LayoutTemplate, onClick: onOpenTemplates },
-    { label: '导入文件', icon: Upload, onClick: onImportFiles },
     { label: '收藏夹', icon: Star, onClick: () => onNavigate({ type: 'favorites' }) },
     { label: '桌面小工具', icon: PictureInPicture2, onClick: onToggleWidget }
   ]
@@ -641,11 +651,36 @@ export const HomeDashboard = memo(function HomeDashboard({
                 <Button variant="secondary" size="md" icon={<CalendarDays size={15} strokeWidth={1.75} />} onClick={onOpenDaily}>
                   今日日记
                 </Button>
+                <Button
+                  ref={importMenuButton}
+                  variant="secondary"
+                  size="md"
+                  aria-haspopup="menu"
+                  aria-expanded={active && importMenuOpen}
+                  icon={<Upload size={15} strokeWidth={1.75} />}
+                  onClick={() => setImportMenuOpen((open) => !open)}
+                >
+                  导入
+                  <ChevronDown size={13} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
                 <Button variant="primary" size="md" icon={<Plus size={15} strokeWidth={2} />} onClick={() => onCreateNote()}>
                   新建笔记
                 </Button>
               </div>
             </div>
+            {currentNote && (
+              <button
+                type="button"
+                data-composite-row
+                className="mv-home-resume-chip mv-keyboard-focus group"
+                title={currentNote.title || '无标题笔记'}
+                onClick={() => onOpenNote(currentNote.id)}
+              >
+                <span className="mv-home-resume-badge">继续编辑</span>
+                <span className="min-w-0 truncate">{currentNote.title || '无标题笔记'}</span>
+                <ArrowRight size={12} strokeWidth={2} className="shrink-0 text-accent group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
+              </button>
+            )}
           </header>
 
           {onOpenPlugin && onOpenPluginCenter && (
@@ -669,24 +704,8 @@ export const HomeDashboard = memo(function HomeDashboard({
               </Button>
             </div>
             <div className="mv-home-ribbon">
-              {(currentNote || pinned.length > 0) && (
+              {pinned.length > 0 && (
                 <div className="mv-home-ribbon-left">
-                  {currentNote && (
-                    <button
-                      type="button"
-                      data-composite-row
-                      className="mv-home-resume-chip mv-keyboard-focus group"
-                      title={currentNote.title || '无标题笔记'}
-                      onClick={() => onOpenNote(currentNote.id)}
-                    >
-                      <span className="mv-home-resume-badge">继续编辑</span>
-                      <span className="min-w-0 truncate">{currentNote.title || '无标题笔记'}</span>
-                      <ArrowRight size={12} strokeWidth={2} className="shrink-0 text-accent group-hover:translate-x-0.5 transition-transform" aria-hidden="true" />
-                    </button>
-                  )}
-
-                  {currentNote && pinned.length > 0 && <span className="mv-home-ribbon-sep" aria-hidden="true" />}
-
                   {pinned.map((note) => (
                     <button
                       key={note.id}
@@ -1099,6 +1118,18 @@ export const HomeDashboard = memo(function HomeDashboard({
           </div>
         </div>
       </div>
+
+      <PortalMenu
+        open={active && importMenuOpen}
+        anchorEl={importMenuButton.current}
+        align="right"
+        widthClass="w-44"
+        onClose={() => setImportMenuOpen(false)}
+      >
+        <MenuItem icon={<FileText size={15} />} label="导入文件…" onSelect={onImportFiles} />
+        <MenuItem icon={<FolderInput size={15} />} label="导入文件夹…" onSelect={onImportFolder} />
+        <MenuItem icon={<FileArchive size={15} />} label="导入 ZIP…" onSelect={onImportZip} />
+      </PortalMenu>
 
       <PortalMenu
         open={Boolean(active && contextNote)}

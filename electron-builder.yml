@@ -20,6 +20,8 @@ mac:
     - '!node_modules/better-sqlite3/{bin,build,deps,src,binding.gyp}'
     - '!node_modules/better-sqlite3/{bin,build,deps,src}/**'
     - '!node_modules/better-sqlite3/prebuilds/!(darwin-${arch}).node'
+    # 应用通过包的主入口加载 SQLite，仅需目标平台的原生绑定。
+    - '!node_modules/better-sqlite3/lib/{darwin,linux,linuxmusl,win32}-*.js'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
     - '!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks}/**'
@@ -57,6 +59,7 @@ win:
     - '!node_modules/better-sqlite3/{bin,build,deps,src,binding.gyp}'
     - '!node_modules/better-sqlite3/{bin,build,deps,src}/**'
     - '!node_modules/better-sqlite3/prebuilds/!(win32-${arch}).node'
+    - '!node_modules/better-sqlite3/lib/{darwin,linux,linuxmusl,win32}-*.js'
     - '!node_modules/node-addon-api/**'
     - '!node_modules/unpdf/dist/{pdfjs-jbig2*,pdfjs-openjpeg*,pdfjs-decoders*,types/**}'
     - '!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks}/**'

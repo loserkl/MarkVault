@@ -73,8 +73,8 @@ export function AppearancePreferences({ showAccents = true }: { showAccents?: bo
           <PreferenceRow label="界面密度">
             <SegmentedControl label="界面密度" value={density} onChange={setDensity} options={[{ value: 'comfortable', label: '舒适' }, { value: 'standard', label: '标准' }, { value: 'compact', label: '紧凑' }]} />
           </PreferenceRow>
-          <PreferenceRow label="图标栏显示文字标签">
-            <Switch ariaLabel="图标栏显示文字标签" checked={railLabels} onChange={setRailLabels} />
+          <PreferenceRow label="侧栏显示文字">
+            <Switch ariaLabel="侧栏显示文字" checked={railLabels} onChange={setRailLabels} />
           </PreferenceRow>
         </div>
         <div className={`mv-card bg-window p-3 editor-font-${fontStyle}`}>

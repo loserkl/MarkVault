@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { CircleHelp } from 'lucide-react'
 import type { PageGuideContent } from '../data/pageGuides'
-import { hasSeenPageGuide, markPageGuideSeen } from '../utils/pageGuideSeen'
+import { hasSeenPageGuide, markPageGuideSeen, shouldAutoStartPageGuide } from '../utils/pageGuideSeen'
 import { IconButton } from './IconButton'
 import { PageGuideTour } from './PageGuideTour'
 
-// A workspace can contain an editor, a list and an inspector at the same time.
-// Present their first-visit guides in order without stacking tours.
+// 自动指引由页面显式开启，所有指引共用当前面板的显示顺序。
 interface GuideRequest {
   token: symbol
   id: string
@@ -106,9 +105,9 @@ function ActivePageGuide({ guide, scope }: { guide: PageGuideContent; scope: str
   const open = requested && ready && anchor !== null
 
   useLayoutEffect(() => {
-    if (!hasSeenPageGuide(guide.id)) requestGuide({ token, id: guide.id, scope })
+    if (guide.autoStart && shouldAutoStartPageGuide(guide.id)) requestGuide({ token, id: guide.id, scope })
     return () => releaseGuide(token)
-  }, [guide.id, scope, token])
+  }, [guide.autoStart, guide.id, scope, token])
 
   useEffect(() => {
     if (!requested || ready) return

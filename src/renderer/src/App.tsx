@@ -64,6 +64,7 @@ import type { InsightsTab } from './components/VaultInsightsModal'
 import { moveSibling } from './utils/blockOrder'
 import { clearWikiPreviewCache } from './utils/wikiPreviewCache'
 import { getPref, resolveInitialWorkspaceView, setPref, usePref } from './utils/prefs'
+import { initializePageGuideAutoStart } from './utils/pageGuideSeen'
 import { shortcut } from './data/shortcuts'
 import {
   useHotkeys,
@@ -73,7 +74,6 @@ import {
 } from './hooks/useHotkeys'
 import { UndoStack, neighborAfterDelete } from './utils/undoStack'
 import { SyncStatusPill } from './components/SyncStatusPill'
-import { MemoryStatusPill } from './components/MemoryStatusPill'
 import { hasOpenPortalMenu } from './ui/Menu'
 import { HomeDashboard } from './components/home/HomeDashboard'
 import type { NoteBatchAction } from './components/UnifiedSidebar'
@@ -363,6 +363,7 @@ export default function App() {
     },
     []
   )
+  const handleOpenSettings = useCallback(() => openSettings('general'), [openSettings])
 
   const handleOpenSyncLogs = useCallback(() => openSettings('sync', false, true), [openSettings])
   const openGuide = useCallback((tab: HelpTab) => {
@@ -708,7 +709,11 @@ export default function App() {
   useEffect(() => {
     let live = true
     void window.api.getAppConfig().then(
-      (config) => { if (live) setAppConfig(config) },
+      (config) => {
+        if (!live) return
+        initializePageGuideAutoStart(config)
+        setAppConfig(config)
+      },
       (error: unknown) => { if (live) setConfigError(new Error(`工作区加载失败：${String(error)}`)) }
     )
     return () => { live = false }
@@ -813,9 +818,11 @@ export default function App() {
   }, [openSettings])
 
   const handleImportResult = useCallback(
-    async (res: ImportResult | null) => {
+    async (res: ImportResult | null, targetFolderId?: string) => {
       if (!res || (res.importedNotes.length === 0 && res.importedFolders === 0)) return
-      if (
+      if (targetFolderId) {
+        handleSelectNav({ type: 'folder', folderId: targetFolderId })
+      } else if (
         res.importedNotes.length > 0 &&
         (selectionRef.current.type === 'trash' || selectionRef.current.type === 'conflicts')
       ) {
@@ -826,22 +833,22 @@ export default function App() {
         await selectNote(res.importedNotes[0].id)
       }
     },
-    [refreshVaultLists, selectNote, setSelection]
+    [handleSelectNav, refreshVaultLists, selectNote, setSelection]
   )
 
-  const handleImportAny = useCallback(async () => {
+  const handleImportAny = useCallback(async (targetFolderId?: string) => {
     try {
-      const res = await window.api.importAnyDialog(getCurrentTargetFolderId())
-      await handleImportResult(res)
+      const res = await window.api.importAnyDialog(targetFolderId ?? getCurrentTargetFolderId())
+      await handleImportResult(res, targetFolderId)
     } catch {
       // ImportProgressCard displays the error state from main process
     }
   }, [getCurrentTargetFolderId, handleImportResult])
 
-  const handleImportMdFolder = useCallback(async () => {
+  const handleImportFolder = useCallback(async (targetFolderId?: string) => {
     try {
-      const res = await window.api.importMdFolderDialog(getCurrentTargetFolderId(), false)
-      await handleImportResult(res)
+      const res = await window.api.importMdFolderDialog(targetFolderId ?? getCurrentTargetFolderId(), false)
+      await handleImportResult(res, targetFolderId)
     } catch {
       // ImportProgressCard displays the error state from main process
     }
@@ -996,8 +1003,8 @@ export default function App() {
     [handleCreateNote]
   )
   const handleOpenTemplates = useCallback(() => setTemplatesOpen(true), [])
-  const handleImportAnyCb = useCallback(() => void handleImportAny(), [handleImportAny])
-  const handleImportFolderCb = useCallback(() => void handleImportMdFolder(), [handleImportMdFolder])
+  const handleImportAnyCb = useCallback((folderId?: string) => void handleImportAny(folderId), [handleImportAny])
+  const handleImportFolderCb = useCallback((folderId?: string) => void handleImportFolder(folderId), [handleImportFolder])
   const handleImportZipFolderCb = useCallback(() => void handleImportZipFolder(), [handleImportZipFolder])
   const handleCreateFolder = useCallback(
     async (name: string, parentId: string | null) => {
@@ -1482,11 +1489,6 @@ export default function App() {
   const handleOpenStandalonePluginCenter = useCallback(() => {
     handleLaunchPluginFromHome('__plugin-center__')
   }, [handleLaunchPluginFromHome])
-
-  const pinnedPlugins = useMemo(
-    () => plugins.filter((p) => p.enabled && p.pinned),
-    [plugins]
-  )
 
   const handleClosePluginModals = useCallback(() => closeAllPluginModals(true), [closeAllPluginModals])
   const handleToastCb = useCallback(
@@ -2073,10 +2075,10 @@ export default function App() {
         id: 'visual-management-center',
         category: '日程与统计',
         label: '可视化管理中心',
-        description: '查看内存、存储分布、健康巡检与同步概况',
-        keywords: 'visual dashboard monitor memory storage health plugins sync 可视化 管理 监控 内存 存储 同步',
+        description: '查看仓库存储、写作统计、插件和同步状态',
+        keywords: 'visual dashboard memory storage health plugins sync 可视化 管理 内存 存储 同步',
         icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
-        run: () => handleOpenVisualCenter('memory')
+        run: () => handleOpenVisualCenter('storage')
       },
       {
         id: 'insights-heatmap',
@@ -2293,33 +2295,23 @@ export default function App() {
       {
         id: 'release-memory',
         category: '仓库与设置',
-        label: '释放内存',
-        description: '清理缓存与空闲后台进程',
+        label: '清理缓存',
+        description: '清理界面、数据库和网页缓存',
         keywords: 'memory gc ram cache release free 内存 释放 清理 缓存 优化 卡顿',
         icon: <Activity className="w-3.5 h-3.5" strokeWidth={1.75} />,
         run: () => {
           void window.api
-            .releaseMemory('deep')
-            .then((res) => {
-              const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(1)
-              const curMb = Math.round(res.afterBytes / (1024 * 1024))
-              toast({
-                kind: 'success',
-                message:
-                  res.freedBytes > 512 * 1024
-                    ? `内存释放完成：已释放 ${freedMb} MB，当前占用 ${curMb} MB`
-                    : `已完成内存与缓存回收，当前占用 ${curMb} MB`
-              })
-            })
+            .clearMemoryCaches()
+            .then(() => toast({ kind: 'success', message: '已清理缓存' }))
             .catch(() => {
-              toast({ kind: 'error', message: '释放内存失败' })
+              toast({ kind: 'error', message: '缓存清理失败' })
             })
         }
       },
       {
         id: 'settings',
         category: '仓库与设置',
-        label: '打开偏好设置',
+        label: '打开设置',
         description: '管理仓库、外观、通知、AI 与 Git 同步',
         keywords: 'settings preferences config 设置 偏好 配置 通知',
         shortcut: formatShortcut(shortcut('settings'), mac),
@@ -2541,8 +2533,9 @@ export default function App() {
         }
         return
       }
-      if (action.startsWith('memory-released:')) {
-        toast({ kind: 'success', message: action.slice('memory-released:'.length) })
+      if (action === 'memory-cache-cleared' || action === 'memory-cache-clear-failed') {
+        if (action === 'memory-cache-cleared') toast({ kind: 'success', message: '已清理缓存' })
+        else toast({ kind: 'error', message: '缓存清理失败' })
         return
       }
       if (overlayOpen) return
@@ -2570,7 +2563,7 @@ export default function App() {
       else if (action === 'toggle-sync-pause') {
         void (syncStateRef.current === 'paused' ? window.api.resumeSync() : window.api.pauseSync())
       } else if (action === 'import-any') void handleImportAny()
-      else if (action === 'import-md-folder') void handleImportMdFolder()
+      else if (action === 'import-md-folder') void handleImportFolder()
       else if (action === 'import-zip-folder') void handleImportZipFolder()
       else if (action === 'export-md') void handleExportNote('md')
       else if (action === 'export-pdf') void handleExportNote('pdf')
@@ -2611,7 +2604,7 @@ export default function App() {
     openSettings,
     handleSyncNow,
     handleImportAny,
-    handleImportMdFolder,
+    handleImportFolder,
     handleImportZipFolder,
     handleOpenHelp,
     handleOpenShortcutGuide,
@@ -2852,7 +2845,6 @@ export default function App() {
     }
   }, [closeAllPluginModals, handleInsertPluginOutputToNote, toast])
 
-  const handleOpenMemoryCenterCb = useCallback(() => handleOpenVisualCenter('memory'), [handleOpenVisualCenter])
   const handleOpenSyncSettingsCb = useCallback((issue?: boolean) => openSettings('sync', Boolean(issue)), [openSettings])
   const handleOpenConflictsCb = useCallback(() => handleSelectNav({ type: 'conflicts' }), [handleSelectNav])
   const getNoteMenu = useCallback(
@@ -2902,7 +2894,6 @@ export default function App() {
   const statusControls = useMemo(
     () => (
       <div className="inline-flex min-w-0 items-center gap-1">
-        <MemoryStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} onOpenStorageSettings={handleOpenMemoryCenterCb} />
         <SyncStatusPill tooltipSide={homeActive ? 'bottom' : 'top'} status={syncStatus} onSyncNow={handleSyncNowCb} onResumeSync={handleResumeSync}
           onOpenSyncLogs={handleOpenSyncLogs} onOpenSyncSettings={handleOpenSyncSettingsCb}
           onOpenConflicts={handleOpenConflictsCb} />
@@ -2910,7 +2901,6 @@ export default function App() {
     ),
     [
       homeActive,
-      handleOpenMemoryCenterCb,
       syncStatus,
       handleSyncNowCb,
       handleResumeSync,
@@ -3290,9 +3280,8 @@ export default function App() {
           onFocusEditor={handleFocusEditor}
           onCreateNote={handleCreateNoteCb}
           onOpenTemplates={handleOpenTemplates}
-          onImportAny={handleImportAnyCb}
+          onImportFiles={handleImportAnyCb}
           onImportFolder={handleImportFolderCb}
-          onImportZipFolder={handleImportZipFolderCb}
           onCreateFolder={handleCreateFolder}
           onRenameFolder={handleRenameFolder}
           onDeleteFolder={handleDeleteFolder}
@@ -3318,15 +3307,10 @@ export default function App() {
           pendingReminderCount={reminderBadge.pendingCount}
           onOpenDailyNote={handleOpenDailyNoteCb}
           onOpenDailyHub={handleOpenDailyHub}
-          onOpenVisualCenter={handleOpenVisualCenter}
-          onOpenInsights={handleOpenInsightsDefault}
-          onOpenTasks={handleOpenTasks}
-          pinnedPlugins={pinnedPlugins}
+          plugins={plugins}
           onOpenPluginCenter={handleOpenPluginCenter}
           onOpenPlugin={handleOpenPlugin}
-          onToggleWidget={handleToggleWidget}
-          onOpenSettings={openSettings}
-          onOpenHelp={handleOpenHelp}
+          onOpenSettings={handleOpenSettings}
         />
 
         {/* Keep both pages mounted so switching preserves their scroll positions. */}
@@ -3356,6 +3340,8 @@ export default function App() {
               onManageTags={openTagManager}
               onOpenTemplates={handleOpenTemplates}
               onImportFiles={handleImportAnyCb}
+              onImportFolder={handleImportFolderCb}
+              onImportZip={handleImportZipFolderCb}
               onToggleWidget={handleToggleWidget}
               onTasks={handleOpenTasks}
               onInsights={handleOpenInsightsDefault}
@@ -3843,6 +3829,21 @@ export default function App() {
           <SettingsModal
             open={settingsOpen}
             initialTab={settingsTab}
+            toolActions={{
+              openManagement: () => handleOpenVisualCenter('storage'),
+              capture: plugins.some((plugin) => plugin.enabled && plugin.manifest.id === 'builtin.screenshot-pin')
+                ? () => handleOpenPlugin('builtin.screenshot-pin') : undefined,
+              openCaptures: () => handleOpenPlugin('builtin.screenshot-pin:manager'),
+              openRecentPlugin: () => handleOpenPlugin('__last__'),
+              toggleWidget: handleToggleWidget,
+              openTasks: handleOpenTasks,
+              openInsights: handleOpenInsightsDefault,
+              openTemplates: handleOpenTemplates,
+              importFiles: handleImportAnyCb,
+              importFolder: handleImportFolderCb,
+              importZip: handleImportZipFolderCb,
+              openHelp: handleOpenHelp
+            }}
             highlightSyncIssue={highlightSyncIssue}
             expandSyncLogs={expandSyncLogs}
             appConfig={appConfig}

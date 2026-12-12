@@ -7,7 +7,7 @@ export const SHORTCUTS = [
   { id: 'search', label: '命令面板', keys: 'Mod+K', group: '工作区' },
   { id: 'newNote', label: '新建笔记', keys: 'Mod+N', group: '工作区' },
   { id: 'zoomReset', label: '实际大小', keys: 'Mod+Shift+0', group: '工作区' },
-  { id: 'settings', label: '偏好设置', keys: 'Mod+,', group: '工作区' },
+  { id: 'settings', label: '设置', keys: 'Mod+,', group: '工作区' },
   { id: 'daily', label: '今日日记', keys: 'Mod+Shift+D', group: '工作区' },
   { id: 'sync', label: '立即同步', keys: 'Mod+Shift+S', group: '工作区' },
   { id: 'reminders', label: '日程提醒', keys: 'Mod+Alt+D', group: '工作区' },

@@ -1,0 +1,130 @@
+// 网站在隔离的浏览区域中作为顶层页面加载，保留站点的安全响应头。
+import { session, WebContentsView, type BrowserWindow, type Rectangle } from 'electron'
+import type { WebToolPageState } from '../../shared/workbenchTypes'
+
+const WEB_TOOL_PARTITION = 'persist:markvault-web-tools'
+let webToolSession: Electron.Session | undefined
+
+function isWebsiteUrl(raw: string): boolean {
+  const url = URL.parse(raw)
+  return Boolean(url && (url.protocol === 'http:' || url.protocol === 'https:') &&
+    !url.username && !url.password)
+}
+
+function getWebToolSession(): Electron.Session {
+  if (!webToolSession) {
+    webToolSession = session.fromPartition(WEB_TOOL_PARTITION)
+    // Browser tools can copy results, while sensitive permissions and clipboard reads stay off.
+    webToolSession.setPermissionCheckHandler((_contents, permission) => permission === 'clipboard-sanitized-write')
+    webToolSession.setPermissionRequestHandler((_contents, permission, callback) => callback(permission === 'clipboard-sanitized-write'))
+  }
+  return webToolSession
+}
+
+export class WebToolView {
+  private readonly view = new WebContentsView({
+    webPreferences: {
+      session: getWebToolSession(),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+  private state: WebToolPageState = { status: 'loading' }
+  private showPage = false
+  private loadSequence = 0
+
+  constructor(private readonly owner: BrowserWindow, readonly url: string) {
+    this.view.setVisible(false)
+    owner.contentView.addChildView(this.view)
+
+    const contents = this.webContents
+    contents.on('will-frame-navigate', (event) => {
+      if (event.isMainFrame && !isWebsiteUrl(event.url)) event.preventDefault()
+    })
+    contents.on('will-redirect', (event) => {
+      if (!event.isMainFrame || isWebsiteUrl(event.url)) return
+      event.preventDefault()
+      this.updateState({ status: 'error', message: '网站跳转到了不支持的地址' })
+    })
+    contents.setWindowOpenHandler(({ url, postBody }) => {
+      if (isWebsiteUrl(url) && !postBody) {
+        setImmediate(() => {
+          if (!contents.isDestroyed()) this.load(url)
+        })
+      }
+      return { action: 'deny' }
+    })
+    contents.on('did-navigate', (_event, url) => {
+      if (isWebsiteUrl(url)) this.updateState({ ...this.state, url })
+    })
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame && isWebsiteUrl(url)) this.updateState({ ...this.state, url })
+    })
+    contents.on('dom-ready', () => {
+      if (this.state.status === 'loading' && isWebsiteUrl(contents.getURL())) {
+        this.updateState({ status: 'ready', url: contents.getURL() })
+      }
+    })
+    contents.on('did-fail-load', (_event, code, description, url, mainFrame) => {
+      if (mainFrame && code !== -3) {
+        this.updateState({ status: 'error', message: description, url: isWebsiteUrl(url) ? url : this.url })
+      }
+    })
+    contents.on('render-process-gone', () => {
+      this.updateState({ status: 'error', message: '网页进程已停止' })
+    })
+    this.reload()
+  }
+
+  get webContents(): Electron.WebContents {
+    return this.view.webContents
+  }
+
+  setLayout(bounds: Rectangle | null, visible: boolean): void {
+    this.showPage = false
+    if (bounds && !this.owner.isDestroyed()) {
+      const factor = this.owner.webContents.getZoomFactor()
+      const { width, height } = this.owner.getContentBounds()
+      const x = Math.max(0, Math.min(width, Math.round(bounds.x * factor)))
+      const y = Math.max(0, Math.min(height, Math.round(bounds.y * factor)))
+      const right = Math.min(width, Math.round((bounds.x + bounds.width) * factor))
+      const bottom = Math.min(height, Math.round((bounds.y + bounds.height) * factor))
+      if (right > x && bottom > y) {
+        this.view.setBounds({ x, y, width: right - x, height: bottom - y })
+        this.showPage = visible
+      }
+    }
+    this.applyVisibility()
+  }
+
+  reload(): void {
+    this.load(this.state.url ?? this.url)
+  }
+
+  private load(url: string): void {
+    const sequence = ++this.loadSequence
+    this.updateState({ status: 'loading', url })
+    void this.webContents.loadURL(url).catch((error) => {
+      if (!this.webContents.isDestroyed() && sequence === this.loadSequence && this.state.status === 'loading' &&
+        error?.code !== 'ERR_ABORTED') {
+        this.updateState({ status: 'error', message: '请检查网络连接或网址', url })
+      }
+    })
+  }
+
+  destroy(): void {
+    if (!this.owner.isDestroyed()) this.owner.contentView.removeChildView(this.view)
+    if (!this.webContents.isDestroyed()) this.webContents.close({ waitForBeforeUnload: false })
+  }
+
+  private applyVisibility(): void {
+    this.view.setVisible(this.showPage && this.state.status === 'ready')
+  }
+
+  private updateState(state: WebToolPageState): void {
+    this.state = state
+    this.applyVisibility()
+    if (!this.owner.isDestroyed()) this.owner.webContents.send('web-tool:state', state)
+  }
+}

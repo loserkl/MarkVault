@@ -22,11 +22,8 @@ import {
   Wand2
 } from 'lucide-react'
 import type { AiChatMessage, AiConfig, AiStreamEvent, Note } from '@shared/types'
-import { getAiProviderPreset } from '@shared/aiPresets'
 import type { SelectionAiAction } from './editor/SelectionBubble'
-import { INSPECTOR_GUIDES } from '../data/pageGuides'
 import { formatShortcut, IconButton } from '../ui'
-import { PageGuide } from '../ui/PageGuide'
 
 export interface AiSelectionContext {
   id: number
@@ -46,7 +43,6 @@ export interface AiSelectionTarget {
 }
 
 export interface AiAssistantPanelProps {
-  guideActive: boolean
   recipeRequest?: { id: number; noteId: string; recipe: 'continue' | 'summary' | 'tasks' } | null
   note: Note | null
   selectionRequest?: AiSelectionContext | null
@@ -404,7 +400,6 @@ AiMarkdownBody.displayName = 'AiMarkdownBody'
 
 const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
   note,
-  guideActive,
   recipeRequest,
   selectionRequest,
   onClearSelectionRequest,
@@ -554,11 +549,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
     [note, selectionRequest]
   )
 
-  const presetMeta = useMemo(
-    () => (aiConfig ? getAiProviderPreset(aiConfig.provider) : null),
-    [aiConfig]
-  )
-
   const allowKeylessEndpoint = Boolean(
     aiConfig &&
       (aiConfig.provider === 'ollama' ||
@@ -572,6 +562,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
       aiConfig.model.trim() &&
       (aiConfig.hasApiKey || allowKeylessEndpoint)
   )
+  const modelName = isConfigured ? aiConfig?.model.trim() : undefined
 
   const handleStop = useCallback(() => {
     const reqId = activeReqIdRef.current
@@ -816,36 +807,29 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
 
   return (
     <aside className="h-full w-full min-w-0 bg-list/50 dark:bg-sidebar/30 flex flex-col select-none">
-      {/* Clean Minimal Header */}
-      <div className="h-10 px-3.5 border-b border-separator/50 flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <Button variant="secondary" size="xs"
+      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-separator/50 px-3">
+        <div className="min-w-0 flex-1">
+          <Button variant={isConfigured ? 'plain' : 'primary'} size="sm"
             type="button"
-            data-guide-target="ai-model"
             onClick={onOpenSettings}
-            title="点击切换模型或修改配置"
-            className="min-w-0 truncate"
+            aria-label="AI 模型设置"
+            title={modelName || '配置 AI 模型'}
+            icon={<Settings2 className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />}
+            className="max-w-full justify-start"
           >
-            {isConfigured ? aiConfig?.model || presetMeta?.label : '未配置模型'}
+            <span className="truncate">{modelName || '配置模型'}</span>
           </Button>
         </div>
-
-        <div className="flex items-center gap-0.5 shrink-0">
-          {messages.length > 0 && (
-            <IconButton label="清空当前对话" onClick={handleClearChat}>
-              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
-            </IconButton>
-          )}
-          <IconButton label="AI 模型设置" onClick={onOpenSettings}>
-            <Settings2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+        {messages.length > 0 && (
+          <IconButton size="xs" label="清空当前对话" onClick={handleClearChat}>
+            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
-          <PageGuide guide={INSPECTOR_GUIDES.ai} active={guideActive} />
-        </div>
+        )}
       </div>
 
       {/* Active Selection Context Strip OR Full Note Context Strip */}
       {activeSelection ? (
-        <div data-guide-target="ai-context" className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-3.5 py-2 border-b border-separator/70 bg-accent-soft/60 flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0 flex items-center gap-1.5 text-caption">
             <Quote className="w-3.5 h-3.5 text-accent shrink-0" strokeWidth={2} />
             <span className="text-primary font-medium shrink-0">
@@ -867,23 +851,20 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         </div>
       ) : (
         note && (
-          <div data-guide-target="ai-context" className="px-3.5 py-2 border-b border-separator/70 bg-window/50 flex items-center justify-between gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setIncludeNoteContext((v) => !v)}
-              className="min-w-0 flex items-center gap-2 text-caption transition-colors group"
-            >
+          <div className="px-3.5 py-2 border-b border-separator/70 bg-window/50 flex items-center justify-between gap-2 shrink-0">
+            <div className="flex min-w-0 items-center gap-2 text-caption">
               <span
+                aria-hidden="true"
                 className={`w-2 h-2 rounded-full shrink-0 transition-colors ${
                   includeNoteContext ? 'bg-success' : 'bg-tertiary/50'
                 }`}
               />
-              <span className="text-secondary group-hover:text-primary truncate">
+              <span className="truncate text-secondary" title={includeNoteContext ? note.title : undefined}>
                 {includeNoteContext
                   ? `已关联《${note.title || '无标题笔记'}》`
                   : '自由对话（未读取当前笔记）'}
               </span>
-            </button>
+            </div>
             <div className="flex items-center gap-2 shrink-0">
               {isContextTruncated && (
                 <span
@@ -893,13 +874,14 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   前 {MAX_NOTE_CONTEXT_CHARS} 字
                 </span>
               )}
-              <button
-                type="button"
+              <Button
+                variant="plain"
+                size="xs"
                 onClick={() => setIncludeNoteContext((v) => !v)}
-                className="text-caption text-tertiary hover:text-primary transition-colors"
+                className="px-1"
               >
                 {includeNoteContext ? '取消关联' : '关联笔记'}
-              </button>
+              </Button>
             </div>
           </div>
         )
@@ -915,49 +897,10 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll px-4 py-4 space-y-4"
       >
         {messages.length === 0 ? (
-          <div className="py-3 space-y-5 mv-view-enter">
-            {/* Satin Monochrome Centerpiece */}
-            <div className="text-center space-y-2.5 pt-2">
-              <div className="w-11 h-11 rounded-xl mv-satin-card mx-auto flex items-center justify-center text-primary">
-                <Sparkles className="w-5 h-5" strokeWidth={1.75} />
-              </div>
-              <div className="space-y-1">
-                <h4 className="text-callout font-semibold text-primary tracking-tight">
-                  以文字为伴，静候灵感
-                </h4>
-                <p className="text-caption text-secondary leading-relaxed px-2">
-                  选中段落可一键润色，或结合全文续写与翻译
-                </p>
-              </div>
-            </div>
-
-            {/* Unconfigured Gentle Setup Card */}
-            {!isConfigured && (
-              <div className="p-3.5 rounded-xl mv-satin-card space-y-2.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-footnote font-semibold text-primary">
-                      尚未连接 AI 模型
-                    </div>
-                    <p className="text-caption text-secondary mt-0.5 leading-relaxed">
-                      支持主流大模型与本地 Ollama，密钥加密保存
-                    </p>
-                  </div>
-                </div>
-                <Button variant="primary" size="md"
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="w-full"
-                >
-                  前往配置 AI 模型
-                </Button>
-              </div>
-            )}
-
-            {/* Satin 2-Column Writing Prompt Recipes */}
-            <div className="space-y-2">
+          isConfigured ? (
+            <div className="space-y-2 mv-view-enter">
               <div className="px-0.5 text-caption font-medium text-tertiary tracking-wide">
-                写作配方 · 一键触发
+                常用写作操作
               </div>
               <div className="grid grid-cols-2 gap-2 mv-stagger">
                 {QUICK_RECIPES.map((recipe) => {
@@ -984,7 +927,11 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                 })}
               </div>
             </div>
-          </div>
+          ) : (
+            <p className="text-footnote leading-relaxed text-secondary">
+              配置模型后，可以提问、整理当前笔记或处理选中的文字。
+            </p>
+          )
         ) : (
           <div className="space-y-4">
             {messages.map((msg) =>
@@ -1036,7 +983,7 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
                   )}
 
                   {!msg.streaming && !msg.error && msg.content.trim() && (
-                    <div data-guide-target="ai-reply-actions" className="flex items-center flex-wrap gap-1 pt-0.5">
+                    <div className="flex items-center flex-wrap gap-1 pt-0.5">
                       {canInsert &&
                         onReplaceSelection &&
                         msg.selectionTarget &&
@@ -1126,7 +1073,6 @@ const AiAssistantPanel: React.FC<AiAssistantPanelProps> = ({
         <div className="rounded-xl bg-window border border-separator focus-within:border-separator-strong focus-within:ring-2 focus-within:ring-accent/15 transition-[color,background-color,border-color,box-shadow,transform,opacity] p-2.5 space-y-2 shadow-xs">
           <textarea
             ref={inputRef}
-            data-guide-target="ai-prompt"
             rows={2}
             value={input}
             onChange={(e) => setInput(e.target.value)}

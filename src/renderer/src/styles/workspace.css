@@ -550,12 +550,9 @@
   flex-shrink: 0;
 }
 
-.mv-editor-action-divider {
-  flex: none;
-  width: 1px;
-  height: 17px;
-  margin: 0 3px;
-  background: var(--mv-separator);
+.mv-editor-primary-actions {
+  border-inline-start: 1px solid var(--mv-separator);
+  padding-inline-start: 8px;
 }
 
 .mv-document-center {
@@ -685,11 +682,39 @@
 }
 
 @container editor (max-width: 560px) {
-  .mv-toolbar-actions {
+  .mv-workspace[data-focus='true'] .mv-toolbar-actions {
     min-width: 0;
     flex-shrink: 1;
     overflow-x: auto;
     scrollbar-width: none;
+  }
+
+  .mv-workspace:not([data-focus='true']) .mv-toolbar {
+    height: auto;
+    min-height: var(--mv-editor-header-height);
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .mv-workspace:not([data-focus='true']) .mv-toolbar-actions {
+    min-width: 0;
+    flex: 1 1 220px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .mv-workspace:not([data-focus='true']) .mv-editor-primary-actions {
+    flex: 1 0 100%;
+    border-inline-start: 0;
+    padding-inline-start: 0;
+  }
+
+  .mv-workspace:not([data-focus='true']) .mv-editor-primary-actions .mv-editor-action-label {
+    display: inline;
+  }
+
+  .mv-workspace:not([data-focus='true']) .mv-editor-primary-actions .mv-content-zoom {
+    margin-inline-start: auto;
   }
 
   .mv-toolbar-actions,

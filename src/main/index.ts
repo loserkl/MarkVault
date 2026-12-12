@@ -49,8 +49,6 @@ import type {
   ImportProgress,
   ImportResult,
   MemoryPolicy,
-  MemoryReleaseMode,
-  MemoryReleaseTarget,
   Note,
   NoteLockStatus,
   NoteQueryFilter,
@@ -58,7 +56,6 @@ import type {
   NotificationPreferences,
   PluginManifest,
   PluginMove,
-  PluginUsageSnapshot,
   PublishTheme,
   ReminderCreateInput,
   ReminderItem,
@@ -75,6 +72,7 @@ import type {
   PluginNoteInsertResult
 } from '../shared/workbenchTypes'
 import { focusSessionOutcome } from '../shared/focusSession'
+import { isPluginShortcutId, pluginShortcutId } from '../shared/pluginShortcuts'
 import { getNativeThemeSource, resolveThemePalette } from '../shared/theme'
 import { fitWindowToWorkArea } from '../shared/windowLayout'
 import { ConfigStore, type SecretCryptoAdapter } from './core/configStore'
@@ -86,6 +84,7 @@ import { PluginScriptRunner } from './plugins/scriptRunner'
 import { ScreenshotService } from './plugins/screenshotService'
 import { ClipboardHistoryService } from './plugins/clipboardHistoryService'
 import { readSystemClipboardImage } from './plugins/clipboardImageIO'
+import { WebToolView } from './plugins/webToolView'
 import { VaultDatabase } from './core/database'
 import { copyFileToClipboard } from './core/fileClipboard'
 import { GitSyncService, cloneVaultFromGit, testRemoteGitConnection } from './core/gitSync'
@@ -205,6 +204,11 @@ let pluginStore: PluginStore
 const pluginScriptRunner = new PluginScriptRunner()
 let screenshotService: ScreenshotService | null = null
 let globalShortcutManager: GlobalShortcutManager | null = null
+const shortcutRecordingCleanup = new Map<Electron.WebContents, () => void>()
+
+function endShortcutRecording(sender: Electron.WebContents): void {
+  shortcutRecordingCleanup.get(sender)?.()
+}
 let memoryManager: MemoryManager | null = null
 let activeDb: VaultDatabase | null = null
 let activeSync: GitSyncService | null = null
@@ -372,6 +376,7 @@ interface StandalonePluginWindowEntry {
   revealed: boolean
   revealFallbackTimer: ReturnType<typeof setTimeout> | null
   idleDestroyTimer: ReturnType<typeof setTimeout> | null
+  webToolView?: WebToolView
 }
 
 const MAX_STANDALONE_PLUGIN_WINDOWS = 3
@@ -382,6 +387,7 @@ let standalonePluginTransitioning = false
 let standalonePluginTransitionTimer: ReturnType<typeof setTimeout> | null = null
 let standalonePrewarmTimer: ReturnType<typeof setTimeout> | null = null
 let startupPluginPrewarmPending = true
+let intentPrewarmEntry: StandalonePluginWindowEntry | null = null
 const workbenchJobs = new Map<number, AbortController>()
 
 function cancelWorkbenchJob(senderId: number): void {
@@ -657,6 +663,7 @@ function tuckBuriedStandalonePluginWindow(entry: StandalonePluginWindowEntry): v
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
+  entry.webToolView?.setLayout(null, false)
   if (!entry.win.webContents.isDestroyed()) {
     entry.win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
     entry.win.webContents.setBackgroundThrottling(true)
@@ -849,6 +856,7 @@ function scheduleClosedStandalonePluginRecycling(entry: StandalonePluginWindowEn
 }
 
 function resumeStandalonePluginWindow(entry: StandalonePluginWindowEntry): void {
+  if (intentPrewarmEntry === entry) intentPrewarmEntry = null
   clearStandalonePluginIdleTimer(entry)
   const updatedInputBeforeReveal = !entry.revealed && entry.standbyMounted &&
     (entry.pendingEditPayload !== null || entry.pendingInitialText !== null)
@@ -890,11 +898,11 @@ function hideStandalonePluginWindow(entry: StandalonePluginWindowEntry, switchin
   entry.buriedBehindExternalApp = false
   entry.pendingEditPayload = null
   entry.pendingInitialText = null
+  entry.webToolView?.setLayout(null, false)
   win.webContents.send('plugin-window:visibility', false, entry.revealRevision)
   win.webContents.setBackgroundThrottling(true)
   scheduleClosedStandalonePluginRecycling(entry)
-  // Defensively resume global shortcuts in case user closed while recording a shortcut inside the plugin
-  globalShortcutManager?.setPaused(false)
+  endShortcutRecording(win.webContents)
   beginStandalonePluginTransitionGuard()
   if (switching) {
     win.hide()
@@ -1005,7 +1013,7 @@ function destroyStandalonePluginWindow(
   cancelWorkbenchJob(wcId)
   screenshotService?.clearSubscribersForWebContents(wcId)
   if (!isQuitting && wasVisible) {
-    globalShortcutManager?.setPaused(false)
+    endShortcutRecording(win.webContents)
   }
 
   const shouldHideAppOnMac =
@@ -1077,10 +1085,13 @@ function closeAllStandalonePluginWindows(): void {
   standalonePluginWindows.clear()
 }
 
-function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry): void {
+function attachStandalonePluginInputShortcuts(
+  entry: StandalonePluginWindowEntry,
+  contents = entry.win.webContents
+): void {
   const isMac = process.platform === 'darwin'
-  entry.win.webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown' || input.isAutoRepeat) return
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || input.isAutoRepeat || globalShortcutManager?.isPaused()) return
     const mod = isMac ? input.meta && !input.control : input.control && !input.meta
     if (!mod || input.alt) return
     if (!input.shift && input.code === 'KeyW') {
@@ -1090,7 +1101,7 @@ function attachStandalonePluginInputShortcuts(entry: StandalonePluginWindowEntry
       hideStandalonePluginWindow(entry)
       return
     }
-    if (input.shift && !globalShortcutManager?.isPaused()) {
+    if (input.shift) {
       let nextId: string | null = null
       if (input.code === 'KeyP') nextId = '__plugin-center__'
       else if (input.code === 'KeyJ') nextId = 'builtin.json-workbench'
@@ -1250,6 +1261,9 @@ function createStandalonePluginEntry(
     hideStandalonePluginWindow(entry)
   })
   win.on('closed', () => {
+    entry.webToolView?.destroy()
+    entry.webToolView = undefined
+    if (intentPrewarmEntry === entry) intentPrewarmEntry = null
     cancelWorkbenchJob(wcId)
     clearStandalonePluginIdleTimer(entry)
     entry.pendingEditPayload = null
@@ -1270,6 +1284,8 @@ function createStandalonePluginEntry(
     if (isMainFrame) {
       screenshotService?.clearSubscribersForWebContents(wcId)
       if (!isInPlace) {
+        entry.webToolView?.destroy()
+        entry.webToolView = undefined
         entry.standbyMounted = false
         entry.launchPageReady = false
         entry.contentPainted = false
@@ -1341,10 +1357,36 @@ function prewarmStandalonePluginStandby(): void {
   scheduleStandalonePluginRecycling(entry, 90_000)
 }
 
-function getPluginUsageForRenderer(): PluginUsageSnapshot {
-  const usage = pluginStore.getPluginUsage()
-  if (configStore.getMemoryPolicy() === 'eco') usage.frequentPluginIds = []
-  return usage
+function startStandalonePluginPrewarm(): void {
+  if (!startupPluginPrewarmPending || isQuitting || !rendererEntryUrl) return
+  startupPluginPrewarmPending = false
+  if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
+    screenshotService?.prewarmCaptureOverlay()
+  }
+  prewarmStandalonePluginStandby()
+  refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
+}
+
+function prewarmPluginOnIntent(id: string): void {
+  if (isQuitting || configStore.getMemoryPolicy() === 'eco' ||
+    memoryManager?.getOsMemoryPressure() !== 'normal') return
+  if (id === 'builtin.screenshot-pin' || (id !== '__plugin-center__' && !pluginStore.isPluginEnabled(id))) return
+  const existing = standalonePluginWindows.get(id)
+  if (existing) {
+    if (existing === intentPrewarmEntry && existing.hidden) scheduleStandalonePluginRecycling(existing, 15_000)
+    return
+  }
+  if (intentPrewarmEntry?.hidden && !frequentStandalonePluginIds.has(intentPrewarmEntry.pluginId)) {
+    destroyStandalonePluginWindow(intentPrewarmEntry, { silent: true })
+  }
+  if (!reserveStandalonePluginSlot(undefined, false)) return
+  try {
+    const entry = createStandalonePluginEntry(id, false, null, true)
+    intentPrewarmEntry = entry
+    scheduleStandalonePluginRecycling(entry, 15_000)
+  } catch (error) {
+    console.warn('[StandalonePluginWindow] Failed to prewarm:', id, error)
+  }
 }
 
 function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
@@ -1404,17 +1446,13 @@ function refreshFrequentPluginWindows(pluginIds: readonly string[]): void {
         console.warn('[StandalonePluginWindow] Failed to prewarm:', id, error)
       }
     }
-    if (missing.length > 0) {
-      standalonePrewarmTimer = setTimeout(warmNext, 300)
-    }
+    if (missing.length > 0) standalonePrewarmTimer = setTimeout(warmNext, 120)
   }
-  if (missing.length > 0) {
-    standalonePrewarmTimer = setTimeout(warmNext, 300)
-  }
+  if (missing.length > 0) standalonePrewarmTimer = setTimeout(warmNext, 80)
 }
 
 function publishPluginUsage(): void {
-  const usage = getPluginUsageForRenderer()
+  const usage = pluginStore.getPluginUsage()
   refreshFrequentPluginWindows(usage.frequentPluginIds)
   sendToRenderer('plugins:usage-changed', usage)
   const center = standalonePluginWindows.get('__plugin-center__')
@@ -1422,6 +1460,15 @@ function publishPluginUsage(): void {
 }
 
 function publishPluginCatalogChange(): void {
+  const plugins = pluginStore.listPlugins()
+  globalShortcutManager?.refreshPluginBindings(plugins)
+  for (const entry of standalonePluginWindows.values()) {
+    if (!entry.webToolView) continue
+    const plugin = plugins.find(({ manifest }) => manifest.id === entry.pluginId)
+    if (plugin?.enabled && plugin.manifest.webUrl === entry.webToolView.url) continue
+    entry.webToolView.destroy()
+    entry.webToolView = undefined
+  }
   buildAppMenu()
   sendToAllWindows('plugins:changed')
   publishPluginUsage()
@@ -1437,15 +1484,17 @@ function recordPluginOpen(pluginId: string): void {
   }
 }
 
-function reserveStandalonePluginSlot(except?: StandalonePluginWindowEntry): void {
+function reserveStandalonePluginSlot(except?: StandalonePluginWindowEntry, recycle = true): boolean {
   // Never evict actively open/visible plugin windows — each open plugin stays completely independent.
   // Only bound hidden non-frequent standby caches when recycling idle slots.
   const candidates = [...standalonePluginWindows.values()].filter(
     (entry) => entry !== except && entry.hidden && !frequentStandalonePluginIds.has(entry.pluginId)
   )
-  if (candidates.length < MAX_STANDALONE_PLUGIN_WINDOWS) return
+  if (candidates.length < MAX_STANDALONE_PLUGIN_WINDOWS) return true
+  if (!recycle) return false
   candidates.sort((a, b) => a.lastFocusedAt - b.lastFocusedAt)
   destroyStandalonePluginWindow(candidates[0], { silent: true })
+  return true
 }
 
 function openStandalonePluginWindow(
@@ -2056,6 +2105,11 @@ const WIDGET_COMPACT_WIDTH = 348
 const WIDGET_COMPACT_HEIGHT = 44
 const WIDGET_RETAIN_AFTER_HIDE_MS = 90_000
 
+async function clearMemoryCaches(): Promise<void> {
+  if (!memoryManager) throw new Error('内存管理服务尚未就绪')
+  await memoryManager.release('deep', 'manual', 'caches')
+}
+
 function buildTrayContextMenu(): Menu {
   const counts = activeDb
     ? activeDb.getReminderBadgeCounts()
@@ -2181,22 +2235,12 @@ function buildTrayContextMenu(): Menu {
       click: () => sendToRenderer('menu:action', 'sync-now')
     },
     {
-      label: (() => {
-        const curMb = memoryManager
-          ? Math.round(memoryManager.getStats().totalWorkingSetBytes / (1024 * 1024))
-          : 0
-        return curMb > 0 ? `释放内存（当前 ${curMb} MB）` : '释放内存'
-      })(),
+      label: '清理缓存',
+      enabled: Boolean(memoryManager),
       click: () => {
-        void memoryManager?.release('deep', 'manual').then((res) => {
-          if (!res) return
-          const freedMb = (res.freedBytes / (1024 * 1024)).toFixed(1)
-          const curMb = Math.round(res.afterBytes / (1024 * 1024))
-          sendToRenderer(
-            'menu:action',
-            `memory-released:${res.freedBytes > 512 * 1024 ? `已释放 ${freedMb} MB，当前占用 ${curMb} MB` : `已完成缓存回收，当前占用 ${curMb} MB`}`
-          )
-        })
+        void clearMemoryCaches()
+          .then(() => sendToRenderer('menu:action', 'memory-cache-cleared'))
+          .catch(() => sendToRenderer('menu:action', 'memory-cache-clear-failed'))
       }
     },
     {
@@ -2376,6 +2420,9 @@ function triggerGlobalShortcutAction(id: GlobalShortcutId): void {
     toggleStandalonePluginWindow('builtin.dev-toolbox')
   } else if (id === 'openClipboardHistory') {
     toggleStandalonePluginWindow('builtin.clipboard-history')
+  } else if (isPluginShortcutId(id)) {
+    const pluginId = id.slice('plugin:'.length)
+    if (pluginStore.isPluginEnabled(pluginId)) toggleStandalonePluginWindow(pluginId)
   }
 }
 
@@ -3182,16 +3229,7 @@ function formatAcceleratorHint(accel: string): string {
 }
 
 function getPluginGlobalHint(pluginId: string): string {
-  const map: Record<string, GlobalShortcutId> = {
-    'builtin.json-workbench': 'openJsonTool',
-    'builtin.sql-escape': 'openSqlTool',
-    'builtin.dev-toolbox': 'openDevToolbox',
-    'builtin.screenshot-pin': 'screenshotCapture',
-    'builtin.clipboard-history': 'openClipboardHistory'
-  }
-  const gid = map[pluginId]
-  if (!gid || !globalShortcutManager) return ''
-  const entry = globalShortcutManager.getEntry(gid)
+  const entry = globalShortcutManager?.getEntry(pluginShortcutId(pluginId))
   if (!entry || !entry.enabled) return ''
   return `（全局 ${formatAcceleratorHint(entry.accelerator)}）`
 }
@@ -3268,7 +3306,7 @@ function buildAppMenu(): void {
               { role: 'about' as const, label: '关于 MarkVault' },
               { type: 'separator' as const },
               {
-                label: '偏好设置…',
+                label: '设置…',
                 accelerator: 'CmdOrCtrl+,',
                 click: () => sendMenuActionToMainWindow('open-settings')
               },
@@ -3546,7 +3584,7 @@ function createWindow(): void {
     lastExternalPidMac = null
     if (!startupSyncTimer) activeSync?.notifyWindowFocus()
     memoryManager?.cancelBackgroundTrim()
-    if (pluginStore) refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+    if (pluginStore) refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
     globalShortcutManager?.refreshHighPriorityStatus()
   })
   mainWindow.on('blur', () => {
@@ -3735,36 +3773,20 @@ function registerIpcHandlers(): void {
     return configStore.getAppConfig()
   })
 
-  handle('app:get-memory-stats', () => {
+  handle('app:get-memory-policy', () => configStore.getMemoryPolicy())
+
+  handle('app:get-memory-working-set', () => {
     if (!memoryManager) throw new Error('内存管理服务尚未就绪')
-    return memoryManager.getStats()
+    return memoryManager.getWorkingSetBytes()
   })
 
-  handle(
-    'app:release-memory',
-    (_e, mode?: MemoryReleaseMode, target?: MemoryReleaseTarget) => {
-      if (!memoryManager) throw new Error('内存管理服务尚未就绪')
-      const safeMode: MemoryReleaseMode = mode === 'gentle' ? 'gentle' : 'deep'
-      const allowedTargets: ReadonlySet<MemoryReleaseTarget> = new Set([
-        'all',
-        'renderer',
-        'sqlite',
-        'screenshots',
-        'workers',
-        'chromium'
-      ])
-      const safeTarget: MemoryReleaseTarget =
-        target && allowedTargets.has(target) ? target : 'all'
-      return memoryManager.release(safeMode, 'manual', safeTarget)
-    }
-  )
+  handle('app:clear-memory-caches', clearMemoryCaches)
 
   handle('app:set-memory-policy', (_e, policy: MemoryPolicy) => {
     if (!memoryManager) throw new Error('内存管理服务尚未就绪')
-    const saved = configStore.setMemoryPolicy(policy)
-    const stats = memoryManager.setPolicy(saved)
+    const saved = memoryManager.setPolicy(configStore.setMemoryPolicy(policy))
     publishPluginUsage()
-    return stats
+    return saved
   })
 
   handle('vault:open', (_e, vaultPath: string) => openVault(vaultPath))
@@ -4392,17 +4414,18 @@ function registerIpcHandlers(): void {
   handle('import:any-dialog', async (e, targetFolderId: string | null) => {
     const initialDb = requireDb()
     const res = await showOpenDialogSafe(e.sender, {
-      title: '选择要导入的文档或 ZIP 文件',
+      title: '选择要导入的文档、SQL 或 ZIP 文件',
       properties: ['openFile', 'multiSelections'],
       filters: [
         {
           name: '所有支持的格式',
-          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'json', 'zip']
+          extensions: ['docx', 'doc', 'xlsx', 'xls', 'csv', 'tsv', 'pdf', 'html', 'htm', 'rtf', 'md', 'markdown', 'txt', 'json', 'sql', 'zip']
         },
         { name: 'ZIP 文件夹压缩包', extensions: ['zip'] },
         { name: 'Word 文档', extensions: ['docx', 'doc'] },
         { name: 'Excel / CSV 表格', extensions: ['xlsx', 'xls', 'csv', 'tsv'] },
         { name: 'PDF 文档', extensions: ['pdf'] },
+        { name: 'SQL 脚本', extensions: ['sql'] },
         { name: 'HTML / RTF 文档', extensions: ['html', 'htm', 'rtf'] },
         { name: 'Markdown / 纯文本 / JSON', extensions: ['md', 'markdown', 'txt', 'json'] }
       ]
@@ -4418,14 +4441,13 @@ function registerIpcHandlers(): void {
     async (e, targetFolderId: string | null, localizeRemoteImages = false) => {
       const initialDb = requireDb()
       const res = await showOpenDialogSafe(e.sender, {
-        title: '选择文档文件夹（自动跳过不支持的格式）',
-        properties: ['openDirectory']
+        title: '选择要导入的文件夹',
+        properties: ['openDirectory', 'multiSelections']
       })
       if (res.canceled || res.filePaths.length === 0) return null
-      return runTrackedImport('正在扫描文件夹…', ({ importMarkdownFolder }, onProgress) =>
-        importMarkdownFolder(requireSameDb(initialDb), res.filePaths[0], targetFolderId, {
-          localizeRemoteImages,
-          onProgress
+      return runTrackedImport('正在扫描文件夹…', ({ importAnySupportedPaths }, onProgress) =>
+        importAnySupportedPaths(requireSameDb(initialDb), res.filePaths, targetFolderId, onProgress, {
+          localizeRemoteImages
         })
       )
     }
@@ -5013,7 +5035,7 @@ function registerIpcHandlers(): void {
     publishPluginCatalogChange()
     return next
   })
-  handle('plugins:get-usage', () => getPluginUsageForRenderer())
+  handle('plugins:get-usage', () => pluginStore.getPluginUsage())
   ipcMain.on('plugins:record-workspace-open', (e, id: string) => {
     if (e.sender === mainWindow?.webContents && isAppRenderer(e) && typeof id === 'string') {
       recordPluginOpen(id)
@@ -5389,6 +5411,13 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     }
     return entry.pinned
   })
+  ipcMain.on('workspace:painted', (e) => {
+    if (e.sender === mainWindow?.webContents && isAppRenderer(e)) startStandalonePluginPrewarm()
+  })
+  ipcMain.on('plugin-window:prewarm', (e, pluginId: string) => {
+    if (!isAppRenderer(e) || typeof pluginId !== 'string' || pluginId.length > 64) return
+    prewarmPluginOnIntent(pluginId)
+  })
   handle('plugin-window:minimize', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
     if (!entry || entry.win.isDestroyed()) {
@@ -5414,6 +5443,34 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     if (!entry) return false
     hideStandalonePluginWindow(entry)
     return true
+  })
+  ipcMain.on('web-tool:layout', (e, bounds: Electron.Rectangle | null, visible: boolean) => {
+    if (!isAppRenderer(e)) return
+    const entry = findStandalonePluginEntryBySender(e.sender)
+    if (!entry) return
+    if (!bounds || entry.hidden) {
+      entry.webToolView?.setLayout(null, false)
+      return
+    }
+    if (![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
+    if (!entry.webToolView) {
+      const plugin = pluginStore.listPlugins().find(({ manifest }) => manifest.id === entry.pluginId)
+      if (!plugin?.enabled || plugin.manifest.kind !== 'web-tool' || !plugin.manifest.webUrl) return
+      try {
+        entry.webToolView = new WebToolView(entry.win, plugin.manifest.webUrl)
+      } catch (error) {
+        console.warn('[WebTool] Failed to create the browser view:', error)
+        e.sender.send('web-tool:state', { status: 'error', message: '无法创建网页视图' })
+        return
+      }
+      attachStandalonePluginInputShortcuts(entry, entry.webToolView.webContents)
+    }
+    entry.webToolView.setLayout(bounds, visible === true)
+  })
+  handle('web-tool:reload', (e) => {
+    const view = findStandalonePluginEntryBySender(e.sender)?.webToolView
+    if (!view) throw new Error('网页视图不可用，请重新打开插件')
+    view.reload()
   })
   handle('plugin-window:get-init-state', (e) => {
     const entry = findStandalonePluginEntryBySender(e.sender)
@@ -5639,9 +5696,32 @@ function simulateSystemPasteShortcut(): Promise<boolean> {
     requireGlobalShortcuts().applyPrefixPreset(prefix)
   )
   handle('shortcuts:reset-global', () => requireGlobalShortcuts().resetDefaults())
-  handle('shortcuts:set-paused', (_e, paused: boolean) =>
-    requireGlobalShortcuts().setPaused(paused)
-  )
+  handle('shortcuts:set-paused', (e, paused: boolean) => {
+    const manager = requireGlobalShortcuts()
+    if (!paused) {
+      endShortcutRecording(e.sender)
+      return manager.getState()
+    }
+    const sender = e.sender
+    const id = sender.id
+    if (!shortcutRecordingCleanup.has(sender)) {
+      const finish = () => endShortcutRecording(sender)
+      const onNavigation = (event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>) => {
+        if (event.isMainFrame && !event.isSameDocument) finish()
+      }
+      shortcutRecordingCleanup.set(sender, () => {
+        shortcutRecordingCleanup.delete(sender)
+        sender.removeListener('destroyed', finish)
+        sender.removeListener('did-start-navigation', onNavigation)
+        if (!sender.isDestroyed()) sender.setIgnoreMenuShortcuts(false)
+        if (!isQuitting) manager.setPaused(false, id)
+      })
+      sender.once('destroyed', finish)
+      sender.on('did-start-navigation', onNavigation)
+      sender.setIgnoreMenuShortcuts(true)
+    }
+    return manager.setPaused(true, id)
+  })
   handle('shortcuts:trigger-global', (_e, id: GlobalShortcutId) =>
     requireGlobalShortcuts().trigger(id)
   )
@@ -5834,19 +5914,22 @@ app.whenReady().then(async () => {
 
   memoryManager = new MemoryManager({
     initialPolicy: configStore.getMemoryPolicy(),
-    getAppMetrics: () => {
-      const roles = resolveProcessRoles()
-      return app.getAppMetrics().map((m) => ({
-        pid: m.pid,
-        type: m.type,
-        role:
-          roles.get(m.pid) ??
-          (m.serviceName?.includes('Network') ? '网络服务' : undefined) ??
-          (m.name && m.name !== m.type ? m.name : undefined),
-        workingSetSizeKb: m.memory?.workingSetSize ?? 0,
-        privateBytesKb: m.memory?.privateBytes,
-        cpuPercent: m.cpu?.percentCPUUsage
-      }))
+    getAppMetrics: (includeProcessDetails) => {
+      const roles = includeProcessDetails ? resolveProcessRoles() : null
+      return app.getAppMetrics().map((m) => {
+        const sample = { type: m.type, workingSetSizeKb: m.memory?.workingSetSize ?? 0 }
+        if (!roles) return sample
+        return {
+          ...sample,
+          pid: m.pid,
+          role:
+            roles.get(m.pid) ??
+            (m.serviceName?.includes('Network') ? '网络服务' : undefined) ??
+            (m.name && m.name !== m.type ? m.name : undefined),
+          privateBytesKb: m.memory?.privateBytes,
+          cpuPercent: m.cpu?.percentCPUUsage
+        }
+      })
     },
     getProcessMemoryUsage: () => process.memoryUsage(),
     getSystemMemory: () => {
@@ -6083,20 +6166,8 @@ app.whenReady().then(async () => {
   createWindow()
   setupAppTray()
 
-  // registerAll() triggers syncExternalGlobalShortcutState() -> buildAppMenu() + refreshTrayMenu() once cleanly
-  globalShortcutManager.registerAll()
-  setTimeout(() => {
-    if (isQuitting) {
-      return
-    }
-    startupPluginPrewarmPending = false
-    // Performance mode also prewarms the capture overlay and a general-purpose plugin shell.
-    if (configStore.getMemoryPolicy() === 'performance' && pluginStore?.isPluginEnabled('builtin.screenshot-pin')) {
-      screenshotService?.prewarmCaptureOverlay()
-    }
-    prewarmStandalonePluginStandby()
-    refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
-  }, 450).unref()
+  globalShortcutManager.refreshPluginBindings(pluginStore.listPlugins())
+  setTimeout(startStandalonePluginPrewarm, 1_600).unref()
   const clampWindowToDisplay = (
     win: BrowserWindow | null,
     minSize: { width: number; height: number },
@@ -6155,7 +6226,7 @@ app.whenReady().then(async () => {
   }
   const restoreFrequentPlugins = (): void => {
     if (memoryManager?.getOsMemoryPressure() === 'normal') {
-      refreshFrequentPluginWindows(getPluginUsageForRenderer().frequentPluginIds)
+      refreshFrequentPluginWindows(pluginStore.getPluginUsage().frequentPluginIds)
     }
   }
   powerMonitor.on('suspend', () => {

@@ -46,11 +46,10 @@ export interface UnifiedSidebarProps {
   onFocusEditor: () => void
   onCreateNote: (folderId?: string | null) => void
   onOpenTemplates: () => void
+  onImportFiles: (folderId?: string) => void
+  onImportFolder: (folderId?: string) => void
   onMoveNotePicker?: (note: NoteSummary, anchor: HTMLElement) => void
   onSetNoteReminder?: (id: string) => void
-  onImportAny: () => void
-  onImportFolder: () => void
-  onImportZipFolder?: () => void
   onCreateFolder: (name: string, parentId: string | null) => Promise<void>
   onRenameFolder: (id: string, name: string) => Promise<void>
   onDeleteFolder: (id: string) => Promise<void>
@@ -71,46 +70,32 @@ export interface UnifiedSidebarProps {
   emptyingTrash?: boolean
   onSwitchVault: () => void
   onOpenVaultInOs: () => void
-  onOpenHelp?: () => void
   dueReminderCount?: number
   pendingReminderCount?: number
   onOpenDailyNote?: () => void
   onOpenDailyHub?: () => void
-  onOpenVisualCenter?: (tab?: 'memory' | 'storage' | 'insights' | 'extensions') => void
-  onOpenInsights?: () => void
-  onOpenTasks?: () => void
-  pinnedPlugins?: InstalledPluginRecord[]
-  onOpenPluginCenter?: () => void
-  onOpenPlugin?: (pluginId: string) => void
-  onToggleWidget?: () => void
-  onOpenSettings: (
-    tab?: 'general' | 'appearance' | 'ai' | 'sync' | 'storage' | 'about',
-    highlightIssue?: boolean
-  ) => void
+  plugins: InstalledPluginRecord[]
+  onOpenPluginCenter: () => void
+  onOpenPlugin: (pluginId: string) => void
+  onOpenSettings: () => void
 }
 
 export const UnifiedSidebar: React.FC<UnifiedSidebarProps> = React.memo((props) => {
   const {
     width, narrowWidth, visible, dragging, onResizeStart, isMac, stats, selection, tags, homeActive, onOpenHome,
     onSelectNav, onRenameTag, onDeleteTag, onManageTags, onSwitchVault, onOpenVaultInOs,
-    onOpenHelp, dueReminderCount, pendingReminderCount,
-    onOpenDailyNote, onOpenDailyHub, onOpenVisualCenter, onOpenInsights, onOpenTasks, pinnedPlugins,
-    onOpenPluginCenter, onOpenPlugin, onToggleWidget, onOpenSettings,
-    onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder,
+    dueReminderCount, pendingReminderCount, onOpenDailyNote, onOpenDailyHub,
+    plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings, onOpenTemplates,
     ...listProps
   } = props
   return (
     <>
       <NavRail homeActive={homeActive} onOpenHome={onOpenHome} isMac={isMac} stats={stats} selection={selection} tags={tags}
         onSelectNav={onSelectNav} onManageTags={onManageTags} onRenameTag={onRenameTag} onDeleteTag={onDeleteTag}
-        onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs} onOpenHelp={onOpenHelp}
+        onSwitchVault={onSwitchVault} onOpenVaultInOs={onOpenVaultInOs}
         dueReminderCount={dueReminderCount} pendingReminderCount={pendingReminderCount}
         onOpenDailyNote={onOpenDailyNote} onOpenDailyHub={onOpenDailyHub}
-        onOpenVisualCenter={onOpenVisualCenter}
-        onOpenInsights={onOpenInsights} onOpenTasks={onOpenTasks} pinnedPlugins={pinnedPlugins}
-        onOpenPluginCenter={onOpenPluginCenter} onOpenPlugin={onOpenPlugin} onToggleWidget={onToggleWidget}
-        onOpenSettings={onOpenSettings} onOpenTemplates={onOpenTemplates} onImportAny={onImportAny}
-        onImportFolder={onImportFolder} onImportZipFolder={onImportZipFolder} />
+        plugins={plugins} onOpenPluginCenter={onOpenPluginCenter} onOpenPlugin={onOpenPlugin} onOpenSettings={onOpenSettings} />
       <div
         className="mv-sidebar-shell mv-note-list-shell h-full shrink-0 overflow-hidden"
         aria-hidden={!visible}

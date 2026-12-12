@@ -7,8 +7,10 @@ import type {
   GlobalShortcutLastTrigger,
   GlobalShortcutPrefix,
   GlobalShortcutsState,
-  GlobalShortcutUpdatePatch
+  GlobalShortcutUpdatePatch,
+  InstalledPluginRecord
 } from '../../shared/types'
+import { isPluginShortcutId, pluginShortcutId } from '../../shared/pluginShortcuts'
 import {
   acceleratorToMacEventTapSpec,
   type MacEventTapBinding,
@@ -259,9 +261,11 @@ export class GlobalShortcutManager {
     { registered: boolean; conflictWith: string | null; error: string | null }
   >()
   private readonly lastTriggerAt = new Map<GlobalShortcutId, number>()
+  private pluginDefinitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+  private pluginCatalogKey = ''
   private lastTriggered: GlobalShortcutLastTrigger | null = null
   private highPriorityEnabled: boolean
-  private paused = false
+  private readonly pauseOwners = new Set<number | 'main'>()
   private lastTapSnapshot = ''
 
   constructor(private readonly deps: GlobalShortcutManagerDeps) {
@@ -307,6 +311,46 @@ export class GlobalShortcutManager {
       this.items.set(def.id, { accelerator, enabled })
       this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
     }
+    for (const [id, saved] of Object.entries(parsed?.items ?? {})) {
+      if (!isPluginShortcutId(id) || typeof saved?.accelerator !== 'string') continue
+      try {
+        this.items.set(id, {
+          accelerator: normalizeGlobalAccelerator(saved.accelerator),
+          enabled: saved.enabled !== false
+        })
+      } catch {
+        // Skip invalid saved bindings.
+      }
+    }
+  }
+
+  refreshPluginBindings(plugins: readonly InstalledPluginRecord[]): void {
+    const definitions = new Map<GlobalShortcutId, GlobalShortcutDefinition>()
+    for (const { manifest, enabled } of plugins) {
+      const id = pluginShortcutId(manifest.id)
+      if (enabled && isPluginShortcutId(id)) {
+        definitions.set(id, {
+          id, label: `打开 ${manifest.name}`, description: '在独立窗口打开插件',
+          defaultKey: '', defaultAccelerator: ''
+        })
+      }
+    }
+    const key = JSON.stringify([...definitions.values()].map(({ id, label }) => [id, label]).sort())
+    if (key === this.pluginCatalogKey) return
+    this.pluginCatalogKey = key
+    this.pluginDefinitions = definitions
+    this.syncRegistrations()
+  }
+
+  private getDefinition(id: GlobalShortcutId): GlobalShortcutDefinition | undefined {
+    return DEFINITION_MAP.get(id) ?? this.pluginDefinitions.get(id)
+  }
+
+  private *configuredDefinitions(): IterableIterator<GlobalShortcutDefinition> {
+    yield* GLOBAL_SHORTCUT_DEFINITIONS
+    for (const def of this.pluginDefinitions.values()) {
+      if (this.items.has(def.id)) yield def
+    }
   }
 
   private saveToDisk(): void {
@@ -331,23 +375,22 @@ export class GlobalShortcutManager {
   private isTapActive(): boolean {
     if (!this.highPriorityEnabled || !this.deps.highPriorityTap) return false
     const st = this.deps.highPriorityTap.getStatus()
-    return st.available && st.trusted && st.active && !this.paused
+    return st.available && st.trusted && st.active && !this.isPaused()
   }
 
   private dispatchTrigger(id: GlobalShortcutId, engine: GlobalShortcutEngine): void {
+    const def = this.getDefinition(id)
+    if (this.isPaused() || !def || !this.items.get(id)?.enabled) return
     const now = Date.now()
     const prev = this.lastTriggerAt.get(id) ?? 0
     if (now - prev < 180) return
     this.lastTriggerAt.set(id, now)
     // Always execute the user's hotkey action FIRST with zero synchronous menu/IPC overhead
     this.deps.onTrigger(id)
-    const def = DEFINITION_MAP.get(id)
-    if (def) {
-      this.lastTriggered = { id, label: def.label, engine, at: now }
-      setImmediate(() => {
-        this.deps.onChanged?.(this.getState())
-      })
-    }
+    this.lastTriggered = { id, label: def.label, engine, at: now }
+    setImmediate(() => {
+      this.deps.onChanged?.(this.getState())
+    })
   }
 
   private unregisterElectronInternal(): void {
@@ -359,9 +402,7 @@ export class GlobalShortcutManager {
       }
     }
     this.registeredAccelerators.clear()
-    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
-      this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
-    }
+    this.statusMap.clear()
   }
 
   private collectTapBindings(): {
@@ -374,7 +415,7 @@ export class GlobalShortcutManager {
     const unmapped = new Set<GlobalShortcutId>()
     const bindings: MacEventTapBinding[] = []
 
-    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+    for (const def of this.configuredDefinitions()) {
       const item = this.items.get(def.id)
       if (!item || !item.enabled || !item.accelerator) continue
       const cmpKey = acceleratorKeyForPlatform(item.accelerator, this.platform)
@@ -397,7 +438,7 @@ export class GlobalShortcutManager {
   private syncRegistrations(recreateTap = false): GlobalShortcutsState {
     this.unregisterElectronInternal()
 
-    if (this.paused) {
+    if (this.isPaused()) {
       this.deps.highPriorityTap?.setPaused(true)
       const state = this.getState()
       this.deps.onChanged?.(state)
@@ -428,7 +469,7 @@ export class GlobalShortcutManager {
     const useTap = this.isTapActive()
     const claimedKeys = new Map<string, GlobalShortcutDefinition>()
 
-    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+    for (const def of this.configuredDefinitions()) {
       const item = this.items.get(def.id)
       if (!item || !item.enabled || !item.accelerator) {
         this.statusMap.set(def.id, { registered: false, conflictWith: null, error: null })
@@ -503,7 +544,6 @@ export class GlobalShortcutManager {
   }
 
   handleTapTriggered(id: GlobalShortcutId): void {
-    if (this.paused) return
     this.dispatchTrigger(id, 'event-tap')
   }
 
@@ -518,7 +558,7 @@ export class GlobalShortcutManager {
   }
 
   refreshHighPriorityStatus(): void {
-    if (!this.highPriorityEnabled || this.paused) return
+    if (!this.highPriorityEnabled || this.isPaused()) return
     if (this.deps.isAccessibilityTrusted && !this.deps.isAccessibilityTrusted()) {
       if (this.isTapActive()) {
         // Accessibility permission was revoked while tap was running -> fall back to Electron shortcuts immediately
@@ -531,7 +571,7 @@ export class GlobalShortcutManager {
 
   /** Fast O(1) pause check without querying macOS Accessibility XPC or allocating state objects. */
   isPaused(): boolean {
-    return this.paused
+    return this.pauseOwners.size > 0
   }
 
   setHighPriorityEnabled(enabled: boolean): GlobalShortcutsState {
@@ -548,31 +588,10 @@ export class GlobalShortcutManager {
     )
     const engine: GlobalShortcutEngine = this.isTapActive() ? 'event-tap' : 'electron'
 
-    const entries: GlobalShortcutEntry[] = GLOBAL_SHORTCUT_DEFINITIONS.map((def) => {
-      const item = this.items.get(def.id) ?? {
-        accelerator: def.defaultAccelerator,
-        enabled: true
-      }
-      const st = this.statusMap.get(def.id) ?? {
-        registered: false,
-        conflictWith: null,
-        error: null
-      }
-      return {
-        id: def.id,
-        label: def.label,
-        description: def.description,
-        accelerator: item.accelerator,
-        defaultAccelerator: def.defaultAccelerator,
-        enabled: item.enabled,
-        registered: st.registered,
-        conflictWith: st.conflictWith,
-        error: st.error
-      }
-    })
+    const entries = Array.from(this.configuredDefinitions(), (def) => this.createEntry(def))
     return {
       items: entries,
-      paused: this.paused,
+      paused: this.isPaused(),
       platform: this.platform,
       engine,
       highPrioritySupported,
@@ -583,11 +602,14 @@ export class GlobalShortcutManager {
   }
 
   getEntry(id: GlobalShortcutId): GlobalShortcutEntry | undefined {
-    const def = DEFINITION_MAP.get(id)
-    if (!def) return undefined
+    const def = this.getDefinition(id)
+    return def ? this.createEntry(def) : undefined
+  }
+
+  private createEntry(def: GlobalShortcutDefinition): GlobalShortcutEntry {
     const item = this.items.get(def.id) ?? {
       accelerator: def.defaultAccelerator,
-      enabled: true
+      enabled: Boolean(def.defaultAccelerator)
     }
     const st = this.statusMap.get(def.id) ?? {
       registered: false,
@@ -608,10 +630,10 @@ export class GlobalShortcutManager {
   }
 
   updateItem(id: GlobalShortcutId, patch: GlobalShortcutUpdatePatch): GlobalShortcutsState {
-    if (!DEFINITION_MAP.has(id)) {
+    if (!this.getDefinition(id)) {
       throw new Error(`未知全局快捷键项：${id}`)
     }
-    const prev = this.items.get(id)!
+    const prev = this.items.get(id) ?? { accelerator: '', enabled: false }
     const nextAccelerator =
       patch.accelerator !== undefined
         ? normalizeGlobalAccelerator(patch.accelerator)
@@ -619,8 +641,9 @@ export class GlobalShortcutManager {
     const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : prev.enabled
 
     if (nextEnabled) {
+      if (!nextAccelerator) throw new Error('请先录制快捷键')
       const nextKey = acceleratorKeyForPlatform(nextAccelerator, this.platform)
-      for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
+      for (const def of this.configuredDefinitions()) {
         if (def.id === id) continue
         const other = this.items.get(def.id)
         if (other && other.enabled) {
@@ -631,6 +654,7 @@ export class GlobalShortcutManager {
       }
     }
 
+    if (!nextAccelerator) return this.getState()
     this.items.set(id, { accelerator: nextAccelerator, enabled: nextEnabled })
     this.saveToDisk()
     return this.syncRegistrations(false)
@@ -644,19 +668,25 @@ export class GlobalShortcutManager {
     if (!VALID_PREFIXES.has(prefix)) {
       throw new Error(`不支持的快捷键前缀：${prefix}`)
     }
-    for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
-      const prev = this.items.get(def.id)
-      const enabled = prev ? prev.enabled : true
-      this.items.set(def.id, {
-        accelerator: `${prefix}+${def.defaultKey}`,
-        enabled
-      })
+    const bindings = GLOBAL_SHORTCUT_DEFINITIONS.map((def) => ({
+      id: def.id, accelerator: normalizeGlobalAccelerator(`${prefix}+${def.defaultKey}`),
+      enabled: this.items.get(def.id)?.enabled ?? true
+    }))
+    const presetKeys = new Set(bindings.filter((item) => item.enabled)
+      .map(({ accelerator }) => acceleratorKeyForPlatform(accelerator, this.platform)))
+    for (const def of this.pluginDefinitions.values()) {
+      const item = this.items.get(def.id)
+      if (item?.enabled && presetKeys.has(acceleratorKeyForPlatform(item.accelerator, this.platform))) {
+        throw new Error(`该前缀与「${def.label}」的快捷键冲突`)
+      }
     }
+    for (const { id, accelerator, enabled } of bindings) this.items.set(id, { accelerator, enabled })
     this.saveToDisk()
     return this.syncRegistrations(false)
   }
 
   resetDefaults(): GlobalShortcutsState {
+    this.items.clear()
     for (const def of GLOBAL_SHORTCUT_DEFINITIONS) {
       this.items.set(def.id, {
         accelerator: def.defaultAccelerator,
@@ -667,23 +697,24 @@ export class GlobalShortcutManager {
     return this.syncRegistrations(false)
   }
 
-  setPaused(paused: boolean): GlobalShortcutsState {
-    const next = Boolean(paused)
-    if (this.paused === next) {
+  setPaused(paused: boolean, owner: number | 'main' = 'main'): GlobalShortcutsState {
+    const wasPaused = this.isPaused()
+    if (paused) this.pauseOwners.add(owner)
+    else this.pauseOwners.delete(owner)
+    if (wasPaused === this.isPaused()) {
       return this.getState()
     }
-    this.paused = next
     return this.syncRegistrations(false)
   }
 
   trigger(id: GlobalShortcutId): boolean {
-    if (!DEFINITION_MAP.has(id)) return false
+    if (!this.getDefinition(id)) return false
     this.deps.onTrigger(id)
     return true
   }
 
   destroy(): void {
-    this.paused = true
+    this.pauseOwners.add('main')
     this.unregisterElectronInternal()
     this.deps.highPriorityTap?.stop()
   }

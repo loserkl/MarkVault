@@ -9,7 +9,7 @@ import {
 import type { InstalledPluginRecord, PluginCategory, PluginMove } from '@shared/types'
 import { Button, Kbd, SearchField, Skeleton, useDelayedLoading } from '../../ui'
 import { handleSpotlightPointerMove } from '../../utils/spotlight'
-import { usePluginCardInteractions, type PluginCardActions } from '../PluginCardInteractions'
+import { usePluginCardInteractions, usePluginPrewarm, type PluginCardActions } from '../PluginCardInteractions'
 import { PluginIcon } from '../PluginIcon'
 import './HomePluginBoard.css'
 
@@ -89,6 +89,7 @@ export const HomePluginBoard = memo(function HomePluginBoard({
   const prevCatIdxRef = useRef<number>(-1)
   const [catThumb, setCatThumb] = useState<{ left: number; width: number; height: number; top: number; animate: boolean } | null>(null)
   const showSkeleton = useDelayedLoading(loading)
+  const { schedulePrewarm, cancelPrewarm } = usePluginPrewarm(active)
 
   const activeCategoryIdx = categories.findIndex((item) => item.value === category)
   useLayoutEffect(() => {
@@ -260,13 +261,17 @@ export const HomePluginBoard = memo(function HomePluginBoard({
         </span>}
       </div>
       <div className="mv-home-plugin-actions">
-        <Button variant="plain" size="sm" icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
-          插件指南
+        <Button variant="plain" size="sm" title="插件指南" aria-label="插件指南" className="mv-home-plugin-help"
+          icon={<BookOpen size={14} strokeWidth={1.75} />} onClick={onOpenGuide}>
+          <span>插件指南</span>
         </Button>
-        <Button variant="plain" size="sm" icon={<Keyboard size={14} strokeWidth={1.75} />} data-guide-target="home-shortcuts" onClick={onOpenShortcuts}>
-          快捷键
+        <Button variant="plain" size="sm" title="快捷键" aria-label="快捷键" className="mv-home-plugin-help"
+          icon={<Keyboard size={14} strokeWidth={1.75} />} data-guide-target="home-shortcuts" onClick={onOpenShortcuts}>
+          <span>快捷键</span>
         </Button>
-        <Button variant="secondary" size="sm" onClick={onOpenPluginCenter}>
+        <Button variant="secondary" size="sm" className="mv-home-plugin-center" onClick={onOpenPluginCenter}
+          onPointerEnter={(event) => { if (event.pointerType === 'mouse') schedulePrewarm('__plugin-center__') }}
+          onPointerLeave={cancelPrewarm}>
           插件中心 <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
         </Button>
       </div>

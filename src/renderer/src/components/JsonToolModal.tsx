@@ -1360,7 +1360,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
 
   const headerExtra = (
-    <div className="flex items-center gap-2 min-w-0">
+    <div className="mv-json-heading-tools flex items-center gap-2 min-w-0">
       <PluginQuickSwitcher
         plugins={plugins}
         activeId="builtin.json-workbench"
@@ -1718,11 +1718,11 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           {layout !== 'tree' && (
             <div
               style={layout === 'split' ? { width: `${splitRatio}%` } : undefined}
-              className={`min-w-0 h-full flex flex-col bg-window ${
+              className={`mv-json-source-pane min-w-0 h-full flex flex-col bg-window ${
                 layout === 'split' ? 'shrink-0' : 'flex-1'
               }`}
             >
-              <div className="min-h-9 shrink-0 px-3 py-1 border-b border-separator/60 flex items-center justify-between gap-1.5 flex-wrap text-caption text-tertiary">
+              <div className="min-h-[49px] shrink-0 px-3 py-2 border-b border-separator/60 flex items-center justify-between gap-1.5 flex-wrap text-caption text-tertiary">
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="font-semibold text-secondary">JSON 源码</span>
                   {isParsingLarge ? (
@@ -1755,7 +1755,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     }`}
                   >
                     <Search className="w-3 h-3" strokeWidth={2} />
-                    <span className="hidden lg:inline">查找</span>
+                    <span className="mv-json-source-action-label">查找</span>
                   </Button>
                   <IconButton size="sm" label="定位到节点树" disabled={!parsed.ok || !isParseCurrent}
                     onClick={() => locateTreeFromSource()}>
@@ -1773,7 +1773,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     }`}
                   >
                     <WrapText className="w-3 h-3" strokeWidth={2} />
-                    <span className="hidden lg:inline">换行</span>
+                    <span className="mv-json-source-action-label">换行</span>
                   </Button>
                   <label className="inline-flex items-center gap-1.5 cursor-pointer text-caption text-secondary hover:text-primary">
                     <Checkbox
@@ -1804,60 +1804,66 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
 
               {/* Inline Source Quick Find Strip (⌘F) */}
               {sourceFindOpen && (
-                <div className="shrink-0 px-3 py-1.5 border-b border-separator/60 bg-list/60 dark:bg-sidebar/50 flex items-center gap-1.5">
-                  <Search className="w-3.5 h-3.5 text-tertiary shrink-0" strokeWidth={1.75} />
-                  <input
-                    ref={sourceFindInputRef}
-                    type="text"
-                    aria-label="源码搜索"
-                    value={sourceFindQuery}
-                    onChange={(e) => setSourceFindQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        jumpToSourceMatch(sourceFindIdx < 0 ? (e.shiftKey ? -1 : 0) : sourceFindIdx + (e.shiftKey ? -1 : 1))
-                      } else if (e.key === 'Escape') {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        closeSourceFind()
-                      }
-                    }}
-                    placeholder="在源码中查找…"
-                    className="flex-1 min-w-0 h-6 px-2 rounded-md bg-window border border-separator/80 focus:border-accent text-caption text-primary placeholder:text-tertiary focus:outline-none select-text"
-                  />
-                  <Button variant="plain" size="xs" aria-label="区分大小写" aria-pressed={sourceCaseSensitive}
-                    title="区分大小写" onClick={() => { setSourceCaseSensitive((value) => !value); sourceFindInputRef.current?.focus() }}
-                    className={sourceCaseSensitive ? 'bg-accent-soft text-accent font-semibold' : 'text-secondary'}>
-                    Aa
-                  </Button>
-                  <span role="status" aria-live="polite" className="text-caption font-mono tabular-nums text-tertiary shrink-0 min-w-[46px] text-right">
-                    {!sourceFindQuery ? '' : !sourceSearchReady ? '查找中…' : sourceFindMatches.length
-                      ? `${Math.max(0, sourceFindIdx + 1)}/${sourceFindMatches.length}` : '无结果'}
-                  </span>
-                  <IconButton size="xs"
-                    type="button"
-                    disabled={sourceFindMatches.length === 0}
-                    onClick={() => { jumpToSourceMatch(sourceFindIdx < 0 ? -1 : sourceFindIdx - 1); sourceFindInputRef.current?.focus() }}
-                    label="上一个源码匹配 (Shift+Enter)"
-                  >
-                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
-                  </IconButton>
-                  <IconButton size="xs"
-                    type="button"
-                    disabled={sourceFindMatches.length === 0}
-                    onClick={() => { jumpToSourceMatch(sourceFindIdx + 1); sourceFindInputRef.current?.focus() }}
-                    label="下一个源码匹配 (Enter)"
-                  >
-                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
-                  </IconButton>
-                  <IconButton size="xs"
-                    type="button"
-                    label="关闭源码查找"
-                    onClick={closeSourceFind}
-                  >
-                    <X className="w-3.5 h-3.5" strokeWidth={2} />
-                  </IconButton>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-separator/60 bg-list/60 px-3 py-1.5 dark:bg-sidebar/50">
+                  <div className="relative min-w-0 max-w-72 flex-[1_1_9rem]">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 w-3.5 h-3.5 -translate-y-1/2 text-tertiary"
+                      strokeWidth={1.75} aria-hidden="true" />
+                    <input
+                      ref={sourceFindInputRef}
+                      type="text"
+                      aria-label="源码搜索"
+                      value={sourceFindQuery}
+                      onChange={(e) => setSourceFindQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          jumpToSourceMatch(sourceFindIdx < 0 ? (e.shiftKey ? -1 : 0) : sourceFindIdx + (e.shiftKey ? -1 : 1))
+                        } else if (e.key === 'Escape') {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          closeSourceFind()
+                        }
+                      }}
+                      placeholder="查找源码…"
+                      className="block h-8 w-full rounded-md border border-separator/80 bg-window pl-7 pr-8 text-footnote text-primary placeholder:text-tertiary focus:border-accent focus:outline-none select-text"
+                    />
+                    <IconButton
+                      size="xs"
+                      label="关闭源码查找"
+                      className="absolute right-1 top-1/2 -translate-y-1/2"
+                      onClick={closeSourceFind}
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={2} />
+                    </IconButton>
+                  </div>
+                  <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
+                    <Button variant="plain" size="xs" aria-label="区分大小写" pressed={sourceCaseSensitive}
+                      title="区分大小写" onClick={() => { setSourceCaseSensitive((value) => !value); sourceFindInputRef.current?.focus() }}
+                      className="px-1.5">
+                      Aa
+                    </Button>
+                    <span role="status" aria-live="polite" className="min-w-7 shrink-0 whitespace-nowrap text-right font-mono text-caption text-tertiary tabular-nums">
+                      {!sourceFindQuery ? '' : !sourceSearchReady ? '查找中…' : sourceFindMatches.length
+                        ? `${Math.max(0, sourceFindIdx + 1)}/${sourceFindMatches.length}` : '无结果'}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-0.5">
+                      <IconButton size="xs"
+                        disabled={sourceFindMatches.length === 0}
+                        onClick={() => { jumpToSourceMatch(sourceFindIdx < 0 ? -1 : sourceFindIdx - 1); sourceFindInputRef.current?.focus() }}
+                        label="上一个源码匹配 (Shift+Enter)"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+                      </IconButton>
+                      <IconButton size="xs"
+                        disabled={sourceFindMatches.length === 0}
+                        onClick={() => { jumpToSourceMatch(sourceFindIdx + 1); sourceFindInputRef.current?.focus() }}
+                        label="下一个源码匹配 (Enter)"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                      </IconButton>
+                    </div>
+                  </div>
                 </div>
               )}
 
@@ -1916,16 +1922,18 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
               </div>
 
               {/* Left Pane Live Status Strip */}
-              <div className="mv-plugin-statusbar h-8 shrink-0 px-3.5 flex items-center justify-between text-caption text-tertiary tabular-nums">
+              <div className="mv-plugin-statusbar h-8 shrink-0 px-3 flex items-center justify-between gap-2 text-caption text-tertiary tabular-nums">
                 {isParseCurrent && parsed.ok ? (
-                  <div className="flex items-center gap-2.5 truncate">
+                  <div className="flex min-w-0 items-center gap-2.5 overflow-hidden whitespace-nowrap">
                     <span>{parsed.stats.nodeCount.toLocaleString()} 个节点</span>
-                    <span className="opacity-45">·</span>
-                    <span>最大深度 {parsed.stats.maxDepth} 层</span>
-                    <span className="opacity-45">·</span>
-                    <span>{lineCount.toLocaleString()} 行</span>
-                    <span className="opacity-45">·</span>
-                    <span>{formatByteSize(parsed.stats.byteSize)}</span>
+                    <div className="mv-json-source-details flex items-center gap-2.5">
+                      <span className="opacity-45">·</span>
+                      <span>最大深度 {parsed.stats.maxDepth} 层</span>
+                      <span className="opacity-45">·</span>
+                      <span>{lineCount.toLocaleString()} 行</span>
+                      <span className="opacity-45">·</span>
+                      <span>{formatByteSize(parsed.stats.byteSize)}</span>
+                    </div>
                   </div>
                 ) : (
                   <span>
@@ -1936,7 +1944,7 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                         : '等待修复语法错误…'}
                   </span>
                 )}
-                <span className="hidden sm:inline opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
+                <span className="mv-json-source-shortcuts shrink-0 opacity-75">{formatShortcut('Mod+F')} 查找 · {formatShortcut('Mod+Shift+F')} 格式化</span>
               </div>
             </div>
           )}
@@ -1976,73 +1984,71 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
           {layout !== 'code' && (
             <div className="flex-1 min-w-0 h-full flex flex-col bg-window overflow-hidden">
               {/* Node Tree Controls Header */}
-              <div className="shrink-0 px-3 py-2 border-b border-separator/60 space-y-1.5">
-                <div className="flex items-center gap-1.5">
-                <div className="relative flex-1 min-w-0">
-                  <Search
-                    className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
-                    strokeWidth={1.75}
-                  />
-                  <input
-                    ref={treeFindInputRef}
-                    type="text"
-                    aria-label="节点搜索"
-                    value={treeSearch}
-                    onChange={(e) => updateTreeSearch(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.nativeEvent.isComposing || e.keyCode === 229) return
-                      if (e.key === 'Enter') {
-                        e.preventDefault()
-                        jumpToTreeMatch(activeTreeMatchIndex < 0 ? (e.shiftKey ? -1 : 0) : activeTreeMatchIndex + (e.shiftKey ? -1 : 1))
-                      } else if (e.key === 'Escape' && treeSearch) {
-                        e.preventDefault()
-                        e.stopPropagation()
-                        updateTreeSearch('')
-                      }
-                    }}
-                    placeholder="搜索键、值或 $.路径…"
-                    className="w-full h-8 pl-7 pr-7 rounded-md bg-subtle/80 border border-separator/70 focus:bg-window focus:border-accent/60 text-footnote text-primary placeholder:text-tertiary focus:outline-none select-text transition-colors"
-                  />
-                  {treeSearch && (
-                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                      <IconButton size="xs"
-                        type="button"
+              <div className="flex shrink-0 flex-wrap items-start gap-x-3 gap-y-1.5 border-b border-separator/60 px-3 py-2">
+                <div className="flex min-w-0 flex-[1_1_12rem] flex-wrap items-center gap-1.5">
+                  <div className="relative min-w-0 max-w-56 flex-[1_1_10rem]">
+                    <Search
+                      className="w-3.5 h-3.5 text-tertiary absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                      strokeWidth={1.75}
+                    />
+                    <input
+                      ref={treeFindInputRef}
+                      type="text"
+                      aria-label="节点搜索"
+                      value={treeSearch}
+                      onChange={(e) => updateTreeSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          jumpToTreeMatch(activeTreeMatchIndex < 0 ? (e.shiftKey ? -1 : 0) : activeTreeMatchIndex + (e.shiftKey ? -1 : 1))
+                        } else if (e.key === 'Escape' && treeSearch) {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          updateTreeSearch('')
+                        }
+                      }}
+                      placeholder="搜索键、值或 $.路径…"
+                      className="block h-8 w-full rounded-md border border-separator/70 bg-subtle/80 pl-7 pr-7 text-footnote text-primary placeholder:text-tertiary focus:border-accent/60 focus:bg-window focus:outline-none select-text transition-colors"
+                    />
+                    {treeSearch && (
+                      <IconButton
+                        size="xs"
                         label="清空节点搜索"
+                        className="absolute right-1 top-1/2 -translate-y-1/2"
                         onClick={() => { updateTreeSearch(''); treeFindInputRef.current?.focus() }}
                       >
                         <X className="w-3 h-3" strokeWidth={2} />
                       </IconButton>
+                    )}
+                  </div>
+
+                  {treeSearch.trim() && (
+                    <div className="flex max-w-full flex-wrap items-center gap-1">
+                      <span role="status" aria-live="polite" className="shrink-0 text-caption font-mono tabular-nums text-secondary whitespace-nowrap">
+                        {!treeSearchReady ? '查找中…' : treeMatchIds.length ? `${activeTreeMatchIndex + 1}/${treeMatchIds.length}` : '无结果'}
+                      </span>
+                      <IconButton size="xs" label="上一个节点匹配 (Shift+Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
+                        onClick={() => { jumpToTreeMatch(activeTreeMatchIndex < 0 ? -1 : activeTreeMatchIndex - 1); treeFindInputRef.current?.focus() }}>
+                        <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
+                      </IconButton>
+                      <IconButton size="xs" label="下一个节点匹配 (Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
+                        onClick={() => { jumpToTreeMatch(activeTreeMatchIndex + 1); treeFindInputRef.current?.focus() }}>
+                        <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
+                      </IconButton>
+                      <Button variant="secondary" size="xs" pressed={filterMatchesOnly}
+                        onClick={() => { setTreePageStart(0); setFilterMatchesOnly((v) => !v) }}
+                        title="仅显示匹配节点及其祖先路径"
+                        className="transition-colors"
+                      >
+                        <Filter className="w-3 h-3" strokeWidth={2} />
+                        <span>仅匹配</span>
+                      </Button>
                     </div>
                   )}
                 </div>
-                {treeSearch.trim() && <>
-                  <span role="status" aria-live="polite" className="shrink-0 text-caption font-mono tabular-nums text-secondary whitespace-nowrap">
-                    {!treeSearchReady ? '查找中…' : treeMatchIds.length ? `${activeTreeMatchIndex + 1}/${treeMatchIds.length}` : '无结果'}
-                  </span>
-                  <IconButton size="xs" label="上一个节点匹配 (Shift+Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
-                    onClick={() => { jumpToTreeMatch(activeTreeMatchIndex < 0 ? -1 : activeTreeMatchIndex - 1); treeFindInputRef.current?.focus() }}>
-                    <ChevronUp className="w-3.5 h-3.5" strokeWidth={2} />
-                  </IconButton>
-                  <IconButton size="xs" label="下一个节点匹配 (Enter)" disabled={!treeSearchReady || !treeMatchIds.length}
-                    onClick={() => { jumpToTreeMatch(activeTreeMatchIndex + 1); treeFindInputRef.current?.focus() }}>
-                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={2} />
-                  </IconButton>
-                </>}
-                </div>
 
-                <div className="flex items-center gap-1 flex-wrap">
-                  {treeSearch.trim() && (
-                    <Button variant="secondary" size="xs" pressed={filterMatchesOnly}
-                      onClick={() => { setTreePageStart(0); setFilterMatchesOnly((v) => !v) }}
-                      title="仅显示匹配节点及其祖先路径"
-                      className="transition-colors"
-                    >
-                      <Filter className="w-3 h-3" strokeWidth={2} />
-                      <span>仅匹配</span>
-                    </Button>
-                  )}
-                  <div className="flex-1" />
-
+                <div role="group" aria-label="节点层级" className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1">
                   {/* Quick Depth Fold Pills */}
                   <div className="inline-flex items-center rounded-md bg-subtle/80 p-0.5 text-caption">
                     {[1, 2, 3].map((lvl) => (
@@ -2058,20 +2064,22 @@ const JsonWorkbench: React.FC<JsonToolModalProps & { initialTabs: JsonTabState; 
                     ))}
                   </div>
 
-                  <IconButton
-                    label="展开全部节点"
-                    disabled={!parsed.ok}
-                    onClick={() => handleExpandDepth('all')}
-                  >
-                    <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </IconButton>
-                  <IconButton
-                    label="折叠全部子节点"
-                    disabled={!parsed.ok}
-                    onClick={() => handleExpandDepth(1)}
-                  >
-                    <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
-                  </IconButton>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <IconButton
+                      label="展开全部节点"
+                      disabled={!parsed.ok}
+                      onClick={() => handleExpandDepth('all')}
+                    >
+                      <ChevronsUpDown className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                    <IconButton
+                      label="折叠全部子节点"
+                      disabled={!parsed.ok}
+                      onClick={() => handleExpandDepth(1)}
+                    >
+                      <ChevronsDownUp className="w-3.5 h-3.5" strokeWidth={1.75} />
+                    </IconButton>
+                  </div>
                 </div>
               </div>
 

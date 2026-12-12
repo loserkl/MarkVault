@@ -1238,15 +1238,14 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       )}
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
-          <InspectorPanel visible={workspaceVisible && inspectorOpen} note={note} folders={folders} tags={allTags} headings={headings}
+          <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
             activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
-            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onMoveNotePicker={onMoveNotePicker} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
+            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
-                  guideActive={workspaceVisible && inspectorOpen && inspectorTab === 'ai'}
                   onClearSelectionRequest={() => setAiSelectionRequest(null)}
                   onOpenSettings={() => onOpenAiSettings?.()} onInsertToNote={handleInsertMarkdownFromAi}
                   onReplaceSelection={handleReplaceSelectionFromAi} onCreateNoteFromAi={async (title, md) => {

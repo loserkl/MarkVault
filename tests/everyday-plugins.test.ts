@@ -42,14 +42,10 @@ import {
 import { nextCronRuns } from '../src/renderer/src/utils/workbenchAnalysis'
 
 describe('Everyday High-Frequency Plugins', () => {
-  it('registers the everyday plugins with concise labels and wires them in both plugin hosts', () => {
+  it('registers the everyday plugins with concise labels and wires them in the standalone plugin host', () => {
     expect(new Set(EVERYDAY_PLUGINS.map((plugin) => plugin.id)).size).toBe(EVERYDAY_PLUGINS.length)
     const standaloneSrc = fs.readFileSync(
       path.resolve(__dirname, '../src/renderer/src/components/StandalonePluginHost.tsx'),
-      'utf8'
-    )
-    const dataWorkbenchSrc = fs.readFileSync(
-      path.resolve(__dirname, '../src/renderer/src/components/workbench/DataWorkbenchTools.tsx'),
       'utf8'
     )
     for (const plugin of EVERYDAY_PLUGINS) {
@@ -57,8 +53,7 @@ describe('Everyday High-Frequency Plugins', () => {
       expect(WORKBENCH_PLUGIN_MANIFESTS.some((m) => m.id === plugin.id)).toBe(true)
       expect(plugin.name.length).toBeLessThanOrEqual(16)
       expect(plugin.description.length).toBeLessThanOrEqual(24)
-      expect(standaloneSrc).toContain(`'${plugin.id}'`)
-      expect(dataWorkbenchSrc).toContain(`'${plugin.id}'`)
+      expect(standaloneSrc).toContain(`'${plugin.id}': lazy(`)
     }
   })
 

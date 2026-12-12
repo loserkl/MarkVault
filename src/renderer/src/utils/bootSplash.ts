@@ -65,7 +65,10 @@ export function dismissBootSplash(minVisibleMs = 180): void {
 export function BootSplashReady({ ready = true, isPreparing }: { ready?: boolean; isPreparing: () => boolean }) {
   useEffect(() => {
     if (!ready || dismissed || !document.getElementById('mv-boot-splash')) return
-    return afterContentPaint(isPreparing, () => dismissBootSplash())
+    return afterContentPaint(isPreparing, () => {
+      dismissBootSplash()
+      window.api.notifyWorkspacePainted()
+    })
   }, [ready, isPreparing])
   return null
 }

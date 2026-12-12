@@ -1,11 +1,28 @@
 // 覆盖指引的页面隔离、浏览记录和窗口边缘定位。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { BUILTIN_PLUGIN_MANIFESTS } from '../src/main/plugins/pluginStore'
-import { BUILTIN_PLUGIN_GUIDES, getPluginPageGuide, PLUGIN_CENTER_GUIDES, SETTINGS_GUIDES } from '../src/renderer/src/data/pageGuides'
+import type { AppConfig } from '../src/shared/types'
+import {
+  BUILTIN_PLUGIN_GUIDES, EDITOR_GUIDES, getPluginPageGuide, INSIGHTS_GUIDES, LIBRARY_GUIDES,
+  MANAGEMENT_GUIDES, PAGE_GUIDES, PLUGIN_CENTER_GUIDES, SETTINGS_GUIDES, WIDGET_GUIDES,
+  WORKSPACE_GUIDES, type PageGuideContent
+} from '../src/renderer/src/data/pageGuides'
 import { OFFICIAL_PLUGIN_CATALOG } from '../src/renderer/src/utils/officialPluginCatalog'
 import { positionPageGuide } from '../src/renderer/src/utils/pageGuideLayout'
 
 afterEach(() => vi.unstubAllGlobals())
+
+const noVaultHistory: Pick<AppConfig, 'currentVaultPath' | 'recentVaults'> = {
+  currentVaultPath: null, recentVaults: []
+}
+
+function useGuideStorage(entries: Record<string, string> = {}) {
+  const storage = new Map(Object.entries(entries))
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value)
+  })
+}
 
 describe('Page operation guides', () => {
   it('provides a specific guide for every built-in plugin and shares the screenshot manager guide', () => {
@@ -30,6 +47,16 @@ describe('Page operation guides', () => {
       if (manifest.kind === 'web-tool') expect(content.items.some(([feature]) => feature === '打开网页')).toBe(true)
     }
     expect(getPluginPageGuide('constructor', '自定义插件').id).toBe('plugin.constructor')
+  })
+
+  it('starts only the home and writing tours automatically', () => {
+    const groups: Record<string, PageGuideContent>[] = [
+      WORKSPACE_GUIDES, EDITOR_GUIDES, LIBRARY_GUIDES, PAGE_GUIDES, SETTINGS_GUIDES,
+      INSIGHTS_GUIDES, MANAGEMENT_GUIDES, WIDGET_GUIDES, PLUGIN_CENTER_GUIDES, BUILTIN_PLUGIN_GUIDES
+    ]
+    const automatic = groups.flatMap((group) => Object.values(group)).filter((guide) => guide.autoStart)
+    expect(automatic.map(({ id }) => id)).toEqual(['home', 'editor.edit'])
+    expect(getPluginPageGuide('user.custom', '自定义插件').autoStart).toBeUndefined()
   })
 
   it('persists only the viewed page and reads it again in a new renderer session', async () => {
@@ -64,6 +91,39 @@ describe('Page operation guides', () => {
     const { hasSeenPageGuide } = await import('../src/renderer/src/utils/pageGuideSeen')
     expect(hasSeenPageGuide('welcome')).toBe(true)
     expect(hasSeenPageGuide('home')).toBe(false)
+  })
+
+  it('keeps first-use tours available across a restart before the first edit', async () => {
+    useGuideStorage()
+    vi.resetModules()
+    const first = await import('../src/renderer/src/utils/pageGuideSeen')
+    first.initializePageGuideAutoStart(noVaultHistory)
+    expect(first.shouldAutoStartPageGuide('home')).toBe(true)
+    first.markPageGuideSeen('home')
+
+    vi.resetModules()
+    const reopened = await import('../src/renderer/src/utils/pageGuideSeen')
+    reopened.initializePageGuideAutoStart({ currentVaultPath: '/vault', recentVaults: ['/vault'] })
+    expect(reopened.shouldAutoStartPageGuide('home')).toBe(false)
+    expect(reopened.shouldAutoStartPageGuide('editor.edit')).toBe(true)
+  })
+
+  it.each<{ name: string; config?: typeof noVaultHistory; storage?: Record<string, string> }>([
+    { name: 'an open vault', config: { currentVaultPath: '/vault', recentVaults: [] } },
+    { name: 'a recent vault', config: { currentVaultPath: null, recentVaults: ['/vault'] } },
+    { name: 'an old welcome flag', storage: { 'mv:welcomeGuideSeen': '1' } },
+    { name: 'an older editor tour', storage: { 'mv:pageGuideSeen:editor.preview': '1' } },
+    { name: 'recent notes', storage: { 'mv:recentNotes': '["note-id"]' } }
+  ])('keeps upgraded profiles with $name on manual help', async ({ config, storage }) => {
+    useGuideStorage(storage)
+    vi.resetModules()
+    const guides = await import('../src/renderer/src/utils/pageGuideSeen')
+    guides.initializePageGuideAutoStart(config ?? noVaultHistory)
+
+    expect(guides.shouldAutoStartPageGuide('home')).toBe(false)
+    expect(guides.shouldAutoStartPageGuide('editor.edit')).toBe(false)
+    expect(guides.hasSeenPageGuide('home')).toBe(false)
+    expect(guides.hasSeenPageGuide('editor.edit')).toBe(false)
   })
 
   it('points to controls near the top or bottom without clipping the guide card', () => {

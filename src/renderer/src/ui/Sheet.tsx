@@ -392,7 +392,7 @@ export const Sheet: React.FC<SheetProps> = ({
               <div className="min-w-0">
                 <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
                 {subtitle && (
-                  <p className="text-caption text-secondary truncate leading-snug">
+                  <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
                     {subtitle}
                   </p>
                 )}
@@ -542,7 +542,7 @@ export const Sheet: React.FC<SheetProps> = ({
               <div className="min-w-0">
                 <h3 className="text-callout font-semibold tracking-[-0.015em] text-primary truncate leading-snug">{title}</h3>
                 {subtitle && (
-                  <p className="text-caption text-secondary truncate leading-snug">
+                  <p className="mv-plugin-subtitle text-caption text-secondary truncate leading-snug">
                     {subtitle}
                   </p>
                 )}

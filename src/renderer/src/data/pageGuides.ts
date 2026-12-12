@@ -6,6 +6,7 @@ export interface PageGuideContent {
   id: string
   title: string
   items: readonly (readonly [feature: string, instruction: string, target?: PageGuideTarget])[]
+  autoStart?: boolean
 }
 
 function guide(id: string, title: string, ...items: PageGuideContent['items']): PageGuideContent {
@@ -15,36 +16,36 @@ function guide(id: string, title: string, ...items: PageGuideContent['items']): 
 export const WORKSPACE_GUIDES = {
   welcome: guide('welcome', '欢迎使用 MarkVault',
     ['试试插件', '搜索 JSON、剪贴板或截图等工具，点击卡片即可打开。', '[aria-label="搜索插件"]'],
-    ['排列插件', '拖动插件卡片调整顺序。右键可以移动、固定或停用插件。', ['.mv-home-plugin-card[data-plugin-id]', '[aria-label="搜索插件"]']],
+    ['管理插件', '拖动卡片调整顺序。右键可固定、停用插件或设置全局快捷键。', ['.mv-home-plugin-card[data-plugin-id]', '[aria-label="搜索插件"]']],
     ['打开笔记库', '选择一个本地文件夹，开始写笔记和导入资料。', '[data-guide-target="open-vault"]'],
     ['恢复原来的笔记', '已有 Git 笔记库时，可以从远程仓库恢复。', '[data-guide-target="clone-vault"]']),
   vaultClone: guide('vault.clone', '从 Git 仓库恢复',
     ['填写仓库', '输入笔记库的 Git 地址、分支和所需的认证信息。', '[data-guide-target="vault-url"]'],
     ['保存到本地', '选择本地文件夹，再点击「拉取并恢复」。', '[data-guide-target="vault-destination"]']),
-  home: guide('home', '首页',
-    ['插件工作台', '搜索插件或按分类查找，点击卡片打开。', '[aria-label="搜索插件"]'],
-    ['内容缩放', '用右上角的减号和加号调整首页内容大小。点击百分比恢复原大小。', '[aria-label="首页内容缩放"]'],
-    ['排列插件', '拖动插件卡片调整顺序。右键可以移动、固定或停用插件。', ['.mv-home-plugin-card[data-plugin-id]', '[aria-label="搜索插件"]']],
-    ['快捷键', '点「快捷键」查看搜索、新建笔记和全局呼出工具的按键。', '[data-guide-target="home-shortcuts"]'],
-    ['今日概览', '展开今日概览，查看待办、定时提醒和写作统计。', '[data-guide-target="home-overview"]'],
-    ['新建与导入', '从空白笔记或模板开始，也可以导入文件、文件夹和压缩包。', '[aria-label="常用操作"]'],
-    ['最近笔记', '点击卡片继续写作。右键可以收藏、复制文件或移动笔记。', ['[aria-label="最近编辑"] .mv-home-note-card', '[aria-label="最近编辑"] .mv-home-section-head']]),
+  home: {
+    ...guide('home', '首页',
+      ['写作和资料导入', '在顶部搜索或新建笔记。点「导入」选择本地文件、文件夹或 ZIP。', '.mv-home-header-right'],
+      ['打开插件', '搜索或按分类查找插件，点击卡片打开。也可以从侧栏直接打开常用插件。', '[aria-label="搜索插件"]'],
+      ['设置快捷键', '右键插件可以固定、停用或设置全局快捷键。点「快捷键」查看常用按键。', '.mv-home-plugins-top']),
+    autoStart: true
+  },
   emptyEditor: guide('editor.empty', '笔记工作台',
     ['开始写作', '点击「新建笔记」或「从模板新建」，也可以从左侧打开已有笔记。', '[aria-label="新建笔记"]'],
-    ['录入资料', '将文档拖入工作台导入，或通过侧栏的新建菜单选择导入方式。', ['[aria-label="新建笔记"]', '.mv-empty-toolbar']],
+    ['录入资料', '将资料拖入工作台，或从首页「导入」选择文件或文件夹。', ['[aria-label="新建笔记"]', '.mv-empty-toolbar']],
     ['搜索和整理', '使用全库搜索查找正文、标题、标签或文件夹。右键笔记可管理文件。', ['[aria-label="打开全库搜索"]', '.mv-tabs']]),
   locked: guide('editor.locked', '锁定笔记',
     ['解锁阅读', '输入笔记库的安全密码后即可查看和编辑受保护的内容。', '[placeholder*="输入笔记锁密码"]'],
-    ['重新上锁', '解锁后可以从编辑器工具栏立即上锁，安全密码在偏好设置中管理。', ['button[type="submit"]', 'form']])
+    ['重新上锁', '解锁后可以从编辑器工具栏立即上锁，安全密码在「设置 → 通用」管理。', ['button[type="submit"]', 'form']])
 }
 
 export const EDITOR_GUIDES = {
-  edit: guide('editor.edit', '写作模式',
-    ['正文与排版', '直接编辑标题和正文。选中文字使用格式气泡，按 / 插入标题、清单、表格等块。', ['.mv-format-bar', '[aria-label="笔记标题"]']],
-    ['内容缩放', '用右上角的减号和加号调整笔记大小。点击百分比恢复原大小。', '[aria-label="笔记内容缩放"]'],
-    ['图片与资料', '粘贴图片、编辑表格、插入代码块。输入 [[ 关联其他笔记。', ['.mv-format-bar', '.mv-rich-prosemirror']],
-    ['检查与查找', '右上角开启检查器查看大纲、链接和信息，更多操作中可查找正文、浏览历史。', '[aria-label="检查器"]'],
-    ['保存与分享', '写作时自动保存。通过顶部「导出」复制富文本或导出 Markdown、Word、PDF 等。', '[aria-label="导出与分享"]']),
+  edit: {
+    ...guide('editor.edit', '写作模式',
+      ['正文与排版', '直接编辑标题和正文。选中文字可以快速排版，输入 / 可以插入清单、表格和代码块。', ['[aria-label="笔记标题"]', '.mv-rich-prosemirror']],
+      ['查看笔记', '在顶部切换写作、源码或阅读视图。可用右上角调节缩放，或打开检查器查看大纲。', '[aria-label="编辑视图"]'],
+      ['保存与导出', '写作时会自动保存。点击「导出」复制或导出内容，「更多操作」中可以查找、收藏或锁定笔记。', '[aria-label="导出与分享"]']),
+    autoStart: true
+  },
   split: guide('editor.split', '源码模式',
     ['Markdown 源码', '在源码区直接编辑 Markdown 标记，另一侧同步渲染预览。', ['.cm-content', '[aria-label="编辑视图"]']],
     ['格式与定位', '使用格式工具栏插入语法，拖动分栏调整宽度，使用查找定位文字。', ['.mv-format-bar', '[aria-label="更多操作"]']],
@@ -71,29 +72,13 @@ export const LIBRARY_GUIDES = {
     ['整理标签', '打开标签管理搜索、合并重命名或删除标签。', '[aria-label="筛选当前列表"]']),
   favorites: guide('library.favorites', '收藏夹',
     ['快速访问', '这里显示已收藏的笔记，点击笔记继续阅读或编辑。', ['[data-note-id]', '.mv-library-list']],
-    ['管理收藏', '右键笔记或点击编辑器的星标更改收藏状态，也可置顶常用笔记。', '[aria-label="筛选与排序"]']),
+    ['管理收藏', '右键笔记，或在编辑器的「更多操作」里更改收藏状态。也可以置顶常用笔记。', '[aria-label="筛选与排序"]']),
   conflicts: guide('library.conflicts', '同步冲突',
     ['查看副本', '打开冲突副本，从编辑器的冲突提示进入对比。', ['[data-note-id]', '.mv-library-list']],
     ['解决冲突', '核对原笔记与副本的内容，再选择保留或合并的结果。', '.mv-library-title']),
   trash: guide('library.trash', '废纸篓',
     ['找回笔记', '打开误删的笔记，选择「放回原处」恢复。', ['[data-note-id]', '.mv-library-list']],
     ['清理废纸篓', '确认无需再恢复后，可以使用清空废纸篓永久删除。', ['[aria-label="清空废纸篓"]', '[data-guide-target="empty-trash"]', '.mv-library-title']])
-}
-
-export const INSPECTOR_GUIDES = {
-  outline: guide('inspector.outline', '大纲',
-    ['跳转章节', '大纲按正文标题层级自动生成。点击标题跳到对应位置。', ['[aria-label="筛选大纲标题"]', '[aria-label="检查器"]']],
-    ['查看进度', '阅读或编辑时会更新当前章节和字数。', '[aria-label="检查器"]']),
-  links: guide('inspector.links', '链接',
-    ['关联笔记', '查看当前笔记的双链和引用它的其他笔记，点击链接直接打开。', '[aria-label="检查器"]'],
-    ['建立关联', '写作时输入 [[ 和笔记名称，或从笔记菜单复制双链。', ['[aria-label="更多笔记操作"]', '[aria-label="检查器"]']]),
-  info: guide('inspector.info', '笔记信息',
-    ['管理归属', '查看笔记的文件夹、标签和统计信息，可修改文件夹、增删标签。', ['[aria-label="添加标签"]', '[aria-label="检查器"]']],
-    ['更多操作', '从检查器菜单收藏、置顶、复制链接、移动或设置提醒。', ['[aria-label="更多笔记操作"]', '[aria-label="检查器"]']]),
-  ai: guide('inspector.ai', 'AI 写作助手',
-    ['配置模型', '点击顶部模型按钮进入设置，选择服务商并填写接口地址和密钥。', '[data-guide-target="ai-model"]'],
-    ['选择上下文', '提问时可以引用选中的文字、关联当前笔记，或取消关联后自由对话。', ['[data-guide-target="ai-context"]', '[data-guide-target="ai-prompt"]']],
-    ['使用回复', '发送问题后，可用回复下方的按钮复制、插入笔记、替换选中文字或新建笔记。', ['[data-guide-target="ai-reply-actions"]', '[data-guide-target="ai-prompt"]']])
 }
 
 export const PAGE_GUIDES = {
@@ -131,7 +116,7 @@ export const PAGE_GUIDES = {
     ['选择处理结果', '确认需要保留的正文，再执行相应的冲突解决操作。', '[data-guide-target="conflict-actions"]']),
   shortcuts: guide('shortcuts', '快捷键速查',
     ['查看应用内按键', '按编辑、窗口和工具等分类查找按键。', '[data-guide-target="local-shortcuts"]'],
-    ['自定义全局按键', '需调整系统范围的快捷方式时，在偏好设置的「快捷键」中修改。', '[data-guide-target="global-shortcuts"]']),
+    ['自定义全局按键', '在「设置 → 快捷键」修改全局按键。', '[data-guide-target="global-shortcuts"]']),
   table: guide('table', '表格编辑',
     ['编辑单元格', '直接填写表格内容，使用增删行列操作调整表格尺寸。', '[aria-label="表格结构"]'],
     ['表格格式', '根据需要调整列对齐，确认后插入或更新当前笔记的 Markdown 表格。', '[aria-label="布局设置"]']),
@@ -146,7 +131,7 @@ export const SETTINGS_GUIDES = {
     ['设备与安全', '设置本机标识。打开笔记库后可配置笔记安全密码与锁定行为。', '[aria-label="设备名称"]']),
   appearance: guide('settings.appearance', '外观设置',
     ['主题', '选择跟随系统、明暗主题或其他配色风格，预览后即时应用。', '[aria-label="界面主题"]'],
-    ['界面布局', '调整强调色、界面密度、正文宽度、行高和段落间距。', '[aria-label="界面密度"]']),
+    ['界面布局', '切换侧栏文字显示，也可以调整界面密度与正文排版。', '[aria-label="侧栏显示文字"]']),
   editor: guide('settings.editor', '编辑器设置',
     ['写作偏好', '选择默认写作、源码或阅读视图，以及字体和排版设置。', '[aria-label="默认视图"]'],
     ['输入体验', '按需设置拼写检查、自动补全符号、缩进、格式工具栏等选项。', '[aria-label="Tab 缩进"]']),
@@ -166,7 +151,12 @@ export const SETTINGS_GUIDES = {
     ['重新设置', '录制新的全局快捷键，或重置为默认设置。', '[data-guide-target="global-shortcuts"]']),
   storage: guide('settings.storage', '数据与备份',
     ['检查与备份', '查看数据库完整性，创建本地备份或恢复已有备份。', '[data-guide-section="完整性检查与备份"]'],
-    ['空间与内存', '查看附件和本地空间占用，管理冗余数据，调整内存策略。', '[data-guide-section="空间清理"]']),
+    ['空间清理', '可清理笔记库中未被引用的图片。', '[data-guide-section="空间清理"]'],
+    ['内存管理', '选择内存策略或清理缓存。需要诊断时可点击「查看内存读数」。', '[data-guide-section="内存管理"]']),
+  tools: guide('settings.tools', '工具',
+    ['工具与统计', '从这里启动截图、桌面小工具、跨笔记待办和写作统计。', '[data-guide-section="工具与统计"]'],
+    ['模板与导入', '使用笔记模板，或导入文件、文件夹和 ZIP。SQL 文件会保存为代码块。', '[data-guide-section="模板与导入"]'],
+    ['使用指南', '查看操作说明和快捷键。', '[data-guide-section="帮助"]']),
   about: guide('settings.about', '关于 MarkVault',
     ['软件信息', '查看当前版本、平台、作者与使用的技术。', '[data-guide-section="关于 MarkVault"]'],
     ['功能入口', '查看开源项目与其他功能的说明。', '[data-guide-section="其他功能"]'])
@@ -182,9 +172,9 @@ export const INSIGHTS_GUIDES = {
 }
 
 export const MANAGEMENT_GUIDES = {
-  memory: guide('management.memory', '内存与进程',
-    ['实时监控', '查看应用各进程的内存占用和运行状态。', '[data-guide-target="main-memory-summary"]'],
-    ['内存策略', '根据电脑情况调整模式，必要时手动释放缓存。', ['[aria-label="内存管理策略"]', '[aria-label="刷新内存读数"]']]),
+  memory: guide('management.memory', '内存管理',
+    ['内存策略', '选择省内存、均衡或性能优先模式。', '[aria-label="内存策略"]'],
+    ['缓存与读数', '可以手动清理缓存，或按需查看进程工作集合计。', '[data-guide-target="memory-reading"]']),
   storage: guide('management.storage', '存储与健康',
     ['查看容量', '检查数据库、图片附件、Git 仓库与同步快照的占用。', ['[aria-label="仓库存储空间分布条"]', '[data-guide-target="storage-overview"]']],
     ['维护数据', '检查完整性、备份或清理冗余附件，根据结果执行相应操作。', '[data-guide-target="storage-actions"]']),
@@ -218,7 +208,7 @@ export const WIDGET_GUIDES = {
 export const PLUGIN_CENTER_GUIDES = {
   installed: guide('plugin-center.installed', '已安装插件',
     ['查找并运行', '按名称、分类搜索插件，点击打开工具。', '[placeholder*="筛选已安装插件"]'],
-    ['排列和管理', '拖动卡片或用右键菜单调整顺序。右键还可以固定、启用或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="筛选已安装插件"]']],
+    ['排列和管理', '拖动卡片调整顺序。右键可设置快捷键、固定、启用或停用插件。', ['.mv-plugin-card[data-plugin-id]', '[placeholder*="筛选已安装插件"]']],
     ['安装与备份', '导入本地插件包，或导出已安装的扩展插件。', '[data-guide-target="local-plugin-install"]']),
   catalog: guide('plugin-center.catalog', '插件市场',
     ['查找工具', '按开发、数据、文本、效率或在线工具筛选市场内容。', '[placeholder*="搜索插件名称或功能"]'],

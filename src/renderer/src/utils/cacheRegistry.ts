@@ -7,11 +7,7 @@ export interface ManagedRendererCache {
   trim: (mode: MemoryReleaseMode) => void
 }
 
-/**
- * Zero-dependency renderer cache registry so App.tsx and MemoryMonitorCard can inspect and
- * reclaim memory from lazily loaded modules (Tiptap highlight spans, Mermaid SVGs, markdown
- * hljs/KaTeX caches, Wiki previews, remote plugin registries) WITHOUT statically importing them!
- */
+// 回收事件通过注册表清理已加载的缓存，避免提前加载编辑器和插件模块。
 const managedCaches = new Map<string, ManagedRendererCache>()
 
 export function registerMemoryCache(descriptor: ManagedRendererCache): () => void {

@@ -28,14 +28,14 @@ import {
   BellRing,
   FolderOpen,
   PenLine,
-  Keyboard
+  Keyboard,
+  Wrench
 } from 'lucide-react'
 import type {
   AiConfig,
   AiModelOption,
   AiProviderPreset,
   AppConfig,
-  AppMemoryStats,
   GitAuthType,
   GitConfig,
   HealthCheckReport,
@@ -68,7 +68,7 @@ import {
   useConfirm
 } from '../ui'
 
-export type SettingsTab = 'general' | 'appearance' | 'editor' | 'ai' | 'sync' | 'notifications' | 'shortcuts' | 'storage' | 'about'
+export type SettingsTab = 'general' | 'appearance' | 'editor' | 'ai' | 'sync' | 'notifications' | 'shortcuts' | 'storage' | 'tools' | 'about'
 
 interface SettingsModalProps {
   open: boolean
@@ -77,6 +77,20 @@ interface SettingsModalProps {
   expandSyncLogs?: boolean
   appConfig: AppConfig
   syncStatus: SyncStatus
+  toolActions: {
+    openManagement: () => void
+    capture?: () => void
+    openCaptures: () => void
+    openRecentPlugin: () => void
+    toggleWidget: () => void
+    openTasks: () => void
+    openInsights: () => void
+    openTemplates: () => void
+    importFiles: () => void
+    importFolder: () => void
+    importZip: () => void
+    openHelp: () => void
+  }
   lockStatus?: NoteLockStatus
   onOpenLockModal?: (mode: NoteLockModalMode) => void
   onRelockSession?: () => void
@@ -98,6 +112,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   expandSyncLogs = false,
   appConfig,
   syncStatus,
+  toolActions,
   lockStatus,
   onOpenLockModal,
   onRelockSession,
@@ -131,7 +146,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [logs, setLogs] = useState<SyncLog[]>([])
   const [health, setHealth] = useState<HealthCheckReport | null>(null)
   const [backups, setBackups] = useState<LocalBackupInfo[]>([])
-  const [memoryStats, setMemoryStats] = useState<AppMemoryStats | null>(null)
   const [maintaining, setMaintaining] = useState(false)
   const [deviceName, setDeviceName] = useState(appConfig.deviceName)
 
@@ -174,14 +188,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     const statsPromise = Promise.all([
       window.api.getVaultStats().catch(() => null),
       targetTab === 'sync' ? window.api.listSyncLogs().catch(() => null) : null,
-      targetTab === 'storage' ? window.api.listLocalBackups().catch(() => null) : null,
-      targetTab === 'storage' ? window.api.getMemoryStats().catch(() => null) : null
-    ]).then(([s, l, b, mem]) => {
+      targetTab === 'storage' ? window.api.listLocalBackups().catch(() => null) : null
+    ]).then(([s, l, b]) => {
       if (loadSeqRef.current !== seq) return
       if (s) setStats(s)
       if (l) setLogs(l)
       if (b) setBackups(b)
-      if (mem) setMemoryStats(mem)
     })
 
     await Promise.all([fastPromise, statsPromise])
@@ -559,7 +571,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     { id: 'notifications', label: '提醒与通知', icon: Bell },
     { id: 'shortcuts', label: '快捷键', icon: Keyboard },
     { id: 'storage', label: '数据与备份', icon: Database },
+    { id: 'tools', label: '工具', icon: Wrench },
     { id: 'about', label: '关于', icon: Info }
+  ]
+
+  const toolGroups = [
+    {
+      title: '工具与统计',
+      actions: [
+        { label: '可视化管理', run: toolActions.openManagement },
+        ...(toolActions.capture ? [
+          { label: '区域截图', run: toolActions.capture },
+          { label: '截图与贴图管理', run: toolActions.openCaptures }
+        ] : []),
+        { label: '打开上次使用的插件', run: toolActions.openRecentPlugin },
+        { label: '桌面小工具', run: toolActions.toggleWidget },
+        { label: '跨笔记待办', run: toolActions.openTasks },
+        { label: '写作热力图与统计', run: toolActions.openInsights }
+      ]
+    },
+    {
+      title: '模板与导入',
+      actions: [
+        { label: '笔记模板', run: toolActions.openTemplates },
+        { label: '导入文件', run: toolActions.importFiles },
+        { label: '导入文件夹', run: toolActions.importFolder },
+        { label: '导入 ZIP', run: toolActions.importZip }
+      ]
+    },
+    { title: '帮助', actions: [{ label: '使用指南与快捷键', run: toolActions.openHelp }] }
   ]
 
   const isAuthIssue = highlightSyncIssue && syncStatus.errorKind === 'auth'
@@ -582,7 +622,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   return (
     <Sheet
       open={open}
-      title="偏好设置"
+      title="设置"
       hideHeader
       size="xl"
       heightClass="h-[min(660px,84vh)]"
@@ -592,7 +632,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Left Apple Settings Sidebar */}
         <div className="w-12 sm:w-[200px] shrink-0 bg-sidebar border-r border-separator p-1.5 sm:p-3 flex flex-col justify-between overflow-y-auto overscroll-y-contain">
           <div className="space-y-1">
-            <div className="hidden sm:block px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">偏好设置</div>
+            <div className="hidden sm:block px-2.5 pt-1.5 pb-2.5 text-headline text-primary tracking-tight">设置</div>
             {navItems.map((item) => {
               const Icon = item.icon
               const active = tab === item.id
@@ -636,7 +676,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </h3>
             <div className="flex shrink-0 items-center gap-1">
               <PageGuide guide={SETTINGS_GUIDES[tab]} active={open && (tab !== 'shortcuts' || globalShortcuts !== undefined)} />
-              <CloseButton label="关闭偏好设置" onClick={onClose} />
+              <CloseButton label="关闭设置" onClick={onClose} />
             </div>
           </div>
 
@@ -1349,17 +1389,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     }
                   />
                 </SettingsGroup>
-
-                <SettingsGroup title="内存可视化监控与释放">
-                  <MemoryMonitorCard
-                    livePolling={open && tab === 'storage'}
-                    initialStats={memoryStats}
-                    onStatsChange={setMemoryStats}
-                    onToast={onToast}
-                  />
-                </SettingsGroup>
               </div>
             )}
+
+            {tab === 'storage' && (
+              <SettingsGroup title="内存管理">
+                <MemoryMonitorCard active={open} onToast={onToast} />
+              </SettingsGroup>
+            )}
+
+            {tab === 'tools' && toolGroups.map(({ title, actions }) => (
+              <SettingsGroup key={title} title={title}>
+                {actions.map(({ label, run }) => (
+                  <Button
+                    key={label}
+                    variant="plain"
+                    className="h-auto min-h-[42px] w-full justify-between gap-3 px-4 py-2 text-left text-body focus-visible:-outline-offset-2"
+                    onClick={() => {
+                      onClose()
+                      run()
+                    }}
+                  >
+                    <span className="text-primary">{label}</span>
+                    <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-tertiary" strokeWidth={1.75} />
+                  </Button>
+                ))}
+              </SettingsGroup>
+            ))}
 
             {/* 2.5 AI Assistant */}
             {tab === 'ai' && aiCfg && (
@@ -1757,7 +1813,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       },
                       {
                         title: '内存管理',
-                        detail: '可查看各进程的内存占用，也可以手动清理缓存。'
+                        detail: '可在「数据与备份」切换内存策略和手动清理缓存。'
                       },
                       {
                         title: '凭据与笔记锁定',

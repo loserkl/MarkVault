@@ -16,6 +16,12 @@
   border-bottom: 1px solid var(--mv-separator);
 }
 
+@container dialog-heading (max-width: 620px) {
+  .mv-plugin-header:has(.mv-json-heading-tools) :is(.mv-plugin-badge, .mv-plugin-subtitle) {
+    display: none;
+  }
+}
+
 /* Sculpted monochrome squircle icon badge */
 .mv-plugin-badge {
   display: inline-flex;
@@ -87,6 +93,23 @@
 .mv-plugin-statusbar {
   background: var(--mv-bg-window);
   border-top: 1px solid var(--mv-separator);
+}
+
+.mv-json-source-pane {
+  container: json-source / inline-size;
+}
+
+@container json-source (max-width: 440px) {
+  .mv-json-source-action-label,
+  .mv-json-source-shortcuts {
+    display: none;
+  }
+}
+
+@container json-source (max-width: 290px) {
+  .mv-json-source-pane .mv-json-source-details {
+    display: none;
+  }
 }
 
 /* Plugin Center elevated Craft cards */

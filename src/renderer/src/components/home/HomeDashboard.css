@@ -98,7 +98,8 @@
 
 .mv-home-header-right {
   display: flex;
-  flex: 1 1 340px;
+  flex: 1 1 500px;
+  flex-wrap: wrap;
   max-width: 660px;
   min-width: 0;
   align-items: center;
@@ -109,7 +110,7 @@
 /* Proportional Spotlight Search Trigger (sleek, tactile glass pill) */
 .mv-home-search-pill {
   display: flex;
-  flex: 1 1 220px;
+  flex: 1 1 180px;
   max-width: 390px;
   min-width: 180px;
   height: 36px;
@@ -139,7 +140,6 @@
   transform: scale(0.988);
 }
 
-/* Full-width Secondary Ribbon: Resume + Pinned left, Quiet Actions right */
 .mv-home-ribbon {
   display: flex;
   min-width: 0;
@@ -157,16 +157,10 @@
   gap: 6px;
 }
 
-.mv-home-ribbon-sep {
-  width: 1px;
-  height: 14px;
-  margin-inline: 2px;
-  background: var(--mv-separator-strong);
-}
-
 .mv-home-resume-chip {
   display: inline-flex;
-  max-width: 300px;
+  max-width: min(320px, 100%);
+  margin-top: 10px;
   align-items: center;
   gap: 7px;
   height: 30px;
@@ -240,7 +234,11 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  margin-left: auto;
+  margin-inline-start: auto;
+}
+
+.mv-home-utility-strip:only-child {
+  margin-inline-start: 0;
 }
 
 .mv-home-utility-pill {
@@ -779,7 +777,6 @@
   .mv-home-header-right {
     max-width: none;
     justify-content: flex-start;
-    flex-wrap: wrap;
   }
 
   .mv-home-search-pill {
@@ -787,7 +784,22 @@
   }
 
   .mv-home-utility-strip {
-    margin-left: 0;
+    margin-inline-start: 0;
+  }
+}
+
+@container home-content (max-width: 440px) {
+  .mv-home-search-pill {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+
+  .mv-home-header-right > .mv-button {
+    flex: 1 1 auto;
+  }
+
+  .mv-home-content .mv-home-plugins {
+    padding: 14px;
   }
 }
 

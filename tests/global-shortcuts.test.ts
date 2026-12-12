@@ -11,7 +11,8 @@ import {
 import { acceleratorToMacEventTapSpec } from '../src/main/core/macEventTapBridge'
 import { matchesHotkey } from '../src/renderer/src/utils/hotkeyMatch'
 import { keyboardEventToAccelerator } from '../src/renderer/src/utils/screenshotAnnotation'
-import type { GlobalShortcutId } from '../src/shared/types'
+import { pluginShortcutId } from '../src/shared/pluginShortcuts'
+import type { GlobalShortcutId, InstalledPluginRecord } from '../src/shared/types'
 
 const tempDirs: string[] = []
 function makeTempDir(prefix: string): string {
@@ -158,6 +159,70 @@ describe('GlobalShortcutManager & Cross-IME Hotkey Matching', () => {
     expect(capture?.registered).toBe(false)
     expect(capture?.error).toBeTruthy()
     expect(search?.registered).toBe(true)
+    manager.destroy()
+  })
+
+  it('registers custom plugin shortcuts, preserves them across restart, and releases them for inactive plugins', () => {
+    const dir = makeTempDir('plugins')
+    const registered = new Map<string, () => void>()
+    const triggered: GlobalShortcutId[] = []
+    const plugin: InstalledPluginRecord = {
+      manifest: {
+        id: 'web.example', kind: 'web-tool', name: '示例网站', webUrl: 'https://example.test/',
+        version: '1.0.0', author: 'Xuesong Tang', description: '', icon: 'code', category: 'developer'
+      },
+      installedAt: 1, enabled: true, pinned: false, builtin: false
+    }
+    const makeManager = () => new GlobalShortcutManager({
+      userDataDir: dir,
+      platform: 'darwin',
+      registerAccelerator: (accelerator, callback) => {
+        registered.set(accelerator, callback)
+        return true
+      },
+      unregisterAccelerator: (accelerator) => { registered.delete(accelerator) },
+      onTrigger: (id) => triggered.push(id)
+    })
+    const id = pluginShortcutId(plugin.manifest.id)
+    const accelerator = 'Control+Alt+K'
+    const manager = makeManager()
+    expect(pluginShortcutId('builtin.json-workbench')).toBe('openJsonTool')
+    expect(() => manager.updateItem(id, { accelerator, enabled: true })).toThrow()
+    manager.refreshPluginBindings([plugin])
+    expect(() => manager.updateItem(id, { accelerator: 'Alt+Shift+K', enabled: true })).toThrow(/已被/)
+    manager.updateItem(id, { accelerator, enabled: true })
+    expect(() => manager.applyPrefixPreset('Control+Alt')).toThrow(/示例网站/)
+    registered.get(accelerator)?.()
+    expect(triggered).toEqual([id])
+    manager.destroy()
+
+    const reopened = makeManager()
+    reopened.refreshPluginBindings([plugin])
+    expect(reopened.getEntry(id)).toMatchObject({ accelerator, registered: true })
+    reopened.refreshPluginBindings([{ ...plugin, enabled: false }])
+    expect(registered.has(accelerator)).toBe(false)
+    reopened.refreshPluginBindings([plugin])
+    expect(registered.has(accelerator)).toBe(true)
+    reopened.resetDefaults()
+    expect(registered.has(accelerator)).toBe(false)
+    reopened.destroy()
+  })
+
+  it('resumes shortcuts after every shortcut recorder has released its pause', () => {
+    const dir = makeTempDir('pause')
+    const manager = new GlobalShortcutManager({
+      userDataDir: dir,
+      registerAccelerator: () => true,
+      unregisterAccelerator: () => undefined,
+      onTrigger: () => undefined
+    })
+    manager.registerAll()
+    manager.setPaused(true, 1)
+    manager.setPaused(true, 2)
+    expect(manager.setPaused(false, 1).paused).toBe(true)
+    const resumed = manager.setPaused(false, 2)
+    expect(resumed.paused).toBe(false)
+    expect(resumed.items.every((item) => item.registered)).toBe(true)
     manager.destroy()
   })
 

@@ -1,8 +1,9 @@
 import { getPluginPageGuide } from '../data/pageGuides'
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw, X } from 'lucide-react'
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AlertCircle, ArrowUpRight, Check, Copy, Globe, Loader2, RotateCw } from 'lucide-react'
 import type { InstalledPluginRecord, PluginManifest } from '@shared/types'
-import { Button, IconButton, PluginSheet } from '../ui'
+import type { WebToolPageState } from '@shared/workbenchTypes'
+import { Button, IconButton, PluginSheet, StandalonePluginContext } from '../ui'
 import { PluginQuickSwitcher } from './PluginQuickSwitcher'
 
 interface WebToolPluginModalProps {
@@ -24,11 +25,11 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   onSwitchPlugin,
   onOpenPluginCenter
 }) => {
-  const [reloadKey, setReloadKey] = useState(0)
-  const [iframeLoaded, setIframeLoaded] = useState(false)
-  const [timedOut, setTimedOut] = useState(false)
-  const [bannerDismissed, setBannerDismissed] = useState(false)
+  const visible = useContext(StandalonePluginContext)?.visible ?? open
+  const [pageState, setPageState] = useState<WebToolPageState>({ status: 'loading' })
+  const [slow, setSlow] = useState(false)
   const [copiedUrl, setCopiedUrl] = useState(false)
+  const viewportRef = useRef<HTMLDivElement>(null)
   const copyTimerRef = useRef<number | null>(null)
   const lastPluginRef = useRef<PluginManifest | null>(plugin)
   if (plugin && plugin.webUrl) lastPluginRef.current = plugin
@@ -38,35 +39,63 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
     if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
   }, [])
 
-  const reload = useCallback(() => {
-    setIframeLoaded(false)
-    setTimedOut(false)
-    setBannerDismissed(false)
-    setReloadKey((k) => k + 1)
-  }, [])
+  useLayoutEffect(() => window.api.onWebToolState(setPageState), [])
+
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!open || !loadPage || !visible || !viewport) return
+    let frame = 0
+    let previousLayout = ''
+    const update = () => {
+      frame = 0
+      const { x, y, width, height } = viewport.getBoundingClientRect()
+      if (width <= 0 || height <= 0) return
+      // 原生网页区域位于 DOM 上方，打开指引和菜单时让出该区域。
+      const uncovered = !document.body.querySelector('#mv-boot-splash, [data-page-guide], .mv-portal-menu, [aria-modal="true"]')
+      const layout = `${x},${y},${width},${height},${uncovered}`
+      if (layout === previousLayout) return
+      previousLayout = layout
+      window.api.setWebToolLayout({ x, y, width, height }, uncovered)
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(update)
+    }
+    const resize = new ResizeObserver(schedule)
+    resize.observe(viewport)
+    const overlays = new MutationObserver(schedule)
+    overlays.observe(document.body, { childList: true, subtree: true })
+    window.addEventListener('resize', schedule)
+    update()
+    return () => {
+      if (frame) cancelAnimationFrame(frame)
+      resize.disconnect()
+      overlays.disconnect()
+      window.removeEventListener('resize', schedule)
+      window.api.setWebToolLayout(null, false)
+    }
+  }, [open, loadPage, visible])
 
   useEffect(() => {
-    if (!open) return
-    setReloadKey(0)
-    setIframeLoaded(false)
-    setTimedOut(false)
-    setBannerDismissed(false)
-  }, [open, plugin?.id])
-
-  useEffect(() => {
-    if (!open || !loadPage || iframeLoaded) return
-    const timer = window.setTimeout(() => {
-      setIframeLoaded(true)
-      setTimedOut(true)
-    }, 6000)
+    if (!loadPage || pageState.status !== 'loading') {
+      setSlow(false)
+      return
+    }
+    const timer = window.setTimeout(() => setSlow(true), 6000)
     return () => window.clearTimeout(timer)
-  }, [open, loadPage, iframeLoaded, reloadKey, displayPlugin?.id])
+  }, [loadPage, pageState])
 
   if (!displayPlugin || !displayPlugin.webUrl) return null
+  const address = pageState.url ?? displayPlugin.webUrl
 
+  const reload = () => {
+    setSlow(false)
+    void window.api.reloadWebTool().catch(() =>
+      setPageState({ status: 'error', message: '网页视图不可用，请重新打开插件' })
+    )
+  }
   const openExternal = () => {
     try {
-      const parsed = new URL(displayPlugin.webUrl!)
+      const parsed = new URL(address)
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
         window.open(parsed.toString(), '_blank', 'noopener,noreferrer')
       }
@@ -76,7 +105,7 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
   }
   const copyUrl = () => {
     void navigator.clipboard
-      .writeText(displayPlugin.webUrl!)
+      .writeText(address)
       .then(() => {
         setCopiedUrl(true)
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
@@ -107,15 +136,14 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
       onClose={onClose}
     >
       <div className="relative flex-1 min-h-0 flex flex-col bg-window overflow-hidden">
-        {/* Compact Browser Address Bar (eliminates duplicate ExternalLink collision in titlebar) */}
         <div data-guide-target="web-tool-navigation" className="h-9 shrink-0 px-3 border-b border-separator/70 bg-list/50 dark:bg-sidebar/40 flex items-center gap-1.5">
           <IconButton size="xs" label="重新加载网页" onClick={reload}>
             <RotateCw className="w-3.5 h-3.5" strokeWidth={1.75} />
           </IconButton>
           <div className="flex-1 min-w-0 h-6 px-2.5 rounded-md border border-separator/70 bg-window flex items-center gap-1.5 text-caption font-mono text-secondary">
             <Globe className="w-3 h-3 text-tertiary shrink-0" strokeWidth={1.75} />
-            <span className="truncate select-text" title={displayPlugin.webUrl}>
-              {displayPlugin.webUrl}
+            <span className="truncate select-text" title={address}>
+              {address}
             </span>
           </div>
           <IconButton size="xs" label="复制网址" onClick={copyUrl}>
@@ -135,43 +163,21 @@ export const WebToolPluginModal: React.FC<WebToolPluginModalProps> = ({
           </Button>
         </div>
 
-        {timedOut && !bannerDismissed && (
-          <div className="shrink-0 px-3.5 py-1.5 border-b border-warning/25 bg-warning-soft/60 flex items-center justify-between gap-2 text-caption">
-            <span className="text-secondary">
-              若页面持续空白，该站点可能限制内嵌显示，可切换至系统浏览器打开。
-            </span>
-            <div className="flex items-center gap-1 shrink-0">
-              <Button size="xs" variant="secondary" onClick={openExternal}>
-                浏览器打开
-              </Button>
-              <IconButton size="xs" label="关闭提示" onClick={() => setBannerDismissed(true)}>
-                <X className="w-3.5 h-3.5" strokeWidth={1.75} />
-              </IconButton>
-            </div>
-          </div>
-        )}
-
-        <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
-          {!iframeLoaded && (
-            <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-window text-footnote text-secondary">
+        <div ref={viewportRef} className="relative flex-1 min-h-0 overflow-hidden">
+          {pageState.status === 'loading' && (
+            <div role="status" className="absolute inset-0 flex items-center justify-center gap-2 text-footnote text-secondary">
               <Loader2 className="w-4 h-4 animate-spin text-accent" strokeWidth={2} />
-              <span>正在加载 {displayPlugin.name}…</span>
+              <span>{slow ? '网页响应较慢，可尝试重新加载或在浏览器中打开' : '正在加载 ' + displayPlugin.name + '…'}</span>
             </div>
           )}
-          {loadPage && <iframe
-            key={`${displayPlugin.id}-${reloadKey}`}
-            src={displayPlugin.webUrl}
-            title={displayPlugin.name}
-            allow="clipboard-read; clipboard-write"
-            onLoad={() => {
-              setIframeLoaded(true)
-              setTimedOut(false)
-            }}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-popups allow-modals"
-            className={`flex-1 w-full h-full border-0 bg-window ${
-              iframeLoaded ? '' : 'invisible'
-            }`}
-          />}
+          {pageState.status === 'error' && (
+            <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
+              <AlertCircle className="w-5 h-5 text-warning" strokeWidth={1.75} />
+              <p className="text-body font-medium text-primary">网页加载失败</p>
+              <p className="text-caption text-secondary">{pageState.message}</p>
+              <Button size="sm" variant="secondary" onClick={reload}>重试</Button>
+            </div>
+          )}
         </div>
       </div>
     </PluginSheet>

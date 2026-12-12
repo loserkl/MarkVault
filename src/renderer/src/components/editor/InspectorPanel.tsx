@@ -1,12 +1,9 @@
 // 检查器按页签记住滚动位置，切回后恢复阅读位置。
-import { INSPECTOR_GUIDES } from '../../data/pageGuides'
-import { PageGuide } from '../../ui/PageGuide'
-import { CloseButton, PortalMenu } from '../../ui'
-import { NoteMenuItems } from '../NoteMenu'
+import { CloseButton } from '../../ui'
 import { Checkbox } from '../../ui'
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Copy, Link2, MoreHorizontal } from 'lucide-react'
+import { Copy, Link2 } from 'lucide-react'
 import type { Folder, Note, NoteSummary, ReminderItem, Tag } from '@shared/types'
 import { formatRelativeTime, formatDateTime } from '../../utils/format'
 import { buildFolderHierarchy } from '../../utils/folders'
@@ -18,7 +15,6 @@ import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skele
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
 
 interface InspectorProps {
-  visible: boolean
   note: Note | null
   folders: Folder[]
   tags: Tag[]
@@ -30,7 +26,6 @@ interface InspectorProps {
   onOpenWikiLink: (title: string) => Promise<void>
   onCopyWikiLink?: (title: string) => void
   onChangeFolder: (folderId: string | null) => void
-  onMoveNotePicker?: (note: Note, anchor: HTMLElement) => void
   onAddTag: (id: string, name: string) => Promise<void>
   onRemoveTag: (id: string, tagId: string) => Promise<void>
   onTogglePin: (note: Note) => void
@@ -117,7 +112,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[64px] shrink-0 pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
 }
 
-function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'open' | 'headings' | 'activeHeadingIndex' | 'backlinks' | 'onJumpHeading' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onMoveNotePicker' | 'onClose' | 'ai'> & { note: Note }) {
+function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'backlinks' | 'onJumpHeading' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [loading, setLoading] = useState(true)
   const [tagName, setTagName] = useState('')
@@ -222,8 +217,6 @@ function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, 
 
 export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps) {
   const [tab, setTab] = usePref('inspectorTab')
-  const moreButton = useRef<HTMLButtonElement>(null)
-  const [showMenu, setShowMenu] = useState(false)
   const ref = useRef<HTMLElement>(null)
   const positions = useRef(new Map<string, number>())
   useEffect(() => {
@@ -231,24 +224,12 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
     return () => cancelAnimationFrame(frame)
   }, [tab])
   return (
-    <aside ref={ref} data-page-guide-surface onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
-      <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-1 border-b border-separator px-2.5 bg-chrome/60">
+    <aside ref={ref} onScrollCapture={(event) => { if (event.target instanceof HTMLElement) positions.current.set(tab, event.target.scrollTop) }} className="flex h-full w-full flex-col overflow-hidden border-l border-separator bg-window">
+      <div className="flex h-[var(--mv-tab-height)] shrink-0 items-center gap-2 border-b border-separator px-2.5 bg-chrome/60">
         <SegmentedControl size="sm" label="检查器" fullWidth value={tab} onChange={setTab} className="min-w-0 flex-1"
           options={[{ value: 'outline', label: '大纲' }, { value: 'links', label: '链接' }, { value: 'info', label: '信息' }, { value: 'ai', label: 'AI' }]} />
-        {tab !== 'ai' && <PageGuide guide={INSPECTOR_GUIDES[tab]} active={props.visible} />}
-        {props.note && !props.note.isDeleted && <IconButton ref={moreButton} size="xs" label="更多笔记操作" onClick={() => setShowMenu((value) => !value)}><MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} /></IconButton>}
         <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
       </div>
-      <PortalMenu open={showMenu && !!props.note && !props.note.isDeleted} anchorEl={moreButton.current} align="right" onClose={() => setShowMenu(false)}>
-        {props.note && <NoteMenuItems note={props.note} context={{
-          pin: () => props.onTogglePin(props.note!), favorite: () => props.onToggleFavorite(props.note!),
-          copyLink: props.onCopyWikiLink ? () => props.onCopyWikiLink!(props.note!.title) : undefined,
-          duplicate: () => void props.onDuplicate(props.note!.id),
-          saveTemplate: props.onSaveTemplate ? () => void props.onSaveTemplate!(props.note!.id) : undefined,
-          move: props.onMoveNotePicker ? () => { if (moreButton.current) props.onMoveNotePicker!(props.note!, moreButton.current) } : undefined,
-          remind: props.onOpenReminder, remove: () => void props.onDelete(props.note!.id)
-        }} />}
-      </PortalMenu>
       {tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
         headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} onJumpHeading={props.onJumpHeading} />}
       {tab === 'links' && <LinkList {...props} />}

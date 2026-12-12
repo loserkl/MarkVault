@@ -1,26 +1,20 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  Activity, House, AlertTriangle, Bell, BookmarkPlus, CalendarDays, Camera, Check, CheckSquare,
-  CircleHelp, FolderInput, FolderOpen, FolderTree, Hash,
-  LayoutDashboard, LibraryBig, NotebookPen, Pencil, PictureInPicture2, Puzzle, Settings,
-  SlidersHorizontal, Star, Tags, Trash2, Upload, Wrench, X,
-  ArrowLeftRight, PanelLeftClose, PanelLeftOpen
+  House, AlertTriangle, Bell, CalendarDays, Check, FolderOpen, FolderTree, Hash,
+  LibraryBig, NotebookPen, Pencil, Puzzle, Settings, Star, Tags, Trash2, X, ArrowLeftRight
 } from 'lucide-react'
+import type { InstalledPluginRecord, PluginUsageSnapshot } from '@shared/types'
 import { shortcut } from '../data/shortcuts'
 import { TagPill, useToast } from '../ui'
 import { PluginIcon } from './PluginIcon'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu, Tooltip } from '../ui'
-import { usePref } from '../utils/prefs'
 import type { UnifiedSidebarProps } from './UnifiedSidebar'
 
 type NavRailProps = Pick<UnifiedSidebarProps,
   'isMac' | 'tags' | 'stats' | 'selection' | 'onSelectNav' |
   'onRenameTag' | 'onDeleteTag' | 'onManageTags' | 'homeActive' | 'onOpenHome' | 'onSwitchVault' | 'onOpenVaultInOs' |
-  'onOpenHelp' |
   'dueReminderCount' | 'pendingReminderCount' | 'onOpenDailyNote' |
-  'onOpenDailyHub' | 'onOpenVisualCenter' | 'onOpenInsights' | 'onOpenTasks' | 'pinnedPlugins' |
-  'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' | 'onOpenSettings' |
-  'onOpenTemplates' | 'onImportAny' | 'onImportFolder' | 'onImportZipFolder'>
+  'onOpenDailyHub' | 'plugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onOpenSettings'>
 
 interface RailButtonProps {
   icon: React.ReactNode
@@ -30,13 +24,14 @@ interface RailButtonProps {
   count?: number
   danger?: boolean
   shortcut?: string
+  pluginId?: string
   expanded?: boolean
   onClick: () => void
   onContextMenu?: (e: React.MouseEvent<HTMLButtonElement>) => void
 }
 
 const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
-  ({ icon, label, active, current = active, count = 0, danger, shortcut, expanded, onClick, onContextMenu }, ref) => (
+  ({ icon, label, active, current = active, count = 0, danger, shortcut, pluginId, expanded, onClick, onContextMenu }, ref) => (
     <IconButton
       ref={ref}
       label={label}
@@ -46,6 +41,7 @@ const RailButton = React.forwardRef<HTMLButtonElement, RailButtonProps>(
       aria-current={current ? 'page' : undefined}
       aria-expanded={expanded}
       data-danger={Boolean(danger)}
+      data-plugin-id={pluginId}
       className="mv-rail-button"
       onClick={onClick}
       onContextMenu={onContextMenu}
@@ -60,27 +56,54 @@ RailButton.displayName = 'RailButton'
 
 export const NavRail: React.FC<NavRailProps> = React.memo(({
   isMac, tags, stats, selection, homeActive, onOpenHome, onSelectNav, onRenameTag, onDeleteTag, onManageTags,
-  onSwitchVault, onOpenVaultInOs, onOpenHelp,
+  onSwitchVault, onOpenVaultInOs,
   dueReminderCount = 0, pendingReminderCount = 0, onOpenDailyNote, onOpenDailyHub,
-  onOpenVisualCenter, onOpenInsights, onOpenTasks, pinnedPlugins = [], onOpenPluginCenter, onOpenPlugin,
-  onToggleWidget, onOpenSettings, onOpenTemplates, onImportAny, onImportFolder, onImportZipFolder
+  plugins, onOpenPluginCenter, onOpenPlugin, onOpenSettings
 }) => {
   const toast = useToast()
-  const [railLabels, setRailLabels] = usePref('railLabels')
   const [tagMenuOpen, setTagMenuOpen] = useState(false)
   const [vaultMenuOpen, setVaultMenuOpen] = useState(false)
-  const [toolboxOpen, setToolboxOpen] = useState(false)
+  const [frequentIds, setFrequentIds] = useState<readonly string[]>([])
   const [renamingTagId, setRenamingTagId] = useState<string | null>(null)
   const [renameTagText, setRenameTagText] = useState('')
   const tagBtnRef = useRef<HTMLButtonElement | null>(null)
   const vaultBtnRef = useRef<HTMLButtonElement | null>(null)
-  const toolboxBtnRef = useRef<HTMLButtonElement | null>(null)
   const railRef = useRef<HTMLElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const indicatorRef = useRef<HTMLSpanElement | null>(null)
   const activeTags = useMemo(() => tags.filter((t) => (t.noteCount ?? 0) > 0), [tags])
   const unusedTags = useMemo(() => tags.filter((t) => (t.noteCount ?? 0) === 0), [tags])
   const vaultName = stats?.vaultPath ? stats.vaultPath.split(/[\\/]/).filter(Boolean).pop() : '笔记仓库'
+
+  useEffect(() => {
+    let acceptSnapshot = true
+    const applyUsage = ({ frequentPluginIds }: PluginUsageSnapshot) => {
+      setFrequentIds((previous) => previous.length === frequentPluginIds.length &&
+        previous.every((id, index) => id === frequentPluginIds[index]) ? previous : frequentPluginIds)
+    }
+    const unsubscribe = window.api.onPluginUsageChanged((usage) => {
+      acceptSnapshot = false
+      applyUsage(usage)
+    })
+    void window.api.getPluginUsage().then((usage) => {
+      if (acceptSnapshot) applyUsage(usage)
+    }).catch(() => undefined)
+    return () => {
+      acceptSnapshot = false
+      unsubscribe()
+    }
+  }, [])
+
+  const frequentPlugins = useMemo(() => {
+    const enabled = new Map(plugins.filter((plugin) => plugin.enabled).map((plugin) => [plugin.manifest.id, plugin]))
+    const ranked: InstalledPluginRecord[] = []
+    for (const id of frequentIds) {
+      const plugin = enabled.get(id)
+      if (plugin) ranked.push(plugin)
+      enabled.delete(id)
+    }
+    return [...ranked, ...enabled.values()].slice(0, 5)
+  }, [frequentIds, plugins])
 
   useLayoutEffect(() => {
     const rail = railRef.current
@@ -197,74 +220,32 @@ export const NavRail: React.FC<NavRailProps> = React.memo(({
           {onOpenDailyHub && <RailButton icon={<Bell />} label="日程提醒" shortcut={shortcut('reminders')} count={dueReminderCount || pendingReminderCount} danger={dueReminderCount > 0} onClick={onOpenDailyHub} />}
         </div>
         <div className="mv-rail-separator" />
-        <div className="mv-rail-group" role="group" aria-label="管理与工具">
-          <span className="mv-rail-caption" aria-hidden="true">管理</span>
-          {onOpenVisualCenter && (
+        <div className="mv-rail-group" role="group" aria-label="常用插件">
+          <span className="mv-rail-caption" aria-hidden="true">插件</span>
+          <RailButton icon={<Puzzle />} label="插件中心" shortcut={shortcut('plugins')} onClick={onOpenPluginCenter} />
+          {frequentPlugins.map(({ manifest }) => (
             <RailButton
-              icon={<LayoutDashboard />}
-              label="可视化管理"
-              current={false}
-              onClick={() => onOpenVisualCenter('memory')}
-            />
-          )}
-          {onOpenPlugin && pinnedPlugins.some((p) => p.manifest.id === 'builtin.screenshot-pin') && (
-            <RailButton
-              icon={<Camera />}
-              label="立即截图"
-              shortcut={shortcut('screenshotPin')}
-              current={false}
-              onClick={() => onOpenPlugin('builtin.screenshot-pin')}
-              onContextMenu={(e) => {
-                e.preventDefault()
+              key={manifest.id}
+              pluginId={manifest.id}
+              icon={<PluginIcon icon={manifest.icon} colored={false} />}
+              label={manifest.name}
+              shortcut={manifest.id === 'builtin.screenshot-pin' ? shortcut('screenshotPin') : manifest.shortcut}
+              onClick={() => onOpenPlugin(manifest.id)}
+              onContextMenu={manifest.id === 'builtin.screenshot-pin' ? (event) => {
+                event.preventDefault()
                 onOpenPlugin('builtin.screenshot-pin:manager')
-              }}
+              } : undefined}
             />
-          )}
-          {onOpenPlugin && (
-            <RailButton
-              icon={<Wrench />}
-              label="实用工具"
-              current={false}
-              onClick={() => onOpenPlugin('__last__')}
-            />
-          )}
-          <RailButton ref={toolboxBtnRef} icon={<SlidersHorizontal />} label="辅助功能" active={toolboxOpen} current={false} expanded={toolboxOpen} onClick={() => setToolboxOpen(v => !v)} />
+          ))}
         </div>
       </div>
       <div className="mv-rail-spacer" />
       <div className="mv-rail-group mv-rail-footer">
         {(stats?.conflictCount ?? 0) > 0 && <RailButton icon={<AlertTriangle />} label="同步冲突" active={!homeActive && selection.type === 'conflicts'} count={stats?.conflictCount} danger onClick={() => onSelectNav({ type: 'conflicts' })} />}
         <RailButton icon={<Trash2 />} label="废纸篓" active={!homeActive && selection.type === 'trash'} onClick={() => onSelectNav({ type: 'trash' })} />
-        <RailButton icon={<Settings />} label="偏好设置" shortcut={shortcut('settings')} onClick={() => onOpenSettings('general', false)} />
+        <RailButton icon={<Settings />} label="设置" shortcut={shortcut('settings')} onClick={onOpenSettings} />
       </div>
       <span ref={indicatorRef} className="mv-rail-indicator" aria-hidden="true" />
-
-      <PortalMenu open={toolboxOpen} anchorEl={toolboxBtnRef.current} placement="right-start" widthClass="w-[236px]" onClose={() => setToolboxOpen(false)}>
-        <MenuSection title="辅助工具与看板" />
-        {onToggleWidget && <MenuItem icon={<PictureInPicture2 className="w-4 h-4" />} label="桌面小工具" shortcut={shortcut('widget')} onSelect={onToggleWidget} />}
-        {onOpenTasks && <MenuItem icon={<CheckSquare className="w-4 h-4" />} label="跨笔记待办汇总" onSelect={onOpenTasks} />}
-        {onOpenInsights && <MenuItem icon={<Activity className="w-4 h-4" />} label="写作热力图与统计" onSelect={onOpenInsights} />}
-        {(onOpenPlugin || onOpenPluginCenter) && <>
-          <MenuSeparator />
-          <MenuSection title="插件" />
-          {onOpenPlugin && pinnedPlugins.map(rec => <MenuItem key={rec.manifest.id} icon={<PluginIcon icon={rec.manifest.icon} className="w-3.5 h-3.5 shrink-0" />} label={rec.manifest.id === 'builtin.screenshot-pin' ? '管理截图与贴图' : rec.manifest.name} shortcut={rec.manifest.id === 'builtin.screenshot-pin' ? undefined : rec.manifest.shortcut} onSelect={() => onOpenPlugin(rec.manifest.id === 'builtin.screenshot-pin' ? 'builtin.screenshot-pin:manager' : rec.manifest.id)} />)}
-          {onOpenPluginCenter && <MenuItem icon={<Puzzle className="w-4 h-4" />} label="插件中心" shortcut={shortcut('plugins')} onSelect={onOpenPluginCenter} />}
-        </>}
-        <MenuSeparator />
-        <MenuSection title="模板与导入" />
-        <MenuItem icon={<BookmarkPlus className="w-4 h-4" />} label="笔记模板" onSelect={onOpenTemplates} />
-        <MenuItem icon={<Upload className="w-4 h-4" />} label="导入文件…" onSelect={onImportAny} />
-        <MenuItem icon={<FolderInput className="w-4 h-4" />} label="导入文件夹…" onSelect={onImportFolder} />
-        {onImportZipFolder && <MenuItem icon={<Upload className="w-4 h-4" />} label="导入 ZIP…" onSelect={onImportZipFolder} />}
-        <MenuSeparator />
-        <MenuSection title="界面与帮助" />
-        <MenuItem
-          icon={railLabels ? <PanelLeftClose className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
-          label={railLabels ? '收起左侧导航文字' : '显示左侧导航文字'}
-          onSelect={() => setRailLabels(!railLabels)}
-        />
-        {onOpenHelp && <MenuItem icon={<CircleHelp className="w-4 h-4" />} label="使用指南与快捷键" onSelect={onOpenHelp} />}
-      </PortalMenu>
 
         {/* Portal: Tag Filter Popover (cleanly separates active vs unused 0-count tags + inline rename) */}
         <PortalMenu

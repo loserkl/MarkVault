@@ -645,7 +645,7 @@ export const StandalonePluginHost: React.FC = () => {
       if (activeRecord.manifest.kind === 'web-tool') {
         return (
           <WebToolPluginModal
-            key={activeRecord.manifest.id}
+            key={activeRecord.manifest.webUrl}
             open
             plugin={activeRecord.manifest}
             loadPage={hasOpened}

@@ -3,7 +3,7 @@
  * 作者：Xuesong Tang
  */
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult } from '../shared/workbenchTypes'
+import type { ApiWorkbenchRequest, ApiWorkbenchResponse, BackgroundClipboardState, ClipboardPasteResult, ClipboardWorkbenchItem, OcrWorkbenchResponse, PluginNoteAvailability, PluginNoteInsertRequest, PluginNoteInsertResult, WebToolPageState } from '../shared/workbenchTypes'
 import type {
   AiChatMessage,
   AiConfig,
@@ -11,7 +11,6 @@ import type {
   AiFetchModelsResult,
   AiStreamEvent,
   AppConfig,
-  AppMemoryStats,
   Attachment,
   CaptureCompleteInput,
   CaptureCompleteResult,
@@ -40,8 +39,6 @@ import type {
   LocalBackupInfo,
   MemoryPolicy,
   MemoryReleaseMode,
-  MemoryReleaseResult,
-  MemoryReleaseTarget,
   Note,
   NoteLockStatus,
   NoteQueryFilter,
@@ -63,7 +60,6 @@ import type {
   ReminderCreateInput,
   ReminderItem,
   ReminderUpdatePatch,
-  RendererBlinkResourceUsage,
   ScreenshotCaptureResult,
   ScreenshotState,
   SearchResult,
@@ -120,52 +116,11 @@ export const api = {
 
   // App & Vault
   getAppConfig: (): Promise<AppConfig> => ipcRenderer.invoke('app:get-config'),
-  getMemoryStats: (): Promise<AppMemoryStats> => ipcRenderer.invoke('app:get-memory-stats'),
-  releaseMemory: (
-    mode?: MemoryReleaseMode,
-    target?: MemoryReleaseTarget
-  ): Promise<MemoryReleaseResult> => ipcRenderer.invoke('app:release-memory', mode, target),
-  setMemoryPolicy: (policy: MemoryPolicy): Promise<AppMemoryStats> =>
+  getMemoryPolicy: (): Promise<MemoryPolicy> => ipcRenderer.invoke('app:get-memory-policy'),
+  getMemoryWorkingSetBytes: (): Promise<number> => ipcRenderer.invoke('app:get-memory-working-set'),
+  clearMemoryCaches: (): Promise<void> => ipcRenderer.invoke('app:clear-memory-caches'),
+  setMemoryPolicy: (policy: MemoryPolicy): Promise<MemoryPolicy> =>
     ipcRenderer.invoke('app:set-memory-policy', policy),
-  getRendererMemoryInfo: (): RendererBlinkResourceUsage => {
-    try {
-      const usage = webFrame.getResourceUsage()
-      const imagesBytes = Math.max(0, Math.round(usage.images?.size ?? 0))
-      const scriptsBytes = Math.max(0, Math.round(usage.scripts?.size ?? 0))
-      const cssBytes = Math.max(0, Math.round(usage.cssStyleSheets?.size ?? 0))
-      const fontsBytes = Math.max(0, Math.round(usage.fonts?.size ?? 0))
-      const otherBytes = Math.max(
-        0,
-        Math.round((usage.other?.size ?? 0) + (usage.xslStyleSheets?.size ?? 0))
-      )
-      const perfMem = (
-        performance as unknown as {
-          memory?: { usedJSHeapSize?: number; totalJSHeapSize?: number }
-        }
-      )?.memory
-      return {
-        imagesBytes,
-        scriptsBytes,
-        cssBytes,
-        fontsBytes,
-        otherBytes,
-        totalBytes: imagesBytes + scriptsBytes + cssBytes + fontsBytes + otherBytes,
-        jsHeapUsedBytes:
-          typeof perfMem?.usedJSHeapSize === 'number' ? perfMem.usedJSHeapSize : undefined,
-        jsHeapTotalBytes:
-          typeof perfMem?.totalJSHeapSize === 'number' ? perfMem.totalJSHeapSize : undefined
-      }
-    } catch {
-      return {
-        imagesBytes: 0,
-        scriptsBytes: 0,
-        cssBytes: 0,
-        fontsBytes: 0,
-        otherBytes: 0,
-        totalBytes: 0
-      }
-    }
-  },
   clearRendererBlinkCache: (): boolean => {
     try {
       webFrame.clearCache()
@@ -615,6 +570,16 @@ export const api = {
   togglePluginWindowMaximize: (): Promise<boolean> =>
     ipcRenderer.invoke('plugin-window:toggle-maximize'),
   closePluginWindow: (): Promise<boolean> => ipcRenderer.invoke('plugin-window:close'),
+  notifyWorkspacePainted: (): void => ipcRenderer.send('workspace:painted'),
+  prewarmPluginWindow: (pluginId: string): void => ipcRenderer.send('plugin-window:prewarm', pluginId),
+  setWebToolLayout: (bounds: Electron.Rectangle | null, visible: boolean): void =>
+    ipcRenderer.send('web-tool:layout', bounds, visible),
+  reloadWebTool: (): Promise<void> => ipcRenderer.invoke('web-tool:reload'),
+  onWebToolState: (callback: (state: WebToolPageState) => void): (() => void) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: WebToolPageState) => callback(state)
+    ipcRenderer.on('web-tool:state', handler)
+    return () => ipcRenderer.removeListener('web-tool:state', handler)
+  },
   notifyPluginWindowReady: (pluginId: string, revealRevision: number): void =>
     ipcRenderer.send('plugin-window:ready', pluginId, revealRevision),
   notifyPluginWindowLoadError: (detail: string): void =>

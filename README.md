@@ -12,7 +12,8 @@ MarkVault 是一款 macOS 和 Windows 上的 Markdown 笔记应用。笔记和�
   - 多台电脑修改不同笔记时，按 SQLite 记录合并。两边修改同一篇笔记时，保留最新版，并为另一份内容创建 `[冲突副本]`。
   - 可在同步时导出 `.md` 到 `exports/`，便于在 Git 网页端阅读。同步令牌使用 macOS Keychain 或 Windows DPAPI 加密存储。
 - **导入与导出**
-  - 支持导入 Word、Markdown、PDF、Excel、CSV、TSV、HTML、RTF、TXT 和 JSON。导入文件夹或 ZIP 时会保留目录结构和引用的图片。Markdown 支持 YAML Frontmatter。
+  - 在首页「导入」选择单个或多个文件、文件夹，也可右键笔记目录，将资料导入指定位置。导入文件夹或 ZIP 时会保留目录结构和引用的图片。
+  - 支持 Word、Markdown、PDF、Excel、CSV、TSV、HTML、RTF、TXT、JSON 和 SQL。SQL 文件会存为带语法高亮的代码块。Markdown 支持 YAML Frontmatter。
   - 导入时会跳过目标文件夹中标题和正文都相同的笔记。同名但正文不同的文件会导入为新笔记。
   - 支持导出 Markdown、含附件的 ZIP、Word、PDF 和单文件 HTML。
 - **编辑与搜索**

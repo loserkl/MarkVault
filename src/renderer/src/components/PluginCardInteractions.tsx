@@ -1,8 +1,9 @@
 // 拖拽和右键共用相对位置操作，筛选结果只确定移动目标。
-import { useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
-import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Pin, PinOff, Power } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type DragEvent, type HTMLAttributes } from 'react'
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpRight, ArrowUpToLine, Keyboard, Pin, PinOff, Power } from 'lucide-react'
 import type { InstalledPluginRecord, PluginMove } from '@shared/types'
 import { MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../ui'
+import { isScrollingActive } from '../utils/spotlight'
 
 export interface PluginCardActions {
   onMovePlugin: (move: PluginMove) => Promise<boolean>
@@ -23,6 +24,25 @@ interface DropTarget {
 }
 
 const DRAG_TYPE = 'application/x-markvault-plugin'
+const PluginShortcutDialog = lazy(() => import('./PluginShortcutDialog'))
+
+export function usePluginPrewarm(active: boolean) {
+  const timer = useRef<number | undefined>(undefined)
+  const cancelPrewarm = useCallback(() => {
+    window.clearTimeout(timer.current)
+    timer.current = undefined
+  }, [])
+  useEffect(() => cancelPrewarm, [active, cancelPrewarm])
+  const schedulePrewarm = (id: string) => {
+    cancelPrewarm()
+    if (!active || isScrollingActive()) return
+    timer.current = window.setTimeout(() => {
+      timer.current = undefined
+      if (!isScrollingActive()) window.api.prewarmPluginWindow(id)
+    }, 150)
+  }
+  return { schedulePrewarm, cancelPrewarm }
+}
 
 function dropTargetAtPointer(id: string, event: DragEvent<HTMLElement>): DropTarget {
   const card = event.currentTarget
@@ -45,9 +65,11 @@ export function usePluginCardInteractions<T extends HTMLElement>({
   onOpenPlugin: (id: string) => void
 }) {
   const [context, setContext] = useState<CardMenu | null>(null)
+  const [shortcutPluginId, setShortcutPluginId] = useState<string | null>(null)
   const [draggedId, setDraggedId] = useState<string | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const dragSource = useRef<string | null>(null)
+  const { schedulePrewarm, cancelPrewarm } = usePluginPrewarm(active)
 
   const closeMenu = () => setContext(null)
   const clearDrag = () => {
@@ -58,6 +80,7 @@ export function usePluginCardInteractions<T extends HTMLElement>({
   useEffect(() => {
     if (active) return
     setContext(null)
+    setShortcutPluginId(null)
     dragSource.current = null
     setDraggedId(null)
     setDropTarget(null)
@@ -75,10 +98,15 @@ export function usePluginCardInteractions<T extends HTMLElement>({
       draggable: active && canDrag,
       'aria-haspopup': 'menu',
       'aria-expanded': active && context?.id === id,
+      onPointerEnter(event) {
+        if (event.pointerType === 'mouse' && !dragSource.current) schedulePrewarm(id)
+      },
+      onPointerLeave: cancelPrewarm,
       onContextMenu(event) {
         if (!active || dragSource.current) return
         event.preventDefault()
         event.stopPropagation()
+        cancelPrewarm()
         setContext({ id, anchor: event.currentTarget, point: { x: event.clientX, y: event.clientY } })
       },
       onKeyDown(event) {
@@ -89,6 +117,7 @@ export function usePluginCardInteractions<T extends HTMLElement>({
         setContext({ id, anchor })
       },
       onDragStart(event) {
+        cancelPrewarm()
         const pressedControl = document.elementFromPoint(event.clientX, event.clientY)?.closest('button, input, a')
         if (!active || !canDrag || (pressedControl && pressedControl !== event.currentTarget && event.currentTarget.contains(pressedControl))) {
           event.preventDefault()
@@ -132,6 +161,9 @@ export function usePluginCardInteractions<T extends HTMLElement>({
 
   const index = active && context ? plugins.findIndex(({ manifest }) => manifest.id === context.id) : -1
   const plugin = plugins[index]
+  const shortcutPlugin = active && shortcutPluginId
+    ? plugins.find(({ manifest, enabled }) => enabled && manifest.id === shortcutPluginId)
+    : undefined
   const after = index + 1 < plugins.length
   const select = (action: () => void) => () => {
     context?.anchor.focus({ preventScroll: true })
@@ -142,28 +174,38 @@ export function usePluginCardInteractions<T extends HTMLElement>({
     if (plugin && target) void onMovePlugin({ id: plugin.manifest.id, targetId: target.manifest.id, position })
   })
 
-  const menu = <PortalMenu open={Boolean(plugin)} anchorEl={context?.anchor} point={context?.point} onClose={closeMenu}>
-    {plugin && <>
-      <MenuSection title={plugin.manifest.name} />
-      <MenuItem icon={<ArrowUpRight size={14} />} label="打开插件" disabled={!plugin.enabled}
-        onSelect={select(() => onOpenPlugin(plugin.manifest.id))} />
-      <MenuItem icon={plugin.pinned ? <PinOff size={14} /> : <Pin size={14} />}
-        label={plugin.pinned ? '取消固定' : '固定到快捷区'} disabled={!plugin.enabled}
-        onSelect={select(() => void onTogglePinned(plugin.manifest.id, !plugin.pinned))} />
-      <MenuSeparator />
-      <MenuItem icon={<ArrowUp size={14} />} label="前移一位" disabled={index === 0}
-        onSelect={moveTo(index - 1, 'before')} />
-      <MenuItem icon={<ArrowDown size={14} />} label="后移一位" disabled={!after}
-        onSelect={moveTo(index + 1, 'after')} />
-      <MenuItem icon={<ArrowUpToLine size={14} />} label="移到首位" disabled={index === 0}
-        onSelect={moveTo(0, 'before')} />
-      <MenuItem icon={<ArrowDownToLine size={14} />} label="移到末尾" disabled={!after}
-        onSelect={moveTo(plugins.length - 1, 'after')} />
-      <MenuSeparator />
-      <MenuItem icon={<Power size={14} />} label={plugin.enabled ? '停用插件' : '启用插件'}
-        onSelect={select(() => void onToggleEnabled(plugin.manifest.id, !plugin.enabled))} />
-    </>}
-  </PortalMenu>
+  const menu = <>
+    <PortalMenu open={Boolean(plugin)} anchorEl={context?.anchor} point={context?.point} onClose={closeMenu}>
+      {plugin && <>
+        <MenuSection title={plugin.manifest.name} />
+        <MenuItem icon={<ArrowUpRight size={14} />} label="打开插件" disabled={!plugin.enabled}
+          onSelect={select(() => onOpenPlugin(plugin.manifest.id))} />
+        <MenuItem icon={<Keyboard size={14} />} label="设置快捷键" disabled={!plugin.enabled}
+          onSelect={select(() => setShortcutPluginId(plugin.manifest.id))} />
+        <MenuItem icon={plugin.pinned ? <PinOff size={14} /> : <Pin size={14} />}
+          label={plugin.pinned ? '取消固定' : '固定到快捷区'} disabled={!plugin.enabled}
+          onSelect={select(() => void onTogglePinned(plugin.manifest.id, !plugin.pinned))} />
+        <MenuSeparator />
+        <MenuItem icon={<ArrowUp size={14} />} label="前移一位" disabled={index === 0}
+          onSelect={moveTo(index - 1, 'before')} />
+        <MenuItem icon={<ArrowDown size={14} />} label="后移一位" disabled={!after}
+          onSelect={moveTo(index + 1, 'after')} />
+        <MenuItem icon={<ArrowUpToLine size={14} />} label="移到首位" disabled={index === 0}
+          onSelect={moveTo(0, 'before')} />
+        <MenuItem icon={<ArrowDownToLine size={14} />} label="移到末尾" disabled={!after}
+          onSelect={moveTo(plugins.length - 1, 'after')} />
+        <MenuSeparator />
+        <MenuItem icon={<Power size={14} />} label={plugin.enabled ? '停用插件' : '启用插件'}
+          onSelect={select(() => void onToggleEnabled(plugin.manifest.id, !plugin.enabled))} />
+      </>}
+    </PortalMenu>
+    {shortcutPlugin && (
+      <Suspense fallback={null}>
+        <PluginShortcutDialog key={shortcutPlugin.manifest.id} plugin={shortcutPlugin.manifest}
+          onClose={() => setShortcutPluginId(null)} />
+      </Suspense>
+    )}
+  </>
 
   return { cardProps, closeMenu, menu }
 }

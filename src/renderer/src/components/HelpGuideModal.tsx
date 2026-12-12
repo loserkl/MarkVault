@@ -257,9 +257,9 @@ export const HelpGuideModal: React.FC<HelpGuideModalProps> = ({
             </div>
             <ol className="list-decimal pl-5 space-y-2 text-secondary">
               <li>笔记和附件保存在本地仓库，写作时自动保存。</li>
-              <li>需要多端同步时，在「偏好设置 → 同步」填写远程仓库信息，测试连接并保存，再执行一次「立即同步」。</li>
+              <li>需要多端同步时，在「设置 → 同步」填写远程仓库信息，测试连接并保存，再执行一次「立即同步」。</li>
               <li>同步产生冲突时，在侧栏查看冲突副本并对比合并。换设备可在欢迎页从 Git 仓库恢复。</li>
-              <li>在「偏好设置 → 数据与备份」创建备份或恢复已有快照。备份整个笔记库时，也要保留仓库里的附件。</li>
+              <li>在「设置 → 数据与备份」创建备份或恢复已有快照。备份整个笔记库时，也要保留仓库里的附件。</li>
             </ol>
           </div>
         )}
@@ -274,7 +274,7 @@ function QuickStartGuide({ isMac, onSelectTab }: {
 }) {
   return (
     <div className="space-y-3">
-      <p className="text-secondary">首次打开功能页面时会显示操作指引，也可以随时点击页面上的问号重新查看。</p>
+      <p className="text-secondary">首次进入首页或写作模式时会显示简短指引。也可以点击页面问号查看操作说明。</p>
       <GuideSection icon={<Puzzle size={16} strokeWidth={1.75} />} title="从首页打开插件"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('plugins')}>浏览插件指南</Button>}>
         <p>在「插件工作台」点击卡片即可打开工具。也可搜索名称，按 <Kbd keys="Enter" isMac={isMac} /> 打开第一个结果。JSON、截图和剪贴板等工具无需先创建仓库。</p>
@@ -363,22 +363,22 @@ function OperationGuide({ isMac, onSelectTab }: {
           <li>选择本地目录创建仓库，或通过「从 Git 仓库恢复」拉取已有笔记库。</li>
           <li>按 <Kbd keys={shortcut('newNote')} isMac={isMac} /> 新建笔记，顶部切换写作、源码与阅读视图；按 <Kbd keys={shortcut('search')} isMac={isMac} /> 全局检索或调出命令。</li>
           <li>选中文字可快速排版，输入 <Kbd keys="/" isMac={isMac} /> 可插入标题、表格和待办等内容。</li>
-          <li>拖入文件或文件夹即可导入，文件夹会保留原有层级。目标文件夹里已有相同标题和正文的笔记时，导入会跳过该文件。</li>
+          <li>从首页「导入」选择文件或文件夹，也可以直接拖入。文件夹会保留层级，SQL 会存为代码块。目标文件夹里已有相同标题和正文的笔记时会跳过。</li>
         </ol>
       </GuideSection>
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <GuideSection icon={<Timer size={16} strokeWidth={1.75} />} title="桌面小工具">
-          <p>从首页或托盘打开小工具，可勾选待办、记一条闪念或开始计时。关掉窗口后，计时仍会继续。</p>
+          <p>从「设置 → 工具」或托盘打开小工具，可勾选待办、记录闪念或开始计时。关掉窗口后，计时仍会继续。</p>
         </GuideSection>
-        <GuideSection icon={<Activity size={16} strokeWidth={1.75} />} title="查看与释放内存">
-          <p>在「偏好设置 → 数据与备份」查看内存占用。命令面板和托盘也有释放内存的入口。</p>
+        <GuideSection icon={<Activity size={16} strokeWidth={1.75} />} title="内存与缓存">
+          <p>在「设置 → 数据与备份」调整内存策略。需要时点击「查看内存读数」，也可从设置、命令面板或托盘清理缓存。</p>
         </GuideSection>
       </div>
 
       <GuideSection icon={<Palette size={16} strokeWidth={1.75} />} title="设置工作区外观"
         action={<Button size="xs" variant="plain" onClick={() => onSelectTab('safety')}>查看同步与备份</Button>}>
-        <p>在「偏好设置 → 外观」切换主题并调整配色，在「通用」选择启动时进入首页或编辑器。</p>
+        <p>在「设置 → 外观」切换主题并调整配色，在「通用」选择启动时进入首页或编辑器。</p>
       </GuideSection>
       {!isMac && <p className="border-t border-separator px-1 pt-3 text-caption text-secondary">Windows 提示：导入旧版 .doc 需安装 Word 或 LibreOffice；若离线 OCR 缺少语种，可在系统「时间和语言」中添加对应语言包。</p>}
     </div>

@@ -94,7 +94,7 @@ export const MEMORY_POLICY_PROFILES: Record<MemoryPolicy, MemoryPolicyProfile> =
 
 export interface MemoryManagerDeps {
   initialPolicy?: MemoryPolicy
-  getAppMetrics: () => ProcessMetricSample[]
+  getAppMetrics: (includeProcessDetails?: boolean) => ProcessMetricSample[]
   getProcessMemoryUsage: () => NodeJS.MemoryUsage
   getSystemMemory?: () => { totalBytes: number; freeBytes: number }
   getWindowCount: () => number
@@ -198,6 +198,10 @@ function defaultRoleForProcessType(type: string): string {
   return type || '辅助进程'
 }
 
+function processWorkingSetBytes(kb: number): number {
+  return Math.max(0, Number.isFinite(kb) ? Math.round(kb * 1024) : 0)
+}
+
 export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[]): {
   totalWorkingSetBytes: number
   mainBytes: number
@@ -214,8 +218,7 @@ export function summarizeProcessMetrics(samples: readonly ProcessMetricSample[])
   const processes: AppMemoryProcessInfo[] = []
 
   for (const sample of samples) {
-    const kb = Math.max(0, Number.isFinite(sample.workingSetSizeKb) ? sample.workingSetSizeKb : 0)
-    const bytes = Math.round(kb * 1024)
+    const bytes = processWorkingSetBytes(sample.workingSetSizeKb)
     const privateBytes =
       typeof sample.privateBytesKb === 'number' && Number.isFinite(sample.privateBytesKb)
         ? Math.max(0, Math.round(sample.privateBytesKb * 1024))
@@ -285,7 +288,7 @@ export class MemoryManager {
     return MEMORY_POLICY_PROFILES[this.policy] ?? MEMORY_POLICY_PROFILES.balanced
   }
 
-  setPolicy(nextPolicy: MemoryPolicy): AppMemoryStats {
+  setPolicy(nextPolicy: MemoryPolicy): MemoryPolicy {
     const valid: MemoryPolicy =
       nextPolicy === 'eco' || nextPolicy === 'performance' ? nextPolicy : 'balanced'
     this.policy = valid
@@ -295,7 +298,7 @@ export class MemoryManager {
       // Re-arm pending background trim with new policy delay
       this.notifyWindowBackgrounded()
     }
-    return this.getStats(true)
+    return valid
   }
 
   private getSystemMemory(): { totalBytes: number; freeBytes: number } {
@@ -313,6 +316,13 @@ export class MemoryManager {
     return detectOsMemoryPressure(totalBytes, freeBytes)
   }
 
+  getWorkingSetBytes(): number {
+    const total = this.deps.getAppMetrics().reduce(
+      (bytes, sample) => bytes + processWorkingSetBytes(sample.workingSetSizeKb), 0
+    )
+    return total || this.deps.getProcessMemoryUsage().rss
+  }
+
   private pushSample(sample: AppMemorySample, force = false): void {
     const last = this.history[this.history.length - 1]
     if (!force && last && sample.at - last.at < MIN_SAMPLE_GAP_MS) {
@@ -325,7 +335,7 @@ export class MemoryManager {
   }
 
   getStats(recordForce = false): AppMemoryStats {
-    const samples = this.deps.getAppMetrics()
+    const samples = this.deps.getAppMetrics(true)
     const summary = summarizeProcessMetrics(samples)
     const mem = this.deps.getProcessMemoryUsage()
     const sys = this.getSystemMemory()
@@ -429,9 +439,10 @@ export class MemoryManager {
       const before = this.getStats(true)
       const actions: string[] = []
       const runAll = target === 'all'
+      const cleanCaches = runAll || target === 'caches'
 
       // 1. Reclaim SQLite page caches & WAL checkpoint (PASSIVE on gentle, TRUNCATE on deep)
-      if (runAll || target === 'sqlite') {
+      if (cleanCaches || target === 'sqlite') {
         try {
           const shrunkDbs = await this.deps.reclaimDatabaseMemory(mode)
           if (shrunkDbs > 0) {
@@ -461,7 +472,7 @@ export class MemoryManager {
       }
 
       // 3. Tiered renderer cache reclamation (JS LRU caches + Blink webFrame.clearCache)
-      if (runAll || target === 'renderer') {
+      if (cleanCaches || target === 'renderer') {
         try {
           this.deps.notifyRendererTrim(mode)
           actions.push(
@@ -507,7 +518,7 @@ export class MemoryManager {
       }
 
       // 5. Clear Chromium HTTP / decoded resource caches (preserve V8 code caches)
-      if (runAll || target === 'chromium') {
+      if (cleanCaches || target === 'chromium') {
         try {
           await this.deps.clearSessionCaches(mode === 'deep')
           actions.push('清理 Chromium 网络与资源缓存')
@@ -594,13 +605,13 @@ export class MemoryManager {
     const now = Date.now()
     if (now - this.lastAutoTrimAt < profile.autoTrimCooldownMs) return null
 
-    const stats = this.getStats()
-    if (stats.totalWorkingSetBytes < stats.autoTrimThresholdBytes) return null
-
     const sys = this.getSystemMemory()
     const effective = computeEffectiveThresholds(this.policy, sys.totalBytes, sys.freeBytes)
+    const totalWorkingSetBytes = this.getWorkingSetBytes()
+    if (totalWorkingSetBytes < effective.autoTrimBytes) return null
+
     const escalatedMode: MemoryReleaseMode =
-      stats.totalWorkingSetBytes >= effective.criticalBytes ? 'deep' : 'gentle'
+      totalWorkingSetBytes >= effective.criticalBytes ? 'deep' : 'gentle'
     return this.release(escalatedMode, reason, 'all')
   }
 
@@ -634,11 +645,6 @@ export class MemoryManager {
 
   start(): void {
     if (this.monitorTimer) return
-    try {
-      this.getStats(true)
-    } catch {
-      // ignore initial metric error
-    }
     this.monitorTimer = setInterval(() => {
       void this.checkPressureAndTrim('pressure').catch(() => undefined)
     }, MONITOR_INTERVAL_MS)

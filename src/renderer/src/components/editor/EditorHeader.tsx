@@ -27,13 +27,11 @@ import {
   Search,
   Maximize2,
   Minimize2,
-  Star,
   Sparkles,
   Focus,
   AlignVerticalJustifyCenter,
   BookOpen,
   MessageCircle,
-  Lock,
   LockOpen
 } from 'lucide-react'
 import type { InstalledPluginRecord, Note, PublishTheme } from '@shared/types'
@@ -176,7 +174,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         />
       </div>
 
-      <div onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
+      <div role="group" aria-label="笔记工具" onMouseDown={(e) => e.preventDefault()} className="mv-toolbar-actions">
         <div className="mv-editor-inspection-actions">
           <div className="relative shrink-0">
             <IconButton label="检查器" shortcut={shortcut('inspector')} active={showOutline} aria-expanded={showOutline} className="mv-editor-action" onClick={onToggleOutline}>
@@ -231,36 +229,13 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
             </>
           )}
         </div>
-        <span aria-hidden="true" className="mv-editor-action-divider" />
-        <PageGuide guide={EDITOR_GUIDES[viewMode]} active={workspaceVisible && !focusMode && !note.isDeleted} />
-        {!note.isDeleted && (
-          <IconButton
-            label={note.isFavorite ? '取消收藏' : '加入收藏夹'}
-            aria-pressed={note.isFavorite}
-            className={note.isFavorite ? 'text-warning hover:bg-warning-soft' : undefined}
-            onClick={onToggleFavorite}
-          >
-            <Star className={`w-4 h-4 ${note.isFavorite ? 'fill-warning text-warning' : ''}`} strokeWidth={1.75} />
-          </IconButton>
-        )}
-        {!note.isDeleted && (note.isLocked && lockSessionUnlocked && onRelockSession ? (
-          <IconButton
-            label="立即重新上锁"
-            active
-            onClick={onRelockSession}
-          >
+      </div>
+      <div role="group" aria-label="笔记操作" onMouseDown={(e) => e.preventDefault()} className="mv-editor-primary-actions">
+        {!note.isDeleted && note.isLocked && lockSessionUnlocked && onRelockSession && (
+          <IconButton label="立即重新上锁" active onClick={onRelockSession}>
             <LockOpen className="w-4 h-4" strokeWidth={1.75} />
           </IconButton>
-        ) : !note.isLocked && onToggleLock ? (
-          <IconButton
-            label="锁定笔记"
-            onClick={onToggleLock}
-          >
-            <Lock className="w-4 h-4" strokeWidth={1.75} />
-          </IconButton>
-        ) : null)}
-      </div>
-      <div onMouseDown={(e) => e.preventDefault()} className="mv-editor-primary-actions">
+        )}
         <IconButton
           ref={shareBtnRef}
           label="导出与分享"
@@ -281,6 +256,7 @@ export const EditorHeader: React.FC<EditorHeaderProps> = React.memo(({
         >
           <MoreHorizontal className="w-4 h-4" strokeWidth={1.75} />
         </IconButton>
+        <PageGuide guide={EDITOR_GUIDES[viewMode]} active={workspaceVisible && !focusMode && !note.isDeleted} />
         <ContentZoomControls label="笔记内容缩放" value={docZoom} onChange={onDocZoomChange} />
       </div>
 

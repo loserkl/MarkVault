@@ -11,6 +11,7 @@ import {
   ArrowUp,
   ArrowDown,
   Folder as FolderIcon,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Pencil,
@@ -32,7 +33,8 @@ import {
   PanelLeftClose,
   SlidersHorizontal,
   Hash,
-  Lock
+  Lock,
+  Upload
 } from 'lucide-react'
 import type {
   Folder,
@@ -70,10 +72,9 @@ const SORT_LABELS: Record<NoteSortBy, string> = {
 
 type NoteListPanelProps = Omit<UnifiedSidebarProps, 'width' | 'narrowWidth' | 'dragging' | 'onResizeStart' |
   'onSwitchVault' | 'onOpenVaultInOs' |
-  'onOpenHelp' | 'onOpenDailyNote' | 'onOpenDailyHub' | 'onOpenVisualCenter' | 'onOpenInsights' | 'onOpenTasks' |
-  'pinnedPlugins' | 'onOpenPluginCenter' | 'onOpenPlugin' | 'onToggleWidget' |
+  'onOpenDailyNote' | 'onOpenDailyHub' | 'plugins' | 'onOpenPluginCenter' | 'onOpenPlugin' |
   'onOpenSettings' | 'dueReminderCount' | 'pendingReminderCount' | 'onRenameTag' | 'onDeleteTag' |
-  'onImportAny' | 'onImportFolder' | 'onImportZipFolder' | 'onManageTags' | 'homeActive' | 'onOpenHome'>
+  'onManageTags' | 'homeActive' | 'onOpenHome'>
 
 export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
   ({
@@ -103,6 +104,8 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     onFocusEditor,
     onCreateNote,
     onOpenTemplates,
+    onImportFiles,
+    onImportFolder,
     onCreateFolder,
     onRenameFolder,
     onDeleteFolder,
@@ -1343,6 +1346,9 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             label="从模板新建…"
             onSelect={onOpenTemplates}
           />
+          <MenuSeparator />
+          <MenuItem icon={<Upload size={16} />} label="导入文件…" onSelect={onImportFiles} />
+          <MenuItem icon={<FolderInput size={16} />} label="导入文件夹…" onSelect={onImportFolder} />
         </PortalMenu>
 
         {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}
@@ -1472,6 +1478,17 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
                   setRenamingId(folderCtxMenu.folder.id)
                   setRenameText(folderCtxMenu.folder.name)
                 }}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Upload size={16} />}
+                label="导入文件到此处…"
+                onSelect={() => onImportFiles(folderCtxMenu.folder.id)}
+              />
+              <MenuItem
+                icon={<FolderInput size={16} />}
+                label="导入文件夹到此处…"
+                onSelect={() => onImportFolder(folderCtxMenu.folder.id)}
               />
               <MenuSeparator />
               <MenuItem

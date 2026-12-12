@@ -143,6 +143,51 @@ afterEach(() => {
 })
 
 describe('ZIP Folder Import: Hierarchy, Multi-Format, Round-Trip, Encoding & Security', () => {
+  it.each(['file', 'folder', 'ZIP'] as const)('imports a Windows-encoded SQL script as a code block via %s', async (route) => {
+    const db = new VaultDatabase(makeTempDir('sql-vault'), 'Test device')
+    const source = makeTempDir('sql-source')
+    const scripts = path.join(source, '脚本')
+    const nested = path.join(scripts, '迁移')
+    fs.mkdirSync(nested, { recursive: true })
+    const sql = "  -- 中文注释\n-- ``` ![保留原文](missing.png)\nSELECT '订单';"
+    const contents = Buffer.concat([
+      Buffer.from([0xff, 0xfe]), Buffer.from(sql.replace(/\n/g, '\r\n') + '\r\n', 'utf16le')
+    ])
+    const file = path.join(nested, '查询.SQL')
+    fs.writeFileSync(file, contents)
+    const archive = path.join(source, '脚本.zip')
+    if (route === 'ZIP') {
+      const zip = new JSZip()
+      zip.file('脚本/迁移/查询.SQL', contents)
+      fs.writeFileSync(archive, await zip.generateAsync({ type: 'nodebuffer' }))
+    }
+
+    try {
+      const target = db.createFolder('项目')
+      const candidates = [route === 'file' ? file : route === 'folder' ? scripts : archive]
+      const first = await importAnySupportedPaths(db, candidates, target.id)
+      expect(first).toMatchObject({ warnings: [], extractedImages: 0, skippedDuplicates: 0 })
+      expect(first.importedNotes).toHaveLength(1)
+      const [note] = first.importedNotes
+      expect(note.title).toBe('查询')
+      expect(db.getNote(note.id)?.contentMd).toBe('````sql\n' + sql + '\n````')
+      if (route === 'file') {
+        expect(note.folderId).toBe(target.id)
+      } else {
+        const folders = db.listFolders()
+        const root = folders.find((folder) => folder.name === '脚本' && folder.parentId === target.id)
+        const leaf = folders.find((folder) => folder.id === note.folderId)
+        expect(root).toBeDefined()
+        expect(leaf).toMatchObject({ name: '迁移', parentId: root!.id })
+      }
+      expect(await importAnySupportedPaths(db, candidates, target.id)).toEqual({
+        importedNotes: [], importedFolders: 0, extractedImages: 0, skippedDuplicates: 1, warnings: []
+      })
+    } finally {
+      db.close()
+    }
+  })
+
   it.each(['folder chooser', 'drag and drop'] as const)('imports all supported nested documents and skips unsupported entries via %s', async (route) => {
     const vaultDir = makeTempDir('folder-formats-vault')
     const sourceDir = path.join(makeTempDir('folder-formats-source'), '资料 汇总')

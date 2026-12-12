@@ -51,7 +51,7 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(summary.totalWorkingSetBytes).toBe(400_000 * 1024)
   })
 
-  it('records bounded history even when the memory panel polls more frequently than the sampling interval', () => {
+  it('bounds diagnostic history when snapshots are requested repeatedly', () => {
     vi.useFakeTimers()
     try {
       vi.setSystemTime(new Date('2026-01-01T00:00:00Z'))
@@ -230,12 +230,13 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     const notifyRendererTrim = vi.fn()
     const onPolicyChanged = vi.fn()
 
+    const getAppMetrics = vi.fn(() => [
+      { pid: 101, type: 'Browser', role: '主进程', workingSetSizeKb: 100_000 },
+      { pid: 102, type: 'Tab', role: '主窗口渲染', workingSetSizeKb: 180_000 }
+    ])
     const manager = new MemoryManager({
       initialPolicy: 'eco',
-      getAppMetrics: () => [
-        { pid: 101, type: 'Browser', role: '主进程', workingSetSizeKb: 100_000 },
-        { pid: 102, type: 'Tab', role: '主窗口渲染', workingSetSizeKb: 180_000 }
-      ],
+      getAppMetrics,
       getProcessMemoryUsage: () => process.memoryUsage(),
       getSystemMemory: () => ({ totalBytes: 16 * 1024 ** 3, freeBytes: 8 * 1024 ** 3 }),
       getWindowCount: () => 1,
@@ -268,9 +269,12 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(sqliteOnly.stats.subsystems.screenshots.pinBytes).toBe(1024 * 1024)
 
     // Policy switch triggers callback & updates thresholds live
-    const updatedStats = manager.setPolicy('performance')
-    expect(updatedStats.policy).toBe('performance')
+    getAppMetrics.mockClear()
+    expect(manager.setPolicy('performance')).toBe('performance')
     expect(onPolicyChanged).toHaveBeenCalledWith('performance', MEMORY_POLICY_PROFILES.performance)
+    expect(getAppMetrics).not.toHaveBeenCalled()
+    expect(manager.getWorkingSetBytes()).toBe(280_000 * 1024)
+    expect(getAppMetrics).toHaveBeenCalledExactlyOnceWith()
 
     // System sleep triggers immediate gentle trim
     const sleepRes = await manager.notifySystemSleep()
@@ -278,8 +282,10 @@ describe('MemoryManager & Active Memory Reclamation', () => {
     expect(sleepRes?.mode).toBe('gentle')
     expect(notifyRendererTrim).toHaveBeenCalledWith('gentle')
 
-    // Targeted screenshot/clipboard subsystem release invokes trimClipboardHistory
+    // Manual cache cleanup preserves screenshot and clipboard history.
+    const trimCachedScreenshots = vi.fn(() => 4096)
     const trimClipboardHistory = vi.fn(() => 2048)
+    const clearBrowserCache = vi.fn(async () => undefined)
     const clipManager = new MemoryManager({
       initialPolicy: 'eco',
       getAppMetrics: () => [{ pid: 101, type: 'Browser', workingSetSizeKb: 100_000 }],
@@ -287,12 +293,16 @@ describe('MemoryManager & Active Memory Reclamation', () => {
       getWindowCount: () => 1,
       getScreenshotMemoryStats: () => ({ historyCount: 0, historyBytes: 0, activePinCount: 0 }),
       reclaimDatabaseMemory: () => 0,
-      clearSessionCaches: async () => undefined,
+      clearSessionCaches: clearBrowserCache,
       destroyIdleAuxWindows: () => false,
-      trimScreenshotHistory: () => 0,
+      trimScreenshotHistory: trimCachedScreenshots,
       trimClipboardHistory,
       notifyRendererTrim: () => undefined
     })
+    await clipManager.release('deep', 'manual', 'caches')
+    expect(clearBrowserCache).toHaveBeenCalledWith(true)
+    expect(trimCachedScreenshots).not.toHaveBeenCalled()
+    expect(trimClipboardHistory).not.toHaveBeenCalled()
     const clipRes = await clipManager.release('deep', 'manual', 'screenshots')
     expect(trimClipboardHistory).toHaveBeenCalledWith('deep')
     expect(clipRes.actions).toContain('释放剪贴板历史未固定大图缓存')

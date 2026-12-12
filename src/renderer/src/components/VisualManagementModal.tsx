@@ -7,7 +7,6 @@ import {
   Calendar,
   CheckCircle2,
   CheckSquare,
-  Cpu,
   Database,
   FileText,
   Flame,
@@ -23,12 +22,10 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
-  Sparkles,
   Trash2,
   TrendingUp
 } from 'lucide-react'
 import type {
-  AppMemoryStats,
   Folder,
   GlobalShortcutsState,
   HealthCheckReport,
@@ -87,16 +84,6 @@ interface VisualManagementModalProps {
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
-function formatMb(bytes: number): string {
-  const mb = Math.max(0, bytes) / (1024 * 1024)
-  return mb >= 100 ? `${Math.round(mb)} MB` : `${mb.toFixed(1)} MB`
-}
-
-function formatGb(bytes: number): string {
-  const gb = Math.max(0, bytes) / (1024 * 1024 * 1024)
-  return gb >= 10 ? `${gb.toFixed(1)} GB` : `${gb.toFixed(2)} GB`
-}
-
 function heatCellClass(count: number): string {
   if (count <= 0) return 'bg-subtle border-separator/50'
   if (count === 1) return 'bg-accent/25 border-accent/20'
@@ -131,9 +118,6 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
   onToast
 }) => {
   const [tab, setTab] = useState<VisualManagementTab>(initialTab)
-
-  // Tab 1: Memory
-  const [memoryStats, setMemoryStats] = useState<AppMemoryStats | null>(null)
 
   // Tab 2: Storage & Health
   const [vaultStats, setVaultStats] = useState<VaultStats | null>(null)
@@ -395,17 +379,6 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
     }
   }
 
-  const osUsedPct =
-    memoryStats && memoryStats.osTotalBytes > 0
-      ? Math.max(
-          0,
-          Math.min(
-            100,
-            Math.round(((memoryStats.osTotalBytes - memoryStats.osFreeBytes) / memoryStats.osTotalBytes) * 100)
-          )
-        )
-      : 0
-
   const enabledPluginCount = plugins.filter((p) => p.enabled).length
   const activeShortcutCount = shortcuts?.items.filter((i) => i.enabled && i.registered).length ?? 0
   const enabledShortcutCount = shortcuts?.items.filter((i) => i.enabled).length ?? 0
@@ -437,7 +410,7 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'memory', label: '内存与进程' },
+            { value: 'memory', label: '内存管理' },
             { value: 'storage', label: '存储与健康' },
             { value: 'insights', label: '写作与待办' },
             { value: 'extensions', label: '插件与同步' }
@@ -446,90 +419,9 @@ export const VisualManagementModal: React.FC<VisualManagementModalProps> = ({
       }
     >
       <div className="flex-1 min-h-0 overflow-y-auto mv-thin-scroll bg-list/60 p-4 sm:p-5 space-y-4">
-        {/* ==================== TAB 1: MEMORY & PROCESSES ==================== */}
         {tab === 'memory' && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-              <div data-guide-target="main-memory-summary" className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-footnote text-tertiary">
-                  <span>应用工作集</span>
-                  <Cpu className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                </div>
-                <div className="text-headline font-semibold text-primary tabular-nums">
-                  {memoryStats ? formatMb(memoryStats.totalWorkingSetBytes) : '读取中…'}
-                </div>
-                <div className="text-caption text-tertiary tabular-nums">
-                  主进程 V8 堆 {memoryStats ? formatMb(memoryStats.mainHeapUsedBytes) : '—'}
-                </div>
-              </div>
-
-              <div className="mv-card p-3 space-y-1.5">
-                <div className="flex items-center justify-between text-footnote text-tertiary">
-                  <span>系统内存余量</span>
-                  <span className="tabular-nums text-caption">
-                    {memoryStats && memoryStats.osTotalBytes > 0 ? `${100 - osUsedPct}% 可用` : '—'}
-                  </span>
-                </div>
-                <div className="text-headline font-semibold text-primary tabular-nums">
-                  {memoryStats && memoryStats.osTotalBytes > 0
-                    ? formatGb(memoryStats.osFreeBytes)
-                    : '—'}
-                </div>
-                <div className="h-1.5 w-full rounded-full bg-subtle overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-[width] duration-[var(--mv-dur-base)] ${
-                      memoryStats?.osPressure === 'critical'
-                        ? 'bg-danger'
-                        : memoryStats?.osPressure === 'low'
-                          ? 'bg-warning'
-                          : 'bg-success'
-                    }`}
-                    style={{ width: `${osUsedPct}%` }}
-                  />
-                </div>
-              </div>
-
-              <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-footnote text-tertiary">
-                  <span>活跃进程与窗口</span>
-                  <Sparkles className="w-3.5 h-3.5 text-success" strokeWidth={1.75} />
-                </div>
-                <div className="text-headline font-semibold text-primary tabular-nums">
-                  {memoryStats ? `${memoryStats.processCount} / ${memoryStats.windowCount}` : '—'}
-                </div>
-                <div className="text-caption text-tertiary tabular-nums">
-                  {memoryStats
-                    ? `${memoryStats.activePinCount} 贴图 · ${memoryStats.screenshotHistoryCount} 截图缓存`
-                    : '进程 / 窗口'}
-                </div>
-              </div>
-
-              <div className="mv-card p-3 space-y-1">
-                <div className="flex items-center justify-between text-footnote text-tertiary">
-                  <span>自动优化策略</span>
-                  <ShieldCheck className="w-3.5 h-3.5 text-accent" strokeWidth={1.75} />
-                </div>
-                <div className="text-headline font-semibold text-primary">
-                  {memoryStats?.policy === 'eco'
-                    ? '省内存'
-                    : memoryStats?.policy === 'performance'
-                      ? '性能优先'
-                      : '均衡模式'}
-                </div>
-                <div className="text-caption text-tertiary tabular-nums">
-                  累计自动回收 {memoryStats?.autoTrimCount ?? 0} 次
-                </div>
-              </div>
-            </div>
-
-            <div className="mv-card overflow-hidden">
-              <MemoryMonitorCard
-                livePolling={open && tab === 'memory'}
-                initialStats={memoryStats}
-                onStatsChange={setMemoryStats}
-                onToast={onToast}
-              />
-            </div>
+          <div className="mv-card overflow-hidden">
+            <MemoryMonitorCard active={open} onToast={onToast} />
           </div>
         )}
 

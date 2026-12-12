@@ -939,8 +939,11 @@ export function parseYamlFrontmatter(rawMd: string): ParsedFrontmatter {
   return result
 }
 
-function readTextFileSmart(filePath: string): string {
-  const buf = fs.readFileSync(filePath)
+async function readTextFileSmart(filePath: string): Promise<string> {
+  const buf = await fs.promises.readFile(filePath)
+  // SQL Server 等工具可将脚本导出为带 BOM 的 UTF-16 文本。
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf)
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder('utf-16be').decode(buf)
   try {
     return new TextDecoder('utf-8', { fatal: true }).decode(buf)
   } catch {
@@ -1001,7 +1004,7 @@ function importDataUriImage(db: VaultDatabase, dataUri: string, baseName = 'embe
   return db.saveAttachmentBuffer(buf, `${sanitizeFileName(baseName, 'embedded')}.${ext}`, mime)
 }
 
-async function importSingleMarkdownFile(
+async function importSingleTextFile(
   db: VaultDatabase,
   filePath: string,
   targetFolderId: string | null,
@@ -1010,9 +1013,19 @@ async function importSingleMarkdownFile(
   sourceRoot = path.dirname(filePath),
   isFolderOrZipScope = path.resolve(sourceRoot) !== path.resolve(path.dirname(filePath))
 ): Promise<{ note: Note | null; extractedImages: number }> {
-  const raw = readTextFileSmart(filePath)
+  const raw = await readTextFileSmart(filePath)
+  const extension = path.extname(filePath)
+  const fileBaseName = path.basename(filePath, extension)
+  if (extension.toLowerCase() === '.sql') {
+    const note = db.createImportedNote({
+      folderId: targetFolderId,
+      title: fileBaseName,
+      contentMd: formatFencedCode('sql', raw).trim()
+    })
+    return { note, extractedImages: 0 }
+  }
+
   const parsed = parseYamlFrontmatter(raw)
-  const fileBaseName = path.basename(filePath, path.extname(filePath))
   const title = parsed.title || fileBaseName || '无标题笔记'
   const sourceDir = path.dirname(filePath)
 
@@ -1212,7 +1225,7 @@ async function downloadImportedImage(db: VaultDatabase, url: string) {
 }
 
 /**
- * Import one or more Markdown files into the Vault.
+ * Import Markdown, plain text, JSON or SQL files as notes.
  */
 export async function importMarkdownFiles(
   db: VaultDatabase,
@@ -1232,7 +1245,7 @@ export async function importMarkdownFiles(
     const fileName = path.basename(filePath)
     options.onProgress?.({
       phase: 'importing',
-      label: '正在导入 Markdown 笔记…',
+      label: '正在导入文本文件…',
       currentItem: fileName,
       percent: total > 0 ? Math.round((i / total) * 100) : 0,
       completed: i,
@@ -1243,7 +1256,7 @@ export async function importMarkdownFiles(
       warningsCount: warnings.length
     })
     try {
-      const res = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings)
+      const res = await importSingleTextFile(db, filePath, targetFolderId, options, warnings)
       if (res.note) importedNotes.push(res.note)
       else skippedDuplicates++
       extractedImages += res.extractedImages
@@ -1254,7 +1267,7 @@ export async function importMarkdownFiles(
     }
     options.onProgress?.({
       phase: 'importing',
-      label: '正在导入 Markdown 笔记…',
+      label: '正在导入文本文件…',
       currentItem: fileName,
       percent: total > 0 ? Math.round(((i + 1) / total) * 100) : 100,
       completed: i + 1,
@@ -2227,7 +2240,7 @@ export async function importHtmlFiles(
       warningsCount: warnings.length
     })
     try {
-      const rawHtml = readTextFileSmart(filePath)
+      const rawHtml = await readTextFileSmart(filePath)
       const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(rawHtml)
       const fileBase = path.basename(filePath, path.extname(filePath))
       const title = (titleMatch ? titleMatch[1].trim() : '') || fileBase || '导入网页'
@@ -2413,11 +2426,10 @@ const MAX_ZIP_TOTAL_UNCOMPRESSED_BYTES = 300 * 1024 * 1024 // 300 MB total extra
 const MAX_ZIP_ENTRIES = 10_000
 const WINDOWS_RESERVED_NAME_RE = /^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i
 
+const TEXT_IMPORT_EXTS = new Set(['.md', '.markdown', '.txt', '.json', '.sql'])
+
 const IMPORTABLE_FOLDER_DOC_EXTS = new Set([
-  '.md',
-  '.markdown',
-  '.txt',
-  '.json',
+  ...TEXT_IMPORT_EXTS,
   '.docx',
   '.doc',
   '.xlsx',
@@ -2477,10 +2489,11 @@ async function importFolderDocument(
     case '.md':
     case '.markdown':
     case '.txt':
-    case '.json': {
+    case '.json':
+    case '.sql': {
       const warnings: string[] = []
       try {
-        const result = await importSingleMarkdownFile(db, filePath, targetFolderId, options, warnings, sourceRoot, true)
+        const result = await importSingleTextFile(db, filePath, targetFolderId, options, warnings, sourceRoot, true)
         return {
           importedNotes: result.note ? [result.note] : [],
           importedFolders: 0,
@@ -3064,7 +3077,8 @@ export async function importAnySupportedPaths(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: string | null = null,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  options: { localizeRemoteImages?: boolean } = {}
 ): Promise<ImportResult> {
   onProgress?.({
     phase: 'preparing',
@@ -3083,7 +3097,7 @@ export async function importAnySupportedPaths(
   const pdfFiles: string[] = []
   const htmlFiles: string[] = []
   const rtfFiles: string[] = []
-  const mdFiles: string[] = []
+  const textFiles: string[] = []
   const zipFiles: string[] = []
   const dirs: string[] = []
   const warnings: string[] = []
@@ -3104,8 +3118,7 @@ export async function importAnySupportedPaths(
     else if (ext === '.pdf') pdfFiles.push(fp)
     else if (ext === '.html' || ext === '.htm') htmlFiles.push(fp)
     else if (ext === '.rtf') rtfFiles.push(fp)
-    else if (ext === '.md' || ext === '.markdown' || ext === '.txt' || ext === '.json')
-      mdFiles.push(fp)
+    else if (TEXT_IMPORT_EXTS.has(ext)) textFiles.push(fp)
     else if (ext === '.zip') zipFiles.push(fp)
     else warnings.push(`暂不支持该文件格式: ${path.basename(fp)}`)
   }
@@ -3158,22 +3171,22 @@ export async function importAnySupportedPaths(
       run: (cb) => importRtfFiles(db, rtfFiles, targetFolderId, cb)
     })
   }
-  if (mdFiles.length > 0) {
+  if (textFiles.length > 0) {
     steps.push({
-      weight: mdFiles.length,
-      run: (cb) => importMarkdownFiles(db, mdFiles, targetFolderId, { onProgress: cb })
+      weight: textFiles.length,
+      run: (cb) => importMarkdownFiles(db, textFiles, targetFolderId, { ...options, onProgress: cb })
     })
   }
   if (zipFiles.length > 0) {
     steps.push({
       weight: zipFiles.length * 5,
-      run: (cb) => importZipFolders(db, zipFiles, targetFolderId, { onProgress: cb })
+      run: (cb) => importZipFolders(db, zipFiles, targetFolderId, { ...options, onProgress: cb })
     })
   }
   for (const d of dirs) {
     steps.push({
       weight: 5,
-      run: (cb) => importMarkdownFolder(db, d, targetFolderId, { onProgress: cb })
+      run: (cb) => importMarkdownFolder(db, d, targetFolderId, { ...options, onProgress: cb })
     })
   }
 
