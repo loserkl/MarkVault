@@ -62,10 +62,10 @@ export const LIBRARY_GUIDES = {
     ['笔记操作', '右键笔记可复制文件、置顶、收藏、移动或删除。可多选进行批量整理。', ['[data-note-id]', '.mv-library-list']]),
   tree: guide('library.tree', '文件目录',
     ['目录管理', '展开文件夹查看笔记，右键文件夹可新建、重命名或导入。', ['[aria-label="新建文件夹"]', '.mv-library-title']],
-    ['移动与导入', '拖动笔记到其他文件夹，或将外部资料拖入目标目录。', ['[aria-label="新建笔记"]', '.mv-library-list']],
+    ['移动与导入', '拖动笔记到其他文件夹，或将外部资料拖入目标目录。', '.mv-library-list'],
     ['批量整理', '多选笔记后批量移动、加标签或删除。', ['[data-note-id]', '.mv-library-list']]),
   folder: guide('library.folder', '文件夹',
-    ['查看与新建', '当前列表显示该文件夹内的笔记。按顶部新建按钮添加笔记。', '[aria-label="新建笔记"]'],
+    ['查看与新建', '当前列表显示该文件夹内的笔记，可使用快捷键新建笔记。', '.mv-library-title'],
     ['移动资料', '右键笔记选择目标文件夹，也可以拖动笔记或拖入外部文件。', ['[data-note-id]', '.mv-library-list']]),
   tag: guide('library.tag', '标签',
     ['按标签查找', '点击标签筛选关联的笔记，在笔记信息区可添加或移除标签。', '.mv-library-title'],
@@ -161,7 +161,7 @@ export const SETTINGS_GUIDES = {
     ['使用指南', '查看操作说明和快捷键。', '[data-guide-section="帮助"]']),
   about: guide('settings.about', '关于与隐私',
     ['软件信息', '查看当前版本、平台、作者与当前仓库路径。', '[data-guide-section="关于 MarkVault"]'],
-    ['一键更新', '检查签名热更新、一键重启生效或随时回退至内置版本。', '[data-guide-section="软件更新"]'],
+    ['手动更新', '默认关闭更新；填入作者提供的 HTTP(S) 链接后即可检查并一键热更新。', '[data-guide-section="软件更新"]'],
     ['隐私与断网', '开启严格离线模式拦截一切外网请求，或实时核验本次会话的外网审计日志。', '[data-guide-section="隐私与网络透明"]'])
 }
 

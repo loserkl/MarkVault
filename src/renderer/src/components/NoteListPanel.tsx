@@ -3,7 +3,6 @@ import { NoteMenuItems } from './NoteMenu'
 import { ViewStateCache } from '../utils/noteViewState'
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  SquarePen,
   ChevronRight,
   Search,
   ArrowUp,
@@ -20,7 +19,6 @@ import {
   Star,
   AlertTriangle,
   RotateCcw,
-  Sparkles,
   FileText,
   MoreHorizontal,
   Plus,
@@ -161,7 +159,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
     const clearDrag = useCallback(() => { if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current); dragExpandTimer.current = null; dragFolder.current = null; setDragOverFolderId(null); setDragOverRoot(false) }, [])
     useEffect(() => { window.addEventListener('dragend', clearDrag); return () => { window.removeEventListener('dragend', clearDrag); if (dragExpandTimer.current !== null) window.clearTimeout(dragExpandTimer.current) } }, [clearDrag])
 
-    const [composeMenuOpen, setComposeMenuOpen] = useState(false)
     const [sortMenuOpen, setSortMenuOpen] = useState(false)
     const [ctxMenu, setCtxMenu] = useState<{ note: NoteSummary; x: number; y: number } | null>(null)
     const [folderCtxMenu, setFolderCtxMenu] = useState<{
@@ -170,7 +167,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
       y: number
     } | null>(null)
 
-    const composeBtnRef = useRef<HTMLButtonElement | null>(null)
     const sortBtnRef = useRef<HTMLButtonElement | null>(null)
     const filterInputRef = useRef<HTMLInputElement | null>(null)
     const filterEnterGuardRef = useRef(new SearchEnterGuard<void>())
@@ -978,9 +974,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
               <IconButton ref={sortBtnRef} label="筛选与排序" className="titlebar-no-drag" active={sortMenuOpen} onClick={() => setSortMenuOpen((v) => !v)}>
                 <SlidersHorizontal className="w-4 h-4" strokeWidth={1.75} />
               </IconButton>
-              <IconButton primary shortcut={shortcut('newNote')} ref={composeBtnRef} label="新建笔记（右键从模板新建）" className="titlebar-no-drag ml-0.5" onClick={() => onCreateNote()} onContextMenu={(e) => { e.preventDefault(); setComposeMenuOpen((v) => !v) }}>
-                <Plus strokeWidth={2} />
-              </IconButton>
             </div>
             <div className="mv-list-search-wrap">
               <div className="mv-sidebar-search relative flex-1 min-w-0 rounded-md">
@@ -1354,35 +1347,6 @@ export const NoteListPanel: React.FC<NoteListPanelProps> = React.memo(
             <Button type="submit" variant="primary" size="sm" disabled={!batchTag.trim()}>添加标签</Button>
           </form>
         </Popover>
-
-        {/* Portal: Compose / Folder / Template / Import Menu */}
-        <PortalMenu
-          open={composeMenuOpen}
-          anchorEl={composeBtnRef.current}
-          align="right"
-          widthClass="w-56"
-          onClose={() => setComposeMenuOpen(false)}
-        >
-          <MenuItem
-            icon={<SquarePen className="w-4 h-4" strokeWidth={1.75} />}
-            label="新建笔记"
-            shortcut="Mod+N"
-            onSelect={() => onCreateNote()}
-          />
-          <MenuItem
-            icon={<FolderPlus className="w-4 h-4" strokeWidth={1.75} />}
-            label="新建文件夹"
-            onSelect={beginCreateFolder}
-          />
-          <MenuItem
-            icon={<Sparkles className="w-4 h-4" strokeWidth={1.75} />}
-            label="从模板新建"
-            onSelect={onOpenTemplates}
-          />
-          <MenuSeparator />
-          <MenuItem icon={<Upload size={16} />} label="导入文件" onSelect={onImportFiles} />
-          <MenuItem icon={<FolderInput size={16} />} label="导入文件夹" onSelect={onImportFolder} />
-        </PortalMenu>
 
         {/* Portal: Sort Menu (supports Asc/Desc toggling on re-click) */}
         <PortalMenu

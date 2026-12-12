@@ -12,7 +12,6 @@ export type SettingsTab =
 
 export type SettingsExpandKey =
   | 'advancedSync'
-  | 'customFeed'
   | 'moreLightThemes'
   | 'moreDarkThemes'
   | 'techDetails'
@@ -318,10 +317,9 @@ export const SETTINGS_SEARCH_INDEX: SettingsSearchItem[] = [
     tab: 'about',
     tabLabel: '关于与隐私',
     sectionTitle: '软件更新',
-    label: '检查更新、一键热更新、版本回退与更新源',
-    aliases: ['更新', '热更新', '版本', '升级', '回退', '更新源', 'gitee'],
-    expandKey: 'customFeed',
-    controlSelector: '[data-guide-target="check-updates-btn"]'
+    label: '作者更新链接、热更新与版本回退',
+    aliases: ['更新', '热更新', '版本', '升级', '回退', '更新源', '更新链接', 'http'],
+    controlSelector: '[data-guide-target="update-feed-input"]'
   },
   {
     id: 'about-privacy',

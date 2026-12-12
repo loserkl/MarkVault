@@ -262,12 +262,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [aiTestResult, setAiTestResult] = useState<{ ok: boolean; msg: string } | null>(null)
   const [updateStatus, setUpdateStatus] = useState<AppUpdateStatus | null>(null)
   const [updatePrefs, setUpdatePrefs] = useState<UpdatePreferences>({
-    autoCheckEnabled: true,
+    autoCheckEnabled: false,
     customFeedUrl: ''
   })
   const [customFeedInput, setCustomFeedInput] = useState('')
   const [savingFeedUrl, setSavingFeedUrl] = useState(false)
-  const [showCustomFeed, setShowCustomFeed] = useState(false)
   const [networkAudit, setNetworkAudit] = useState<NetworkAuditSnapshot | null>(null)
   const [togglingOffline, setTogglingOffline] = useState(false)
 
@@ -473,13 +472,17 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setAiTestResult(null)
     setAiModels([])
     setAiModelsNote(null)
+  }, [open, initialTab, expandSyncLogs])
+
+  useLayoutEffect(() => {
+    if (!open) return
     if ((EXTRA_LIGHT_THEME_MODES as readonly string[]).includes(appConfig.theme)) {
       setMoreLightOpen(true)
     }
     if ((EXTRA_DARK_THEME_MODES as readonly string[]).includes(appConfig.theme)) {
       setMoreDarkOpen(true)
     }
-  }, [open, initialTab, expandSyncLogs, appConfig.theme])
+  }, [open, appConfig.theme])
 
   useEffect(() => {
     if (!open) {
@@ -635,7 +638,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }) => {
       setTab(target.tab)
       if (target.expandKey === 'advancedSync') setAdvancedOpen(true)
-      if (target.expandKey === 'customFeed') setShowCustomFeed(true)
       if (target.expandKey === 'moreLightThemes') setMoreLightOpen(true)
       if (target.expandKey === 'moreDarkThemes') setMoreDarkOpen(true)
       if (target.expandKey === 'techDetails') setTechDetailsOpen(true)
@@ -752,6 +754,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }
 
   const handleCheckUpdates = async () => {
+    if (!updatePrefs.customFeedUrl.trim()) {
+      onToast('默认关闭更新，请先填入作者提供的 HTTP(S) 更新链接', 'info')
+      return
+    }
     try {
       const res = await window.api.checkForUpdates()
       setUpdateStatus(res)
@@ -818,13 +824,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   }
 
-  const handleSaveCustomFeed = async (nextUrl: string) => {
+  const handleSaveCustomFeed = async (nextUrl: string, checkAfterSave = false) => {
+    const trimmed = nextUrl.trim()
     setSavingFeedUrl(true)
     try {
-      const saved = await window.api.setUpdatePrefs({ customFeedUrl: nextUrl.trim() })
+      const saved = await window.api.setUpdatePrefs({
+        customFeedUrl: trimmed,
+        ...(trimmed ? {} : { autoCheckEnabled: false })
+      })
       setUpdatePrefs(saved)
       setCustomFeedInput(saved.customFeedUrl)
-      onToast(saved.customFeedUrl ? '已保存自定义更新源' : '已恢复默认 Gitee 更新源', 'success')
+      if (!saved.customFeedUrl) {
+        const latestStatus = await window.api.getUpdateStatus().catch(() => null)
+        if (latestStatus) setUpdateStatus(latestStatus)
+        onToast('已清除更新链接并关闭更新', 'success')
+        return
+      }
+      if (checkAfterSave) {
+        const res = await window.api.checkForUpdates()
+        setUpdateStatus(res)
+        if (res.phase === 'up-to-date') {
+          onToast(`已保存更新链接，当前已是最新版本 v${res.currentVersion}`, 'success')
+        } else if (res.phase === 'available-hot' && res.latestVersion) {
+          onToast(`发现新版本 v${res.latestVersion}，可一键热更新`, 'info')
+        } else if (res.phase === 'available-full' && res.latestVersion) {
+          onToast(`发现新版本 v${res.latestVersion}（需下载新版安装包）`, 'info')
+        } else if (res.phase === 'error' && res.error) {
+          onToast(`检查更新失败：${res.error}`, 'error')
+        }
+      } else {
+        onToast('已保存作者更新链接', 'success')
+      }
     } catch (err) {
       onToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, 'error')
     } finally {
@@ -1370,7 +1400,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
         {/* Right Panel with Shared Header (Title/Category + Shared Search + Actions) */}
         <div className="flex-1 min-h-0 min-w-0 flex flex-col bg-window">
-          <div className="min-h-[52px] shrink-0 px-3.5 sm:px-5 py-2 border-b border-separator bg-chrome flex items-center justify-between gap-2.5">
+          <div className="relative z-10 min-h-[52px] shrink-0 px-3.5 sm:px-5 py-2 border-b border-separator bg-chrome flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2 min-w-0 shrink-0">
               {isNarrow ? (
                 <div className="w-32 sm:w-36">
@@ -2967,27 +2997,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <SettingsGroup title="软件更新">
                     <SettingsRow
-                      label="检查更新"
+                      label="更新状态"
                       description={
-                        updateStatus?.phase === 'checking'
-                          ? '正在连接更新服务器检查新版本…'
-                          : updateStatus?.phase === 'downloading'
-                            ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
-                            : updateStatus?.phase === 'verifying'
-                              ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
-                              : updateStatus?.phase === 'installing'
-                                ? '正在原子解压并安装新版本…'
-                                : updateStatus?.phase === 'ready-to-restart'
-                                  ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
-                                  : updateStatus?.phase === 'available-hot'
-                                    ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 秒级热更新`
-                                    : updateStatus?.phase === 'available-full'
-                                      ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
-                                      : updateStatus?.phase === 'up-to-date'
-                                        ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
-                                        : updateStatus?.phase === 'error'
-                                          ? '检查或下载更新失败'
-                                          : '支持约 4 MB 签名热更新，无需重复下载完整安装包'
+                        !updatePrefs.customFeedUrl && updateStatus?.phase !== 'ready-to-restart'
+                          ? '默认关闭更新，不会主动联网检查；需填入作者主动提供的 HTTP(S) 链接后才能更新'
+                          : updateStatus?.phase === 'checking'
+                            ? '正在连接作者更新链接检查新版本…'
+                            : updateStatus?.phase === 'downloading'
+                              ? `正在下载热更新包 (${updateStatus.downloadPercent ?? 0}%)…`
+                              : updateStatus?.phase === 'verifying'
+                                ? '正在校验 Ed25519 数字签名与 SHA-256 哈希…'
+                                : updateStatus?.phase === 'installing'
+                                  ? '正在原子解压并安装新版本…'
+                                  : updateStatus?.phase === 'ready-to-restart'
+                                    ? `新版本 v${updateStatus.latestVersion || ''} 已安装就绪，重启后生效`
+                                    : updateStatus?.phase === 'available-hot'
+                                      ? `发现新版本 v${updateStatus.latestVersion || ''}，支持约 ${formatBytes(updateStatus.bundleSizeBytes || 0)} 签名热更新`
+                                      : updateStatus?.phase === 'available-full'
+                                        ? `发现新版本 v${updateStatus.latestVersion || ''}（需下载新版安装包）`
+                                        : updateStatus?.phase === 'up-to-date'
+                                          ? `已是最新版本${updateStatus.lastCheckedAt ? ` · 上次检查 ${formatDateTime(updateStatus.lastCheckedAt)}` : ''}`
+                                          : updateStatus?.phase === 'error'
+                                            ? '检查或下载更新失败'
+                                            : '已配置作者更新链接，可点击手动检查更新'
                       }
                       control={
                         updateStatus?.phase === 'ready-to-restart' ? (
@@ -2999,7 +3031,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           >
                             立即重启生效
                           </Button>
-                        ) : (
+                        ) : updatePrefs.customFeedUrl ? (
                           <Button
                             variant="secondary"
                             size="sm"
@@ -3018,6 +3050,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                                     ? '安装中…'
                                     : '检查更新'}
                           </Button>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-caption font-medium bg-subtle text-tertiary select-none">
+                            已关闭
+                          </span>
                         )
                       }
                     />
@@ -3051,14 +3087,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           >
                             一键更新并重启
                           </Button>
-                          <Button
-                            variant="plain"
-                            size="sm"
-                            icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                            onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
-                          >
-                            查看发布页
-                          </Button>
+                          {updateStatus.releasePageUrl && (
+                            <Button
+                              variant="plain"
+                              size="sm"
+                              icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                              onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
+                            >
+                              查看发布页
+                            </Button>
+                          )}
                         </div>
                       </div>
                     )}
@@ -3115,52 +3153,92 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           发现大版本更新 v{updateStatus.latestVersion}
                         </div>
                         <p className="text-footnote text-secondary leading-relaxed">
-                          此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请下载新版安装包直接覆盖安装，笔记数据将自动保留。
+                          此版本包含底层运行环境（Electron / SQLite 原生模块）升级，无法热更新，请使用新版安装包直接覆盖安装，笔记数据将自动保留。
                         </p>
                         {updateStatus.releaseNotes && (
                           <div className="text-footnote text-secondary whitespace-pre-wrap leading-relaxed bg-window/80 border border-separator rounded-lg px-3 py-2 max-h-36 overflow-y-auto mv-thin-scroll select-text">
                             {updateStatus.releaseNotes}
                           </div>
                         )}
-                        <Button
-                          variant="primary"
-                          size="sm"
-                          icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void window.api.openUpdateDownload()}
-                        >
-                          前往下载新版安装包
-                        </Button>
+                        {(updateStatus.fullDownloadUrl || updateStatus.releasePageUrl) && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                            onClick={() => void window.api.openUpdateDownload()}
+                          >
+                            前往下载新版安装包
+                          </Button>
+                        )}
                       </div>
                     )}
 
-                    {updateStatus?.phase === 'error' && updateStatus.error && (
+                    {updateStatus?.phase === 'error' && updateStatus.error && updatePrefs.customFeedUrl && (
                       <div className="px-4 py-3 bg-danger/10 flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2 text-footnote text-danger min-w-0 flex-1">
                           <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.75} />
                           <span className="break-all">{updateStatus.error}</span>
                         </div>
-                        <Button
-                          variant="plain"
-                          size="sm"
-                          icon={<ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />}
-                          onClick={() => void window.api.openUpdateDownload(updateStatus.releasePageUrl)}
-                        >
-                          打开发布页
-                        </Button>
                       </div>
                     )}
 
-                    <SettingsRow
-                      label="启动时自动检查更新"
-                      description="联网启动后在后台静默检查新版本，发现可用更新时轻提示"
-                      control={
-                        <Switch
-                          checked={updatePrefs.autoCheckEnabled}
-                          onChange={(checked) => void handleToggleAutoCheck(checked)}
-                          ariaLabel="启动时自动检查更新"
-                        />
-                      }
-                    />
+                    <div className="px-4 py-3 space-y-2.5">
+                      <div className="space-y-0.5">
+                        <div className="text-body font-medium text-primary">作者更新链接（HTTP / HTTPS）</div>
+                        <div className="text-footnote text-tertiary">
+                          {updatePrefs.customFeedUrl
+                            ? '仅在手动检查或你主动开启自动检查时访问此链接，清除后立即关闭更新'
+                            : '请粘贴作者主动发送的 http:// 或 https:// 更新链接（markvault-update.json）'}
+                        </div>
+                      </div>
+                      <TextField
+                        aria-label="作者更新链接"
+                        data-guide-target="update-feed-input"
+                        value={customFeedInput}
+                        onChange={(e) => setCustomFeedInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && customFeedInput.trim() && !savingFeedUrl && !updateBusy) {
+                            void handleSaveCustomFeed(customFeedInput, true)
+                          }
+                        }}
+                        placeholder="粘贴作者提供的 http:// 或 https:// 更新链接"
+                      />
+                      <div className="flex items-center justify-end gap-2">
+                        {updatePrefs.customFeedUrl && (
+                          <Button
+                            variant="plain"
+                            size="sm"
+                            disabled={savingFeedUrl || updateBusy}
+                            onClick={() => void handleSaveCustomFeed('', false)}
+                          >
+                            清除并关闭更新
+                          </Button>
+                        )}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          loading={savingFeedUrl || updateBusy}
+                          disabled={!customFeedInput.trim()}
+                          onClick={() => void handleSaveCustomFeed(customFeedInput, true)}
+                        >
+                          保存并检查更新
+                        </Button>
+                      </div>
+                    </div>
+
+                    {updatePrefs.customFeedUrl && (
+                      <SettingsRow
+                        label="启动时自动检查此链接"
+                        description="默认关闭；仅在你主动开启时，联网启动才会静默检查上方更新链接"
+                        control={
+                          <Switch
+                            checked={updatePrefs.autoCheckEnabled}
+                            onChange={(checked) => void handleToggleAutoCheck(checked)}
+                            ariaLabel="启动时自动检查此链接"
+                          />
+                        }
+                      />
+                    )}
 
                     {updateStatus?.runningHotBundle && (
                       <SettingsRow
@@ -3177,54 +3255,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </Button>
                         }
                       />
-                    )}
-
-                    <SettingsRow
-                      label="更新源"
-                      description={
-                        updatePrefs.customFeedUrl
-                          ? `自定义：${updatePrefs.customFeedUrl}`
-                          : '默认使用 Gitee Releases（国内高速直连）'
-                      }
-                      control={
-                        <Button
-                          variant="plain"
-                          size="sm"
-                          onClick={() => setShowCustomFeed((v) => !v)}
-                        >
-                          {showCustomFeed ? '收起' : '自定义'}
-                        </Button>
-                      }
-                    />
-
-                    {showCustomFeed && (
-                      <div className="px-4 py-3 bg-subtle/40 space-y-2.5">
-                        <TextField
-                          value={customFeedInput}
-                          onChange={(e) => setCustomFeedInput(e.target.value)}
-                          placeholder="留空默认 Gitee Releases，或填入自托管 markvault-update.json 地址"
-                        />
-                        <div className="flex items-center justify-end gap-2">
-                          {updatePrefs.customFeedUrl && (
-                            <Button
-                              variant="plain"
-                              size="sm"
-                              disabled={savingFeedUrl}
-                              onClick={() => void handleSaveCustomFeed('')}
-                            >
-                              恢复默认
-                            </Button>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            loading={savingFeedUrl}
-                            onClick={() => void handleSaveCustomFeed(customFeedInput)}
-                          >
-                            保存更新源
-                          </Button>
-                        </div>
-                      </div>
                     )}
                   </SettingsGroup>
 

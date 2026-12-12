@@ -335,9 +335,11 @@ export class ConfigStore {
   }
 
   public getUpdatePrefs(): UpdatePreferences {
+    const customFeedUrl = (this.data.updatePrefs?.customFeedUrl ?? '').trim()
     return {
-      autoCheckEnabled: this.data.updatePrefs?.autoCheckEnabled ?? true,
-      customFeedUrl: this.data.updatePrefs?.customFeedUrl ?? ''
+      // Updates are OFF by default and cannot auto-check unless the user configured an author-provided HTTP(S) link
+      autoCheckEnabled: Boolean(customFeedUrl && this.data.updatePrefs?.autoCheckEnabled),
+      customFeedUrl
     }
   }
 
@@ -349,14 +351,19 @@ export class ConfigStore {
       if (trimmed) {
         const parsed = URL.parse(trimmed)
         if (!parsed || (parsed.protocol !== 'https:' && parsed.protocol !== 'http:')) {
-          throw new Error('自定义更新源地址必须为有效的 http/https URL')
+          throw new Error('更新链接必须为有效的 http/https URL')
         }
       }
       nextFeedUrl = trimmed
     }
+    const nextAutoCheck =
+      nextFeedUrl.length > 0
+        ? patch.autoCheckEnabled !== undefined
+          ? Boolean(patch.autoCheckEnabled)
+          : prev.autoCheckEnabled
+        : false
     this.data.updatePrefs = {
-      autoCheckEnabled:
-        patch.autoCheckEnabled !== undefined ? Boolean(patch.autoCheckEnabled) : prev.autoCheckEnabled,
+      autoCheckEnabled: nextAutoCheck,
       customFeedUrl: nextFeedUrl
     }
     this.save()

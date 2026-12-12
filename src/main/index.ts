@@ -7026,7 +7026,8 @@ app.whenReady().then(async () => {
   startupUpdateCheckTimer = setTimeout(() => {
     startupUpdateCheckTimer = null
     if (isQuitting || !updateService) return
-    if (!configStore.getUpdatePrefs().autoCheckEnabled) return
+    const updatePrefs = configStore.getUpdatePrefs()
+    if (!updatePrefs.autoCheckEnabled || !updatePrefs.customFeedUrl.trim()) return
     if (!isEffectiveOnline()) return
     void updateService.checkForUpdates().catch(() => undefined)
   }, 6_000)

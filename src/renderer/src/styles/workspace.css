@@ -1092,6 +1092,7 @@ textarea.mv-document-title {
   border: 1px solid var(--mv-separator-strong);
   box-shadow: var(--mv-surface-sheen), var(--mv-shadow-modal);
   border-radius: var(--mv-radius-xl);
+  isolation: isolate;
 }
 
 .mv-dialog-heading,
@@ -1100,9 +1101,17 @@ textarea.mv-document-title {
 }
 
 .mv-settings-scroll {
-  /* Keep scroll repaints within the panel and prevent rubber-banding at its edges. */
-  contain: layout paint;
+  /* Keep scroll on one stable composited layer above the blurred modal backdrop (prevents macOS Metal layer-split flicker). */
+  contain: layout style;
+  isolation: isolate;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+  overflow-anchor: none;
   overscroll-behavior-y: none;
+}
+
+.mv-settings-scroll[data-scrolling='true'] :is(button, .mv-card, .mv-surface-card) {
+  transition: none;
 }
 
 .mv-palette-field {

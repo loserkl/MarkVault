@@ -432,10 +432,44 @@ describe('Hot Bundle State & Crash-Loop Rollback Watchdog', () => {
   })
 })
 
-describe('HotUpdateService (Gitee Releases + Direct Feed)', () => {
+describe('HotUpdateService (Author HTTP Link Only)', () => {
   const ABI = 'electron45-sqlite13'
 
-  it('resolves Gitee Releases API, verifies signature, downloads with progress, and installs hot update', async () => {
+  it('performs zero network requests and stays idle when no author HTTP link is configured', async () => {
+    const updatesDir = makeTmpDir('mv-svc-off-')
+    const keys = generateTestKeyPair()
+    let fetchCount = 0
+
+    const service = new HotUpdateService({
+      updatesDir,
+      currentVersion: '0.2.0',
+      builtinVersion: '0.2.0',
+      runningHotBundle: false,
+      runtimeAbi: ABI,
+      publicKeyPem: keys.publicKeyPem,
+      getFeedUrl: () => '',
+      getAutoCheckEnabled: () => false,
+      fetcher: {
+        async fetchBuffer() {
+          fetchCount++
+          throw new Error('should never fetch without author link')
+        }
+      }
+    })
+
+    const checked = await service.checkForUpdates()
+    expect(checked.phase).toBe('idle')
+    expect(checked.feedUrl).toBe('')
+    expect(checked.autoCheckEnabled).toBe(false)
+    expect(checked.releasePageUrl).toBeUndefined()
+    expect(fetchCount).toBe(0)
+
+    const installed = await service.downloadAndInstallHotUpdate()
+    expect(installed.phase).toBe('idle')
+    expect(fetchCount).toBe(0)
+  })
+
+  it('resolves author-provided HTTP feed (direct manifest with relative zip or Releases API), verifies signature, and installs hot update', async () => {
     const updatesDir = makeTmpDir('mv-svc-')
     const keys = generateTestKeyPair()
     const signed = makeSignedHotBundle({ version: '0.2.1', runtimeAbi: ABI, privateKeyPem: keys.privateKeyPem })
@@ -448,40 +482,19 @@ describe('HotUpdateService (Gitee Releases + Direct Feed)', () => {
       notes: '1. 支持一键热更新\n2. 性能优化',
       bundle: {
         fileName: signed.fileName,
-        url: '', // Intentionally empty -> auto-bound to Gitee Release zip asset!
+        url: '', // Intentionally empty -> auto-resolved relative to the author HTTP link!
         sha256: signed.sha256,
         sizeBytes: signed.sizeBytes,
         signature: signed.signature
-      },
-      fullDownloads: {
-        releasePageUrl: 'https://gitee.com/losertangxuesong/mark-vault/releases'
       }
-    }
-
-    const giteeReleaseJson = {
-      tag_name: 'v0.2.1',
-      body: 'Gitee release body',
-      assets: [
-        {
-          name: 'markvault-update.json',
-          browser_download_url: 'https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.2.1/markvault-update.json'
-        },
-        {
-          name: signed.fileName,
-          browser_download_url: `https://gitee.com/losertangxuesong/mark-vault/releases/download/v0.2.1/${signed.fileName}`
-        }
-      ]
     }
 
     const fetcher: UpdateHttpFetcher = {
       async fetchBuffer(url, opts) {
-        if (url.endsWith('/releases/latest')) {
-          return Buffer.from(JSON.stringify(giteeReleaseJson), 'utf8')
-        }
-        if (url.endsWith('/markvault-update.json')) {
+        if (url === 'http://192.168.1.10:8080/release/markvault-update.json') {
           return Buffer.from(JSON.stringify(manifest), 'utf8')
         }
-        if (url.endsWith(`/${signed.fileName}`)) {
+        if (url === `http://192.168.1.10:8080/release/${signed.fileName}`) {
           opts?.onProgress?.(Math.floor(signed.zipBuffer.length / 2), signed.zipBuffer.length)
           opts?.onProgress?.(signed.zipBuffer.length, signed.zipBuffer.length)
           return signed.zipBuffer
@@ -498,8 +511,8 @@ describe('HotUpdateService (Gitee Releases + Direct Feed)', () => {
       runningHotBundle: false,
       runtimeAbi: ABI,
       publicKeyPem: keys.publicKeyPem,
-      getFeedUrl: () => '',
-      getAutoCheckEnabled: () => true,
+      getFeedUrl: () => 'http://192.168.1.10:8080/release/markvault-update.json',
+      getAutoCheckEnabled: () => false,
       onStatusChange: (s) => phases.push(s.phase),
       fetcher
     })
@@ -597,23 +610,44 @@ describe('HotUpdateService (Gitee Releases + Direct Feed)', () => {
 })
 
 describe('ConfigStore Update Preferences', () => {
-  it('persists update preferences and validates custom feed URL protocol', () => {
+  it('defaults updates to OFF, forces autoCheck off without HTTP link, and validates feed URL protocol', () => {
     const cfgDir = makeTmpDir('mv-cfg-')
     const store = new ConfigStore(cfgDir)
-    expect(store.getUpdatePrefs()).toEqual({ autoCheckEnabled: true, customFeedUrl: '' })
+    expect(store.getUpdatePrefs()).toEqual({ autoCheckEnabled: false, customFeedUrl: '' })
 
-    const updated = store.updateUpdatePrefs({
+    // Attempting to enable auto-check without an HTTP(S) link stays OFF
+    expect(store.updateUpdatePrefs({ autoCheckEnabled: true })).toEqual({
       autoCheckEnabled: false,
-      customFeedUrl: 'https://updates.example.com/markvault-update.json'
+      customFeedUrl: ''
+    })
+
+    // Providing an author HTTP(S) link allows saving (and optionally enabling auto-check)
+    const updated = store.updateUpdatePrefs({
+      autoCheckEnabled: true,
+      customFeedUrl: 'http://192.168.1.10:8080/markvault-update.json'
     })
     expect(updated).toEqual({
-      autoCheckEnabled: false,
-      customFeedUrl: 'https://updates.example.com/markvault-update.json'
+      autoCheckEnabled: true,
+      customFeedUrl: 'http://192.168.1.10:8080/markvault-update.json'
     })
 
     // Re-read from disk
     const reloaded = new ConfigStore(cfgDir)
     expect(reloaded.getUpdatePrefs()).toEqual(updated)
+
+    // Clearing the link disables auto-check immediately
+    expect(reloaded.updateUpdatePrefs({ customFeedUrl: '' })).toEqual({
+      autoCheckEnabled: false,
+      customFeedUrl: ''
+    })
+
+    // Legacy config with autoCheckEnabled=true & empty customFeedUrl is normalized to false on read
+    fs.writeFileSync(
+      path.join(cfgDir, 'markvault-config.json'),
+      JSON.stringify({ updatePrefs: { autoCheckEnabled: true, customFeedUrl: '' } })
+    )
+    const legacyStore = new ConfigStore(cfgDir)
+    expect(legacyStore.getUpdatePrefs()).toEqual({ autoCheckEnabled: false, customFeedUrl: '' })
 
     expect(() => store.updateUpdatePrefs({ customFeedUrl: 'file:///etc/passwd' })).toThrow(/http\/https/)
   })

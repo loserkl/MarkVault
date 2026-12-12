@@ -239,5 +239,17 @@ describe('Rendering & UX invariants', () => {
     // 5. Zero backdrop-blur inside repeating code cards or scrolling diff sticky headers
     expect(richExtSource).not.toContain('backdrop-blur')
     expect(docDiffSource).not.toContain('backdrop-blur')
+
+    // 6. Settings scroll viewport stays on one isolated composited layer with zero idle 3D child sub-layers
+    const workspaceCss = fs.readFileSync(path.join(srcRoot, 'styles/workspace.css'), 'utf8')
+    const segSource = fs.readFileSync(path.join(srcRoot, 'ui/SegmentedControl.tsx'), 'utf8')
+    const settingsScrollRule = workspaceCss.match(/\.mv-settings-scroll\s*\{[^}]*\}/)?.[0] ?? ''
+    const satinCollapseOpenRule = motionCss.match(/\.mv-satin-collapse\[data-open='true'\]\s*\{[^}]*\}/)?.[0] ?? ''
+    expect(settingsScrollRule).toContain('isolation: isolate;')
+    expect(settingsScrollRule).toContain('overflow-anchor: none;')
+    expect(workspaceCss).toContain(".mv-settings-scroll[data-scrolling='true']")
+    expect(spotlightSource).toContain("cls.contains('mv-settings-scroll')")
+    expect(segSource).not.toContain('translate3d(')
+    expect(satinCollapseOpenRule).toContain('transform: none;')
   })
 })

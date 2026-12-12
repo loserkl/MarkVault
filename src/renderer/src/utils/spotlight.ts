@@ -27,6 +27,7 @@ function isManagedScrollHost(el: HTMLElement): boolean {
     cls.contains('mv-library-list') ||
     cls.contains('mv-home-scroll') ||
     cls.contains('mv-plugin-canvas') ||
+    cls.contains('mv-settings-scroll') ||
     cls.contains('cm-scroller')
   )
 }

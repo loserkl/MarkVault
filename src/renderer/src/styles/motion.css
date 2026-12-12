@@ -289,12 +289,12 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
   z-index: 1;
 }
 
-/* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift) */
+/* Satin Vertical Collapse (0fr <-> 1fr + smooth opacity + micro-drift; no idle 3D layer) */
 .mv-satin-collapse {
   display: grid;
   grid-template-rows: 0fr;
   opacity: 0;
-  transform: translate3d(0, -4px, 0);
+  transform: translateY(-4px);
   transition:
     grid-template-rows var(--mv-dur-slow) var(--mv-ease-out),
     opacity var(--mv-dur-base) var(--mv-ease-out),
@@ -304,7 +304,7 @@ body:not(.mv-modal-resizing) .mv-sheet-maximizable {
 .mv-satin-collapse[data-open='true'] {
   grid-template-rows: 1fr;
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: none;
 }
 
 .mv-satin-collapse-inner {

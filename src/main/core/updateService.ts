@@ -8,8 +8,6 @@ import {
 } from '../../shared/updateTypes'
 import {
   CURRENT_RUNTIME_ABI,
-  DEFAULT_RELEASE_PAGE_URL,
-  DEFAULT_UPDATE_FEED_URL,
   UPDATE_MANIFEST_FILENAME,
   UPDATE_PUBLIC_KEY_PEM
 } from '../../shared/updateConfig'
@@ -249,40 +247,57 @@ export class HotUpdateService {
       runtimeAbi: this.runtimeAbi,
       feedUrl: this.resolveFeedUrl(),
       autoCheckEnabled: deps.getAutoCheckEnabled(),
-      releasePageUrl: DEFAULT_RELEASE_PAGE_URL,
       failedVersions: state.failedVersions
     }
   }
 
   private resolveFeedUrl(): string {
-    return this.deps.getFeedUrl().trim() || DEFAULT_UPDATE_FEED_URL
+    return this.deps.getFeedUrl().trim()
   }
 
   public getStatus(): AppUpdateStatus {
+    const feedUrl = this.resolveFeedUrl()
     return {
       ...this.status,
-      feedUrl: this.resolveFeedUrl(),
-      autoCheckEnabled: this.deps.getAutoCheckEnabled()
+      feedUrl,
+      autoCheckEnabled: Boolean(feedUrl && this.deps.getAutoCheckEnabled())
     }
   }
 
   public refreshStatus(): AppUpdateStatus {
+    const feedUrl = this.resolveFeedUrl()
+    if (!feedUrl && this.status.phase !== 'ready-to-restart') {
+      this.latestManifest = null
+      return this.updateStatus({
+        phase: 'idle',
+        latestVersion: undefined,
+        releaseNotes: undefined,
+        publishedAt: undefined,
+        bundleSizeBytes: undefined,
+        downloadedBytes: undefined,
+        totalBytes: undefined,
+        downloadPercent: undefined,
+        fullDownloadUrl: undefined,
+        releasePageUrl: undefined,
+        error: undefined
+      })
+    }
     return this.updateStatus({})
   }
 
   private updateStatus(patch: Partial<AppUpdateStatus>): AppUpdateStatus {
+    const feedUrl = this.resolveFeedUrl()
     this.status = {
       ...this.status,
       ...patch,
-      feedUrl: this.resolveFeedUrl(),
-      autoCheckEnabled: this.deps.getAutoCheckEnabled()
+      feedUrl,
+      autoCheckEnabled: Boolean(feedUrl && this.deps.getAutoCheckEnabled())
     }
     this.deps.onStatusChange?.(this.getStatus())
     return this.getStatus()
   }
 
-  private async fetchManifest(): Promise<AppUpdateManifest> {
-    const feedUrl = this.resolveFeedUrl()
+  private async fetchManifest(feedUrl: string): Promise<AppUpdateManifest> {
     const rawBuf = await this.fetcher.fetchBuffer(feedUrl, {
       timeoutMs: DEFAULT_REQUEST_TIMEOUT_MS,
       maxBytes: MAX_MANIFEST_BYTES
@@ -291,11 +306,21 @@ export class HotUpdateService {
     try {
       parsed = JSON.parse(rawBuf.toString('utf8'))
     } catch {
-      throw new Error('更新源返回的内容不是有效 JSON')
+      throw new Error('更新链接返回的内容不是有效 JSON')
     }
 
-    // 1. Direct manifest JSON (OSS / COS / R2 / Gitee raw / custom static host)
+    // 1. Direct manifest JSON (author-provided HTTP/HTTPS link to markvault-update.json)
     if (isDirectManifest(parsed)) {
+      if (parsed.bundle && !/^https?:\/\//i.test(parsed.bundle.url || '')) {
+        const relTarget = (parsed.bundle.url || parsed.bundle.fileName || '').trim()
+        if (relTarget) {
+          try {
+            parsed.bundle.url = new URL(relTarget, feedUrl).href
+          } catch {
+            // Leave empty if URL resolution fails
+          }
+        }
+      }
       return parsed
     }
 
@@ -325,36 +350,50 @@ export class HotUpdateService {
         }
       }
 
-      // Fallback: a release tag exists without hot-bundle manifest -> report full release page
+      // Fallback: a release tag exists without hot-bundle manifest -> report full release page if present
       if (typeof release.tag_name === 'string' && release.tag_name.trim()) {
         return {
           schemaVersion: 1,
           version: normalizeSemver(release.tag_name),
           runtimeAbi: 'full-only',
           publishedAt: release.created_at || new Date().toISOString(),
-          notes: release.body || '',
-          fullDownloads: { releasePageUrl: DEFAULT_RELEASE_PAGE_URL }
+          notes: release.body || ''
         }
       }
     }
 
-    throw new Error('未在更新源中找到有效的版本清单 (markvault-update.json)')
+    throw new Error('未在更新链接中找到有效的版本清单 (markvault-update.json)')
   }
 
   public async checkForUpdates(): Promise<AppUpdateStatus> {
     if (this.inFlightCheck) return this.inFlightCheck
     if (this.inFlightInstall) return this.getStatus()
 
+    const feedUrl = this.resolveFeedUrl()
+    if (!feedUrl) {
+      this.latestManifest = null
+      return this.updateStatus({
+        phase: 'idle',
+        latestVersion: undefined,
+        releaseNotes: undefined,
+        publishedAt: undefined,
+        bundleSizeBytes: undefined,
+        fullDownloadUrl: undefined,
+        releasePageUrl: undefined,
+        error: undefined
+      })
+    }
+
     const run = async (): Promise<AppUpdateStatus> => {
       this.updateStatus({ phase: 'checking', error: undefined })
       try {
-        const manifest = await this.fetchManifest()
+        const manifest = await this.fetchManifest(feedUrl)
         const state = readHotUpdateState(this.deps.updatesDir)
         const latestVer = normalizeSemver(manifest.version)
         const platform = this.deps.platform ?? process.platform
         const arch = this.deps.arch ?? process.arch
         const fullUrl = pickPlatformInstallerUrl(manifest, platform, arch)
-        const releasePageUrl = manifest.fullDownloads?.releasePageUrl || DEFAULT_RELEASE_PAGE_URL
+        const releasePageUrl = manifest.fullDownloads?.releasePageUrl || undefined
         const now = Date.now()
 
         if (compareSemver(latestVer, this.status.currentVersion) <= 0) {

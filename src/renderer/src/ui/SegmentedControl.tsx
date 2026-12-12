@@ -104,7 +104,7 @@ export function SegmentedControl<T extends string>({
           data-animate={thumb.animate ? 'true' : 'false'}
           style={{
             width: `${thumb.width}px`,
-            transform: `translate3d(${thumb.left}px, 0, 0)`
+            transform: `translateX(${thumb.left}px)`
           }}
           className="mv-seg-thumb mv-control-thumb pointer-events-none absolute top-0.5 bottom-0.5 left-0 rounded-md"
         />
