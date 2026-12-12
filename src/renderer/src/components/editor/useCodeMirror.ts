@@ -292,6 +292,7 @@ export function useCodeMirror(params: {
   }
 
   const hasPendingDocEmitRef = useRef(false)
+  const flushPendingEmitRef = useRef<() => void>(() => {})
 
   useLayoutEffect(() => {
     if (!note || !enabled || !containerRef.current) {
@@ -345,6 +346,7 @@ export function useCodeMirror(params: {
       }
     }
     const unregisterFlusher = registerEditorContentFlusher(flushPendingEmit)
+    flushPendingEmitRef.current = flushPendingEmit
 
     const computeSelectionBubble = (view: EditorView) => {
       if (pointerDragging || note.isDeleted) {
@@ -400,7 +402,7 @@ export function useCodeMirror(params: {
             onDirtyRef.current?.()
             hasPendingDocEmitRef.current = true
             if (emitTimer !== null) window.clearTimeout(emitTimer)
-            emitTimer = window.setTimeout(flushPendingEmit, 260)
+            emitTimer = window.setTimeout(flushPendingEmit, 160)
           }
 
           if (update.docChanged || update.selectionSet) {
@@ -587,6 +589,7 @@ export function useCodeMirror(params: {
     return () => {
       unregisterFlusher()
       flushPendingEmit()
+      flushPendingEmitRef.current = () => {}
       hasPendingDocEmitRef.current = false
       cancelAnimationFrame(restoreFrame)
       viewStates.current.set(note.id, { scrollTop: view.scrollDOM.scrollTop, anchor: view.state.selection.main.anchor, head: view.state.selection.main.head })
@@ -662,6 +665,7 @@ export function useCodeMirror(params: {
   return {
     viewRef,
     suppressSyncUntilRef,
+    flushPendingEmitRef,
     selectionBubble,
     setSelectionBubble,
     slashMenu,

@@ -124,11 +124,18 @@ export class ConfigStore {
     fs.mkdirSync(configDir, { recursive: true })
     this.filePath = path.join(configDir, 'markvault-config.json')
     this.crypto = cryptoAdapter
-    this.data = this.load()
-    this.migrateLegacyTokens()
+    const loaded = this.load()
+    this.data = loaded.config
+    let changed = loaded.migrated
+    if (this.migrateLegacyTokens()) {
+      changed = true
+    }
+    if (changed) {
+      this.save()
+    }
   }
 
-  private load(): PersistedAppConfig {
+  private load(): { config: PersistedAppConfig; migrated: boolean } {
     const defaults: PersistedAppConfig = {
       currentVaultPath: null,
       recentVaults: [],
@@ -136,18 +143,23 @@ export class ConfigStore {
       deviceName: os.hostname() || (process.platform === 'darwin' ? 'Mac' : 'Windows'),
       vaultGitConfigs: {}
     }
-    if (!fs.existsSync(this.filePath)) return defaults
+    if (!fs.existsSync(this.filePath)) return { config: defaults, migrated: false }
     try {
       const parsed = JSON.parse(fs.readFileSync(this.filePath, 'utf8')) as Partial<PersistedAppConfig>
+      const normalizedTheme = normalizeThemeMode(parsed.theme)
+      const themeMigrated = typeof parsed.theme === 'string' && parsed.theme !== normalizedTheme
       return {
-        ...defaults,
-        ...parsed,
-        theme: normalizeThemeMode(parsed.theme),
-        recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
-        vaultGitConfigs: parsed.vaultGitConfigs || {}
+        config: {
+          ...defaults,
+          ...parsed,
+          theme: normalizedTheme,
+          recentVaults: Array.isArray(parsed.recentVaults) ? parsed.recentVaults : [],
+          vaultGitConfigs: parsed.vaultGitConfigs || {}
+        },
+        migrated: themeMigrated
       }
     } catch {
-      return defaults
+      return { config: defaults, migrated: false }
     }
   }
 
@@ -167,7 +179,7 @@ export class ConfigStore {
     }
   }
 
-  private migrateLegacyTokens(): void {
+  private migrateLegacyTokens(): boolean {
     let changed = false
     for (const entry of Object.values(this.data.vaultGitConfigs)) {
       if (!entry?.encryptedToken || entry.tokenEncryptedWithOs) continue
@@ -183,7 +195,7 @@ export class ConfigStore {
       entry.tokenEncryptedWithOs = Boolean(encrypted)
       changed = true
     }
-    if (changed) this.save()
+    return changed
   }
 
   public getMemoryPolicy(): MemoryPolicy {

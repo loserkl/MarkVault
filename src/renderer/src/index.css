@@ -264,7 +264,10 @@
 
 .markdown-preview > h1:first-child,
 .markdown-preview > h2:first-child,
-.markdown-preview > h3:first-child {
+.markdown-preview > h3:first-child,
+.markdown-preview > .mv-preview-chunk:first-child > h1:first-child,
+.markdown-preview > .mv-preview-chunk:first-child > h2:first-child,
+.markdown-preview > .mv-preview-chunk:first-child > h3:first-child {
   margin-top: 0.2em;
 }
 
@@ -740,7 +743,8 @@
 }
 
 .markdown-preview img { max-width: 100%; height: auto; }
-.markdown-preview > pre { overflow-x: auto; overflow-y: hidden; white-space: pre; overflow-wrap: normal; }
+.markdown-preview > pre,
+.markdown-preview > .mv-preview-chunk > pre { overflow-x: auto; overflow-y: hidden; white-space: pre; overflow-wrap: normal; }
 
 .markdown-preview hr {
   border: none;
@@ -1332,5 +1336,6 @@
   }
 }
 
-.markdown-preview > p { margin-block: 0 var(--mv-doc-para-gap); }
+.markdown-preview > p,
+.markdown-preview > .mv-preview-chunk > p { margin-block: 0 var(--mv-doc-para-gap); }
 .mv-rich-prosemirror > p { margin-bottom: var(--mv-doc-para-gap); }

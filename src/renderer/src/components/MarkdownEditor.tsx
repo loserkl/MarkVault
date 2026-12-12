@@ -34,6 +34,7 @@ import {
   extractHeadingsFromMarkdown,
   toggleTaskCheckboxInMarkdown
 } from '../utils/markdownLight'
+import type { SectionMoveDirection } from '../utils/sectionMove'
 import { formatRelativeTime } from '../utils/format'
 import {
   Button,
@@ -58,11 +59,19 @@ import { EditorFooter } from './editor/EditorFooter'
 import { commitFocusedNodeViewDraft, registerEditorContentFlusher } from './editor/nodeViewDraft'
 import type {
   ActiveFormatState,
+  EditorCursorAnchor,
   RichEditorHandle,
+  SaveSelectionSnippetPayload,
   SelectionAiPayload,
   SelectionPluginPayload,
   TableEditRequest
 } from './editor/RichMarkdownEditor'
+import {
+  SaveSnippetModal,
+  SnippetPickerModal,
+  suggestSnippetName,
+  type SnippetItem
+} from './editor/SnippetPickerModal'
 import type { SelectionPluginOption } from './editor/SelectionBubble'
 import type { SplitCodeEditorHandle } from './editor/SplitCodeEditor'
 
@@ -386,6 +395,149 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
   useEffect(() => {
     setTableModal((current) => current?.noteId === note?.id ? current : null)
   }, [note?.id])
+
+  const [snippetSession, setSnippetSession] = useState<{
+    mode: 'edit' | 'split'
+    anchor: EditorCursorAnchor
+  } | null>(null)
+  const [saveSnippetDraft, setSaveSnippetDraft] = useState<{
+    noteId: string
+    contentMd: string
+    suggestedName: string
+  } | null>(null)
+  const [savingSnippet, setSavingSnippet] = useState(false)
+
+  const handleOpenSnippetPicker = useCallback(
+    (mode: 'edit' | 'split', anchor: EditorCursorAnchor) => {
+      const cur = noteRef.current
+      if (!cur || cur.id !== anchor.noteId || cur.isDeleted) return
+      if (cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked)) {
+        onToast('请先解锁当前笔记', 'info')
+        return
+      }
+      setSnippetSession({ mode, anchor })
+    },
+    [lockStatus?.sessionUnlocked, onToast]
+  )
+
+  const handleOpenRichSnippetPicker = useCallback(
+    (anchor: EditorCursorAnchor) => handleOpenSnippetPicker('edit', anchor),
+    [handleOpenSnippetPicker]
+  )
+  const handleOpenSplitSnippetPicker = useCallback(
+    (anchor: EditorCursorAnchor) => handleOpenSnippetPicker('split', anchor),
+    [handleOpenSnippetPicker]
+  )
+
+  const handleCloseSnippetPicker = useCallback(() => {
+    setSnippetSession((current) => {
+      if (current) {
+        const cur = noteRef.current
+        if (cur && cur.id === current.anchor.noteId && viewModeRef.current === current.mode) {
+          const anchor = current.anchor
+          const mode = current.mode
+          requestAnimationFrame(() => {
+            if (mode === 'edit') richRef.current?.restoreCursorAnchor(anchor)
+            else splitRef.current?.restoreCursorAnchor(anchor)
+          })
+        }
+      }
+      return null
+    })
+  }, [])
+
+  const handlePickSnippet = useCallback(
+    (snippet: SnippetItem) => {
+      const session = snippetSession
+      setSnippetSession(null)
+      if (!session) return
+      const cur = noteRef.current
+      if (
+        !cur ||
+        cur.id !== session.anchor.noteId ||
+        cur.isDeleted ||
+        viewModeRef.current !== session.mode ||
+        (cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked))
+      ) {
+        onToast('当前笔记或视图已切换，已取消本次片段插入', 'info')
+        return
+      }
+      const inserted =
+        session.mode === 'edit'
+          ? richRef.current?.insertMarkdownAtAnchor(session.anchor, snippet.contentMd)
+          : splitRef.current?.insertMarkdownAtAnchor(session.anchor, snippet.contentMd)
+      if (inserted) {
+        onToast(`已插入片段「${snippet.name}」`, 'success')
+      } else {
+        onToast('原插入位置已失效，已取消本次片段插入', 'info')
+      }
+    },
+    [snippetSession, lockStatus?.sessionUnlocked, onToast]
+  )
+
+  const handleSaveSelectionAsSnippet = useCallback(
+    (payload: SaveSelectionSnippetPayload) => {
+      const cur = noteRef.current
+      if (!cur || cur.id !== payload.noteId || cur.isDeleted) return
+      if (cur.isLocked) {
+        onToast('已加锁笔记的内容受隐私保护，不能存为普通片段', 'info')
+        return
+      }
+      const clean = payload.contentMd.trim()
+      if (!clean) return
+      setSaveSnippetDraft({
+        noteId: payload.noteId,
+        contentMd: clean,
+        suggestedName: suggestSnippetName(clean)
+      })
+    },
+    [onToast]
+  )
+
+  const handleConfirmSaveSnippet = useCallback(
+    async (name: string) => {
+      if (!saveSnippetDraft) return
+      setSavingSnippet(true)
+      try {
+        await window.api.saveSnippetAsTemplate({
+          name,
+          contentMd: saveSnippetDraft.contentMd,
+          sourceNoteId: saveSnippetDraft.noteId
+        })
+        setSaveSnippetDraft(null)
+        onToast(`已存为片段「${name}」，输入 /片段 即可复用`, 'success')
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : '保存片段失败', 'error')
+      } finally {
+        setSavingSnippet(false)
+      }
+    },
+    [saveSnippetDraft, onToast]
+  )
+
+  useEffect(() => {
+    const lockedRedacted = Boolean(
+      note?.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked)
+    )
+    setSnippetSession((current) => {
+      if (!current) return null
+      if (
+        !note ||
+        note.id !== current.anchor.noteId ||
+        note.isDeleted ||
+        lockedRedacted ||
+        viewMode !== current.mode
+      ) {
+        return null
+      }
+      return current
+    })
+    setSaveSnippetDraft((current) => {
+      if (!current) return null
+      if (note && note.id === current.noteId && note.isLocked) return null
+      return current
+    })
+  }, [note?.id, note?.isDeleted, note?.isLocked, note?.lockedContentRedacted, lockStatus?.sessionUnlocked, viewMode])
   const [activeFormat, setActiveFormat] = useState<ActiveFormatState>(EMPTY_FORMAT_STATE)
   const [richHeadingsState, setRichHeadingsState] = useState<{
     noteId: string
@@ -854,11 +1006,41 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         return
       }
 
-      // Intercept normal external links in Preview / Read mode so Electron never navigates away
+      // Intercept links in Preview / Read mode: jump smoothly for #anchor links, open externally for http/mailto
       const anchorEl = target.closest<HTMLAnchorElement>('a[href]')
       if (anchorEl) {
         const href = anchorEl.getAttribute('href') || ''
         e.preventDefault()
+        if (href.startsWith('#')) {
+          let targetSlug = href.slice(1)
+          try {
+            targetSlug = decodeURIComponent(targetSlug)
+          } catch {
+            // keep raw fragment
+          }
+          const idx = headings.findIndex((h) => h.slug === targetSlug || h.id === targetSlug)
+          if (idx >= 0) {
+            handleJumpHeading(headings[idx], idx)
+            return
+          }
+          const container = previewRef.current
+          if (container && targetSlug) {
+            const nodes = container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6')
+            for (let i = 0; i < nodes.length; i++) {
+              const el = nodes[i]
+              if (el.getAttribute('data-heading-slug') === targetSlug || el.id === targetSlug) {
+                el.scrollIntoView({
+                  behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                    ? 'instant'
+                    : 'smooth',
+                  block: 'start'
+                })
+                return
+              }
+            }
+          }
+          return
+        }
         if (/^(https?:\/\/|mailto:)/i.test(href)) {
           window.open(href, '_blank')
         }
@@ -870,7 +1052,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         if (src) setLightboxSrc(src)
       }
     },
-    [note, viewMode, onChangeContent, onOpenWikiLink, onToast]
+    [note, viewMode, headings, handleJumpHeading, onChangeContent, onOpenWikiLink, onToast]
   )
 
   const getLiveMarkdown = () => {
@@ -1144,33 +1326,38 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       onInsertToc: () => {
         commitFocusedNodeViewDraft()
         const curNote = noteLatestRef.current
-        if (!curNote) return
-        const liveMd =
+        if (!curNote || curNote.isDeleted) return
+        const res =
           isRichModeRef.current && richRef.current
-            ? richRef.current.getMarkdown()
+            ? richRef.current.insertOrUpdateToc('insert')
             : splitRef.current
-              ? splitRef.current.getMarkdown()
-              : curNote.contentMd || ''
-        const items = extractHeadingsFromMarkdown(liveMd).filter(
-          (h) => h.level >= 1 && h.level <= 4
-        )
-        if (items.length === 0) {
+              ? splitRef.current.insertOrUpdateToc('insert')
+              : { status: 'no-headings' as const, count: 0 }
+        if (res.status === 'inserted') {
+          onToastRef.current(`已插入 ${res.count} 项可跳转目录`, 'success')
+        } else if (res.status === 'updated') {
+          onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+        } else if (res.status === 'no-headings') {
           onToastRef.current('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
-          return
         }
-        const minLvl = Math.min(...items.map((h) => h.level))
-        const tocLines = items.map(
-          (h) => `${'  '.repeat(Math.max(0, h.level - minLvl))}- ${h.text}`
-        )
-        const tocBlock = `\n## 目录\n\n${tocLines.join('\n')}\n\n`
-        if (isRichModeRef.current && richRef.current) {
-          richRef.current.insertMarkdownBlock(tocBlock)
-        } else if (splitRef.current) {
-          splitRef.current.insertTextAtCursor(tocBlock)
-        } else {
-          onChangeContentRef.current(`${tocBlock}${liveMd}`, curNote.id)
+      },
+      onUpdateToc: () => {
+        commitFocusedNodeViewDraft()
+        const curNote = noteLatestRef.current
+        if (!curNote || curNote.isDeleted) return
+        const res =
+          isRichModeRef.current && richRef.current
+            ? richRef.current.insertOrUpdateToc('update')
+            : splitRef.current
+              ? splitRef.current.insertOrUpdateToc('update')
+              : { status: 'not-in-toc' as const, count: 0 }
+        if (res.status === 'updated') {
+          onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+        } else if (res.status === 'not-in-toc') {
+          onToastRef.current('请先将光标放在自动生成的目录内再更新，普通列表保持原样', 'info')
+        } else if (res.status === 'no-headings') {
+          onToastRef.current('当前文档还没有标题（# / ##），无法更新目录', 'info')
         }
-        onToastRef.current(`已生成 ${items.length} 项文档目录`, 'success')
       }
     }),
     [openTableModal]
@@ -1185,6 +1372,25 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
     if (isRichModeRef.current) richRef.current?.focus()
     else splitRef.current?.focus()
   }, [viewMode, onViewModeChange])
+
+  const handleMoveSection = useCallback(
+    (headingIndex: number, direction: SectionMoveDirection) => {
+      commitFocusedNodeViewDraft()
+      const cur = noteRef.current
+      if (!cur || cur.isDeleted || viewModeRef.current === 'preview') return
+      if (cur.isLocked && (cur.lockedContentRedacted || !lockStatus?.sessionUnlocked)) {
+        return
+      }
+      const nextIdx =
+        viewModeRef.current === 'edit'
+          ? richRef.current?.moveSection(headingIndex, direction) ?? null
+          : splitRef.current?.moveSection(headingIndex, direction) ?? null
+      if (nextIdx !== null) {
+        setActiveHeadingIdx(nextIdx)
+      }
+    },
+    [lockStatus?.sessionUnlocked]
+  )
 
   const renderInspector = () => (
     <>
@@ -1206,10 +1412,17 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
       <SatinDrawer open={inspectorOpen} widthPx={outlineWidth} side="right" dragging={draggingOutline} unmountOnExit={false} className="mv-editor-inspector mv-v3-inspector">
         {outlineEverOpened && (
           <InspectorPanel note={note} folders={folders} tags={allTags} headings={headings}
-            activeHeadingIndex={activeHeadingIdx} backlinks={backlinks} onJumpHeading={handleJumpHeading}
+            activeHeadingIndex={activeHeadingIdx}
+            canMoveSections={Boolean(
+              note &&
+                !note.isDeleted &&
+                viewMode !== 'preview' &&
+                !(note.isLocked && (note.lockedContentRedacted || !lockStatus?.sessionUnlocked))
+            )}
+            backlinks={backlinks} onJumpHeading={handleJumpHeading} onMoveSection={handleMoveSection}
             onSelectNote={onSelectNote} onOpenWikiLink={onOpenWikiLink} onCopyWikiLink={onCopyWikiLink}
             onChangeFolder={onChangeFolder} onAddTag={onAddTag} onRemoveTag={onRemoveTag} onTogglePin={onTogglePin} onToggleFavorite={onToggleFavorite}
-            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate} onDelete={onDeleteNote}
+            onOpenHistory={onOpenHistory} onOpenReminder={onOpenNoteReminder} onDuplicate={onDuplicateNote} onSaveTemplate={onSaveAsTemplate && !note?.isLocked ? onSaveAsTemplate : undefined} onDelete={onDeleteNote}
             onClose={() => setInspectorOpen(false)} ai={aiEverOpened || inspectorTab === 'ai' ? (
               <Suspense fallback={<LaunchLoadingOverlay title="正在打开 AI 助手" subtitle="" delayMs={180} compact />}>
                 <AiAssistantPanel note={note} selectionRequest={aiSelectionRequest} recipeRequest={aiRecipeRequest}
@@ -1631,7 +1844,7 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
         onToggleLock={onToggleLock ? () => onToggleLock(note) : undefined}
         onRelockSession={onRelockSession}
         onDuplicateNote={() => void onDuplicateNote(note.id)}
-        onSaveAsTemplate={onSaveAsTemplate ? () => void onSaveAsTemplate(note.id) : undefined}
+        onSaveAsTemplate={onSaveAsTemplate && !note.isLocked ? () => void onSaveAsTemplate(note.id) : undefined}
         onOpenNoteReminder={onOpenNoteReminder}
         onDeleteNote={() => void onDeleteNote(note.id)}
         onCopyNoteLink={onCopyWikiLink ? () => onCopyWikiLink(note.title) : undefined}
@@ -1729,6 +1942,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                     onOpenPluginWithSelection ? handlePluginWithSelection : undefined
                   }
                   onOpenPluginCenter={onOpenPluginCenter}
+                  onOpenSnippetPicker={handleOpenRichSnippetPicker}
+                  onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
                   onToast={onToast}
                 />
               )}
@@ -1750,6 +1965,8 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
                     onOpenPluginWithSelection ? handlePluginWithSelection : undefined
                   }
                   onOpenPluginCenter={onOpenPluginCenter}
+                  onOpenSnippetPicker={handleOpenSplitSnippetPicker}
+                  onSaveSelectionAsSnippet={handleSaveSelectionAsSnippet}
                   onToast={onToast}
                 />
               )}
@@ -1816,6 +2033,25 @@ export const MarkdownEditor: React.FC<MarkdownEditorProps> = React.memo(({
             }}
           />
         </Suspense>
+      </LazyPresence>
+
+      <LazyPresence open={Boolean(snippetSession)}>
+        <SnippetPickerModal
+          open={Boolean(snippetSession)}
+          onClose={handleCloseSnippetPicker}
+          onPick={handlePickSnippet}
+        />
+      </LazyPresence>
+
+      <LazyPresence open={Boolean(saveSnippetDraft)}>
+        <SaveSnippetModal
+          open={Boolean(saveSnippetDraft)}
+          initialName={saveSnippetDraft?.suggestedName || '常用片段'}
+          contentMd={saveSnippetDraft?.contentMd || ''}
+          saving={savingSnippet}
+          onClose={() => setSaveSnippetDraft(null)}
+          onConfirm={(name) => void handleConfirmSaveSnippet(name)}
+        />
       </LazyPresence>
 
       <Sheet open={!!lightboxSrc} title="图片预览" variant="lightbox" hideHeader onClose={() => setLightboxSrc(null)}>

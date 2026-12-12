@@ -2,7 +2,7 @@ import { ViewStateCache } from '../../utils/noteViewState'
 import React, { forwardRef, memo, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileText } from 'lucide-react'
 import type { Note } from '@shared/types'
-import { renderMarkdownWithToc, type TocHeading } from '../../utils/markdown'
+import { renderMarkdownChunksWithToc, type TocHeading } from '../../utils/markdown'
 import { getLoadedKatex, loadKatex } from '../../utils/katexLoader'
 import { getCachedMermaidSvg, renderMermaidBlocksInContainer } from '../../utils/mermaidRenderer'
 import { Button, EmptyState } from '../../ui'
@@ -40,6 +40,11 @@ function flashPreviewHeading(el: HTMLElement, onDone: () => void): () => void {
     el.classList.remove('mv-heading-flash')
   }
 }
+
+const PreviewChunk = memo(({ html }: { html: string }) => (
+  <div className="mv-preview-chunk" dangerouslySetInnerHTML={{ __html: html }} />
+))
+PreviewChunk.displayName = 'PreviewChunk'
 
 export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
   (
@@ -118,18 +123,22 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
       cancelHeadingFlash.current = null
     }, [note.id])
 
+    const renderVersionRef = useRef(0)
+
     useEffect(() => {
       if (!active || (rendered.noteId === note.id && rendered.markdown === note.contentMd)) {
         return
       }
+      const version = ++renderVersionRef.current
       const next = { noteId: note.id, markdown: note.contentMd }
       if (rendered.noteId !== note.id || !isSplit) {
         setRendered(next)
         return
       }
       const timer = setTimeout(() => {
+        if (renderVersionRef.current !== version || noteIdRef.current !== next.noteId) return
         setRendered(next)
-      }, 140)
+      }, 24)
       return () => {
         clearTimeout(timer)
       }
@@ -138,7 +147,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
     const effectiveMd = active && (!isSplit || rendered.noteId !== note.id) ? note.contentMd : rendered.markdown
 
     const previewResult = useMemo(
-      () => renderMarkdownWithToc(effectiveMd || ''),
+      () => renderMarkdownChunksWithToc(effectiveMd || ''),
       // Re-run once KaTeX finishes lazy-loading on first math note
       // eslint-disable-next-line react-hooks/exhaustive-deps
       [effectiveMd, katexVersion]
@@ -186,7 +195,10 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
             container.querySelectorAll<HTMLElement>(
               'article h1, article h2, article h3, article h4, article h5, article h6'
             )
-          ).filter((el) => Boolean(el.textContent?.trim()))
+          ).filter(
+            (el) =>
+              el.getAttribute('data-toc-heading') !== 'true' && Boolean(el.textContent?.trim())
+          )
           const target = headingEls[index]
           if (!target) {
             return
@@ -285,7 +297,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         controller.abort()
         observer.disconnect()
       }
-    }, [active, note.id, previewResult.html, previewResult.hasMermaid, isDark, previewRef])
+    }, [active, note.id, previewResult.versionKey, previewResult.hasMermaid, isDark, previewRef])
 
     // Track active heading in Preview / Split mode with cached vertical offsets + ResizeObserver
     // so scroll frames run in pure O(log H) numeric binary search with ZERO getBoundingClientRect() calls!
@@ -314,7 +326,10 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           container.querySelectorAll<HTMLElement>(
             'article h1, article h2, article h3, article h4, article h5, article h6'
           )
-        ).filter((el) => Boolean(el.textContent?.trim()))
+        ).filter(
+          (el) =>
+            el.getAttribute('data-toc-heading') !== 'true' && Boolean(el.textContent?.trim())
+        )
         const containerTop = container.getBoundingClientRect().top
         const currentScrollTop = container.scrollTop
         headingOffsets = new Array<number>(headingEls.length)
@@ -419,7 +434,7 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
         container.removeEventListener('touchstart', unlockScrollSpy)
         container.removeEventListener('pointerdown', unlockScrollSpy)
       }
-    }, [active, trackActiveHeading, note.id, previewResult.html, previewRef])
+    }, [active, trackActiveHeading, note.id, previewResult.versionKey, previewRef])
 
     return (
       <div
@@ -455,11 +470,11 @@ export const PreviewPane = memo(forwardRef<PreviewPaneHandle, PreviewPaneProps>(
           />
         ) : (
           <div className={`mv-document-content ${isSplit ? '' : 'mv-document-column'}`}>
-            <article
-              key={note.id}
-              className="markdown-preview"
-              dangerouslySetInnerHTML={{ __html: previewResult.html }}
-            />
+            <article key={note.id} className="markdown-preview">
+              {previewResult.chunks.map((chunk) => (
+                <PreviewChunk key={`${note.id}:${chunk.key}`} html={chunk.html} />
+              ))}
+            </article>
           </div>
         )}
       </div>

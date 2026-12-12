@@ -6,9 +6,13 @@ import postcss from 'postcss'
 import { describe, expect, it } from 'vitest'
 import { ConfigStore } from '../src/main/core/configStore'
 import {
+  CORE_THEME_MODES,
+  EXTRA_DARK_THEME_MODES,
+  EXTRA_LIGHT_THEME_MODES,
   getNativeThemeSource,
   normalizeThemeMode,
   resolveThemePalette,
+  THEME_MODES,
   THEME_PALETTES,
   usesDarkPalette
 } from '../src/shared/theme'
@@ -76,8 +80,51 @@ describe('workspace themes', () => {
     expect(getNativeThemeSource('ember')).toBe('dark')
     expect(getNativeThemeSource('celadon')).toBe('light')
     expect(getNativeThemeSource('inkGold')).toBe('dark')
-    expect(getNativeThemeSource('roseQuartz')).toBe('light')
-    expect(getNativeThemeSource('deepSea')).toBe('dark')
+    expect(normalizeThemeMode('roseQuartz')).toBe('lavender')
+    expect(normalizeThemeMode('deepSea')).toBe('pine')
+    expect(THEME_MODES).toHaveLength(12)
+    expect(CORE_THEME_MODES.length + EXTRA_LIGHT_THEME_MODES.length + EXTRA_DARK_THEME_MODES.length).toBe(12)
+  })
+
+  it('migrates legacy roseQuartz and deepSea configs on cold start and persists across restarts without altering other prefs', () => {
+    const cases = [
+      { legacy: 'roseQuartz', expected: 'lavender', scheme: 'light' },
+      { legacy: 'deepSea', expected: 'pine', scheme: 'dark' }
+    ] as const
+    for (const { legacy, expected, scheme } of cases) {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), `markvault-theme-migrate-${legacy}-`))
+      try {
+        fs.writeFileSync(
+          path.join(dir, 'markvault-config.json'),
+          JSON.stringify({
+            theme: legacy,
+            deviceName: 'Test-Mac',
+            memoryPolicy: 'eco',
+            currentVaultPath: null,
+            recentVaults: [],
+            vaultGitConfigs: {}
+          })
+        )
+        const firstBoot = new ConfigStore(dir)
+        expect(firstBoot.getAppConfig().theme).toBe(expected)
+        expect(firstBoot.getAppConfig().deviceName).toBe('Test-Mac')
+        expect(firstBoot.getMemoryPolicy()).toBe('eco')
+        expect(getNativeThemeSource(firstBoot.getAppConfig().theme)).toBe(scheme)
+        expect(resolveThemePalette(firstBoot.getAppConfig().theme, false).window).toBe(
+          THEME_PALETTES[expected].window
+        )
+        const persisted = JSON.parse(fs.readFileSync(path.join(dir, 'markvault-config.json'), 'utf8'))
+        expect(persisted.theme).toBe(expected)
+        expect(persisted.deviceName).toBe('Test-Mac')
+        expect(persisted.memoryPolicy).toBe('eco')
+
+        const secondBoot = new ConfigStore(dir)
+        expect(secondBoot.getAppConfig().theme).toBe(expected)
+        expect(secondBoot.getAppConfig().deviceName).toBe('Test-Mac')
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true })
+      }
+    }
   })
 
   it('persists every fixed preset through the existing configuration store', () => {

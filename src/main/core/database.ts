@@ -4629,14 +4629,31 @@ flowchart LR
     if (!source) {
       throw new Error('源笔记不存在，无法保存为模板')
     }
+    if (source.isLocked) {
+      throw new Error('已加锁笔记的正文受隐私保护，不能存为普通模板')
+    }
+    return this.saveSnippetAsTemplate(
+      source.title.replace(/^\[模板\]\s*/, '').trim() || '自定义模板',
+      source.contentMd
+    )
+  }
+
+  public saveSnippetAsTemplate(name: string, contentMd: string, sourceNoteId?: string): Note {
+    if (sourceNoteId && this.getNoteLockFlag(sourceNoteId)) {
+      throw new Error('已加锁笔记的正文受隐私保护，不能存为普通片段')
+    }
+    const cleanBody = contentMd.trim()
+    if (!cleanBody) {
+      throw new Error('片段内容为空，无法保存')
+    }
     let folder = this.listFolders().find((f) => f.name === '我的模板' && f.parentId === null)
     if (!folder) {
       folder = this.createFolder('我的模板', null)
     }
-    const cleanTitle = source.title.replace(/^\[模板\]\s*/, '').trim() || '自定义模板'
+    const cleanTitle = name.replace(/^\[模板\]\s*/, '').trim() || '常用片段'
     const created = this.createNote({
       title: cleanTitle,
-      contentMd: source.contentMd,
+      contentMd: cleanBody,
       folderId: folder.id
     })
     const tplTag = this.createOrGetTag('模板')

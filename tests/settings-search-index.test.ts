@@ -22,6 +22,9 @@ describe('Settings static search index & section anchors', () => {
     const cases: Array<[string, string, string]> = [
       ['间隔', 'notifications', '新建提醒的默认值'],
       ['提示音', 'notifications', '通知方式'],
+      ['字号', 'editor', '编辑器偏好'],
+      ['打字机', 'editor', '编辑器偏好'],
+      ['同步日志', 'sync', '高级与同步日志'],
       ['Git', 'sync', '远程仓库'],
       ['内存', 'storage', '内存管理'],
       ['恢复', 'storage', '完整性检查与备份'],
@@ -38,6 +41,12 @@ describe('Settings static search index & section anchors', () => {
         `query "${query}" should include ${expectedTab}/${expectedSection}`
       ).toBe(true)
     }
+
+    expect(searchSettingsIndex('字号')[0]?.id).toBe('editor-font-size')
+    expect(searchSettingsIndex('打字机')[0]?.id).toBe('editor-typewriter')
+    expect(searchSettingsIndex('同步日志')[0]?.expandKey).toBe('advancedSync')
+    expect(searchSettingsIndex('暖纸')[0]?.expandKey).toBe('moreLightThemes')
+    expect(searchSettingsIndex('松林绿')[0]?.expandKey).toBe('moreDarkThemes')
   })
 
   it('handles empty, whitespace, and unmatched queries cleanly and caps results', () => {

@@ -1,10 +1,13 @@
-import { Button, IconButton } from '../../ui'
+import { Button, IconButton, MenuItem, PortalMenu } from '../../ui'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  MoreHorizontal,
   Search,
   X
 } from 'lucide-react'
@@ -14,20 +17,23 @@ import {
   getVisibleOutlineNodes,
   resolveVisibleActiveIndex
 } from '../../utils/outline'
+import {
+  computeSectionMoveAvailability,
+  type SectionMoveDirection
+} from '../../utils/sectionMove'
 
-export interface TocHeading {
-  id: string
-  level: number
-  text: string
-  line: number
-}
+import type { TocHeading } from '../../utils/markdownLight'
+
+export type { TocHeading }
 
 interface OutlinePanelProps {
   noteId?: string
   wordCount: number
   headings: TocHeading[]
   activeHeadingIndex?: number
+  canMoveSections?: boolean
   onJumpHeading: (heading: TocHeading, index: number) => void
+  onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
 }
 
 function highlightFilterTokens(text: string, query: string): React.ReactNode {
@@ -59,11 +65,18 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
     wordCount,
     headings,
     activeHeadingIndex = -1,
-    onJumpHeading
+    canMoveSections = false,
+    onJumpHeading,
+    onMoveSection
   }) => {
     const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(() => new Set())
     const [filterQuery, setFilterQuery] = useState('')
     const [manualSearchOpen, setManualSearchOpen] = useState(false)
+    const [actionMenu, setActionMenu] = useState<{
+      index: number
+      anchorEl?: HTMLElement | null
+      point?: { x: number; y: number } | null
+    } | null>(null)
     const listScrollRef = useRef<HTMLDivElement | null>(null)
     const activeItemRef = useRef<HTMLDivElement | null>(null)
     const searchInputRef = useRef<HTMLInputElement | null>(null)
@@ -73,10 +86,20 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
       setCollapsedIndices(new Set())
       setFilterQuery('')
       setManualSearchOpen(false)
+      setActionMenu(null)
       if (listScrollRef.current) listScrollRef.current.scrollTop = 0
     }, [noteId])
 
     const treeNodes = useMemo(() => buildOutlineTree(headings), [headings])
+    const moveAvailability = useMemo(
+      () => computeSectionMoveAvailability(treeNodes),
+      [treeNodes]
+    )
+    const sectionActionsEnabled = Boolean(canMoveSections && onMoveSection)
+
+    useEffect(() => {
+      if (!sectionActionsEnabled) setActionMenu(null)
+    }, [sectionActionsEnabled])
 
     // Smart collapse targets: if there's a single root H1 wrapping multiple chapters, fold depth >= 1
     // so collapsing turns a 44-heading handbook into a clean top-level chapter overview instead of 1 line.
@@ -289,6 +312,17 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                     ref={isActive ? activeItemRef : null}
                     style={{ paddingLeft: `${indentPx}px` }}
                     data-active={isActive}
+                    onContextMenu={
+                      sectionActionsEnabled
+                        ? (e) => {
+                            e.preventDefault()
+                            setActionMenu({
+                              index: node.index,
+                              point: { x: e.clientX, y: e.clientY }
+                            })
+                          }
+                        : undefined
+                    }
                     className="mv-outline-row group relative flex items-start gap-1"
                   >
                     {/* Subtle depth dot OR interactive disclosure triangle (uniform 20px lane for zero zigzag) */}
@@ -353,6 +387,29 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
                         </span>
                       )}
                     </button>
+
+                    {sectionActionsEnabled && (
+                      <IconButton
+                        size="xs"
+                        type="button"
+                        label={`「${node.displayText}」章节操作`}
+                        active={actionMenu?.index === node.index}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          const anchorEl = e.currentTarget
+                          setActionMenu((prev) =>
+                            prev?.index === node.index ? null : { index: node.index, anchorEl }
+                          )
+                        }}
+                        className={`shrink-0 transition-opacity ${
+                          actionMenu?.index === node.index
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100'
+                        }`}
+                      >
+                        <MoreHorizontal className="w-3.5 h-3.5" strokeWidth={1.75} />
+                      </IconButton>
+                    )}
                   </div>
                 )
               })}
@@ -362,6 +419,32 @@ export const OutlinePanel: React.FC<OutlinePanelProps> = React.memo(
             字数 {wordCount.toLocaleString()} · 约 {readingMinutes} 分钟阅读
           </div>
         </div>
+
+        <PortalMenu
+          open={Boolean(sectionActionsEnabled && actionMenu && moveAvailability[actionMenu.index])}
+          anchorEl={actionMenu?.anchorEl}
+          point={actionMenu?.point}
+          align="right"
+          widthClass="w-36"
+          onClose={() => setActionMenu(null)}
+        >
+          {actionMenu && moveAvailability[actionMenu.index] && (
+            <>
+              <MenuItem
+                icon={<ArrowUp className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="上移一节"
+                disabled={!moveAvailability[actionMenu.index].canMoveUp}
+                onSelect={() => onMoveSection?.(actionMenu.index, 'up')}
+              />
+              <MenuItem
+                icon={<ArrowDown className="w-3.5 h-3.5" strokeWidth={1.75} />}
+                label="下移一节"
+                disabled={!moveAvailability[actionMenu.index].canMoveDown}
+                onSelect={() => onMoveSection?.(actionMenu.index, 'down')}
+              />
+            </>
+          )}
+        </PortalMenu>
       </aside>
     )
   }

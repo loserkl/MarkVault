@@ -9,6 +9,24 @@ export interface NoteTemplate {
   contentMd: string
 }
 
+export function suggestSnippetName(contentMd: string): string {
+  const firstLine = contentMd
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/^#+\s*/, '')
+        .replace(/^[-*+]\s+(?:\[[ xX]\]\s+)?/, '')
+        .replace(/^\d+\.\s+/, '')
+        .replace(/^>\s*(?:\[![A-Z]+\]\s*)?/, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/[*_~`=]+/g, '')
+        .trim()
+    )
+    .find((line) => line.length > 0)
+  if (!firstLine) return '常用片段'
+  return firstLine.length > 24 ? `${firstLine.slice(0, 24)}…` : firstLine
+}
+
 function todayStr(): string {
   const d = new Date()
   const pad = (n: number) => String(n).padStart(2, '0')

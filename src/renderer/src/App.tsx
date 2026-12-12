@@ -94,9 +94,19 @@ const WelcomeScreen = lazy(() =>
 const QuickSearchModal = lazy(() =>
   import('./components/QuickSearchModal').then((m) => ({ default: m.QuickSearchModal }))
 )
-const SettingsModal = lazy(() =>
-  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-)
+let cachedSettingsModal: typeof import('./components/SettingsModal').SettingsModal | null = null
+let settingsModalLoadPromise: Promise<typeof import('./components/SettingsModal').SettingsModal> | null = null
+function loadSettingsModal() {
+  if (cachedSettingsModal) return Promise.resolve(cachedSettingsModal)
+  if (!settingsModalLoadPromise) {
+    settingsModalLoadPromise = import('./components/SettingsModal').then((m) => {
+      cachedSettingsModal = m.SettingsModal
+      return m.SettingsModal
+    })
+  }
+  return settingsModalLoadPromise
+}
+const SettingsModal = lazy(() => loadSettingsModal().then((comp) => ({ default: comp })))
 const TemplateModal = lazy(() =>
   import('./components/TemplateModal').then((m) => ({ default: m.TemplateModal }))
 )
@@ -182,6 +192,7 @@ export default function App() {
   // Sheets & Overlays
   const [searchOpen, setSearchOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [hasPendingUpdate, setHasPendingUpdate] = useState(false)
   const [inspectorOpen] = usePref('showInspector')
   const [inspectorTab] = usePref('inspectorTab')
   const aiPanelOpen = inspectorOpen && inspectorTab === 'ai'
@@ -295,12 +306,26 @@ export default function App() {
     []
   )
 
+  const settingsOpenReqRef = useRef(0)
   const openSettings = useCallback(
     (tab: SettingsTab = 'sync', highlightIssue = false, expandLogs = false) => {
-      setSettingsTab(tab)
-      setHighlightSyncIssue(highlightIssue)
-      setExpandSyncLogs(expandLogs)
-      setSettingsOpen(true)
+      const reqId = ++settingsOpenReqRef.current
+      if (cachedSettingsModal) {
+        setSettingsTab(tab)
+        setHighlightSyncIssue(highlightIssue)
+        setExpandSyncLogs(expandLogs)
+        setSettingsOpen(true)
+        return
+      }
+      // Resolve lazy chunk BEFORE mounting <SettingsModal> so React 19's 300ms Suspense
+      // fallback throttle is never triggered on cold first open.
+      void loadSettingsModal().then(() => {
+        if (settingsOpenReqRef.current !== reqId) return
+        setSettingsTab(tab)
+        setHighlightSyncIssue(highlightIssue)
+        setExpandSyncLogs(expandLogs)
+        setSettingsOpen(true)
+      })
     },
     []
   )
@@ -313,6 +338,11 @@ export default function App() {
       phase: string
       latestVersion?: string
     }) => {
+      setHasPendingUpdate(
+        status.phase === 'available-hot' ||
+          status.phase === 'available-full' ||
+          status.phase === 'ready-to-restart'
+      )
       if (!status.latestVersion) return
       if (status.phase !== 'available-hot' && status.phase !== 'available-full') return
       if (notifiedUpdateVersionRef.current === status.latestVersion) return
@@ -778,7 +808,7 @@ export default function App() {
         }
       }
       await refreshVaultLists()
-      toast({ kind: 'success', message: `已将模板「${tpl.name}」插入当前笔记` })
+      toast({ kind: 'success', message: `已将模板「${tpl.name}」追加到当前笔记末尾` })
     },
     [handleChangeContent, refreshVaultLists, toast]
   )
@@ -3604,51 +3634,61 @@ export default function App() {
       </LazyPresence>
 
       <LazyPresence open={settingsOpen}>
-        <Suspense fallback={null}>
-          <SettingsModal
-            open={settingsOpen}
-            initialTab={settingsTab}
-            toolActions={{
-              openManagement: () => handleOpenVisualCenter('storage'),
-              capture: plugins.some((plugin) => plugin.enabled && plugin.manifest.id === 'builtin.screenshot-pin')
-                ? () => handleOpenPlugin('builtin.screenshot-pin') : undefined,
-              openCaptures: () => handleOpenPlugin('builtin.screenshot-pin:manager'),
-              openRecentPlugin: () => handleOpenPlugin('__last__'),
-              toggleWidget: handleToggleWidget,
-              openTasks: handleOpenTasks,
-              openInsights: handleOpenInsightsDefault,
-              openTemplates: handleOpenTemplates,
-              importFiles: handleImportAnyCb,
-              importFolder: handleImportFolderCb,
-              importZip: handleImportZipFolderCb,
-              openHelp: handleOpenHelp
-            }}
-            highlightSyncIssue={highlightSyncIssue}
-            expandSyncLogs={expandSyncLogs}
-            appConfig={appConfig}
-            syncStatus={syncStatus}
-            lockStatus={lockStatus}
-            onOpenLockModal={handleOpenLockModalCb}
-            onRelockSession={handleRelockSessionCb}
-            onClose={() => {
-              setSettingsOpen(false)
-              setHighlightSyncIssue(false)
-              setExpandSyncLogs(false)
-            }}
-            onAppConfigUpdated={setAppConfig}
-            onSyncNow={handleSyncNow}
-            onPauseSync={async () => {
-              await window.api.pauseSync()
-              toast({ kind: 'info', message: '同步已暂停' })
-            }}
-            onResumeSync={async () => {
-              await window.api.resumeSync()
-              toast({ kind: 'info', message: '同步已恢复' })
-            }}
-            onStatsRefresh={refreshMetadata}
-            onToast={handleToastCb}
-          />
-        </Suspense>
+        {(() => {
+          const LoadedSettingsModal = cachedSettingsModal
+          const settingsModalNode = (Comp: typeof SettingsModal | NonNullable<typeof cachedSettingsModal>) => (
+            <Comp
+              open={settingsOpen}
+              initialTab={settingsTab}
+              hasPendingUpdate={hasPendingUpdate}
+              toolActions={{
+                openManagement: () => handleOpenVisualCenter('storage'),
+                capture: plugins.some((plugin) => plugin.enabled && plugin.manifest.id === 'builtin.screenshot-pin')
+                  ? () => handleOpenPlugin('builtin.screenshot-pin') : undefined,
+                openCaptures: () => handleOpenPlugin('builtin.screenshot-pin:manager'),
+                openRecentPlugin: () => handleOpenPlugin('__last__'),
+                toggleWidget: handleToggleWidget,
+                openTasks: handleOpenTasks,
+                openInsights: handleOpenInsightsDefault,
+                openTemplates: handleOpenTemplates,
+                importFiles: handleImportAnyCb,
+                importFolder: handleImportFolderCb,
+                importZip: handleImportZipFolderCb,
+                openHelp: handleOpenHelp
+              }}
+              highlightSyncIssue={highlightSyncIssue}
+              expandSyncLogs={expandSyncLogs}
+              appConfig={appConfig}
+              syncStatus={syncStatus}
+              lockStatus={lockStatus}
+              onOpenLockModal={handleOpenLockModalCb}
+              onRelockSession={handleRelockSessionCb}
+              onClose={() => {
+                settingsOpenReqRef.current++
+                setSettingsOpen(false)
+                setHighlightSyncIssue(false)
+                setExpandSyncLogs(false)
+              }}
+              onAppConfigUpdated={setAppConfig}
+              onSyncNow={handleSyncNow}
+              onPauseSync={async () => {
+                await window.api.pauseSync()
+                toast({ kind: 'info', message: '同步已暂停' })
+              }}
+              onResumeSync={async () => {
+                await window.api.resumeSync()
+                toast({ kind: 'info', message: '同步已恢复' })
+              }}
+              onStatsRefresh={refreshMetadata}
+              onToast={handleToastCb}
+            />
+          )
+          return LoadedSettingsModal ? (
+            settingsModalNode(LoadedSettingsModal)
+          ) : (
+            <Suspense fallback={null}>{settingsModalNode(SettingsModal)}</Suspense>
+          )
+        })()}
       </LazyPresence>
 
       <ImportProgressCard

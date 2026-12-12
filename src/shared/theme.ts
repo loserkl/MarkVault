@@ -41,26 +41,31 @@ export const THEME_PALETTES = {
   },
   inkGold: {
     label: '墨金', scheme: 'dark', window: '#201f1d', sidebar: '#181816', text: '#f3eee4', accent: '#e0c38b'
-  },
-  roseQuartz: {
-    label: '蔷薇', scheme: 'light', window: '#fffafb', sidebar: '#f1e6eb', text: '#352531', accent: '#914661'
-  },
-  deepSea: {
-    label: '深海', scheme: 'dark', window: '#13272d', sidebar: '#0e2026', text: '#e7f7f6', accent: '#79d6ca'
   }
 } as const satisfies Record<string, ThemePalette>
 
-type FixedThemeMode = keyof typeof THEME_PALETTES
+export type FixedThemeMode = keyof typeof THEME_PALETTES
 export type ThemeMode = 'system' | FixedThemeMode
 export const THEME_MODES: readonly ThemeMode[] = [
   'system',
   ...Object.keys(THEME_PALETTES) as FixedThemeMode[]
 ]
 
+export const CORE_THEME_MODES: readonly ThemeMode[] = ['system', 'light', 'dark', 'monochrome']
+export const EXTRA_LIGHT_THEME_MODES: readonly FixedThemeMode[] = ['paper', 'mist', 'lavender', 'celadon']
+export const EXTRA_DARK_THEME_MODES: readonly FixedThemeMode[] = ['midnight', 'pine', 'ember', 'inkGold']
+
+export const LEGACY_THEME_MIGRATIONS: Readonly<Record<string, FixedThemeMode>> = {
+  roseQuartz: 'lavender',
+  deepSea: 'pine'
+}
+
 export function normalizeThemeMode(value: unknown): ThemeMode {
-  return typeof value === 'string' && Object.hasOwn(THEME_PALETTES, value)
-    ? value as FixedThemeMode
-    : 'system'
+  if (typeof value !== 'string') return 'system'
+  if (Object.hasOwn(LEGACY_THEME_MIGRATIONS, value)) {
+    return LEGACY_THEME_MIGRATIONS[value]
+  }
+  return Object.hasOwn(THEME_PALETTES, value) ? (value as FixedThemeMode) : 'system'
 }
 
 export function resolveThemePalette(theme: ThemeMode, systemDark: boolean): ThemePalette {

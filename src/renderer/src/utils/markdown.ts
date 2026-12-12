@@ -6,12 +6,22 @@ import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteH
 import { tableLayoutPlugin } from '@shared/tableLayout'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import {
+  createHeadingSlugGenerator,
   extractHeadingsFromMarkdown,
+  findAutoTocBlocks,
+  type AutoTocBlockRange,
+  type HeadingSlugGenerator,
   type TocHeading
 } from './markdownLight'
 import { getLoadedKatex } from './katexLoader'
 import { BoundedCache } from './boundedCache'
 import { registerMemoryCache } from './cacheRegistry'
+
+export interface CompiledMarkdownChunk {
+  key: string
+  html: string
+  startLine: number
+}
 
 export interface CompiledMarkdownResult {
   html: string
@@ -20,15 +30,37 @@ export interface CompiledMarkdownResult {
   hasMath: boolean
 }
 
+export interface CompiledMarkdownChunksResult {
+  chunks: CompiledMarkdownChunk[]
+  headings: TocHeading[]
+  hasMermaid: boolean
+  hasMath: boolean
+  /** Lightweight version fingerprint changing whenever any chunk's HTML changes */
+  versionKey: string
+}
+
+interface CachedSectionBase {
+  templateHtml: string
+  headings: TocHeading[]
+  taskCount: number
+  hasMermaid: boolean
+  hasMath: boolean
+}
+
 const MAX_CACHED_MARKDOWN_CHARS = 180_000
-const hljsPreviewCache = new BoundedCache<string, string>(160, 1024 * 1024)
-const katexPreviewCache = new BoundedCache<string, string>(240, 512 * 1024)
+const CHUNK_SPLIT_THRESHOLD_CHARS = 12_000
+const hljsPreviewCache = new BoundedCache<string, string>(256, 1_536 * 1024)
+const katexPreviewCache = new BoundedCache<string, string>(512, 2_048 * 1024)
 const compiledMarkdownCache = new BoundedCache<string, CompiledMarkdownResult>(28, 1_536 * 1024)
+const sectionBaseCache = new BoundedCache<string, CachedSectionBase>(512, 8 * 1024 * 1024)
+const stampedChunkCache = new BoundedCache<string, string>(512, 8 * 1024 * 1024)
 
 export function clearMarkdownPreviewCaches(): void {
   hljsPreviewCache.clear()
   katexPreviewCache.clear()
   compiledMarkdownCache.clear()
+  sectionBaseCache.clear()
+  stampedChunkCache.clear()
 }
 
 registerMemoryCache({
@@ -38,13 +70,20 @@ registerMemoryCache({
     const h = hljsPreviewCache.getStats()
     const k = katexPreviewCache.getStats()
     const c = compiledMarkdownCache.getStats()
-    return { entries: h.entries + k.entries + c.entries, approxBytes: h.bytes + k.bytes + c.bytes }
+    const sb = sectionBaseCache.getStats()
+    const sc = stampedChunkCache.getStats()
+    return {
+      entries: h.entries + k.entries + c.entries + sb.entries + sc.entries,
+      approxBytes: h.bytes + k.bytes + c.bytes + sb.bytes + sc.bytes
+    }
   },
   trim: (mode) => {
     if (mode === 'gentle') {
-      hljsPreviewCache.trimTo(40, 256 * 1024)
-      katexPreviewCache.trimTo(60, 128 * 1024)
+      hljsPreviewCache.trimTo(64, 384 * 1024)
+      katexPreviewCache.trimTo(96, 512 * 1024)
       compiledMarkdownCache.trimTo(8, 384 * 1024)
+      sectionBaseCache.trimTo(128, 2 * 1024 * 1024)
+      stampedChunkCache.trimTo(128, 2 * 1024 * 1024)
     } else {
       clearMarkdownPreviewCaches()
     }
@@ -356,6 +395,8 @@ function transformCallouts(html: string): string {
 interface PreviewRenderEnv {
   headings: TocHeading[]
   headingCounter: number
+  slugGen: HeadingSlugGenerator
+  tocLineRanges: AutoTocBlockRange[]
   hasMermaid: boolean
   hasMath: boolean
 }
@@ -410,19 +451,46 @@ function getPreviewMarkdownIt(): MarkdownIt {
     const text = nextToken
       ? (nextToken.children
           ? nextToken.children
-              .map((child) => (child.type === 'text' || child.type === 'code_inline' ? child.content : ''))
+              .map((child) => {
+                if (
+                  child.type === 'text' ||
+                  child.type === 'code_inline' ||
+                  child.type === 'mv_highlight'
+                ) {
+                  return child.content
+                }
+                if (child.type === 'mv_wikilink') {
+                  const parts = child.content.split('|')
+                  return parts[1] || parts[0] || ''
+                }
+                if (child.type === 'image') {
+                  return child.content || ''
+                }
+                return ''
+              })
               .join('')
           : nextToken.content
         )
           .replace(/\s+/g, ' ')
           .trim()
       : ''
-    const id = `heading-${env ? env.headingCounter++ : idx}`
     const line = token.map ? token.map[0] : 0
-    token.attrSet('id', id)
+    const isTocOwnHeading = Boolean(
+      env?.tocLineRanges?.some((r) => line >= r.startLine && line <= r.endLine)
+    )
     token.attrSet('data-source-line', String(line))
-    if (text && env?.headings) {
-      env.headings.push({ level, text, id, line })
+    if (isTocOwnHeading) {
+      token.attrSet('data-toc-heading', 'true')
+    } else {
+      const id = `heading-${env ? env.headingCounter++ : idx}`
+      const slug = text ? (env?.slugGen ? env.slugGen.next(text) : '') : ''
+      token.attrSet('id', id)
+      if (slug) {
+        token.attrSet('data-heading-slug', slug)
+      }
+      if (text && env?.headings) {
+        env.headings.push({ level, text, id, slug, line })
+      }
     }
     return defaultHeadingOpen(tokens, idx, options, env, self)
   }
@@ -508,6 +576,8 @@ export function renderMarkdownWithToc(markdown: string): CompiledMarkdownResult 
   const env: PreviewRenderEnv = {
     headings: [],
     headingCounter: 0,
+    slugGen: createHeadingSlugGenerator(),
+    tocLineRanges: findAutoTocBlocks(raw),
     hasMermaid: false,
     hasMath: false
   }
@@ -565,5 +635,286 @@ export function renderMarkdownWithToc(markdown: string): CompiledMarkdownResult 
     headings: env.headings,
     hasMermaid: env.hasMermaid,
     hasMath: env.hasMath
+  }
+}
+
+interface RawMarkdownChunk {
+  text: string
+  startLine: number
+}
+
+function splitMarkdownIntoSafeChunks(markdown: string): RawMarkdownChunk[] {
+  const lines = markdown.split('\n')
+  const chunks: RawMarkdownChunk[] = []
+  let inFence: { marker: '`' | '~'; length: number } | null = null
+  let inMath = false
+  let detailsDepth = 0
+  let inAutoToc = false
+  let chunkStart = 0
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]
+
+    if (!inFence) {
+      const openFence = /^\s*(`{3,}|~{3,})/.exec(line)
+      if (openFence) {
+        const seq = openFence[1]
+        const marker = seq[0] as '`' | '~'
+        if (!(marker === '`' && line.slice(openFence[0].length).includes('`'))) {
+          inFence = { marker, length: seq.length }
+          continue
+        }
+      }
+    } else {
+      const closeFence = /^\s*(`{3,}|~{3,})\s*$/.exec(line)
+      if (
+        closeFence &&
+        closeFence[1][0] === inFence.marker &&
+        closeFence[1].length >= inFence.length
+      ) {
+        inFence = null
+      }
+      continue
+    }
+
+    const trimmed = line.trim()
+    if (trimmed.startsWith('$$')) {
+      if (!(trimmed.length > 4 && trimmed.endsWith('$$'))) {
+        inMath = !inMath
+      }
+      continue
+    }
+    if (inMath) continue
+
+    if (trimmed === '<!-- mv-toc:start -->') {
+      inAutoToc = true
+      continue
+    }
+    if (inAutoToc) {
+      if (trimmed === '<!-- mv-toc:end -->') inAutoToc = false
+      continue
+    }
+
+    if (/^<details(?:\s+open)?>/i.test(trimmed)) {
+      detailsDepth++
+      continue
+    }
+    if (/^<\/details>\s*$/i.test(trimmed)) {
+      if (detailsDepth > 0) detailsDepth--
+      continue
+    }
+    if (detailsDepth > 0) continue
+
+    if (i > chunkStart && /^#{1,6}\s+\S/.test(line)) {
+      chunks.push({
+        text: lines.slice(chunkStart, i).join('\n'),
+        startLine: chunkStart
+      })
+      chunkStart = i
+    }
+  }
+
+  if (chunkStart < lines.length) {
+    chunks.push({
+      text: lines.slice(chunkStart).join('\n'),
+      startLine: chunkStart
+    })
+  }
+  return chunks
+}
+
+function compileMarkdownSectionBase(segment: string, katexKey: string): CachedSectionBase {
+  const cacheKey = `${katexKey}\u0000${segment}`
+  const cached = sectionBaseCache.get(cacheKey)
+  if (cached) return cached
+
+  const md = getPreviewMarkdownIt()
+  const env: PreviewRenderEnv = {
+    headings: [],
+    headingCounter: 0,
+    slugGen: createHeadingSlugGenerator(),
+    tocLineRanges: findAutoTocBlocks(segment),
+    hasMermaid: false,
+    hasMath: false
+  }
+
+  let html = ''
+  let renderFailed = false
+  try {
+    html = md.render(segment, env)
+    html = transformCallouts(html)
+  } catch (err) {
+    renderFailed = true
+    console.error('[MarkVault markdown section render error]', err)
+    html = `<pre>${md.utils.escapeHtml(segment)}</pre>`
+  }
+
+  html = html.replace(
+    /src="(?:\.[\\/])?(assets[\\/][^"]+)"/gi,
+    (_m, rel: string) => `src="vault-asset://vault/${rel.replace(/\\/g, '/')}"`
+  )
+  html = html.replace(/<img\b([^>]*?)>/gi, (_match, attrs: string) => {
+    let nextAttrs = attrs
+    if (!/\bclass=/i.test(nextAttrs)) {
+      nextAttrs += ' class="md-zoomable-img"'
+    } else if (!/\bmd-zoomable-img\b/.test(nextAttrs)) {
+      nextAttrs = nextAttrs.replace(/\bclass="([^"]*)"/i, 'class="$1 md-zoomable-img"')
+    }
+    if (!/\bloading=/i.test(nextAttrs)) {
+      nextAttrs += ' loading="lazy" decoding="async"'
+    }
+    return `<img${nextAttrs}>`
+  })
+
+  let taskCount = 0
+  html = html.replace(
+    /<input([^>]*class="task-list-item-checkbox"[^>]*)>/gi,
+    (_m, attrs: string) => {
+      const cleaned = attrs.replace(/\sdisabled(?:="")?/gi, '')
+      return `<input data-task-index="${taskCount++}"${cleaned}>`
+    }
+  )
+
+  const safeHtml = sanitizeNoteHtml(html, { vaultPreview: true })
+  const entry: CachedSectionBase = {
+    templateHtml: safeHtml,
+    headings: env.headings,
+    taskCount,
+    hasMermaid: env.hasMermaid,
+    hasMath: env.hasMath
+  }
+  if (!renderFailed) {
+    const approxBytes = (segment.length + safeHtml.length) * 2 + env.headings.length * 96
+    sectionBaseCache.set(cacheKey, entry, approxBytes)
+  }
+  return entry
+}
+
+function escapeAttrValue(val: string): string {
+  return val.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+}
+
+/**
+ * Incremental section-chunked compiler for long Markdown documents in Preview/Split panes.
+ * Unchanged sections hit O(1) caches and return reference-identical HTML strings so React.memo
+ * skips DOM replacement for all untouched sections during live editing.
+ */
+export function renderMarkdownChunksWithToc(markdown: string): CompiledMarkdownChunksResult {
+  const raw = markdown || ''
+  if (raw.length < CHUNK_SPLIT_THRESHOLD_CHARS || /^\s*\[[^\]]+\]:\s+/m.test(raw)) {
+    const single = renderMarkdownWithToc(raw)
+    return {
+      chunks: [{ key: '0', html: single.html, startLine: 0 }],
+      headings: single.headings,
+      hasMermaid: single.hasMermaid,
+      hasMath: single.hasMath,
+      versionKey: `single:${raw.length}:${single.html.length}`
+    }
+  }
+
+  const rawChunks = splitMarkdownIntoSafeChunks(raw)
+  if (rawChunks.length <= 1) {
+    const single = renderMarkdownWithToc(raw)
+    return {
+      chunks: [{ key: '0', html: single.html, startLine: 0 }],
+      headings: single.headings,
+      hasMermaid: single.hasMermaid,
+      hasMath: single.hasMath,
+      versionKey: `single:${raw.length}:${single.html.length}`
+    }
+  }
+
+  const katexKey = getLoadedKatex() ? 'k1' : 'k0'
+  const globalSlugGen = createHeadingSlugGenerator()
+  const allHeadings: TocHeading[] = []
+  const outChunks: CompiledMarkdownChunk[] = []
+  let headingOffset = 0
+  let taskOffset = 0
+  let hasMermaid = false
+  let hasMath = false
+  let hashAcc = 0x811c9dc5
+
+  for (let i = 0; i < rawChunks.length; i++) {
+    const chunk = rawChunks[i]
+    const base = compileMarkdownSectionBase(chunk.text, katexKey)
+    if (base.hasMermaid) hasMermaid = true
+    if (base.hasMath) hasMath = true
+
+    const chunkHeadings: TocHeading[] = []
+    let slugChanged = false
+    for (let hIdx = 0; hIdx < base.headings.length; hIdx++) {
+      const h = base.headings[hIdx]
+      const globalSlug = globalSlugGen.next(h.text)
+      if (globalSlug !== h.slug) slugChanged = true
+      const mapped: TocHeading = {
+        level: h.level,
+        text: h.text,
+        id: `heading-${headingOffset + hIdx}`,
+        slug: globalSlug,
+        line: chunk.startLine + h.line
+      }
+      chunkHeadings.push(mapped)
+      allHeadings.push(mapped)
+    }
+
+    const slugSig = chunkHeadings.map((h) => h.slug || '').join('\u0001')
+    const stampedKey = `${katexKey}|${chunk.startLine}|${headingOffset}|${taskOffset}|${slugSig}|${chunk.text}`
+    let finalHtml = stampedChunkCache.get(stampedKey)
+
+    if (finalHtml === undefined) {
+      let stamped = base.templateHtml
+      if (chunk.startLine > 0) {
+        stamped = stamped.replace(
+          /data-source-line="(\d+)"/g,
+          (_m, n: string) => `data-source-line="${Number(n) + chunk.startLine}"`
+        )
+      }
+      if ((headingOffset > 0 || slugChanged) && chunkHeadings.length > 0) {
+        stamped = stamped.replace(
+          /<(h[1-6])\b([^>]*)\bid="heading-(\d+)"([^>]*)>/g,
+          (_m, tag: string, before: string, rawIdx: string, after: string) => {
+            const localIdx = Number(rawIdx)
+            const mapped = chunkHeadings[localIdx]
+            if (!mapped) return _m
+            const nextId = mapped.id
+            const nextSlugAttr = mapped.slug
+              ? `data-heading-slug="${escapeAttrValue(mapped.slug)}"`
+              : ''
+            const merged = `${before}id="${nextId}"${after}`.replace(
+              /data-heading-slug="[^"]*"/,
+              nextSlugAttr
+            )
+            return `<${tag}${merged}>`
+          }
+        )
+      }
+      if (taskOffset > 0 && base.taskCount > 0) {
+        stamped = stamped.replace(
+          /data-task-index="(\d+)"/g,
+          (_m, n: string) => `data-task-index="${Number(n) + taskOffset}"`
+        )
+      }
+      finalHtml = stamped
+      stampedChunkCache.set(stampedKey, finalHtml, finalHtml.length * 2)
+    }
+
+    hashAcc ^= finalHtml.length + i * 31
+    hashAcc = Math.imul(hashAcc, 0x01000193)
+    outChunks.push({
+      key: String(i),
+      html: finalHtml,
+      startLine: chunk.startLine
+    })
+
+    headingOffset += base.headings.length
+    taskOffset += base.taskCount
+  }
+
+  return {
+    chunks: outChunks,
+    headings: allHeadings,
+    hasMermaid,
+    hasMath,
+    versionKey: `${outChunks.length}:${(hashAcc >>> 0).toString(36)}`
   }
 }

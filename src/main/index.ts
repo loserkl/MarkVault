@@ -5482,12 +5482,34 @@ function registerIpcHandlers(): void {
     const created = await runDbWrite(() => {
       const db = requireDb()
       assertNoteUnlocked(db, noteId)
+      if (db.getNoteLockFlag(noteId)) {
+        throw new Error('已加锁笔记的正文受隐私保护，不能存为普通模板')
+      }
       return db.saveNoteAsTemplate(noteId)
     })
     activeSync?.notifyLocalChange()
     sendToAllWindows('vault:reloaded', { changedNoteIds: [created.id], localSource: true })
     return created
   })
+
+  handle(
+    'templates:save-snippet',
+    async (_e, payload: { name: string; contentMd: string; sourceNoteId?: string }) => {
+      const created = await runDbWrite(() => {
+        const db = requireDb()
+        if (payload.sourceNoteId) {
+          assertNoteUnlocked(db, payload.sourceNoteId)
+          if (db.getNoteLockFlag(payload.sourceNoteId)) {
+            throw new Error('已加锁笔记的正文受隐私保护，不能存为普通片段')
+          }
+        }
+        return db.saveSnippetAsTemplate(payload.name, payload.contentMd, payload.sourceNoteId)
+      })
+      activeSync?.notifyLocalChange()
+      sendToAllWindows('vault:reloaded', { changedNoteIds: [created.id], localSource: true })
+      return created
+    }
+  )
 
   // ==================== Universal OpenAI-Compatible AI Assistant ====================
   // Use Chromium's net.fetch so AI requests honor macOS/Windows system proxies (e.g. Clash/Mihomo) & OS certs

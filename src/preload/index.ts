@@ -449,6 +449,11 @@ export const api = {
   listCustomTemplates: (): Promise<Note[]> => ipcRenderer.invoke('templates:list-custom'),
   saveNoteAsTemplate: (noteId: string): Promise<Note> =>
     ipcRenderer.invoke('templates:save-from-note', noteId),
+  saveSnippetAsTemplate: (payload: {
+    name: string
+    contentMd: string
+    sourceNoteId?: string
+  }): Promise<Note> => ipcRenderer.invoke('templates:save-snippet', payload),
 
   // Universal OpenAI-Compatible AI Assistant
   getAiConfig: (): Promise<AiConfig> => ipcRenderer.invoke('ai:get-config'),

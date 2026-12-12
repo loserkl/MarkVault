@@ -127,10 +127,11 @@ export const PAGE_GUIDES = {
 
 export const SETTINGS_GUIDES = {
   general: guide('settings.general', '通用设置',
+    ['常用设置', '首屏直达当前主题、正文字号与默认编辑模式，点击即定位对应控件。', '[data-guide-section="常用设置"]'],
     ['启动与工作台', '选择启动时打开首页或上次的笔记，设置新笔记默认建在当前文件夹还是根目录。', '[aria-label="启动时打开"]'],
     ['设备与安全', '设置本机标识。打开笔记库后可配置笔记安全密码与锁定行为。', '[aria-label="设备名称"]']),
   appearance: guide('settings.appearance', '外观设置',
-    ['主题', '选择跟随系统、明暗主题或其他配色风格，预览后即时应用。', '[aria-label="界面主题"]'],
+    ['主题', '首行快速切换跟随系统、浅色、深色或纯黑白，更多浅色/深色主题按需展开。', '[aria-label="界面主题"]'],
     ['界面布局', '切换侧栏文字显示，也可以调整界面密度与正文排版。', '[aria-label="侧栏显示文字"]']),
   editor: guide('settings.editor', '编辑器设置',
     ['写作偏好', '选择默认写作、源码或阅读视图，以及字体和排版设置。', '[aria-label="默认视图"]'],

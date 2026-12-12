@@ -8,11 +8,23 @@ import { undo, redo } from '@codemirror/commands'
 import { openSearchPanel } from '@codemirror/search'
 import type { Note } from '@shared/types'
 import { SelectionBubble, type SelectionAiAction, type SelectionPluginOption } from './SelectionBubble'
-import type { SelectionAiPayload, SelectionPluginPayload } from './RichMarkdownEditor'
+import type {
+  EditorCursorAnchor,
+  SaveSelectionSnippetPayload,
+  SelectionAiPayload,
+  SelectionPluginPayload
+} from './RichMarkdownEditor'
 import { rememberPrefItem } from '../../utils/prefs'
 import { SlashMenu, filterSlashGroups } from './SlashMenu'
 import { createSlashCommands, type SlashCommandItem, type SlashRecipe } from './slashCommands'
 import { insertCodeBlockAtCursor, useCodeMirror, wrapSelection } from './useCodeMirror'
+import { moveMarkdownSection, type SectionMoveDirection } from '../../utils/sectionMove'
+import { extractHeadingsFromMarkdown } from '../../utils/markdownLight'
+import {
+  buildAutoTocMarkdown,
+  findAutoTocBlockAtOffset,
+  updateAutoTocInMarkdown
+} from '../../utils/toc'
 
 export interface SplitCodeEditorHandle {
   focus: () => void
@@ -28,6 +40,15 @@ export interface SplitCodeEditorHandle {
   setScrollRatio: (ratio: number) => void
   jumpToLine: (lineZeroBased: number) => void
   getMarkdown: () => string
+  captureCursorAnchor: () => EditorCursorAnchor | null
+  restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
+  insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
+  moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  insertOrUpdateToc: (
+    mode: 'insert' | 'update',
+    replaceFrom?: number,
+    replaceTo?: number
+  ) => { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number }
 }
 
 interface SplitCodeEditorProps {
@@ -43,6 +64,8 @@ interface SplitCodeEditorProps {
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onPluginWithSelection?: (payload: SelectionPluginPayload) => void
   onOpenPluginCenter?: () => void
+  onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
+  onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -61,6 +84,8 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       onAskAiWithSelection,
       onPluginWithSelection,
       onOpenPluginCenter,
+      onOpenSnippetPicker,
+      onSaveSelectionAsSnippet,
       onToast
     },
     ref
@@ -74,17 +99,69 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
 
     const aiRecipeRef = useRef(onAiRecipe)
     aiRecipeRef.current = onAiRecipe
+    const noteIdRef = useRef(note.id)
+    noteIdRef.current = note.id
+    const noteDeletedRef = useRef(note.isDeleted)
+    noteDeletedRef.current = note.isDeleted
+    const onOpenSnippetPickerRef = useRef(onOpenSnippetPicker)
+    onOpenSnippetPickerRef.current = onOpenSnippetPicker
+    const runSplitTocRef = useRef<
+      (
+        mode: 'insert' | 'update',
+        replaceFrom?: number,
+        replaceTo?: number
+      ) => { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number }
+    >(() => ({ status: 'no-headings', count: 0 }))
+    const onToastRef = useRef(onToast)
+    onToastRef.current = onToast
     const slashCommands = useMemo(
       () =>
         createSlashCommands({
           onOpenTableModal: () => onOpenTableModalRef.current(),
           onPickImage: (f, t) => onPickImageRef.current(f, t),
+          onOpenSnippetPicker: () => {
+            const view = viewRef.current
+            if (!view) return
+            onOpenSnippetPickerRef.current?.({
+              noteId: noteIdRef.current,
+              pos: view.state.selection.main.from,
+              docRef: view.state.doc
+            })
+          },
+          onInsertToc: (f, t) => {
+            const res = runSplitTocRef.current('insert', f, t)
+            if (res.status === 'inserted') {
+              onToastRef.current(`已插入 ${res.count} 项可跳转目录`, 'success')
+            } else if (res.status === 'updated') {
+              onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+            } else if (res.status === 'no-headings') {
+              onToastRef.current('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
+            }
+          },
+          onUpdateToc: (f, t) => {
+            const res = runSplitTocRef.current('update', f, t)
+            if (res.status === 'updated') {
+              onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+            } else if (res.status === 'not-in-toc') {
+              onToastRef.current('请先将光标放在自动生成的目录内再更新，普通列表保持原样', 'info')
+            } else if (res.status === 'no-headings') {
+              onToastRef.current('当前文档还没有标题（# / ##），无法更新目录', 'info')
+            }
+          },
           onAiRecipe: (recipe) => aiRecipeRef.current?.(recipe)
         }),
       []
     )
 
-    const { viewRef, suppressSyncUntilRef, selectionBubble, setSelectionBubble, slashMenu, setSlashMenu } = useCodeMirror({
+    const {
+      viewRef,
+      suppressSyncUntilRef,
+      flushPendingEmitRef,
+      selectionBubble,
+      setSelectionBubble,
+      slashMenu,
+      setSlashMenu
+    } = useCodeMirror({
       note,
       enabled: true,
       containerRef: cmContainerRef,
@@ -121,8 +198,85 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
       rememberPrefItem('recentSlash', cmd.id, 3)
       cmd.action(view, slashMenu.from, view.state.selection.main.head)
       setSlashMenu(null)
-      view.focus()
+      if (cmd.id !== 'snippet' && cmd.id !== 'table') {
+        view.focus()
+      }
     }
+
+    const runSplitToc = (
+      mode: 'insert' | 'update',
+      replaceFrom?: number,
+      replaceTo?: number
+    ): { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number } => {
+      const view = viewRef.current
+      if (!view || noteDeletedRef.current) return { status: 'no-headings', count: 0 }
+      const currentMd = view.state.doc.toString()
+      const selFrom = replaceFrom ?? view.state.selection.main.from
+      const selTo = replaceTo ?? view.state.selection.main.to
+
+      const enclosing = findAutoTocBlockAtOffset(currentMd, selFrom)
+      if (mode === 'update' || enclosing) {
+        if (!enclosing) {
+          if (replaceFrom !== undefined && replaceTo !== undefined && replaceTo > replaceFrom) {
+            view.dispatch({
+              changes: { from: replaceFrom, to: replaceTo, insert: '' },
+              selection: { anchor: replaceFrom }
+            })
+            flushPendingEmitRef.current()
+          }
+          return { status: 'not-in-toc', count: 0 }
+        }
+        const upd = updateAutoTocInMarkdown(currentMd, selFrom)
+        if (upd.status !== 'updated') {
+          if (replaceFrom !== undefined && replaceTo !== undefined && replaceTo > replaceFrom) {
+            view.dispatch({
+              changes: { from: replaceFrom, to: replaceTo, insert: '' },
+              selection: { anchor: replaceFrom }
+            })
+            flushPendingEmitRef.current()
+          }
+          return { status: upd.status, count: 0 }
+        }
+        const nextAnchor = upd.range.from + upd.range.insert.length
+        view.dispatch({
+          changes: { from: upd.range.from, to: upd.range.to, insert: upd.range.insert },
+          selection: { anchor: nextAnchor },
+          effects: EditorView.scrollIntoView(nextAnchor)
+        })
+        view.focus()
+        flushPendingEmitRef.current()
+        return { status: 'updated', count: upd.count }
+      }
+
+      const headings = extractHeadingsFromMarkdown(currentMd)
+      if (headings.length === 0) {
+        if (replaceFrom !== undefined && replaceTo !== undefined && replaceTo > replaceFrom) {
+          view.dispatch({
+            changes: { from: replaceFrom, to: replaceTo, insert: '' },
+            selection: { anchor: replaceFrom }
+          })
+          flushPendingEmitRef.current()
+        }
+        return { status: 'no-headings', count: 0 }
+      }
+
+      const tocBlock = buildAutoTocMarkdown(headings)
+      const beforeChar = selFrom > 0 ? view.state.sliceDoc(selFrom - 1, selFrom) : ''
+      const afterChar = selTo < view.state.doc.length ? view.state.sliceDoc(selTo, selTo + 1) : ''
+      const prefix = selFrom > 0 && beforeChar !== '\n' ? '\n\n' : ''
+      const suffix = selTo < view.state.doc.length && afterChar !== '\n' ? '\n\n' : '\n'
+      const insert = `${prefix}${tocBlock}${suffix}`
+      const anchor = selFrom + prefix.length + tocBlock.length
+      view.dispatch({
+        changes: { from: selFrom, to: selTo, insert },
+        selection: { anchor },
+        effects: EditorView.scrollIntoView(anchor)
+      })
+      view.focus()
+      flushPendingEmitRef.current()
+      return { status: 'inserted', count: headings.length }
+    }
+    runSplitTocRef.current = runSplitToc
 
     useImperativeHandle(
       ref,
@@ -195,7 +349,79 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
             effects: EditorView.scrollIntoView(line.from, { y: 'start' })
           })
         },
-        getMarkdown: () => viewRef.current?.state.doc.toString() ?? note.contentMd
+        getMarkdown: () => viewRef.current?.state.doc.toString() ?? note.contentMd,
+        captureCursorAnchor: () => {
+          const view = viewRef.current
+          if (!view) return null
+          return {
+            noteId: noteIdRef.current,
+            pos: view.state.selection.main.from,
+            docRef: view.state.doc
+          }
+        },
+        restoreCursorAnchor: (anchor) => {
+          const view = viewRef.current
+          if (!view) return false
+          if (noteIdRef.current !== anchor.noteId || anchor.docRef !== view.state.doc) return false
+          const pos = Math.max(0, Math.min(anchor.pos, view.state.doc.length))
+          view.dispatch({
+            selection: { anchor: pos },
+            effects: EditorView.scrollIntoView(pos)
+          })
+          view.focus()
+          return true
+        },
+        insertMarkdownAtAnchor: (anchor, md) => {
+          const view = viewRef.current
+          if (!view || noteDeletedRef.current) return false
+          if (noteIdRef.current !== anchor.noteId || anchor.docRef !== view.state.doc) return false
+          if (anchor.pos < 0 || anchor.pos > view.state.doc.length) return false
+          const clean = md.trim()
+          if (!clean) return false
+          const line = view.state.doc.lineAt(anchor.pos)
+          const beforeOnLine = view.state.sliceDoc(line.from, anchor.pos)
+          const afterOnLine = view.state.sliceDoc(anchor.pos, line.to)
+          const isMultiLine = clean.includes('\n')
+          const prefix = isMultiLine && beforeOnLine.trim().length > 0 ? '\n\n' : ''
+          const suffix = isMultiLine && afterOnLine.trim().length > 0 ? '\n\n' : ''
+          const payload = `${prefix}${clean}${suffix}`
+          const caretPos = anchor.pos + prefix.length + clean.length
+          view.dispatch({
+            changes: { from: anchor.pos, to: anchor.pos, insert: payload },
+            selection: { anchor: caretPos },
+            effects: EditorView.scrollIntoView(caretPos)
+          })
+          view.focus()
+          flushPendingEmitRef.current()
+          return true
+        },
+        moveSection: (headingIndex, direction) => {
+          const view = viewRef.current
+          if (!view || noteDeletedRef.current) return null
+          const currentMd = view.state.doc.toString()
+          const res = moveMarkdownSection(currentMd, headingIndex, direction)
+          if (!res.changed) return null
+          const from = view.state.doc.line(res.startLine + 1).from
+          const to = view.state.doc.line(res.endLine).to
+          const insert = res.replacementLines.join('\n')
+          const relLine = res.movedHeadingLine - res.startLine
+          let relOffset = 0
+          for (let i = 0; i < relLine && i < res.replacementLines.length; i++) {
+            relOffset += res.replacementLines[i].length + 1
+          }
+          const anchorPos = from + relOffset
+          suppressSyncUntilRef.current = performance.now() + 450
+          view.dispatch({
+            changes: { from, to, insert },
+            selection: { anchor: anchorPos },
+            effects: EditorView.scrollIntoView(anchorPos, { y: 'start' })
+          })
+          view.focus()
+          flushPendingEmitRef.current()
+          return res.movedHeadingIndex
+        },
+        insertOrUpdateToc: (mode, replaceFrom, replaceTo) =>
+          runSplitTocRef.current(mode, replaceFrom, replaceTo)
       }),
       [note.contentMd]
     )
@@ -211,6 +437,19 @@ export const SplitCodeEditor = forwardRef<SplitCodeEditorHandle, SplitCodeEditor
           plugins={selectionPlugins}
           onLinePrefix={cmLinePrefix}
           onWrap={cmWrap}
+          onSaveSnippet={
+            onSaveSelectionAsSnippet && !note.isDeleted && !note.isLocked
+              ? () => {
+                  const view = viewRef.current
+                  if (!view) return
+                  const { from, to } = view.state.selection.main
+                  const md = view.state.sliceDoc(from, to).trim()
+                  if (!md) return
+                  setSelectionBubble(null)
+                  onSaveSelectionAsSnippet({ noteId: note.id, contentMd: md })
+                }
+              : undefined
+          }
           onOpenPluginCenter={onOpenPluginCenter}
           onPluginAction={
             onPluginWithSelection

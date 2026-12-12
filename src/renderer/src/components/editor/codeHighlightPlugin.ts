@@ -281,6 +281,49 @@ export function createCodeHighlightPlugin(nodeTypeName = 'codeBlock'): Plugin<De
           return buildBudgetedInitialDecorations(newState.doc, nodeTypeName)
         }
 
+        // Fast path: pure inline text edit strictly inside a single top-level non-code textblock
+        // cannot create, convert, edit, or delete any codeBlock elsewhere in the document.
+        const oldSel = oldState.selection
+        const newSel = newState.selection
+        const step0 = tr.steps[0] as
+          | {
+              from?: number
+              to?: number
+              slice?: { content: { childCount: number; firstChild: PMNode | null } }
+            }
+          | undefined
+        const isPureInlineEdit =
+          tr.steps.length === 1 &&
+          typeof step0?.from === 'number' &&
+          typeof step0?.to === 'number' &&
+          step0.slice !== undefined &&
+          (step0.slice.content.childCount === 0 ||
+            (step0.slice.content.childCount === 1 &&
+              Boolean(step0.slice.content.firstChild?.isInline))) &&
+          oldState.doc.childCount === newState.doc.childCount &&
+          oldSel.$from.depth === 1 &&
+          oldSel.$from.sameParent(oldSel.$to) &&
+          oldSel.$from.parent.type.name !== nodeTypeName &&
+          step0.from >= oldSel.$from.start(1) &&
+          step0.to <= oldSel.$from.end(1) &&
+          newSel.$from.depth === 1 &&
+          newSel.$from.parent.type.name !== nodeTypeName &&
+          oldSel.$from.index(0) === newSel.$from.index(0)
+        if (isPureInlineEdit) {
+          const editedChildEnd = oldSel.$from.after(1)
+          const delta = newState.doc.content.size - oldState.doc.content.size
+          const shiftedBlocks: CodeBlockEntry[] = new Array(prevBlocks.length)
+          for (let i = 0; i < prevBlocks.length; i++) {
+            const b = prevBlocks[i]
+            shiftedBlocks[i] =
+              b.pos >= editedChildEnd ? { pos: b.pos + delta, node: b.node } : b
+          }
+          docBlocksCache.set(newState.doc, shiftedBlocks)
+          if (deferredHighlightDocs.has(oldState.doc)) deferredHighlightDocs.add(newState.doc)
+          if (urgentDeferredDocs.has(oldState.doc)) urgentDeferredDocs.add(newState.doc)
+          return oldSet.map(tr.mapping, newState.doc)
+        }
+
         const nextBlocks = collectCodeBlocks(newState.doc, nodeTypeName)
         docBlocksCache.set(newState.doc, nextBlocks)
 

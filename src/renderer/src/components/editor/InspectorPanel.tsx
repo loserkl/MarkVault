@@ -13,6 +13,7 @@ import { readingMinutes } from '../../utils/reading'
 import { usePref } from '../../utils/prefs'
 import { Button, DropdownSelect, EmptyState, IconButton, SegmentedControl, Skeleton, Switch, TagPill, Tooltip, useDelayedLoading, useToast } from '../../ui'
 import { OutlinePanel, type TocHeading } from './OutlinePanel'
+import type { SectionMoveDirection } from '../../utils/sectionMove'
 
 interface InspectorProps {
   note: Note | null
@@ -20,8 +21,10 @@ interface InspectorProps {
   tags: Tag[]
   headings: TocHeading[]
   activeHeadingIndex: number
+  canMoveSections?: boolean
   backlinks: NoteSummary[]
   onJumpHeading: (heading: TocHeading, index: number) => void
+  onMoveSection?: (headingIndex: number, direction: SectionMoveDirection) => void
   onSelectNote: (id: string) => void
   onOpenWikiLink: (title: string) => Promise<void>
   onCopyWikiLink?: (title: string) => void
@@ -112,7 +115,7 @@ function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   return <div className="flex min-h-8 items-start gap-2 py-1.5"><span className="w-[64px] shrink-0 pt-0.5 text-caption leading-5 text-tertiary">{label}</span><div className="min-w-0 flex-1 text-body break-words">{children}</div></div>
 }
 
-function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'backlinks' | 'onJumpHeading' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
+function NoteInfo({ note, folders, tags, onChangeFolder, onAddTag, onRemoveTag, onTogglePin, onToggleFavorite, onOpenHistory, onOpenReminder, onDuplicate, onSaveTemplate, onDelete }: Omit<InspectorProps, 'headings' | 'activeHeadingIndex' | 'canMoveSections' | 'backlinks' | 'onJumpHeading' | 'onMoveSection' | 'onSelectNote' | 'onOpenWikiLink' | 'onCopyWikiLink' | 'onClose' | 'ai'> & { note: Note }) {
   const [reminders, setReminders] = useState<ReminderItem[]>([])
   const [loading, setLoading] = useState(true)
   const [tagName, setTagName] = useState('')
@@ -231,7 +234,9 @@ export const InspectorPanel = memo(function InspectorPanel(props: InspectorProps
         <CloseButton label="收起检查器" className="w-6 h-6" onClick={props.onClose} />
       </div>
       {tab === 'outline' && <OutlinePanel noteId={props.note?.id} wordCount={props.note?.wordCount || 0}
-        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex} onJumpHeading={props.onJumpHeading} />}
+        headings={props.headings} activeHeadingIndex={props.activeHeadingIndex}
+        canMoveSections={props.canMoveSections} onJumpHeading={props.onJumpHeading}
+        onMoveSection={props.onMoveSection} />}
       {tab === 'links' && <LinkList {...props} />}
       {tab === 'info' && (props.note ? <NoteInfo {...props} note={props.note} key={props.note.id} /> : <EmptyState compact icon={<Link2 size={28} />} title="打开笔记查看信息" />)}
       {props.ai && <div className={`min-h-0 flex-1 ${tab === 'ai' ? 'flex flex-col' : 'hidden'}`}>{props.ai}</div>}

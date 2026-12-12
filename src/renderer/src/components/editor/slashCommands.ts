@@ -21,6 +21,8 @@ import {
   ListOrdered,
   Minus,
   ListTree,
+  RefreshCw,
+  BookmarkPlus,
   Sparkles
 } from 'lucide-react'
 
@@ -37,7 +39,7 @@ const slashGroups = [
   { title: '基础', ids: ['paragraph', 'h1', 'h2', 'h3', 'quote', 'hr'] },
   { title: '列表', ids: ['ul', 'ol', 'todo'] },
   { title: '媒体', ids: ['image', 'table', 'code'] },
-  { title: '高级', ids: ['callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc'] },
+  { title: '高级', ids: ['snippet', 'callout', 'math', 'mermaid', 'details', 'wikilink', 'date', 'toc', 'toc-update'] },
   { title: 'AI', ids: ['ai-continue', 'ai-summary', 'ai-tasks'] }
 ] as const
 
@@ -47,12 +49,14 @@ const aliases: Record<string, string> = {
   todo: 'db dbqd', image: 'tp tupian', table: 'bg biaoge', code: 'dm daima',
   callout: 'ts tskp', math: 'gs sxgs', mermaid: 'lct', details: 'zd zdxqk',
   wikilink: 'sl shuanglian', date: 'rq sj rq sj', toc: 'ml mulu',
+  'toc-update': 'gxml gengxinmulu sxml refresh toc 更新目录 刷新目录',
+  snippet: 'pd pianduan mb moban snippet template 片段 模板',
   'ai-continue': 'xx xuxie', 'ai-summary': 'zy zongjie', 'ai-tasks': 'tqdb'
 }
 
 export const slashHints: Record<string, string> = {
   h1: '#', h2: '##', h3: '###', quote: '>', hr: '---', ul: '-', ol: '1.',
-  todo: '- [ ]', code: '```', image: '![]()', wikilink: '[[ ]]', math: '$$', toc: '## 目录'
+  todo: '- [ ]', code: '```', image: '![]()', wikilink: '[[ ]]', math: '$$', toc: '/目录', 'toc-update': '/更新目录', snippet: '/片段'
 }
 
 export function matchSlashCommand(query: string, command: SlashMetadata): boolean {
@@ -91,6 +95,9 @@ export interface SlashCommandItem extends SlashMetadata {
 export function createSlashCommands(callbacks: {
   onOpenTableModal: () => void
   onPickImage: (from: number, to: number) => void
+  onOpenSnippetPicker?: () => void
+  onInsertToc?: (from: number, to: number) => void
+  onUpdateToc?: (from: number, to: number) => void
   onAiRecipe?: (recipe: SlashRecipe) => void
 }): SlashCommandItem[] {
   const simple = (id: string, label: string, keywords: string, desc: string, icon: SlashCommandItem['icon'], text: string): SlashCommandItem => ({
@@ -103,14 +110,52 @@ export function createSlashCommands(callbacks: {
     simple('hr', '分割线', 'divider', '插入水平分割线', Minus, '---\n'),
     simple('ul', '无序列表', 'bullet list', '项目符号列表', List, '- '),
     simple('ol', '有序列表', 'ordered list', '数字编号列表', ListOrdered, '1. '),
+    ...(callbacks.onOpenSnippetPicker
+      ? [
+          {
+            id: 'snippet',
+            label: '插入片段',
+            keywords: 'snippet template pianduan 片段 模板 常用段落',
+            desc: '搜索内置与我的模板并插入光标处',
+            icon: BookmarkPlus,
+            action: (view: EditorView, from: number, to: number) => {
+              view.dispatch({
+                changes: { from, to, insert: '' },
+                selection: { anchor: from }
+              })
+              callbacks.onOpenSnippetPicker?.()
+            }
+          }
+        ]
+      : []),
     {
-      id: 'toc', label: '目录 TOC', keywords: 'toc 目录', desc: '从当前笔记标题生成目录', icon: ListTree,
+      id: 'toc',
+      label: '目录 TOC',
+      keywords: 'toc 目录 插入目录',
+      desc: '生成可跳转、可更新的分级目录',
+      icon: ListTree,
       action: (view, from, to) => {
-        const lines = view.state.doc.toString().split('\n').filter((line) => /^#{1,6}\s+/.test(line))
-        const text = '## 目录\n\n' + lines.map((line) => '- ' + line.replace(/^#+\s+/, '')).join('\n') + '\n'
-        view.dispatch({ changes: { from, to, insert: text }, selection: { anchor: from + text.length } })
+        if (callbacks.onInsertToc) {
+          callbacks.onInsertToc(from, to)
+          return
+        }
+        view.dispatch({ changes: { from, to, insert: '' }, selection: { anchor: from } })
       }
     },
+    ...(callbacks.onUpdateToc
+      ? [
+          {
+            id: 'toc-update',
+            label: '更新目录',
+            keywords: 'toc update 更新目录 刷新目录',
+            desc: '更新光标所在的自动生成目录',
+            icon: RefreshCw,
+            action: (_view: EditorView, from: number, to: number) => {
+              callbacks.onUpdateToc?.(from, to)
+            }
+          }
+        ]
+      : []),
     ...(callbacks.onAiRecipe ? ([
       { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
     ] as const).map(({ id, label }): SlashCommandItem => ({

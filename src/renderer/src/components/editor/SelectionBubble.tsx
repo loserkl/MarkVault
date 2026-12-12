@@ -8,6 +8,7 @@ import {
   Highlighter,
   Code,
   Link as LinkIcon,
+  BookmarkPlus,
   Puzzle,
   Sparkles,
   X
@@ -39,6 +40,7 @@ interface SelectionBubbleProps {
   onToggleHighlight?: () => void
   onToggleCode?: () => void
   onOpenLink?: () => void
+  onSaveSnippet?: () => void
   onAiAction?: (action: SelectionAiAction) => void
   onPluginAction?: (pluginId: string) => void
   onOpenPluginCenter?: () => void
@@ -86,6 +88,7 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
   onToggleHighlight,
   onToggleCode,
   onOpenLink,
+  onSaveSnippet,
   onAiAction,
   onPluginAction,
   onOpenPluginCenter,
@@ -275,6 +278,23 @@ export const SelectionBubble: React.FC<SelectionBubbleProps> = React.memo(({
           >
             <LinkIcon className="w-4 h-4" strokeWidth={1.75} />
           </BubbleBtn>
+          {onSaveSnippet && (
+            <>
+              <ToolbarGroup separated />
+              <Tooltip label="将选中正文存为可复用片段（保留格式）">
+                <Button
+                  variant="plain"
+                  size="sm"
+                  type="button"
+                  aria-label="存为片段"
+                  onClick={onSaveSnippet}
+                >
+                  <BookmarkPlus className="w-3.5 h-3.5" strokeWidth={1.75} />
+                  <span>存为片段</span>
+                </Button>
+              </Tooltip>
+            </>
+          )}
           {onAiAction && (
             <>
               <ToolbarGroup separated />

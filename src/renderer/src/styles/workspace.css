@@ -1067,6 +1067,14 @@ textarea.mv-document-title {
   padding-top: 22px;
 }
 
+.mv-auto-toc {
+  margin-block: 12px;
+  padding: 10px 14px;
+  border-left: 2px solid color-mix(in srgb, var(--mv-fill-accent) 45%, var(--mv-separator));
+  border-radius: 0 var(--mv-radius-md) var(--mv-radius-md) 0;
+  background: color-mix(in srgb, var(--mv-bg-subtle) 65%, transparent);
+}
+
 .mv-split-preview {
   padding-inline: 24px;
   background: var(--mv-bg-list);

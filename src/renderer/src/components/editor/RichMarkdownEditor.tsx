@@ -52,6 +52,9 @@ import {
   FileSymlink,
   ChevronRight,
   Replace,
+  BookmarkPlus,
+  RefreshCw,
+  ArrowDownRight,
   Sparkles
 } from 'lucide-react'
 import { getPref, rememberPrefItem, usePref } from '../../utils/prefs'
@@ -64,6 +67,7 @@ import {
   markdownToTiptapHtml,
   resolveVaultAssetUrl,
   serializeProseMirrorDocToMarkdown,
+  serializeProseMirrorSelectionToMarkdown,
   serializeTable
 } from './markdownBridge'
 import {
@@ -86,6 +90,12 @@ import {
   setTableColumnAlignment
 } from './blockKeymap'
 import type { TocHeading } from '../../utils/markdownLight'
+import {
+  collectProseMirrorHeadings,
+  createProseMirrorSectionMoveTransaction,
+  type SectionMoveDirection
+} from '../../utils/sectionMove'
+import { buildAutoTocMarkdown } from '../../utils/toc'
 import { usePresence } from '../../hooks/usePresence'
 import { registerEditorContentFlusher } from './nodeViewDraft'
 import { BlockHandle } from './BlockHandle'
@@ -103,6 +113,17 @@ export interface SelectionAiPayload {
 export interface SelectionPluginPayload {
   pluginId: string
   text: string
+}
+
+export interface EditorCursorAnchor {
+  noteId: string
+  pos: number
+  docRef: unknown
+}
+
+export interface SaveSelectionSnippetPayload {
+  noteId: string
+  contentMd: string
 }
 
 export interface TableEditRequest {
@@ -201,6 +222,14 @@ export interface RichEditorHandle {
   setScrollRatio: (ratio: number) => void
   replaceFullMarkdown: (md: string) => void
   replaceRangeWithMarkdown: (from: number, to: number, md: string) => boolean
+  captureCursorAnchor: () => EditorCursorAnchor | null
+  restoreCursorAnchor: (anchor: EditorCursorAnchor) => boolean
+  insertMarkdownAtAnchor: (anchor: EditorCursorAnchor, md: string) => boolean
+  moveSection: (headingIndex: number, direction: SectionMoveDirection) => number | null
+  insertOrUpdateToc: (
+    mode: 'insert' | 'update'
+  ) => { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number }
+  jumpToHeadingSlug: (slug: string) => boolean
 }
 
 interface RichMarkdownEditorProps {
@@ -227,6 +256,8 @@ interface RichMarkdownEditorProps {
   onAskAiWithSelection?: (payload: SelectionAiPayload) => void
   onPluginWithSelection?: (payload: SelectionPluginPayload) => void
   onOpenPluginCenter?: () => void
+  onOpenSnippetPicker?: (anchor: EditorCursorAnchor) => void
+  onSaveSelectionAsSnippet?: (payload: SaveSelectionSnippetPayload) => void
   onToast: (msg: string, kind?: 'info' | 'success' | 'error') => void
 }
 
@@ -316,30 +347,7 @@ function collectLiveDocHeadings(doc: import('@tiptap/pm/model').Node): {
   headings: TocHeading[]
   positions: number[]
 } {
-  const headings: TocHeading[] = []
-  const positions: number[] = []
-  let idx = 0
-  doc.descendants((node, pos) => {
-    if (node.type.name === 'heading') {
-      const text = node.textContent.replace(/\s+/g, ' ').trim()
-      if (text) {
-        const level = Math.max(1, Math.min(6, Number(node.attrs.level) || 1))
-        headings.push({
-          id: `heading-${idx}`,
-          level,
-          text,
-          line: idx
-        })
-        positions.push(pos)
-        idx++
-      }
-      return false
-    }
-    // Skip paragraphs, code blocks, and inline text nodes — O(blocks) instead of O(all text nodes)!
-    if (node.isTextblock) return false
-    return true
-  })
-  return { headings, positions }
+  return collectProseMirrorHeadings(doc)
 }
 
 function sameTocHeadings(a: TocHeading[], b: TocHeading[]): boolean {
@@ -396,6 +404,7 @@ interface RichSlashItem {
   keywords: string
   icon: React.ReactNode
   run: () => void
+  runAtomic?: (slashRange: { from: number; to: number }) => void
 }
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -436,6 +445,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       onAskAiWithSelection,
       onPluginWithSelection,
       onOpenPluginCenter,
+      onOpenSnippetPicker,
+      onSaveSelectionAsSnippet,
       onToast
     },
     ref
@@ -454,6 +465,10 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const onAskAiWithSelectionRef = useRef(onAskAiWithSelection)
     const onPluginWithSelectionRef = useRef(onPluginWithSelection)
     onPluginWithSelectionRef.current = onPluginWithSelection
+    const onOpenSnippetPickerRef = useRef(onOpenSnippetPicker)
+    onOpenSnippetPickerRef.current = onOpenSnippetPicker
+    const onSaveSelectionAsSnippetRef = useRef(onSaveSelectionAsSnippet)
+    onSaveSelectionAsSnippetRef.current = onSaveSelectionAsSnippet
     const showFormatBarRef = useRef(showFormatBar)
     const typewriterModeRef = useRef(typewriterMode)
     const shouldTypewriterScrollRef = useRef(false)
@@ -564,6 +579,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       href: string
       editing: boolean
       pos?: number
+      inAutoToc?: boolean
     } | null>(null)
     const linkPopoverRef = useRef(linkPopover)
     linkPopoverRef.current = linkPopover
@@ -612,6 +628,13 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     const findCaseRef = useRef(findCaseSensitive)
     findCaseRef.current = findCaseSensitive
     const openLinkEditorRef = useRef<() => void>(() => {})
+    const jumpToHeadingSlugRef = useRef<(slug: string) => boolean>(() => false)
+    const runRichTocRef = useRef<
+      (
+        mode: 'insert' | 'update',
+        slashRange?: { from: number; to: number }
+      ) => { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number }
+    >(() => ({ status: 'no-headings', count: 0 }))
     const findPresence = usePresence(findOpen, 145)
 
     useEffect(() => {
@@ -855,6 +878,19 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           const linkEl = target?.closest<HTMLAnchorElement>('a.mv-rich-link')
           if (linkEl) {
             const href = linkEl.getAttribute('href') || ''
+            if ((event.metaKey || event.ctrlKey) && href.startsWith('#')) {
+              event.preventDefault()
+              let decoded = href.slice(1)
+              try {
+                decoded = decodeURIComponent(decoded)
+              } catch {
+                // keep raw fragment
+              }
+              if (jumpToHeadingSlugRef.current(decoded)) {
+                setLinkPopover(null)
+              }
+              return true
+            }
             if ((event.metaKey || event.ctrlKey) && /^(https?:\/\/|mailto:)/i.test(href)) {
               event.preventDefault()
               window.open(href, '_blank')
@@ -871,7 +907,8 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               anchorBottom: rect.bottom,
               href,
               editing: false,
-              pos
+              pos,
+              inAutoToc: Boolean(linkEl.closest('[data-type="mv-toc"]'))
             })
             return true
           }
@@ -890,24 +927,35 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
       immediatelyRender: true,
       shouldRerenderOnTransaction: false,
       editorProps,
-      onUpdate: ({ editor: ed }) => {
+      onUpdate: ({ editor: ed, transaction }) => {
         if (syncingExternalRef.current) return
         hasPendingSerializeRef.current = true
         onDirtyRef.current?.()
         if (trackActiveHeadingRef.current && onHeadingsChangeRef.current) {
-          if (outlineUpdateTimerRef.current) clearTimeout(outlineUpdateTimerRef.current)
-          outlineUpdateTimerRef.current = setTimeout(() => {
-            outlineUpdateTimerRef.current = null
-            if (ed.isDestroyed || !trackActiveHeadingRef.current || !onHeadingsChangeRef.current) return
-            const { headings, positions } = collectLiveDocHeadings(ed.state.doc)
-            const noteId = loadedNoteIdRef.current
-            const prev = lastEmittedHeadingsRef.current
-            if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
-              lastEmittedHeadingsRef.current = { noteId, items: headings }
-              onHeadingsChangeRef.current(noteId, headings)
-            }
-            rebuildHeadingOffsetCacheRef.current(positions)
-          }, 160)
+          // Skip full-document heading scan when editing plain text inside a non-heading block
+          // and top-level block count did not change.
+          const prevDoc = transaction.before
+          const nextDoc = ed.state.doc
+          const parentName = ed.state.selection.$from.parent.type.name
+          const headingLikelyTouched =
+            prevDoc.childCount !== nextDoc.childCount ||
+            parentName === 'heading' ||
+            transaction.steps.length > 1
+          if (headingLikelyTouched) {
+            if (outlineUpdateTimerRef.current) clearTimeout(outlineUpdateTimerRef.current)
+            outlineUpdateTimerRef.current = setTimeout(() => {
+              outlineUpdateTimerRef.current = null
+              if (ed.isDestroyed || !trackActiveHeadingRef.current || !onHeadingsChangeRef.current) return
+              const { headings, positions } = collectLiveDocHeadings(ed.state.doc)
+              const noteId = loadedNoteIdRef.current
+              const prev = lastEmittedHeadingsRef.current
+              if (prev.noteId !== noteId || !sameTocHeadings(prev.items, headings)) {
+                lastEmittedHeadingsRef.current = { noteId, items: headings }
+                onHeadingsChangeRef.current(noteId, headings)
+              }
+              rebuildHeadingOffsetCacheRef.current(positions)
+            }, 160)
+          }
         }
         if (serializeTimerRef.current) clearTimeout(serializeTimerRef.current)
         serializeTimerRef.current = setTimeout(flushSerializedMarkdown, 320)
@@ -974,7 +1022,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     // Coalesced via rAF & equality-checked so typing/moving cursor never triggers needless React renders!
     const updateUiOverlays = useCallback(() => {
       const view = getMountedEditorView(editor)
-      if (!editor || !view) return
+      if (!editor || !view || view.composing) return
 
       const { state } = editor
       const { from, to, empty, $from } = state.selection
@@ -1396,7 +1444,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         editorWrapRef.current?.querySelectorAll<HTMLElement>(
           '.mv-rich-prosemirror h1, .mv-rich-prosemirror h2, .mv-rich-prosemirror h3, .mv-rich-prosemirror h4, .mv-rich-prosemirror h5, .mv-rich-prosemirror h6'
         ) || []
-      ).filter((el) => Boolean(el.textContent?.trim()))
+      ).filter((el) => !el.closest('[data-type="mv-toc"]') && Boolean(el.textContent?.trim()))
     }, [])
 
     const rebuildHeadingOffsetCache = useCallback((positions?: number[]) => {
@@ -1797,11 +1845,61 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         { id: 'wikilink', label: '双链笔记', desc: '关联仓库中的其他笔记', keywords: 'wiki link', icon: <FileSymlink size={16}/>, run: () => {
           ensureWikiCandidates(); setWikiInput(''); setWikiPromptIdx(0); setWikiPromptOpen(true)
         } },
-        { id: 'toc', label: '目录 TOC', desc: '从当前标题生成目录', keywords: 'toc 目录', icon: <List size={16}/>, run: () => {
-          const items = collectLiveDocHeadings(editor.state.doc).headings
-          const md = '## 目录\n\n' + items.map((heading) => `- ${heading.text}`).join('\n')
-          editor.chain().focus().insertContent(markdownToTiptapHtml(md)).run()
-        } },
+        ...(onOpenSnippetPicker
+          ? [
+              {
+                id: 'snippet',
+                label: '插入片段',
+                desc: '搜索内置与我的模板并插入光标处',
+                keywords: 'snippet template pianduan 片段 模板 常用段落',
+                icon: <BookmarkPlus className="w-4 h-4" strokeWidth={1.75} />,
+                run: () => {
+                  if (!editor || editor.isDestroyed) return
+                  onOpenSnippetPickerRef.current?.({
+                    noteId: loadedNoteIdRef.current,
+                    pos: editor.state.selection.from,
+                    docRef: editor.state.doc
+                  })
+                }
+              }
+            ]
+          : []),
+        {
+          id: 'toc',
+          label: '目录 TOC',
+          desc: '生成可跳转、可更新的分级目录',
+          keywords: 'toc 目录 插入目录 mulu',
+          icon: <List className="w-4 h-4" strokeWidth={1.75} />,
+          run: () => {},
+          runAtomic: (slashRange) => {
+            const res = runRichTocRef.current('insert', slashRange)
+            if (res.status === 'inserted') {
+              onToastRef.current(`已插入 ${res.count} 项可跳转目录`, 'success')
+            } else if (res.status === 'updated') {
+              onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+            } else if (res.status === 'no-headings') {
+              onToastRef.current('当前文档还没有标题（# / ##），添加标题后再生成目录', 'info')
+            }
+          }
+        },
+        {
+          id: 'toc-update',
+          label: '更新目录',
+          desc: '更新光标所在的自动生成目录',
+          keywords: 'toc update 更新目录 刷新目录 gengxinmulu',
+          icon: <RefreshCw className="w-4 h-4" strokeWidth={1.75} />,
+          run: () => {},
+          runAtomic: (slashRange) => {
+            const res = runRichTocRef.current('update', slashRange)
+            if (res.status === 'updated') {
+              onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+            } else if (res.status === 'not-in-toc') {
+              onToastRef.current('请先将光标放在自动生成的目录内再更新，普通列表保持原样', 'info')
+            } else if (res.status === 'no-headings') {
+              onToastRef.current('当前文档还没有标题（# / ##），无法更新目录', 'info')
+            }
+          }
+        },
         ...((onAiRecipe ? [
           { id: 'continue', label: 'AI 续写' }, { id: 'summary', label: 'AI 总结上文' }, { id: 'tasks', label: 'AI 提取待办' }
         ] : []) as Array<{ id: SlashRecipe; label: string }>).map(({ id, label }) => ({
@@ -1969,7 +2067,7 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
           run: () => editor.chain().focus().insertContent(nowStr()).run()
         }
       ]
-    }, [editor, onPickImage, onAiRecipe, ensureWikiCandidates])
+    }, [editor, onPickImage, onAiRecipe, onOpenSnippetPicker, ensureWikiCandidates])
 
     const slashGroups = useMemo(() => slashMenu ? filterSlashGroups(slashItems, slashMenu.query) : [], [slashMenu, slashItems])
     const filteredSlashItems = useMemo(() => slashGroups.flatMap((group) => group.commands), [slashGroups])
@@ -1985,8 +2083,12 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
         const docSize = editor.state.doc.content.size
         const from = Math.max(0, Math.min(menu.from, docSize))
         const to = Math.max(from, Math.min(menu.to, docSize))
-        editor.chain().focus().deleteRange({ from, to }).run()
         setSlashMenu(null)
+        if (item.runAtomic) {
+          item.runAtomic({ from, to })
+          return
+        }
+        editor.chain().focus().deleteRange({ from, to }).run()
         item.run()
       },
       [editor]
@@ -2181,6 +2283,153 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
     }, [editor])
     openLinkEditorRef.current = openLinkEditor
 
+    const runRichToc = useCallback(
+      (
+        mode: 'insert' | 'update',
+        slashRange?: { from: number; to: number }
+      ): { status: 'inserted' | 'updated' | 'no-headings' | 'not-in-toc'; count: number } => {
+        const view = getMountedEditorView(editor)
+        if (!editor || editor.isDestroyed || !editor.isEditable || !view) {
+          return { status: 'no-headings', count: 0 }
+        }
+        const { state } = editor
+        const checkPos = slashRange ? slashRange.from : state.selection.from
+        const $pos = state.doc.resolve(Math.max(0, Math.min(checkPos, state.doc.content.size)))
+
+        let enclosingToc: {
+          from: number
+          to: number
+          node: import('@tiptap/pm/model').Node
+        } | null = null
+        for (let d = $pos.depth; d > 0; d--) {
+          const n = $pos.node(d)
+          if (n.type.name === 'autoTocBlock') {
+            enclosingToc = { from: $pos.before(d), to: $pos.after(d), node: n }
+            break
+          }
+        }
+
+        const headings = collectLiveDocHeadings(state.doc).headings
+        if (mode === 'update' || enclosingToc) {
+          if (!enclosingToc) {
+            if (slashRange && slashRange.to > slashRange.from) {
+              editor.chain().focus().deleteRange(slashRange).run()
+            }
+            return { status: 'not-in-toc', count: 0 }
+          }
+          if (headings.length === 0) {
+            if (slashRange && slashRange.to > slashRange.from) {
+              editor.chain().focus().deleteRange(slashRange).run()
+            }
+            return { status: 'no-headings', count: 0 }
+          }
+          let headingLine = '## 目录'
+          const firstChild = enclosingToc.node.firstChild
+          if (firstChild && firstChild.type.name === 'heading') {
+            const lvl = Math.max(1, Math.min(6, Number(firstChild.attrs.level) || 2))
+            const txt = firstChild.textContent.trim()
+            if (txt) headingLine = `${'#'.repeat(lvl)} ${txt}`
+          }
+          const tocMd = buildAutoTocMarkdown(headings, { headingLine })
+          const html = markdownToTiptapHtml(tocMd)
+          const tempEl = document.createElement('div')
+          tempEl.innerHTML = html
+          const parsedSlice = PmDOMParser.fromSchema(editor.schema).parseSlice(tempEl)
+          const tr = state.tr.replaceRange(enclosingToc.from, enclosingToc.to, parsedSlice)
+          const nextPos = Math.min(enclosingToc.from + parsedSlice.content.size, tr.doc.content.size)
+          tr.setSelection(TextSelection.near(tr.doc.resolve(nextPos), -1))
+          view.dispatch(tr)
+          focusViewWithoutScroll(view)
+          flushSerializedMarkdown()
+          return { status: 'updated', count: headings.length }
+        }
+
+        if (headings.length === 0) {
+          if (slashRange && slashRange.to > slashRange.from) {
+            editor.chain().focus().deleteRange(slashRange).run()
+          }
+          return { status: 'no-headings', count: 0 }
+        }
+
+        const tocMd = buildAutoTocMarkdown(headings)
+        const html = markdownToTiptapHtml(tocMd)
+        const tempEl = document.createElement('div')
+        tempEl.innerHTML = html
+        const parsedNode = PmDOMParser.fromSchema(editor.schema).parse(tempEl).firstChild
+        if (!parsedNode) return { status: 'no-headings', count: 0 }
+
+        // Determine atomic replacement range (if inside table, insert right after table)
+        let replaceFrom = slashRange ? slashRange.from : state.selection.from
+        let replaceTo = slashRange ? slashRange.to : state.selection.to
+        for (let d = $pos.depth; d > 0; d--) {
+          if ($pos.node(d).type.name === 'table') {
+            replaceFrom = $pos.after(d)
+            replaceTo = replaceFrom
+            break
+          }
+        }
+        // If replacing an entire empty paragraph (or a paragraph that only held `/目录`), replace that block cleanly
+        if (
+          $pos.depth === 1 &&
+          $pos.parent.type.name === 'paragraph' &&
+          replaceFrom === $pos.start(1) &&
+          replaceTo === $pos.end(1)
+        ) {
+          replaceFrom = $pos.before(1)
+          replaceTo = $pos.after(1)
+        }
+        const tr = state.tr.replaceRangeWith(replaceFrom, replaceTo, parsedNode)
+        const afterPos = Math.min(replaceFrom + parsedNode.nodeSize, tr.doc.content.size)
+        tr.setSelection(TextSelection.near(tr.doc.resolve(afterPos), -1))
+        view.dispatch(tr)
+        focusViewWithoutScroll(view)
+        flushSerializedMarkdown()
+        return { status: 'inserted', count: headings.length }
+      },
+      [editor, flushSerializedMarkdown]
+    )
+    runRichTocRef.current = runRichToc
+
+    const jumpToHeadingByIndex = useCallback(
+      (index: number) => {
+        const wrap = editorWrapRef.current
+        if (!wrap) return
+        const allHeadings = resolveHeadingDomElements()
+        const target = allHeadings[index]
+        if (!target) return
+        scrollSpyLockUntilRef.current = performance.now() + 1150
+        lastActiveHeadingIdxRef.current = index
+        onActiveHeadingChangeRef.current?.(index)
+        const targetTop = Math.max(
+          0,
+          wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24
+        )
+        wrap.scrollTo({
+          top: targetTop,
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            ? 'instant'
+            : 'smooth'
+        })
+        flashHeadingElement(target)
+      },
+      [resolveHeadingDomElements]
+    )
+
+    const jumpToHeadingSlug = useCallback(
+      (slug: string): boolean => {
+        if (!editor || editor.isDestroyed) return false
+        const targetSlug = slug.trim()
+        if (!targetSlug) return false
+        const { headings } = collectLiveDocHeadings(editor.state.doc)
+        const idx = headings.findIndex((h) => h.slug === targetSlug || h.id === targetSlug)
+        if (idx < 0) return false
+        jumpToHeadingByIndex(idx)
+        return true
+      },
+      [editor, jumpToHeadingByIndex]
+    )
+    jumpToHeadingSlugRef.current = jumpToHeadingSlug
+
     useImperativeHandle(
       ref,
       () => {
@@ -2265,23 +2514,9 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             setWikiPromptOpen(true)
           },
           openFind: openFindBar,
-          jumpToHeadingIndex: (index) => {
-            const wrap = editorWrapRef.current
-            if (!wrap) return
-            const allHeadings = resolveHeadingDomElements()
-            const target = allHeadings[index]
-            if (!target) return
-            // Lock scroll-spy briefly so smooth scroll frames (and bottom-of-doc clamping) never snap highlight back!
-            scrollSpyLockUntilRef.current = performance.now() + 1150
-            lastActiveHeadingIdxRef.current = index
-            onActiveHeadingChangeRef.current?.(index)
-            const targetTop = Math.max(
-              0,
-              wrap.scrollTop + (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) - 24
-            )
-            wrap.scrollTo({ top: targetTop, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-            flashHeadingElement(target)
-          },
+          jumpToHeadingIndex: jumpToHeadingByIndex,
+          jumpToHeadingSlug,
+          insertOrUpdateToc: (mode) => runRichToc(mode),
           getMarkdown: () => {
             if (!editor || editor.isDestroyed) return lastEmittedMdRef.current
             return serializeProseMirrorDocToMarkdown(editor.state.doc)
@@ -2349,10 +2584,133 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
               .run()
             flushSerializedMarkdown()
             return true
+          },
+          captureCursorAnchor: () => {
+            if (!editor || editor.isDestroyed || !getMountedEditorView(editor)) return null
+            return {
+              noteId: loadedNoteIdRef.current,
+              pos: editor.state.selection.from,
+              docRef: editor.state.doc
+            }
+          },
+          restoreCursorAnchor: (anchor) => {
+            const view = getMountedEditorView(editor)
+            if (!editor || editor.isDestroyed || !view) return false
+            if (loadedNoteIdRef.current !== anchor.noteId || anchor.docRef !== editor.state.doc) {
+              return false
+            }
+            const clampedPos = Math.max(0, Math.min(anchor.pos, editor.state.doc.content.size))
+            focusViewWithoutScroll(view)
+            editor.chain().focus(null, { scrollIntoView: false }).setTextSelection(clampedPos).run()
+            return true
+          },
+          insertMarkdownAtAnchor: (anchor, md) => {
+            const view = getMountedEditorView(editor)
+            if (!editor || editor.isDestroyed || !editor.isEditable || !view) return false
+            if (loadedNoteIdRef.current !== anchor.noteId || anchor.docRef !== editor.state.doc) {
+              return false
+            }
+            const docSize = editor.state.doc.content.size
+            if (anchor.pos < 0 || anchor.pos > docSize) return false
+            const trimmed = md.trim()
+            if (!trimmed) return false
+            const html = markdownToTiptapHtml(trimmed)
+            const $pos = editor.state.doc.resolve(anchor.pos)
+            // Never nest a <table> inside an existing <td>; insert right after enclosing table
+            if (html.includes('<table')) {
+              for (let d = $pos.depth; d > 0; d--) {
+                if ($pos.node(d).type.name === 'table') {
+                  const after = $pos.after(d)
+                  focusViewWithoutScroll(view)
+                  editor.chain().focus(null, { scrollIntoView: true }).insertContentAt(after, html).run()
+                  flushSerializedMarkdown()
+                  return true
+                }
+              }
+            }
+            const singleParagraphMatch = /^<p>([\s\S]*?)<\/p>$/.exec(html.trim())
+            const isEmptyParagraph =
+              $pos.parent.type.name === 'paragraph' && $pos.parent.content.size === 0 && $pos.depth === 1
+            focusViewWithoutScroll(view)
+            if (isEmptyParagraph && !singleParagraphMatch) {
+              editor
+                .chain()
+                .focus(null, { scrollIntoView: true })
+                .insertContentAt({ from: $pos.before($pos.depth), to: $pos.after($pos.depth) }, html)
+                .run()
+            } else {
+              const contentToInsert =
+                $pos.parent.type.name === 'paragraph' && $pos.parent.content.size > 0 && singleParagraphMatch
+                  ? singleParagraphMatch[1]
+                  : html
+              editor
+                .chain()
+                .focus(null, { scrollIntoView: true })
+                .insertContentAt(anchor.pos, contentToInsert)
+                .run()
+            }
+            flushSerializedMarkdown()
+            return true
+          },
+          moveSection: (headingIndex, direction) => {
+            const view = getMountedEditorView(editor)
+            if (!editor || editor.isDestroyed || !editor.isEditable || !view) return null
+            const result = createProseMirrorSectionMoveTransaction(
+              editor.state,
+              headingIndex,
+              direction
+            )
+            if (!result) return null
+            view.dispatch(result.tr)
+            flushSerializedMarkdown()
+            const { headings: nextHeadings, positions: nextPositions } = collectLiveDocHeadings(
+              editor.state.doc
+            )
+            lastEmittedHeadingsRef.current = {
+              noteId: loadedNoteIdRef.current,
+              items: nextHeadings
+            }
+            onHeadingsChangeRef.current?.(loadedNoteIdRef.current, nextHeadings)
+            scrollSpyLockUntilRef.current = performance.now() + 1150
+            lastActiveHeadingIdxRef.current = result.movedHeadingIndex
+            onActiveHeadingChangeRef.current?.(result.movedHeadingIndex)
+            focusViewWithoutScroll(view)
+            requestAnimationFrame(() => {
+              rebuildHeadingOffsetCacheRef.current(nextPositions)
+              const allHeadings = resolveHeadingDomElements(nextPositions)
+              const target = allHeadings[result.movedHeadingIndex]
+              const wrap = editorWrapRef.current
+              if (target && wrap) {
+                const targetTop = Math.max(
+                  0,
+                  wrap.scrollTop +
+                    (target.getBoundingClientRect().top - wrap.getBoundingClientRect().top) -
+                    24
+                )
+                wrap.scrollTo({
+                  top: targetTop,
+                  behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                    ? 'instant'
+                    : 'smooth'
+                })
+                flashHeadingElement(target)
+              }
+            })
+            return result.movedHeadingIndex
           }
         }
       },
-      [editor, openFindBar, openLinkEditor, ensureWikiCandidates, flushSerializedMarkdown]
+      [
+        editor,
+        openFindBar,
+        openLinkEditor,
+        ensureWikiCandidates,
+        flushSerializedMarkdown,
+        resolveHeadingDomElements,
+        jumpToHeadingByIndex,
+        jumpToHeadingSlug,
+        runRichToc
+      ]
     )
 
     const applyLink = () => {
@@ -2691,6 +3049,22 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
             onToggleHighlight={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleHighlight().run() }}
             onToggleCode={() => { focusEditorWithoutScroll(editor); editor?.chain().focus(null, { scrollIntoView: false }).toggleCode().run() }}
             onOpenLink={openLinkEditor}
+            onSaveSnippet={
+              onSaveSelectionAsSnippet && !note.isDeleted && !note.isLocked
+                ? () => {
+                    if (!editor || editor.isDestroyed) return
+                    const { from, to, empty } = editor.state.selection
+                    if (empty) return
+                    const md = serializeProseMirrorSelectionToMarkdown(editor.state.doc, from, to)
+                    if (!md) return
+                    setBubblePos(null)
+                    onSaveSelectionAsSnippetRef.current?.({
+                      noteId: loadedNoteIdRef.current,
+                      contentMd: md
+                    })
+                  }
+                : undefined
+            }
             onOpenPluginCenter={onOpenPluginCenter}
             onPluginAction={
               onPluginWithSelection
@@ -2914,6 +3288,43 @@ export const RichMarkdownEditor = React.memo(forwardRef<RichEditorHandle, RichMa
                     <span className="max-w-[200px] truncate text-caption text-secondary">
                       {linkPopover.href}
                     </span>
+                    {linkPopover.href.startsWith('#') && (
+                      <Button variant="plain" size="xs"
+                        type="button"
+                        onClick={() => {
+                          let raw = linkPopover.href.slice(1)
+                          try {
+                            raw = decodeURIComponent(raw)
+                          } catch {
+                            // keep raw
+                          }
+                          if (!jumpToHeadingSlug(raw)) {
+                            onToastRef.current('未找到对应标题，可执行「更新目录」同步最新标题', 'info')
+                          }
+                          setLinkPopover(null)
+                        }}
+                      >
+                        <ArrowDownRight className="w-3 h-3" strokeWidth={1.75} />
+                        <span>跳转</span>
+                      </Button>
+                    )}
+                    {linkPopover.inAutoToc && editor && !note.isDeleted && (
+                      <Button variant="plain" size="xs"
+                        type="button"
+                        onClick={() => {
+                          const res = runRichToc('update')
+                          setLinkPopover(null)
+                          if (res.status === 'updated') {
+                            onToastRef.current(`已更新目录（共 ${res.count} 项）`, 'success')
+                          } else if (res.status === 'no-headings') {
+                            onToastRef.current('当前文档还没有标题（# / ##），无法更新目录', 'info')
+                          }
+                        }}
+                      >
+                        <RefreshCw className="w-3 h-3" strokeWidth={1.75} />
+                        <span>更新目录</span>
+                      </Button>
+                    )}
                     {/^(https?:\/\/|mailto:)/i.test(linkPopover.href) && (
                       <Button variant="plain" size="xs"
                         type="button"

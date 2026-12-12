@@ -583,10 +583,11 @@ export const TemplateModal: React.FC<TemplateModalProps> = ({
                 <Button
                   variant="secondary"
                   size="md"
+                  title="将完整模板追加到当前笔记末尾，并附加模板标签"
                   icon={<CornerDownLeft className="w-3.5 h-3.5" strokeWidth={1.75} />}
                   onClick={() => handleInsert(selectedTemplate)}
                 >
-                  插入当前
+                  追加到文末
                 </Button>
               )}
             </div>

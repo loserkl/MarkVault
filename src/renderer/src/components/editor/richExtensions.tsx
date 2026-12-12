@@ -2121,6 +2121,30 @@ export const ShiftOnlyHardBreakExtension = HardBreak.extend({
   }
 })
 
+/**
+ * Roundtrip-safe auto-generated TOC container (`<!-- mv-toc:start --> ... <!-- mv-toc:end -->`).
+ * Preserves editable rich content while distinguishing generated TOCs from hand-written lists.
+ */
+export const AutoTocBlockExtension = Node.create({
+  name: 'autoTocBlock',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+  parseHTML() {
+    return [{ tag: 'div[data-type="mv-toc"]' }]
+  },
+  renderHTML({ HTMLAttributes }) {
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, {
+        'data-type': 'mv-toc',
+        class: 'mv-auto-toc'
+      }),
+      0
+    ]
+  }
+})
+
 // ==================== Extension Assembler ====================
 
 export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
@@ -2149,6 +2173,7 @@ export function createRichEditorExtensions(callbacks: RichEditorCallbacks) {
     MathInlineExtension,
     MermaidBlockExtension,
     DetailsBlockExtension,
+    AutoTocBlockExtension,
     createWikiLinkExtension(callbacks.onOpenWikiLink),
     createVaultImageExtension(callbacks.onOpenImageLightbox),
     TaskList,

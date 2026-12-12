@@ -3,6 +3,7 @@ import type { Node as PMNode, Mark } from '@tiptap/pm/model'
 import { normalizeRelativeVaultAssetPath, sanitizeNoteHtml } from '@shared/noteHtml'
 import { cjkFriendlyEmphasisPlugin } from '@shared/markdownCjk'
 import { tableAlignment, tableColumnWidth, tableLayoutPlugin, withTableLayout } from '@shared/tableLayout'
+import { AUTO_TOC_END, AUTO_TOC_START } from '../../utils/markdownLight'
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution'
 
@@ -138,6 +139,36 @@ function createEditorMarkdownParser(): MarkdownIt {
     const token = state.push('mv_math_block', 'div', 0)
     token.content = parts.join('\n').trim()
     state.line = nextLine + 1
+    return true
+  })
+
+  // 1b. Auto-generated TOC block: <!-- mv-toc:start --> ... <!-- mv-toc:end -->
+  md.block.ruler.before('html_block', 'mv_auto_toc', (state, startLine, endLine, silent) => {
+    const startPos = state.bMarks[startLine] + state.tShift[startLine]
+    const maxPos = state.eMarks[startLine]
+    if (state.src.slice(startPos, maxPos).trim() !== AUTO_TOC_START) return false
+
+    let closeLine = startLine + 1
+    let foundClose = false
+    while (closeLine < endLine) {
+      const p = state.bMarks[closeLine] + state.tShift[closeLine]
+      const m = state.eMarks[closeLine]
+      if (state.src.slice(p, m).trim() === AUTO_TOC_END) {
+        foundClose = true
+        break
+      }
+      closeLine++
+    }
+    if (!foundClose) return false
+    if (silent) return true
+
+    const innerLines: string[] = []
+    for (let i = startLine + 1; i < closeLine; i++) {
+      innerLines.push(state.src.slice(state.bMarks[i], state.eMarks[i]))
+    }
+    const token = state.push('mv_auto_toc', 'div', 0)
+    token.meta = { bodyMd: innerLines.join('\n').trim() }
+    state.line = closeLine + 1
     return true
   })
 
@@ -376,6 +407,12 @@ function createEditorMarkdownParser(): MarkdownIt {
     return `<span data-type="wiki-link" data-title="${escapeHtml(title)}">${escapeHtml(title)}</span>`
   }
 
+  md.renderer.rules.mv_auto_toc = (tokens, idx) => {
+    const meta = tokens[idx].meta as { bodyMd: string }
+    const innerHtml = meta.bodyMd ? md.render(meta.bodyMd) : '<p></p>'
+    return `<div data-type="mv-toc">${innerHtml}</div>\n`
+  }
+
   md.renderer.rules.mv_details_block = (tokens, idx) => {
     const meta = tokens[idx].meta as { summary: string; bodyMd: string }
     const innerHtml = meta.bodyMd ? md.render(meta.bodyMd) : '<p></p>'
@@ -477,7 +514,14 @@ function serializeTextWithMarks(text: string, marks: readonly Mark[]): string {
         out = `<u>${out}</u>`
         break
       case 'link': {
-        const href = String(mark.attrs.href || '')
+        let href = String(mark.attrs.href || '')
+        if (href.startsWith('#')) {
+          try {
+            href = `#${decodeURIComponent(href.slice(1))}`
+          } catch {
+            // keep raw fragment if malformed percent sequence
+          }
+        }
         const title = mark.attrs.title ? ` "${String(mark.attrs.title)}"` : ''
         out = `[${out}](${href}${title})`
         break
@@ -710,6 +754,12 @@ function serializeBlock(node: PMNode): string {
         .join('\n')
       return `> [!${kind}]\n${quoted}`
     }
+    case 'autoTocBlock': {
+      const innerParts: string[] = []
+      node.forEach((child) => innerParts.push(serializeBlock(child)))
+      const body = innerParts.join('\n\n').trim()
+      return `${AUTO_TOC_START}\n${body}\n${AUTO_TOC_END}`
+    }
     case 'detailsBlock': {
       const summary = String(node.attrs.summary || '点击展开详情')
       const innerParts: string[] = []
@@ -746,6 +796,98 @@ function serializeBlock(node: PMNode): string {
     default:
       return node.textContent
   }
+}
+
+function serializeFragmentToMarkdown(fragment: import('@tiptap/pm/model').Fragment): string {
+  const blocks: string[] = []
+  let inlineParts: string[] = []
+
+  const flushInline = () => {
+    if (inlineParts.length === 0) return
+    blocks.push(inlineParts.join(''))
+    inlineParts = []
+  }
+
+  let listRun: string[] = []
+  const flushListRun = () => {
+    if (listRun.length === 0) return
+    blocks.push(listRun.join('\n'))
+    listRun = []
+  }
+
+  fragment.forEach((child) => {
+    if (child.isInline) {
+      flushListRun()
+      if (child.isText) {
+        inlineParts.push(serializeTextWithMarks(child.text || '', child.marks))
+      } else if (child.type.name === 'hardBreak') {
+        inlineParts.push('  \n')
+      } else if (child.type.name === 'wikiLink') {
+        const title = String(child.attrs.title || '').trim()
+        if (title) inlineParts.push(`[[${title}]]`)
+      } else if (child.type.name === 'mathInline') {
+        const latex = String(child.attrs.latex || '').trim()
+        if (latex) inlineParts.push(`$${latex}$`)
+      } else if (child.type.name === 'image') {
+        const rawSrc = stripVaultAssetPrefix(String(child.attrs.rawSrc || child.attrs.src || ''))
+        const alt = String(child.attrs.alt || '').replace(/\]/g, '\\]')
+        const title = child.attrs.title ? ` "${String(child.attrs.title)}"` : ''
+        inlineParts.push(`![${alt}](${rawSrc}${title})`)
+      } else {
+        inlineParts.push(child.textContent)
+      }
+      return
+    }
+
+    flushInline()
+    if (child.type.name === 'listItem') {
+      listRun.push(serializeListItemChildren(child, '- ', '  '))
+      return
+    }
+    if (child.type.name === 'taskItem') {
+      const checked = Boolean(child.attrs.checked)
+      listRun.push(serializeListItemChildren(child, checked ? '- [x] ' : '- [ ] ', '  '))
+      return
+    }
+    flushListRun()
+    blocks.push(serializeBlock(child))
+  })
+
+  flushInline()
+  flushListRun()
+
+  while (blocks.length > 1 && blocks[blocks.length - 1] === '') {
+    blocks.pop()
+  }
+  if (blocks.length === 1 && blocks[0] === '') {
+    return ''
+  }
+  return blocks.join('\n\n')
+}
+
+export function serializeProseMirrorSelectionToMarkdown(
+  doc: PMNode,
+  from: number,
+  to: number
+): string {
+  const safeFrom = Math.max(0, Math.min(from, doc.content.size))
+  const safeTo = Math.max(safeFrom, Math.min(to, doc.content.size))
+  if (safeFrom === safeTo) return ''
+
+  const $from = doc.resolve(safeFrom)
+  const $to = doc.resolve(safeTo)
+  // If selecting inside a single list item (partial text vs full list item), preserve list marker only when whole item or multi-item is selected
+  if ($from.sameParent($to) && $from.parent.type.name === 'heading') {
+    const isWholeHeading =
+      safeFrom === $from.start($from.depth) && safeTo === $from.end($from.depth)
+    const slice = doc.slice(safeFrom, safeTo)
+    if (!isWholeHeading && slice.content.childCount === 1 && slice.content.firstChild?.type.name === 'heading') {
+      return serializeInline(slice.content.firstChild, false, true).trim()
+    }
+  }
+
+  const slice = doc.slice(safeFrom, safeTo)
+  return serializeFragmentToMarkdown(slice.content).trim()
 }
 
 export function serializeProseMirrorDocToMarkdown(doc: PMNode): string {

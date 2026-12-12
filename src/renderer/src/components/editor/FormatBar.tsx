@@ -28,7 +28,8 @@ import {
   Minus,
   Link as LinkIcon,
   FileSymlink,
-  Calendar
+  Calendar,
+  RefreshCw
 } from 'lucide-react'
 import { shortcut } from '../../data/shortcuts'
 import { IconButton, MenuItem, MenuSection, MenuSeparator, PortalMenu } from '../../ui'
@@ -61,6 +62,7 @@ interface FormatBarProps {
   onOpenWikiLinkPrompt: () => void
   onInsertTimestamp: () => void
   onInsertToc?: () => void
+  onUpdateToc?: () => void
 }
 
 export const FormatBar: React.FC<FormatBarProps> = React.memo(({
@@ -90,6 +92,7 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
   onOpenWikiLinkPrompt,
   onInsertTimestamp,
   onInsertToc,
+  onUpdateToc,
 }) => {
   const toolsRef = useRef<HTMLDivElement | null>(null)
   const insertBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -314,8 +317,15 @@ export const FormatBar: React.FC<FormatBarProps> = React.memo(({
           {onInsertToc && (
             <MenuItem
               icon={<ListOrdered className="w-4 h-4" strokeWidth={1.75} />}
-              label="一键生成文档目录 (TOC)"
+              label="插入文档目录 (TOC)"
               onSelect={onInsertToc}
+            />
+          )}
+          {onUpdateToc && (
+            <MenuItem
+              icon={<RefreshCw className="w-4 h-4" strokeWidth={1.75} />}
+              label="更新目录"
+              onSelect={onUpdateToc}
             />
           )}
         </PortalMenu>
