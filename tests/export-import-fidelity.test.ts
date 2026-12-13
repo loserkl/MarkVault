@@ -4,6 +4,7 @@ import os from 'os'
 import JSZip from 'jszip'
 import { afterEach, describe, expect, it } from 'vitest'
 import { VaultDatabase } from '../src/main/core/database'
+import { areImportedNotesDuplicate } from '../src/main/core/pathUtils'
 import {
   exportNoteToDocxFile,
   exportNoteToHtmlFile,
@@ -450,6 +451,326 @@ describe('Import Deduplication Optimization', () => {
       const pathDupRes = await importAnySupportedPaths(db, [exactPath, relDupPath], null)
       expect(pathDupRes).toMatchObject({ importedNotes: [], skippedDuplicates: 2, warnings: [] })
     } finally {
+      db.close()
+    }
+  })
+
+  it('deduplicates companion .md + .docx pairs across folder, ZIP, and multi-file imports while upgrading imageless .md to embedded .docx images', async () => {
+    const seedVault = makeTempDir('companion-seed-vault')
+    const frontendDir = path.join(makeTempDir('companion-src'), '前端')
+    fs.mkdirSync(path.join(frontendDir, 'images'), { recursive: true })
+
+    // Alternate 1x1 PNG (different bytes/SHA-256 to simulate Word re-encoding)
+    const PNG_ALT = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF9sAAAAASUVORK5CYII=',
+      'base64'
+    )
+
+    const seedDb = new VaultDatabase(seedVault, 'Seed')
+    try {
+      const seedPng1 = seedDb.saveAttachmentBuffer(PNG_1X1, 'node-arch.png', 'image/png')
+      const seedPng2 = seedDb.saveAttachmentBuffer(PNG_ALT, 'layui-reencoded.png', 'image/png')
+
+      // 1. Vue3: text-only with Vue <template>/<span> code block, smart quotes, autolink
+      const vueMd = [
+        '## 组合式 API',
+        '',
+        '使用**Vue3**开发“现代化”界面，访问 <https://vuejs.org/>。',
+        '',
+        '```vue',
+        '<template>',
+        '  <div class="app"><span>{{ msg }}</span></div>',
+        '</template>',
+        '```'
+      ].join('\n')
+      fs.writeFileSync(path.join(frontendDir, 'Vue3.md'), vueMd, 'utf8')
+      const vueSeed = seedDb.createNote({
+        title: 'Vue3',
+        contentMd: `# Vue3\n\n## 组合式 API\n\n使用 **Vue3** 开发"现代化"界面，访问 [https://vuejs.org](https://vuejs.org)。\n\n\`\`\`vue\n<template>\n  <div class="app"><span>{{ msg }}</span></div>\n</template>\n\`\`\``
+      })
+      await exportNoteToDocxFile(seedDb, vueSeed.id, path.join(frontendDir, 'Vue3.docx'))
+
+      // 2. JavaScript: fenced JS with `||`, `/* comment */`, multiplication, reference link, callout, task list
+      const jsMd = [
+        '# JavaScript 核心',
+        '',
+        '> [!TIP]',
+        '> 参考 [MDN文档][mdn] 学习闭包与原型链。',
+        '',
+        '- [x] 掌握 Promise',
+        '- [ ] 深入 EventLoop',
+        '',
+        '```js',
+        'const fallback = a || b',
+        'const product = m * n * p',
+        '/* 块级注释 */',
+        'const tpl = `hello ${name}`',
+        '```',
+        '',
+        '[mdn]: https://developer.mozilla.org/'
+      ].join('\n')
+      fs.writeFileSync(path.join(frontendDir, 'JavaScript.md'), jsMd, 'utf8')
+      const jsSeed = seedDb.createNote({ title: 'JavaScript', contentMd: jsMd })
+      await exportNoteToDocxFile(seedDb, jsSeed.id, path.join(frontendDir, 'JavaScript.docx'))
+
+      // 3. Node.js: .md only has a remote CDN image (0 local vault assets), while .docx embeds the real PNG!
+      const nodeMdBody = [
+        '## 事件循环与模块系统',
+        '',
+        'Node.js 基于 V8 引擎实现非阻塞 I/O，下面是架构示意图：',
+        '',
+        '![架构图](https://cdn.example.com/node-arch.png)'
+      ].join('\n')
+      fs.writeFileSync(path.join(frontendDir, 'Node.js.md'), nodeMdBody, 'utf8')
+      const nodeSeed = seedDb.createNote({
+        title: 'Node.js',
+        contentMd: [
+          '## 事件循环与模块系统',
+          '',
+          'Node.js 基于 V8 引擎实现非阻塞 I/O，下面是架构示意图：',
+          '',
+          `![架构图](${seedPng1.relPath})`
+        ].join('\n')
+      })
+      await exportNoteToDocxFile(seedDb, nodeSeed.id, path.join(frontendDir, 'Node.js.docx'))
+
+      // 4. Layui: .md already has local lossless PNG + `<i class="layui-icon"></i>` + GFM table,
+      // while .docx embeds a Word-reencoded copy (different PNG bytes, same image count)
+      fs.writeFileSync(path.join(frontendDir, 'images', 'layui.png'), PNG_1X1)
+      const layuiMd = [
+        '## Layui 表单组件',
+        '',
+        '| 组件 | 说明 |',
+        '| :--- | :--- |',
+        '| table | 数据表格 |',
+        '| form | 表单校验 |',
+        '',
+        '```html',
+        '<i class="layui-icon layui-icon-ok"></i>',
+        '```',
+        '',
+        '![效果](images/layui.png)'
+      ].join('\n')
+      fs.writeFileSync(path.join(frontendDir, 'Layui.md'), layuiMd, 'utf8')
+      const layuiSeed = seedDb.createNote({
+        title: 'Layui',
+        contentMd: layuiMd.replace('images/layui.png', seedPng2.relPath)
+      })
+      await exportNoteToDocxFile(seedDb, layuiSeed.id, path.join(frontendDir, 'Layui.docx'))
+
+      // 5. CSS: .docx includes extra leading title & minor formatting variation
+      const cssMd = '## Flex 布局\n\n使用 `display: flex` 实现居中对齐，配合 `gap: 12px` 控制间距。'
+      fs.writeFileSync(path.join(frontendDir, 'CSS.md'), cssMd, 'utf8')
+      const cssSeed = seedDb.createNote({
+        title: 'CSS',
+        contentMd: `# CSS\n\n## Flex 布局\n\n使用 display: flex 实现居中对齐，配合 gap: 12px 控制间距。`
+      })
+      await exportNoteToDocxFile(seedDb, cssSeed.id, path.join(frontendDir, 'CSS.docx'))
+
+      // 6. 微信笔记: short Chinese note with curly vs straight quotes
+      fs.writeFileSync(path.join(frontendDir, '微信笔记.md'), '记录“小程序”登录流程与 session_key 校验。', 'utf8')
+      const wxSeed = seedDb.createNote({
+        title: '微信笔记',
+        contentMd: '记录"小程序"登录流程与 session_key 校验。'
+      })
+      await exportNoteToDocxFile(seedDb, wxSeed.id, path.join(frontendDir, '微信笔记.docx'))
+    } finally {
+      seedDb.close()
+    }
+
+    // --- Route A: importMarkdownFolder ---
+    const folderDb = new VaultDatabase(makeTempDir('companion-folder-vault'), 'Mac')
+    try {
+      const first = await importMarkdownFolder(folderDb, frontendDir, null)
+      expect(first.importedNotes).toHaveLength(6)
+      expect(first.skippedDuplicates).toBe(6)
+
+      const folder = folderDb.listFolders().find((f) => f.name === '前端')!
+      expect(folder).toBeTruthy()
+      const notes = folderDb.listNotes({ folderId: folder.id })
+      expect(notes).toHaveLength(6)
+      expect(notes.map((n) => n.title).sort()).toEqual(
+        ['CSS', 'JavaScript', 'Layui', 'Node.js', 'Vue3', '微信笔记'].sort()
+      )
+
+      // Vue3 & JavaScript preserved clean native Markdown fences from .md
+      const vueNote = folderDb.getNote(notes.find((n) => n.title === 'Vue3')!.id)!
+      expect(vueNote.contentMd).toContain('```vue')
+      const jsNote = folderDb.getNote(notes.find((n) => n.title === 'JavaScript')!.id)!
+      expect(jsNote.contentMd).toContain('```js')
+      expect(jsNote.contentMd).toContain('const fallback = a || b')
+
+      // Node.js was upgraded in-place to .docx's embedded local PNG (single note, working offline image!)
+      const nodeNote = folderDb.getNote(notes.find((n) => n.title === 'Node.js')!.id)!
+      expect(nodeNote.contentMd).toMatch(/!\[.*?\]\(assets\//)
+      expect(first.importedNotes.find((n) => n.title === 'Node.js')?.id).toBe(nodeNote.id)
+
+      // Layui kept native .md with its original lossless PNG
+      const layuiNote = folderDb.getNote(notes.find((n) => n.title === 'Layui')!.id)!
+      expect(layuiNote.contentMd).toContain('```html')
+      expect(layuiNote.contentMd).toMatch(/!\[效果\]\(assets\//)
+
+      // Second folder import skips all 12 files cleanly with 0 new notes & 0 new folders
+      const second = await importMarkdownFolder(folderDb, frontendDir, null)
+      expect(second.importedNotes).toHaveLength(0)
+      expect(second.importedFolders).toBe(0)
+      expect(second.skippedDuplicates).toBe(12)
+    } finally {
+      folderDb.close()
+    }
+
+    // --- Route B: importZipFolder ---
+    const zipPath = path.join(makeTempDir('companion-zip-out'), '前端.zip')
+    const zip = new JSZip()
+    for (const entry of fs.readdirSync(frontendDir, { withFileTypes: true })) {
+      const full = path.join(frontendDir, entry.name)
+      if (entry.isFile()) {
+        zip.file(`前端/${entry.name}`, fs.readFileSync(full))
+      } else if (entry.isDirectory()) {
+        for (const sub of fs.readdirSync(full)) {
+          zip.file(`前端/${entry.name}/${sub}`, fs.readFileSync(path.join(full, sub)))
+        }
+      }
+    }
+    fs.writeFileSync(zipPath, await zip.generateAsync({ type: 'nodebuffer' }))
+
+    const zipDb = new VaultDatabase(makeTempDir('companion-zip-vault'), 'Mac')
+    try {
+      const firstZip = await importZipFolder(zipDb, zipPath, null)
+      expect(firstZip.importedNotes).toHaveLength(6)
+      expect(firstZip.skippedDuplicates).toBe(6)
+
+      const secondZip = await importZipFolder(zipDb, zipPath, null)
+      expect(secondZip.importedNotes).toHaveLength(0)
+      expect(secondZip.importedFolders).toBe(0)
+      expect(secondZip.skippedDuplicates).toBe(12)
+    } finally {
+      zipDb.close()
+    }
+
+    // --- Route C: importAnySupportedPaths (explicitly passing .docx BEFORE .md!) ---
+    const multiDb = new VaultDatabase(makeTempDir('companion-multi-vault'), 'Mac')
+    try {
+      const picked = [
+        path.join(frontendDir, 'Vue3.docx'),
+        path.join(frontendDir, 'Node.js.docx'),
+        path.join(frontendDir, 'Vue3.md'),
+        path.join(frontendDir, 'Node.js.md')
+      ]
+      const res = await importAnySupportedPaths(multiDb, picked, null)
+      expect(res.importedNotes).toHaveLength(2)
+      expect(res.skippedDuplicates).toBe(2)
+
+      const vue = multiDb.getNote(res.importedNotes.find((n) => n.title === 'Vue3')!.id)!
+      expect(vue.contentMd).toContain('```vue')
+      const node = multiDb.getNote(res.importedNotes.find((n) => n.title === 'Node.js')!.id)!
+      expect(node.contentMd).toMatch(/!\[.*?\]\(assets\//)
+    } finally {
+      multiDb.close()
+    }
+  })
+
+  it('never mutates pre-existing notes and never drops genuine edits, distinct companion contents, or replaced docx images', async () => {
+    const srcDir = makeTempDir('companion-guard-src')
+    const seedVault = makeTempDir('companion-guard-seed')
+    const vault = makeTempDir('companion-guard-vault')
+
+    const PNG_BLUE = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+      'base64'
+    )
+
+    const seedDb = new VaultDatabase(seedVault, 'Seed')
+    const db = new VaultDatabase(vault, 'Mac')
+    try {
+      // 1. Pre-existing pinned note without images is NOT mutated when .docx with image arrives
+      const existing = db.createNote({
+        title: '历史笔记',
+        contentMd: '这是一段已经存在于笔记库里的正文内容。',
+        isPinned: true
+      })
+      const att1 = seedDb.saveAttachmentBuffer(PNG_1X1, 'img1.png', 'image/png')
+      const histSeed = seedDb.createNote({
+        title: '历史笔记',
+        contentMd: `这是一段已经存在于笔记库里的正文内容。\n\n![图](${att1.relPath})`
+      })
+      const histDocx = path.join(srcDir, '历史笔记.docx')
+      await exportNoteToDocxFile(seedDb, histSeed.id, histDocx)
+
+      const histRes = await importWordFiles(db, [histDocx], null)
+      expect(histRes.importedNotes).toHaveLength(0)
+      expect(histRes.skippedDuplicates).toBe(1)
+      expect(db.getNote(existing.id)).toMatchObject({
+        revision: existing.revision,
+        isPinned: true,
+        contentMd: '这是一段已经存在于笔记库里的正文内容。'
+      })
+
+      // 2. Same-basename .md + .docx with genuinely DIFFERENT content are BOTH imported
+      const diffDir = path.join(srcDir, '不同内容同名')
+      fs.mkdirSync(diffDir, { recursive: true })
+      fs.writeFileSync(
+        path.join(diffDir, '记录.md'),
+        '这是一份关于前端 Vue3 响应式原理与编译优化的技术笔记，包含 ref 和 reactive 的实现细节。',
+        'utf8'
+      )
+      const diffSeed = seedDb.createNote({
+        title: '记录',
+        contentMd: '本周财务预算复盘报告：服务器采购费用、云存储成本以及季度人力支出明细汇总。'
+      })
+      await exportNoteToDocxFile(seedDb, diffSeed.id, path.join(diffDir, '记录.docx'))
+
+      const diffRes = await importMarkdownFolder(db, diffDir, null)
+      expect(diffRes.importedNotes).toHaveLength(2)
+      expect(diffRes.skippedDuplicates).toBe(0)
+
+      // 3. Re-importing a .docx whose embedded image bytes were replaced imports the new version
+      const imgDocSeed1 = seedDb.createNote({
+        title: '截图变更',
+        contentMd: `配图说明正文\n\n![图](${att1.relPath})`
+      })
+      const imgDocxPath = path.join(srcDir, '截图变更.docx')
+      await exportNoteToDocxFile(seedDb, imgDocSeed1.id, imgDocxPath)
+
+      const firstDocx = await importWordFiles(db, [imgDocxPath], null)
+      expect(firstDocx.importedNotes).toHaveLength(1)
+
+      const att2 = seedDb.saveAttachmentBuffer(PNG_BLUE, 'img2.png', 'image/png')
+      const imgDocSeed2 = seedDb.createNote({
+        title: '截图变更',
+        contentMd: `配图说明正文\n\n![图](${att2.relPath})`
+      })
+      await exportNoteToDocxFile(seedDb, imgDocSeed2.id, imgDocxPath)
+
+      const updatedDocx = await importWordFiles(db, [imgDocxPath], null)
+      expect(updatedDocx.importedNotes).toHaveLength(1)
+      expect(updatedDocx.skippedDuplicates).toBe(0)
+
+      // 4. Genuine 1-task toggle in standalone .md is STILL imported (strict mode, no fuzzy drop)
+      const taskMdPath = path.join(srcDir, '清单.md')
+      fs.writeFileSync(taskMdPath, '# 待办\n\n- [ ] 买咖啡\n- [ ] 写单测\n- [ ] 发版本\n', 'utf8')
+      const t1 = await importMarkdownFiles(db, [taskMdPath], null)
+      expect(t1.importedNotes).toHaveLength(1)
+
+      fs.writeFileSync(taskMdPath, '# 待办\n\n- [x] 买咖啡\n- [ ] 写单测\n- [ ] 发版本\n', 'utf8')
+      const t2 = await importMarkdownFiles(db, [taskMdPath], null)
+      expect(t2.importedNotes).toHaveLength(1)
+      expect(t2.skippedDuplicates).toBe(0)
+
+      // 5. 1x1 Word code-block table with `<br>` and escaped `\|\|` matches fenced JS code block strictly
+      const tableCodeMatch = areImportedNotesDuplicate(
+        {
+          title: 'Snippet',
+          contentMd: '```js\nconst a = 1\nconst b = a || 2\n```'
+        },
+        {
+          title: 'Snippet',
+          contentMd: '| `const a = 1`<br>`const b = a \\|\\| 2` |\n| --- |'
+        }
+      )
+      expect(tableCodeMatch).toEqual({ isDuplicate: true, incomingHasRicherImages: false })
+    } finally {
+      seedDb.close()
       db.close()
     }
   })

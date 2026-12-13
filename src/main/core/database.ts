@@ -62,6 +62,9 @@ import {
   VAULT_GITIGNORE_CONTENT
 } from './schema'
 import {
+  areImportedNotesDuplicate,
+  type ImportDedupSession,
+  type ImportSourceFormat,
   extFromMimeType,
   extractAssetRefsFromMarkdown,
   extractSummaryAndWordCount,
@@ -1757,29 +1760,71 @@ flowchart LR
     return this.mapNote(row, this.getTagsForNote(id))
   }
 
-  public hasDuplicateImportedNote(
+  private findDuplicateImportedNote(
     title: string | undefined,
-    contentMd: string | undefined
-  ): boolean {
+    contentMd: string | undefined,
+    options?: {
+      sourceFormat?: ImportSourceFormat
+      hasCrossFormatCompanion?: boolean
+      session?: ImportDedupSession
+    }
+  ): { id: string; incomingHasRicherImages: boolean; isSameSession: boolean } | null {
     const normalizedTitle = (title ?? '').normalize('NFC').trim() || '无标题笔记'
     const titleNfd = normalizedTitle.normalize('NFD')
-    const targetTitleKey = normalizedTitle.toLowerCase()
-    const targetContent = (contentMd ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim()
+    const rawContent = (contentMd ?? '').normalize('NFC')
 
     const candidates = this.prep(
-      `SELECT title, content_md FROM notes
+      `SELECT id, title, content_md FROM notes
        WHERE is_deleted = 0
          AND (trim(title) = ? COLLATE NOCASE OR trim(title) = ? COLLATE NOCASE)`
-    ).all(normalizedTitle, titleNfd) as Array<{ title: string; content_md: string }>
+    ).all(normalizedTitle, titleNfd) as Array<{ id: string; title: string; content_md: string }>
+
+    let upgradeFallback: { id: string; incomingHasRicherImages: boolean; isSameSession: boolean } | null =
+      null
 
     for (const row of candidates) {
-      const existingTitleKey = (row.title.normalize('NFC').trim() || '无标题笔记').toLowerCase()
-      const existingContent = row.content_md.normalize('NFC').replace(/\r\n?/g, '\n').trim()
-      if (existingTitleKey === targetTitleKey && existingContent === targetContent) {
-        return true
+      const sessionFormat = options?.session?.createdNotes.get(row.id)
+      const isSameSession = sessionFormat !== undefined
+      const isCrossFormatSessionPair = Boolean(
+        sessionFormat && options?.sourceFormat && sessionFormat !== options.sourceFormat
+      )
+      const isLossyIncoming =
+        options?.sourceFormat === 'word' ||
+        options?.sourceFormat === 'html' ||
+        options?.sourceFormat === 'rtf' ||
+        options?.sourceFormat === 'pdf'
+      const allowCrossFormatFuzzy =
+        isCrossFormatSessionPair || Boolean(options?.hasCrossFormatCompanion) || isLossyIncoming
+      const isCrossFormatPair = isCrossFormatSessionPair || Boolean(options?.hasCrossFormatCompanion)
+
+      const match = areImportedNotesDuplicate(
+        { title: row.title, contentMd: row.content_md },
+        { title: normalizedTitle, contentMd: rawContent },
+        { allowCrossFormatFuzzy, isCrossFormatPair }
+      )
+      if (!match.isDuplicate) continue
+
+      // Prefer an already-complete duplicate over one needing an image upgrade
+      if (!match.incomingHasRicherImages) {
+        return { id: row.id, incomingHasRicherImages: false, isSameSession }
+      }
+      if (!upgradeFallback || (isSameSession && !upgradeFallback.isSameSession)) {
+        upgradeFallback = { id: row.id, incomingHasRicherImages: true, isSameSession }
       }
     }
-    return false
+    return upgradeFallback
+  }
+
+  public hasDuplicateImportedNote(
+    title: string | undefined,
+    contentMd: string | undefined,
+    options?: {
+      sourceFormat?: ImportSourceFormat
+      hasCrossFormatCompanion?: boolean
+      session?: ImportDedupSession
+    }
+  ): boolean {
+    return this.findDuplicateImportedNote(title, contentMd, options) !== null
   }
 
   public hasRegisteredAttachmentPath(relPath: string): boolean {
@@ -1800,20 +1845,43 @@ flowchart LR
   public createImportedNote(
     input: Parameters<VaultDatabase['createNote']>[0] & {
       resolveFolderId?: () => string | null
+      sourceFormat?: ImportSourceFormat
+      hasCrossFormatCompanion?: boolean
+      dedupSession?: ImportDedupSession
+      onUpgradedNote?: (note: Note) => void
     }
   ): Note | null {
     const title = (input.title ?? '').normalize('NFC').trim() || '无标题笔记'
     const contentMd = (input.contentMd ?? '').normalize('NFC')
-    if (this.hasDuplicateImportedNote(title, contentMd)) {
+    const duplicate = this.findDuplicateImportedNote(title, contentMd, {
+      sourceFormat: input.sourceFormat,
+      hasCrossFormatCompanion: input.hasCrossFormatCompanion,
+      session: input.dedupSession
+    })
+    if (duplicate) {
+      if (duplicate.incomingHasRicherImages && duplicate.isSameSession) {
+        const upgraded = this.updateNote(duplicate.id, { contentMd })
+        if (input.sourceFormat) {
+          input.dedupSession?.createdNotes.set(upgraded.id, input.sourceFormat)
+        }
+        input.onUpgradedNote?.(upgraded)
+      }
       return null
     }
     const folderId = input.resolveFolderId ? input.resolveFolderId() : (input.folderId ?? null)
-    return this.createNote({
-      ...input,
+    const created = this.createNote({
       folderId,
       title,
-      contentMd
+      contentMd,
+      isPinned: input.isPinned,
+      isFavorite: input.isFavorite,
+      isLocked: input.isLocked,
+      createdAt: input.createdAt
     })
+    if (input.sourceFormat) {
+      input.dedupSession?.createdNotes.set(created.id, input.sourceFormat)
+    }
+    return created
   }
 
   public createNote(input: {

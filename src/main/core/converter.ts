@@ -44,6 +44,8 @@ import type { ImportResult, Note } from '../../shared/types'
 import { VaultDatabase } from './database'
 import { networkGuard } from './networkGuard'
 import {
+  type ImportDedupSession,
+  type ImportSourceFormat,
   decodeSafe,
   extFromMimeType,
   extractAssetRefsFromMarkdown,
@@ -1051,6 +1053,134 @@ function dedupeInputPaths(paths: string[]): { unique: string[]; duplicateCount: 
   return { unique, duplicateCount }
 }
 
+interface ImportDedupContext {
+  session: ImportDedupSession
+  companionKeys?: Set<string>
+  onUpgradedNote?: (note: Note) => void
+}
+
+function getImportFormatFromExt(ext: string): ImportSourceFormat {
+  switch (ext.toLowerCase()) {
+    case '.md':
+    case '.markdown':
+      return 'markdown'
+    case '.docx':
+    case '.doc':
+      return 'word'
+    case '.html':
+    case '.htm':
+      return 'html'
+    case '.rtf':
+      return 'rtf'
+    case '.pdf':
+      return 'pdf'
+    case '.xlsx':
+    case '.xls':
+    case '.csv':
+    case '.tsv':
+      return 'spreadsheet'
+    default:
+      return 'text'
+  }
+}
+
+function getImportFormatPriority(fileName: string): number {
+  const ext = path.extname(fileName).toLowerCase()
+  switch (ext) {
+    case '.md':
+    case '.markdown':
+      return 0
+    case '.docx':
+    case '.doc':
+      return 1
+    case '.html':
+    case '.htm':
+      return 2
+    case '.rtf':
+      return 3
+    case '.pdf':
+      return 4
+    case '.xlsx':
+    case '.xls':
+    case '.csv':
+    case '.tsv':
+      return 5
+    default:
+      return 6
+  }
+}
+
+function compareImportEntryNames(aName: string, bName: string): number {
+  const aBase = path.basename(aName, path.extname(aName)).normalize('NFC')
+  const bBase = path.basename(bName, path.extname(bName)).normalize('NFC')
+  const baseCmp = aBase.localeCompare(bBase, 'zh-CN', { numeric: true })
+  if (baseCmp !== 0) return baseCmp
+  const prioCmp = getImportFormatPriority(aName) - getImportFormatPriority(bName)
+  if (prioCmp !== 0) return prioCmp
+  return aName.localeCompare(bName, 'zh-CN', { numeric: true })
+}
+
+function compareImportDirents(a: fs.Dirent, b: fs.Dirent): number {
+  if (a.isFile() && b.isFile()) {
+    return compareImportEntryNames(a.name, b.name)
+  }
+  return a.name.localeCompare(b.name, 'zh-CN', { numeric: true })
+}
+
+function getFileCompanionKey(filePath: string): string {
+  const ext = path.extname(filePath)
+  const dir = path.resolve(path.dirname(filePath))
+  const baseKey = path.basename(filePath, ext).normalize('NFC').trim().toLowerCase()
+  return `${dir}\0${baseKey}`
+}
+
+function buildCrossFormatCompanionKeys(filePaths: string[]): Set<string> {
+  const formatsByKey = new Map<string, Set<ImportSourceFormat>>()
+  for (const fp of filePaths) {
+    const key = getFileCompanionKey(fp)
+    const fmt = getImportFormatFromExt(path.extname(fp))
+    let set = formatsByKey.get(key)
+    if (!set) {
+      set = new Set<ImportSourceFormat>()
+      formatsByKey.set(key, set)
+    }
+    set.add(fmt)
+  }
+  const companionKeys = new Set<string>()
+  for (const [key, formats] of formatsByKey) {
+    if (formats.size >= 2) companionKeys.add(key)
+  }
+  return companionKeys
+}
+
+function hasCrossFormatCompanionFile(
+  filePath: string,
+  dedupContext?: ImportDedupContext
+): boolean {
+  return Boolean(dedupContext?.companionKeys?.has(getFileCompanionKey(filePath)))
+}
+
+function createScopedDedupContext(
+  parent: ImportDedupContext | undefined,
+  importedNotes: ImportResult['importedNotes'],
+  extraCompanionKeys?: Iterable<string>
+): ImportDedupContext {
+  const session: ImportDedupSession = parent?.session ?? { createdNotes: new Map() }
+  const companionKeys = new Set<string>(parent?.companionKeys ?? [])
+  if (extraCompanionKeys) {
+    for (const k of extraCompanionKeys) companionKeys.add(k)
+  }
+  return {
+    session,
+    companionKeys,
+    onUpgradedNote: (upgraded: Note) => {
+      const idx = importedNotes.findIndex((n) => n.id === upgraded.id)
+      if (idx >= 0) importedNotes[idx] = upgraded
+      parent?.onUpgradedNote?.(upgraded)
+    }
+  }
+}
+
 /**
  * Import one or more Word documents (.docx / .doc) into the Vault as Markdown notes,
  * extracting all embedded images into Vault/assets/ with POSIX relative paths.
@@ -1059,7 +1189,8 @@ export async function importWordFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: FolderIdTarget = null,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -1139,16 +1270,25 @@ export async function importWordFiles(
       let markdown = turndown.turndown(result.value || '')
       markdown = markdown.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim()
 
+      let upgradedInPlace = false
       const note = db.createImportedNote({
         ...toImportedFolderOption(targetFolderId),
         title: rawTitle || '导入的 Word 文档',
-        contentMd: markdown
+        contentMd: markdown,
+        sourceFormat: 'word',
+        hasCrossFormatCompanion: hasCrossFormatCompanionFile(filePath, dedupContext),
+        dedupSession: dedupContext?.session,
+        onUpgradedNote: (upgraded) => {
+          upgradedInPlace = true
+          dedupContext?.onUpgradedNote?.(upgraded)
+        }
       })
       if (note) {
         importedNotes.push(note)
         extractedImages += fileImages
       } else {
         skippedDuplicates++
+        if (upgradedInPlace) extractedImages += fileImages
       }
     } catch (err) {
       warnings.push(
@@ -1359,16 +1499,23 @@ async function importSingleTextFile(
   options: { localizeRemoteImages?: boolean },
   warnings: string[],
   sourceRoot = path.dirname(filePath),
-  isFolderOrZipScope = path.resolve(sourceRoot) !== path.resolve(path.dirname(filePath))
+  isFolderOrZipScope = path.resolve(sourceRoot) !== path.resolve(path.dirname(filePath)),
+  dedupContext?: ImportDedupContext
 ): Promise<{ note: Note | null; extractedImages: number }> {
   const raw = await readTextFileSmart(filePath)
   const extension = path.extname(filePath)
   const fileBaseName = path.basename(filePath, extension).normalize('NFC')
+  const sourceFormat = getImportFormatFromExt(extension)
+  const hasCompanion = hasCrossFormatCompanionFile(filePath, dedupContext)
   if (extension.toLowerCase() === '.sql') {
     const note = db.createImportedNote({
       ...toImportedFolderOption(targetFolderId),
       title: fileBaseName,
-      contentMd: formatFencedCode('sql', raw).trim()
+      contentMd: formatFencedCode('sql', raw).trim(),
+      sourceFormat,
+      hasCrossFormatCompanion: hasCompanion,
+      dedupSession: dedupContext?.session,
+      onUpgradedNote: dedupContext?.onUpgradedNote
     })
     return { note, extractedImages: 0 }
   }
@@ -1445,16 +1592,24 @@ async function importSingleTextFile(
     content = rewriteMarkdownImages(content, (img) => replacementsByStart.get(img.start) ?? null)
   }
 
+  let upgradedInPlace = false
   const note = db.createImportedNote({
     ...toImportedFolderOption(targetFolderId),
     title,
     contentMd: content.trim(),
     isPinned: parsed.pinned,
     isFavorite: parsed.favorite,
-    createdAt: parsed.createdAt
+    createdAt: parsed.createdAt,
+    sourceFormat,
+    hasCrossFormatCompanion: hasCompanion,
+    dedupSession: dedupContext?.session,
+    onUpgradedNote: (upgraded) => {
+      upgradedInPlace = true
+      dedupContext?.onUpgradedNote?.(upgraded)
+    }
   })
 
-  if (!note) return { note: null, extractedImages: 0 }
+  if (!note) return { note: null, extractedImages: upgradedInPlace ? extractedImages : 0 }
 
   for (const tagName of parsed.tags) {
     try {
@@ -1582,7 +1737,11 @@ export async function importMarkdownFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: string | null = null,
-  options: { localizeRemoteImages?: boolean; onProgress?: ImportProgressCallback } = {}
+  options: {
+    localizeRemoteImages?: boolean
+    onProgress?: ImportProgressCallback
+    dedupContext?: ImportDedupContext
+  } = {}
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -1590,6 +1749,11 @@ export async function importMarkdownFiles(
   let extractedImages = 0
   const total = filePaths.length
   const maybeYield = createYieldClock()
+  const dedupContext = createScopedDedupContext(
+    options.dedupContext,
+    importedNotes,
+    buildCrossFormatCompanionKeys(filePaths)
+  )
 
   for (let i = 0; i < filePaths.length; i++) {
     const filePath = filePaths[i]
@@ -1607,7 +1771,16 @@ export async function importMarkdownFiles(
       warningsCount: warnings.length
     })
     try {
-      const res = await importSingleTextFile(db, filePath, targetFolderId, options, warnings)
+      const res = await importSingleTextFile(
+        db,
+        filePath,
+        targetFolderId,
+        options,
+        warnings,
+        path.dirname(filePath),
+        false,
+        dedupContext
+      )
       if (res.note) importedNotes.push(res.note)
       else skippedDuplicates++
       extractedImages += res.extractedImages
@@ -1642,7 +1815,11 @@ export async function importMarkdownFolder(
   db: VaultDatabase,
   dirPath: string,
   targetFolderId: string | null = null,
-  options: { localizeRemoteImages?: boolean; onProgress?: ImportProgressCallback } = {}
+  options: {
+    localizeRemoteImages?: boolean
+    onProgress?: ImportProgressCallback
+    dedupContext?: ImportDedupContext
+  } = {}
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -1677,7 +1854,7 @@ export async function importMarkdownFolder(
       warnings.push(`无法读取文件夹 ${path.relative(sourceRoot, currentDir) || rootName}: ${err instanceof Error ? err.message : String(err)}`)
       return
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+    entries.sort(compareImportDirents)
     for (const entry of entries) {
       if (isIgnoredImportFileName(entry.name)) continue
       const fullPath = path.join(currentDir, entry.name)
@@ -1690,6 +1867,12 @@ export async function importMarkdownFolder(
   await scan(sourceRoot)
   const totalFiles = files.length
   if (!totalFiles) return { importedNotes, importedFolders: 0, extractedImages, skippedDuplicates, warnings }
+
+  const dedupContext = createScopedDedupContext(
+    options.dedupContext,
+    importedNotes,
+    buildCrossFormatCompanionKeys(files)
+  )
 
   const resolveFolderId = (directory: string): string | null => {
     if (folderIds.has(directory)) return folderIds.get(directory)!
@@ -1723,7 +1906,8 @@ export async function importMarkdownFolder(
       filePath,
       () => resolveFolderId(path.dirname(filePath)),
       sourceRoot,
-      options
+      options,
+      dedupContext
     )
     importedNotes.push(...result.importedNotes)
     extractedImages += result.extractedImages
@@ -3032,7 +3216,8 @@ export async function importExcelOrCsvFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: FolderIdTarget = null,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -3116,7 +3301,11 @@ export async function importExcelOrCsvFiles(
         const note = db.createImportedNote({
           ...toImportedFolderOption(targetFolderId),
           title,
-          contentMd: sections.join('\n').trim()
+          contentMd: sections.join('\n').trim(),
+          sourceFormat: 'spreadsheet',
+          hasCrossFormatCompanion: hasCrossFormatCompanionFile(filePath, dedupContext),
+          dedupSession: dedupContext?.session,
+          onUpgradedNote: dedupContext?.onUpgradedNote
         })
         if (note) importedNotes.push(note)
         else skippedDuplicates++
@@ -3152,7 +3341,8 @@ export async function importPdfFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: FolderIdTarget = null,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -3230,7 +3420,11 @@ export async function importPdfFiles(
         const note = db.createImportedNote({
           ...toImportedFolderOption(targetFolderId),
           title,
-          contentMd: mdParts.join('\n').trim()
+          contentMd: mdParts.join('\n').trim(),
+          sourceFormat: 'pdf',
+          hasCrossFormatCompanion: hasCrossFormatCompanionFile(filePath, dedupContext),
+          dedupSession: dedupContext?.session,
+          onUpgradedNote: dedupContext?.onUpgradedNote
         })
         if (note) importedNotes.push(note)
         else skippedDuplicates++
@@ -3267,7 +3461,8 @@ export async function importHtmlFiles(
   filePaths: string[],
   targetFolderId: FolderIdTarget = null,
   sourceRoot?: string,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -3352,16 +3547,25 @@ export async function importHtmlFiles(
         markdown = rewriteMarkdownImages(markdown, (img) => replacementsByStart.get(img.start) ?? null)
       }
 
+      let upgradedInPlace = false
       const note = db.createImportedNote({
         ...toImportedFolderOption(targetFolderId),
         title,
-        contentMd: markdown
+        contentMd: markdown,
+        sourceFormat: 'html',
+        hasCrossFormatCompanion: hasCrossFormatCompanionFile(filePath, dedupContext),
+        dedupSession: dedupContext?.session,
+        onUpgradedNote: (upgraded) => {
+          upgradedInPlace = true
+          dedupContext?.onUpgradedNote?.(upgraded)
+        }
       })
       if (note) {
         importedNotes.push(note)
         extractedImages += fileImages
       } else {
         skippedDuplicates++
+        if (upgradedInPlace) extractedImages += fileImages
       }
     } catch (err) {
       warnings.push(
@@ -3395,7 +3599,8 @@ export async function importRtfFiles(
   db: VaultDatabase,
   filePaths: string[],
   targetFolderId: FolderIdTarget = null,
-  onProgress?: ImportProgressCallback
+  onProgress?: ImportProgressCallback,
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const importedNotes: ImportResult['importedNotes'] = []
   const warnings: string[] = []
@@ -3455,7 +3660,11 @@ export async function importRtfFiles(
       const note = db.createImportedNote({
         ...toImportedFolderOption(targetFolderId),
         title,
-        contentMd: markdown
+        contentMd: markdown,
+        sourceFormat: 'rtf',
+        hasCrossFormatCompanion: hasCrossFormatCompanionFile(filePath, dedupContext),
+        dedupSession: dedupContext?.session,
+        onUpgradedNote: dedupContext?.onUpgradedNote
       })
       if (note) importedNotes.push(note)
       else skippedDuplicates++
@@ -3511,6 +3720,7 @@ export interface ZipImportOptions {
   maxTotalUncompressedBytes?: number
   maxEntries?: number
   onProgress?: ImportProgressCallback
+  dedupContext?: ImportDedupContext
 }
 
 function isImportableFolderDocExt(ext: string): boolean {
@@ -3530,25 +3740,26 @@ async function importFolderDocument(
   filePath: string,
   targetFolderId: FolderIdTarget,
   sourceRoot: string,
-  options: { localizeRemoteImages?: boolean }
+  options: { localizeRemoteImages?: boolean },
+  dedupContext?: ImportDedupContext
 ): Promise<ImportResult> {
   const ext = path.extname(filePath).toLowerCase()
   switch (ext) {
     case '.docx':
     case '.doc':
-      return importWordFiles(db, [filePath], targetFolderId)
+      return importWordFiles(db, [filePath], targetFolderId, undefined, dedupContext)
     case '.xlsx':
     case '.xls':
     case '.csv':
     case '.tsv':
-      return importExcelOrCsvFiles(db, [filePath], targetFolderId)
+      return importExcelOrCsvFiles(db, [filePath], targetFolderId, undefined, dedupContext)
     case '.pdf':
-      return importPdfFiles(db, [filePath], targetFolderId)
+      return importPdfFiles(db, [filePath], targetFolderId, undefined, dedupContext)
     case '.html':
     case '.htm':
-      return importHtmlFiles(db, [filePath], targetFolderId, sourceRoot)
+      return importHtmlFiles(db, [filePath], targetFolderId, sourceRoot, undefined, dedupContext)
     case '.rtf':
-      return importRtfFiles(db, [filePath], targetFolderId)
+      return importRtfFiles(db, [filePath], targetFolderId, undefined, dedupContext)
     case '.md':
     case '.markdown':
     case '.txt':
@@ -3556,7 +3767,16 @@ async function importFolderDocument(
     case '.sql': {
       const warnings: string[] = []
       try {
-        const result = await importSingleTextFile(db, filePath, targetFolderId, options, warnings, sourceRoot, true)
+        const result = await importSingleTextFile(
+          db,
+          filePath,
+          targetFolderId,
+          options,
+          warnings,
+          sourceRoot,
+          true,
+          dedupContext
+        )
         return {
           importedNotes: result.note ? [result.note] : [],
           importedFolders: 0,
@@ -4024,10 +4244,24 @@ export async function importZipFolder(
       warnings.push(...r.warnings)
     }
 
+    const dedupContext = createScopedDedupContext(options.dedupContext, importedNotes)
+
     const walkExtracted = async (currentDir: string, folderSegments: string[]): Promise<void> => {
       const dirEntries = fs
         .readdirSync(currentDir, { withFileTypes: true })
-        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
+        .sort(compareImportDirents)
+
+      const dirDocPaths = dirEntries
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            !isIgnoredImportFileName(entry.name) &&
+            isImportableFolderDocExt(path.extname(entry.name))
+        )
+        .map((entry) => path.join(currentDir, entry.name))
+      for (const k of buildCrossFormatCompanionKeys(dirDocPaths)) {
+        dedupContext.companionKeys?.add(k)
+      }
 
       for (const entry of dirEntries) {
         if (isIgnoredImportFileName(entry.name)) continue
@@ -4064,7 +4298,8 @@ export async function importZipFolder(
             fullPath,
             () => resolveZipFolderId(folderSegments),
             extractRoot!,
-            options
+            options,
+            dedupContext
           )
         )
 
@@ -4129,6 +4364,7 @@ export async function importZipFolders(
   const { unique: uniquePaths, duplicateCount } = dedupeInputPaths(zipPaths)
   const totalZips = uniquePaths.length
   let skippedDuplicates = duplicateCount
+  const dedupContext = createScopedDedupContext(options.dedupContext, importedNotes)
 
   for (const [i, zipPath] of uniquePaths.entries()) {
     const sliceStart = (i / totalZips) * 100
@@ -4141,7 +4377,8 @@ export async function importZipFolders(
     })
     const res = await importZipFolder(db, zipPath, targetFolderId, {
       ...options,
-      onProgress: subProgress
+      onProgress: subProgress,
+      dedupContext
     })
     importedNotes.push(...res.importedNotes)
     importedFolders += res.importedFolders
@@ -4209,6 +4446,14 @@ export async function importAnySupportedPaths(
   const importedNotes: ImportResult['importedNotes'] = []
   let importedFolders = 0
   let extractedImages = 0
+  const looseFiles = [...textFiles, ...wordFiles, ...htmlFiles, ...rtfFiles, ...pdfFiles, ...excelFiles]
+  const dedupContext = createScopedDedupContext(
+    undefined,
+    importedNotes,
+    buildCrossFormatCompanionKeys(looseFiles)
+  )
+  // Prioritize native .md/.markdown over plain .txt/.json/.sql before lossy rich-document formats
+  textFiles.sort((a, b) => getImportFormatPriority(a) - getImportFormatPriority(b))
 
   const absorb = (r: ImportResult) => {
     importedNotes.push(...r.importedNotes)
@@ -4224,52 +4469,67 @@ export async function importAnySupportedPaths(
   }
 
   const steps: ImportStep[] = []
+  if (textFiles.length > 0) {
+    steps.push({
+      weight: textFiles.length,
+      run: (cb) =>
+        importMarkdownFiles(db, textFiles, targetFolderId, {
+          ...options,
+          onProgress: cb,
+          dedupContext
+        })
+    })
+  }
   if (wordFiles.length > 0) {
     steps.push({
       weight: wordFiles.length,
-      run: (cb) => importWordFiles(db, wordFiles, targetFolderId, cb)
-    })
-  }
-  if (excelFiles.length > 0) {
-    steps.push({
-      weight: excelFiles.length,
-      run: (cb) => importExcelOrCsvFiles(db, excelFiles, targetFolderId, cb)
-    })
-  }
-  if (pdfFiles.length > 0) {
-    steps.push({
-      weight: pdfFiles.length,
-      run: (cb) => importPdfFiles(db, pdfFiles, targetFolderId, cb)
+      run: (cb) => importWordFiles(db, wordFiles, targetFolderId, cb, dedupContext)
     })
   }
   if (htmlFiles.length > 0) {
     steps.push({
       weight: htmlFiles.length,
-      run: (cb) => importHtmlFiles(db, htmlFiles, targetFolderId, undefined, cb)
+      run: (cb) => importHtmlFiles(db, htmlFiles, targetFolderId, undefined, cb, dedupContext)
     })
   }
   if (rtfFiles.length > 0) {
     steps.push({
       weight: rtfFiles.length,
-      run: (cb) => importRtfFiles(db, rtfFiles, targetFolderId, cb)
+      run: (cb) => importRtfFiles(db, rtfFiles, targetFolderId, cb, dedupContext)
     })
   }
-  if (textFiles.length > 0) {
+  if (pdfFiles.length > 0) {
     steps.push({
-      weight: textFiles.length,
-      run: (cb) => importMarkdownFiles(db, textFiles, targetFolderId, { ...options, onProgress: cb })
+      weight: pdfFiles.length,
+      run: (cb) => importPdfFiles(db, pdfFiles, targetFolderId, cb, dedupContext)
+    })
+  }
+  if (excelFiles.length > 0) {
+    steps.push({
+      weight: excelFiles.length,
+      run: (cb) => importExcelOrCsvFiles(db, excelFiles, targetFolderId, cb, dedupContext)
     })
   }
   if (zipFiles.length > 0) {
     steps.push({
       weight: zipFiles.length * 5,
-      run: (cb) => importZipFolders(db, zipFiles, targetFolderId, { ...options, onProgress: cb })
+      run: (cb) =>
+        importZipFolders(db, zipFiles, targetFolderId, {
+          ...options,
+          onProgress: cb,
+          dedupContext
+        })
     })
   }
   for (const d of dirs) {
     steps.push({
       weight: 5,
-      run: (cb) => importMarkdownFolder(db, d, targetFolderId, { ...options, onProgress: cb })
+      run: (cb) =>
+        importMarkdownFolder(db, d, targetFolderId, {
+          ...options,
+          onProgress: cb,
+          dedupContext
+        })
     })
   }
 

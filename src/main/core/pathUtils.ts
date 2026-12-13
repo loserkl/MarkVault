@@ -439,3 +439,487 @@ export function rewriteMarkdownImages(
   out += md.slice(cursor)
   return out
 }
+
+export type ImportSourceFormat =
+  | 'markdown'
+  | 'word'
+  | 'html'
+  | 'rtf'
+  | 'pdf'
+  | 'spreadsheet'
+  | 'text'
+
+export interface ImportDedupSession {
+  /** Notes created during the current import operation: noteId -> source format */
+  createdNotes: Map<string, ImportSourceFormat>
+}
+
+export interface CanonicalDedupFingerprint {
+  titleKey: string
+  rawNormalized: string
+  canonicalText: string
+  coreText: string
+  coreTextNoUrls: string
+  vaultImages: string[]
+}
+
+export interface ImportedNoteDedupOptions {
+  /**
+   * Enable cross-format similarity matching (for lossy converted formats like .docx/.doc/.html/.rtf/.pdf
+   * or same-folder multi-format companions like Foo.md + Foo.docx).
+   */
+  allowCrossFormatFuzzy?: boolean
+  /**
+   * True when comparing two different source formats for the same note (e.g. Foo.md vs Foo.docx):
+   * allows matching Word-recompressed images by image count instead of strict byte hash.
+   */
+  isCrossFormatPair?: boolean
+}
+
+export interface ImportedNoteDedupMatch {
+  isDuplicate: boolean
+  incomingHasRicherImages: boolean
+}
+
+const DEDUP_CALLOUT_MAP: Record<string, string> = {
+  NOTE: '说明',
+  INFO: '说明',
+  ABSTRACT: '说明',
+  SUMMARY: '说明',
+  TLDR: '说明',
+  TODO: '说明',
+  TIP: '提示',
+  HINT: '提示',
+  SUCCESS: '提示',
+  CHECK: '提示',
+  DONE: '提示',
+  IMPORTANT: '重要',
+  EXAMPLE: '重要',
+  WARNING: '注意',
+  ATTENTION: '注意',
+  QUESTION: '注意',
+  HELP: '注意',
+  FAQ: '注意',
+  CAUTION: '警告',
+  DANGER: '警告',
+  ERROR: '警告',
+  FAILURE: '警告',
+  FAIL: '警告',
+  MISSING: '警告',
+  BUG: '警告'
+}
+
+const DEDUP_INLINE_HTML_TAGS_RE =
+  /<\/?(?:strong|b|em|i|u|s|del|strike|mark|sup|sub|code|span|font|center|small|big|abbr|kbd|ins|details|summary)(?:\s[^>]*)?>/gi
+
+const GFM_TABLE_SEP_RE =
+  /^(?:\|(?:\s*:?-{2,}:?\s*\|)+|(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*)$/
+
+function decodeBasicHtmlEntities(text: string): string {
+  return text
+    .replace(/&#x([0-9a-fA-F]+);/g, (_m, hex: string) => {
+      const cp = parseInt(hex, 16)
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const cp = parseInt(dec, 10)
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ''
+    })
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+}
+
+function normalizeCommonTextTypography(text: string): string {
+  return text
+    .replace(/[\u00A0\u3000]/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2018\u2019\u201A\u201B]/g, "'")
+    .replace(/\u2026/g, '...')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(
+      /<a\b[^>]*\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([\s\S]*?)<\/a>/gi,
+      (_m, dHref: string, sHref: string, label: string) => `[${label}](${dHref ?? sHref ?? ''})`
+    )
+    .replace(DEDUP_INLINE_HTML_TAGS_RE, '')
+}
+
+function normalizeLinkUrlForDedup(url: string): string {
+  const trimmed = url.trim().replace(/^<|>$/g, '')
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed.replace(/\/+$/, '')
+  }
+  return trimmed
+}
+
+function resolveMarkdownReferenceLinksForDedup(prose: string): string {
+  const defs = new Map<string, string>()
+  const keptLines: string[] = []
+  for (const line of prose.split('\n')) {
+    const m =
+      /^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?([^>\s]+)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/.exec(
+        line
+      )
+    if (m) {
+      defs.set(m[1].trim().toLowerCase(), m[2].trim())
+      continue
+    }
+    keptLines.push(line)
+  }
+  if (defs.size === 0) return prose
+  return keptLines
+    .join('\n')
+    .replace(/\[([^\]]+)\]\[([^\]]*)\]/g, (full, label: string, refId: string) => {
+      const key = (refId.trim() || label.trim()).toLowerCase()
+      const url = defs.get(key)
+      return url ? `[${label}](${url})` : full
+    })
+}
+
+function normalizeProseChunkForDedup(prose: string): string {
+  let text = resolveMarkdownReferenceLinksForDedup(prose)
+  text = normalizeCommonTextTypography(text)
+    // Reference-style image usages ![alt][id]
+    .replace(/!\[[^\]]*\]\[[^\]]*\]/g, ' ')
+    // Strip Markdown hard-break trailing backslashes (not preceded by another backslash)
+    .replace(/(?<!\\)\\(?=\n|$)/gm, '')
+    .replace(/<(https?:\/\/[^>\s]+)>/gi, (_m, u: string) => normalizeLinkUrlForDedup(u))
+    .replace(
+      /\[([^\]]*)\]\(([^)\s]+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\)/g,
+      (_m, label: string, url: string) => {
+        const cleanLabel = label.trim()
+        const cleanUrl = normalizeLinkUrlForDedup(url)
+        if (!cleanLabel || normalizeLinkUrlForDedup(cleanLabel).toLowerCase() === cleanUrl.toLowerCase()) {
+          return cleanUrl
+        }
+        return `${cleanLabel} ${cleanUrl}`
+      }
+    )
+
+  const rawLines = text.split('\n')
+  const strippedLines = rawLines.map((l) => l.trim().replace(/^(?:>\s*)+/, '').trim())
+  const isTableSep = strippedLines.map((l) => GFM_TABLE_SEP_RE.test(l))
+  const isTableLine = new Array<boolean>(rawLines.length).fill(false)
+  for (let i = 0; i < rawLines.length; i++) {
+    if (isTableSep[i]) {
+      isTableLine[i] = true
+      if (i > 0 && strippedLines[i - 1].includes('|')) isTableLine[i - 1] = true
+      for (let j = i + 1; j < rawLines.length; j++) {
+        if (!strippedLines[j] || !strippedLines[j].includes('|')) break
+        isTableLine[j] = true
+      }
+    } else if (strippedLines[i].startsWith('|') && strippedLines[i].endsWith('|') && strippedLines[i].length >= 2) {
+      isTableLine[i] = true
+    }
+  }
+
+  const outLines: string[] = []
+  for (let i = 0; i < rawLines.length; i++) {
+    let rawRow = strippedLines[i]
+    if (!rawRow) continue
+    // Skip GFM table separator rows, horizontal rules, and Setext underlines
+    if (isTableSep[i]) continue
+    if (/^(?:[-*_]\s*){3,}$/.test(rawRow)) continue
+    if (/^={3,}$/.test(rawRow)) continue
+
+    // Only strip unescaped table pipes on actual table rows BEFORE expanding `<br>` inside table cells
+    // (preserves JS `a || b` in code-as-prose AND handles 1x1 Word code-block tables cleanly!)
+    if (isTableLine[i]) {
+      rawRow = rawRow.replace(/(?<!\\)\|/g, ' ')
+    }
+
+    for (const part of rawRow.split(/<br\s*\/?>/gi)) {
+      let line = part.trim()
+      if (!line) continue
+
+      line = line.replace(
+        /^\[!(NOTE|INFO|ABSTRACT|SUMMARY|TLDR|TODO|TIP|HINT|SUCCESS|CHECK|DONE|IMPORTANT|EXAMPLE|WARNING|ATTENTION|QUESTION|HELP|FAQ|CAUTION|DANGER|ERROR|FAILURE|FAIL|MISSING|BUG)\][+-]?\s*/i,
+        (_m, kind: string) => `${DEDUP_CALLOUT_MAP[kind.toUpperCase()] ?? '说明'} `
+      )
+      line = line.replace(/^▸\s*/, '')
+
+      // Preserve task list checked vs unchecked state
+      if (/^(?:[-*+]\s+)?\[[xX]\](?:\s+|$)/.test(line) || /^☑\s*/.test(line)) {
+        line = '[checked] ' + line.replace(/^(?:(?:[-*+]\s+)?\[[xX]\](?:\s+|$)|☑\s*)/, '')
+      } else if (/^(?:[-*+]\s+)?\[\s\](?:\s+|$)/.test(line) || /^☐\s*/.test(line)) {
+        line = '[unchecked] ' + line.replace(/^(?:(?:[-*+]\s+)?\[\s\](?:\s+|$)|☐\s*)/, '')
+      } else {
+        // Strip ATX headings and unordered/ordered list prefixes
+        line = line.replace(/^#{1,6}\s+/, '').replace(/\s+#+\s*$/, '')
+        line = line.replace(/^(?:[-*+•●◦▪]|\d+\\?[.)])\s+/, '')
+      }
+
+      if (line.trim()) outLines.push(line)
+    }
+  }
+
+  text = outLines.join('\n')
+  // Strip unescaped Markdown inline wrappers (before unescaping backslashes!)
+  text = text
+    .replace(/(?<!\\)(`+)([^`\n]+?)\1/g, '$2')
+    .replace(/(?<!\\)(\*\*|__)(?!\s)([^\n]+?)(?<!\s)\1/g, '$2')
+    .replace(/(?<!\\)(~~|==)(?!\s)([^\n]+?)(?<!\s)\1/g, '$2')
+    .replace(/(?<!\\)\*(?!\s)([^*\n]+?)(?<!\s)\*/g, '$1')
+    .replace(/(?<![\\A-Za-z0-9])_(?!\s)([^_\n]+?)(?<!\s)_(?![A-Za-z0-9])/g, '$1')
+    .replace(/\[\[([^\]\n]+?)\]\]/g, (_m, inner: string) => {
+      const pipe = inner.indexOf('|')
+      return (pipe >= 0 ? inner.slice(pipe + 1) : inner).trim()
+    })
+  // Unescape Markdown backslash escapes emitted by Turndown/converters
+  text = text.replace(/\\([\\`*_{}[\]()#+\-.!|>~=])/g, '$1')
+  text = decodeBasicHtmlEntities(text)
+  return text
+}
+
+function normalizeCodeChunkForDedup(code: string): string {
+  // Keep code literal (do not strip Markdown operators or unescape backslashes),
+  // while keeping typography & inline HTML formatting tags symmetric with `.docx` prose fallback.
+  return decodeBasicHtmlEntities(
+    normalizeCommonTextTypography(code)
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(
+        /\[([^\]]*)\]\(([^)\s]+)(?:\s+(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'))?\)/g,
+        (_m, label: string, url: string) => {
+          const cleanLabel = label.trim()
+          const cleanUrl = normalizeLinkUrlForDedup(url)
+          if (!cleanLabel || normalizeLinkUrlForDedup(cleanLabel).toLowerCase() === cleanUrl.toLowerCase()) {
+            return cleanUrl
+          }
+          return `${cleanLabel} ${cleanUrl}`
+        }
+      )
+  )
+}
+
+function collapseSpacesForDedup(text: string): string {
+  return text
+    .replace(/\s+/g, ' ')
+    .replace(
+      /(?<=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])\s+|\s+(?=[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef])/g,
+      ''
+    )
+    .trim()
+}
+
+/**
+ * Compute a semantic fingerprint (normalized title, canonical visible text, compact core text,
+ * and resolved vault image list) so companion multi-format exports (e.g. Foo.md + Foo.docx)
+ * and minor Markdown formatting variations deduplicate accurately without false positives.
+ */
+export function canonicalizeNoteForDedup(
+  title: string | undefined,
+  contentMd: string | undefined
+): CanonicalDedupFingerprint {
+  const normalizedTitle = (title ?? '').normalize('NFC').trim() || '无标题笔记'
+  const titleKey = normalizedTitle.toLowerCase()
+  const rawNormalized = (contentMd ?? '').normalize('NFC').replace(/\r\n?/g, '\n').trim()
+
+  const imageMatches = findMarkdownImages(rawNormalized)
+  const vaultImages: string[] = []
+  let withoutImages = ''
+  let cursor = 0
+  for (const img of imageMatches) {
+    if (img.start < cursor) continue
+    const vaultRel = normalizeVaultAssetRef(img.src)
+    if (vaultRel) vaultImages.push(vaultRel)
+    withoutImages += rawNormalized.slice(cursor, img.start) + ' '
+    cursor = img.end
+  }
+  withoutImages += rawNormalized.slice(cursor)
+
+  // Split into prose vs fenced-code segments so code content stays literal while prose syntax is normalized
+  const lines = withoutImages.split('\n')
+  const normalizedSegments: string[] = []
+  let proseBuf: string[] = []
+  let codeBuf: string[] = []
+  let fenceChar: string | null = null
+  let fenceLen = 0
+
+  const flushProse = () => {
+    if (proseBuf.length === 0) return
+    const norm = normalizeProseChunkForDedup(proseBuf.join('\n'))
+    if (norm.trim()) normalizedSegments.push(norm)
+    proseBuf = []
+  }
+
+  const flushCode = () => {
+    if (codeBuf.length === 0) return
+    const norm = normalizeCodeChunkForDedup(codeBuf.join('\n'))
+    if (norm.trim()) normalizedSegments.push(norm)
+    codeBuf = []
+  }
+
+  for (const line of lines) {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
+    if (m) {
+      const ch = m[1][0]
+      const len = m[1].length
+      const rest = m[2]
+      if (!fenceChar && !(ch === '`' && rest.includes('`'))) {
+        flushProse()
+        fenceChar = ch
+        fenceLen = len
+        continue
+      } else if (fenceChar === ch && len >= fenceLen && /^\s*$/.test(rest)) {
+        flushCode()
+        fenceChar = null
+        fenceLen = 0
+        continue
+      }
+    }
+    if (fenceChar) codeBuf.push(line)
+    else proseBuf.push(line)
+  }
+  flushProse()
+  flushCode()
+
+  // Drop redundant leading standalone title line (e.g. `# Vue3` added by Word export) when body text follows
+  const allLines = normalizedSegments
+    .join('\n')
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+  if (allLines.length > 1 && allLines[0].toLowerCase() === titleKey) {
+    allLines.shift()
+  }
+
+  const canonicalText = collapseSpacesForDedup(allLines.join(' '))
+  const coreText = canonicalText.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const coreTextNoUrls = canonicalText
+    .replace(/\[图片:\s*[^\]]*\]/g, ' ')
+    .replace(/\[(?:checked|unchecked)\]/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
+
+  return { titleKey, rawNormalized, canonicalText, coreText, coreTextNoUrls, vaultImages }
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function computeNgramOverlap(a: string, b: string): { dice: number; containment: number; minLen: number } {
+  const minLen = Math.min(a.length, b.length)
+  if (minLen === 0) return { dice: 0, containment: 0, minLen: 0 }
+  if (a === b) return { dice: 1, containment: 1, minLen }
+
+  const n = minLen >= 12 ? 3 : 2
+  if (minLen < n) return { dice: 0, containment: 0, minLen }
+
+  const counts = new Map<string, number>()
+  const totalA = a.length - n + 1
+  const totalB = b.length - n + 1
+  for (let i = 0; i < totalA; i++) {
+    const gram = a.slice(i, i + n)
+    counts.set(gram, (counts.get(gram) ?? 0) + 1)
+  }
+
+  let intersection = 0
+  for (let i = 0; i < totalB; i++) {
+    const gram = b.slice(i, i + n)
+    const remaining = counts.get(gram)
+    if (remaining && remaining > 0) {
+      intersection++
+      counts.set(gram, remaining - 1)
+    }
+  }
+
+  const dice = (2 * intersection) / (totalA + totalB)
+  const containment = intersection / Math.min(totalA, totalB)
+  return { dice, containment, minLen }
+}
+
+function isHighCrossFormatSimilarity(a: string, b: string): boolean {
+  if (!a || !b) return false
+  if (a === b) return a.length >= 6
+  const { dice, containment, minLen } = computeNgramOverlap(a, b)
+  if (minLen >= 20 && dice >= 0.85) return true
+  if (minLen >= 10 && dice >= 0.9) return true
+  if (minLen >= 50 && containment >= 0.9 && dice >= 0.65) return true
+  return false
+}
+
+function areCanonicalTextsCrossFormatEquivalent(
+  a: CanonicalDedupFingerprint,
+  b: CanonicalDedupFingerprint
+): boolean {
+  if (a.canonicalText === b.canonicalText) return true
+  if (isHighCrossFormatSimilarity(a.coreText, b.coreText)) return true
+  if (isHighCrossFormatSimilarity(a.coreTextNoUrls, b.coreTextNoUrls)) return true
+  return false
+}
+
+export function areImportedNotesDuplicate(
+  existing: { title: string; contentMd: string },
+  incoming: { title: string; contentMd: string },
+  options: ImportedNoteDedupOptions = {}
+): ImportedNoteDedupMatch {
+  const a = canonicalizeNoteForDedup(existing.title, existing.contentMd)
+  const b = canonicalizeNoteForDedup(incoming.title, incoming.contentMd)
+  if (a.titleKey !== b.titleKey) {
+    return { isDuplicate: false, incomingHasRicherImages: false }
+  }
+  if (a.rawNormalized === b.rawNormalized) {
+    return { isDuplicate: true, incomingHasRicherImages: false }
+  }
+
+  const strictTextMatch = a.canonicalText === b.canonicalText
+  const fuzzyTextMatch =
+    !strictTextMatch &&
+    Boolean(options.allowCrossFormatFuzzy) &&
+    areCanonicalTextsCrossFormatEquivalent(a, b)
+  if (!strictTextMatch && !fuzzyTextMatch) {
+    return { isDuplicate: false, incomingHasRicherImages: false }
+  }
+
+  // Empty-text (image-only) notes
+  if (!a.canonicalText && !b.canonicalText) {
+    if (sameStringArray(a.vaultImages, b.vaultImages)) {
+      return { isDuplicate: true, incomingHasRicherImages: false }
+    }
+    if (options.isCrossFormatPair) {
+      if (b.vaultImages.length > a.vaultImages.length) {
+        return { isDuplicate: true, incomingHasRicherImages: true }
+      }
+      if (a.vaultImages.length > 0 && b.vaultImages.length <= a.vaultImages.length) {
+        return { isDuplicate: true, incomingHasRicherImages: false }
+      }
+    }
+    return { isDuplicate: false, incomingHasRicherImages: false }
+  }
+
+  // Identical text + identical vault images (including both having 0 images)
+  if (sameStringArray(a.vaultImages, b.vaultImages)) {
+    return { isDuplicate: true, incomingHasRicherImages: false }
+  }
+
+  // Existing already has valid vault images while incoming has none (e.g. companion .md without local images)
+  if (a.vaultImages.length > 0 && b.vaultImages.length === 0) {
+    return { isDuplicate: true, incomingHasRicherImages: false }
+  }
+
+  // Existing has no vault images while incoming has real embedded vault images (e.g. companion .docx with images)
+  if (a.vaultImages.length === 0 && b.vaultImages.length > 0) {
+    return { isDuplicate: true, incomingHasRicherImages: true }
+  }
+
+  // Cross-format companion pairs (e.g. Foo.md + Foo.docx where Word re-encoded images with different hashes)
+  if (options.isCrossFormatPair) {
+    if (b.vaultImages.length > a.vaultImages.length) {
+      return { isDuplicate: true, incomingHasRicherImages: true }
+    }
+    return { isDuplicate: true, incomingHasRicherImages: false }
+  }
+
+  // Same-format non-empty vault images with different content (e.g. replaced image) -> keep as distinct update
+  return { isDuplicate: false, incomingHasRicherImages: false }
+}
